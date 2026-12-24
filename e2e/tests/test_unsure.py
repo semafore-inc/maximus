@@ -29,11 +29,6 @@ def states(here):
 # ---- a sentence without its end ---------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    reason="server: when every word of a sentence was lost with the connection, it takes the next sentence for that "
-    "one. The work gets the number of the lost sentence, and the new `ask` is answered with `ignored`",
-)
 def test_work_is_not_reported_under_the_number_of_a_lost_sentence():
     async def story(s):
         s.when(event("speech", state="started"), s.stall)
@@ -406,13 +401,7 @@ def test_a_stopped_never_mind_does_not_end_the_next_request(run, how):
     assert after_a_stop(run, event("speech", state="started"), "never mind", how)["type"] == "Bar"
 
 
-DROPPED = pytest.mark.xfail(
-    raises=AssertionError,
-    reason="server: after Stop it has to drop words until a newer `asked` has come. It gives them to the next request",
-)
-
-
-@pytest.mark.parametrize("words", [pytest.param("turn it red", marks=DROPPED), "never mind"])
+@pytest.mark.parametrize("words", ["turn it red", "never mind"])
 def test_words_after_stop_without_a_new_request_do_nothing(run, words):
     """They have the new ``epoch``, but the core has not told of new speech. So nobody can say what they belong to."""
 

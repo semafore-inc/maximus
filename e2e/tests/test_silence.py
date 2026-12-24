@@ -219,12 +219,6 @@ def test_a_server_that_is_back_answers_at_once(new):
     assert took < 600
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    reason="server: after the reconnection it sends a step for the new `ask` without a `working` before it. The core "
-    "has closed the older request, so it does not know the task: `unknown_task`. The server then ends the new request "
-    "as `failed`, and nothing was done",
-)
 def test_a_request_that_ran_out_in_a_stall_does_not_spoil_the_next_one():
     """No answer came in time, so the core closed the first request. The server hears of that only by its silence."""
 

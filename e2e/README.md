@@ -92,10 +92,8 @@ On a very busy computer, timers come late and good runs fail.
 ## Known faults
 
 Each fault that is not fixed has a short scenario, marked `xfail` with the reason and the part that has to change. They
-are in [test_unsure.py](tests/test_unsure.py), [test_silence.py](tests/test_silence.py) and
-[test_fixed.py](tests/test_fixed.py). When one is fixed, pytest reports `XPASS`: remove the mark, and
-its line in [scenarios.py](maximus_e2e/scenarios.py) if it has one. The random scenarios count runs that end in a known
-fault apart from failures.
+are in [test_unsure.py](tests/test_unsure.py) and [test_fixed.py](tests/test_fixed.py). When one is fixed, pytest reports
+`XPASS`: remove the mark.
 
 ## What the delays mean
 

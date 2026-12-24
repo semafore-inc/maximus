@@ -20,10 +20,8 @@ from dataclasses import dataclass
 from . import chance
 from .hostile import Anything, serve_hostile
 from .mac import MacOptions
-from .run import STALL, RuleBroken, stage
-from .server_rules import HALF
+from .run import RuleBroken, stage
 from .serving import Server, serve
-from .trace import Trace
 
 
 @dataclass(frozen=True)
@@ -37,53 +35,15 @@ class Outcome:
     results: int = 0
     questions: int = 0
     pictures: int = 0
-    known: str = ""  # the fault that it met, if a test is expected to fail because of it
-
-
-#: A word that left this short a time before the connection broke may not have arrived.
-ON_ITS_WAY_MS = 50.0
-LOST_SENTENCE = "the server gives the work for a sentence the number of one that was lost before it"
-
-
-def _known_break(error: RuleBroken, trace: Trace) -> str:
-    """Which known fault explains the broken rule. Empty if none does."""
-    return LOST_SENTENCE if error.rules == {HALF} and _swapped(trace) else ""
-
-
-def _swapped(trace: Trace) -> bool:
-    """Whether work was reported for a sentence of which no word arrived, after a later sentence had begun."""
-    newest, silent, lost, stalled, first_word = 0, False, set[int](), False, 0.0
-    for entry in trace:
-        data = entry.data
-        if entry.kind == "person" and data["does"] == STALL:
-            stalled = True
-        elif entry.kind == "link":
-            stalled = False
-            if not data["up"] and not silent and entry.at - first_word < ON_ITS_WAY_MS:
-                lost.add(newest)
-        elif entry.kind == "sent" and data["track"] == "maximus.control" and data["payload"].get("event") == "asked":
-            if data["payload"]["ask"] > newest:
-                newest, silent = data["payload"]["ask"], True
-        elif entry.kind == "sent" and data["track"] == "maximus.words" and silent:
-            silent, first_word = False, entry.at
-            if stalled:
-                lost.add(newest)
-        elif entry.kind == "event" and data["event"] == "task" and isinstance(data["message"], dict):
-            message = data["message"]
-            if message.get("state") == "done" and message.get("ask") in lost and message["ask"] < newest:
-                return True
-    return False
 
 
 async def _one(server: Server, what: chance.Script) -> Outcome:
     options = MacOptions(settings=what.settings)
-    here = None
     try:
         async with stage(server, options, name=f"scenario-{what.number}") as here:
             await chance.play(here, what)
     except RuleBroken as error:
-        known = _known_break(error, here.trace) if here is not None else ""
-        return Outcome(what.number, what.server, str(error), known=known)
+        return Outcome(what.number, what.server, str(error))
     except Exception as error:
         notes = " ".join(getattr(error, "__notes__", []))
         return Outcome(what.number, what.server, f"{type(error).__name__}: {error} {notes}")
@@ -128,15 +88,11 @@ def report(outcomes: list[Outcome], seconds: float) -> bool:
     print(f"{len(outcomes)} scenarios in {seconds:.0f} s, by server: {dict(Counter(o.server for o in outcomes))}")
     totals = {k: sum(getattr(o, k) for o in outcomes) for k in ("touches", "results", "questions", "pictures")}
     print(f"in them: {', '.join(f'{v} {k}' for k, v in totals.items())}")
-    known = [o for o in outcomes if o.known]
-    for why in sorted({o.known for o in known}):
-        numbers = [o.number for o in known if o.known == why]
-        print(f"{len(numbers)} met a known fault, {why}: {numbers}")
-    failed = [o for o in outcomes if o.why and not o.known]
+    failed = [o for o in outcomes if o.why]
     for bad in failed:
         print(f"\nFAILED {bad.number}: {chance.script(bad.number)}\n  {bad.why}")
         print(f"  again: python -m maximus_e2e.scenarios --only {bad.number}")
-    print(f"\n{len(outcomes) - len(failed) - len(known)} passed, {len(known)} met a known fault, {len(failed)} failed")
+    print(f"\n{len(outcomes) - len(failed)} passed, {len(failed)} failed")
     return not failed
 
 
