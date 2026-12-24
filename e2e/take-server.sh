@@ -5,7 +5,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 ref=${1:?"which branch or commit?"}
-case $ref in origin/*) git fetch -q --depth 1 origin "+refs/heads/${ref#origin/}:refs/remotes/$ref" ;; esac
+# Never with --depth: that would cut off the history for every worktree of this repository.
+case $ref in origin/*) git fetch -q origin "+refs/heads/${ref#origin/}:refs/remotes/$ref" ;; esac
 new=e2e/.build/server.new
 rm -rf "$new"
 mkdir -p "$new"
