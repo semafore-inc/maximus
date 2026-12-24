@@ -55,9 +55,9 @@ It starts at zero when the request opens. A sign of life is a `maximus.task` or 
 or a `maximus.say` with the current `epoch`. A new connection is none: the time stops while there is no connection, and
 then goes on from where it was. Nothing the person does is one either, and nothing else pauses the time, not even an
 approval or a takeover. While a request is open, the server therefore repeats its `maximus.task` at least every 20
-seconds, and sends it soon after a new connection. If it says nothing, `capture` is on for at most `request_idle_ms` and
-`request_wait_ms` together, 70 seconds, whatever noise there is, however often the connection is lost, and even if
-speech never ends.
+seconds, and sends it soon after a new connection. If it says nothing, one request keeps `capture` on for at most
+`request_idle_ms` and `request_wait_ms` together, 70 seconds, however often the connection is lost, and even if speech
+never ends. Known gap: speech or noise after that opens a new request, and `capture` comes on again.
 
 **The current task** is the one that `working` or `asking` last named, with its `rev` and `ask`.
 
