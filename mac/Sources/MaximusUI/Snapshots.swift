@@ -126,9 +126,6 @@ import SwiftUI
             return (name, bar(model, dark))
         }
         let larger = [("bar-review-larger-text", bar(Self.model(at: .review, in: "email", size: .larger), dark))]
-        let setup = SetupStep.allCases.map { step in
-            ("setup-\(step)", draw(SetupView(model: Self.model(), step: step) {}, NSSize(width: 680, height: 420), dark))
-        }
         let settings = [("settings", Self.model()), ("settings-this-computer", Self.pretendLive(core: RustCore())), ("settings-server", Self.pretendServer().model)].map { name, model in
             (name, draw(SettingsView(model: model), NSSize(width: 560, height: 1500), dark))
         }
@@ -137,7 +134,7 @@ import SwiftUI
             if chapter == nil { model.demo?.world.press("tab-Sign in") }
             return ("practice-\(name)", draw(PracticeView(model: model), NSSize(width: 980, height: 700), dark))
         }
-        return (bars + extra + connections + unheard + larger + setup + settings + practice).compactMap { name, image in image.map { (name, $0) } }
+        return (bars + extra + connections + unheard + larger + settings + practice).compactMap { name, image in image.map { (name, $0) } }
     }
 
     /// Each state, and a chapter that reaches it.

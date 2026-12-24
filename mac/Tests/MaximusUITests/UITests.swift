@@ -189,13 +189,6 @@ import Testing
         #expect(model.problem?.contains("Another app") == true)
     }
 
-    @Test(arguments: SetupStep.allCases) func everySetupStepCanBeSkipped(_ step: SetupStep) {
-        for state in [PermissionState.allowed, .notYet, .refused] {
-            #expect(!step.nextWords(destination: .notChosen, state: state).isEmpty)
-        }
-        if step.permission != nil { #expect(step.nextWords(destination: .notChosen, state: .refused) == "Skip for now") }
-    }
-
     /// Texts that take long to lay out, as many as a server may send while one of them is drawn. Stop waits for that.
     @Test(arguments: ["\u{600}", "aב", "مرحبا ", "नमस्ते ", "👨‍👩‍👧‍👦", "\n"]) func aFloodOfWordsIsDrawnQuickly(_ piece: String) throws {
         let text = String(repeating: piece, count: 200)
@@ -248,7 +241,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         Snapshots(folder: folder).renderAll()
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        #expect(files.count == 2 * (Snapshots.moments.count + 11 + SetupStep.allCases.count + 3 + Snapshots.practiceMoments.count))
+        #expect(files.count == 2 * (Snapshots.moments.count + 11 + 3 + Snapshots.practiceMoments.count))
         let different = try Set(files.map { try Data(contentsOf: $0) })
         #expect(different.count == files.count, "every state looks different")
     }

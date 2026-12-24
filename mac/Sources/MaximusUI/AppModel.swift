@@ -112,8 +112,8 @@ public struct LiveWish: Sendable {
 
     /// Chooses anything that needs no address.
     public func choose(_ destination: Destination) {
-        guard destination != settings.destination else { return }
         serverProblem = nil
+        guard destination != settings.destination else { return }
         change { $0.destination = destination }
         rebuild()
     }

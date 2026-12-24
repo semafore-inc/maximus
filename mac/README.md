@@ -9,6 +9,7 @@ published yet. See "Connect to a server".
 - **macOS 14 or later.** The app uses Observation and pie marks in Swift Charts, and both need macOS 14. It has only been run on macOS 26.
 - **Xcode 26 or its command line tools.** The package needs Swift 6. It is tested with Swift 6.3.
 - **Rust.** The safety core is written in it, and nothing here builds without that core.
+- **Python 3**, which comes with those tools, for the licence texts in the app.
 
 ## Build, test and watch
 
@@ -23,6 +24,7 @@ Run these in `mac/`, the first one first. Without the core, `swift test` stops a
 | `swift run Maximus --autoplay --snapshots <folder>` | The same, and saves pictures of its own windows |
 | `swift run Maximus --render --snapshots <folder>` | Draws every bar state, setup page, settings and practice scene without showing a window |
 | `scripts/make-app.sh` | Makes `dist/Maximus.app`, not signed by a developer and not for sharing |
+| `scripts/release.sh` | Makes the disk image that people download. [RELEASING.md](RELEASING.md) says how, and which keys it needs |
 
 Tests and demo runs use a made-up screen, microphone and mouse. They cannot turn on the real ones, and pictures are
 drawn by the windows themselves, so the screen is never read.
@@ -42,6 +44,23 @@ Sending real input needs a `RealInputPermit`. Only `Live.swift` can make one, an
 practice window's code cannot even name the type, because it does not depend on `MaximusSystem`.
 
 `scripts/build-core.sh` also notes where the contract's examples for that core are, and the tests replay those.
+
+## What the app may do
+
+One entitlement, `com.apple.security.device.audio-input`: without it, macOS blocks the microphone in a signed app, and people could not talk to
+Maximus. Seeing the screen and clicking need no entitlement, only the person's yes in System Settings. [RELEASING.md](RELEASING.md) lists the words
+that people see, and what is left out on purpose.
+
+## Setup
+
+Setup opens the first time, and again from the Maximus menu under "Set up again...". It explains each permission before macOS asks, notices by itself when one
+is given, and offers to open Maximus again where macOS needs that. It then comes back to the same page. If a permission that was given is taken back while
+Maximus uses the real computer, setup opens at that page the next time you come to it. Everything can be left out. The page for the server
+checks the address and the token as Settings does, saves only with Continue, and says how the connection stands while Maximus uses the real
+computer. `Sources/MaximusSetup` knows nothing about the rest of the app: it reaches it through the
+protocol `SetupHost`, and the tests put a made-up one in its place.
+
+Keys: Tab moves between everything, the space bar presses, Return continues, and Command+[ goes back.
 
 ## Connect to a server
 
@@ -152,7 +171,7 @@ after the last one waits for up to that long.
 ## What the tests cover
 
 They run on made-up controls, pictures and events, and reach about 84% of the lines (`swift test --enable-code-coverage`).
-That does not count `Sources/MaximusApp`, which only a demo run uses. What is left, and why:
+That does not count `Sources/MaximusApp`, which only a demo run uses as a whole. What is left, and why:
 
 | Left out | Why |
 |---|---|
@@ -196,7 +215,7 @@ Nothing here happens by itself, and no automated test covers it. Without a serve
 "Try each part" are there only while no server is connected, so choose "Not chosen" at "Maximus runs on" for this.
 
 1. Run `scripts/build-core.sh`, then `scripts/make-app.sh`, then `open dist/Maximus.app`.
-2. In setup, choose "Ask macOS now" for Screen Recording, Accessibility and Microphone. Refuse one first: setup should
+2. In setup, press "Allow..." for Seeing (Screen Recording), Clicking (Accessibility) and Listening (Microphone). Refuse one first: setup should
    say what still works, and let you go on. macOS may ask you to reopen Maximus after Screen Recording.
 3. Open Settings (Command+comma), go to "This computer", and turn on "Use my real screen, microphone and input".
 4. Under "Try each part", press the buttons from top to bottom:
@@ -283,3 +302,6 @@ without a mouse.
 | `Sources/MaximusSemafore` | The only code that names the client library. Built only with `MAXIMUS_CLIENT` |
 | `Sources/MaximusDemo` | The practice world, the story and the scripted server |
 | `Sources/MaximusUI`, `MaximusApp` | The windows, and the app itself |
+| `Sources/MaximusSetup` | The first-time setup |
+| `Sources/MaximusUpdate` | Looks for new versions, with Sparkle, and waits for the end of a task |
+| `App`, `VERSION` | What goes into the app besides the program, and its version |
