@@ -129,6 +129,9 @@ Messages between the server and the device follow the [contract](../contract/REA
   the screen as it was and as it is now, and at what the person was told. If a step of that answer was not sent, or a
   newer one was, its `done` does not count. If the check cannot confirm it, or does not answer, the request ends as
   `failed`.
+- **New words get `listening` at once,** before the model or a picture. After a silence the device shows no screen until
+  the server has said something. It claims nothing: the words are not shown, and can still be `ignored`. A noise, "um" or
+  "hey" gets no such answer, and neither do words whose end was lost.
 - **Nobody waits for ever.** A finished request gets an answer within seconds, even if the model is slow or unsure. If the
   model breaks or falls silent, the request ends as `failed`. While
   a request is open, the server says every 15 seconds that it is still there.

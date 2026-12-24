@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 from . import messages as m
 from .asks import Asks
-from .hearing import Transcript
+from .hearing import Transcript, says_nothing_yet
 from .refusals import How, Said, asked_for, for_later, still_refused
 from .runtime import Options, Publish, Runtime
 from .tasks import Task, TaskLog
@@ -136,6 +136,25 @@ class Announcer:
             self._asks.told()
         self._set_repeat_timer(None if closes else self.options.repeat)
 
+    def _notice(self) -> None:
+        """Says ``listening`` for new words at once, before anybody knows what they mean or who they are for.
+
+        After a silence, the device sends no picture until then. It changes nothing about earlier work. Words
+        that nobody has judged yet are not shown. A noise gets no such answer: it has no words, or only "um".
+        """
+        number = self._asks.unnoticed
+        if self.task is None or number is None or self._way_out.state("listening", number) != "listening":
+            return
+        words = self._transcript.get(self._asks.utterance_of(number))
+        if words is not None and says_nothing_yet(words.text, final=False):
+            return
+        title = self.task.title if self.task.announced else ""
+        message = m.task_message(self.epoch, self.task.id, self.task.rev, "listening", title, number)
+        self._way_out.send_task(message, self.runtime.publish)
+        self._asks.noticed(number)
+        if self._repeat_timer is None:
+            self._set_repeat_timer(self.options.repeat)
+
     def _set_repeat_timer(self, delay: float | None) -> None:
         if self._repeat_timer is not None:
             self._repeat_timer.cancel()
@@ -149,7 +168,11 @@ class Announcer:
         """
         self._repeat_timer = None
         task = self.task
-        if task is None or not task.announced:
+        if task is None:
+            return
+        if not task.announced:
+            self._asks.notice_again()
+            self._notice()
             return
         if task.state == "working" or self._now() - self._news < self.options.away:
             self._send_task(task, self.runtime.publish)

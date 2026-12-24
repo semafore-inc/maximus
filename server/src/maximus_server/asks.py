@@ -63,6 +63,7 @@ class Asks:
         self._ended = 0  # this number and all before it are settled, because the work ended
         self._spared: frozenset[int] = frozenset()  # of those, the ones that were still being spoken
         self._told: frozenset[int] = frozenset()  # the device knows that these were heard
+        self._noticed = 0  # the newest number that it got ``listening`` for
         self._unnumbered: _Unnumbered | None = None
 
     # ---- questions ---------------------------------------------------------------------------
@@ -115,6 +116,13 @@ class Asks:
         answered = (self._ignored - self._again) | self._carried
         open_ones = (n for n in over if n > self._ended or n in self._spared)
         return tuple(sorted(n for n in open_ones if n not in answered))
+
+    @property
+    def unnoticed(self) -> int | None:
+        """The newest number with words that may be for us, if the device has heard nothing about it yet."""
+        said = (n for n, a in self._numbers.items() if (a.utterance or a.ours) and a.ours is not False)
+        newest = max((n for n in said if not self.is_settled(n)), default=0)
+        return newest if newest > max(self._sent, self._noticed) else None
 
     def is_alone(self, number: int | None) -> bool:
         """Whether the device has given no newer number, and waits for nothing on an earlier one."""
@@ -205,6 +213,10 @@ class Asks:
     def numbers_of(self, utterance: str) -> tuple[int, ...]:
         """The numbers that the words of this utterance have come under."""
         return tuple(n for n, ask in self._numbers.items() if ask.utterance == utterance)
+
+    def utterance_of(self, number: int) -> str:
+        """The words that came under this number, if any did."""
+        return self._numbers[number].utterance or "" if number in self._numbers else ""
 
     def knows(self, utterance: str) -> bool:
         """Whether there is any."""
@@ -310,6 +322,14 @@ class Asks:
         self._sent = max(self._sent, number or 0)
         if number is not None:
             self._carried = frozenset(sorted({*self._carried, number})[-KEEP:])
+
+    def noticed(self, number: int) -> None:
+        """The device got ``listening`` for this number. That claims nothing, so it can still be ignored."""
+        self._noticed = max(self._noticed, number)
+
+    def notice_again(self) -> None:
+        """The device needs a new sign of life."""
+        self._noticed = 0
 
     def ended(self, number: int | None) -> None:
         """The device was told that the work is done or has failed."""

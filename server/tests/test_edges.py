@@ -328,7 +328,9 @@ def test_a_sign_of_life_while_working():
     times = [t for t, topic, _ in s.events if topic == m.TASK]
     assert max(b - a for a, b in pairwise(times)) <= 20
     assert times[-1] > 280
-    assert {(t["rev"], t["ask"], t["state"]) for t in s.of(m.TASK)} == {(1, 1, "working")}
+    news = [(t["rev"], t["ask"], t["state"]) for t in s.of(m.TASK)]
+    assert news[0] == (1, 1, "listening")
+    assert set(news[1:]) == {(1, 1, "working")}
 
 
 def test_an_unanswered_question_does_not_keep_the_screen_on_for_ever():

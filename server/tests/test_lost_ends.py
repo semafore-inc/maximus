@@ -191,7 +191,9 @@ def test_words_that_the_model_ignores_release_nothing():
         scene, then=lambda t: "ignore" if "blue" in t.messages[-1].text else CLICK, first=0.3, seconds=60
     )
     assert s.actions == []
-    assert {t["state"] for t in s.of(m.TASK) if t["ask"] == 1} == {"asking", "failed"}
+    first, *later = [t["state"] for t in s.of(m.TASK) if t["ask"] == 1]
+    assert first == "listening"  # before the connection was lost
+    assert set(later) == {"asking", "failed"}
 
 
 def test_later_words_count_when_the_first_ones_were_for_somebody_else():

@@ -244,6 +244,7 @@ class LiveSession(Worker):
         else:
             self._asks.opened(number, self._now())
         self._answer_asks()
+        self._notice()
         self._poke()  # a step may have waited for the number
 
     def adopt_epoch(self, epoch: int) -> None:
@@ -319,6 +320,8 @@ class LiveSession(Worker):
             self._repeat_end()
         self._asks.ignored_again()
         self._answer_asks()
+        self._asks.notice_again()
+        self._notice()
         self._speech.interrupt()
         self._open = dict.fromkeys(self._open, self._now())
         if self._unheard and not self._open and not self._speech.cut:
@@ -594,6 +597,7 @@ class LiveSession(Worker):
             self._settle()
             self._maybe_check()
             self._answer_asks()
+        self._notice()
         self._poke()
 
     def _note_side_talk(self, update: m.WordUpdate, *, ours: bool) -> None:
