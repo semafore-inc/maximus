@@ -1,0 +1,139 @@
+"""What one session knows, and plain questions about it. Nothing here sends anything."""
+
+from __future__ import annotations
+
+import asyncio
+from collections import Counter
+from dataclasses import dataclass
+
+from . import messages as m
+from .announcer import Announcer
+from .briefing import Briefing
+from .checker import Checker
+from .conversation import Conversation
+from .gate import Gate
+from .models import ActionModel
+from .prompt import ACTION_PROMPT
+from .runtime import Options, Runtime
+from .seeing import Frame, Frames, PointerTrail
+from .tasks import Step
+
+
+@dataclass
+class Turn:
+    """One answer of the model while it is being written."""
+
+    frame: Frame | None
+    had_steps_to_go: bool
+    lines: list[str]
+    queued: tuple[m.Action, ...] = ()  # steps of earlier answers that still wait
+    reread: bool = False  # newer words came since, so each of those steps must be named again
+    again: tuple[m.Action, ...] = ()  # those that were
+    unseen: frozenset[str] = frozenset()  # earlier steps whose effect the model cannot know yet
+    inputs: int = 0  # steps that change something, sent or waiting to be sent
+    shown: int = 0  # drawings and replies
+    blocked: int = 0
+    late: int = 0  # steps that newer words overtook
+    dropped: int = 0
+    ignored: bool = False
+    ended: str | None = None
+
+
+class State(Announcer):
+    """Everything that one session remembers."""
+
+    def __init__(
+        self,
+        model: ActionModel,
+        runtime: Runtime,
+        *,
+        checker: Checker | None = None,
+        options: Options | None = None,
+        epoch: int = 1,
+    ) -> None:
+        super().__init__(runtime, options, epoch)
+        self._model = model
+        self._checker = checker or Checker(model)
+        self.steps: dict[str, Step] = {}
+        self.frames = Frames()
+        self.conversation = Conversation().add("system", ACTION_PROMPT)
+        #: What happened, as numbers only. Safe to log.
+        self.counters: Counter[str] = Counter()
+        self._trail = PointerTrail()
+        self._briefing = Briefing()
+        self._displays: dict[int, int] = {}
+        self._wake = asyncio.Event()
+        self._turns = 0  # rises when work for the old request must stop
+        self._working = False
+        self._checking = False
+        self._tidying = False
+        self._turn: Turn | None = None
+        self._paused = False
+        self._speaking: str | None = None
+        self._ready = False
+        self._go_on = False
+        self._last_words = 0.0
+        self._look_after: int | None = None
+        self._look_until = 0.0
+        self._nudge_at: float | None = None  # when to ask again about a request that is still unclear
+        self._nudged = False
+        self._seen_before = 0  # pictures up to here are from before the request. The screen was off since
+        self._gate = Gate()
+        self._finishing: m.Reply | None = None
+        self._was_done: m.Reply | None = None  # until it is clear whether newer words were for us
+        self._failure: str | None = None  # said once the person has finished speaking
+        self._alone = 0  # questions to the model since the person last said something
+        self._errors = 0
+        self._change_told = False
+        self._last_end: str | None = "wait"
+
+    def _mine(self) -> list[Step]:
+        task = self.task
+        return [s for s in self.steps.values() if task and s.task == task.id]
+
+    def _undecided(self) -> bool:
+        """Whether a step is still running, or may have run and has not been looked at."""
+        return any(self._runs(s) for s in self._mine()) or bool(self._doubtful())
+
+    def _doubtful(self) -> list[Step]:
+        """Steps that may have run and wait for a look. Not those that no picture shows after a long wait."""
+        mine = [s for s in self._mine() if s.status == "unknown" and s.verdict is None]
+        return [s for s in mine if not s.overdue or self._shows(s)]
+
+    def _runs(self, step: Step) -> bool:
+        """Whether the device may still carry this step out. Steps of an older ``rev`` are dropped there."""
+        return step.waiting and self.task is not None and step.rev == self.task.rev
+
+    def _until_seen(self, now: float) -> float:
+        """Seconds until the picture shows what the last steps did."""
+        waits = [
+            s.ended + self.options.after_step - now
+            for s in self._mine()
+            if s.status == "done" and not s.action.draws and not self._shows(s)
+        ]
+        return max(waits, default=0.0)
+
+    def _unseen(self) -> frozenset[str]:
+        """Steps that are still running, or whose effect no picture shows yet."""
+        now = self._now()
+        return frozenset(
+            s.id
+            for s in self._mine()
+            if self._runs(s)
+            or (s.status == "done" and not self._shows(s) and now < s.ended + self.options.after_step)
+        )
+
+    def _shows(self, step: Step) -> bool:
+        return step.seen_after or self.frames.arrivals > step.arrivals
+
+    def _not_shown(self) -> list[Step]:
+        """Steps that ran or may have run, and that no picture shows yet."""
+        mine = self._mine()
+        return [
+            s for s in mine if s.status in ("done", "unknown") and not s.action.draws and not self._shows(s)
+        ]
+
+    def _pin(self) -> None:
+        mine = [s for s in self._mine() if not s.action.draws]
+        open_steps = {s.frame for s in mine if s.verdict is None}
+        self.frames.keep_for_check(open_steps | {s.frame for s in mine[:1]})

@@ -89,6 +89,8 @@ a1 is click "Bar"
 a1 done
 check: a1 did not work: "the table is still there"
 not done: click "Close": the person said not to.
+not sent yet: click "Send". Write it again if it still holds.
+not sent, because more was said: click "Send".
 The request changed. Steps that had not run are dropped.
 picture 4:
 ```

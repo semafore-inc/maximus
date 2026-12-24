@@ -26,6 +26,7 @@ class Task:
     utterances: tuple[str, ...] = ()
     failed_checks: int = 0
     setbacks: int = 0  #: Steps in a row that the device could not carry out.
+    misses: int = 0  #: Steps in a row that ran but changed nothing.
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ class Step:
     seen_after: bool = False
     ended: float = 0.0
     verdict: str | None = None
+    overdue: bool = False  #: No newer picture came in time. It is checked as soon as one does.
     assumed: bool = False  #: ``unknown`` only because the connection was lost. The device may still tell.
 
     @property

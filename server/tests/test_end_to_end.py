@@ -94,9 +94,11 @@ class Device:
 
 
 @asynccontextmanager
-async def device(url, **options):
+async def device(url, *, greet=True, **options):
     conn = await connect_agent(url, required=NEEDS)
     d = Device(conn, **options)
+    if greet:
+        d.send(m.HELLO_TRACK)
     try:
         yield d
     finally:
@@ -115,8 +117,8 @@ def follow(talk):
     return "wait"
 
 
-def serve(answers=(), *, then=follow, checks=(), first=0.03):
-    model = ScriptedModel(answers, then=then, first=first, per_piece=0.002, piece_chars=8)
+def serve(answers=(), *, then=follow, checks=(), first=0.03, piece_chars=8):
+    model = ScriptedModel(answers, then=then, first=first, per_piece=0.002, piece_chars=piece_chars)
     checker = ScriptedModel(checks, then=YES, first=0.02)
     return serve_in_thread(build_agent(model, check_model=checker, options=Options())), model
 
@@ -209,7 +211,7 @@ def test_a_lost_connection_is_continued_without_repeating_anything():
                           checks=["yes a1"])  # fmt: skip
 
     async def scene(url):
-        async with device(url, obey=False) as d:
+        async with device(url, obey=False, greet=False) as d:
             d.send(m.HELLO_TRACK)
             ready = (await d.until(m.READY))[0]
             assert ready["resumed"] is False
@@ -217,7 +219,7 @@ def test_a_lost_connection_is_continued_without_repeating_anything():
             d.type("add one row")
             first = (await d.until(m.ACTION))[0]
         await asyncio.sleep(0.3)
-        async with device(url, obey=False) as again:
+        async with device(url, obey=False, greet=False) as again:
             again.pictures = 10
             again.queued = False
             again.camera._seq = 10
@@ -243,7 +245,7 @@ def test_a_wrong_resume_token_starts_afresh():
     server, _ = serve([])
 
     async def scene(url):
-        async with device(url) as d:
+        async with device(url, greet=False) as d:
             d.epoch = 7
             d.send(m.HELLO_TRACK, resume="guess")
             return (await d.until(m.READY))[0]
@@ -258,12 +260,12 @@ def test_clearing_the_memory_voids_the_resume_value():
     server, _ = serve([])
 
     async def scene(url):
-        async with device(url) as d:
+        async with device(url, greet=False) as d:
             d.send(m.HELLO_TRACK)
             first = (await d.until(m.READY))[0]
             d.send(m.CONTROL_TRACK, event="clear_memory")
             await asyncio.sleep(0.1)
-        async with device(url) as again:
+        async with device(url, greet=False) as again:
             again.send(m.HELLO_TRACK, resume=first["resume"])
             return (await again.until(m.READY))[0]
 
@@ -327,7 +329,7 @@ def test_the_demo_shows_what_it_heard():
 
 def test_events_fit_the_runtime():
     big = 'type field "Body" ' + json.dumps("é" * 1900)
-    server, _ = serve([big + "\ndone"])
+    server, _ = serve([big + "\ndone"], piece_chars=500)  # in real time, small pieces take seconds
 
     async def scene(url):
         async with device(url) as d:

@@ -75,7 +75,7 @@ class AfterHello:
     ``hello`` is sent first, but it can be overtaken. What it continues would then miss a result.
     """
 
-    def __init__(self, *, patience: float = 0.1) -> None:
+    def __init__(self, *, patience: float = 0.3) -> None:
         self._patience = patience
         self._held: list[Callable[[], None]] | None = []
         self._timer: asyncio.TimerHandle | None = None

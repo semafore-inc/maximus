@@ -6,6 +6,7 @@ the model comparison connect it to a script. Every method runs on one event loop
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 
 from . import messages as m
@@ -22,7 +23,9 @@ from .work import Worker
 class LiveSession(Worker):
     """See the module text."""
 
-    _resumed = -1.0  # when the person last let us go on
+    _resumed: float = -1.0  # when the person last let us go on
+    _stopped: bool = False  # until the device numbers a new request
+    _silence_timer: asyncio.TimerHandle | None = None
 
     # ---- what the device sends ---------------------------------------------------------------
 
@@ -36,6 +39,7 @@ class LiveSession(Worker):
         name = f"typed-{self.counters['typed']}"
         if typed.ask is not None and typed.epoch >= self.epoch:
             self.adopt_epoch(typed.epoch)
+            self._stopped = False
             self._asks.complete(typed.ask)
         self._take_words(m.WordUpdate(name, typed.text, True, epoch=typed.epoch), typed=True)
 
@@ -100,7 +104,7 @@ class LiveSession(Worker):
         self._gate.queue = []
         if self.task.setbacks >= self.options.max_setbacks:
             self._give_up("It did not work. Please have a look.", self.runtime.publish)
-        elif self._turn is not None and self._turn.inputs:
+        if self._turn is not None and self._turn.inputs:
             self._replace_work("step_failed")
 
     def control(self, control: m.Control) -> None:
@@ -125,6 +129,7 @@ class LiveSession(Worker):
             self._look_again()
             self._briefing.note("The person used the computer themselves and gave it back. Look again.")
             self._go_on = self.task is not None
+            self._maybe_check()  # a picture may have come while the person was busy
             self._poke()
         else:
             self.forget()
@@ -133,6 +138,7 @@ class LiveSession(Worker):
         """A request was opened, by speech whose words are still to come, or by going on after a takeover."""
         if number is None:
             return
+        self._stopped = False
         if self._now() - self._resumed <= 0.2:
             self._asks.complete(number)
         else:
@@ -143,21 +149,24 @@ class LiveSession(Worker):
         """A higher epoch means that Stop was pressed, even if its own message is still on the way."""
         if epoch <= self.epoch:
             return
-        if self.task is None:
-            self.epoch = epoch
-        else:
-            self.stop_acting(epoch)
+        self.stop_acting(epoch)
 
     def stop_acting(self, epoch: int) -> None:
         """The person pressed Stop. The device has already dropped everything; so do we."""
         self.epoch = max(self.epoch, epoch)
+        self._stopped = True
+        self._ended = self._reply = None
+        busy = self.task is not None
         if self.task is not None:
             self.log.add("stopped", self.task.id, self.task.rev)
         self._drop_request()
         self._asks.close()
         self._stop_timers()
         self._paused = False
-        self._briefing.note("The person pressed Stop. That request is over. Its last step may be half done.")
+        if busy:
+            self._briefing.note(
+                "The person pressed Stop. That request is over. Its last step may be half done."
+            )
 
     def stop_talking(self) -> None:
         """Ends spoken output only. The first version does not speak, so there is nothing to end."""
@@ -169,6 +178,8 @@ class LiveSession(Worker):
             self.task = replace(self.task, title="")
             self._announce(state="ignored")
         self._drop_request()
+        self._ended = self._reply = None
+        self._paused = False
         self.log.clear()
         self.frames.clear()
         self._trail.clear()
@@ -194,7 +205,10 @@ class LiveSession(Worker):
         self._go_on = self.task is not None
         if self.task is not None and self.task.announced:
             self._announce()
+        elif self.task is None:
+            self._repeat_end()
         self._answer_asks()
+        self._listen_until(self.options.patience)
         self._poke()
 
     def disconnected(self) -> None:
@@ -202,10 +216,26 @@ class LiveSession(Worker):
         self._turns += 1
         self._close_turn()
         self._stop_timers()
+        self._listen_until(None)
         self._working = self._checking = self._tidying = False
         self._gate.queue = []
 
     # ---- words -------------------------------------------------------------------------------
+
+    def _listen_until(self, delay: float | None) -> None:
+        """Speech whose end got lost, with a connection for example, must not stay open for ever."""
+        if self._silence_timer is not None:
+            self._silence_timer.cancel()
+        name, loop = self._speaking, asyncio.get_running_loop()
+        self._silence_timer = (
+            None if delay is None or name is None else loop.call_later(delay, self._end_speech, name)
+        )
+
+    def _end_speech(self, name: str) -> None:
+        said = self._transcript.get(name)
+        if self._speaking == name and said is not None:
+            self.counters["speech_lost"] += 1
+            self._take_words(m.WordUpdate(name, said.text, True, said.words), typed=False)
 
     def _take_words(self, update: m.WordUpdate, *, typed: bool) -> None:
         if update.epoch is not None:
@@ -213,6 +243,12 @@ class LiveSession(Worker):
                 self.counters["words_ignored"] += 1
                 return
             self.adopt_epoch(update.epoch)
+        elif self._stopped:
+            self.counters["words_ignored"] += 1  # the end of what was being said at Stop
+            return
+        before = self._transcript.get(update.utterance)
+        if before is not None and before.final:
+            return
         judged = self._transcript.update(update, active=self.task is not None, typed=typed)
         self._last_words = self._now()
         if judged.relation is not Relation.ASIDE:
@@ -227,6 +263,7 @@ class LiveSession(Worker):
             self._speaking = update.utterance
         if update.final:
             self._asks.finished(update.utterance)
+        self._listen_until(self.options.silence)
         self._respond(judged, update)
         self._release()
         if update.final:
@@ -243,7 +280,7 @@ class LiveSession(Worker):
             return
         if relation is Relation.HOLD:
             self._gate.held_until = self._now() + self.options.hold
-            self._finishing = None
+            self._doubt_done()
             return
         if relation is Relation.ABANDONED:
             self._abandon()
@@ -262,7 +299,7 @@ class LiveSession(Worker):
         if relation is Relation.CHANGED:
             self._change(update.text)
         elif relation is not Relation.SAME:
-            self._finishing = None
+            self._doubt_done()
         elif self._last_end != "wait" and self._turn is None:
             # The model already dealt with these words. That they are now finished needs no answer.
             self._briefing.know_finished(update.utterance)
@@ -294,6 +331,7 @@ class LiveSession(Worker):
         self.steps = {}
         self._gate.clear()
         self._start_clean()
+        self._listen_until(None)
         self._go_on = self._ready = False
         self._speaking = None
         self._transcript.close()

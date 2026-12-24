@@ -51,10 +51,13 @@ class Options:
     #: The device closes a request after 60 s of silence, and expects a sign of life every 20 s.
     repeat: float = 15.0
     away: float = 120.0  #: How long to give that sign while it is the person's turn.
+    reply_again: float = 10.0  #: How old a reply may be to be shown again after a reconnection.
     max_tokens: int = 600
     shorten_at: int = 16_000  #: Rough prompt size at which to prepare a shorter one.
     shorten_now: int = 48_000  #: Rough prompt size at which not to wait for a quiet moment.
     check_each_step: bool = True
     max_failed_checks: int = 3
     max_model_errors: int = 3
+    max_alone: int = 80  #: Questions to the model without a word from the person before giving up.
+    silence: float = 10.0  #: Speech that stops without an end counts as finished after this long.
     max_setbacks: int = 4  #: Steps in a row that did not work before giving up.

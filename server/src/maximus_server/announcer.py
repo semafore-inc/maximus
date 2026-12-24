@@ -30,6 +30,9 @@ class Announcer:
         self._answer_timer: asyncio.TimerHandle | None = None
         self._answer_by: float | None = None
         self._repeat_timer: asyncio.TimerHandle | None = None
+        #: How the last request ended, and when. The message may have been lost with the connection.
+        self._ended: tuple[Task, m.Reply | None, float] | None = None
+        self._reply: m.Reply | None = None  # the last one for the current request
         self._news = 0.0  # when the device was last told something that it did not know
 
     def _now(self) -> float:
@@ -55,6 +58,8 @@ class Announcer:
         closes = task.state in CLOSING
         ask = self._asks.heard if closes else self._asks.current
         publish(m.TASK, m.task_message(self.epoch, task.id, task.rev, task.state, task.title, ask))
+        self._ended = (task, self._reply, self._now()) if closes else None
+        self._reply = None if closes else self._reply
         if task.state != "listening":  # which the device does not take for an answer
             self._asks.told()
         self._set_repeat_timer(None if closes else self.options.repeat)
@@ -78,6 +83,7 @@ class Announcer:
             self._send_task(task, self.runtime.publish)
 
     def _stop_timers(self) -> None:
+        self._answer_by = None
         self._set_repeat_timer(None)
         self._set_answer_timer(None)
 
@@ -85,6 +91,17 @@ class Announcer:
         if self.task is not None and reply.shown:
             self.log.add("said", self.task.id, self.task.rev, shown=reply.shown, spoken=reply.spoken)
             publish(m.SAY, m.say_message(self.epoch, self.task.id, reply))
+            self._reply = reply
+
+    def _repeat_end(self) -> None:
+        """Says again how the last request ended. The device ignores it if it has heard it before."""
+        if self._ended is None:
+            return
+        task, reply, at = self._ended
+        if reply is not None and reply.shown and self._now() - at < self.options.reply_again:
+            self.runtime.publish(m.SAY, m.say_message(self.epoch, task.id, reply))
+        self._send_task(task, self.runtime.publish)
+        self._ended = (task, reply, at)
 
     def _answer_asks(self) -> None:
         """Answers what was heard to its end, or sets a time by which to do so."""

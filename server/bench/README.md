@@ -34,13 +34,13 @@ Measured on 24 December 2026 on an Apple silicon Mac with 16 GB, Python 3.12.7 a
 
 | ms | p50 | p95 | slowest |
 |---|---|---|---|
-| Word to action, while the person is speaking | 2.0 | 9.5 | 12.7 |
-| Correcting word to the raised `rev` | 1.1 | 6.6 | 16.5 |
-| Correcting word to the new action | 1.8 | 10.5 | 30.5 |
-| Typed text to action | 1.9 | 8.9 | 14.6 |
+| Word to action, while the person is speaking | 1.3 | 4.9 | 10.6 |
+| Correcting word to the raised `rev` | 0.7 | 3.8 | 11.1 |
+| Correcting word to the new action | 1.1 | 4.4 | 18.2 |
+| Typed text to action | 1.2 | 7.5 | 37.2 |
 
-Other programs kept the computer busy. A run just before, under more load, had 2.6 to 5.2 ms at p50 and 28 to 44 ms at
-p95. Either way, the model will take nearly all of the time.
+Other programs kept the computer busy. Earlier runs under much more load had up to 5.2 ms at p50 and 44 ms at p95.
+Either way, the model will take nearly all of the time.
 
 ## What is tested
 
