@@ -25,6 +25,7 @@ NAMES = {
     "MAXIMUS_UPDATE_PUBLIC_KEY": "cHVibGljLWtleQ==",
 }
 FRAMEWORK = "Contents/Frameworks/Sparkle.framework/Versions/B"
+CONNECTION = b"$s14SemaforeClient12AgentSessionC"
 PARTS = ["Contents/MacOS/Maximus", f"{FRAMEWORK}/Sparkle", f"{FRAMEWORK}/Autoupdate", f"{FRAMEWORK}/Updater.app/Contents/MacOS/Updater"]
 
 # Notes the call and what came in, and answers as the real tool would.
@@ -81,6 +82,9 @@ class ReleaseTest(unittest.TestCase):
             place.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile("/usr/bin/true", place)
             place.chmod(0o755)
+        # What the compiler writes into a program that has the client library.
+        with open(self.app / PARTS[0], "ab") as program:
+            program.write(b"\0" + CONNECTION + b"\0")
         info = plistlib.loads((MAC / "App/Info.plist").read_bytes())
         info.update(CFBundleShortVersionString=VERSION, CFBundleVersion=VERSION)
         (self.app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
@@ -223,10 +227,39 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("permissions", self.said)
         self.assertEqual(self.results(), [])
 
+    def without_connection(self):
+        shutil.copyfile("/usr/bin/true", self.app / PARTS[0])
+
+    def test_a_release_without_a_connection_is_refused(self):
+        self.without_connection()
+        self.assertNotEqual(self.finish(self.everything), 0)
+        self.assertIn("built without a connection to a server", self.said)
+        self.assertIn("MAXIMUS_CLIENT", self.said, "it says what to do")
+        self.assertEqual(self.results(), [])
+        self.assertEqual(self.calls(), [], "before a key is used")
+
+    def test_an_unsigned_image_without_a_connection_says_so(self):
+        self.without_connection()
+        self.assertEqual(self.finish(), 0, self.said)
+        self.assertIn("cannot connect to a server", self.said)
+
+    def test_an_unsigned_image_with_a_connection_does_not_warn(self):
+        self.assertEqual(self.finish(), 0, self.said)
+        self.assertNotIn("cannot connect to a server", self.said)
+
     def test_two_update_keys_that_do_not_belong_together_are_refused(self):
         (self.tools / "public").write_text("YW5vdGhlcg==")
         self.assertNotEqual(self.finish(self.everything), 0)
         self.assertIn("MAXIMUS_UPDATE_PUBLIC_KEY", self.said)
+        self.assertEqual(self.results(), [])
+
+    def test_a_library_in_a_file_of_its_own_is_refused(self):
+        """The client library is part of the program. If that changes, somebody has to look at how it is signed."""
+        place = self.app / "Contents/Frameworks/SemaforeClient.framework/Versions/A/SemaforeClient"
+        place.parent.mkdir(parents=True)
+        shutil.copyfile("/usr/bin/true", place)
+        self.assertNotEqual(self.finish(self.everything), 0)
+        self.assertIn("SemaforeClient.framework", self.said)
         self.assertEqual(self.results(), [])
 
     def test_a_program_that_does_not_belong_there_is_refused(self):

@@ -48,6 +48,9 @@ jobs:
         run: python3 -m unittest discover scripts/tests
       - name: Build for Apple silicon and Intel
         run: scripts/release.sh build
+        env:
+          # Stops here, and not after the approval, if the app could not connect to a server.
+          MAXIMUS_REQUIRE_SIGNED: ${{ github.ref_type == 'tag' && '1' || '' }}
       - name: Make an unsigned image
         if: github.ref_type != 'tag'
         run: scripts/release.sh finish

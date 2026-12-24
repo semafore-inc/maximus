@@ -13,6 +13,7 @@
 #   MAXIMUS_UPDATE_KEY             the private key for updates, from Sparkle's generate_keys
 #   MAXIMUS_UPDATE_PUBLIC_KEY      the public key that belongs to it. Not secret
 #
+# MAXIMUS_CLIENT is the folder of the client library, as for every build. A signed release without it is refused.
 # MAXIMUS_REQUIRE_SIGNED=1 fails instead of making an unsigned image. MAXIMUS_TAG, if set, must be "v" and the version.
 # RELEASING.md explains how to get the keys.
 set -eu

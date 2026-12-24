@@ -20,7 +20,10 @@ TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 # All of these allow use in an app under Apache-2.0 if the notice comes along. The first one that fits is used.
 ALLOWED = ("MIT", "Apache-2.0", "BSD-3-Clause", "BSD-2-Clause", "ISC", "Zlib", "Unlicense", "Unicode-3.0")
 FILES = {"MIT": "LICENSE-MIT", "Apache-2.0": "LICENSE-APACHE", "Unlicense": "UNLICENSE"}
+NOTICES = ("NOTICE", "NOTICE.txt", "NOTICE.md")
 PLAIN = ("LICENSE", "LICENSE.txt", "LICENSE.md", "LICENCE", "COPYING")
+# How the text of an allowed licence begins, for Swift packages, which do not name theirs anywhere else.
+TEXTS = (r"Permission is hereby granted, free of charge", r"Apache License\s+Version 2\.0", r"Redistribution and use in source and binary forms")
 LINE = "=" * 78
 
 
@@ -74,7 +77,7 @@ def notice(package):
     text = read_first(folder, [FILES[licence], *PLAIN] if licence in FILES else PLAIN)
     if text is None:
         raise Problem(f"{title} has no licence text")
-    extra = read_first(folder, ("NOTICE", "NOTICE.txt", "NOTICE.md"))
+    extra = read_first(folder, NOTICES)
     return section(f"{title} ({licence})", text + (f"\n\n{extra}" if extra else ""))
 
 
@@ -92,7 +95,10 @@ def package_notice(name, folder):
     text = read_first(folder, PLAIN)
     if text is None:
         raise Problem(f"{name} has no licence text")
-    return section(name, text)
+    if not any(re.search(known, text) for known in TEXTS):
+        raise Problem(f"{name}: nobody has looked at this licence yet")
+    extra = read_first(folder, NOTICES)
+    return section(name, text + (f"\n\n{extra}" if extra else ""))
 
 
 def rust_library():

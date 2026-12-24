@@ -56,6 +56,7 @@ finish() {
   if [ "$given" -gt 0 ] && [ -n "$missing" ]; then fail "some keys are there, but these are missing:$missing"; fi
   if [ "$given" = 0 ] && [ "${MAXIMUS_REQUIRE_SIGNED:-}" = 1 ]; then fail "a release must be signed, and there are no keys"; fi
   check_parts "$app"
+  if [ "$given" -gt 0 ]; then has_connection "$app" || fail "$no_connection"; fi
 
   keychain=""
   work="$(mktemp -d "${TMPDIR:-/tmp}/maximus-release.XXXXXX")"
@@ -90,6 +91,8 @@ finish_unsigned() {
   It never updates itself, and macOS may ask for its permissions again after every new build.
 
 TEXT
+  has_connection "$work/Maximus.app" || echo "  It was built without MAXIMUS_CLIENT, so it cannot connect to a server and only has the practice window.
+"
 }
 
 finish_signed() {

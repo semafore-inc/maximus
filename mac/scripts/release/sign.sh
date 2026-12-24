@@ -2,6 +2,14 @@
 
 updater="Contents/Frameworks/Sparkle.framework"
 
+# The client library is part of the program itself, and its name stays in there. This only reads the program: running it
+# next to the keys would give what others wrote a chance to take them.
+has_connection() { # <app>
+  LC_ALL=C grep -qaF 14SemaforeClient "$1/Contents/MacOS/Maximus"
+}
+no_connection="the app was built without a connection to a server, so people could only practise with it. Set MAXIMUS_CLIENT to
+the folder of the client library and run scripts/release.sh build again. See RELEASING.md"
+
 # From the inside out, because each signature covers the ones within. Not --deep, which would give the same rights to all.
 sign_parts() { # <app> <options for all...>
   target="$1"
@@ -12,6 +20,8 @@ sign_parts() { # <app> <options for all...>
   codesign --force "$@" --entitlements "$here/App/Maximus.entitlements" "$target"
 }
 
+# The client library has no file of its own, so it is not on this list. If it ever gets one, this stops the release until
+# somebody has added it here and in sign_parts, and copies it in assemble.sh.
 check_parts() {
   # Such a name could hide a program from the list below.
   [ -z "$(find "$1" -name '*[:[:cntrl:]]*' -print)" ] || fail "the app holds a file with a colon or a line break in its name"
