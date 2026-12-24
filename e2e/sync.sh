@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 git fetch -q origin
-git merge --no-edit origin/claude/core-164130
+git merge --no-edit origin/claude/core-silence-164130
 git rm -rq --ignore-unmatch server
 git checkout origin/claude/server-2ab207 -- server
 git diff --cached --quiet || git commit -qm "chore: take the server from $(git rev-parse --short origin/claude/server-2ab207)"
