@@ -19,7 +19,8 @@ public enum CoreEvent: Sendable, Equatable {
     case targetChecked(id: String, check: Int? = nil, ControlReading, ReadingNames = ReadingNames())
     /// Where the person's own pointer is, or nothing over an app that they hid.
     case pointer(ScreenPoint?, display: Int)
-    case performed(id: String, Outcome)
+    /// `frame` is the last picture that was taken before the step's input ended, so only a later one shows what it did.
+    case performed(id: String, Outcome, frame: Int? = nil)
     case frame(Int, display: Int)
     case userInput(InputSource)
     case speech(SpeechState)
@@ -46,11 +47,10 @@ public enum CoreEvent: Sendable, Equatable {
                 "event": "pointer", "display": .number(Double(display)), "x": point.map { .number($0.x.rounded()) },
                 "y": point.map { .number($0.y.rounded()) },
             ])
-        case .performed(let id, .done): ["event": "performed", "id": .string(id), "ok": true]
-        case .performed(let id, .failed(let reason)):
-            ["event": "performed", "id": .string(id), "ok": false, "reason": .string(reason)]
-        case .performed(let id, .cut(let partial)):
-            ["event": "performed", "id": .string(id), "ok": false, "reason": "cut_off", "partial": .bool(partial)]
+        case .performed(let id, let outcome, let frame):
+            .fields(outcome.json.merging([
+                "event": "performed", "id": .string(id), "frame": frame.map { .number(Double($0)) },
+            ]) { $1 })
         case .frame(let frame, let display):
             ["event": "frame", "frame": .number(Double(frame)), "display": .number(Double(display))]
         case .userInput(let source): ["event": "user_input", "source": .string(source.rawValue)]

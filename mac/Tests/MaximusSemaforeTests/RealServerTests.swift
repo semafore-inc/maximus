@@ -108,9 +108,10 @@ struct RealServerTests {
             try await Task.sleep(for: .milliseconds(200))
         }
         #expect(!app.session.reply.isEmpty && !app.session.isCapturing)
-        // The client library counts pictures from 1 again on each connection, and cannot be told to go on. So the server
-        // takes the new ones for old, cannot see that the step worked, and says so.
-        withKnownIssue("needs a client that can go on with the numbers") { #expect(app.session.reply == "Finished.") }
+        // The server sees that the new pictures are newer than the click, so it can tell that the click worked.
+        #expect(app.session.reply == "Finished.")
+        let numbers = server.pictures.compactMap { $0["picture"]?.int }
+        #expect(numbers.count > 1 && zip(numbers, numbers.dropFirst()).allSatisfy(<), "\(numbers)")
         #expect(app.input.performed.count == 1, "the click must not be repeated")
         #expect(server.questions.filter { $0.contains("Make it a bar chart") }.count == 1)
         app.session.shutDown()
@@ -166,6 +167,43 @@ struct RealServerTests {
         #expect(server.pictures.allSatisfy { ($0["picture"]?.int ?? 0) < stuck }, "picture \(stuck) was dropped")
         #expect(!server.lines.isEmpty)
         link.disconnect()
+    }
+
+    /// The client library itself: what only waits comes back, and the numbers have no holes and never start again.
+    @Test func waitingMediaComesBackAndNumbersGoOn() async throws {
+        let server = try await RealServer()
+        let place = try server.place
+        let picture = Data([0xFF, 0xD8, 0xFF, 0xE0]) + Data(repeating: 7, count: 1000)
+        let clock = SystemClock()
+        func connect(after last: Int) async throws -> SemaforeWire {
+            let wire = SemaforeWire(place: place, token: nil)
+            var isUp = false
+            wire.onEvent = { if case .opened = $0 { isUp = true } }
+            wire.open(picturesAfter: last)
+            try await eventually { isUp }
+            return wire
+        }
+        let first = try await connect(after: 0)
+        #expect(first.lastPicture == 0 && !first.takeBackPicture() && !first.takeBackSound())
+        try first.send(picture: picture, takenAt: clock.nowMs)
+        try await eventually { !first.hasPicture }
+        // The server takes only so many a second, so this one has to wait.
+        try first.send(picture: picture, takenAt: clock.nowMs)
+        #expect(first.hasPicture)
+        #expect(!first.takeBackPicture() && !first.hasPicture && first.lastPicture == 1)
+        try await Task.sleep(for: .milliseconds(1200))
+        try first.send(picture: picture, takenAt: clock.nowMs)
+        try await eventually { server.pictures.count == 2 }
+        #expect(first.lastPicture == 2)
+        try first.send(picture: picture, takenAt: clock.nowMs)
+        first.close()
+        #expect(first.lastPicture == 2, "the last one never left")
+        let second = try await connect(after: first.lastPicture)
+        try second.send(picture: picture, takenAt: clock.nowMs)
+        try await eventually { server.pictures.count == 3 }
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(server.pictures.compactMap { $0["picture"]?.int } == [1, 2, 3], "neither the first one that waited nor the last one")
+        second.close()
     }
 
     /// The person presses Stop while nothing gets through. The server must hear of it all the same, and of the step.
@@ -246,7 +284,7 @@ struct RealServerTests {
 /// A computer that never says how a step ended.
 @MainActor final class StuckInput: InputPerforming {
     var count = 0
-    func perform(_ action: Action, expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void) { count += 1 }
+    func perform(_ action: Action, expecting: ControlReading?, reply: StepReply) { count += 1 }
     func releaseAll() {}
 }
 
@@ -264,7 +302,10 @@ struct RealServerTests {
     }
     var hasPicture: Bool { waits.picture || real.hasPicture }
     var hasSound: Bool { waits.sound || real.hasSound }
-    func open() { real.open() }
+    var lastPicture: Int { real.lastPicture }
+    func open(picturesAfter last: Int) { real.open(picturesAfter: last) }
+    func takeBackPicture() -> Bool { real.takeBackPicture() || waits.picture }
+    func takeBackSound() -> Bool { real.takeBackSound() || waits.sound }
     func close() { real.close() }
     func send(track: String, _ message: MaximusKit.JSONValue) throws(WireError) { if !isClogged { try real.send(track: track, message) } }
     func send(picture: Data, takenAt ms: UInt64) throws(WireError) {

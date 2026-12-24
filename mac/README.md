@@ -46,7 +46,8 @@ practice window's code cannot even name the type, because it does not depend on 
 ## Connect to a server
 
 The connection uses the Swift client of semafore-sdk (product `SemaforeClient`). Until that is published, name the folder of its package
-when you build. Without the variable everything else builds and is tested, and Settings says that this copy has no connection.
+when you build. It must be a version whose tracks have `discardWaiting()` and whose `openPictures` takes `after:`.
+Without the variable everything else builds and is tested, and Settings says that this copy has no connection.
 
 ```bash
 export MAXIMUS_CLIENT=/path/to/the/client/package
@@ -93,12 +94,21 @@ the app is not signed by a developer.
 - **Nothing old is sent again** after a lost connection. The core knows what is unfinished and says so itself. There is one exception, for
   connections that Maximus ends itself: see "Stop always arrives" below.
 - **Dropping.** Stop, hiding an app, a password field and the end of a request drop the picture that waits. Stop and a password field also drop
-  sound. The client library cannot give back what it was handed, so Maximus hands it one picture and one piece of sound, of at most 100 ms, at a time. If
-  one of those has not left yet, Maximus ends the connection and makes a new one. What the client library has begun to write to
-  the network cannot be taken back: at most one picture that is on its way, and up to 200 ms of sound.
+  sound. Whatever only waits is taken back, also from the client library, and the connection stays. What is already on its way to the
+  network cannot be taken back: at most one picture and 100 ms of sound, and what macOS has taken to send. If that is stuck, or if a picture or sound could
+  not even begin to leave for 50 ms, Maximus ends the connection and makes a new one, so that `stop` does not wait behind it. It also does so
+  if sound is dropped at a password field, because the server has to notice that a part of the sentence is missing.
+- **Picture numbers go on** over the next connection, so the server can tell which pictures are newer than a step. No number ever
+  stands for two pictures that left.
+- **What a step did** only shows in a picture that was taken after the step's last input. Maximus compares the times that macOS gives for both, and
+  tells the core with `performed` which picture was the last one before. A picture from before the end that comes late waits for 150 ms, and
+  leaves only if no newer one comes, because then nothing has changed. A core that does not know this field yet ignores it.
+- **A server that cannot hear** can say so with `"voice": false` in `maximus.ready`. The microphone then goes off and stays off for
+  that connection, and the bar asks you to type. No server sends this yet.
 - **Stop always arrives.** If Maximus ends a connection itself, the server might miss what the core said just before. So the next connection
   begins with the results of steps, `stop` and "clear memory" that may not have arrived, in their order and once each. They say what happened, and hearing them twice
-  changes nothing. Words, requests, sound and pictures never go along.
+  changes nothing. If that connection ends as well, they go along to the one after it, up to ten times. It is the same if the client library ends a connection,
+  because a server sent too much at once. Words, requests, sound and pictures never go along.
 - **No holes in a sentence.** If you are cut off while you speak, the rest of the sentence is not sent, or "do not delete it" could arrive as "delete
   it". That holds for Stop, a lost connection, a password field, another microphone, and when you mute and press Talk again within 10 seconds.
   Maximus hears you again after a second of quiet.

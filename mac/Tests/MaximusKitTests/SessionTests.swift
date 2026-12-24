@@ -9,6 +9,7 @@ import Testing
     var onEvent: ((ServerEvent) -> Void)?
     var sent: [(track: String, payload: JSONValue)] = []
     var pictures = 0
+    var late: [Int] = []
     var samples = 0
     var disconnects = 0
     func connect() { onEvent?(.connection(up: true)) }
@@ -18,7 +19,10 @@ import Testing
         sent.append((track, payload))
         onSend?(payload)
     }
-    func send(_ frame: CapturedFrame) { pictures += 1 }
+    func send(_ frame: CapturedFrame) {
+        pictures += 1
+        if frame.isLate { late.append(frame.number) }
+    }
     func send(samples: [Float]) { self.samples += samples.count }
     var dropped: [Dropping] = []
     /// Like a real one that can only take something back by ending the connection.
@@ -201,6 +205,146 @@ private let extremes: [Double] = [
         #expect(rig.server.samples == before)
         rig.microphone.hear()
         #expect(rig.server.samples > before, "a new sentence is heard")
+    }
+
+    // MARK: Which picture shows what a step did
+
+    /// A computer whose steps end when a test says so.
+    private final class SlowInput: InputPerforming {
+        var reply: StepReply?
+        func perform(_ action: Action, expecting: ControlReading?, reply: StepReply) { self.reply = reply }
+        func releaseAll() {}
+    }
+
+    private func slow(_ core: any Core) -> (session: Session, screen: FakeScreen, input: SlowInput, server: HostileServer, clock: ManualClock) {
+        let (screen, input, server, clock) = (FakeScreen(), SlowInput(), HostileServer(), ManualClock())
+        clock.advance(by: 1000)
+        let session = Session(
+            core: core, screen: screen, microphone: FakeMicrophone(), targets: PracticeComputer(world: PracticeWorld(), clock: clock),
+            input: input, link: server, clock: clock, destination: "test")
+        session.connect()
+        return (session, screen, input, server, clock)
+    }
+
+    private func working(_ recorder: Recorder) -> Recorder {
+        recorder.answers["connection"] = #"[{"effect": "capture", "on": true}]"#
+        recorder.answers["typed"] = #"[{"effect": "perform", "id": "a", "action": {"epoch": 1, "task": "t", "rev": 1, "id": "a", "kind": "key", "keys": ["return"], "display": 1, "frame": 1}}]"#
+        return recorder
+    }
+
+    /// The app hears of the end a moment later. Until then, a new picture may already show what the step did.
+    @Test func theLastPictureFromBeforeTheEndIsNamed() throws {
+        let recorder = working(Recorder())
+        let rig = slow(recorder)
+        rig.session.submit("Please start")
+        let reply = try #require(rig.input.reply)
+        for taken in [1010, 1020, 1021, 1050] as [UInt64] {
+            rig.clock.advance(by: taken + 5 - rig.clock.nowMs)
+            rig.screen.give(takenAt: taken)
+        }
+        rig.clock.advance(by: 100)
+        // Picture 1 came with the start of the looking.
+        reply(.done, at: 1020)
+        #expect(recorder.events.last == ["event": "performed", "id": "a", "ok": true, "frame": 3])
+        reply(.cut(partial: true), at: 1049)
+        #expect(recorder.events.last?["frame"] == 4 && recorder.events.last?["partial"] == true)
+        reply(.failed("gone"))
+        #expect(recorder.events.last?["frame"] == 5, "without a time it ended just now")
+        reply(.done, at: .max)
+        #expect(recorder.events.last?["frame"] == 5)
+        reply(.done, at: 1)
+        #expect(recorder.events.last?["frame"] == nil, "no picture is known from before that")
+    }
+
+    /// It was on its way while the step ended. Its number is higher, but it shows nothing of the step.
+    @Test func aPictureFromBeforeTheEndThatComesAfterItIsLate() throws {
+        let rig = slow(working(Recorder()))
+        rig.session.submit("Please start")
+        rig.clock.advance(by: 100)
+        let reply = try #require(rig.input.reply)
+        reply(.done, at: 1050)
+        for taken in [1040, 1050, 1051, nil] as [UInt64?] { rig.screen.give(takenAt: taken) }
+        #expect(rig.server.late == [2, 3])
+    }
+
+    /// The core that is here now must take the new field, whatever it does with it.
+    @Test func theRealCoreTakesTheNumber() throws {
+        let rig = slow(RustCore())
+        rig.session.submit("Please start")
+        rig.server.task()
+        rig.server.click("a", on: "Bar")
+        rig.clock.advance(by: 2000)
+        let reply = try #require(rig.input.reply)
+        reply(.done, at: rig.clock.nowMs)
+        let result = try #require(rig.server.sent.last { $0.track == "maximus.result" }?.payload)
+        #expect(result["id"] == "a" && result["status"] == "done" && result["frame"]?.int != nil)
+        #expect(!rig.session.hasFailed)
+    }
+
+    // MARK: A server that cannot hear
+
+    private func ready(_ voice: JSONValue?) -> ServerEvent {
+        .ready(.object(["v": 1, "epoch": 1, "resumed": true].merging(voice.map { ["voice": $0] } ?? [:]) { $1 }))
+    }
+
+    @Test func aServerThatCannotHearTurnsTheMicrophoneOff() {
+        let recorder = Recorder()
+        recorder.answers["connection"] = #"[{"effect": "bar", "state": "idle", "text": ""}]"#
+        let rig = Rig(recorder)
+        rig.session.setMicrophone(on: true)
+        rig.microphone.hear()
+        rig.server.onEvent?(.speech(.started, text: "make"))
+        let before = rig.server.samples
+        rig.server.onEvent?(ready(false))
+        #expect(rig.session.microphone == .off && !rig.microphone.isOn)
+        #expect(rig.session.problem == Session.cannotHear)
+        #expect(recorder.events.filter { $0["event"] == "speech" }.compactMap { $0["state"]?.string } == ["started", "ended"])
+        #expect(recorder.events.last { $0["event"] == "ready" }?["voice"] == nil, "the core does not know this field")
+        rig.server.onEvent?(.speech(.started, text: "go on"))
+        #expect(recorder.events.filter { $0["event"] == "speech" }.count == 2)
+        rig.session.setMicrophone(on: true)
+        #expect(rig.session.microphone == .off && !rig.microphone.isOn, "it would open for nobody")
+        #expect(rig.session.problem == Session.cannotHear)
+        rig.microphone.hear()
+        #expect(rig.server.samples == before)
+    }
+
+    /// Nobody who only types needs to hear about it.
+    @Test func whoOnlyTypesIsNotTold() {
+        let rig = Rig()
+        rig.server.onEvent?(ready(false))
+        #expect(rig.session.problem == nil)
+    }
+
+    /// The microphone rests at a password field, and would come back by itself.
+    @Test func aRestingMicrophoneDoesNotComeBackForNobody() {
+        let rig = Rig()
+        rig.session.setMicrophone(on: true)
+        rig.session.passwordField(focused: true)
+        rig.server.onEvent?(ready(false))
+        rig.session.passwordField(focused: false)
+        #expect(rig.session.microphone == .off && !rig.microphone.isOn)
+    }
+
+    @Test(arguments: [nil, true, "no", 0] as [JSONValue?]) func anyOtherServerIsTakenToHear(_ voice: JSONValue?) {
+        let rig = Rig()
+        rig.session.setMicrophone(on: true)
+        rig.server.onEvent?(ready(voice))
+        rig.microphone.hear()
+        #expect(rig.session.microphone == .on && rig.server.samples > 0 && rig.session.problem == nil)
+    }
+
+    /// The person may have set up a voice since, or entered another server.
+    @Test func itCountsForOneConnection() {
+        let rig = Rig()
+        rig.server.onEvent?(ready(false))
+        rig.server.onEvent?(.connection(up: false))
+        rig.session.setMicrophone(on: true)
+        #expect(rig.session.microphone == .on, "the next connection may lead to a server that hears")
+        rig.server.onEvent?(.connection(up: true))
+        rig.server.onEvent?(ready(nil))
+        rig.microphone.hear()
+        #expect(rig.session.microphone == .on && rig.server.samples > 0)
     }
 
     /// It was quiet for long enough while there was no connection, and then the person began to speak.
@@ -670,7 +814,7 @@ private let extremes: [Double] = [
             checks.append(check)
             if answers { reply(check.app == nil ? .nothing : Self.notes) }
         }
-        func perform(_ action: Action, expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void) {
+        func perform(_ action: Action, expecting: ControlReading?, reply: StepReply) {
             performed.append((action, expecting))
             reply(.done)
         }

@@ -20,6 +20,8 @@ import Testing
     }
 
     @Test func everyEndOfAConnectionIsFollowedByAnother() {
-        for reason in [CloseReason.requested, .receiveOverflow] { #expect(triesAgain(SemaforeWire.outcome(of: reason))) }
+        #expect(triesAgain(SemaforeWire.outcome(of: .requested)) && triesAgain(SemaforeWire.outcome(of: .endedByServer(code: 1001, reason: ""))))
+        // The client library ended these, so what the server did not get is sent again.
+        guard case .ended = SemaforeWire.outcome(of: .receiveOverflow) else { return #expect(Bool(false)) }
     }
 }

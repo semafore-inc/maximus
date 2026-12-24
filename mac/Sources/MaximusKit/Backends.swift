@@ -11,12 +11,17 @@ public struct CapturedFrame: Sendable {
     /// Areas that differ from the last picture, in the picture's pixels. Empty for a full picture.
     public let changed: [CGRect]
     public let isFull: Bool
-    public init(number: Int, display: Int, image: CGImage, changed: [CGRect], isFull: Bool) {
+    /// When the screen looked like this, on the device's clock, if the system says so. It can take a while to get here.
+    public let takenAt: UInt64?
+    /// It was taken before the last step ended, and only came after that. So it does not show what the step did.
+    public var isLate = false
+    public init(number: Int, display: Int, image: CGImage, changed: [CGRect], isFull: Bool, takenAt: UInt64? = nil) {
         self.number = number
         self.display = display
         self.image = image
         self.changed = changed
         self.isFull = isFull
+        self.takenAt = takenAt
     }
 }
 
@@ -41,10 +46,17 @@ public struct CapturedFrame: Sendable {
     func read(_ check: TargetCheck, reply: @escaping @MainActor (ControlReading) -> Void)
 }
 
+/// Says how a step ended, and when its last input was sent, on the device's clock. Without a time, it ended just now.
+public struct StepReply: Sendable {
+    private let tell: @MainActor (Outcome, UInt64?) -> Void
+    public init(_ tell: @escaping @MainActor (Outcome, UInt64?) -> Void) { self.tell = tell }
+    @MainActor public func callAsFunction(_ outcome: Outcome, at ms: UInt64? = nil) { tell(outcome, ms) }
+}
+
 @MainActor public protocol InputPerforming: AnyObject {
     /// Carries out one action if the control is still the one that was checked. Nothing is expected for actions that
     /// have no control, such as opening an app.
-    func perform(_ action: Action, expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void)
+    func perform(_ action: Action, expecting: ControlReading?, reply: StepReply)
     /// Lets go of every key and button. Once it returns, nothing from an earlier `perform` may be sent.
     func releaseAll()
 }
@@ -81,7 +93,9 @@ public enum ServerEvent: Sendable, Equatable {
 
 @MainActor public final class SystemClock: SessionClock {
     public init() {}
-    public var nowMs: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
+    public var nowMs: UInt64 { Self.now }
+    /// The same from any thread.
+    public nonisolated static var now: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
     public func at(_ ms: UInt64, _ work: @escaping @MainActor () -> Void) {
         let now = nowMs
         // A day at most. Whoever waits longer is asked again then, and no number is too large.
