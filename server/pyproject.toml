@@ -29,7 +29,7 @@ maximus-server = "maximus_server.__main__:main"
 packages = ["src/maximus_server"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "bench/tests"]
 pythonpath = ["src", "."]
 addopts = "-q --strict-markers"
 

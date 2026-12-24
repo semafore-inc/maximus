@@ -39,7 +39,7 @@ core/scripts/test-c.sh
 | `tests/settled.rs` | Which `ask` is settled when, and that settled is final |
 | `tests/denied.rs` | A no covers the same step until the person asks for something again |
 | `tests/element.rs` | A yes is for one control, and never for a window that was not read to its end |
-| `tests/silence.rs` | How long the screen may be sent to a server that says nothing |
+| `tests/silence.rs` | How long the screen may be sent to a server that says nothing, and what brings it back |
 | `tests/noise.rs` | Speech that the server ignores, and what it must leave alone |
 | `tests/properties.rs` | The rules hold for random and hostile events, judged by a separate model that was written from the contract alone |
 | `tests/roadmap.rs` | No input after Stop in 1,000 trials. Nothing consequential repeated across 200 disconnects |
@@ -59,8 +59,9 @@ core/scripts/test-c.sh
 
 If a step does not finish, the steps planned after it are cancelled.
 
-Everything the person asks for has a number, its `ask`, which is settled or not. Settled is final. The screen is sent and
-steps run only while one is unsettled or the person is speaking. [asks.rs](src/machine/asks.rs) keeps this, and the
+Everything the person asks for has a number, its `ask`, which is settled or not. Settled is final. The screen is sent
+and steps run only while one is unsettled or the person is speaking. After a long silence of the server, words alone do
+not show the screen until it answers them. [asks.rs](src/machine/asks.rs) keeps this, and the
 [contract](../contract/README.md#when-a-request-is-open) says what settles what.
 
 ### What it asks about
@@ -83,5 +84,5 @@ steps run only while one is unsettled or the person is speaking. [asks.rs](src/m
   description that a page can write.
 - An approval shows a recipient or a price only if the app sends it in `context`. Without it, the approval says so.
 - A no is for what the approval showed. If the same step shows something else, such as a clock in its text, it asks
-  again. Any new speech lifts a no, also a noise.
+  again. The server decides whether new words were a noise, so it can lift a no by claiming to work on them.
 - Text typed into a page is visible to that page at once, before Return. That counts as an edit.

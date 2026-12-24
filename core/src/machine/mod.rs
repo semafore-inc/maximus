@@ -27,7 +27,7 @@ const MAX_DISPLAYS: usize = 64;
 const MAX_PAST_TASKS: usize = 256;
 const MAX_UNSENT: usize = 1_000;
 const MAX_UNCERTAIN: usize = 64;
-/// Steps the person said no to, remembered until they ask for something again.
+/// Steps the person said no to, remembered while they have not asked for something again.
 const MAX_DENIED: usize = 64;
 /// Two Escapes this close together mean Stop.
 const ESCAPE_WINDOW_MS: u64 = 1_000;
@@ -139,13 +139,15 @@ pub struct Core {
     checks: u64,
     /// Consequential actions that may or may not have happened.
     uncertain: VecDeque<String>,
-    /// What the approvals showed that got a no since the newest request. The same is not asked about again.
-    denied: VecDeque<String>,
+    /// What the approvals showed that got a no, and the newest request at that time. The same is not asked about again.
+    denied: VecDeque<(u64, String)>,
 
     /// The request was lost with the connection, and the person has to repeat it.
     ask_again: bool,
-    /// How long the server has said nothing while a request was open.
+    /// How long the server has said nothing while the screen was sent.
     silent_ms: u64,
+    /// It was silent for too long, and has not answered anything newer since.
+    unreachable: bool,
     last_input: Option<u64>,
     takeover_sent: bool,
     last_escape: Option<u64>,
@@ -201,6 +203,7 @@ impl Core {
             denied: VecDeque::new(),
             ask_again: false,
             silent_ms: 0,
+            unreachable: false,
             last_input: None,
             takeover_sent: false,
             last_escape: None,
@@ -241,6 +244,7 @@ impl Core {
             if !self.asks.is_open() {
                 self.denied.clear();
             }
+            self.note_silence();
             self.refresh();
         }
         Value::Array(std::mem::take(&mut self.out)).to_string()

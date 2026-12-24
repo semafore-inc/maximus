@@ -61,11 +61,23 @@ def test_a_noise_has_no_words():
     asks = Asks()
     asks.opened(1, 0.0)
     asks.opened(2, 5.0)
-    asks.expire(1.0)
+    asks.expire(1.0, patience=1.0, silence=12.0)
     assert (asks.heard, asks.not_ours) == (None, (1,))
-    assert asks.oldest_silent() == 5.0
+    assert asks.next_noise(patience=1.0, silence=12.0) == 6.0
     asks.ignored(1)
     assert asks.not_ours == ()
+
+
+def test_somebody_who_still_says_um_is_not_a_noise_yet():
+    asks = Asks()
+    asks.opened(1, 0.0)
+    asks.noise("u1", 0.5, final=False)
+    asks.noise("u1", 9.0, final=False)
+    asks.expire(20.0, patience=6.0, silence=12.0)
+    assert asks.not_ours == ()
+    asks.words("u1", 20.5)
+    asks.finished("u1")
+    assert asks.heard == 1
 
 
 # ---- in a session
@@ -193,14 +205,16 @@ def test_what_was_ignored_is_told_again_after_a_reconnection():
 
 
 def test_a_noise_without_work_is_answered_late():
-    """The device closes the request by itself before that. The person may still be speaking."""
+    """The person may still be speaking, so until then the device only hears that somebody is there."""
 
     async def scene(s):
         asked(s, 1)
 
     s = play(scene, seconds=40)
-    assert tasks(s) == [("ignored", 1)]
-    assert 20 < s.events[0][0] < 30
+    assert tasks(s)[-1] == ("ignored", 1)
+    assert set(tasks(s)[:-1]) == {("listening", 1)}
+    assert s.events[0][0] < 8
+    assert 20 < s.events[-1][0] < 30
 
 
 def test_a_noise_during_work_keeps_the_work():

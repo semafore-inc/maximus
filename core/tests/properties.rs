@@ -44,7 +44,7 @@ struct Witness {
     covered: HashSet<String>,
     /// What each question showed, and what got a no since the newest request.
     shown: HashMap<String, Value>,
-    denied: Vec<Value>,
+    denied: Vec<(u64, Value)>,
 }
 
 impl Witness {
@@ -95,7 +95,12 @@ impl Witness {
         self.remember_the_end(event);
         let newest = self.asks.newest();
         self.asks.before(event, now);
-        if self.asks.newest() != newest {
+        if self.asks.newest() != newest && event["event"] != "speech" {
+            self.denied.clear();
+        }
+        let answered = self.asks.answered;
+        self.denied.retain(|(made, _)| *made >= answered);
+        if !self.asks.is_open() {
             self.denied.clear();
         }
         match event["event"].as_str().unwrap() {
@@ -127,10 +132,11 @@ impl Witness {
             let mut details = effect["details"].as_array().unwrap().clone();
             details.retain(|row| row["name"] != "Careful");
             let shown = json!([effect["summary"], details]);
-            prop_assert!(!self.denied.contains(&shown), "asked again after a no: {}", shown);
+            prop_assert!(!self.denied.iter().any(|(_, no)| *no == shown), "asked again after a no: {}", shown);
             self.shown.insert(effect["approval"].as_str().unwrap().to_owned(), shown);
         } else if result["reason"] == "person_said_no" {
-            self.denied.extend(self.shown.get(event["approval"].as_str().unwrap()).cloned());
+            let shown = self.shown.get(event["approval"].as_str().unwrap()).cloned();
+            self.denied.extend(shown.map(|shown| (self.asks.newest(), shown)));
         } else if result["reason"] == "already_denied" {
             DENIED.fetch_add(1, Ordering::Relaxed);
             // It has to be about this control in this app. The model does not know what else would be shown.
@@ -139,7 +145,11 @@ impl Witness {
                 Some(words) => shown[0].as_str().unwrap().contains(words),
             };
             let same = |shown: &Value| named(shown, "label") && named(shown, "app");
-            prop_assert!(result["status"] == "denied" && self.denied.iter().any(same), "nobody said no to {}", result);
+            prop_assert!(
+                result["status"] == "denied" && self.denied.iter().any(|(_, no)| same(no)),
+                "nobody said no to {}",
+                result
+            );
         }
         Ok(())
     }

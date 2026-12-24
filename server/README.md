@@ -122,9 +122,11 @@ Messages between the server and the device follow the [contract](../contract/REA
   what it writes again in its next answer is sent. "Don't open it and delete it" refuses both.
 - **Half a sentence never becomes a whole one.** If the end does not come, because of a lost connection, a gap, silence or
   an empty end, the server asks for it again. That request gets only `asking` or `failed`, and earlier work gets no step
-  either until the person says something new. An empty update, "um", "thanks" or the end of another sentence that was
-  known already is not something new. A whole sentence that began after the unfinished one is. One place checks this for
-  everything that is sent. What an unfinished sentence named, such as deleting, has to be asked for again.
+  either until the person has finished saying something new. A whole sentence that began after the unfinished one is new.
+  An empty update, "um", "okay" or the end of another sentence that was known already is not, and neither is what
+  recognisers make up in a silence, such as "Thank you for watching." The list for that (`noises.py`) is mostly English,
+  and can never be complete. One place checks this for everything that is sent. What an unfinished sentence named, such as
+  deleting, has to be asked for again.
 - **Side talk covers only what the model has read.** If the sentence goes on, or gets a "wait", it is read again as a
   whole.
 - **Some steps wait for the end of the sentence,** such as sending, closing or deleting, and everything that presses
@@ -141,7 +143,8 @@ Messages between the server and the device follow the [contract](../contract/REA
   `failed`.
 - **New words get `listening` at once,** before the model or a picture. After a silence the device shows no screen until
   the server has said something. It claims nothing: the words are not shown, and can still be `ignored`. A noise, "um" or
-  "hey" gets no such answer, and neither do words whose end was lost.
+  "hey" gets it after 6 seconds, so that the device does not take the server for unreachable. Words whose end was lost get
+  none.
 - **Nobody waits for ever.** A finished request gets an answer within seconds, even if the model is slow or unsure. If the
   model breaks or falls silent, the request ends as `failed`. While
   a request is open, the server says every 15 seconds that it is still there.

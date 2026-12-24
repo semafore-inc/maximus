@@ -1,20 +1,23 @@
 """The door in front of the live server: it lets in only those who know the token.
 
 semafore has no sign-in of its own. So it listens where only this computer can reach it, and this door listens
-in its place. It reads the first request of a connection and passes the connection on if the token is right.
-Then it reads the name of the new session, because only sessions that came this way are served. After that it
-only carries bytes.
+in its place. It reads the first request of a connection. If the token is right, it asks the runtime for a
+session in its own words, and lets the device speak only once that is open: the runtime answers other
+requests too, which are not for outside. Then it reads the name of the new session, because only sessions
+that came this way are served. After that it only carries bytes.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import hashlib
 import hmac
 import ipaddress
 import logging
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable, Coroutine
+from typing import Any
 
 import semafore as sf
 
@@ -26,6 +29,13 @@ log = logging.getLogger("maximus.door")
 
 HEAD_BYTES = 16 * 1024
 HEAD_SECONDS = 10.0
+#: How long the runtime may take to open a session.
+OPENING_SECONDS = 10.0
+#: How long somebody may take nothing of what waits for them, and how long the rest may take at the end.
+STALLED_SECONDS = 30.0
+CLOSING_SECONDS = 2.0
+#: The only address behind the door that a device needs. The runtime has others, for this computer alone.
+PATH = "/agent"
 #: Connections that have not shown a token yet. When there are more, the oldest has to go: whoever knows the
 #: token shows it at once.
 STRANGERS = 100
@@ -36,6 +46,7 @@ _NO = b"HTTP/1.1 %s\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
 _UNAUTHORIZED = _NO % b"401 Unauthorized\r\nwww-authenticate: Bearer"
 _BAD = _NO % b"400 Bad Request"
 _NOT_FOUND = _NO % b"404 Not Found"
+_NO_SESSION = _NO % b"502 Bad Gateway"
 
 
 def is_only_here(host: str) -> bool:
@@ -74,10 +85,34 @@ class _Head:
 
     @property
     def opens_a_socket(self) -> bool:
-        """Whether this asks for a WebSocket and brings nothing else that could hide a second request."""
+        """Whether this is a whole request for a WebSocket. After any other, the runtime waits for more."""
         upgrade = [value.lower() for value in self.all("upgrade")]
+        connection = [part.strip().lower() for value in self.all("connection") for part in value.split(",")]
         body = self.all("content-length") + self.all("transfer-encoding")
-        return self.method == "GET" and upgrade == ["websocket"] and not body
+        keys = self.all("sec-websocket-key")
+        whole = len(keys) == 1 and _is_key(keys[0]) and self.all("sec-websocket-version") == ["13"]
+        asks = self.method == "GET" and upgrade == ["websocket"] and "upgrade" in connection
+        return asks and whole and not body
+
+    def for_the_runtime(self) -> bytes:
+        """The request that goes on. Nothing of what the device wrote is in it, except the key.
+
+        Its other headers stay here. One could name the session of somebody else, and one is the token.
+        """
+        (key,) = self.all("sec-websocket-key")
+        return (
+            f"GET {PATH} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n\r\n"
+        ).encode("ascii")
+
+
+def _is_key(text: str) -> bool:
+    """Whether this is a WebSocket key: sixteen bytes in base64, written in the one right way."""
+    try:
+        key = base64.b64decode(text, validate=True)
+    except ValueError:
+        return False
+    return len(key) == 16 and base64.b64encode(key).decode("ascii") == text
 
 
 def _digest(text: str) -> bytes:
@@ -85,17 +120,19 @@ def _digest(text: str) -> bytes:
 
 
 class Doorkeeper:
-    """Answers new connections. ``token`` is kept only as a digest."""
+    """Answers new connections. ``token`` is kept only as a digest. Without one, everybody may come in."""
 
-    def __init__(self, token: str, port: int, guests: Guests) -> None:
-        self._expected = _digest(token)
+    def __init__(self, token: str | None, port: int, guests: Guests) -> None:
+        self._expected = None if token is None else _digest(token)
         self._port = port
         self._guests = guests
         self._strangers: tuple[asyncio.StreamWriter, ...] = ()  # the oldest first
-        self._all: frozenset[asyncio.StreamWriter] = frozenset()
+        self._all: frozenset[asyncio.StreamWriter] = frozenset()  # until they are really closed
+        self._closed = False
 
     def close(self) -> None:
-        """Ends every connection at once."""
+        """Ends every connection at once, also one that comes only now."""
+        self._closed = True
         for writer in self._all:
             writer.transport.abort()
 
@@ -106,6 +143,8 @@ class Doorkeeper:
         self._strangers = self._strangers[-(STRANGERS - 1) :] if STRANGERS > 1 else ()
 
     def _knows(self, head: _Head) -> bool:
+        if self._expected is None:
+            return True  # the operator has said so by name
         given = head.all("authorization")
         scheme, _, token = given[0].partition(" ") if len(given) == 1 else ("", "", "")
         # Digests have one length, so the time says nothing about the token or how long it is.
@@ -114,24 +153,27 @@ class Doorkeeper:
 
     async def answer(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """One connection, from its first byte to its last."""
+        if self._closed:
+            writer.transport.abort()
+            return
         self._all = self._all | {writer}
         self._make_room()
         self._strangers = (*self._strangers, writer)
         try:
-            raw, refusal = await self._first_request(reader)
+            head, refusal = await self._first_request(reader)
             self._strangers = tuple(w for w in self._strangers if w is not writer)
-            if raw is None:
-                await _reply(writer, refusal)
+            if head is None:
+                await _send(writer, refusal)
             else:
-                await self._pass_on(raw, reader, writer)
+                await self._pass_on(head, reader, writer)
         except (OSError, asyncio.IncompleteReadError):
             log.debug("a connection ended early")
         finally:
             self._strangers = tuple(w for w in self._strangers if w is not writer)
+            await _let_go(writer)
             self._all = self._all - {writer}
-            writer.close()
 
-    async def _first_request(self, reader: asyncio.StreamReader) -> tuple[bytes | None, bytes]:
+    async def _first_request(self, reader: asyncio.StreamReader) -> tuple[_Head | None, bytes]:
         """The request to pass on, or ``None`` and the answer to give instead."""
         try:
             async with asyncio.timeout(HEAD_SECONDS):
@@ -144,64 +186,119 @@ class Doorkeeper:
         if not self._knows(head):
             log.warning("refused a connection without the right token")
             return None, _UNAUTHORIZED
-        return (raw, b"") if head.opens_a_socket else (None, _NOT_FOUND)
+        if head.path != PATH or not head.opens_a_socket:
+            return None, _NOT_FOUND
+        return head, b""
 
-    async def _pass_on(self, raw: bytes, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def _pass_on(self, head: _Head, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Opens a session, and carries its bytes until one side is gone.
+
+        Before the runtime has opened it, whatever the device sends would be another request, and could reach
+        what is only for this computer, such as the sessions of others. So nothing of that is passed on.
+        """
         inner_reader, inner_writer = await asyncio.open_connection("127.0.0.1", self._port)
-        inner_writer.write(raw)
-        ways = [
-            asyncio.create_task(_carry(reader, inner_writer)),
-            asyncio.create_task(self._carry_out(inner_reader, writer)),
-        ]
-        try:
-            # When one side is gone, the other has nobody to talk to.
-            await asyncio.wait(ways, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            for way in ways:
-                way.cancel()
-            await asyncio.gather(*ways, return_exceptions=True)
-            inner_writer.close()
-
-    async def _carry_out(self, inner: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        """What the runtime answers. The device can say nothing in a session before it knows the name."""
         names: list[str] = []
 
         def found(name: str) -> None:
             names.append(name)
             self._guests.let_in(name)
 
+        early = asyncio.create_task(reader.read(_CHUNK))
         try:
-            with contextlib.suppress(OSError):
-                async with contextlib.aclosing(answer_of(inner, found)) as pieces:
-                    async for piece in pieces:
-                        writer.write(piece)
-                        await writer.drain()
-                if not names:
+            inner_writer.write(head.for_the_runtime())
+            async with contextlib.aclosing(answer_of(inner_reader, found)) as pieces:
+                opened = await _opening(pieces)
+                if early.done():
+                    log.warning("refused a connection that did not wait for its session")
+                    await _send(writer, _BAD)
+                elif opened is None:
                     log.warning("the runtime opened no session for a connection")
-                await _carry(inner, writer)
+                    await _send(writer, _NO_SESSION)
+                else:
+                    await _send(writer, opened)
+                    await _either(
+                        _carry_in(early, reader, inner_writer), _carry_out(pieces, inner_reader, writer)
+                    )
         finally:
             for name in names:
                 self._guests.left(name)
+            early.cancel()
+            await asyncio.gather(early, return_exceptions=True)
+            inner_writer.close()
 
 
-async def _reply(writer: asyncio.StreamWriter, answer: bytes) -> None:
-    writer.write(answer)
-    await writer.drain()
+async def _opening(pieces: AsyncGenerator[bytes, None]) -> bytes | None:
+    """The runtime's first answer, if it opened a session."""
+    with contextlib.suppress(TimeoutError, StopAsyncIteration):
+        async with asyncio.timeout(OPENING_SECONDS):
+            first = await anext(pieces)
+        if first.startswith(b"HTTP/1.1 101 ") and first.endswith(b"\r\n\r\n"):
+            return first
+    return None
+
+
+async def _either(*ways: Coroutine[Any, Any, None]) -> None:
+    """When one side is gone, the other has nobody to talk to."""
+    tasks = [asyncio.create_task(way) for way in ways]
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def _send(writer: asyncio.StreamWriter, data: bytes) -> None:
+    """Raises ``TimeoutError``, which is an ``OSError``, if the other side takes nothing any more."""
+    writer.write(data)
+    async with asyncio.timeout(STALLED_SECONDS):
+        await writer.drain()
+
+
+async def _let_go(writer: asyncio.StreamWriter) -> None:
+    """Closes a connection. What was sent last may still arrive, but nobody keeps it open by not reading."""
+    writer.close()
+    try:
+        async with asyncio.timeout(CLOSING_SECONDS):
+            await writer.wait_closed()
+    except OSError:
+        log.debug("a connection was cut, because the other side took nothing or was gone")
+    finally:
+        writer.transport.abort()
 
 
 async def _carry(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
     with contextlib.suppress(OSError):
         while data := await reader.read(_CHUNK):
-            writer.write(data)
-            await writer.drain()
+            await _send(writer, data)
+
+
+async def _carry_in(
+    first: asyncio.Task[bytes], reader: asyncio.StreamReader, inner: asyncio.StreamWriter
+) -> None:
+    """What the device says, once its session is open."""
+    with contextlib.suppress(OSError):
+        if data := await first:
+            await _send(inner, data)
+            await _carry(reader, inner)
+
+
+async def _carry_out(
+    pieces: AsyncGenerator[bytes, None], inner: asyncio.StreamReader, writer: asyncio.StreamWriter
+) -> None:
+    """What the runtime answers. The device can say nothing in a session before it knows the name."""
+    with contextlib.suppress(OSError):
+        async for piece in pieces:
+            await _send(writer, piece)
+        await _carry(inner, writer)
 
 
 async def serve(
     agent: MaximusAgent, host: str, port: int, door: Door, *, ready: Callable[[int], None] | None = None
 ) -> None:
-    """Serves ``agent`` until cancelled. With a token, only behind the door. ``ready`` is told the port."""
+    """Serves ``agent`` until cancelled. Behind the door, if others can reach it. ``ready`` gets the port."""
     check(host, door)
-    if door.token is None:
+    if door.token is None and not door.allow_everyone:
         await sf.serve(agent, host=host, port=port, ready=lambda s: ready(s.port) if ready else None)
         return
     agent.guests.only_through_the_door()
@@ -220,7 +317,8 @@ async def serve(
         keeper = Doorkeeper(door.token, await inside, agent.guests)
         async with await asyncio.start_server(keeper.answer, host, port, limit=HEAD_BYTES) as outside:
             bound = outside.sockets[0].getsockname()[1]
-            log.info("listening on %s port %d, for those who know the token", host, bound)
+            whom = "everybody" if door.token is None else "those who know the token"
+            log.info("listening on %s port %d, for %s", host, bound, whom)
             if ready is not None:
                 ready(bound)
             try:

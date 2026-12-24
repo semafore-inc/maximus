@@ -27,7 +27,8 @@ Whoever can connect can use your GPU. So the server has a simple rule:
 
 Each connection must carry the header `Authorization: Bearer <token>`. The server reads the token from the environment
 only, never prints it, and compares it in a time that says nothing about it. `GET /health` answers without a token and
-says only that the server runs.
+says only that the server runs. Except on `127.0.0.1` without a token, `/agent` is the only other address that answers, and
+only to a request for a WebSocket.
 
 A token does not hide anything on the way. **Over a network, use encryption too:** the SSH tunnel or the door below. With
 plain `ws://`, others on the network can read the token and the pictures of your screen.
@@ -48,9 +49,11 @@ It listens on `ws://127.0.0.1:8765/agent`. Other computers cannot reach that, bu
   your screen or click anything, because only the Maximus app can. It can use your model.
 - On a computer that you share, so can every other person who is signed in.
 
-`MAXIMUS_TOKEN` works here as well, and keeps both out. Behind the door, semafore listens on a random port of `127.0.0.1`
-that other programs on this computer could find. Maximus does not answer a session that did not come through the door, so
-such a program cannot use your model. If you have set a speech recogniser, it could still send sound to that. Stop the server when you do not need it.
+`MAXIMUS_TOKEN` works here as well, and keeps both away from that address. Behind the door, semafore listens on a random
+port of `127.0.0.1` that other programs on this computer, and web pages, could find. Maximus does not answer a session that
+did not come through the door, so they cannot use your model. But semafore itself answers there without a token, also at
+addresses that are meant for its own use, and with a speech recogniser set, sound sent there reaches it. **So do not count on the token against other people on a computer that you
+share.** Stop the server when you do not need it.
 
 ## On a GPU machine, just for you
 
