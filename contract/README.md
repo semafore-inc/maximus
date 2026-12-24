@@ -76,6 +76,34 @@ run: look at the screen before trying again.
 
 Pictures and the microphone use semafore-sdk's own media tracks, named `screen` and `mic`.
 
+### Optional additions
+
+Each one may be left out. The server then falls back to what the last column says.
+
+| Track | Example | When | Without it |
+|---|---|---|---|
+| `maximus.pointer` | `{"v":1,"epoch":3,"at":8120,"display":1,"x":512,"y":340}` | The person's own pointer moved while there is a request. At most 20 a second, plus one when it comes to rest | "This one" is matched to the picture only |
+| `maximus.screen` | `{"v":1,"epoch":3,"frame":482,"display":2}` | Before a picture that is not of display 1 | The picture shows display 1 |
+| `maximus.words` | `{"v":1,"epoch":3,"utterance":"u4","text":"click this one","final":false,"words":[{"w":"click","at":8010}]}` | The device recognises speech itself, or a test plays a script. `text` is the whole utterance so far | The server turns `mic` into words |
+| `maximus.hello` | `{"v":1,"epoch":3,"resume":"<from maximus.ready>","waiting":["k3f9-a17"]}` | First, after connecting. `waiting` lists actions whose result was not delivered | The server starts with nothing remembered |
+
+The server answers `maximus.hello` with the app event `maximus.ready`:
+
+```json
+{"v": 1, "epoch": 3, "resume": "<opaque>", "resumed": true}
+```
+
+- `resume` lets a new connection continue the same task for a short time. Treat it like a password: keep it in memory
+  and never log it.
+- After resuming, the server treats every `waiting` action as `unknown`, and looks at a new picture before it proposes
+  anything.
+- `at` is milliseconds on one device clock that never goes backwards. Pictures use the same clock for their capture
+  time. This is how "this one" finds the place that was pointed at when the word was spoken.
+- The number of a picture, used as `frame`, is its sequence number on the `screen` track. Keep counting up after a
+  reconnection.
+- `id` and `task` are opaque. The server makes them unique across connections and restarts, so an old `id` is never
+  used for a new action.
+
 ## App and core
 
 The core is a state machine with no clock, threads or input and output of its own. The app gives it an event and the
