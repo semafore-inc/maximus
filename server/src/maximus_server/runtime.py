@@ -44,7 +44,10 @@ class Options:
     idle: float = 1.5  #: Quiet time before a shorter conversation is prepared.
     #: The device closes a request that is not answered within 10 s of the end of speech.
     answer: float = 4.0  #: When to answer if the model has not said anything yet.
-    no_words: float = 6.0  #: Speech that has no words after this long was a noise.
+    no_words: float = 6.0  #: Speech during work that has no words after this long was a noise.
+    #: The same without work. The device closes such a request by itself soon after the person is silent, and
+    #: until then nobody knows whether words are still to come.
+    no_words_alone: float = 25.0
     patience: float = 3.0  #: How long a finished request may stay unclear before the model has to decide.
     proof: float = 3.0  #: How long to wait for a picture that shows the last step, before saying "done".
     look: float = 3.0  #: How long to wait for a newer picture when a step may have run.

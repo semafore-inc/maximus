@@ -191,13 +191,15 @@ def test_what_was_ignored_is_told_again_after_a_reconnection():
     assert tasks(s) == [("working", 1), ("ignored", 2)]
 
 
-def test_a_noise_is_answered_in_time():
+def test_a_noise_without_work_is_answered_late():
+    """The device closes the request by itself before that. The person may still be speaking."""
+
     async def scene(s):
         asked(s, 1)
 
-    s = play(scene, seconds=9)
+    s = play(scene, seconds=40)
     assert tasks(s) == [("ignored", 1)]
-    assert s.events[0][0] < 10
+    assert 20 < s.events[0][0] < 30
 
 
 def test_a_noise_during_work_keeps_the_work():

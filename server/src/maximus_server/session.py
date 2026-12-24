@@ -49,15 +49,14 @@ class LiveSession(Worker):
             self._asks.goes_on(joined.update.utterance, self._now())
         self._take_words(joined.update, typed=False)
         if self._speech.cut and self._speech.lost:
-            self._listen_until(self.options.unheard)
+            self._ask_after(self.options.unheard)
 
     def typed(self, typed: m.Typed) -> None:
         """Text typed to Maximus. It counts as a finished sentence that is certainly for us."""
         if self._speech.cut:
             self._speaking = None  # the person goes on in writing. Speech after the gap is still joined
             if self._speech.answered(self._now()):
-                self._leave_cut_words()
-                self._speech.outlive(words=False)  # this is the whole answer
+                self._leave_cut_words()  # this is the answer
         self.counters["typed"] += 1
         name = f"typed-{self.counters['typed']}"
         if typed.ask is not None and typed.epoch >= self.epoch:
@@ -199,7 +198,6 @@ class LiveSession(Worker):
     def forget(self) -> None:
         """Forgets the conversation, the pictures and the log, and ends the request."""
         self._dismiss()
-        self._speech.outlive(words=False)
         self._drop_request()
         self._ended = self._reply = None
         self._paused = False
@@ -259,6 +257,11 @@ class LiveSession(Worker):
         elif delay is not None and self._speech.cut:
             self._silence_timer = loop.call_later(self.options.say_again, self._forget_cut)
 
+    def _ask_after(self, delay: float) -> None:
+        """Asks for a missing piece, even if nothing at all was recognised."""
+        self._listen_until(None)
+        self._silence_timer = asyncio.get_running_loop().call_later(delay, self._ask_to_repeat)
+
     def _end_speech(self, name: str) -> None:
         said = self._transcript.get(name)
         if self._speech.holds(name):
@@ -273,11 +276,13 @@ class LiveSession(Worker):
         The speech stays open: what the person says next is read together with it.
         """
         self.counters["speech_cut"] += 1
-        self._speech.asked(self._now())
         self._listen_until(None)
         self._silence_timer = asyncio.get_running_loop().call_later(self.options.say_again, self._forget_cut)
         if self.task is None:
-            return
+            if self._stopped or self._speech.name is None:
+                return
+            self._open_task(m.WordUpdate(self._speech.name, self._speech.text, False))
+        self._speech.asked(self._now())
         self._briefing.note("The end of the last sentence was not heard. The person was asked to repeat it.")
         self._announce(state="asking")
         self._say(m.Reply(UNHEARD), self.runtime.publish)
@@ -289,6 +294,8 @@ class LiveSession(Worker):
         not end it, because it was never heard to its end.
         """
         name = self._speech.name
+        if self._gate.queue:
+            self._finishing = None  # the model said it was done with a step that is now left out
         self._leave_cut_words()
         if self._speaking == name:
             self._speaking = None
@@ -308,6 +315,7 @@ class LiveSession(Worker):
         """Takes words that were never finished out of the request."""
         name = self._speech.name
         self._speech.give_up()
+        self._drop_queue()  # what waited for the end of those words may have come from them
         if self.task is not None and name in self.task.utterances:
             rest = tuple(u for u in self.task.utterances if u != name)
             self.task = replace(self.task, utterances=rest)
@@ -407,7 +415,7 @@ class LiveSession(Worker):
 
     def _drop_request(self) -> None:
         self._stop_timers()
-        self._speech.outlive()  # "do not", Stop, "delete the files" is still one sentence
+        self._speech.outlive()  # "do not", Stop, "delete the files" must not delete them
         self.task = None
         self.steps = {}
         self._gate.clear()

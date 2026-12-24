@@ -133,7 +133,8 @@ class Announcer:
     def _answer_asks(self) -> None:
         """Answers what was heard to its end, or sets a time by which to do so."""
         now = self._now()
-        self._asks.expire(now - self.options.no_words)
+        patience = self._patience(now)
+        self._asks.expire(now - patience)
         self._not_for_us(*self._asks.not_ours)
         if self._asks.due:
             if self.task is None:
@@ -149,7 +150,13 @@ class Announcer:
                 return
         self._answer_by = None
         silent = self._asks.oldest_silent()
-        self._set_answer_timer(None if silent is None else silent + self.options.no_words - now + 0.01)
+        self._set_answer_timer(None if silent is None else silent + patience - now + 0.01)
+
+    def _patience(self, now: float) -> float:
+        """How long speech may stay without words. The end of work waits for the answer, on the device."""
+        alone = max(self.options.no_words, self.options.no_words_alone)
+        just_ended = self._ended is not None and now - self._ended[2] < alone
+        return self.options.no_words if self.task is not None or just_ended else alone
 
     def _answer(self) -> None:
         if self.task is not None:

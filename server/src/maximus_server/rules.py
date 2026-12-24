@@ -85,6 +85,12 @@ def has_negation(text: str) -> bool:
     return _NEGATION.search(plain(text)) is not None
 
 
+def open_negation(text: str) -> str:
+    """A "do not" at the very end, whose verb was not said yet, or an empty text."""
+    last = next((m for m in _NEGATION.finditer(plain(text)) if m.end() == len(plain(text))), None)
+    return "" if last is None or last.group(1) else last.group(0)
+
+
 def _does(action: Action) -> set[str]:
     """The verbs in our list that an action would carry out, as far as its label or keys tell."""
     if action.draws or action.kind in ("scroll", "open_app"):
