@@ -1,0 +1,20 @@
+{
+ "name": "typing_starts_a_request",
+ "why": "Someone who only types can start a request, and Maximus can see.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "use blue"
+   },
+   "expect": [
+    "send"
+   ],
+   "never": [
+    "perform",
+    "release_all"
+   ]
+  }
+ ]
+}
