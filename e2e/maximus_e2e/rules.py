@@ -256,7 +256,7 @@ class Witness:
 
     def _news(self, ask: int, name: str, rev: int, state: str) -> None:
         if state in FINISHED and not self._newest(ask):
-            if name == self.task and rev == self.revs[name]:
+            if name == self.task and rev >= self.revs[name]:
                 self.finished_ask = ask  # counts once every newer request was ignored
             return
         if name in self.past or rev < self.revs.get(name, 0):

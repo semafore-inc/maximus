@@ -80,3 +80,22 @@ def test_side_talk_while_the_last_step_is_checked_does_not_block(run):
         await s.finished(8)
 
     run(story)
+
+
+@pytest.mark.xfail(
+    raises=TimeoutError,
+    reason="core, events.rs `task_message`: for `never mind` the server sends `failed` with a higher `rev`. If a newer "
+    "`ask` has just opened, the core keeps an older `failed` only when its `rev` has not changed. It forgets this one. "
+    "After the newer `ask` is ignored the question is still there, and a yes sends the message",
+)
+def test_a_noise_right_after_never_mind_does_not_keep_the_question(run):
+    async def story(s):
+        s.person.type("send it")
+        await s.until(lambda: s.mac.question)
+        s.person.type("never mind")
+        s.mac.tell({"event": "speech", "state": "started"})  # before the server can answer
+        await asyncio.sleep(0.3)
+        s.mac.tell({"event": "speech", "state": "ended"})
+        await s.until(lambda: s.mac.question is None, 9)
+
+    run(story, "quick")

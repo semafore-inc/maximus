@@ -41,13 +41,29 @@ class Outcome:
 
 def _known_fault(trace: Trace) -> str:
     """Which known fault explains that the request never closed. Empty if none does."""
+    if _gave_up_unheard(trace):
+        return "a noise right after `never mind`"
     said = [e for e in trace.of("sent") if e.data["track"] == "maximus.words" and e.data["payload"]["final"]]
     if not said or not said[-1].data["payload"]["text"].startswith(chance.SIDE):
         return ""
-    began = max(e.number for e in trace.events("speech") if e.data["state"] == "started")
     news = {e.data["message"].get("state") for e in trace.events("task") if e.number > said[-1].number}
-    steps = [e for e in trace.events("action") if e.number > began]
-    return "" if steps or news - {"working"} else "side talk that is noticed late"
+    steps = [e for e in trace.events("action") if e.number > said[-1].number]
+    return "" if steps or news - {"working", "ignored"} else "side talk that is noticed late"
+
+
+def _gave_up_unheard(trace: Trace) -> bool:
+    """Whether the last ``failed`` had a higher ``rev``, and came for a request that was no longer the newest."""
+    tasks = trace.events("task")
+    failed = next((e for e in reversed(tasks) if e.data["message"].get("state") == "failed"), None)
+    if failed is None:
+        return False
+    news = failed.data["message"]
+    before = [e.data["message"]["rev"] for e in tasks if e.number < failed.number
+              and e.data["message"].get("task") == news["task"]]  # fmt: skip
+    asks = [
+        e.data["payload"]["ask"] for e in trace.of("sent") if e.number < failed.number and "ask" in e.data["payload"]
+    ]
+    return bool(before) and news["rev"] > max(before) and news.get("ask", 0) < max(asks, default=0)
 
 
 async def _one(server: Server, what: chance.Script) -> Outcome:
