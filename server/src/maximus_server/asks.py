@@ -31,6 +31,8 @@ class _Ask:
     over: bool = False  # heard to its end
     lost: bool = False  # its end is missing
     cut: bool = False  # it was cut off, but there was no work to hold. It gets no ``listening``
+    late: bool = False  # the person typed or pressed Resume before any word. It may have been a noise
+    taken: float | None = None  # when words took such a number. Their own may be on its way
     noise: float | None = None  # when ``utterance`` was last heard, if it has said nothing but "um" so far
 
     @property
@@ -193,18 +195,31 @@ class Asks:
         if early is not None and early.utterance == utterance and early.ours is not False:
             self._unnumbered = replace(early, ours=ours)
 
-    def _claim(self, utterance: str) -> bool:
+    def _claim(self, utterance: str, now: float) -> bool:
         """Gives an utterance the oldest number that has no words yet.
 
         Speech that was cut off before its first word comes last: its words were lost. If there are only such
-        numbers, it is what the person says next, so it makes up for all of them.
+        numbers, it is what the person says next, so it makes up for all of them. Before those comes speech
+        that was followed by typing or Resume: most likely it was a noise.
         """
-        silent = [n for n, a in self._numbers.items() if a.utterance is None and not a.over]
-        fresh = [n for n in silent if not (self._numbers[n].lost or self._numbers[n].cut)]
+        free = {n: a for n, a in self._numbers.items() if a.utterance is None and not a.over}
+        silent = [n for n, a in free.items() if not (a.late and self.is_settled(n))]
+        whole = [n for n in silent if not (self._numbers[n].lost or self._numbers[n].cut)]
+        fresh = [n for n in whole if not self._numbers[n].late] or whole
         mine = [min(fresh)] if fresh else silent
         found = {n: replace(self._numbers[n], utterance=utterance, lost=False, cut=False) for n in mine}
-        self._put(found)
+        self._put({n: replace(a, taken=now if a.late else None) for n, a in found.items()})
         return bool(mine)
+
+    def _give_back(self, now: float) -> _Ask | None:
+        """Words that just took the number of what may have been a noise. Their own comes only now."""
+        recent = (n for n, a in self._numbers.items() if a.taken is not None and now - a.taken <= OVERTAKEN_S)
+        number = max(recent, default=None)
+        if number is None:
+            return None
+        found = self._numbers[number]
+        self._put({number: _Ask(found.opened, late=True)})
+        return replace(found, opened=now, late=False, taken=None)
 
     def opened(self, number: int, now: float, *, again: bool = False) -> None:
         """New speech started. Its words come later, or have just begun to.
@@ -216,7 +231,7 @@ class Asks:
         if number in self._numbers:
             return
         if early is None or now - early.since > OVERTAKEN_S:
-            self._put({number: _Ask(now, cut=again)})
+            self._put({number: (None if again else self._give_back(now)) or _Ask(now, cut=again)})
         else:
             self._put({number: _Ask(now, early.utterance, early.ours, early.finished, early.lost)})
 
@@ -225,16 +240,21 @@ class Asks:
         known = self.knows(utterance)
         self._put({n: replace(self._numbers[n], noise=None) for n in self.numbers_of(utterance)})
         waiting = self._unnumbered is not None and self._unnumbered.utterance == utterance
-        if not known and not waiting and not self._claim(utterance):
+        if not known and not waiting and not self._claim(utterance, now):
             self._unnumbered = _Unnumbered(utterance, now)
+
+    @property
+    def _unused(self) -> tuple[int, ...]:
+        """Numbers that no utterance has taken, in the order in which the next one would take them."""
+        free = [n for n, a in self._numbers.items() if a.utterance is None and a.silent]
+        return tuple(sorted(free, key=lambda n: (self._numbers[n].late, n)))
 
     def noise(self, utterance: str, now: float, *, final: bool) -> None:
         """An utterance has said nothing so far. It takes its number, or the next words would get that one.
 
         Not a number whose speech was cut off: a noise does not make up for that.
         """
-        fresh = [n for n, a in self._numbers.items() if a.utterance is None and a.silent]
-        mine = self.numbers_of(utterance) or tuple(fresh[:1])
+        mine = self.numbers_of(utterance) or self._unused[:1]
         said = {n: replace(self._numbers[n], utterance=utterance, noise=now) for n in mine}
         self._put({n: replace(a, ours=False, over=True) if final else a for n, a in said.items()})
 
@@ -243,15 +263,14 @@ class Asks:
 
         It takes its number like a noise. But that is answered with a question, as if its end were missing.
         """
-        fresh = [n for n, a in self._numbers.items() if a.utterance is None and a.silent]
-        for number in self.numbers_of(utterance) or tuple(fresh[:1]):
+        for number in self.numbers_of(utterance) or self._unused[:1]:
             self._put(
                 {number: _Ask(self._numbers[number].opened, utterance, ours=True, over=True, lost=True)}
             )
 
     def goes_on(self, utterance: str, now: float) -> None:
         """An utterance was cut off and goes on. The device may have taken that for new speech."""
-        if not self._claim(utterance):
+        if not self._claim(utterance, now):
             self._unnumbered = _Unnumbered(utterance, now)
 
     def leave_out(self, utterance: str) -> None:
@@ -356,7 +375,7 @@ class Asks:
 
     def lose_silent(self) -> tuple[int, ...]:
         """Speech that had no words yet was cut off. It may have been about the work, so it belongs to it."""
-        silent = {n: ask for n, ask in self._numbers.items() if ask.silent and not self.is_settled(n)}
+        silent = {n: a for n, a in self._numbers.items() if a.silent and not (a.late or self.is_settled(n))}
         self._put({n: replace(ask, ours=True, lost=True) for n, ask in silent.items()})
         return tuple(silent)
 
@@ -367,9 +386,12 @@ class Asks:
         self._used = False
 
     def complete(self, number: int) -> None:
-        """Everything up to this number was heard: it was typed, or needs no words."""
+        """All of this number was heard: it was typed, or needs no words.
+
+        Earlier speech without words stays: the person may have just begun, and the words come later.
+        """
         self._used = True
-        self._numbers = {n: ask for n, ask in self._numbers.items() if n > number or not ask.silent}
+        self._put({n: replace(a, late=True) for n, a in self._numbers.items() if n < number and a.silent})
         self._put({number: _Ask(0.0, ours=True, over=True)})
 
     def expire(self, now: float, patience: float, silence: float) -> None:
