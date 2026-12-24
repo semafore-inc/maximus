@@ -1,0 +1,81 @@
+{
+ "name": "work_can_start_while_the_person_speaks",
+ "why": "The request number is known as soon as speech starts, so work need not wait for its end.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "epoch": 1,
+      "event": "asked",
+      "ask": 1
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 500,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 510,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "circle",
+     "x": 500,
+     "y": 300,
+     "from_partial": true
+    }
+   },
+   "expect": [
+    {
+     "effect": "draw",
+     "action": {
+      "kind": "circle",
+      "x": 500,
+      "y": 300
+     }
+    },
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a1",
+      "status": "done"
+     }
+    }
+   ]
+  }
+ ]
+}

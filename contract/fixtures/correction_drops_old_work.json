@@ -18,6 +18,7 @@
      "epoch": 1,
      "task": "t1",
      "rev": 1,
+     "ask": 1,
      "state": "working",
      "title": "Pie chart"
     }
@@ -32,6 +33,7 @@
      "epoch": 1,
      "task": "t1",
      "rev": 1,
+     "ask": 1,
      "id": "a1",
      "frame": 10,
      "display": 1,
@@ -60,6 +62,7 @@
      "epoch": 1,
      "task": "t1",
      "rev": 2,
+     "ask": 1,
      "state": "working",
      "title": "Bar chart"
     }
