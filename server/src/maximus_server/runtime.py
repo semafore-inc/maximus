@@ -61,4 +61,5 @@ class Options:
     max_alone: int = 80  #: Questions to the model without a word from the person before giving up.
     silence: float = 10.0  #: Speech that stops without an end counts as finished after this long.
     unheard: float = 1.0  #: How long speech with a missing piece has to clear up before we ask again.
+    say_again: float = 30.0  #: How long the person has to say it again. Then those words are left out.
     max_setbacks: int = 4  #: Steps in a row that did not work before giving up.

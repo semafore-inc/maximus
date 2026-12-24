@@ -12,6 +12,7 @@ from .briefing import Briefing
 from .checker import Checker
 from .conversation import Conversation
 from .gate import Gate
+from .joining import OneSpeech
 from .models import ActionModel
 from .prompt import ACTION_PROMPT
 from .rules import needs_finished_speech
@@ -72,6 +73,7 @@ class State(Announcer):
         self._turn: Turn | None = None
         self._paused = False
         self._speaking: str | None = None
+        self._speech = OneSpeech()
         self._ready: frozenset[str] = frozenset()  # utterances with words worth asking about now
         self._blind = 0  # times that a step was proposed again before a picture showed it
         self._go_on = False
@@ -89,6 +91,11 @@ class State(Announcer):
         self._errors = 0
         self._change_told = False
         self._last_end: str | None = "wait"
+
+    @property
+    def _unfinished(self) -> bool:
+        """Whether a sentence is still being said, or was cut off. Its end may change what it means."""
+        return self._speaking is not None or self._speech.cut
 
     def _mine(self) -> list[Step]:
         task = self.task
