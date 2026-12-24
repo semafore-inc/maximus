@@ -45,7 +45,7 @@ results ------------------------- -+                                            
 | Part | Its job |
 |---|---|
 | [`app.py`](src/maximus_server/app.py) | Connects sessions to [semafore-sdk](https://github.com/semafore-inc/semafore-sdk) and continues them after a lost connection |
-| [`session.py`](src/maximus_server/session.py), [`work.py`](src/maximus_server/work.py) | The live loop |
+| [`session.py`](src/maximus_server/session.py), [`work.py`](src/maximus_server/work.py), [`state.py`](src/maximus_server/state.py) | The live loop, and what it remembers |
 | [`hearing.py`](src/maximus_server/hearing.py) | Tells more detail from a correction, giving up and side conversation |
 | [`seeing.py`](src/maximus_server/seeing.py) | Matches "this one" to the picture and the pointer at the moment the word was spoken |
 | [`asks.py`](src/maximus_server/asks.py), [`announcer.py`](src/maximus_server/announcer.py) | Answer every numbered request in time |
@@ -83,8 +83,9 @@ Messages between the server and the device follow the [contract](../contract/REA
 ## Privacy
 
 Pictures, sound, words and typed text stay in memory. Nothing is written to disk, and logs hold only counts and reasons.
-`clear_memory` forgets the conversation at once. A session that lost its connection is kept for two minutes. The model
-server is a separate program: [SELF_HOSTING.md](SELF_HOSTING.md) says how to keep it from logging what it is sent.
+`clear_memory` forgets the conversation at once. Sessions that lost their connection are kept for two minutes, 50 at
+most. The model server is a separate program: [SELF_HOSTING.md](SELF_HOSTING.md) says how to keep it from logging what
+it is sent.
 
 ## Work on it
 
