@@ -1,0 +1,160 @@
+{
+ "name": "noise_needs_no_answer_while_work_goes_on",
+ "why": "An unfinished task keeps the request open, even if the server never answers the noise. A silent server still closes it.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "type",
+     "text": "The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. ",
+     "target": {
+      "label": "Notes",
+      "role": "text field"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": true,
+    "label": "Notes",
+    "role": "text field",
+    "secure": false,
+    "app": "Numbers",
+    "element": "el-a1"
+   },
+   "expect": [
+    {
+     "effect": "perform",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 1000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   }
+  },
+  {
+   "at": 1500,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   }
+  },
+  {
+   "at": 8000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   },
+   "never": [
+    "release_all",
+    "approval_hide",
+    "capture"
+   ]
+  },
+  {
+   "at": 11500,
+   "in": {
+    "event": "tick"
+   },
+   "never": [
+    "release_all",
+    "approval_hide",
+    "capture"
+   ]
+  },
+  {
+   "at": 12000,
+   "in": {
+    "event": "performed",
+    "id": "a1",
+    "ok": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a1",
+      "status": "done"
+     }
+    }
+   ]
+  },
+  {
+   "at": 67900,
+   "in": {
+    "event": "tick"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 68000,
+   "in": {
+    "event": "tick"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  }
+ ]
+}

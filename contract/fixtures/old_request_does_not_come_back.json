@@ -1,0 +1,107 @@
+{
+ "name": "old_request_does_not_come_back",
+ "why": "The connection was gone for an hour. The person has to ask again before the screen is sent.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "connection",
+    "up": false
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 3600000,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.hello"
+    },
+    {
+     "effect": "bar",
+     "state": "idle"
+    }
+   ],
+   "never": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 3600010,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true
+    }
+   },
+   "never": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 3600020,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart, please"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  }
+ ]
+}

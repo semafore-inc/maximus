@@ -1,6 +1,6 @@
 {
  "name": "drag_is_checked_at_both_ends",
- "why": "Dropping on the wrong place can delete or share, so an end that was not read asks.",
+ "why": "Dropping on the wrong place can delete or share. Nobody can say yes to an end that was not read, so the person does it.",
  "steps": [
   {
    "at": 0,
@@ -71,8 +71,10 @@
      "label": "Chart",
      "role": "canvas",
      "secure": false,
-     "app": "Numbers"
-    }
+     "app": "Numbers",
+     "element": "el-end"
+    },
+    "element": "el-a1"
    },
    "expect": [
     {
@@ -150,13 +152,23 @@
     "label": "Legend",
     "role": "image",
     "secure": false,
-    "app": "Numbers"
+    "app": "Numbers",
+    "element": "el-a2"
    },
    "expect": [
-    "approval_show"
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a2",
+      "status": "refused",
+      "reason": "element_unknown"
+     }
+    }
    ],
    "never": [
-    "perform"
+    "perform",
+    "approval_show"
    ]
   }
  ]

@@ -1,0 +1,75 @@
+{
+ "name": "number_lost_with_the_connection_is_sent_again",
+ "why": "The server may never have got the number of a spoken request. The core sends it again after the hello.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "event": "asked",
+      "ask": 1
+     }
+    }
+   ]
+  },
+  {
+   "at": 100,
+   "in": {
+    "event": "connection",
+    "up": false
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 200,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   }
+  },
+  {
+   "at": 300,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.hello"
+    },
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "event": "asked",
+      "ask": 1
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  }
+ ]
+}

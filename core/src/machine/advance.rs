@@ -1,8 +1,11 @@
 //! Moves the queue on, one input action at a time.
 
-use super::{CHECK_LIMIT_MS, Core, Ending, LET_GO_LIMIT_MS, MAX_UNCERTAIN, PERFORM_LIMIT_MS};
+use std::collections::VecDeque;
+
+use super::asks::Asks;
+use super::{CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_UNCERTAIN, PERFORM_LIMIT_MS};
 use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState};
-use crate::action::Kind;
+use crate::action::{Action, Kind};
 use crate::approval::{self, Approval};
 use crate::effect;
 use crate::observed::Observed;
@@ -23,12 +26,8 @@ impl Core {
         if !self.online {
             return;
         }
-        if !self.speaking && self.answer_due.is_some_and(|due| due <= self.now) {
-            self.close_request("request_unanswered");
-        }
-        if self.silence_counts() && self.silent_ms >= self.settings.request_idle_ms {
-            self.close_request("server_silent");
-        }
+        self.settle_overdue();
+        self.drop_settled("server_silent");
         if let Some(running) = self.running.take_if(|r| r.until <= self.now) {
             self.out.push(effect::release_all());
             self.finish_running(running, Ending::Unknown, "no_answer");
@@ -39,6 +38,25 @@ impl Core {
                 self.finish_first(Ending::Failed, "target_not_read");
             }
             _ => {}
+        }
+    }
+
+    /// The server gave no sign of life for so long that earlier answers no longer count.
+    pub(super) fn is_silent(&self) -> bool {
+        self.silent_ms >= self.settings.request_idle_ms
+    }
+
+    /// However much the person says or does, the screen is not sent for longer than this to a server that says nothing.
+    pub(super) fn longest_silence(&self) -> u64 {
+        self.settings.request_idle_ms.saturating_add(self.settings.request_wait_ms)
+    }
+
+    /// Settles whatever the server should have reacted to by now.
+    pub(super) fn settle_overdue(&mut self) {
+        if self.silent_ms >= self.longest_silence() {
+            self.asks.settle_all();
+        } else {
+            self.asks.settle_overdue(self.now, self.settings.request_wait_ms, self.is_silent());
         }
     }
 
@@ -54,10 +72,9 @@ impl Core {
         }
     }
 
-    /// A request is open and the server has no reason to be silent.
+    /// A server that is there reports at least every 20 seconds, also while it waits for the person.
     pub(super) fn silence_counts(&self) -> bool {
-        let kept_waiting = self.speaking || self.takeover_sent || self.question().is_some();
-        self.online && self.asked && !kept_waiting
+        self.online && self.asks.is_open()
     }
 
     /// The approval on the screen.
@@ -68,16 +85,19 @@ impl Core {
         }
     }
 
+    pub(super) fn has_steps(&self) -> bool {
+        self.running.is_some() || !self.queue.is_empty()
+    }
+
     pub(super) fn has_work(&self) -> bool {
-        let working = self.task.as_ref().is_some_and(|t| t.state == TaskState::Working);
-        working || self.running.is_some() || !self.queue.is_empty()
+        self.has_steps() || self.task.as_ref().is_some_and(|t| t.state == TaskState::Working)
     }
 
     /// Has the first action's target read, when it is due and nothing else is under way.
     fn check_first(&mut self) {
         let Some(item) = self.queue.front() else { return };
         let Stage::Waiting { until, for_silence } = item.stage else { return };
-        let not_yet = until > self.now || (for_silence && self.speaking) || self.last_input.is_some();
+        let not_yet = until > self.now || (for_silence && self.asks.is_speaking()) || self.last_input.is_some();
         if not_yet || self.running.is_some() {
             return;
         }
@@ -95,6 +115,9 @@ impl Core {
     /// Applies the safety rules to the first action, now that its real control is known.
     pub(super) fn decide(&mut self, seen: Observed) {
         let Some(item) = self.queue.front_mut() else { return };
+        if seen.has_bad_element() {
+            return self.finish_first(Ending::Refused, "bad_element");
+        }
         let level = match judge(&item.action, &seen) {
             Verdict::Refuse(reason) => return self.finish_first(Ending::Refused, reason),
             Verdict::Stale(reason) => return self.finish_first(Ending::Stale, reason),
@@ -110,7 +133,7 @@ impl Core {
             return self.finish_first(Ending::Stale, "target_changed");
         }
         if level == Level::Consequential {
-            return match (from_partial, self.speaking) {
+            return match (from_partial, self.asks.is_speaking()) {
                 (true, _) => self.finish_first(Ending::Stale, "unfinished_speech"),
                 (false, true) => self.set_stage(Stage::Waiting { until: 0, for_silence: true }),
                 (false, false) => self.ask(&seen),
@@ -118,7 +141,7 @@ impl Core {
         }
         let clear = level == Level::Navigate && item.action.clause_clear;
         let until = item.arrived.saturating_add(self.settings.edit_wait_ms);
-        if (from_partial || self.speaking) && !clear && self.now < until {
+        if (from_partial || self.asks.is_speaking()) && !clear && self.now < until {
             self.set_stage(Stage::Waiting { until, for_silence: false });
         } else {
             self.start(&seen, level);
@@ -126,10 +149,10 @@ impl Core {
     }
 
     fn ask(&mut self, seen: &Observed) {
-        if seen.too_much_context {
-            return self.finish_first(Ending::Refused, "too_much_to_review");
-        }
         let Some(item) = self.queue.front_mut() else { return };
+        if let Some(reason) = seen.reason_not_to_ask(matches!(item.action.kind, Kind::Drag { .. })) {
+            return self.finish_first(Ending::Refused, reason);
+        }
         self.approvals = self.approvals.saturating_add(1);
         let approval = Approval::new(self.approvals, &item.action, seen);
         let may_repeat = self.uncertain.contains(&approval::likeness(&item.action, seen));
@@ -210,8 +233,30 @@ impl Core {
         self.cancel_waiting(reason);
     }
 
+    /// Ends every step whose request is settled. Called whenever one may have been.
+    pub(super) fn drop_settled(&mut self, reason: &str) {
+        if !self.asks.is_open()
+            && let Some(task) = &mut self.task
+        {
+            task.state = TaskState::Finished;
+        }
+        if self.running.as_ref().is_some_and(|r| !self.asks.allows_steps(r.action.ask)) {
+            self.interrupt_running();
+            self.running.iter_mut().for_each(|r| r.outdated = true);
+        }
+        self.cancel(|asks, action| !asks.allows_steps(action.ask), reason);
+    }
+
     pub(super) fn cancel_waiting(&mut self, reason: &str) {
-        for item in std::mem::take(&mut self.queue) {
+        self.cancel(|_, _| true, reason);
+    }
+
+    fn cancel(&mut self, is_over: impl Fn(&Asks, &Action) -> bool, reason: &str) {
+        let asks = &self.asks;
+        let (over, rest) = std::mem::take(&mut self.queue).into_iter().partition(|item| is_over(asks, &item.action));
+        self.queue = rest;
+        let over: VecDeque<Item> = over;
+        for item in over {
             if let Stage::Asking { approval } = &item.stage {
                 self.out.push(effect::approval_hide(&approval.name));
             }

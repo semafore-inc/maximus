@@ -1,10 +1,11 @@
 //! The state machine: one event in, a list of effects out.
 //!
-//! `events` applies an event, `advance` moves the queue on, and `report` tells the server and the bar. Events are
-//! applied before anything moves, so a Stop, a correction or the person's own input always wins over work that became
-//! due at the same moment.
+//! `events` applies an event, `asks` knows what the person still wants, `advance` moves the queue on, and `report`
+//! tells the server and the bar. Events are applied before anything moves, so a Stop, a correction or the person's own
+//! input always wins over work that became due at the same moment.
 
 mod advance;
+mod asks;
 mod events;
 mod report;
 
@@ -12,6 +13,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::Value;
 
+use self::asks::Asks;
 use crate::action::Action;
 use crate::approval::Approval;
 use crate::effect::{self, BarState};
@@ -37,7 +39,6 @@ const PERFORM_LIMIT_PER_CHAR_MS: u64 = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TaskState {
-    Listening,
     Working,
     Finished,
 }
@@ -46,9 +47,19 @@ enum TaskState {
 struct Task {
     name: String,
     rev: u64,
+    /// The request it was last reported for.
     ask: u64,
     state: TaskState,
     title: String,
+}
+
+/// Where the person's own pointer was when the app last told. No `Debug`, so that it cannot end up in a log.
+#[derive(Clone)]
+struct Pointer {
+    at: u64,
+    display: u64,
+    x: Value,
+    y: Value,
 }
 
 #[derive(Clone, Debug)]
@@ -92,13 +103,16 @@ pub struct Core {
     now: u64,
     epoch: u64,
     told_epoch: Option<u64>,
-    /// A request is open. Only the person can open one, and nothing the server proposes counts without it.
-    asked: bool,
+    /// Only the person can ask for something, and nothing the server proposes counts without it.
+    asks: Asks,
     online: bool,
     /// A connection came up at least once.
     linked: bool,
     task: Option<Task>,
     past_tasks: VecDeque<String>,
+    /// What the server said it is listening to: the request and a title.
+    heard: Option<(u64, String)>,
+    pointer: Option<Pointer>,
     reply: String,
 
     /// The newest picture of each display.
@@ -117,19 +131,9 @@ pub struct Core {
     /// Consequential actions that may or may not have happened.
     uncertain: VecDeque<String>,
 
-    speaking: bool,
-    /// Counts the times the person asked. The server repeats the newest one it has heard.
-    ask: u64,
-    /// The first `ask` of the open request. Anything older belongs to a request that closed.
-    opened_ask: u64,
-    /// The newest `ask`, if the server on this connection hears all of it. It then survives a server that forgot.
-    fresh_ask: Option<u64>,
     /// The request was lost with the connection, and the person has to repeat it.
     ask_again: bool,
-    /// The request closes then, unless the server answers it first.
-    answer_due: Option<u64>,
-    finished_ask: Option<u64>,
-    /// How long the server has said nothing while a request was open and nothing kept it waiting.
+    /// How long the server has said nothing while a request was open.
     silent_ms: u64,
     last_input: Option<u64>,
     takeover_sent: bool,
@@ -166,11 +170,13 @@ impl Core {
             now: 0,
             epoch: 1,
             told_epoch: None,
-            asked: false,
+            asks: Asks::default(),
             online: true,
             linked: false,
             task: None,
             past_tasks: VecDeque::new(),
+            heard: None,
+            pointer: None,
             reply: String::new(),
             frames: BTreeMap::new(),
             looked_again: None,
@@ -181,13 +187,7 @@ impl Core {
             approvals: 0,
             checks: 0,
             uncertain: VecDeque::new(),
-            speaking: false,
-            ask: 0,
-            opened_ask: 0,
-            fresh_ask: None,
             ask_again: false,
-            answer_due: None,
-            finished_ask: None,
             silent_ms: 0,
             last_input: None,
             takeover_sent: false,

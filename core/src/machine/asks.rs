@@ -1,0 +1,179 @@
+//! What the person asked for. Every request has a number, its `ask`, and it is settled or not. Settled is final.
+//!
+//! The screen is sent, and steps run, only while a request is unsettled or the person is speaking.
+
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug)]
+struct Ask {
+    /// When the person had finished it, or when the connection came up after that. Not set while they still say it.
+    said: Option<u64>,
+    answered: bool,
+    /// It was typed, so its number went with the text.
+    typed: bool,
+    /// When it was made, or when the connection was lost after that.
+    since: u64,
+    /// The server on this connection gets all of it.
+    carried: bool,
+}
+
+impl Ask {
+    /// When it runs out of time.
+    fn due(&self, wait: u64, silent: bool) -> Option<u64> {
+        self.said.filter(|_| silent || !self.answered).map(|said| said.saturating_add(wait))
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Asks {
+    newest: u64,
+    unsettled: BTreeMap<u64, Ask>,
+    /// The request the person is still saying.
+    speaking: Option<u64>,
+    /// The server finished that request already. It counts once the person has said it to the end.
+    finished: Option<u64>,
+}
+
+impl Asks {
+    pub(super) fn newest(&self) -> u64 {
+        self.newest
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.is_speaking() || !self.unsettled.is_empty()
+    }
+
+    pub(super) fn is_speaking(&self) -> bool {
+        self.speaking.is_some()
+    }
+
+    pub(super) fn is_unsettled(&self, ask: Option<u64>) -> bool {
+        ask.is_some_and(|ask| self.unsettled.contains_key(&ask))
+    }
+
+    /// The server finished it, although the person is still saying it.
+    pub(super) fn is_finished(&self, ask: Option<u64>) -> bool {
+        self.finished.is_some() && ask <= self.finished
+    }
+
+    /// A step may wait, be asked about or run only while this holds for its request.
+    pub(super) fn allows_steps(&self, ask: Option<u64>) -> bool {
+        self.is_unsettled(ask) && !self.is_finished(ask)
+    }
+
+    /// The person was given this number at some time.
+    pub(super) fn was_made(&self, ask: u64) -> bool {
+        (1..=self.newest).contains(&ask)
+    }
+
+    /// What was spoken, or came from `resume`, and is still wanted.
+    pub(super) fn not_typed(&self) -> impl Iterator<Item = u64> {
+        self.unsettled.iter().filter(|(_, ask)| !ask.typed).map(|(number, _)| *number)
+    }
+
+    fn add(&mut self, ask: Ask) {
+        self.newest = self.newest.saturating_add(1);
+        self.unsettled.insert(self.newest, ask);
+    }
+
+    /// Text reaches the server in full, now or on the next connection.
+    pub(super) fn typed(&mut self, now: u64) {
+        self.add(Ask { said: Some(now), answered: false, typed: true, since: now, carried: true });
+    }
+
+    /// The person gave the computer back, which is a request to go on.
+    pub(super) fn resumed(&mut self, now: u64, carried: bool) {
+        self.add(Ask { said: Some(now), answered: false, typed: false, since: now, carried });
+    }
+
+    /// The person started to speak. Whatever they were saying before is complete.
+    pub(super) fn start_speaking(&mut self, now: u64, carried: bool) {
+        self.add(Ask { said: None, answered: false, typed: false, since: now, carried });
+        self.stop_speaking(now);
+        self.speaking = Some(self.newest);
+    }
+
+    pub(super) fn stop_speaking(&mut self, now: u64) {
+        if let Some(ask) = self.speaking.take().and_then(|ask| self.unsettled.get_mut(&ask)) {
+            ask.said = Some(now);
+        }
+        self.settle_finished();
+    }
+
+    fn settle_finished(&mut self) {
+        if let Some(finished) = self.finished.take() {
+            self.settle_up_to(finished);
+        }
+    }
+
+    /// The server reacted to this one, and so to the ones before.
+    pub(super) fn answer(&mut self, ask: u64) {
+        self.unsettled.range_mut(..=ask).for_each(|(_, ask)| ask.answered = true);
+    }
+
+    pub(super) fn settle(&mut self, ask: u64) {
+        self.unsettled.remove(&ask);
+    }
+
+    fn settle_up_to(&mut self, ask: u64) {
+        self.unsettled.retain(|other, _| *other > ask);
+    }
+
+    /// Settles this one and every earlier one, or waits until the person has said it to the end.
+    pub(super) fn finish(&mut self, ask: u64) {
+        if self.speaking == Some(ask) {
+            self.finished = Some(ask);
+        } else {
+            self.settle_up_to(ask);
+        }
+    }
+
+    /// The work goes on after all.
+    pub(super) fn forget_finish(&mut self) {
+        self.finished = None;
+    }
+
+    /// Settles what got no answer in time. From a server that went silent, an earlier answer does not count.
+    pub(super) fn settle_overdue(&mut self, now: u64, wait: u64, silent: bool) {
+        self.unsettled.retain(|_, ask| ask.due(wait, silent).is_none_or(|due| due > now));
+    }
+
+    pub(super) fn next_due(&self, wait: u64, silent: bool) -> Option<u64> {
+        self.unsettled.values().filter_map(|ask| ask.due(wait, silent)).min()
+    }
+
+    pub(super) fn settle_all(&mut self) {
+        self.lose(|_| true);
+    }
+
+    /// Settles what a server that remembers nothing cannot know.
+    pub(super) fn settle_not_carried(&mut self) {
+        self.lose(|ask| !ask.carried);
+    }
+
+    /// Settles what has waited too long for a connection.
+    pub(super) fn settle_older(&mut self, now: u64, limit: u64) {
+        self.lose(|ask| now.saturating_sub(ask.since) > limit);
+    }
+
+    /// Words that were under way are lost too, so they no longer count as speech.
+    fn lose(&mut self, is_lost: impl Fn(&Ask) -> bool) {
+        self.unsettled.retain(|_, ask| !is_lost(ask));
+        if self.is_speaking() && !self.is_unsettled(self.speaking) {
+            self.speaking = None;
+            self.settle_finished();
+        }
+    }
+
+    pub(super) fn disconnect(&mut self, now: u64) {
+        for ask in self.unsettled.values_mut() {
+            ask.since = now;
+            ask.carried = false;
+        }
+    }
+
+    /// A new connection gives the server its full time to answer.
+    pub(super) fn wait_again(&mut self, now: u64) {
+        self.unsettled.values_mut().filter_map(|ask| ask.said.as_mut()).for_each(|said| *said = now);
+    }
+}

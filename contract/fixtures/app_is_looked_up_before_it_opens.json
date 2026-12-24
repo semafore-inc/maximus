@@ -60,7 +60,8 @@
     "check": "$check",
     "found": true,
     "app": "Numbers",
-    "bundle": "com.apple.iWork.Numbers"
+    "bundle": "com.apple.iWork.Numbers",
+    "element": "app:a1"
    },
    "expect": [
     {
@@ -128,7 +129,8 @@
     "check": "$check",
     "found": true,
     "app": "System Settings",
-    "bundle": "com.apple.systempreferences"
+    "bundle": "com.apple.systempreferences",
+    "element": "app:a2"
    },
    "expect": [
     {
@@ -180,7 +182,8 @@
     "id": "a3",
     "check": "$check",
     "found": false,
-    "app": ""
+    "app": "",
+    "element": ""
    },
    "expect": [
     {
@@ -233,7 +236,8 @@
     "id": "a4",
     "check": "$check",
     "found": true,
-    "app": "cleanup.command"
+    "app": "cleanup.command",
+    "element": "app:a4"
    },
    "expect": [
     "approval_show"
