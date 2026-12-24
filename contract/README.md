@@ -145,7 +145,9 @@ checked. `ignored` means the speech was not meant for Maximus; nothing is shown.
 `dx` and `dy` are thousandths of the display's width and height, from -1000 to 1000. Positive `dy` moves down the page,
 and positive `dx` moves right.
 
-`maximus.say`: a short reply shown on the screen. A separate `speech` field is reserved for the second version.
+`maximus.say`: a short reply shown on the screen. A separate `speech` field is reserved for the second version. It is
+shown only for the current task. So the server names the task with `working` or `asking` first, also when it answers
+without a step.
 
 ```json
 {"v": 1, "epoch": 3, "task": "t1", "text": "The legend is on the right now."}
@@ -183,11 +185,15 @@ Each one may be left out. The server then falls back to what the last column say
 The server answers `maximus.hello` with the app event `maximus.ready`:
 
 ```json
-{"v": 1, "epoch": 3, "resume": "<opaque>", "resumed": true}
+{"v": 1, "epoch": 3, "resume": "<opaque>", "resumed": true, "voice": true}
 ```
 
 - `resume` lets a new connection continue the same task for a short time. Treat it like a password: keep it in memory
   and never log it.
+- `voice` is false if the server cannot turn `mic` into words. It counts for this connection. The app then sends no
+  sound, and says that the person can type instead. It also tells the core of no speech, unless it recognises the words
+  itself and sends `maximus.words`: if speech is under way, it sends the core `ended`, and after that no `started`. The
+  server answers an `ask` from speech that began before this with `ignored`. Without the field, the app takes it as true.
 - After resuming, the server treats every `waiting` action as `unknown`, and any other action it has no result for. It
   looks at a new picture before it proposes anything.
 - `at` is milliseconds on one device clock that never goes backwards. Pictures use the same clock for their capture

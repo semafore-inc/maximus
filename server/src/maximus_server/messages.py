@@ -244,9 +244,9 @@ def say_message(epoch: int, task: str, reply: Reply) -> dict[str, Any]:
     return message if reply.spoken is None else {**message, "speech": reply.spoken}
 
 
-def ready_message(epoch: int, resume: str, resumed: bool) -> dict[str, Any]:
-    """``maximus.ready``."""
-    return {"v": VERSION, "epoch": epoch, "resume": resume, "resumed": resumed}
+def ready_message(epoch: int, resume: str, resumed: bool, *, voice: bool) -> dict[str, Any]:
+    """``maximus.ready``. ``voice`` says whether the server turns the microphone into words."""
+    return {"v": VERSION, "epoch": epoch, "resume": resume, "resumed": resumed, "voice": voice}
 
 
 # ---- device to server ------------------------------------------------------------------------

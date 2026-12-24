@@ -416,7 +416,7 @@ class Worker(Prover):
         if line.verb == "say":
             turn.shown += 1
             self._said = (*self._said, text)[-20:]
-            self._say(m.Reply(text), publish)
+            self._say(m.Reply(text), publish, read=turn.read)
         elif line.verb == "title" or (
             # The change is already known, or there is nothing yet that it could change.
             line.verb == "change" and (self._change_told or not self.task.announced)

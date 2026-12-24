@@ -36,6 +36,7 @@ class WayOut:
         #: What each utterance made up for. It may turn out to be for somebody else.
         self._made_up: Mapping[str, frozenset[str]] = MappingProxyType({})
         self._last_end: tuple[object, ...] | None = None  # without its words
+        self._named: tuple[int, str] | None = None  # the epoch and the task that the device works on
 
     # ---- what it knows -----------------------------------------------------------------------
 
@@ -61,6 +62,10 @@ class WayOut:
     def allows(self, action: Action) -> bool:
         """Whether this step may go out now. A drawing does nothing, but it still answers its number."""
         return not (self._asks.lost_its_end(self._asks.current) if action.draws else self.closed)
+
+    def named(self, epoch: int) -> str | None:
+        """The task that the device was last told to work on. Only for that one does it show a reply."""
+        return self._named[1] if self._named is not None and self._named[0] == epoch else None
 
     def state(self, wanted: TaskState, ask: int | None) -> TaskState:
         """What may be said instead of ``wanted``."""
@@ -123,6 +128,8 @@ class WayOut:
         state = self.state(wanted, message.get("ask"))
         if state in ("done", "failed"):
             self._last_end = (*end[:-1], state)
+        if state in ("working", "asking"):
+            self._named = (message["epoch"], message["task"])
         publish(TASK, {**message, "state": state})
         return state
 

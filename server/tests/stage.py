@@ -86,18 +86,29 @@ def rule_breaks(events):
 
     An unfinished task must not be replaced by another one either, because that cancels its steps. The end of a
     newer number spares words that are still being spoken, so ``ignored`` may still answer those.
+
+    A reply is shown only for the task that ``working`` or ``asking`` named last, under an open number.
     """
     answered = set()
+    current = None
     breaks, settled, running, last_end, epoch, numbered = [], set(), None, None, 0, False
     for at, topic, data in events:
         ask, state = data.get("ask"), data.get("state")
         numbered = numbered or ask is not None
         if numbered and ask is None and topic in (m.TASK, m.ACTION):
             breaks.append(f"{at:.1f} s: {state or data['kind']} without a number")
+        if data.get("epoch", 0) > epoch:
+            epoch, running, current = data["epoch"], None, None  # Stop ended it
+        if topic == m.SAY and numbered and data["task"] != current:
+            breaks.append(f"{at:.1f} s: a reply for {data['task']}, which is not shown")
         if topic not in (m.TASK, m.ACTION) or ask is None or data == last_end:
             continue  # an end is said again after a lost connection
-        if data["epoch"] > epoch:
-            epoch, running = data["epoch"], None  # Stop ended it
+        if (
+            last_end
+            and state in ("working", "asking")
+            and (data["task"], ask) == (last_end["task"], last_end["ask"])
+        ):
+            continue  # so is the name of its task, in case that was lost too. It changes nothing
         if ask in settled and not (state == "ignored" and ask not in answered):
             breaks.append(f"{at:.1f} s: {state or data['kind']} for {ask}, which is settled")
         elif state == "ignored":
@@ -110,7 +121,7 @@ def rule_breaks(events):
         elif topic == m.TASK and state != "listening":  # which never changes the current task
             if running is not None and running[0] != data["task"] and running[1] not in settled:
                 breaks.append(f"{at:.1f} s: {data['task']} replaces {running[0]}")
-            running = (data["task"], ask)
+            running, current = (data["task"], ask), data["task"]
     return breaks
 
 

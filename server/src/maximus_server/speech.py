@@ -7,13 +7,18 @@ needs a newer semafore than 0.1.1. :class:`FinishedSpeech` gives text only once 
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import logging
+from collections.abc import AsyncIterator, Callable
+from contextlib import aclosing
 from typing import Any, Protocol
 
 import semafore as sf
 
 from . import newer
 from .joining import Part, PartState
+from .recognisers import Recogniser, RecogniserError
+
+log = logging.getLogger("maximus.speech")
 
 #: The microphone's track. See the contract.
 MIC = "mic"
@@ -69,6 +74,31 @@ class LiveSpeech:
 
         # Every update counts: "latest" can miss the end of a sentence when the next one has begun.
         newer.on(agent, f"speech.{MIC}", keep="all")(on_words)
+
+
+def transcriber_of(recogniser: Recogniser) -> Any:
+    """The recogniser as semafore wants it. Raises like :class:`LiveSpeech` if semafore has no live speech."""
+    if not newer.HAS_LIVE_SPEECH:
+        raise newer.NeedsNewerSemafore("live speech")
+    base = vars(sf.models)["StreamingTranscriber"]  # the released semafore has no such class
+    return type("RecognisedSpeech", (_Recognised, base), {})(recogniser)
+
+
+class _Recognised:
+    def __init__(self, recogniser: Recogniser) -> None:
+        self.name = recogniser.name
+        self.sample_rate = recogniser.sample_rate
+        self._recogniser = recogniser
+
+    async def stream(self, speech: Any) -> AsyncIterator[Any]:
+        heard = vars(sf.models)["Heard"]
+        try:
+            async with aclosing(self._recogniser.hear(speech)) as texts:
+                async for text in texts:
+                    yield heard(pending=text)  # once this ends, semafore takes the last one as settled
+        except RecogniserError as error:
+            log.warning("speech was lost: %s", error)
+            raise  # semafore then reports words without an end, and nothing is done with those
 
 
 def state_of(state: str, reason: str | None) -> PartState:

@@ -46,6 +46,34 @@ def test_settings_that_are_refused(env):
     assert env.get("MAXIMUS_TOKEN", "?") not in str(bad.value)
 
 
+#: What the parts on the way would change, refuse, or take for a pattern.
+@pytest.mark.parametrize(
+    "sign", ["/", "+", "=", "*", "$", "#", "%", "{", "}", '"', "'", "`", ",", ";", ":", " ", "\t", "é", "\n"]
+)
+@pytest.mark.parametrize("place", ["{sign}{token}", "{token}{sign}x", "x{sign}{token}"])
+def test_a_token_that_does_not_work_everywhere_is_refused_at_the_start(sign, place):
+    token = place.format(sign=sign, token=TOKEN)
+    if token.strip() == TOKEN:
+        pytest.skip("only space around it")
+    with pytest.raises(BadSettings, match="letters, digits") as bad:
+        Door.from_env({"MAXIMUS_TOKEN": token})
+    assert TOKEN not in str(bad.value)
+    assert "openssl rand -hex 32" in str(bad.value)
+
+
+@pytest.mark.parametrize("token", ["0f" * 32, "Ab-._~0123456789Ab-._~0123", "x" * 24])
+def test_a_token_of_plain_characters_is_taken(token):
+    assert Door.from_env({"MAXIMUS_TOKEN": token}).token == token
+
+
+def test_a_base64_token_stops_the_program_with_a_reason(monkeypatch, capsys):
+    monkeypatch.setenv("MAXIMUS_TOKEN", "q3+/Zm9vYmFyYmF6cXV4cXV1eA==")
+    assert command.main(["--demo"]) == 2
+    said = capsys.readouterr().err
+    assert "MAXIMUS_TOKEN" in said
+    assert "q3+" not in said
+
+
 def test_the_token_is_never_shown():
     assert TOKEN not in repr(Door.from_env({"MAXIMUS_TOKEN": f" {TOKEN}\n"}))
 

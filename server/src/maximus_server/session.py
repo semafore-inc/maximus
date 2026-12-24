@@ -212,6 +212,9 @@ class LiveSession(Worker):
             if control.epoch > self.epoch:
                 self.stop_acting(control.epoch)
             return
+        if control.event == "clear_memory" and control.epoch < self.epoch:
+            self.forget()  # it may come again after a lost connection, and a Stop may have overtaken it
+            return
         if control.epoch < self.epoch:
             self.counters["control_ignored"] += 1
             return
@@ -673,8 +676,9 @@ class LiveSession(Worker):
     def _say_too_late(self, utterance: str) -> None:
         self._late = self._late - {utterance}
         self.counters["too_late"] += 1
-        task = self.task.id if self.task is not None else self._ids.task()
-        self.runtime.publish(m.SAY, m.say_message(self.epoch, task, m.Reply(UNHEARD)))
+        # The words have no open number, so they cannot name a task of their own. The last one may be over.
+        if (task := self._way_out.named(self.epoch)) is not None:
+            self.runtime.publish(m.SAY, m.say_message(self.epoch, task, m.Reply(UNHEARD)))
 
     def _respond(self, judged: Judgement, update: m.WordUpdate) -> None:
         relation = judged.relation

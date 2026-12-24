@@ -250,7 +250,7 @@ class Prover(State):
             self._maybe_check()
 
     def _complete(self, reply: m.Reply, publish: Publish) -> None:
-        self._say(reply, publish)
+        self._say(reply, publish, last=True)
         self._announce(publish, state="done")
         self._end_task("done")
 
@@ -271,7 +271,7 @@ class Prover(State):
             self._go_on = False
             self._last_end = "wait"
             return
-        self._say(m.Reply(text), publish)
+        self._say(m.Reply(text), publish, last=True)
         self._announce(publish, state="failed")
         self._end_task("failed")
 

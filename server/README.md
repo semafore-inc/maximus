@@ -35,14 +35,23 @@ To use a real model and to run it for yourself, read [SELF_HOSTING.md](SELF_HOST
 
 ## Speech from the microphone
 
-Words can come from the device, as `maximus.words`. Or the server listens to the microphone itself. **Live words need a
-newer semafore than the released 0.1.1.** With 0.1.1 the server installs and runs as usual, but `LiveSpeech` stops with
-an error that says so.
+Words can come from the device, as `maximus.words`. Or the server listens to the microphone itself. For that it needs a
+speech recogniser that you run, and its address in `MAXIMUS_SPEECH_URL`:
+[SELF_HOSTING.md](SELF_HOSTING.md#speech-from-the-microphone) says how. Without one, `maximus.ready` tells the app that
+there is no voice.
+
+**Live words need a newer semafore than the released 0.1.1.** With 0.1.1 the server starts without voice, and its log
+says why.
+
+The first recogniser is a streaming model behind vLLM's `/v1/realtime`. To add another provider, write a class with a
+name, a sample rate and one method, `hear`, and add it to `PROVIDERS` in
+[`recognisers/`](src/maximus_server/recognisers/__init__.py). In your own program, any
+`sf.models.StreamingTranscriber` works too:
 
 ```python
 from maximus_server.speech import LiveSpeech
 
-agent = build_agent(model, speech=LiveSpeech(my_transcriber))  # any sf.models.StreamingTranscriber
+agent = build_agent(model, speech=LiveSpeech(my_transcriber))
 ```
 
 **CI does not test live speech yet,** because it runs with 0.1.1: the tests for it are skipped there, and each run says
@@ -86,6 +95,7 @@ results ------------------------- -+                                            
 | [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after, also when no step ran |
 | [`shorten.py`](src/maximus_server/shorten.py) | Prepares a shorter conversation in a quiet moment |
 | [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, and a scripted model |
+| [`recognisers/`](src/maximus_server/recognisers) | The interface for a speech recogniser that you run, and a client for vLLM |
 | [`speech.py`](src/maximus_server/speech.py), [`joining.py`](src/maximus_server/joining.py) | The interface for speech to text, and one sentence made from its pieces |
 | [`newer.py`](src/maximus_server/newer.py) | What only a newer semafore than 0.1.1 can do |
 | [`bench/`](bench) | [Compares action models](bench/README.md) |
@@ -140,7 +150,8 @@ Messages between the server and the device follow the [contract](../contract/REA
 
 - **"This one" with speech from the microphone.** semafore counts the time of a word from the start of the sound, and
   nothing ties that to the clock of the pictures and the pointer. It works with `maximus.words`.
-- **A real speech service.** Live speech was tested with sound and a scripted recogniser only.
+- **A real speech model.** The client for vLLM was written from the source of vLLM 0.35.0 and tested against a made-up
+  server that follows it. No real model has recognised anything yet.
 - **Other languages.** The quick rules know English only. In another language the model alone decides.
 - **More than one picture a second with semafore 0.1.1.** It accepts no more, and no picture above 256 KiB. A newer one
   takes 4 a second, of 1 MiB at most. The device reads the limits when it connects.

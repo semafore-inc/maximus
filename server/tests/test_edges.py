@@ -724,3 +724,56 @@ def test_the_first_word_of_side_talk_does_not_leave_the_work_waiting():
 
     s = play(scene, then=model, obey=False)
     assert closed(s)[-1] == ("done", 1)
+
+
+def test_a_repeated_result_does_not_take_an_old_picture_for_proof():
+    """The device sends it on a new connection, with ``frame`` 0, before it has shown anything there."""
+
+    async def scene(s):
+        s.obey = False
+        await s.say("make it a bar chart")
+        s.show()
+        s.session.disconnected()
+        s.session.reconnected(s.runtime, m.Hello(1, None, ()))
+        (step,) = s.session.steps.values()
+        s.session.result(m.Result(1, step.id, "done", 0))
+        assert s.session._not_shown() == [s.session.steps[step.id]]
+        s.shown = 0
+        s.show()
+        assert s.session._not_shown() == []
+
+    play(scene, [BAR], then="wait", first=0.1)
+
+
+def test_a_repeated_clear_memory_is_obeyed_after_a_stop():
+    """Both were sent again on a new connection, whose ``hello`` already had the newer ``epoch``."""
+
+    async def scene(s):
+        await s.say("make it a bar chart")
+        s.session.disconnected()
+        s.session.reconnected(s.runtime, m.Hello(2, None, ()))
+        assert len(s.session.log.since(0)) > 1
+        s.session.control(m.Control(1, "clear_memory"))
+        s.left = len(s.session.log.since(0))
+
+    s = play(scene, [BAR], then="wait", first=0.1)
+    assert s.left <= 1
+    assert s.session.epoch == 2
+
+
+def test_a_repeated_result_needs_a_picture_from_the_new_connection():
+    """Its ``frame`` is the last picture that left before. The numbers go on over the new connection."""
+
+    async def scene(s):
+        s.obey = False
+        await s.say("make it a bar chart")
+        s.show()
+        s.session.disconnected()
+        s.session.reconnected(s.runtime, m.Hello(1, None, ()))
+        (step,) = s.session.steps.values()
+        s.session.result(m.Result(1, step.id, "done", s.shown))
+        assert s.session._not_shown() == [s.session.steps[step.id]]
+        s.show()
+        assert s.session._not_shown() == []
+
+    play(scene, [BAR], then="wait", first=0.1)

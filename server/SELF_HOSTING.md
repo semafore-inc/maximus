@@ -12,11 +12,15 @@ Whoever can connect can use your GPU. So the server has a simple rule:
 
 - On `127.0.0.1`, the default, it starts without a token. Only programs on this computer can reach it.
 - **On any other address it does not start without a token.** The container always listens to the network, so it always
-  needs one. Set `MAXIMUS_TOKEN` to at least 24 random characters:
+  needs one. Set `MAXIMUS_TOKEN`. This makes a good one:
 
   ```bash
   openssl rand -hex 32
   ```
+
+- **A token has at least 24 characters, and only letters, digits, `-`, `.`, `_` and `~`.** Those stay the same on the
+  whole way: in the app, in the header, in `.env` and in the door below. The server does not start with any other
+  token. Base64 often has `/`, `+` or `=`, so do not use `openssl rand -base64`.
 
 - If something else already checks who connects, such as your platform's sign-in, `MAXIMUS_ALLOW_EVERYONE=yes` turns the
   rule off. Then everybody who gets as far as the server can use it.
@@ -46,8 +50,7 @@ It listens on `ws://127.0.0.1:8765/agent`. Other computers cannot reach that, bu
 
 `MAXIMUS_TOKEN` works here as well, and keeps both out. Behind the door, semafore listens on a random port of `127.0.0.1`
 that other programs on this computer could find. Maximus does not answer a session that did not come through the door, so
-such a program cannot use your model. If you have added a speech service to the server yourself, it could still send sound
-to that. Stop the server when you do not need it.
+such a program cannot use your model. If you have set a speech recogniser, it could still send sound to that. Stop the server when you do not need it.
 
 ## On a GPU machine, just for you
 
@@ -116,6 +119,52 @@ The weights stay on the disk. Add `--volumes` to remove them and the certificate
 Leave out `--profile model` and set `MAXIMUS_MODEL_URL`. Use `https://` for anything that leaves the machine, because
 the requests hold pictures of your screen.
 
+## Speech from the microphone
+
+> Not tried with a real speech model yet. The commands here come from the model card and vLLM's documentation, read on 24
+> December 2026.
+
+The server can listen to the microphone if you give it a speech recogniser that writes while a person speaks. It runs as
+a program of its own. **Without one, people can only type, and the app is told so.** This also needs a newer semafore than
+0.1.1. With 0.1.1 the server starts, leaves the recogniser alone, and says so in its log. **The container
+image has 0.1.1, so for now it has no voice**, whatever you set.
+
+The first supported kind is a model behind vLLM's
+[`/v1/realtime`](https://docs.vllm.ai/en/v0.35.0/serving/online_serving/speech_to_text/#realtime-api). vLLM 0.35.0 lists
+two:
+
+| Model | Use it? |
+|---|---|
+| [Voxtral-Mini-4B-Realtime-2602](https://huggingface.co/mistralai/Voxtral-Mini-4B-Realtime-2602) | Yes. It writes about half a second behind the voice. 13 languages, Apache-2.0, a GPU with 16 GB or more |
+| [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) | No. There, vLLM passes it the sound in pieces of 5 seconds, too late to act or to stop while somebody speaks |
+
+Start it with vLLM 0.20.0 or newer. Without `--host`, vLLM listens to the whole network:
+
+```bash
+uv pip install "vllm[audio]" "mistral-common[audio]>=1.9.0"
+```
+
+```bash
+VLLM_DISABLE_COMPILE_CACHE=1 VLLM_NO_USAGE_STATS=1 vllm serve mistralai/Voxtral-Mini-4B-Realtime-2602 \
+  --revision 8160ae27f7475eb76809dc4ac296817a05fc60e8 --tokenizer-mode mistral \
+  --compilation_config '{"cudagraph_mode": "PIECEWISE"}' --host 127.0.0.1 --port 8001
+```
+
+Then tell the live server about it:
+
+```bash
+export MAXIMUS_SPEECH_URL=http://127.0.0.1:8001/v1 MAXIMUS_SPEECH_MODEL=mistralai/Voxtral-Mini-4B-Realtime-2602
+```
+
+In a container, `127.0.0.1` is the container itself, so give it the address of the machine with the recogniser.
+
+Leave `--max-model-len` as it is. A second of speech takes 12.5 tokens, and vLLM ends the text without an error when there
+is no room left. The live server cannot tell that from the end of the sentence.
+
+Use `https://` for a recogniser on another machine, because it is sent your voice. The address holds nothing else:
+a key goes into `MAXIMUS_SPEECH_KEY`. If the recogniser breaks in the middle of a sentence, the server asks the person to
+say it again, and does nothing with the half that it heard.
+
 ## On a container platform
 
 The image is an ordinary web service. It listens on `PORT` (8765 unless set), answers `GET /health` with `200`, runs as
@@ -136,7 +185,11 @@ docker build -t maximus-server .
 | `MAXIMUS_MODEL_KEY` | The key for that server, if it has one |
 | `MAXIMUS_CHECK_MODEL` | Another model for the check after each step. Without it, the action model checks |
 | `MAXIMUS_CHECK_MODEL_URL`, `MAXIMUS_CHECK_MODEL_KEY` | Where that model is |
-| `MAXIMUS_TOKEN` | What each connection must bring. Required on every address but `127.0.0.1` |
+| `MAXIMUS_TOKEN` | What each connection must bring. Required on every address but `127.0.0.1`. At least 24 letters, digits, `-`, `.`, `_` or `~` |
+| `MAXIMUS_SPEECH_URL` | The address of your speech recogniser, ending in `/v1`. Without it, people can only type |
+| `MAXIMUS_SPEECH_MODEL` | The speech model's name, as its server knows it |
+| `MAXIMUS_SPEECH_KEY` | The key for that server, if it has one |
+| `MAXIMUS_SPEECH_PROVIDER` | What kind of server that is. Only `vllm` for now, which is also the default |
 | `MAXIMUS_ALLOW_EVERYONE` | `yes` lets everybody in without a token. For servers behind another sign-in only |
 | `SEMAFORE_HOST` | The address to listen on. `127.0.0.1` unless set, `0.0.0.0` in the container |
 | `PORT` | The port. 8765 unless set |
@@ -148,8 +201,8 @@ docker build -t maximus-server .
   `DEBUG` level, vLLM writes prompts to its log.
 - vLLM reports how it is used to its makers unless told not to. `compose.yaml` turns that off with
   `VLLM_NO_USAGE_STATS=1` and `DO_NOT_TRACK=1`. Set both when you start vLLM yourself.
-- The live server ignores proxy settings such as `HTTPS_PROXY`, so that pictures of your screen go only to the address
-  you gave.
+- The live server ignores proxy settings such as `HTTPS_PROXY`, so that pictures of your screen and your voice go only to
+  the addresses you gave.
 - vLLM keeps recent prompts in GPU memory to answer faster. They are gone when it stops, not when you choose
   "clear memory". Share a model server only with people you trust.
 - The door writes no log of requests unless you add one.

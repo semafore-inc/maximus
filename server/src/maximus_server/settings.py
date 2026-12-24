@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 
 class BadSettings(ValueError):
@@ -12,6 +14,9 @@ class BadSettings(ValueError):
 
 #: Shorter ones can be guessed. ``openssl rand -hex 32`` gives 64 characters.
 TOKEN_CHARS = 24
+#: These stay the same in a header, in the app, in ``.env`` files and in the door's own settings. Base64 does
+#: not: the app takes no ``/`` or ``=``, because the semafore client wants one word of RFC 9110.
+_TOKEN = re.compile(rf"[A-Za-z0-9._~-]{{{TOKEN_CHARS},}}")
 
 
 @dataclass(frozen=True)
@@ -26,9 +31,10 @@ class Door:
         """Reads ``MAXIMUS_TOKEN`` and ``MAXIMUS_ALLOW_EVERYONE``."""
         token = env.get("MAXIMUS_TOKEN", "").strip() or None
         everyone = env.get("MAXIMUS_ALLOW_EVERYONE", "").strip().lower()
-        if token is not None and (len(token) < TOKEN_CHARS or not (token.isascii() and token.isprintable())):
+        if token is not None and _TOKEN.fullmatch(token) is None:
             raise BadSettings(
-                f"MAXIMUS_TOKEN needs {TOKEN_CHARS} plain characters or more: openssl rand -hex 32"
+                f"MAXIMUS_TOKEN needs at least {TOKEN_CHARS} characters. Only letters, digits and - . _ ~ "
+                "work everywhere. This makes a good one: openssl rand -hex 32"
             )
         if everyone not in ("", "yes"):
             raise BadSettings("MAXIMUS_ALLOW_EVERYONE can only be yes, or not set")
@@ -71,4 +77,45 @@ class Settings:
             check,
             check_url or (url if check else None),
             get("MAXIMUS_CHECK_MODEL_KEY") or (get("MAXIMUS_MODEL_KEY") if not check_url else None),
+        )
+
+
+@dataclass(frozen=True)
+class SpeechSettings:
+    """Where the speech recogniser is that the operator runs."""
+
+    url: str
+    model: str | None = None
+    key: str | None = field(default=None, repr=False)
+    provider: str = "vllm"
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str]) -> SpeechSettings | None:
+        """Reads ``MAXIMUS_SPEECH_*``. ``None`` if there is no recogniser."""
+        url, model, key, provider = (
+            env.get(f"MAXIMUS_SPEECH_{name}", "").strip() or None
+            for name in ("URL", "MODEL", "KEY", "PROVIDER")
+        )
+        if url is None:
+            if model or key or provider:
+                raise BadSettings("the other MAXIMUS_SPEECH_ settings need MAXIMUS_SPEECH_URL")
+            return None
+        _check_speech_address(url)
+        if key is not None and not (key.isascii() and key.isprintable()):
+            raise BadSettings("MAXIMUS_SPEECH_KEY has characters that no key has")
+        return cls(url, model, key, provider or cls.provider)
+
+
+def _check_speech_address(url: str) -> None:
+    try:
+        parts = urlsplit(url)
+        usable = parts.scheme in ("http", "https", "ws", "wss") and parts.hostname and parts.port != 0
+    except ValueError:  # such as a port that is no number
+        usable = False
+    if not usable:
+        raise BadSettings("MAXIMUS_SPEECH_URL must be an address that starts with http:// or https://")
+    if parts.username or parts.password or parts.query or parts.fragment:
+        raise BadSettings(
+            "MAXIMUS_SPEECH_URL is only an address. A name, a password or a key does not belong in it. "
+            "MAXIMUS_SPEECH_KEY is for the key"
         )

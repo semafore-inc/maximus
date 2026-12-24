@@ -57,7 +57,8 @@ def started(monkeypatch):
 
     monkeypatch.setattr(command.door, "serve", serve)
     for name in ("MAXIMUS_MODEL", "MAXIMUS_MODEL_URL", "MAXIMUS_CHECK_MODEL", "MAXIMUS_TOKEN", "SEMAFORE_HOST",
-                 "MAXIMUS_ALLOW_EVERYONE", "PORT"):  # fmt: skip
+                 "MAXIMUS_ALLOW_EVERYONE", "PORT", "MAXIMUS_SPEECH_URL", "MAXIMUS_SPEECH_MODEL",
+                 "MAXIMUS_SPEECH_KEY", "MAXIMUS_SPEECH_PROVIDER"):  # fmt: skip
         monkeypatch.delenv(name, raising=False)
     return calls
 

@@ -1,0 +1,63 @@
+"""Speech to text while a person speaks, behind one small interface.
+
+To add a provider, write a class with what :class:`Recogniser` asks for and add it to :data:`PROVIDERS`. It
+needs to know nothing about sessions, turns or semafore.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator, AsyncIterable, Callable, Mapping
+from types import MappingProxyType
+from typing import Protocol
+
+from ..settings import BadSettings, SpeechSettings
+
+
+class RecogniserError(RuntimeError):
+    """There will be no complete text. The message never repeats what was said, sent or received."""
+
+
+class Recogniser(Protocol):
+    """Turns the sound of one utterance into text."""
+
+    @property
+    def name(self) -> str:
+        """Which one it is, for the log."""
+        ...
+
+    @property
+    def sample_rate(self) -> int:
+        """Of the sound that it takes, in Hz."""
+        ...
+
+    def hear(self, sound: AsyncIterable[bytes]) -> AsyncGenerator[str, None]:
+        """The whole text so far, each time that it changes. The last one is final.
+
+        ``sound`` is mono 16-bit PCM and ends with the speech. Calls may overlap. It must raise
+        :class:`RecogniserError` if it cannot tell how the speech ended, because words without their end may
+        lack a "but do not". Closing the iterator stops the work.
+        """
+        ...
+
+
+def _vllm(settings: SpeechSettings) -> Recogniser:
+    from .vllm import VllmRecogniser
+
+    if settings.model is None:
+        raise BadSettings("set MAXIMUS_SPEECH_MODEL to the name of the speech model, as its server knows it")
+    return VllmRecogniser(settings.model, settings.url, key=settings.key)
+
+
+#: What ``MAXIMUS_SPEECH_PROVIDER`` can be.
+PROVIDERS: Mapping[str, Callable[[SpeechSettings], Recogniser]] = MappingProxyType({"vllm": _vllm})
+
+
+def recogniser_from(settings: SpeechSettings) -> Recogniser:
+    """The recogniser that the operator chose."""
+    make = PROVIDERS.get(settings.provider)
+    if make is None:
+        raise BadSettings(f"MAXIMUS_SPEECH_PROVIDER can only be one of: {', '.join(sorted(PROVIDERS))}")
+    return make(settings)
+
+
+__all__ = ["PROVIDERS", "Recogniser", "RecogniserError", "recogniser_from"]

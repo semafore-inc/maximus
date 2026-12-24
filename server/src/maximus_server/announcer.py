@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 from dataclasses import replace
 from typing import NamedTuple
 
@@ -182,11 +183,20 @@ class Announcer:
         self._set_repeat_timer(None)
         self._set_answer_timer(None)
 
-    def _say(self, reply: m.Reply, publish: Publish) -> None:
+    def _say(self, reply: m.Reply, publish: Publish, *, read: Iterable[str] = (), last: bool = False) -> None:
+        """Shows a reply. ``last`` means that the request ends with it.
+
+        The device shows it only for the task that it works on. An answer without a step has none yet. It
+        answers only the words that the model has ``read``: later ones may be for somebody else.
+        """
         if self.task is not None and reply.shown:
+            if self._way_out.named(self.epoch) != self.task.id:
+                self._asks.accept(read)
+                self._announce(publish, "working", ends=self._asks.closing if last else None)
             self.log.add("said", self.task.id, self.task.rev, shown=reply.shown, spoken=reply.spoken)
             publish(m.SAY, m.say_message(self.epoch, self.task.id, reply))
-            self._reply = reply
+            # A question is not shown again after a lost connection. It may have been answered.
+            self._reply = None if self.task.state == "asking" else reply
 
     def _leave_shown(self) -> None:
         """The device keeps this task until it hears of an end or of another one."""
@@ -208,6 +218,7 @@ class Announcer:
             self._leave_shown()  # it is answered once the person has finished
             return
         self.task = replace(self.task, title="")
+        self._reply = None  # so that it is not shown again after a lost connection
         self._announce(state="ignored" if alone else "failed", ends=ends)
         if alone and began is not None:
             self._asks.ignored(began)
@@ -225,6 +236,9 @@ class Announcer:
             return
         task, ask, reply, at = self._ended
         if reply is not None and reply.shown and self._now() - at < self.options.reply_again:
+            # Its name may have been lost too. For a request that is over on the device, this does nothing.
+            message = m.task_message(self.epoch, task.id, task.rev, "working", task.title, ask)
+            self._way_out.send_task(message, self.runtime.publish)
             self.runtime.publish(m.SAY, m.say_message(self.epoch, task.id, reply))
         message = m.task_message(self.epoch, task.id, task.rev, task.state, task.title, ask)
         self._way_out.send_task(message, self.runtime.publish)

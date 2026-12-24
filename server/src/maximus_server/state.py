@@ -164,7 +164,9 @@ class State(Announcer):
 
     def _shows(self, step: Step) -> bool:
         latest = self.frames.latest
-        if step.after is not None:  # pictures from before the step ended may still be on their way
+        # Pictures from before the step ended may still be on their way. With 0, the device has shown
+        # none on this connection yet, and the ones that we have are from an earlier one.
+        if step.after:
             return latest is not None and latest.number > step.after
         return self.frames.arrivals > step.arrivals
 

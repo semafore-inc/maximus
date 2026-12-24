@@ -113,8 +113,15 @@ class Connections:
     """The live sessions of one server, and those whose connection was just lost."""
 
     def __init__(
-        self, model: ActionModel, checker: Checker | None, options: Options | None, guests: Guests
+        self,
+        model: ActionModel,
+        checker: Checker | None,
+        options: Options | None,
+        guests: Guests,
+        *,
+        voice: bool,
     ) -> None:
+        self._voice = voice
         self._guests = guests
         self._model = model
         self._checker = checker
@@ -149,7 +156,9 @@ class Connections:
         else:
             connection.live.adopt_epoch(hello.epoch)
         connection.token = secrets.token_urlsafe(24)
-        ready = m.ready_message(connection.live.epoch, connection.token, earlier is not None)
+        ready = m.ready_message(
+            connection.live.epoch, connection.token, earlier is not None, voice=self._voice
+        )
         connection.live.runtime.publish(m.READY, ready)
 
     def _take(self, token: str) -> LiveSession | None:
@@ -223,7 +232,7 @@ def build_agent(
     if speech is not None and not speech.live:
         # Without words while the person speaks, a long sentence must not be taken for a noise.
         options = replace(options or Options(), no_words=60.0)
-    connections = Connections(model, checker, options, guests)
+    connections = Connections(model, checker, options, guests, voice=speech is not None)
 
     def heard(ctx: sf.Context, part: Part) -> None:
         try:
