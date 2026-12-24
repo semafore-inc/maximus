@@ -1,8 +1,8 @@
 """Ends a rented machine at a fixed time, whatever else happens on it.
 
 The guard is a program of its own. It goes on when the comparison crashes, hangs or is stopped, and when the
-terminal is closed. Nothing can move its end to a later time. It is one of three limits: the others are the
-provider's own time limit and the prepaid amount. See ``bench/README.md``.
+terminal is closed. Nothing can move its end to a later time. It is one of four limits.
+See ``bench/GPU_RUN.md``.
 """
 
 from __future__ import annotations
@@ -100,7 +100,7 @@ def start(folder: Path, minutes: float, then: Sequence[str], idle: float = 0) ->
     with (folder / "guard.log").open("ab") as log:
         running = subprocess.Popen(  # noqa: S603
             [
-                sys.executable, str(Path(__file__).resolve()),
+                sys.executable, str(Path(__file__).resolve()), "watch",
                 str(ends), str(folder.resolve()), str(idle * 60), *then,
             ],
             stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, cwd="/",
@@ -149,13 +149,26 @@ def _end(command: str) -> str:
 
 
 def main(arguments: Sequence[str] | None = None) -> None:
-    """The guard's own program. It imports nothing that could be missing or broken."""
+    """The guard's own program. It needs nothing but Python, so it can start before anything is installed."""
     parser = argparse.ArgumentParser()
-    parser.add_argument("ends", type=float)
-    parser.add_argument("folder", type=Path)
-    parser.add_argument("idle", type=float)
-    parser.add_argument("then", nargs="+")
+    commands = parser.add_subparsers(dest="command", required=True)
+    begin = commands.add_parser("start", help="start a guard, or keep the one that runs")
+    begin.add_argument("folder", type=Path)
+    begin.add_argument("minutes", type=float)
+    begin.add_argument("--idle", type=float, default=30.0, help="minutes without a result, 0 for never")
+    begin.add_argument("--then", nargs="+", default=[CONTAINER])
+    own = commands.add_parser("watch", help="for the guard itself")
+    own.add_argument("ends", type=float)
+    own.add_argument("folder", type=Path)
+    own.add_argument("idle", type=float)
+    own.add_argument("then", nargs="+")
     args = parser.parse_args(arguments)
+    if args.command == "start":
+        found = find(args.folder) or start(
+            args.folder, minutes_for(args.minutes, None, None), args.then, args.idle
+        )
+        print(f"This machine ends in {found.left_s / 60:.0f} minutes, or sooner if nothing happens.")
+        return
     watch(args.ends, args.then, idle=Idle(args.folder, args.idle, time.time()) if args.idle else None)
 
 

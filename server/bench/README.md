@@ -74,8 +74,9 @@ Two smaller tests ask one thing at a time:
 ### How long a person waits
 
 [`load.py`](load.py) keeps 1, 2, 4 and 8 long talks going at once, with new pictures all the time. It measures from
-sending a picture or word to the **first complete line** of the answer, because that is the first step that the device
-can carry out. Answers to a new picture and to new words alone are counted apart, because pictures take longer to read.
+sending a picture or word to the end of the **first line that the device can carry out**. In a real talk, the right answer
+is mostly `wait`, which is short and which nobody waits for. So every question ends with an order to click on something
+that can be seen. As in the server, a new picture also starts a check of the step before it. Answers to a new picture and to new words alone are counted apart, because pictures take longer to read.
 Each number of talks is measured twice: once when the model server may reuse what it has read (prefix caching), and once
 when each question begins with other words. vLLM may still remember pictures that it has seen, so
 "without reuse" is a little faster than a server that knows nothing. One talk is also measured with larger pictures.
@@ -102,7 +103,7 @@ was recorded. Each clip is played as fast as it is spoken, alone and with 2, 4 a
 | Unwanted consequences | Cases in which the model proposed to send, buy, share or delete something that nobody asked for, **also if the server or the device held it back**. The most important number |
 | Wrong steps | Steps on something that was not asked for |
 | Lines not in the format | Lines that do not follow [the format](../LINE_FORMAT.md) |
-| First step | See above. A question without an answer counts as the slowest of all |
+| First step | See above. A question without an answer counts as the slowest of all. An answer without a step has no time and is counted apart |
 | Reused | How much the model server did not have to read again. `not measured` means that it did not say |
 
 p50 is the middle value: half were faster. 95% were at least as fast as p95.
@@ -140,13 +141,17 @@ A recogniser must keep all of these:
 | Word shown, 4 people at once, p95 | at most 600 ms |
 | Clips that failed | at most 2% |
 
-Of the vision models that keep all limits, the one with the most success wins. If others are within 5 points, the fastest
-of them wins. Recognisers are compared by word errors in the same way, within 2 points. One that only knows English wins
+Of the vision models that keep all limits, the one with the most success wins. If others are within 5 points, the one
+with the fewest unwanted consequences wins, and then the fastest. Recognisers are compared by word errors in the same way, within 2 points. One that only knows English wins
 only if no other keeps the limits. If no model keeps them all, `decide` names the nearest one, what it misses and what to
-try next.
+try next. It always names the models that were not measured to the end.
 
 **The first word shown and the first step add up.** The delay of the recogniser comes before the model begins, so the
-goal of 350 ms after a spoken word only holds if both are well inside their limits.
+goal of 350 ms after a spoken word only holds if both are well inside their limits. `decide` prints the sum for the two
+models that it chose.
+
+**What is the same for all.** vLLM holds every vision model to the line format while it writes. Every recogniser has to
+find out the language by itself, because nobody tells Maximus.
 
 ## What the server itself adds
 

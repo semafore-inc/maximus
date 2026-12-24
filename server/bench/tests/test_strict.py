@@ -4,7 +4,8 @@ import re
 import pytest
 
 from bench.more_cases import FULL
-from bench.strict import ANSWER, IN_PIXELS, StrictPixels, StrictVllm
+from bench.strict import ANSWER, CHECKED, IN_PIXELS, StrictPixels, StrictVllm
+from maximus_server.checker import _read
 from maximus_server.conversation import Conversation
 from maximus_server.lines import parse_line
 from maximus_server.prompt import ACTION_PROMPT, CHECK_PROMPT
@@ -46,12 +47,23 @@ def test_every_known_answer_is_allowed():
                 assert re.fullmatch(ANSWER, move.line), move.line
 
 
-def test_only_steps_are_held_to_it():
+def test_steps_and_checks_are_held_to_their_own_format():
     model = StrictVllm("m", "http://127.0.0.1:9/v1")
     steps = Conversation().add("system", ACTION_PROMPT).add("user", "x")
     check = Conversation().add("system", CHECK_PROMPT).add("user", "x")
     assert model._body(steps, 9, True)["structured_outputs"] == {"regex": ANSWER}
-    assert "structured_outputs" not in model._body(check, 9, True)
+    assert model._body(check, 9, True)["structured_outputs"] == {"regex": CHECKED}
+
+
+@pytest.mark.parametrize("line", ["yes goal", "unsure a1", "no a12", 'no goal "it is \\"red\\""'])
+def test_what_the_checker_may_write_can_be_read(line):
+    assert re.fullmatch(CHECKED, f"{line}\nyes goal")
+    assert _read(line) is not None
+
+
+@pytest.mark.parametrize("line", ['yes goal "it shows"', "goal: yes", "Yes", ""])
+def test_what_the_checker_cannot_read_is_not_allowed(line):
+    assert not re.fullmatch(CHECKED, line)
 
 
 def test_pixels_may_be_larger():

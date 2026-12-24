@@ -1,14 +1,21 @@
 # mypy: ignore-errors
 import contextlib
+import json
 import os
+import re
 import shlex
 import signal
+import subprocess
 import sys
 import time
+import tomllib
+from pathlib import Path
 
 import pytest
 
-from bench import guard
+from bench import guard, servers
+
+MACHINE = Path(guard.__file__).parent / "machine"
 
 
 @pytest.fixture
@@ -144,3 +151,43 @@ def test_a_container_is_ended_through_its_first_program(monkeypatch):
     monkeypatch.setattr(guard.os, "kill", lambda *a: asked.append(a))
     assert "asked" in guard._end(guard.CONTAINER)
     assert asked == [(1, signal.SIGTERM)]
+
+
+def test_it_starts_with_nothing_but_python_and_a_second_start_changes_nothing(tmp_path):
+    """On a new machine nothing is installed yet, and the limit has to run before that."""
+    command = [
+        sys.executable, "-I", "-S", str(Path(guard.__file__)), "start", str(tmp_path / "out"), "5", "--then", "true",
+    ]  # fmt: skip
+    first = subprocess.run(command, capture_output=True, text=True, timeout=30)  # noqa: S603
+    assert first.returncode == 0, first.stderr
+    found = guard.find(tmp_path / "out")
+    try:
+        assert 280 < found.left_s <= 300
+        again = subprocess.run(  # noqa: S603
+            [*command[:6], "60", *command[7:]], capture_output=True, text=True, timeout=30
+        )
+        assert again.returncode == 0
+        assert guard.find(tmp_path / "out") == found, "nothing moves the end"
+    finally:
+        os.kill(found.pid, signal.SIGKILL)
+
+
+def test_the_first_program_of_the_machine_is_the_timer():
+    """If the timer came after the installation, an installation that hangs would have no limit."""
+    asked = json.loads((MACHINE / "runpod.json").read_text(encoding="utf-8"))
+    assert asked["entrypoint"][0] == "timeout"
+    assert asked["cmd"][0].endswith("exec sleep infinity")
+    assert asked["restarts"] == {"policy": "NEVER", "terminateOnExit": True}
+    assert "FILL IN" in asked["stopAt"], "Runpod refuses it until somebody has set it"
+
+
+def test_the_image_of_the_machine_is_the_pinned_one():
+    asked = json.loads((MACHINE / "runpod.json").read_text(encoding="utf-8"))
+    engine = tomllib.loads((MACHINE.parent / "candidates.toml").read_text(encoding="utf-8"))["engine"]
+    assert asked["image"].endswith("@" + engine["digest"])
+
+
+def test_the_run_names_every_candidate_once():
+    script = (MACHINE / "run.sh").read_text(encoding="utf-8")
+    halves = re.findall(r"^(?:first|second)=\((.*)\)$", script, re.MULTILINE)
+    assert " ".join(halves).split() == list(servers.load())

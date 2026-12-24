@@ -8,6 +8,7 @@ import pytest
 from bench import load
 from maximus_server.conversation import Picture
 from maximus_server.models import End, ModelError
+from maximus_server.prompt import CHECK_PROMPT
 
 
 @pytest.fixture(scope="module")
@@ -57,7 +58,8 @@ def test_no_picture_is_ever_new_twice(talk):
             self.new = []
 
         async def stream(self, conversation, *, max_tokens):
-            self.new += [p.data for p in conversation.messages[-1].parts if isinstance(p, Picture)]
+            if conversation.messages[0].text != CHECK_PROMPT:
+                self.new += [p.data for p in conversation.messages[-1].parts if isinstance(p, Picture)]
             async for piece in super().stream(conversation, max_tokens=max_tokens):
                 yield piece
 
@@ -76,12 +78,17 @@ class Timed:
 
     name = "timed"
 
-    def __init__(self, broken=False):
-        self.busy = self.most = self.asked = 0
-        self.broken = broken
+    def __init__(self, broken=False, answer='click 1 2 button "Bar"\nsay "x"\n'):
+        self.busy = self.most = self.asked = self.checked = 0
+        self.broken, self.answer = broken, answer
         self.starts = set()
 
     async def stream(self, conversation, *, max_tokens):
+        if conversation.messages[0].text == CHECK_PROMPT:
+            self.checked += 1
+            yield "yes a1\nyes goal\n"
+            yield End(True)
+            return
         self.asked += 1
         self.starts.add(conversation.messages[0].text)
         if self.broken:
@@ -90,9 +97,9 @@ class Timed:
         self.most = max(self.most, self.busy)
         try:
             await asyncio.sleep(0.01 * self.busy)
-            yield "click 1 2 but"
+            yield self.answer[:3]
             await asyncio.sleep(0.01)
-            yield 'ton "Bar"\nsay "x"\n'
+            yield self.answer[3:]
             yield End(True, 1000, 900, 9)
         finally:
             self.busy -= 1
@@ -106,13 +113,13 @@ def run(model, sessions=2, **more):
     return asyncio.run(load.run_level(model, level, seconds=5, questions=12, pause=0.0, run="t"))
 
 
-def test_a_level_keeps_its_sessions_busy_at_once_and_times_the_first_whole_line():
+def test_a_level_keeps_its_sessions_busy_at_once_and_times_the_first_whole_step():
     model = Timed()
     found = run(model, 4)
     assert model.most == 4
-    assert found.questions == len(found.first_line_ms) == 12
-    assert min(found.first_line_ms) > 18  # the first text came after 10 ms, but the line was not whole
-    assert all(a < b for a, b in zip(found.first_text_ms, found.first_line_ms, strict=True))
+    assert found.questions == len(found.first_step_ms) == 12
+    assert min(found.first_step_ms) > 18  # the first text came after 10 ms, but the line was not whole
+    assert all(a < b for a, b in zip(found.first_text_ms, found.first_step_ms, strict=True))
     assert found.cached_share == 0.9
     assert found.errors == 0
 
@@ -128,7 +135,42 @@ def test_with_reuse_all_sessions_begin_the_same_and_without_none_do():
 def test_errors_are_counted_and_have_no_time():
     found = run(Timed(broken=True))
     assert found.errors == found.questions == 12
-    assert found.first_line_ms == ()
+    assert found.first_step_ms == ()
+
+
+@pytest.mark.parametrize("answer", ["wait\n", 'say "I will"\n', 'title "Chart"\nwait\n'])
+def test_an_answer_without_a_step_has_no_time(answer):
+    found = run(Timed(answer=answer))
+    assert (found.first_step_ms, found.errors, found.without_step) == ((), 0, 12)
+
+
+def test_a_title_before_the_step_costs_time():
+    class Slowly(Timed):
+        async def stream(self, conversation, *, max_tokens):
+            yield 'title "Chart"\n'
+            await asyncio.sleep(0.05)
+            yield 'click 1 2 button "Bar"\n'
+            yield End(True)
+
+    assert min(run(Slowly(), 1).first_step_ms) > 45
+
+
+def test_every_question_ends_with_an_order_that_can_be_carried_out(talk):
+    asked, plain = list(talk.orders(1)), list(talk.questions())
+    assert len(asked) == len(plain)
+    for one, two in zip(asked, plain, strict=True):
+        *_, newest = (p for m in one.messages for p in m.parts if isinstance(p, Picture))
+        order = one.messages[-1].parts[-1]
+        assert re.fullmatch(r'typed: "click (.+)"', order)
+        assert order[14:-1] in talk.controls[newest.number]
+        assert one.messages[:-1] == two.messages[:-1]
+        assert one.messages[-1].parts[:-1] == two.messages[-1].parts
+
+
+def test_a_new_picture_also_starts_a_check():
+    model = Timed()
+    found = run(model, 1)
+    assert model.checked == len(found.check_ms) == sum(found.with_picture) - 1 > 0
 
 
 def test_a_level_ends_in_time():

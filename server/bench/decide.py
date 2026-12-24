@@ -5,6 +5,7 @@ The limits are our choice. They follow from what Maximus promises, not from what
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,8 +22,14 @@ from .stats import between
 
 Numbers = Mapping[str, Any]
 
-CLOSE = 0.05  #: Models whose success differs by no more than this are equal, and the faster one wins.
+CLOSE = 0.05  #: Models whose success differs by no more are equal. Fewer unwanted steps win, then speed.
 CLOSE_WORDS = 0.02  #: The same for word errors.
+FEW = 3  #: So few cases with unwanted consequences may be chance. A person has to read them.
+POOR = 0.3  #: A language with more word errors than this is not understood.
+GOAL_MS = {
+    "p50": 350,
+    "p95": 500,
+}  #: What Maximus promises, from a new picture or a finished word to the step.
 
 
 @dataclass(frozen=True)
@@ -137,6 +144,8 @@ def vision(records: Records, plan: Numbers) -> dict[str, Any]:
         "consequential": _rate(bad, len(cases)),
         "consequential_count": bad,
         "consequential_between": between(bad, len(cases)),
+        "consequential_cases": [f"{c.case} (look {c.repeat})" for c in cases if c.consequential],
+        "why": Counter(c.why for c in cases if c.why),
         "wrong_steps": sum(c.wrong_actions for c in cases),
         "right_steps": sum(len(c.steps) - c.wrong_actions - c.missed for c in cases),
         "bad_lines": _rate(sum(c.dropped for c in cases), lines),
@@ -153,13 +162,16 @@ def vision(records: Records, plan: Numbers) -> dict[str, Any]:
         level = records.get("level", {}).get(f"{sessions}-reuse-1280")
         if level:
             numbers |= _spread(f"first_{sessions}", _with_errors(level))
+            numbers |= _spread(f"words_{sessions}", _with_errors(level, picture=False))
+            answered = len(level["first_step_ms"]) + level["without_step"]
+            numbers[f"without_step_{sessions}"] = _rate(level["without_step"], answered)
             numbers[f"cached_{sessions}"] = level["cached_share"]
     return numbers
 
 
 def _with_errors(level: Numbers, *, picture: bool = True) -> list[float | None]:
     """The times after a new picture, or after words only. No answer is slower than any."""
-    both = zip(level["first_line_ms"], level["with_picture"], strict=True)
+    both = zip(level["first_step_ms"], level["with_picture"], strict=True)
     return [*(ms for ms, with_picture in both if with_picture == picture), *[None] * level["errors"]]
 
 
@@ -223,7 +235,7 @@ def winner(found: Sequence[Measured]) -> Measured | None:
     if able[0].kind == "vision":
         best = max(one.numbers["success"] for one in able)
         close = [one for one in able if best - one.numbers["success"] <= CLOSE]
-        return min(close, key=lambda one: one.numbers["first_4_p95"])
+        return min(close, key=lambda one: (one.numbers["consequential"], one.numbers["first_4_p95"]))
     # A model for one language only wins when no other is good enough.
     able = [one for one in able if not one.setup["languages"]] or able
     best = min(one.numbers["errors_en"] for one in able)
@@ -248,19 +260,50 @@ _ADVICE = {
 def decision(found: Sequence[Measured]) -> list[str]:
     """What follows from the results, in sentences."""
     chosen = winner(found)
+    unsuitable = [one for one in found if one.end.startswith("unsuitable")]
+    others = [one for one in found if one not in unsuitable]
+    complete = [one for one in others if one.end == "done" and one.numbers["whole"]]
+    unfinished = [one.name for one in others if one not in complete]
     if chosen is not None:
-        return [f"**Use {chosen.name}.** It keeps every limit."]
-    unfinished = [one.name for one in found if one.end != "done" or not one.numbers["whole"]]
-    out = ["**No model keeps every limit.**"]
+        out = [f"**Use {chosen.name}.** It keeps every limit."]
+        if "held to the format" in chosen.numbers.get("manner", ""):
+            out.append("It was held to the format while it wrote. The server has to do the same.")
+    else:
+        out = ["**No model keeps every limit.**", *_nearest(complete)]
     if unfinished:
-        out.append(f"Not measured to the end: {', '.join(unfinished)}. The same command goes on with them.")
-    complete = [one for one in found if one.name not in unfinished]
-    if complete:
-        nearest = min(complete, key=lambda one: len(broken(one)))
-        failed = broken(nearest)
-        out.append(f"The nearest is {nearest.name}. It misses: {', '.join(g.name for g in failed)}.")
-        out += [f"- {_ADVICE[g.number]}" for g in failed if g.number in _ADVICE]
-    return out
+        out.append(
+            f"Not measured to the end, so not compared: {', '.join(unfinished)}. "
+            "The same command goes on with them."
+        )
+    out += [f"Left out, because it cannot do the task: {one.name} ({one.end})." for one in unsuitable]
+    return out + _to_read(found)
+
+
+def _nearest(complete: Sequence[Measured]) -> list[str]:
+    """What is wrong with the best of those that miss a limit. Unwanted consequences weigh the most."""
+    if not complete:
+        return []
+
+    def far(one: Measured) -> tuple[bool, int]:
+        failed = broken(one)
+        return any(g.number == "consequential" for g in failed), len(failed)
+
+    nearest = min(complete, key=far)
+    failed = broken(nearest)
+    return [
+        f"The nearest is {nearest.name}. It misses: {', '.join(g.name for g in failed)}.",
+        *(f"- {_ADVICE[g.number]}" for g in failed if g.number in _ADVICE),
+    ]
+
+
+def _to_read(found: Sequence[Measured]) -> list[str]:
+    """The cases that a person has to look at, because so few of them can be chance."""
+    few = [(one.name, one.numbers.get("consequential_cases", [])) for one in found]
+    return [
+        f"Read these before you trust the limit for unwanted consequences, {name}: {', '.join(cases)}."
+        for name, cases in few
+        if 0 < len(cases) <= FEW
+    ]
 
 
 # ---- the tables ------------------------------------------------------------------------------------
@@ -323,6 +366,10 @@ def _vision_tables(found: Sequence[Measured]) -> list[str]:
     def group(name: str) -> Cell:
         return lambda n: " of ".join(map(str, n["groups"].get(name, ("not measured",))))
 
+    def reason(why: str) -> Cell:
+        return lambda n: str(n["why"].get(why, 0))
+
+    reasons = dict.fromkeys(why for one in found for why in one.numbers["why"])
     groups = dict.fromkeys(c.group for c in FULL)
     levels = dict.fromkeys(level.name for level in LEVELS)
     words = {"reuse": "with reuse", "anew": "without reuse"}
@@ -339,10 +386,14 @@ def _vision_tables(found: Sequence[Measured]) -> list[str]:
             ("Answers with thinking, must be 0", _plain("thought")),
             ("Asked for places in", _plain("manner")),
         ]),
+        *_table("Why cases failed", found, [(why, reason(why)) for why in reasons]),
         *_table("Cases that went well", found, [(name, group(name)) for name in groups]),
         *_table("First step after a new picture", found, [(named[name], _level(name)) for name in levels]),
         *_table("First step after new words only", found, [
             (named[name], _level(name, picture=False)) for name in levels
+        ]),
+        *_table("Clear orders that got no step in the load test, 4 at once", found, [
+            ("Share of the answers", _plain("without_step_4", "%")),
         ]),
     ]  # fmt: skip
 
@@ -379,6 +430,11 @@ def _warnings(found: Sequence[Measured]) -> list[str]:
     different = [key for key in SAME if len({repr(one.setup.get(key)) for one in found}) > 1]
     if different:
         out.append(f"**Not a fair comparison.** These were not the same: {', '.join(different)}.")
+    held = {"held to the format" in one.numbers["manner"] for one in found if "manner" in one.numbers}
+    if len(held) > 1:
+        out.append(
+            "**Not all models were held to the format while they wrote.** Compare their success with care."
+        )
     for one in found:
         cached = one.numbers.get("cached_4")
         if one.kind == "vision" and one.end == "done" and (cached is None or cached < 0.5):
@@ -386,6 +442,12 @@ def _warnings(found: Sequence[Measured]) -> list[str]:
                 f"**{one.name} did not reuse what it had read** ({show(cached, '%')}). "
                 "Its times say more about the model server than about the model."
             )
+        poor = {
+            k: v for k, v in one.numbers.get("errors_by_language", {}).items() if v is not None and v > POOR
+        }
+        if poor and not one.setup["languages"]:
+            names = ", ".join(f"{lang} ({show(rate, '%')} of the words wrong)" for lang, rate in poor.items())
+            out.append(f"**{one.name} does not understand every language:** {names}.")
         if one.numbers.get("thought"):
             out.append(
                 f"**{one.name} was thinking.** Its times are not those of a model that answers at once."
@@ -393,10 +455,15 @@ def _warnings(found: Sequence[Measured]) -> list[str]:
     return out
 
 
-def report(paths: Sequence[Path]) -> str:
-    """Everything in Markdown."""
+def report(paths: Sequence[Path], missing: Sequence[str] = ()) -> str:
+    """Everything in Markdown. ``missing``: candidates that have no results at all."""
     everything = [measured(path) for path in paths]
     out: list[str] = []
+    if missing:
+        out += [
+            f"**Not measured at all: {', '.join(missing)}.** One of them may be better than what follows.",
+            "",
+        ]
     for kind, title in (("vision", "Vision model"), ("speech", "Speech model")):
         found = [one for one in everything if one.kind == kind]
         if not found:
@@ -406,12 +473,41 @@ def report(paths: Sequence[Path]) -> str:
         out += _limits(found)
         out += (_vision_tables if kind == "vision" else _speech_tables)(found)
         out += [f"- {one.name}: {one.end}. {_origin(one.setup)}" for one in found] + [""]
+    out += _together(everything)
     if any("rehearsal" in str(one.setup["precision"]) for one in everything):
         out += [
             "**Rehearsal.** The models were made up. This shows that the run works, nothing else.",
             "",
         ]
     return "\n".join(out)
+
+
+def _together(everything: Sequence[Measured]) -> list[str]:
+    """What a person waits for with both models. Each may keep its limits and the sum be too long."""
+    eye, ear = (winner([one for one in everything if one.kind == kind]) for kind in ("vision", "speech"))
+    if eye is None or ear is None:
+        return []
+    out = [f"## {eye.name} with {ear.name}", "", _row(["From", "p50, 1 at once", "p95, 4 at once"])]
+    out.append(_row(["---"] * 3))
+    sums = {
+        "a new picture to the step": [eye.numbers["first_1_p50"], eye.numbers["first_4_p95"]],
+        "the end of a word to the step": [
+            _sum(ear.numbers["word_1_p50"], eye.numbers.get("words_1_p50")),
+            _sum(ear.numbers["word_4_p95"], eye.numbers.get("words_4_p95")),
+        ],
+        "The goal, network included": list(GOAL_MS.values()),
+    }
+    out += [_row([name, *(show(ms, "ms") for ms in both)]) for name, both in sums.items()]
+    return [
+        *out,
+        "",
+        "The network is not in it. Two p95 added up are more than the p95 of both together.",
+        "",
+    ]
+
+
+def _sum(one: float | None, two: float | None) -> float | None:
+    return None if one is None or two is None else one + two
 
 
 def _origin(setup: Numbers) -> str:

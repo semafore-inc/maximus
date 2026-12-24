@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10,<3.13"
-# dependencies = ["kokoro==0.9.4", "misaki[en]==0.9.4", "numpy<3", "pip"]
+# dependencies = ["kokoro==0.9.4", "misaki[en]==0.9.4", "numpy<3", "pip", "torch==2.8.0"]
 # ///
 # mypy: ignore-errors
 """Speaks a list of texts with Kokoro-82M. Started by ``voices.py`` as a program of its own.

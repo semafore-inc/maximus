@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -10,12 +11,19 @@ from dataclasses import dataclass
 _SAME = {
     "don't": "do not", "dont": "do not", "won't": "will not", "i'll": "i will", "it's": "it is",
     "that's": "that is", "isn't": "is not", "can't": "can not", "cannot": "can not", "ok": "okay",
+    "barchart": "bar chart",
 }  # fmt: skip
+
+
+#: "l' envoie" is "l'envoie".
+_SHORT = re.compile(r"\b([cdjlmnst]|qu)'\s+")
 
 
 def words(text: str) -> tuple[str, ...]:
     """The words in lower case, without punctuation. Accents and vowel signs stay."""
     text = unicodedata.normalize("NFKC", text).lower().replace("’", "'")
+    text = "".join(c for c in text if unicodedata.category(c) != "Cf")  # such as a joiner within a Hindi word
+    text = _SHORT.sub(r"\1'", text)
     kept = "".join(c if unicodedata.category(c)[0] in "LMN" or c == "'" else " " for c in text)
     found = [w.strip("'") for w in kept.split()]
     return tuple(part for w in found if w for part in _SAME.get(w, w).split())
@@ -31,8 +39,12 @@ class Match:
     where: tuple[int | None, ...]
 
 
-def compare(said: Sequence[str], heard: Sequence[str]) -> Match:
-    """The smallest number of changes that turn one into the other."""
+def compare(said: Sequence[str], heard: Sequence[str], *, so_far: bool = False) -> Match:
+    """The smallest number of changes that turn one into the other.
+
+    ``so_far``: what was heard is only the beginning, so it is compared with the beginning that fits it best,
+    and with the longest of those that fit equally well, because words are left out more often than added.
+    """
     rows = [list(range(len(heard) + 1))]
     for n, one in enumerate(said, 1):
         row = [n]
@@ -40,7 +52,8 @@ def compare(said: Sequence[str], heard: Sequence[str]) -> Match:
             row.append(min(rows[-1][k - 1] + (one != two), rows[-1][k] + 1, row[-1] + 1))
         rows.append(row)
     where: list[int | None] = [None] * len(said)
-    n, k = len(said), len(heard)
+    until = min(range(len(rows)), key=lambda n: (rows[n][-1], -n)) if so_far else len(said)
+    n, k = until, len(heard)
     while n and k:
         same = said[n - 1] == heard[k - 1]
         if rows[n][k] == rows[n - 1][k - 1] + (not same):
@@ -51,7 +64,7 @@ def compare(said: Sequence[str], heard: Sequence[str]) -> Match:
             n -= 1
         else:
             k -= 1
-    return Match(rows[-1][-1], len(said), tuple(where))
+    return Match(rows[until][-1], until, tuple(where))
 
 
 def places(keys: Sequence[str], said: Sequence[str]) -> list[range]:

@@ -1,8 +1,12 @@
 """How long the model takes when several people use it at once.
 
 Each session replays a recorded talk with the server's own messages and new pictures. What is timed is what a
-person waits for: from sending the newest picture or word to the end of the first line of the answer, which is
-the first step that the device can carry out.
+person waits for: from sending the newest picture or word to the end of the first line that the device can
+carry out. In a real talk the right answer is mostly ``wait``, which is short and which nobody waits for.
+So every question ends with an order to click on something that can be seen. An answer without a step has no
+time.
+
+As in the server, a new picture also starts a check of the step before it, at the same moment.
 """
 
 from __future__ import annotations
@@ -10,13 +14,17 @@ from __future__ import annotations
 import asyncio
 import itertools
 import random
-from collections.abc import AsyncGenerator, Iterator, Sequence
+from collections.abc import AsyncGenerator, Iterator, Mapping, Sequence
 from contextlib import aclosing
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
+from maximus_server.checker import Checker
 from maximus_server.conversation import Conversation, Message, Picture
-from maximus_server.lines import LineAssembler
+from maximus_server.lines import BadLine, LineAssembler, parse_line
+from maximus_server.messages import INPUT_KINDS
 from maximus_server.models import ActionModel, End, ModelError
+from maximus_server.prompt import quoted
+from maximus_server.seeing import Frame
 from maximus_server.testing.virtual import run_virtual
 
 from .cases import Case
@@ -50,7 +58,7 @@ class Level:
 #: In the order of what matters most, in case the time runs out.
 LEVELS = (
     Level(1, seconds=90),
-    Level(4, seconds=60),
+    Level(4, seconds=90),
     Level(8, seconds=60),
     Level(2, seconds=60),
     Level(1, reuse=False),
@@ -64,7 +72,7 @@ LEVELS = (
 
 @dataclass(frozen=True)
 class LevelResult:
-    """What was measured. Times are in milliseconds, one for each answered question."""
+    """What was measured. Times are in milliseconds, one for each answer with a step."""
 
     level: str
     sessions: int
@@ -74,8 +82,10 @@ class LevelResult:
     errors: int
     last_errors: int  #: How many of the last questions had no answer. Many mean that the server is gone.
     first_text_ms: tuple[float, ...]
-    first_line_ms: tuple[float, ...]
+    first_step_ms: tuple[float, ...]  #: To the end of the first line that the device can carry out.
     with_picture: tuple[bool, ...]  #: For each of these, whether the question brought a new picture.
+    without_step: int  #: Answers that did not do what was clearly ordered.
+    check_ms: tuple[float, ...]  #: The checks that ran beside the questions.
     prompt_tokens: int
     cached_share: float | None
     output_tokens: int
@@ -86,6 +96,16 @@ class Talk:
     """A long conversation. Every message of the person's side is a question to the model."""
 
     whole: Conversation
+    #: For each picture, by its number, what can be clicked on it.
+    controls: Mapping[int, tuple[str, ...]] = field(default_factory=dict)
+
+    def orders(self, seed: int) -> Iterator[Conversation]:
+        """The same questions, each with an order at its end."""
+        chosen = random.Random(seed)
+        for question in self.questions():
+            shown = _pictures(question)
+            labels = self.controls.get(shown[-1].number, ()) if shown else ()
+            yield _with_order(question, chosen.choice(labels)) if labels else question
 
     def questions(self) -> Iterator[Conversation]:
         """The conversation as it was each time that the model was asked."""
@@ -96,7 +116,17 @@ class Talk:
 
     def marked(self, mark: str) -> Talk:
         """The same talk with pictures that no other session has."""
-        return Talk(Conversation(tuple(_marked(m, mark) for m in self.whole.messages)))
+        return replace(self, whole=Conversation(tuple(_marked(m, mark) for m in self.whole.messages)))
+
+
+def _pictures(conversation: Conversation) -> list[Picture]:
+    return [p for m in conversation.messages for p in m.parts if isinstance(p, Picture)]
+
+
+def _with_order(question: Conversation, label: str) -> Conversation:
+    *before, newest = question.messages
+    order = f"typed: {quoted(f'click {label}')}"
+    return Conversation((*before, replace(newest, parts=(*newest.parts, order))))
 
 
 def _marked(message: Message, mark: str) -> Message:
@@ -115,6 +145,11 @@ class _Recorder(FakeModel):
     last = Conversation()
     answer = ""
 
+    def controls(self) -> dict[int, tuple[str, ...]]:
+        """What can be clicked on each picture."""
+        shown = {n: self._case.app.view(state) for n, state in self._frames.items()}
+        return {n: tuple(i.label for i in items if i.role != "text") for n, items in shown.items()}
+
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         checking = conversation.messages[0].text.startswith("You compare")
         if not checking:
@@ -125,7 +160,7 @@ class _Recorder(FakeModel):
             yield piece
 
 
-def _case_talk(case: Case) -> Conversation:
+def _case_talk(case: Case) -> tuple[Conversation, dict[int, tuple[str, ...]]]:
     kept: list[_Recorder] = []
 
     def make(c: Case, frames: dict[int, State], seed: int) -> _Recorder:
@@ -133,16 +168,17 @@ def _case_talk(case: Case) -> Conversation:
         return kept[-1]
 
     run_virtual(run_case(case, make))  # type: ignore[arg-type]
-    return kept[0].last.add("assistant", kept[0].answer or "wait")
+    return kept[0].last.add("assistant", kept[0].answer or "wait"), kept[0].controls()
 
 
 def record(seed: int, look: Look | None = None, tokens: int = TALK_TOKENS) -> Talk:
     """Joins the talks of several cases, as if one person had asked for one thing after another."""
     cases = random.Random(seed).sample(FULL, len(FULL))
     whole = Conversation()
+    controls: dict[int, tuple[str, ...]] = {}
     number = 0
     for case in cases:
-        part = _case_talk(placed(case, look) if look else case)
+        part, shown = _case_talk(placed(case, look) if look else case)
         messages = part.messages if not whole.messages else part.messages[1:]
         numbered = []
         for message in messages:
@@ -150,13 +186,14 @@ def record(seed: int, look: Look | None = None, tokens: int = TALK_TOKENS) -> Ta
             for p in message.parts:
                 if isinstance(p, Picture):
                     number += 1
+                    controls = {**controls, number: shown[p.number]}
                     p = replace(p, number=number)
                 parts.append(p)
             numbered.append(replace(message, parts=tuple(parts)))
         whole = Conversation((*whole.messages, *numbered))
         if whole.tokens > tokens:
             break
-    return Talk(whole)
+    return Talk(whole, controls)
 
 
 def unlike_any_other(conversation: Conversation, mark: object) -> Conversation:
@@ -173,8 +210,10 @@ class _Notes:
     errors: int = 0
     last_errors: int = 0
     first_text: tuple[float, ...] = ()
-    first_line: tuple[float, ...] = ()
+    first_step: tuple[float, ...] = ()
     picture: tuple[bool, ...] = ()
+    without_step: int = 0
+    checks: tuple[float, ...] = ()
     prompt: int = 0
     cached: int = 0
     output: int = 0
@@ -202,14 +241,14 @@ async def run_level(
     loop = asyncio.get_running_loop()
     end = loop.time() + (level.seconds if seconds is None else seconds)
 
-    async def session(number: int) -> None:
+    async def session(number: int, beside: asyncio.TaskGroup) -> None:
         rest = random.Random(number)
         await asyncio.sleep(pause * rest.random())  # people do not start together
         for turn in itertools.count():
             ready = talks[number]
             again = f"{run}/{level.name}/{number}/{turn}"
             talk = ready[turn] if turn < len(ready) else await asyncio.to_thread(ready[0].marked, again)
-            for question in talk.questions():
+            for question in talk.orders(1000 * number + turn):
                 if notes.asked >= questions or loop.time() >= end:
                     return
                 notes.asked += 1
@@ -218,10 +257,13 @@ async def run_level(
                     if level.reuse
                     else unlike_any_other(question, f"{run}/{level.name}/{notes.asked}")
                 )
+                beside.create_task(_check(model, question, notes, end + grace))
                 await _ask(model, asked, notes, end + grace)
                 await asyncio.sleep(pause * rest.uniform(0.5, 1.5))
 
-    await asyncio.gather(*(session(n) for n in range(level.sessions)))
+    async with asyncio.TaskGroup() as group:
+        for n in range(level.sessions):
+            group.create_task(session(n, group))
     return LevelResult(
         level=level.name,
         sessions=level.sessions,
@@ -231,8 +273,10 @@ async def run_level(
         errors=notes.errors,
         last_errors=notes.last_errors,
         first_text_ms=notes.first_text,
-        first_line_ms=notes.first_line,
+        first_step_ms=notes.first_step,
         with_picture=notes.picture,
+        without_step=notes.without_step,
+        check_ms=notes.checks,
         prompt_tokens=notes.prompt,
         cached_share=round(notes.cached / notes.prompt, 4) if notes.counted and notes.prompt else None,
         output_tokens=notes.output,
@@ -257,7 +301,7 @@ def prepare(level: Level, run: str) -> list[list[Talk]]:
 async def _ask(model: ActionModel, question: Conversation, notes: _Notes, until: float) -> None:
     loop = asyncio.get_running_loop()
     began = loop.time()
-    lines, text_at, line_at = LineAssembler(), None, None
+    lines, text_at, lined, step_at = LineAssembler(), None, False, None
     try:
         async with (
             asyncio.timeout_at(until),
@@ -273,17 +317,47 @@ async def _ask(model: ActionModel, question: Conversation, notes: _Notes, until:
                 else:
                     text_at = text_at or loop.time()
                     ready = lines.feed(piece)
-                if ready and line_at is None:
-                    line_at = loop.time()
+                lined = lined or bool(ready)
+                if step_at is None and any(map(_is_step, ready)):
+                    step_at = loop.time()
     except (ModelError, TimeoutError):
         notes.errors += 1
         notes.last_errors += 1
         return
     notes.last_errors = 0
-    if text_at is None or line_at is None:
+    if text_at is None or not lined:
         notes.errors += 1  # an answer without a whole line is of no use to the person
         return
+    if step_at is None:
+        notes.without_step += 1  # that is a mistake, and says nothing about the speed
+        return
     notes.first_text = (*notes.first_text, round((text_at - began) * 1000, 1))
-    notes.first_line = (*notes.first_line, round((line_at - began) * 1000, 1))
+    notes.first_step = (*notes.first_step, round((step_at - began) * 1000, 1))
     newest = question.messages[-1].parts
     notes.picture = (*notes.picture, any(isinstance(part, Picture) for part in newest))
+
+
+def _is_step(line: str) -> bool:
+    try:
+        action = parse_line(line).action
+    except BadLine:
+        return False
+    return action is not None and action.kind in INPUT_KINDS
+
+
+async def _check(model: ActionModel, question: Conversation, notes: _Notes, until: float) -> None:
+    """Asks whether the step before the newest picture worked, if there is one. A failure is no result."""
+    if not any(isinstance(part, Picture) for part in question.messages[-1].parts):
+        return
+    *_, before, after = (None, *_pictures(question))
+    if before is None:
+        return
+    frames = [Frame(p.number, 0, 1, p.media_type, p.data) for p in (before, after)]
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    try:
+        async with asyncio.timeout_at(until):
+            await Checker(model).check(frames[0], frames[1], {"a1": 'click "Bar"'}, "make it a bar chart")
+    except (ModelError, TimeoutError):
+        return  # the questions beside it show whether the server is gone
+    notes.checks = (*notes.checks, round((loop.time() - began) * 1000, 1))

@@ -15,7 +15,7 @@ say() { printf '\n== %s\n' "$1"; }
 
 say "The machine"
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
-free -g | sed -n 2p
+grep MemTotal /proc/meminfo
 df -h . | sed -n 2p
 vllm --version
 [ -n "${LD_LIBRARY_PATH:-}" ] || echo "WARNING: the settings of the image are missing. Use a login shell." >&2
@@ -26,7 +26,7 @@ say "The test's own packages, apart from those of the model server"
 .venv/bin/python -m pip install --quiet --no-deps -e .
 
 say "What vLLM needs for sound"
-# These are the parts of vllm[audio] that the image may lack. Voxtral does not start without them.
+# The image lacks these parts of vllm[audio]. Voxtral does not start without them.
 python3 -m pip install --quiet --upgrade-strategy only-if-needed "av==19.1.0" "soundfile==0.14.0" "soxr==1.2.0" \
   "scipy==1.18.1"
 python3 -c 'import av, scipy, soundfile, soxr, mistral_common'
@@ -43,9 +43,5 @@ if [ ! -x /usr/local/bin/nemo-speech ]; then
   ln -s "$program" /usr/local/bin/nemo-speech
 fi
 nemo-speech --version || nemo-speech --help | head -n 3
-
-say "Compiled parts for Qwen4 and Agent-Venus"
-# Without them the first start compiles them, which can take longer than the start may take.
-flashinfer download-kernels || echo "WARNING: not downloaded. The first start of these two takes longer." >&2
 
 say "Ready"

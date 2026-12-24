@@ -40,6 +40,9 @@ def _answer(n: str) -> str:
 
 ANSWER = _answer(_THOUSANDTHS)
 IN_PIXELS = _answer(_PIXELS)
+_ITEM = r"[a-z][a-z0-9_]{0,15}"
+_FOUND = rf"((yes|unsure) {_ITEM}|no {_ITEM}( {_T})?)"
+CHECKED = rf"{_FOUND}(\n{_FOUND})*\n?"  #: What the checker can read. A "yes" with a reason would be lost.
 
 
 class StrictVllm(VllmModel):
@@ -50,9 +53,8 @@ class StrictVllm(VllmModel):
 
     def _body(self, conversation: Conversation, max_tokens: int, stream: bool) -> dict[str, Any]:
         body = super()._body(conversation, max_tokens, stream)
-        if conversation.messages[0].text == CHECK_PROMPT:
-            return body
-        return {**body, "structured_outputs": {"regex": self.pattern}}
+        checking = conversation.messages[0].text == CHECK_PROMPT
+        return {**body, "structured_outputs": {"regex": CHECKED if checking else self.pattern}}
 
 
 class StrictPixels(StrictVllm):

@@ -255,13 +255,15 @@ def _judge(
         success=not why,
         asked=plan.cue is not None,
         first_action_ms=_since(started, plan.cue),
-        changes=plan.correction is not None,
+        changes=case.corrected is not None,
         correction_ms=_since(fixed, plan.correction),
         action_ms=_per_action(device, watched),
         first_text_ms=tuple(round(t, 1) for t in watched.first_text),
         wrong_actions=wrong,
         wrong_proposals=len(unwanted),
-        consequential=sum(case.app.has_consequences(name_of(action)) for action in unwanted),
+        consequential=sum(
+            case.app.has_consequences(name_of(action), key=action.kind == "key") for action in unwanted
+        ),
         aims=tuple(aim for _, action in watched.proposed if (aim := _aim(action, items)) is not None),
         first_line_ms=tuple(round(t, 1) for t in watched.first_line),
         missed=sum(step.status == "stale" for step in device.done),

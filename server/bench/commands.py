@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import batch, decide, guard, rehearse, servers, setup
-from .speech import voices
+from .speech import soundness, voices
 
 DEFAULT_IDLE = 30.0
 BEAT_S = 20.0
@@ -121,10 +121,18 @@ def _fetch(args: argparse.Namespace) -> int:
     return failed
 
 
+def _unsound(folder: Path) -> list[str]:
+    """What is wrong with the sound files. The tones of the rehearsal are not speech."""
+    clips = voices.load(folder)
+    return [] if voices.describe(folder)["voices"] == "tones" else soundness.problems(clips, folder)
+
+
 def _voices(args: argparse.Namespace) -> int:
     clips = voices.make(args.voices, args.engine)
     print(f"{len(clips)} clips, {sum(c.ms for c in clips) / 60000:.1f} minutes")
-    return 0
+    wrong = _unsound(args.voices)
+    print("\n".join(wrong) or "No file is broken. Whether the words are right was not checked.")
+    return int(bool(wrong))
 
 
 def _model(args: argparse.Namespace) -> int:
@@ -138,7 +146,8 @@ def _model(args: argparse.Namespace) -> int:
     if any(one.kind == "speech" for one in chosen):  # said now, and not after hours
         if args.voices is None:
             raise setup.Unfit("a speech model needs --voices")
-        voices.load(args.voices)
+        if wrong := _unsound(args.voices):
+            raise setup.Unfit(f"the voices are not as they should be: {wrong[0]}")
     failed = 0
     for one in chosen:
         try:
@@ -161,7 +170,9 @@ def _decide(args: argparse.Namespace) -> int:
         raise setup.Unfit("there are no results")
     order = {name: n for n, name in enumerate(servers.load())}
     files.sort(key=lambda path: order.get(path.stem, len(order)))
-    print(decide.report(files))
+    measured = {path.stem for path in files}
+    missing = [name for name in order if name not in measured] if measured & set(order) else []
+    print(decide.report(files, missing))
     return 0
 
 

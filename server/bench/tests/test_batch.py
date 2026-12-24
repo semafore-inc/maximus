@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 
 import pytest
 
-from bench import batch, servers, setup
+from bench import batch, points, servers, setup
 from bench.batch import Keeper, Manner, Plan, Unsuitable, Vision
 from bench.checks import CHECKS, run_check
 from bench.fake import _read
@@ -108,8 +108,8 @@ def test_the_good_one_checks_every_pair_rightly(known):
     [
         ({}, Manner()),
         ({"pixels": True}, Manner("pixels")),
-        ({"chatty": True}, Manner(strict=True)),
-        ({"pixels": True, "chatty": True}, Manner("pixels", True)),
+        ({"chatty": True}, Manner()),
+        ({"pixels": True, "chatty": True}, Manner("pixels")),
     ],
 )
 def test_each_model_is_asked_in_the_way_that_it_understands(known, tmp_path, manners, chosen):
@@ -125,6 +125,42 @@ def test_each_model_is_asked_in_the_way_that_it_understands(known, tmp_path, man
                     await model.close()
 
     assert asyncio.run(run()) == chosen
+
+
+def test_a_server_that_takes_no_format_is_asked_without_one(known, tmp_path, monkeypatch):
+    def refuse(*_):
+        raise ModelError("the model server answered 400")
+
+    monkeypatch.setattr(batch.StrictVllm, "_body", refuse)
+    kept = journal(tmp_path)
+    play(known, kept)
+    assert kept.all("manner")["chosen"] == {"places": "thousandths", "strict": False}
+
+
+@pytest.mark.parametrize("before", ['title "Clicking"\n', 'say "Sure"\n'])
+def test_a_word_before_the_click_is_no_mistake(known, before, monkeypatch):
+    click = Actor._click
+    monkeypatch.setattr(Actor, "_click", lambda *a: before + click(*a))
+
+    async def run():
+        async with served(known) as url:
+            model = VllmModel("m", url)
+            found = await points.ask(TARGETS[0], model, "t")
+            await model.close()
+            return found
+
+    found = asyncio.run(run())
+    assert found.hit
+    assert found.line
+
+
+def test_the_text_of_a_checkbox_is_part_of_it():
+    boxes = [t for t in TARGETS if t.item.role == "checkbox"]
+    assert boxes
+    for box in boxes:
+        x, y = box.item.center
+        assert box.item.holds(box.item.x + box.item.w + 20, y)
+        assert not box.item.holds(x + 300, y)
 
 
 def test_a_model_that_cannot_point_costs_no_more_time(tmp_path, known, monkeypatch):

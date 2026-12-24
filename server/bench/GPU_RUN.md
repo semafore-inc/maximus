@@ -16,22 +16,28 @@ numbers.
 | Disk | 500 GB | About 240 GB of weights, the image, and room to unpack |
 | Image | The one in [`candidates.toml`](candidates.toml) | Pinned by its hash |
 
-## Four things that end the machine
+## What ends the machine
 
-Each works without the others.
+| | Limit | When | What it needs to work |
+|---|---|---|---|
+| 1 | **The guard** in this repository. It also ends the machine when no result was saved and nothing was downloaded for 30 minutes | 3 h 20 min after its start | The machine is deleted when its first program ends |
+| 2 | **The first program of the machine**, a timer | 3 h 35 min | The same |
+| 3 | **The provider's own time limit**, on Runpod `stopAt` | 3 h 40 min | The provider keeps it. It stops the machine, and somebody still has to delete it |
+| 4 | **You, or a timer on your own computer**, with the provider's delete command | 3 h 45 min | Your computer is awake and has a connection |
 
-1. **The provider's own time limit.** On Runpod that is `stopAt`. Read it back after the start. If it is empty, delete the
-   machine at once.
-2. **The first program of the machine** ends after four hours, and the machine is deleted with it.
-3. **The guard** in this repository. It ends the machine at a fixed time, or sooner when the budget is used up, or when no
-   result was saved and nothing was downloaded for 30 minutes. No command can move it to a later time, and no model starts
-   without it.
-4. **Prepaid money.** Pay in only what the run may cost at most, and turn automatic payments off.
+**They are not all independent.** The guard and the timer both rely on the machine being deleted when its first program
+ends. If that does not happen, both fail together, and only 3 and 4 are left. If 3 fails as well, only 4 is left, so do not
+leave it out. Prepaid money is a limit only if there is not much more in the account than the run may cost.
 
-`stopAt` and the first program are documented, but we have not seen them work. **Try them first on the cheapest machine,
-with a limit of ten minutes.**
+Read these back after the start, and delete the machine at once if one of them is not as it was asked for:
 
-## Before renting anything
+- `stopAt` is empty or later than you asked for.
+- `restarts` is anything but `NEVER` with `terminateOnExit`.
+- `entrypoint` or `cmd` is empty. Then the timer does not run.
+- `locked` is true. A locked machine is not stopped.
+- SSH does not answer ten minutes after the machine is running.
+
+## Before renting the large machine
 
 On your own computer, from `server/`:
 
@@ -41,38 +47,46 @@ On your own computer, from `server/`:
    .venv/bin/python -m bench rehearse
    ```
 
-2. Make the voices. This downloads about 0.4 GB and needs [uv](https://docs.astral.sh/uv/), but no GPU.
-   Listen to a few of the files, above all to the ones that are not in English.
+2. Make the voices. This downloads about 0.4 GB and needs [uv](https://docs.astral.sh/uv/), but no GPU. The program checks
+   the length, the level, the pauses and the end of each file. **It cannot hear whether a word is right**, and it misses most voices that lose only their last sounds.
 
    ```bash
    .venv/bin/python -m bench voices --engine kokoro --voices bench/results/voices
    ```
 
-3. Commit everything. The results say which commit they were measured with. **Do not change the test during the run:** a
-   results file that was begun with another version is refused.
+3. Commit and push everything. The results say which commit they were measured with. **Do not change the test during the
+   run:** a results file that was begun with another version is refused.
+
+4. **Try the limits on the cheapest machines**, each for a few minutes: one that only `stopAt` ends, one that the timer
+   ends, and one whose first program is ended from inside, as the guard does it.
+
+5. **Try the whole set-up on a cheap GPU with 48 GB**, with the same image and 100 GB of disk. This shows in less than an
+   hour whether the commands work that nobody has run yet:
+
+   ```bash
+   MODELS="holo-3.1-4b nemotron-3.5-asr voxtral-mini-realtime" \
+     bash -l bench/machine/run.sh bench/results/trial bench/results/voices 50 --quick
+   ```
+
+   Its numbers do not count. A results file from another GPU is refused, so use another folder for the real run.
 
 ## On the machine
 
 1. Start it. [`machine/runpod.json`](machine/runpod.json) is a request for Runpod's API, version 2. Fill in `stopAt`. Your
-   public SSH key must be known to the provider. If the image does not start, ask for `minCudaVersion` 13.2.
+   public SSH key must be known to the provider. Ask for `minCudaVersion` 13.2 first, and for 13.0 if there is no such
+   machine.
 
-2. Copy this repository and the voices to it, without `server/.venv`. Then work in `tmux`, so that a lost connection
-   stops nothing. From `server/`:
+2. Get this repository with `git clone`, at the commit that was frozen, so that the results can name it. A copied folder
+   may have no history. Then copy the voices to it.
 
-   ```bash
-   bench/machine/prepare.sh
-   ```
-
-3. **Start the guard before any model is downloaded.** The budget and the price for an hour are in the same currency. They
-   are not saved anywhere:
+3. Start everything with one command, from `server/`. It starts the guard first, installs what is missing, and downloads
+   and measures the models in two halves:
 
    ```bash
-   .venv/bin/python -m bench guard --out bench/results/run1 --minutes 220 --budget BUDGET --price PRICE \
-     --then end-this-container
+   tmux new-session -d -s run 'bash -l bench/machine/run.sh bench/results/run1 bench/results/voices 200'
    ```
 
-   On a machine that is not a container, use `--then "sudo poweroff"`, and make sure that the provider deletes a machine
-   that is off.
+   **If anything stops, give the same command again.** It goes on where it was. The guard keeps its first time.
 
 4. On your own computer, copy the results once a minute from now on. The machine's disk is gone when the machine is:
 
@@ -80,40 +94,33 @@ On your own computer, from `server/`:
    while sleep 60; do rsync -az --exclude weights MACHINE:maximus/server/bench/results/run1/ run1/; done
    ```
 
-5. Download everything. Nothing is timed until this is done:
-
-   ```bash
-   .venv/bin/python -m bench fetch all --out bench/results/run1
-   ```
-
-6. Measure. This is one command for all, in the order of [`candidates.toml`](candidates.toml):
-
-   ```bash
-   .venv/bin/python -m bench model all --out bench/results/run1 --voices bench/results/voices
-   ```
-
-   Or one model at a time, with its name instead of `all`. The smallest comes first, so a mistake in the set-up shows
-   early. For each model, the program starts the server, finds out how to ask it, measures, saves each result at once, and
-   stops the server. **If anything stops, give the same command again.** It goes on where it was.
-
-7. Look at the results at any time, also on your own computer:
+5. Look at the results at any time, also on your own computer. `run.log` says what is going on:
 
    ```bash
    .venv/bin/python -m bench decide run1
    ```
 
-8. **Delete the machine** in the provider's list, and look there that it is gone. The guard is only for the case that
-   nobody does.
+6. **Delete the machine** in the provider's list, and look there that it is gone.
 
-## What happens for each vision model
+## How long it takes
+
+| After | Done |
+|---|---|
+| 5 to 10 minutes | The image is there, and SSH answers |
+| 15 minutes | Packages are installed, and the first half of the models is downloaded |
+| 1 hour | Holo-3.1-4B and Holo4 are measured |
+| 1 hour 30 minutes | Nemotron 3.5 and Voxtral are measured. **This is a useful answer** |
+| 1 hour 45 minutes | The second half is downloaded |
+| 3 hours | Agent-Venus, Qwen4 and the English Nemotron are measured |
+
+For each vision model:
 
 | Step | Time |
 |---|---|
-| Download | 1 to 10 minutes |
 | Start the server | 5 to 15 minutes. One maker's recipe measured 8 |
-| Find out how to ask: places from 0 to 1000 or in pixels, and whether vLLM must hold it to the format | 1 minute |
+| Find out how to ask: places from 0 to 1000 or in pixels | 1 minute |
 | 45 cases | 1 to 2 minutes |
-| 1, 4, 8 and 2 people at once, with reuse | 5 minutes |
+| 1, 4, 8 and 2 people at once, with reuse | 6 minutes |
 | "Did it work?", and pointing at the other controls | 2 minutes |
 | The cases on the two other screens | 3 minutes |
 | 1, 4, 8 and 2 people at once, without reuse, and larger pictures | 5 minutes |
@@ -121,10 +128,27 @@ On your own computer, from `server/`:
 The steps that matter most come first. A model gets 40 minutes at most after its server is ready. A recogniser takes
 about 7 minutes.
 
-**It stops early** if a model hits fewer than half of the controls or does not keep to the format even when vLLM holds it
-to it, because the rest would say nothing. Such a model is not started again. If you want to try it again, move its
-results file away. If the server is gone or gives five errors in a row, those errors are not counted against the model,
-and the questions are asked again the next time.
+**It stops early** if a model hits fewer than half of the controls or does not keep to the format, because the rest would
+say nothing. Such a model is not started again. If you want to try it again, move its results file away. If the server is
+gone or gives five errors in a row, those errors are not counted against the model, and the questions are asked again the
+next time.
+
+## When something goes wrong
+
+| What happens | What to do |
+|---|---|
+| No machine is free, or it does not start in 10 minutes | Delete it and ask again. Do not wait on it |
+| `prepare.sh` fails | Read `run.log`. If it is not solved in 10 minutes, delete the machine and solve it without one |
+| Holo-3.1-4B does not start, though it did in the trial | Something is wrong with the machine. Take another one |
+| One of the others does not start | Leave it. The run goes on by itself. Read its log on your own computer |
+| Nemotron 3.5 starts slowly the first time | Wait up to 10 minutes. It prepares its programs for this GPU |
+| Less than half was reused | Let it finish. The success still counts, the times do not |
+| The time runs short | Leave out in this order: the English Nemotron (only for comparison), Qwen4 (the same size as Agent-Venus, and made for general use), Agent-Venus |
+
+**What each hour is worth.** After the first half there is a small and a large vision model, both made for computer use,
+and two recognisers. If one of each keeps all limits, Maximus can be built with them, and the second half only answers
+whether something is better still. After less than that, there is a choice of a recogniser or a vision model, not of both.
+A model that was not measured to the end never wins, but its tables can be read.
 
 ## Look at these before you trust the numbers
 
@@ -134,6 +158,10 @@ and the questions are asked again the next time.
   [#75232](https://github.com/vllm-project/vllm/issues/75232), both open). `decide` warns when less than half was reused.
   Then the times say more about vLLM than about the model.
 - **Thinking must be off.** `Answers with thinking` must be 0.
+- **The format.** vLLM holds all models to the line format while they write, so none wins or loses by its habits. The
+  server does not do this yet. It has to, before a model does as well in Maximus as in this test.
+- **Unwanted consequences.** `decide` names the cases if there are only a few. Read them. One or two may be chance: of
+  models that really do this in 2% of the cases, about a third still pass.
 - **Places.** `Asked for places in` says how the model was asked. If the winner needs pixels, the server needs a setting
   for that, as in [`places.py`](places.py).
 - **Precision.** Agent-Venus runs in BF16 and the two other large models in FP8, because that is what their makers
@@ -141,4 +169,5 @@ and the questions are asked again the next time.
 - **Guessing ahead is off** for all models. vLLM can speed up Qwen4 with its built-in draft module. Measure that in a
   second run, and only for the winner.
 - **Untried parts.** Nobody has run these exact commands yet. The most likely to fail are Voxtral in the nightly image,
-  and the newest file of Nemotron 3.5 with NeMo-Speech.cpp 0.4.0. If one fails, the others go on.
+  and vLLM with the long pattern of the line format. The trial shows both. If vLLM refuses the pattern, the run goes on
+  without it, and `Asked for places in` says so.

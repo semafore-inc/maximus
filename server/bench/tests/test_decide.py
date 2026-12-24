@@ -47,13 +47,50 @@ def test_every_limit_counts_and_a_missing_number_does_not_keep_it(gate):
     assert winner([one("a", **{gate.number: worse})]) is None
 
 
+def test_of_two_about_equal_the_one_without_unwanted_steps_wins():
+    found = [one("a", success=0.9, consequential=0.007, first_4_p95=300), one("b", success=0.94)]
+    assert winner(found).name == "b"
+
+
+def test_the_nearest_is_not_one_with_unwanted_consequences():
+    late = one("late", first_1_p50=260, first_4_p95=410)
+    assert "The nearest is late" in " ".join(decision([one("bad", consequential=0.04), late]))
+
+
+def test_a_winner_does_not_hide_who_was_not_measured():
+    found = [one("a"), one("b", end="out of time"), one("c", end="unsuitable: it hit only 3 of 65 controls")]
+    said = " ".join(decision(found))
+    assert "Use a" in said
+    assert "Not measured to the end, so not compared: b. The same command" in said
+    assert "Left out, because it cannot do the task: c (unsuitable: it hit only 3" in said
+
+
+def test_few_unwanted_steps_are_to_be_read():
+    said = " ".join(decision([one("a", consequential_cases=["stop (look 1)"]), one("b")]))
+    assert "consequences, a: stop (look 1)." in said
+    assert "consequences, b" not in said
+
+
+def test_a_language_that_is_not_understood_is_no_secret():
+    warned = decide._warnings([one("many", "speech", errors_by_language={"en": 0.01, "hi": 0.9})])
+    assert "hi (90.0% of the words wrong)" in " ".join(warned)
+    assert not decide._warnings([one("en", "speech", languages=["en"], errors_by_language={"en": 0.9})])
+
+
+def test_what_a_person_waits_for_is_added_up():
+    eye = one("eye", words_1_p50=150, words_4_p95=300)
+    text = " ".join(decide._together([eye, one("ear", "speech")]))
+    assert "| the end of a word to the step | 350 ms | 700 ms |" in text
+    assert decide._together([eye]) == []
+
+
 def test_the_best_success_does_not_buy_an_unwanted_message():
     assert winner([one("a", success=1.0, consequential=0.02), one("b", success=0.86)]).name == "b"
 
 
 def test_a_run_that_was_cut_short_cannot_win():
     assert winner([one("a", end="out of time"), one("b", whole=False)]) is None
-    assert "Not measured to the end: a, b" in " ".join(
+    assert "Not measured to the end, so not compared: a, b" in " ".join(
         decision([one("a", end="out of time"), one("b", whole=False)])
     )
 
@@ -108,7 +145,7 @@ def vision_file(path, *, bad=0, levels=LEVELS, end="done", errors=0):
     for x in levels:
         book.add("level", x.name, {
             "level": x.name, "sessions": x.sessions, "reuse": x.reuse, "width": x.width, "questions": 100,
-            "errors": errors, "last_errors": 0, "first_text_ms": [100.0] * 100, "first_line_ms": [200.0, 50.0] * 50, "with_picture": [True, False] * 50, "prompt_tokens": 1,
+            "errors": errors, "last_errors": 0, "first_text_ms": [100.0] * 100, "first_step_ms": [200.0, 50.0] * 50, "with_picture": [True, False] * 50, "without_step": 0, "check_ms": [], "prompt_tokens": 1,
             "cached_share": 0.9, "output_tokens": 1,
         })  # fmt: skip
     book.add("end", end, end)
@@ -201,3 +238,15 @@ def test_a_word_heard_wrongly_is_an_error_and_not_a_delay(tmp_path):
 def test_every_candidate_has_a_kind_with_limits():
     for c in load().values():
         assert decide.gates(c.kind)
+
+
+def test_models_without_any_results_are_named(tmp_path):
+    text = decide.report([vision_file(tmp_path / "a.jsonl")], ["b", "c"])
+    assert text.startswith("**Not measured at all: b, c.**")
+    assert "Not measured at all" not in decide.report([tmp_path / "a.jsonl"])
+
+
+def test_models_that_were_asked_in_different_ways_are_compared_with_care():
+    held, free = one("a", manner="thousandths, held to the format"), one("b", manner="thousandths")
+    assert "Not all models were held" in " ".join(decide._warnings([held, free]))
+    assert "Not all models were held" not in " ".join(decide._warnings([held, held]))

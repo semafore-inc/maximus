@@ -37,7 +37,8 @@ from .speech.voices import Clip, describe, load
 from .strict import StrictPixels, StrictVllm
 
 IN_A_ROW = 5  #: So many errors one after another mean that the server is gone, and not that the model is bad.
-MOST_BAD_LINES = 0.03  #: With more than this, the model is held to the format while it writes.
+MOST_BAD_LINES = 0.03  #: Of the answers. With more than this, the model cannot be used.
+HOLD_TRIES = 3  #: So many errors mean that the model server does not take the format.
 LEAST_HITS = 0.5  #: A model that hits less than this cannot do anything else, so its run ends early.
 
 
@@ -166,7 +167,7 @@ class Manner:
     """How a model has to be asked. Found out for each model before anything else."""
 
     places: str = "thousandths"  #: Or ``pixels``.
-    strict: bool = False  #: Whether the model server holds it to the line format.
+    strict: bool = True  #: Whether the model server holds it to the line format.
 
     @property
     def name(self) -> str:
@@ -194,8 +195,8 @@ class Vision:
     async def all(self) -> None:
         """Everything, in the order of what matters most."""
         try:
-            await self._warm()
             await self._find_manner()
+            await self._warm()
             first, *others = self._plan.looks
             await self._cases(first)
             await self._load([level for level in self._plan.levels if level.reuse and level.width <= 1280])
@@ -222,19 +223,30 @@ class Vision:
         _say(f"  asks for {manner.name}")
 
     async def _try_manners(self) -> Manner:
-        for strict in (False, True):
-            found = {
-                Manner(places, strict): await self._point_at(self._first_targets(), Manner(places, strict))
-                for places in ("thousandths", "pixels")
-            }
-            # The first one wins a tie, because the server needs no change for it.
-            best = max(found, key=lambda m: found[m]["hits"])
-            count = found[best]
-            if count["no_line"] <= MOST_BAD_LINES * count["targets"]:
-                if count["hits"] < LEAST_HITS * count["targets"]:
-                    raise Unsuitable(f"it hit only {count['hits']} of {count['targets']} controls")
-                return best
-        raise Unsuitable(f"{count['no_line']} of {count['targets']} answers were not in the format")
+        """All are held to the format, so that no model wins or loses by its habits of writing."""
+        strict = await self._can_be_held()
+        found = {
+            Manner(places, strict): await self._point_at(self._first_targets(), Manner(places, strict))
+            for places in ("thousandths", "pixels")
+        }
+        # The first one wins a tie, because the server needs no change for it.
+        best = max(found, key=lambda m: found[m]["hits"])
+        count = found[best]
+        if count["no_line"] > MOST_BAD_LINES * count["targets"]:
+            raise Unsuitable(f"{count['no_line']} of {count['targets']} answers were not in the format")
+        if count["hits"] < LEAST_HITS * count["targets"]:
+            raise Unsuitable(f"it hit only {count['hits']} of {count['targets']} controls")
+        return best
+
+    async def _can_be_held(self) -> bool:
+        """Whether the model server takes the format. The first time is slow, as it prepares it."""
+        for n in range(HOLD_TRIES):
+            pointed = await points.ask(self._plan.targets[0], self._model, f"{self._run}/hold/{n}")
+            checked = await checks.run_check(CHECKS[0], self._model, run=f"{self._run}/hold/{n}")
+            if not (error := pointed.error or checked.error):
+                return True
+        _say(f"  cannot be held to the format: {error}")
+        return False
 
     def _first_targets(self) -> list[Target]:
         look = f"{self._plan.looks[0]}/"

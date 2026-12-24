@@ -34,7 +34,17 @@ def _plan_view(s: State) -> tuple[Item, ...]:
         for d in range(1, 32)
     )
     checks = tuple(
-        Item(name, "checkbox", 420, 200 + n * 30, 11, 17, on=name in s["ticked"], size=12)
+        Item(
+            name,
+            "checkbox",
+            420,
+            200 + n * 30,
+            11,
+            17,
+            on=name in s["ticked"],
+            size=12,
+            beside=5 + 4 * len(name),
+        )
         for n, name in enumerate(CHECKS)
     )
     empty = (Item("empty", "text", 60, 500, 500, 30, value="The table is empty"),) if s.get("empty") else ()

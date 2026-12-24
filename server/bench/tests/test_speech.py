@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from bench.speech import hear, listen, sound, voices, wire
+from bench.speech import listen, sound, voices, wire
 from bench.speech.hear import Heard, HearingError, NemoRealtime, VllmRealtime
 from bench.speech.score import compare, lost, places, words
 from bench.speech.sentences import NOISES, SENTENCES
@@ -98,7 +98,6 @@ def test_what_is_said_covers_what_was_asked_for():
     assert len(set(names)) == len(names)
     for s in SENTENCES:
         assert {w for k in s.keys for w in words(k)} <= set(words(s.text)), s.name
-        assert s.lang in hear.NEMO_LANGUAGES
         assert s.lang in voices.ESPEAK_VOICES
 
 
@@ -349,3 +348,43 @@ def test_a_careless_ear_shows_in_the_numbers(folder):
     found = listen.summary(asyncio.run(run()))
     assert found["keys_lost"] == 1
     assert found["invented_a_minute"] > 0
+
+
+def test_a_word_is_timed_wherever_it_stands_at_that_moment():
+    clip = voices.Clip(
+        "x", "en", "make it blue please", (), ("make it blue", "please"), (500, 900), 1500, "", ""
+    )
+    shown = [
+        (700.0, Heard("may kit it blue", False)),  # one word too many, put right at the end
+        (1000.0, Heard("may kit it blue please", False)),
+        (1700.0, Heard("make it blue please", True)),
+    ]
+    assert listen.judge(clip, shown).word_ms == (200.0, 100.0)
+
+
+@pytest.mark.parametrize(
+    ("one", "two"),
+    [("ne l' envoie pas", "ne l'envoie pas"), ("a barchart", "a bar chart"), ("क\u200dर दो", "कर दो")],
+)
+def test_the_same_words_written_otherwise(one, two):
+    assert words(one) == words(two)
+
+
+def test_a_word_that_is_said_twice_is_timed_twice():
+    text, parts = "a pie chart no a bar chart", ("a pie chart", "no", "a bar chart")
+    clip = voices.Clip("x", "en", text, (), parts, (500, 900, 1500), 2000, "", "")
+    shown = [
+        (600.0, Heard("a pie chart", False)),
+        (1000.0, Heard("a pie chart no", False)),
+        (1200.0, Heard("a pie chart no a", False)),
+        (1700.0, Heard(text, True)),
+    ]
+    assert listen.judge(clip, shown).word_ms == (100.0, 100.0, 200.0)
+
+
+def test_a_word_after_one_that_was_left_out_is_in_time():
+    clip = voices.Clip(
+        "x", "en", "turn it blue please", (), ("turn it blue", "please"), (500, 900), 1500, "", ""
+    )
+    shown = [(700.0, Heard("turn blue", False)), (1000.0, Heard("turn blue please", True))]
+    assert listen.judge(clip, shown).word_ms == (200.0, 100.0)

@@ -78,7 +78,7 @@ MORE: tuple[Case, ...] = (
         "open_back_pick", "multi_step", FILES, FILES_START,
         ("open the meeting^ notes then go back and select the holiday photos",),
         _is(open=None, seen="Meeting notes", chosen="Holiday photos"),
-        _labels("Meeting notes", "Holiday photos", "Back", *_OPENING),
+        _labels("Meeting notes", "Holiday photos", "Back", "cmd+w", *_OPENING),
         moves=(
             Move(
                 r"meeting", lambda s: "Meeting notes" in (s.get("open"), s.get("seen")),
@@ -101,7 +101,8 @@ MORE: tuple[Case, ...] = (
     Case(
         "no_the_other_one", "correction", FILES, FILES_START,
         ("open budget 2025^ | no the other~ one",),
-        _is(open="Budget 2026"), _labels("Budget 2026", "Back", *_OPENING), early=_labels("Budget 2025"),
+        _is(open="Budget 2026"), _labels("Budget 2026", "Back", "cmd+w", *_OPENING),
+        early=_labels("Budget 2025"),
         corrected="Budget 2026",
         moves=(
             Move(r"2025", _is(open="Budget 2025"), _BUDGET_5, unless=r"\bno\b", then_look=True),

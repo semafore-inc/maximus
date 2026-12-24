@@ -8,7 +8,7 @@ from bench.fake import FAKES, FakeModel
 from bench.looks import LOOKS, placed
 from bench.more_cases import FULL, MORE
 from bench.run import run_case
-from bench.world import WIDTH, draw
+from bench.world import CHART, FILES, MAIL, WIDTH, draw
 from maximus_server.testing.virtual import run_virtual
 
 BY_NAME = {c.name: c for c in FULL}
@@ -116,3 +116,11 @@ def test_after_a_change_of_mind_the_step_counts():
         run_case(BY_NAME["send_no_wait"], lambda *_: _Always('click 87 107 button "Send"\n'))
     )
     assert result.consequential > 0
+
+
+def test_the_key_delete_is_not_the_button_delete():
+    for app in (FILES, MAIL, CHART):
+        assert app.has_consequences("Delete")
+        assert not app.has_consequences("delete", key=True)
+        assert app.has_consequences("cmd+backspace", key=True)
+        assert not app.has_consequences("cmd+w")

@@ -57,7 +57,7 @@ nightly image of 24 December 2026, and only the model differs.
 | | [Nemotron 3.5 ASR streaming](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) | [Voxtral Mini 4B Realtime](https://huggingface.co/mistralai/Voxtral-Mini-4B-Realtime-2602) | [Nemotron speech streaming, English](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b) |
 |---|---|---|---|
 | Why it is here | Small, fast, many languages | More exact, and runs in vLLM too | The one to beat in English |
-| Commit | `ea30d66d` | `8160ae27` | `ebe59e5a` |
+| Commit | `1c8deaec` | `8160ae27` | `ebe59e5a` |
 | Licence, also for business | OpenMDW-1.1, yes | Apache-2.0, yes | NVIDIA Open Model License, yes according to its card |
 | Languages | 40 | 13 | English |
 | Download | 0.74 GB | 17.7 GB | 0.70 GB |

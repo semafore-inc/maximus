@@ -37,7 +37,14 @@ def placed_app(app: App, look: Look) -> App:
 
 def _moved(item: Item, look: Look) -> Item:
     x, y = _place(item.x, item.y, look)
-    return replace(item, x=x, y=y, w=round(item.w * look.scale), h=round(item.h * look.scale))
+    return replace(
+        item,
+        x=x,
+        y=y,
+        w=round(item.w * look.scale),
+        h=round(item.h * look.scale),
+        beside=round(item.beside * look.scale),
+    )
 
 
 def _place(x: int, y: int, look: Look) -> tuple[int, int]:

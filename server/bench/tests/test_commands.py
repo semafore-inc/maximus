@@ -41,7 +41,7 @@ def test_all_models_run_in_their_order_and_one_failure_does_not_stop_the_others(
 
     monkeypatch.setattr(servers, "fetch", fetch)
     monkeypatch.setattr(batch, "measure", measure)
-    monkeypatch.setattr(commands.voices, "load", lambda _: [])
+    monkeypatch.setattr(commands, "_unsound", lambda _: [])
     assert main(["model", "all", "--out", str(tmp_path), "--voices", "v"]) == 1
     assert asked == [n for n in servers.load() if n != "qwen4-35b-a3b"]
     assert "qwen4-35b-a3b: server error: no weights" in capsys.readouterr().out

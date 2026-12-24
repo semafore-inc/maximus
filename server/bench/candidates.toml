@@ -1,6 +1,7 @@
 # The models to compare. Every download is pinned to a commit, checked on 24 December 2026.
 # bench/CANDIDATES.md says why these and not others. The order is the order of the run: the smallest first,
-# so that a mistake in the set-up shows after minutes and not after an hour.
+# so that a mistake in the set-up shows after minutes, then what helps most if the run has to stop early.
+# The first four are the first half of the run, and the others the second. See bench/GPU_RUN.md.
 #
 # In a command, {port}, {weights}, {model} and {revision} are filled in.
 
@@ -25,23 +26,6 @@ command = [
 env = { VLLM_USE_RUST_FRONTEND = "0" }
 
 [[candidate]]
-name = "qwen4-35b-a3b"
-kind = "vision"
-model = "Qwen/Qwen4-35B-A3B-FP8"
-revision = "96ea0a8503cae69ab63ba4710bce595e50d2998e"
-precision = "FP8"
-gpu_gb = 48
-ready_minutes = 25
-command = [
-  "vllm", "serve", "{model}", "--revision", "{revision}", "--code-revision", "{revision}", "--trust-remote-code",
-  "--host", "127.0.0.1", "--port", "{port}",
-  "--max-model-len", "65536", "--enable-prefix-caching", "--enable-prompt-tokens-details",
-  "--generation-config", "vllm", "--gpu-memory-utilization", "0.9",
-  "--kv-cache-dtype", "nvfp4", "--attention-config.indexer_kv_dtype", "fp8",
-]
-env = { VLLM_USE_RUST_FRONTEND = "0", VLLM_ENGINE_READY_TIMEOUT_S = "3600" }
-
-[[candidate]]
 name = "holo4-35b-a3b"
 kind = "vision"
 model = "Hcompany/Holo4-35B-A3B-FP8"
@@ -57,37 +41,23 @@ command = [
 env = { VLLM_USE_RUST_FRONTEND = "0" }
 
 [[candidate]]
-name = "agent-venus-35b-a3b"
-kind = "vision"
-model = "inclusionAI/Agent-Venus-35BA3B"
-revision = "f24ab44072b4ab86b52c4c4ea2d2571aaf64b403"
-precision = "BF16"
-gpu_gb = 94
-ready_minutes = 25
-command = [
-  "vllm", "serve", "{model}", "--revision", "{revision}", "--code-revision", "{revision}", "--trust-remote-code",
-  "--host", "127.0.0.1", "--port", "{port}",
-  "--max-model-len", "65536", "--enable-prefix-caching", "--enable-prompt-tokens-details",
-  "--generation-config", "vllm", "--gpu-memory-utilization", "0.9",
-  "--kv-cache-dtype", "nvfp4", "--attention-config.indexer_kv_dtype", "fp8",
-]
-env = { VLLM_USE_RUST_FRONTEND = "0", VLLM_ENGINE_READY_TIMEOUT_S = "3600" }
-
-[[candidate]]
+# The file that NeMo-Speech.cpp 0.4.0 names itself. A newer one has the same weights and a tokenizer for
+# boosting words, which this test does not use.
 name = "nemotron-3.5-asr"
 kind = "speech"
 model = "nvidia/nemotron-3.5-asr-streaming-0.6b"
-revision = "ea30d66debe3740a08b573244286791d423d6b3e"
+revision = "1c8deaecc64b91f034d73e08dd8b64625eb3395d"
 precision = "Q8, 160 ms"
 protocol = "nemo-realtime"
 gpu_gb = 4
-ready_minutes = 5
+ready_minutes = 10
 file = "nemotron-3.5-asr-streaming-0.6b.q8_0.gguf"
-sha256 = "3fc991d3badad7277c11030a7519832cddaf2057aafed6d4b25147e953a070b1"
+sha256 = "a5c435f294eea8f88ce68dd27b8c3bfea7f777cb2fbba04fcd30eaa555f429ae"
 command = [
   "nemo-speech", "serve", "--host", "127.0.0.1", "--port", "{port}", "--threads", "32", "--no-ui", "--gpu", "0",
   "--asr-model", "{weights}", "--asr.streaming.rnnt_right_context", "1",
 ]
+env = { CUDA_CACHE_MAXSIZE = "4294967296" }
 
 [[candidate]]
 name = "voxtral-mini-realtime"
@@ -107,6 +77,40 @@ command = [
 env = { VLLM_DISABLE_COMPILE_CACHE = "1" }
 
 [[candidate]]
+name = "agent-venus-35b-a3b"
+kind = "vision"
+model = "inclusionAI/Agent-Venus-35BA3B"
+revision = "f24ab44072b4ab86b52c4c4ea2d2571aaf64b403"
+precision = "BF16"
+gpu_gb = 94
+ready_minutes = 25
+command = [
+  "vllm", "serve", "{model}", "--revision", "{revision}", "--code-revision", "{revision}", "--trust-remote-code",
+  "--host", "127.0.0.1", "--port", "{port}",
+  "--max-model-len", "65536", "--enable-prefix-caching", "--enable-prompt-tokens-details",
+  "--generation-config", "vllm", "--gpu-memory-utilization", "0.9",
+  "--kv-cache-dtype", "nvfp4", "--attention-config.indexer_kv_dtype", "fp8",
+]
+env = { VLLM_USE_RUST_FRONTEND = "0", VLLM_ENGINE_READY_TIMEOUT_S = "3600" }
+
+[[candidate]]
+name = "qwen4-35b-a3b"
+kind = "vision"
+model = "Qwen/Qwen4-35B-A3B-FP8"
+revision = "96ea0a8503cae69ab63ba4710bce595e50d2998e"
+precision = "FP8"
+gpu_gb = 48
+ready_minutes = 25
+command = [
+  "vllm", "serve", "{model}", "--revision", "{revision}", "--code-revision", "{revision}", "--trust-remote-code",
+  "--host", "127.0.0.1", "--port", "{port}",
+  "--max-model-len", "65536", "--enable-prefix-caching", "--enable-prompt-tokens-details",
+  "--generation-config", "vllm", "--gpu-memory-utilization", "0.9",
+  "--kv-cache-dtype", "nvfp4", "--attention-config.indexer_kv_dtype", "fp8",
+]
+env = { VLLM_USE_RUST_FRONTEND = "0", VLLM_ENGINE_READY_TIMEOUT_S = "3600" }
+
+[[candidate]]
 name = "nemotron-asr-en"
 kind = "speech"
 model = "nvidia/nemotron-speech-streaming-en-0.6b"
@@ -115,10 +119,11 @@ precision = "Q8, 160 ms"
 protocol = "nemo-realtime"
 languages = ["en"]
 gpu_gb = 4
-ready_minutes = 5
+ready_minutes = 10
 file = "nemotron-speech-streaming-en-0.6b.q8_0.gguf"
 sha256 = "d9a01898d2a611c8764e23a1c2f45e70bbd5a425dc4de93692ac951dd603812d"
 command = [
   "nemo-speech", "serve", "--host", "127.0.0.1", "--port", "{port}", "--threads", "32", "--no-ui", "--gpu", "0",
   "--asr-model", "{weights}", "--asr.streaming.rnnt_right_context", "1",
 ]
+env = { CUDA_CACHE_MAXSIZE = "4294967296" }

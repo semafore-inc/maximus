@@ -65,10 +65,10 @@ class PointResult:
     target: str
     small: bool
     hit: bool
-    line: bool  #: Whether the first line was a click in the format.
+    line: bool  #: Whether every line was in the format.
     across: float | None  #: From the middle of the control, in halves of its width.
     down: float | None
-    first_line_ms: float | None
+    click_ms: float | None  #: From asking to the end of the line with the click.
     error: str = ""
 
 
@@ -96,20 +96,20 @@ def question(target: Target, mark: str) -> Conversation:
 
 
 async def ask(target: Target, model: ActionModel, mark: str) -> PointResult:
-    """Asks for one control and looks at the first line only."""
+    """Asks for one control. A title or a word to the person may come before the click."""
     talk = question(target, mark)
     loop = asyncio.get_running_loop()
-    began, lines, first, at, error = loop.time(), LineAssembler(), None, None, ""
+    began, lines, action, at, error = loop.time(), LineAssembler(), None, None, ""
+    fits = True
     try:
         async with aclosing(model.stream(talk, max_tokens=64)) as pieces:
             async for piece in pieces:
                 ready = lines.finish(complete=piece.complete) if isinstance(piece, End) else lines.feed(piece)
-                if ready:
-                    first, at = ready[0], loop.time()
-                    break
+                fits = fits and all(map(_fits, ready))
+                if action is None and (action := next(filter(None, map(_click, ready)), None)):
+                    at = loop.time()
     except ModelError as bad:
         error = str(bad)
-    action = _click(first)
     item = target.item
     across = down = None
     if action is not None and action.x is not None and action.y is not None:
@@ -118,18 +118,26 @@ async def ask(target: Target, model: ActionModel, mark: str) -> PointResult:
     return PointResult(
         target=target.name,
         small=target.small,
-        hit=across is not None and down is not None and abs(across) <= 1 and abs(down) <= 1,
-        line=action is not None,
+        hit=action is not None and item.holds(action.x or 0, action.y or 0),
+        line=fits,
         across=across,
         down=down,
-        first_line_ms=None if at is None else round((at - began) * 1000, 1),
+        click_ms=None if at is None else round((at - began) * 1000, 1),
         error=error,
     )
 
 
-def _click(line: str | None) -> Action | None:
+def _fits(line: str) -> bool:
     try:
-        action = parse_line(line).action if line else None
+        parse_line(line)
+    except BadLine:
+        return False
+    return True
+
+
+def _click(line: str) -> Action | None:
+    try:
+        action = parse_line(line).action
     except BadLine:
         return None
     return action if action and action.kind in ("click", "double_click", "right_click") else None

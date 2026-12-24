@@ -144,10 +144,6 @@ class VllmRealtime(_Realtime):
         return (str(message.get("delta") or "") if message.get("type") == "transcription.delta" else ""), None
 
 
-#: What the server takes for a language. One that it does not know silently becomes "find out yourself".
-NEMO_LANGUAGES = {"en": "en-US", "es": "es-US", "fr": "fr-FR", "hi": "hi-IN", "it": "it-IT", "pt-BR": "pt-BR"}
-
-
 class NemoRealtime(_Realtime):
     """NeMo-Speech.cpp's ``/v1/audio/transcriptions/realtime``, as in 0.4.0 (``docs/api.md`` there)."""
 
@@ -159,7 +155,7 @@ class NemoRealtime(_Realtime):
             type="session.update",
             session={
                 "sample_rate": 16000,
-                "language": NEMO_LANGUAGES.get(lang, lang),
+                "language": "auto",  # nobody tells Maximus the language, and Voxtral does not take one
                 "automatic_punctuation": True,
             },
         )

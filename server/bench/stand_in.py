@@ -170,6 +170,7 @@ class Actor:
             return
         found = _CLICK.search(text)
         if found and pictures:
+            await asyncio.sleep(FAKES[self._manners.habits].first)
             yield self._place(self._click(pictures[-1][1], found[1]))
             yield End(True)
             return
@@ -213,10 +214,10 @@ class Actor:
         return _line(line, _to_pixels(1280, 800)) if self._manners.pixels else line
 
     def _click(self, picture: Picture, label: str) -> str:
-        app, state = self._known.screens[self._name(picture)]
-        item = next((i for i in app.view(state) if i.label == label), None)
-        if item is None:
-            return "wait"
+        app, state = self._known.screens.get(self._name(picture), (None, None))
+        item = next((i for i in app.view(state) if i.label == label), None) if app and state else None
+        if item is None:  # such as a size of picture that only the load test has
+            return f'click 500 300 button "{label}"\n'
         return f'click {item.center[0]} {item.center[1]} {item.role} "{item.label}"\n'
 
     def _case(self, talk: Conversation, pictures: list[Picture]) -> Case | None:

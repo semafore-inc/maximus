@@ -95,7 +95,7 @@ def judge(
         keys_lost=lost(clip.keys, said, match),
         invented=0 if said else max((len(text) for _, text in texts), default=0),
         seconds=round(clip.ms / 1000, 2),
-        word_ms=_word_times(clip, texts, match.where, end),
+        word_ms=_word_times(clip, texts, match.where),
         final_ms=round(final[0] - clip.ms, 1) if final else None,
         changed=_changes([text for _, text in texts]),
         heard=" ".join(end),
@@ -107,16 +107,17 @@ def _word_times(
     clip: Clip,
     texts: Sequence[tuple[float, tuple[str, ...]]],
     where: Sequence[int | None],
-    end: Sequence[str],
 ) -> tuple[float | None, ...]:
+    """When the last word of each part was first shown, wherever it stood in the text of that moment."""
+    said = words(clip.text)
+    seen = [(at, compare(said, text, so_far=True).where) for at, text in texts]
     times: list[float | None] = []
     last = -1
     for part, over in zip(clip.parts, clip.ends_ms, strict=True):
         last += len(words(part))
-        place = where[last]
         first = None
-        if place is not None:
-            first = next((at for at, text in texts if len(text) > place and text[place] == end[place]), None)
+        if where[last] is not None:  # a word that is wrong in the end is an error, and not here again
+            first = next((at for at, found in seen if found[last] is not None), None)
         times.append(None if first is None else round(first - over, 1))
     return tuple(times)
 

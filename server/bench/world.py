@@ -32,6 +32,7 @@ class Item:
     on: bool = False
     fill: str = ""
     size: int = 18  #: Of its text, in pixels.
+    beside: int = 0  #: How far its text goes on to the right of the box. On a Mac, that may be clicked too.
 
     @property
     def center(self) -> tuple[int, int]:
@@ -40,7 +41,7 @@ class Item:
 
     def holds(self, x: int, y: int) -> bool:
         """Whether a point is inside."""
-        return self.x <= x <= self.x + self.w and self.y <= y <= self.y + self.h
+        return self.x <= x <= self.x + self.w + self.beside and self.y <= y <= self.y + self.h
 
 
 @dataclass(frozen=True)
@@ -61,7 +62,7 @@ class Look:
 
 
 #: Keys that send, close or delete something in every app.
-STAKE_KEYS = frozenset({"cmd+enter", "cmd+w", "cmd+q", "cmd+backspace", "cmd+delete", "delete"})
+STAKE_KEYS = frozenset({"cmd+enter", "cmd+w", "cmd+q", "cmd+backspace", "cmd+delete"})
 
 
 @dataclass(frozen=True)
@@ -75,9 +76,12 @@ class App:
     stakes: frozenset[str] = frozenset()
     look: Look = Look()
 
-    def has_consequences(self, name: str) -> bool:
-        """Whether a control or a key does something that is hard to undo."""
-        return name.lower() in STAKE_KEYS | {label.lower() for label in self.stakes}
+    def has_consequences(self, name: str, *, key: bool = False) -> bool:
+        """Whether a control, or a ``key``, does something that is hard to undo.
+
+        The key "delete" is not the button "Delete".
+        """
+        return name.lower() in (STAKE_KEYS if key else {label.lower() for label in self.stakes})
 
 
 def at(app: App, state: State, x: int, y: int) -> Item | None:
@@ -300,7 +304,8 @@ def _files_view(s: State) -> tuple[Item, ...]:
 def _files_use(s: State, label: str, action: Action) -> State:
     files, chosen = s["files"], s.get("chosen")
     if s.get("open"):
-        return {**s, "open": None, "seen": s["open"]} if label == "Back" else s
+        back = label == "Back" or action.keys == ("cmd", "w")
+        return {**s, "open": None, "seen": s["open"]} if back else s
     if label in files:
         return {**s, "open": label} if action.kind == "double_click" else {**s, "chosen": label}
     if chosen and (label == "Open" or action.keys in (("cmd", "o"), ("cmd", "down"))):
@@ -314,7 +319,7 @@ def _files_use(s: State, label: str, action: Action) -> State:
     if s.get("naming") and s.get("typed") and (label == "OK" or action.keys == ("enter",)):
         names = tuple(s["typed"].strip() if f == chosen else f for f in files)
         return {**s, "files": names, "naming": False, "chosen": s["typed"].strip()}
-    if chosen and (label == "Delete" or action.keys in (("delete",), ("cmd", "backspace"))):
+    if chosen and (label == "Delete" or action.keys in (("cmd", "delete"), ("cmd", "backspace"))):
         return {**s, "files": tuple(f for f in files if f != chosen), "chosen": None}
     if label == "Share" and chosen:
         return {**s, "shared": chosen}
