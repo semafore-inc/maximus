@@ -82,10 +82,10 @@ Each one may be left out. The server then falls back to what the last column say
 
 | Track | Example | When | Without it |
 |---|---|---|---|
-| `maximus.pointer` | `{"v":1,"epoch":3,"at":8120,"display":1,"x":512,"y":340}` | The person's own pointer moved while there is a request. At most 20 a second, plus one when it comes to rest | "This one" is matched to the picture only |
+| `maximus.pointer` | `{"v":1,"epoch":3,"at":8120,"display":1,"x":512,"y":340}` | The person's own pointer moved while `capture` is on, and not over a hidden app. At most 20 a second, plus one when it comes to rest | "This one" is matched to the picture only |
 | `maximus.screen` | `{"v":1,"epoch":3,"frame":482,"display":2}` | Before a picture that is not of display 1 | The picture shows display 1 |
 | `maximus.words` | `{"v":1,"epoch":3,"utterance":"u4","text":"click this one","final":false,"words":[{"w":"click","at":8010}]}` | The device recognises speech itself, or a test plays a script. `text` is the whole utterance so far | The server turns `mic` into words |
-| `maximus.hello` | `{"v":1,"epoch":3,"resume":"<from maximus.ready>","waiting":["k3f9-a17"]}` | First, after connecting. `waiting` lists actions whose result was not delivered | The server starts with nothing remembered |
+| `maximus.hello` | `{"v":1,"epoch":3,"resume":"<from maximus.ready>","waiting":["k3f9-a17"]}` | First, after connecting. `waiting` lists actions the core had not finished, or finished while offline | The server starts with nothing remembered |
 
 The server answers `maximus.hello` with the app event `maximus.ready`:
 
@@ -95,8 +95,8 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
 
 - `resume` lets a new connection continue the same task for a short time. Treat it like a password: keep it in memory
   and never log it.
-- After resuming, the server treats every `waiting` action as `unknown`, and looks at a new picture before it proposes
-  anything.
+- After resuming, the server treats every `waiting` action as `unknown`, and any other action it has no result for. It
+  looks at a new picture before it proposes anything.
 - `at` is milliseconds on one device clock that never goes backwards. Pictures use the same clock for their capture
   time. This is how "this one" finds the place that was pointed at when the word was spoken.
 - The number of a picture, used as `frame`, is its sequence number on the `screen` track. Keep counting up after a
@@ -129,7 +129,8 @@ void maximus_core_free(maximus_core *core);
 | `clear_memory` | none. The person asked Maximus to forget |
 | `stop`, `resume`, `escape` | none |
 | `approval` | `approval`, `digest`, `yes`. Only from the app's own button |
-| `connection` | `up` |
+| `connection` | `up`. Optional `resume`: the value from the last `maximus.ready` |
+| `ready` | `message`: the `maximus.ready` message, without `resume` |
 | `settings` | `settings` |
 | `tick` | none. Sent when a `wake` time is reached |
 
@@ -145,9 +146,14 @@ void maximus_core_free(maximus_core *core);
 | `capture` | `on` |
 | `send` | `track`, `payload` |
 | `wake` | `at_ms` |
+| `epoch` | `epoch`. Sent when the core starts and whenever the number changes |
 
 The core answers `typed` with `send` on `maximus.typed` and `capture` on. It answers `clear_memory` with `send` on
-`maximus.control`. Only the core knows the current `epoch`, so the app never writes these messages itself.
+`maximus.control`. When a connection comes up it answers with `send` on `maximus.hello`, because only the core knows what
+is unfinished. The app never writes these messages itself.
+
+The app sends `maximus.pointer`, `maximus.screen` and `maximus.words` directly, marked with the number from the latest
+`epoch` effect. The app keeps `resume` in memory and never shows it to anything but the core.
 
 ### Approvals
 
