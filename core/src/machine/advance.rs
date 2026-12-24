@@ -76,9 +76,16 @@ impl Core {
         }
     }
 
-    /// A server that is there reports at least every 20 seconds, also while it waits for the person.
+    /// What the person asked for shows the screen, once there is a connection. After a long silence, words alone do not,
+    /// because a noise can sound like speech, and nobody may be there to answer it.
+    pub(super) fn shows_screen(&self) -> bool {
+        self.asks.is_open() && (!self.unreachable || self.asks.has_on_purpose())
+    }
+
+    /// A server that is there reports at least every 20 seconds, also while it waits for the person. Without the screen,
+    /// it has nothing to be silent about.
     pub(super) fn silence_counts(&self) -> bool {
-        self.online && self.asks.is_open()
+        self.online && self.shows_screen()
     }
 
     /// The approval on the screen.
@@ -126,7 +133,7 @@ impl Core {
             Verdict::Level(level) => level,
         };
         // The person said no to just this. That it needs no question any more does not make it a yes.
-        if !self.denied.is_empty() && self.denied.contains(&approval::shown(&item.action, &seen)) {
+        if is_denied(&self.denied, &item.action, &seen) {
             return self.finish_first(Ending::Denied, "already_denied");
         }
         let from_partial = item.action.from_partial;
@@ -272,5 +279,13 @@ impl Core {
             }
             self.settle(&item.action.id, Ending::Cancelled, reason);
         }
+    }
+}
+
+/// The person said no to what an approval for this would show.
+fn is_denied(denied: &VecDeque<(u64, String)>, action: &Action, seen: &Observed) -> bool {
+    !denied.is_empty() && {
+        let shown = approval::shown(action, seen);
+        denied.iter().any(|(_, no)| *no == shown)
     }
 }

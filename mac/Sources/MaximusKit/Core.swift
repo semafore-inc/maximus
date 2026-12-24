@@ -1,0 +1,230 @@
+import Foundation
+
+/// The safety core, as the C interface in contract/README.md describes it: JSON and the time in, a JSON array out.
+///
+/// It decides; the app only carries out its effects. `RustCore` is the only real one. Tests also use small ones that fail
+/// or write down what they are told.
+public protocol Core: AnyObject {
+    func handle(_ eventJSON: String, nowMs: UInt64) -> String
+}
+
+public enum InputSource: String, Sendable { case mouse, key }
+public enum SpeechState: String, Sendable { case started, partial, ended }
+
+public enum CoreEvent: Sendable, Equatable {
+    case task(JSONValue)
+    case action(JSONValue)
+    case say(JSONValue)
+    /// `check` is the number of the look this answers, so that an old reading never passes for a new one.
+    case targetChecked(id: String, check: Int? = nil, ControlReading, ReadingNames = ReadingNames())
+    /// Where the person's own pointer is, or nothing over an app that they hid.
+    case pointer(ScreenPoint?, display: Int)
+    case performed(id: String, Outcome)
+    case frame(Int, display: Int)
+    case userInput(InputSource)
+    case speech(SpeechState)
+    case typed(String)
+    case stop, resume, escape
+    case approval(id: String, digest: String, yes: Bool)
+    case connection(up: Bool, resume: JSONValue? = nil)
+    case ready(JSONValue)
+    case settings(JSONValue)
+    case clearMemory
+    case tick
+
+    public var json: JSONValue {
+        switch self {
+        case .task(let message): ["event": "task", "message": message]
+        case .action(let message): ["event": "action", "message": message]
+        case .say(let message): ["event": "say", "message": message]
+        case .targetChecked(let id, let check, let reading, let names):
+            .fields(reading.json(names).merging([
+                "event": "target_checked", "id": .string(id), "check": check.map { .number(Double($0)) },
+            ]) { $1 })
+        case .pointer(let point, let display):
+            .fields([
+                "event": "pointer", "display": .number(Double(display)), "x": point.map { .number($0.x.rounded()) },
+                "y": point.map { .number($0.y.rounded()) },
+            ])
+        case .performed(let id, .done): ["event": "performed", "id": .string(id), "ok": true]
+        case .performed(let id, .failed(let reason)):
+            ["event": "performed", "id": .string(id), "ok": false, "reason": .string(reason)]
+        case .performed(let id, .cut(let partial)):
+            ["event": "performed", "id": .string(id), "ok": false, "reason": "cut_off", "partial": .bool(partial)]
+        case .frame(let frame, let display):
+            ["event": "frame", "frame": .number(Double(frame)), "display": .number(Double(display))]
+        case .userInput(let source): ["event": "user_input", "source": .string(source.rawValue)]
+        case .speech(let state): ["event": "speech", "state": .string(state.rawValue)]
+        case .typed(let text): ["event": "typed", "text": .string(text)]
+        case .stop: ["event": "stop"]
+        case .resume: ["event": "resume"]
+        case .escape: ["event": "escape"]
+        case .approval(let id, let digest, let yes):
+            ["event": "approval", "approval": .string(id), "digest": .string(digest), "yes": .bool(yes)]
+        case .connection(let up, let resume):
+            .fields(["event": "connection", "up": .bool(up), "resume": resume])
+        case .ready(let message): ["event": "ready", "message": message]
+        case .settings(let settings): ["event": "settings", "settings": settings]
+        case .clearMemory: ["event": "clear_memory"]
+        case .tick: ["event": "tick"]
+        }
+    }
+}
+
+public enum BarState: String, Sendable, CaseIterable {
+    case idle, listening, working, review, paused, offline
+    /// The core failed inside. Only a new core and a new connection can go on.
+    case failed
+}
+
+public struct Approval: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let digest: String
+    public let summary: String
+    public let details: [Detail]
+    public init(id: String, digest: String, summary: String, details: [Detail]) {
+        self.id = id
+        self.digest = digest
+        self.summary = summary
+        self.details = details
+    }
+
+    /// As the card shows them: warnings first, and the rest in the core's order.
+    public var rows: [Detail] { details.filter(\.isWarning) + details.filter { !$0.isWarning } }
+}
+
+public struct TargetCheck: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let display: Int
+    /// Missing for typing and keys, which go to the focused control.
+    public let point: ScreenPoint?
+    /// Where a drag would end.
+    public let end: ScreenPoint?
+    public let target: Target?
+    /// Counts the looks. It goes back with the answer.
+    public let check: Int?
+    /// For `open_app`: which app would open under this name. Nothing is opened by looking.
+    public let app: String?
+    /// The step needs a yes, so the window has to be read whatever the control is.
+    public var needsWindow = false
+    public init(
+        id: String, display: Int, point: ScreenPoint?, end: ScreenPoint? = nil, target: Target?, check: Int? = nil,
+        app: String? = nil
+    ) {
+        self.app = app
+        self.check = check
+        self.end = end
+        self.id = id
+        self.display = display
+        self.point = point
+        self.target = target
+    }
+}
+
+public enum CoreEffect: Sendable, Equatable {
+    case checkTarget(TargetCheck)
+    case perform(id: String, Action)
+    case draw(Action)
+    case clear(ids: [String]?)
+    case releaseAll
+    case approvalShow(Approval)
+    case approvalHide(id: String)
+    case bar(BarState, text: String)
+    case say(String)
+    case capture(on: Bool)
+    case send(track: String, payload: JSONValue)
+    case wake(atMs: UInt64)
+    case epoch(Int)
+
+    public init(_ json: JSONValue) throws {
+        func need(_ key: String) throws -> String {
+            guard let value = json[key]?.string else { throw ContractError.missing(key) }
+            return value
+        }
+        func action() throws -> Action {
+            guard let value = json["action"] else { throw ContractError.missing("action") }
+            return try Action(value)
+        }
+        switch try need("effect") {
+        case "check_target":
+            func point(_ x: String, _ y: String) -> ScreenPoint? {
+                guard let x = json[x]?.number, let y = json[y]?.number else { return nil }
+                return ScreenPoint(x: x, y: y)
+            }
+            self = .checkTarget(
+                TargetCheck(
+                    id: try need("id"), display: json["display"]?.int ?? 1, point: point("x", "y"),
+                    end: point("x2", "y2"), target: Target(json["target"]), check: json["check"]?.int,
+                    app: json["app"]?.string
+                ))
+        case "perform": self = .perform(id: try need("id"), try action())
+        case "draw": self = .draw(try action())
+        case "clear": self = .clear(ids: json["ids"]?.array?.compactMap(\.string))
+        case "release_all": self = .releaseAll
+        case "approval_show":
+            self = .approvalShow(
+                Approval(
+                    id: try need("approval"), digest: try need("digest"), summary: try need("summary"),
+                    details: Self.details(json["details"])))
+        case "approval_hide": self = .approvalHide(id: try need("approval"))
+        case "bar":
+            guard let state = BarState(rawValue: try need("state")) else { throw ContractError.missing("state") }
+            self = .bar(state, text: json["text"]?.string ?? "")
+        case "say": self = .say(try need("text"))
+        case "capture":
+            guard let on = json["on"]?.bool else { throw ContractError.missing("on") }
+            self = .capture(on: on)
+        case "send": self = .send(track: try need("track"), payload: json["payload"] ?? .null)
+        case "wake":
+            guard let at = json["at_ms"]?.number, at >= 0 else { throw ContractError.missing("at_ms") }
+            self = .wake(atMs: UInt64(at))
+        case "epoch":
+            guard let epoch = json["epoch"]?.int else { throw ContractError.missing("epoch") }
+            self = .epoch(epoch)
+        case let other: throw ContractError.unknownKind(other)
+        }
+    }
+
+    public var name: String {
+        switch self {
+        case .checkTarget: "check_target"
+        case .perform: "perform"
+        case .draw: "draw"
+        case .clear: "clear"
+        case .releaseAll: "release_all"
+        case .approvalShow: "approval_show"
+        case .approvalHide: "approval_hide"
+        case .bar: "bar"
+        case .say: "say"
+        case .capture: "capture"
+        case .send: "send"
+        case .wake: "wake"
+        case .epoch: "epoch"
+        }
+    }
+
+    var isQuestion: Bool { if case .approvalShow = self { true } else { false } }
+
+    /// Accepts a list of name and value pairs, or an object, whose names are then sorted.
+    private static func details(_ json: JSONValue?) -> [Detail] {
+        if let list = json?.array { return list.compactMap(Detail.init) }
+        guard let fields = json?.object else { return [] }
+        return fields.sorted { $0.key < $1.key }.compactMap { name, value in
+            switch value {
+            case .string(let text): Detail(name.capitalized, text)
+            case .null: nil
+            default: Detail(name.capitalized, value.text)
+            }
+        }
+    }
+}
+
+extension Core {
+    /// Fails if any effect cannot be read, because carrying out half of an answer is not safe.
+    public func handle(_ event: CoreEvent, nowMs: UInt64) throws -> [CoreEffect] {
+        guard let list = try? JSONValue(parsing: handle(event.json.text, nowMs: nowMs)).array else {
+            throw ContractError.notJSON
+        }
+        return try list.map(CoreEffect.init)
+    }
+}

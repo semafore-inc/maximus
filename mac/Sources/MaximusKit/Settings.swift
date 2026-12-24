@@ -1,0 +1,158 @@
+import Foundation
+
+public enum Destination: Codable, Sendable, Hashable {
+    case notChosen
+    case semafore
+    case server(address: String)
+    case thisMac
+
+    public var name: String {
+        switch self {
+        case .notChosen: "nowhere yet"
+        case .semafore: "Semafore"
+        case .server(let address): address.isEmpty ? "your server" : address
+        case .thisMac: "this Mac"
+        }
+    }
+}
+
+public enum ActionSpeed: String, Codable, Sendable, CaseIterable {
+    case deliberate, balanced, fast
+    /// How long the cursor takes to reach a control.
+    public var travelMs: UInt64 {
+        switch self {
+        case .deliberate: 700
+        case .balanced: 280
+        case .fast: 90
+        }
+    }
+}
+
+public enum ModelSpeed: String, Codable, Sendable, CaseIterable { case automatic, faster, careful }
+public enum KeepFocus: String, Codable, Sendable, CaseIterable { case automatic, always, never }
+
+public enum TextSize: String, Codable, Sendable, CaseIterable {
+    case standard, large, larger
+    public var scale: Double {
+        switch self {
+        case .standard: 1
+        case .large: 1.2
+        case .larger: 1.45
+        }
+    }
+}
+
+public enum BarCorner: String, Codable, Sendable, CaseIterable {
+    case left, centre, right
+
+    /// Where the bar settles after a drag: the nearest of its three places.
+    public static func nearest(to x: Double, in width: Double) -> BarCorner {
+        guard width > 0 else { return .centre }
+        return x < width / 3 ? .left : x > width * 2 / 3 ? .right : .centre
+    }
+
+    public func moved(by step: Int) -> BarCorner {
+        let all = Self.allCases
+        let index = (all.firstIndex(of: self) ?? 1) + step
+        return all[min(max(index, 0), all.count - 1)]
+    }
+}
+
+public struct Shortcut: Codable, Sendable, Hashable, Identifiable {
+    public let id: String
+    public let words: String
+    public let keyCode: UInt32
+    /// Carbon's modifier flags, which the hot key registration takes.
+    public let modifiers: UInt32
+
+    public static let controlSpace = Shortcut(id: "control-space", words: "Control + Space", keyCode: 49, modifiers: 0x1000)
+    public static let optionSpace = Shortcut(id: "option-space", words: "Option + Space", keyCode: 49, modifiers: 0x0800)
+    public static let shiftOptionSpace = Shortcut(
+        id: "shift-option-space", words: "Shift + Option + Space", keyCode: 49, modifiers: 0x0A00)
+    public static let choices = [controlSpace, optionSpace, shiftOptionSpace]
+}
+
+public struct AppSettings: Codable, Sendable, Equatable {
+    public var destination = Destination.notChosen
+    public var shortcut = Shortcut.controlSpace
+    public var instructions = ""
+    public var actionSpeed = ActionSpeed.balanced
+    public var modelSpeed = ModelSpeed.automatic
+    public var keepFocus = KeepFocus.automatic
+    public var corner = BarCorner.centre
+    /// On top of the text size set in System Settings.
+    public var textSize = TextSize.standard
+    /// Bundle identifiers whose windows are removed from every picture.
+    public var hiddenApps: [String] = []
+    public var resumeAfterMs = 1500
+    public var editWaitMs = 400
+    public var requestWaitMs = 10_000
+    public var requestIdleMs = 60_000
+    public var finishedSetup = false
+    /// The real screen, microphone and input. Off until the person turns it on in Settings.
+    public var useThisComputer = false
+
+    public init() {}
+
+    /// What the core needs to know.
+    public var core: JSONValue {
+        [
+            "resume_after_ms": .number(Double(resumeAfterMs)), "edit_wait_ms": .number(Double(editWaitMs)),
+            "request_wait_ms": .number(Double(requestWaitMs)), "request_idle_ms": .number(Double(requestIdleMs)),
+        ]
+    }
+
+    // A settings file from an older version may lack newer fields. Each missing or unreadable one takes its default.
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        func read<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+            (try? box.decodeIfPresent(T.self, forKey: key)) ?? fallback
+        }
+        let base = AppSettings()
+        destination = read(.destination, base.destination)
+        shortcut = read(.shortcut, base.shortcut)
+        instructions = read(.instructions, base.instructions)
+        actionSpeed = read(.actionSpeed, base.actionSpeed)
+        modelSpeed = read(.modelSpeed, base.modelSpeed)
+        keepFocus = read(.keepFocus, base.keepFocus)
+        corner = read(.corner, base.corner)
+        textSize = read(.textSize, base.textSize)
+        hiddenApps = read(.hiddenApps, base.hiddenApps)
+        resumeAfterMs = read(.resumeAfterMs, base.resumeAfterMs)
+        editWaitMs = read(.editWaitMs, base.editWaitMs)
+        requestWaitMs = read(.requestWaitMs, base.requestWaitMs)
+        requestIdleMs = read(.requestIdleMs, base.requestIdleMs)
+        finishedSetup = read(.finishedSetup, base.finishedSetup)
+        useThisComputer = read(.useThisComputer, base.useThisComputer)
+    }
+}
+
+@MainActor public protocol SettingsStoring: AnyObject {
+    func load() -> AppSettings
+    func save(_ settings: AppSettings)
+}
+
+@MainActor public final class MemorySettings: SettingsStoring {
+    private var settings: AppSettings
+    public init(_ settings: AppSettings = AppSettings()) { self.settings = settings }
+    public func load() -> AppSettings { settings }
+    public func save(_ settings: AppSettings) { self.settings = settings }
+}
+
+@MainActor public final class SavedSettings: SettingsStoring {
+    private let defaults: UserDefaults
+    private let key = "settings"
+    private let isOverridden: Bool
+    /// Only what was saved counts. A launch argument such as `-settings` must not be able to turn anything on.
+    public init(_ defaults: UserDefaults = .standard, launchArguments: [String: Any]? = nil) {
+        self.defaults = defaults
+        isOverridden = (launchArguments ?? defaults.volatileDomain(forName: UserDefaults.argumentDomain))[key] != nil
+    }
+    public func load() -> AppSettings {
+        guard !isOverridden, let data = defaults.data(forKey: key) else { return AppSettings() }
+        return (try? JSONDecoder().decode(AppSettings.self, from: data)) ?? AppSettings()
+    }
+    public func save(_ settings: AppSettings) {
+        if let data = try? JSONEncoder().encode(settings) { defaults.set(data, forKey: key) }
+    }
+}
