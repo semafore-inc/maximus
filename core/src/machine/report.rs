@@ -12,6 +12,10 @@ const RESTART: &str = "Restart Maximus to carry on";
 /// Shown when the server lost the request together with the connection.
 const ASK_AGAIN: &str = "That did not get through. Please ask again";
 
+/// Shown from the end of a long silence until the server answers something newer.
+const UNREACHABLE: &str = "Maximus cannot reach its server";
+const UNREACHABLE_ASK_AGAIN: &str = "Maximus cannot reach its server. Please ask again";
+
 impl Ending {
     fn status(self) -> &'static str {
         match self {
@@ -154,8 +158,11 @@ impl Core {
         let heard = self.heard.as_ref().filter(|(ask, _)| self.asks.is_unsettled(Some(*ask)));
         let task = self.task.as_ref().filter(|t| t.state != TaskState::Finished).map_or("", |t| t.title.as_str());
         let title = heard.map(|(_, title)| title.as_str()).filter(|title| !title.is_empty());
+        let is_unreachable = self.unreachable || (!self.asks.is_open() && self.is_silent());
         let text = match () {
             () if self.names_used_up() => RESTART,
+            () if is_unreachable && self.ask_again => UNREACHABLE_ASK_AGAIN,
+            () if is_unreachable => UNREACHABLE,
             () if self.ask_again => ASK_AGAIN,
             () if title.is_some() => title.unwrap_or_default(),
             () if self.reply.is_empty() => task,
@@ -171,9 +178,9 @@ impl Core {
         (state, text.to_owned())
     }
 
-    /// The screen is sent only while there is a request.
+    /// The screen is sent only while there is a request, and after a long silence only if it was made on purpose.
     fn wants_pictures(&self) -> bool {
-        self.online && self.asks.is_open()
+        self.online && self.shows_screen()
     }
 
     fn schedule(&mut self) {

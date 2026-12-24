@@ -29,9 +29,9 @@ fixtures in the same change. Ignore unknown fields. Refuse unknown action kinds.
 New speech, `typed` and `resume` each raise a number, `ask`, that the core sends to the server. A `started` while the
 person is already speaking is new speech, and ends the words before it. Every `ask` is settled or not. It starts
 unsettled, and settled is final. **The request is open while any `ask` is unsettled or the person is speaking.** The
-core sends `capture` on only while the request is open and the connection is up. A step may wait, be asked about or run
-only while its own `ask` is unsettled. When that is settled, in any way, the step ends at once: its approval goes away,
-and the core interrupts it with `release_all` if it is under way.
+core sends `capture` on only while the request is open and the connection is up, and not always after a silence, see
+below. A step may wait, be asked about or run only while its own `ask` is unsettled. When that is settled, in any way,
+the step ends at once: its approval goes away, and the core interrupts it with `release_all` if it is under way.
 
 Every `maximus.task` and `maximus.action` repeats the newest `ask` it belongs to, even if the person is still speaking.
 If that `ask` is settled, missing or was never sent, the message cannot start, allow or prolong anything, and such an
@@ -50,14 +50,31 @@ turned down then.
 | A connection that comes up again | Every `ask` that waited longer than `request_idle_ms` without one. Text typed meanwhile has its own time |
 | `maximus.ready` with `resumed` false, whatever its `epoch` | Every `ask`, except one that the new connection carried in full: typed while there was no connection, or begun after it came up |
 
-**Silence** is the time since the server last gave a sign of life, while the request is open and the connection is up.
-It starts at zero when the request opens. A sign of life is a `maximus.task` or `maximus.action` for an unsettled `ask`,
-or a `maximus.say` with the current `epoch`. A new connection is none: the time stops while there is no connection, and
-then goes on from where it was. Nothing the person does is one either, and nothing else pauses the time, not even an
+**Silence** is the time since the server last gave a sign of life. It counts only while `capture` is on, and it starts
+at zero when `typed` or `resume` turns `capture` on. Spoken words do not start it again, because a noise can sound like
+speech. A sign of life is a `maximus.task` or `maximus.action` for an unsettled `ask`, or a `maximus.say` with the
+current `epoch` while `capture` is on. A new connection is none: the time stops while there is no connection, and then
+goes on from where it was. Nothing the person does is one either, and nothing else pauses the time, not even an
 approval or a takeover. While a request is open, the server therefore repeats its `maximus.task` at least every 20
-seconds, and sends it soon after a new connection. If it says nothing, one request keeps `capture` on for at most
-`request_idle_ms` and `request_wait_ms` together, 70 seconds, however often the connection is lost, and even if speech
-never ends. Known gap: speech or noise after that opens a new request, and `capture` comes on again.
+seconds, and sends it soon after a new connection.
+
+**After such a silence, spoken words alone do not show the screen.** Once a request has closed after a silence of
+`request_idle_ms` or more, the server counts as unreachable. It stops doing so only with a `maximus.task` or
+`maximus.action` for an unsettled `ask`, which is always newer than the silence. A new connection, `maximus.ready` or a
+`maximus.say` is not enough. Until then:
+
+- A spoken `ask` is sent as always and opens a request, but does not turn `capture` on. As soon as the server sends
+  `listening`, `working` or `asking` for it, `capture` goes on.
+- `typed` and `resume` turn `capture` on while their own `ask` is unsettled, because the person does them on purpose.
+- The `text` of `bar` says that Maximus cannot reach its server. The `state` stays what it is, and is not `offline`,
+  because the words still go to the server.
+
+So if the server says nothing, `capture` is on for at most `request_idle_ms` and `request_wait_ms` together, 70
+seconds, until the person types or presses Resume. That holds whatever noise there is, however often the connection is
+lost, and even if speech never ends. Each `typed` or `resume` while `capture` is off gives at most 70 seconds more.
+
+The server must answer every new `ask` at once, without waiting for a picture, because there may be none until it does.
+`listening` is enough if it does not know yet what the words mean.
 
 **The current task** is the one that `working` or `asking` last named, with its `rev` and `ask`.
 
@@ -298,12 +315,14 @@ clock that `at` uses. The app keeps `resume` in memory and never shows it to any
    because nobody could see all of what it means. An action that needs one is `refused` with the reason
    `not_fully_read`, and left to the person. An action that needs no yes still runs.
 9. A no covers the same step under a new `id`. The core then does not ask, and the action ends as `denied` with the
-   reason `already_denied`, until the person makes a new `ask`. It is the same step if everything the approval showed is
-   equal: `summary` and every entry of `details`, except a warning that it may already have happened. What was not shown
-   makes no difference, such as `id`, `rev`, `frame`, the exact point, `role`, `browser_ui` or `element`, so a page that
-   is drawn again does not ask again and again. It is denied even if it would no longer need a question. A no also counts
-   if the question just went away and the core is looking at the control again. The core remembers the last 64 of these,
-   and none after the request closes.
+   reason `already_denied`, until the person asks for something again, as below. It is the same step if everything the
+   approval showed is equal: `summary` and every entry of `details`, except a warning that it may already have
+   happened. What was not shown makes no difference, such as `id`, `rev`, `frame`, the exact point, `role`,
+   `browser_ui` or `element`, so a page that is drawn again does not ask again and again. It is denied even if it would
+   no longer need a question. A no also counts if the question just went away and the core is looking at the control
+   again. The core remembers the last 64 of these, and none after the request closes. `typed` and `resume` forget them
+   at once. Spoken words forget the ones from before them when the server answers that `ask`, as in the table above. A
+   noise that is `ignored`, or that nobody answers, lifts nothing.
 
 ### Fixtures
 
