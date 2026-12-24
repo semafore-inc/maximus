@@ -123,12 +123,19 @@ public struct BarView: View {
             Spacer(minLength: 0)
             Label(session.looking.words, systemImage: session.looking.icon)
                 .foregroundStyle(isLooking ? Look.hotText : Look.quiet).truncationMode(.middle)
-            Label(session.microphone.words, systemImage: session.microphone.icon)
-                .foregroundStyle(session.microphone == .on ? Look.hotText : Look.quiet).fixedSize()
+            // In every state, also the ones whose buttons leave no room for a mute button above.
+            Button { session.toggleMicrophone() } label: {
+                Label(session.microphone.words, systemImage: session.microphone.icon)
+                    .foregroundStyle(session.microphone == .on ? Look.hotText : Look.quiet).fixedSize()
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help(session.microphone == .on ? help(.mute) : help(.talk))
+            .accessibilityHint(session.microphone == .on ? help(.mute) : help(.talk))
         }
         .sized(11).lineLimit(1).labelStyle(TightLabel())
         .padding(.horizontal, 9).padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     private var isLooking: Bool { if case .yes = session.looking { true } else { false } }

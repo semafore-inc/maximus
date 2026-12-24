@@ -46,6 +46,12 @@ struct FixtureTests {
                 #expect(place != nil, "\(file.lastPathComponent) step \(index) should give \(name) in order, gave \(names)")
                 if let place { rest = rest[(place + 1)...] }
             }
+            let sent = effects.filter { $0["effect"] == "send" && $0["track"] == "maximus.result" }.compactMap { $0["payload"] }
+            for (id, status) in step["results"]?.object ?? [:] {
+                #expect(
+                    sent.contains { $0["id"]?.string == id && $0["status"] == status },
+                    "\(file.lastPathComponent) step \(index) should report \(id) as \(status.text)")
+            }
             for name in step["never"]?.array?.compactMap(\.string) ?? [] {
                 #expect(!names.contains(name), "\(file.lastPathComponent) step \(index) must not give \(name)")
             }

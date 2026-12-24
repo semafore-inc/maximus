@@ -40,7 +40,8 @@ import Observation
     @ObservationIgnored public let liveObstacle: String?
     @ObservationIgnored public var onOpenSettings: () -> Void = {}
     @ObservationIgnored public var onOpenPractice: () -> Void = {}
-    @ObservationIgnored public var onShortcut: (Shortcut) -> Void = { _ in }
+    /// Registers a new shortcut, and says whether macOS gave it to Maximus.
+    @ObservationIgnored public var onShortcut: (Shortcut) -> Bool = { _ in true }
     @ObservationIgnored private let store: any SettingsStoring
     @ObservationIgnored private let clock: any SessionClock
     @ObservationIgnored private let answersForPerson: Bool
@@ -76,7 +77,11 @@ import Observation
         store.save(next)
         // The practice window keeps its own slow pace, so that the story can be followed.
         if live != nil { session.apply(next) }
-        if old.shortcut != next.shortcut { onShortcut(next.shortcut) }
+        if old.shortcut != next.shortcut { useShortcut() }
+    }
+
+    public func useShortcut() {
+        problem = onShortcut(settings.shortcut) ? nil : "Another app already uses \(settings.shortcut.words). Choose another shortcut."
     }
 
     /// Switches between the practice window and the real computer. Only a press in Settings calls this with true.

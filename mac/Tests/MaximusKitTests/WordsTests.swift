@@ -67,3 +67,20 @@ struct WordsTests {
         #expect(throws: ContractError.self) { try action(["kind": "drag", "x": 1, "y": 2]) }
     }
 }
+
+/// The Rust core has no separate effect for an answer: it puts the words on the idle bar.
+@MainActor struct AnswerTests {
+    private final class AnsweringCore: Core {
+        func handle(_ eventJSON: String, nowMs: UInt64) -> String {
+            eventJSON.contains("typed") ? #"[{"effect":"bar","state":"idle","text":"Bookings rose"}]"# : "[]"
+        }
+    }
+
+    @Test func wordsOnAnIdleBarAreShownAsTheAnswer() {
+        let rig = Rig(AnsweringCore())
+        rig.session.submit("What happened?")
+        #expect(rig.session.reply == "Bookings rose")
+        rig.session.clearReply()
+        #expect(rig.session.reply.isEmpty)
+    }
+}

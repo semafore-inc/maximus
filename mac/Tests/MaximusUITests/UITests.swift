@@ -1,0 +1,118 @@
+import AppKit
+import MaximusDemo
+import MaximusKit
+import SwiftUI
+import Testing
+
+@testable import MaximusUI
+
+/// None of these show a window, and no event is ever posted: they are handed to the window directly.
+@MainActor @Suite(.serialized) struct UITests {
+    let clock = ManualClock()
+
+    private func model(
+        _ settings: AppSettings = AppSettings(), store: MemorySettings? = nil, obstacle: String? = "Practice only"
+    ) -> AppModel {
+        AppModel(
+            store: store ?? MemorySettings(settings), permissions: FakePermissions(), clock: clock, liveObstacle: obstacle
+        ) { _ in throw CocoaError(.featureUnsupported) }
+    }
+
+    private func commandD(own: Bool) throws -> NSEvent {
+        let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 2, keyDown: true))
+        event.flags = .maskCommand
+        if own { event.setIntegerValueField(.eventSourceUserData, value: OwnEvents.tag) }
+        return try #require(NSEvent(cgEvent: event))
+    }
+
+    @Test func aWindowDropsWhatMaximusItselfSends() throws {
+        #expect(OwnPanel.accepts(try commandD(own: false)))
+        #expect(!OwnPanel.accepts(try commandD(own: true)))
+        var switches = 0
+        let panel = OwnPanel(content: Text("Yes"))
+        panel.onVoiceSwitch = { switches += 1 }
+        #expect(panel.performKeyEquivalent(with: try commandD(own: true)))
+        panel.sendEvent(try commandD(own: true))
+        #expect(switches == 0)
+        #expect(panel.performKeyEquivalent(with: try commandD(own: false)))
+        #expect(switches == 1)
+    }
+
+    @Test func theOverlayNeverTakesTheKeyboard() {
+        let panel = OwnPanel(content: Text("Note"))
+        #expect(panel.canBecomeKey)
+        panel.ignoresMouseEvents = true
+        #expect(!panel.canBecomeKey)
+    }
+
+    @Test func minimisingKeepsTheTaskGoing() throws {
+        let model = model()
+        model.demo?.server.play(try #require(Story.chapters.first))
+        for _ in 0..<3000 where model.session.bar != .working { clock.advance(by: 20) }
+        #expect(model.session.bar == .working)
+        model.toggleBar()
+        #expect(model.isMinimised && model.session.bar == .working)
+        model.toggleBar()
+        #expect(!model.isMinimised && model.fieldRequests == 1)
+        model.press(.stop)
+        #expect(!model.isMinimised && model.session.bar == .idle)
+    }
+
+    @Test func escapeTwiceWithinASecondStops() throws {
+        let model = model()
+        model.demo?.server.play(try #require(Story.chapters.first))
+        for _ in 0..<3000 where model.session.bar != .working { clock.advance(by: 20) }
+        model.escape()
+        #expect(model.stopHint && model.session.bar == .working)
+        clock.advance(by: 400)
+        model.escape()
+        #expect(!model.stopHint && model.session.bar == .idle)
+    }
+
+    @Test func theMicrophoneCanBeMutedInEveryState() {
+        let model = model()
+        model.switchVoiceAndTyping()
+        #expect(model.session.microphone == .on)
+        model.switchVoiceAndTyping()
+        #expect(model.session.microphone == .off && model.fieldRequests == 1)
+    }
+
+    @Test func theRealComputerIsRefusedWithoutTheSafetyCore() {
+        var settings = AppSettings()
+        settings.useThisComputer = true
+        let store = MemorySettings(settings)
+        let model = model(store: store, obstacle: "No safety core")
+        #expect(model.live == nil && model.demo != nil)
+        #expect(model.problem == "No safety core")
+        #expect(!store.load().useThisComputer)
+    }
+
+    @Test func aFailedStartFallsBackToPractice() {
+        let model = model(obstacle: nil)
+        model.useThisComputer(true)
+        #expect(model.live == nil && model.demo != nil && model.problem != nil)
+        #expect(!model.settings.useThisComputer)
+    }
+
+    @Test func aTakenShortcutIsSaid() {
+        let model = model()
+        model.onShortcut = { _ in false }
+        model.change { $0.shortcut = Shortcut.choices.last ?? $0.shortcut }
+        #expect(model.problem?.contains("Another app") == true)
+    }
+
+    @Test(arguments: SetupStep.allCases) func everySetupStepCanBeSkipped(_ step: SetupStep) {
+        for state in [PermissionState.allowed, .notYet, .refused] {
+            #expect(!step.nextWords(destination: .notChosen, state: state).isEmpty)
+        }
+        if step.permission != nil { #expect(step.nextWords(destination: .notChosen, state: .refused) == "Skip for now") }
+    }
+
+    @Test func everyWindowDrawsInLightAndDark() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("maximus-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        Snapshots(folder: folder).renderAll()
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        #expect(files.count == 2 * (Snapshots.moments.count + 1 + SetupStep.allCases.count + 1))
+    }
+}

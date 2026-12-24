@@ -303,6 +303,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         if state != bar || text != barText, state != .idle { note(text.isEmpty ? state.rawValue.capitalized : text) }
         bar = state
         barText = text
+        // With nothing running, the words on the bar are the answer, so they stay until the next request.
+        if state == .idle, !text.isEmpty { reply = text }
         if state == .idle || state == .offline { cursor = nil }
     }
 

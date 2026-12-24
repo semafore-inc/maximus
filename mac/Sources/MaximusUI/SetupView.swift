@@ -34,6 +34,15 @@ public enum SetupStep: Int, CaseIterable, Sendable {
     }
 }
 
+extension SetupStep {
+    /// The button that goes on. It is always there, so no choice and no permission can block the way.
+    func nextWords(destination: Destination, state: PermissionState?) -> String {
+        if self == .practice { return "Open the practice window" }
+        if self == .destination, destination == .notChosen { return "Choose later" }
+        return permission != nil && state != .allowed ? "Skip for now" : "Continue"
+    }
+}
+
 /// First run. Every step can be skipped, and says what still works without it.
 public struct SetupView: View {
     let model: AppModel
@@ -120,6 +129,7 @@ public struct SetupView: View {
                 .pickerStyle(.radioGroup).labelsHidden()
                 Text("If macOS uses Control and Space to change the keyboard language, choose another one here.")
                     .sized(12).foregroundStyle(Look.quiet)
+                if let problem = model.problem { Label(problem, systemImage: "exclamationmark.triangle").sized(12) }
             default:
                 Text("A made-up sheet, chart and message. Watch the story, or ask for something yourself.").sized(13)
                 Text("Try Stop once: press it, or press Escape twice within a second. It always works, with or without a server.").sized(13)
@@ -165,16 +175,9 @@ public struct SetupView: View {
         HStack {
             if step.rawValue > 0 { Button("Back") { move(-1) }.buttonStyle(PillButton()) }
             Spacer()
-            Button(next) { step == .practice ? finish() : move(1) }
+            Button(step.nextWords(destination: model.settings.destination, state: step.permission.flatMap { states[$0] })) { step == .practice ? finish() : move(1) }
                 .buttonStyle(PillButton(kind: .dark)).keyboardShortcut(.defaultAction)
         }
-    }
-
-    private var next: String {
-        if step == .practice { return "Open the practice window" }
-        if step == .destination, model.settings.destination == .notChosen { return "Choose later" }
-        guard let permission = step.permission, states[permission] != .allowed else { return "Continue" }
-        return "Skip for now"
     }
 
     private func move(_ by: Int) { step = SetupStep(rawValue: step.rawValue + by) ?? step }

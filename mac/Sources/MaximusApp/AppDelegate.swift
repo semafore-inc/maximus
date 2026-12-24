@@ -55,8 +55,8 @@ import SwiftUI
         status = StatusItem(model: model, delegate: self)
         let hotKey = HotKey { [weak self] in self?.model.toggleBar() }
         self.hotKey = hotKey
-        hotKey.use(model.settings.shortcut)
         model.onShortcut = { hotKey.use($0) }
+        model.useShortcut()
         if model.settings.finishedSetup { openPractice() } else { openSetup() }
     }
 
