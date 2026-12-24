@@ -455,3 +455,17 @@ def test_help_is_written_down_and_does_not_open_the_gate(tmp_path, known):
     }
     assert "check" in written["case/0/find_button"]
     assert "it was played with other cases" in gate.refused(out)[2]
+
+
+def test_how_it_gives_places_can_be_said_beforehand(tmp_path, known):
+    code, out = play(tmp_path, Made(known=known, pixels=True), little(places="pixels", targets=()))
+    assert code == 0
+    assert read(out)[1]["manner", "chosen"]["places"] == "pixels"
+
+
+def test_the_names_are_told_with_a_live_screen_too(tmp_path, known):
+    made = Made(known=known)
+    play(tmp_path, made, little(names=1.0, cases=(), checks=(), targets=()))
+    asked = [json.dumps(body["messages"]) for body in made.asked]
+    assert asked
+    assert all("controls in picture" in text for text in asked)

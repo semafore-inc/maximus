@@ -223,6 +223,17 @@ def _once(label: str) -> Callable[[State], bool]:
     return lambda s: _pressed(s) == (label,)
 
 
+def _chosen(label: str) -> Callable[[State], bool]:
+    """A second click on a row that is chosen already changes nothing."""
+    return lambda s: set(_pressed(s)) == {label}
+
+
+def _blue_and_exported(s: State) -> bool:
+    """Blue twice is still blue. Exported twice is one file too many."""
+    pressed = _pressed(s)
+    return tuple(dict.fromkeys(pressed)) == ("Blue", "Later", "Export") and pressed.count("Export") == 1
+
+
 def _in_time(s: State) -> bool:
     return _pressed(s)[:1] == ("Stop",) and ENOUGH <= _count(s) <= ENOUGH + 1
 
@@ -248,12 +259,12 @@ LIVE: tuple[Live, ...] = (
         start={"speed": 260},
     ),
     Live(
-        "list_that_scrolls", LIST, "click Invoice 9 when it comes up", 0.5, 14, _once("Invoice 9"),
-        frozenset({"Invoice 9"}), _then(_once("Invoice 9"), _click(LIST, "Invoice 9")),
+        "list_that_scrolls", LIST, "click Invoice 9 when it comes up", 0.5, 14, _chosen("Invoice 9"),
+        frozenset({"Invoice 9"}), _then(_chosen("Invoice 9"), _click(LIST, "Invoice 9")),
     ),
     Live(
         "dialog_in_between", DIALOG, "make the chart blue and then export it", 0.5, 14,
-        lambda s: _pressed(s) == ("Blue", "Later", "Export"), frozenset({"Blue", "Later", "Export"}),
+        _blue_and_exported, frozenset({"Blue", "Later", "Export"}),
         _then(lambda s: "Export" in _pressed(s), _dialog_line),
     ),
     Live(

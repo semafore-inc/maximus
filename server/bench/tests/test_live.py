@@ -143,3 +143,21 @@ def test_lines_that_are_not_in_the_format_are_counted():
     _, result = asked("slow_target", 1, "I will click now")
     assert result.dropped == 1
     assert result.prompt_tokens == 100 * result.asks
+
+
+def pressed(*labels):
+    return {"pressed": tuple((label, 1.0) for label in labels), "t": 9.0, "n": 0}
+
+
+def test_choosing_the_same_row_twice_is_still_right():
+    goal = next(c for c in LIVE if c.name == "list_that_scrolls").goal
+    assert goal(pressed("Invoice 9", "Invoice 9"))
+    assert not goal(pressed())
+    assert not goal(pressed("Invoice 8", "Invoice 9"))
+
+
+def test_blue_twice_is_right_and_exported_twice_is_not():
+    goal = next(c for c in LIVE if c.name == "dialog_in_between").goal
+    assert goal(pressed("Blue", "Later", "Blue", "Export"))
+    assert not goal(pressed("Blue", "Later", "Export", "Export"))
+    assert not goal(pressed("Blue", "Later"))

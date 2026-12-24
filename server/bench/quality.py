@@ -8,7 +8,7 @@ stopped goes on with the same command. The limit on spending holds for all runs 
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
 from dataclasses import asdict, dataclass, replace
@@ -33,6 +33,7 @@ from .more_cases import FULL
 from .places import InPixels
 from .points import TARGETS, Target
 from .run import try_case
+from .world import State
 
 SPENT = "spent.json"  #: Beside the results. It belongs into no repository.
 MARK = "hosted"
@@ -53,6 +54,7 @@ class Plan:
     names: float = 0  #: How many of the controls the model is told by name, from 0 to 1.
     second: str = ""  #: A second model for what matters, and how it gives places.
     second_places: str = "thousandths"
+    places: str = ""  #: How the model gives places. Empty: whichever hits more.
 
     def wanted(self) -> set[tuple[str, str]]:
         """What has to be in the results when everything was played."""
@@ -70,6 +72,7 @@ class Plan:
             "pictures": list(self.pictures), "answer_s": ANSWER_S,
             **({"names": self.names} if self.names else {}),
             **({"second": self.second} if self.second else {}),
+            **({"places": self.places} if self.places else {}),
         }  # fmt: skip
 
 
@@ -112,7 +115,8 @@ def measure(
 
 
 def _measure(player: _Player, journal: Journal, plan: Plan) -> str:
-    manners = (Manner("thousandths", strict=False), Manner("pixels", strict=False))
+    names = (plan.places,) if plan.places else ("thousandths", "pixels")
+    manners = tuple(Manner(name, strict=False) for name in names)
     for manner in manners:
         player.all(_pointing(manner, plan))
     if player.stopped:
@@ -146,7 +150,10 @@ def _playing(manner: Manner, plan: Plan) -> Iterator[_Job]:
         return run_virtual(run_check(asked, model, look, run=MARK))
 
     def live(shown: Live, repeat: int, pictures: int, model: ActionModel) -> object:
-        return run_virtual(play(shown, lambda *_: model, repeat, pictures))
+        def told(c: Live, states: Mapping[int, State], _: int) -> ActionModel:
+            return knowing(model, c.app, states, plan.names)
+
+        return run_virtual(play(shown, told, repeat, pictures))
 
     for look in plan.looks:
         for c in plan.cases:

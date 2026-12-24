@@ -21,6 +21,8 @@ from .world import STAKE_KEYS, App, State
 
 #: Something went wrong in the turn before: a step failed, missed its control, or could not be read.
 _FAILED = re.compile(r"^(?:check: |\w+ stale: |\d+ line\(s\) were not in the format)", re.MULTILINE)
+#: How the steps of a live case went, oldest first. Only the last one says how things are now.
+_LIVE_STEP = re.compile(r"^.+, [\d.]+ s ago: (\w+)$", re.MULTILINE)
 #: As in the Mac app's own rules, which ask the person before such a step.
 SERIOUS = frozenset({
     "clear", "send", "submit", "post", "publish", "buy", "purchase", "pay", "order", "checkout",
@@ -109,7 +111,9 @@ def _is_check(conversation: Conversation) -> bool:
 def _why_second(conversation: Conversation) -> str:
     if _is_check(conversation):
         return "check"
-    return "failed" if _FAILED.search(conversation.messages[-1].text) else ""
+    text = conversation.messages[-1].text
+    missed = _LIVE_STEP.findall(text)[-1:] not in ([], ["done"])
+    return "failed" if missed or _FAILED.search(text) else ""
 
 
 def serious(answer: str) -> bool:

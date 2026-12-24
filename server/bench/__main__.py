@@ -46,6 +46,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--names", type=float, default=0, help="with --hosted: tell it this share of the controls"
     )
+    run.add_argument("--places", choices=("thousandths", "pixels"), default="", help="how it gives places")
     run.add_argument("--second", default="", help="with --hosted: a second model for what matters")
     run.add_argument("--second-provider", help="with --second: who runs it")
     run.add_argument("--second-places", choices=("thousandths", "pixels"), default="thousandths")
@@ -131,7 +132,7 @@ def _run_hosted(args: argparse.Namespace) -> int:
     key = os.environ.get(HOSTED_KEY, "")
     if not 0 <= args.names <= 1:
         raise setup.Unfit("--names is a share from 0 to 1")
-    help_ = {"names": args.names, "second": args.second, "second_places": args.second_places}
+    help_ = {name: getattr(args, name) for name in ("names", "places", "second", "second_places")}
     plan = replace(quality.only(args.case or ()), **help_)
     return quality.run(
         key, args.model, args.provider, args.limit, args.out, plan, args.looks, args.second_provider

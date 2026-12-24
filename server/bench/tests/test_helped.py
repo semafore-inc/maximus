@@ -80,6 +80,8 @@ def test_without_names_the_model_is_left_alone_and_a_check_gets_none():
         (acting('check: not finished: "x"'), "wait", "failed"),
         (acting("a1 stale: the screen had changed."), "wait", "failed"),
         (acting("1 line(s) were not in the format and were dropped."), "wait", "failed"),
+        (acting('typed: "x", 2.0 s ago\nLater, 0.2 s ago: stale\npicture 4, now:'), "wait", "failed"),
+        (acting("Blue, 1.4 s ago: stale\nBlue, 0.2 s ago: done\npicture 1, 1.1 s ago:"), "wait", "first"),
         (acting(), 'click 1 2 button "Send"', "serious"),
         (Conversation().add("system", CHECK_PROMPT).add("user", "x"), "yes a1", "check"),
     ],

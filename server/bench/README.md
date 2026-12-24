@@ -203,7 +203,8 @@ of the model is kept word for word as `raw`.
 Nine screens change by themselves ([`live_cases.py`](live_cases.py)): a code shows for a second and vanishes, a page
 still loads, a button moves slowly or fast, a list scrolls, a dialog comes up in the middle of a step, a number has to be
 stopped in time, and twice nothing happens for a long while. In one of these, nothing ever does, and every step or word
-is a mistake. Clicking on something that the picture does not show ends a case, and so does the third click that misses.
+is a mistake. A second click that changes nothing is none. Clicking on something that the picture does not show ends a
+case, and so does the third click that misses.
 
 The model is asked whenever the screen has changed, and every two seconds when it has not. A step takes effect 0.4 seconds
 after the picture that it answers. Each case is played with the newest picture only, and again with the last four and
@@ -223,6 +224,9 @@ not open the gate.
 - `--names 0.7` tells the model the names and places of 70% of the controls, as the Mac could read them.
 - `--second MODEL` lets a second model check the steps, take over after a failure, and answer again when the first one
   wants to send, buy, share or delete something. The results say how often it was needed, as `who`.
+
+Without `--places`, a run finds out whether a model hits more in thousandths or in pixels. With help, the two can come
+out even, so say `--places pixels` there for a model that needs them.
 
 ### The gate
 
