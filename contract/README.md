@@ -393,10 +393,11 @@ Only a failed core uses the state `failed`. The app then hides approvals and dra
 core and a new connection. A new core remembers no action names, so nothing from the old connection may reach it.
 
 The app sends `maximus.pointer`, `maximus.screen` and `maximus.words` directly, marked with the number from the latest
-`epoch` effect. The core sends one `maximus.pointer` itself each time `capture` goes on, with the last place the app
-told it and `at` from that moment, so that "this one" works for a pointer that was already at rest. `now_ms` is
-therefore the clock that `at` uses. It has to go on while the computer sleeps, or everything that should run out waits
-as well. The app keeps `resume` in memory and never shows it to anything but the core.
+`epoch` effect. The core sends one `maximus.pointer` itself each time `capture` goes on, with the last place the app told
+it and `at` from that moment, so that "this one" works for a pointer that was already at rest. `now_ms` is therefore the
+clock that `at` uses. The app keeps `resume` in memory and never shows it to anything but the core.
+
+`now_ms` has to go on while the computer sleeps. Otherwise everything that should run out waits as well.
 
 ### Approvals
 
