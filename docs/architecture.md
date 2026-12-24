@@ -46,15 +46,20 @@ When the runtime lacks something Maximus needs, we build it. Where it goes depen
 | Useful to any realtime agent | semafore-sdk |
 | Specific to controlling a desktop, or to this product | This repository |
 
+Anything added to semafore-sdk must be general purpose. At least two unrelated kinds of app could use it, its names and
+defaults assume nothing about desktops or Maximus, developers can replace or extend its parts, and existing apps are
+unaffected unless they turn it on. If it cannot meet that, it stays here.
+
 Everything a person needs to run their own server must be in one of these two public repositories.
 
 Gaps we know about:
 
 | Gap | Where |
 |---|---|
-| Starting work from unfinished speech. Not confirmed in the runtime yet, so it is the first thing to test | semafore-sdk, if missing |
+| Words while the person is still speaking, from any streaming speech model. Tested: the runtime can start, keep and cancel work from partial words, but its microphone path waits for speech to end | semafore-sdk |
+| Updates that arrive close together can reach the app out of order | semafore-sdk |
 | A native Mac client for the runtime's protocol | Swift client in this repository first, then semafore-sdk once it is stable |
-| Changed-area screen pictures at a higher rate | semafore-sdk |
+| Changed areas from any video source, at a higher rate | semafore-sdk |
 | Light, fast actions. Durable actions stay for consequential steps such as sending | General mechanism in semafore-sdk, desktop actions here |
 
 ## The loop

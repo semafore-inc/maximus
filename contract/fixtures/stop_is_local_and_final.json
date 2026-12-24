@@ -1,0 +1,96 @@
+{
+ "name": "stop_is_local_and_final",
+ "why": "Stop releases input and drops everything late, with no server.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "state": "working",
+     "title": "Bar chart"
+    }
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Bar",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    "check_target"
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "stop"
+   },
+   "expect": [
+    "release_all",
+    "send"
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "found": true,
+    "label": "Bar",
+    "role": "button",
+    "secure": false,
+    "app": "Numbers"
+   },
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "id": "a2",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Bar",
+      "role": "button"
+     }
+    }
+   },
+   "never": [
+    "check_target",
+    "perform"
+   ]
+  }
+ ]
+}

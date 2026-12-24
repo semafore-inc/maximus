@@ -1,0 +1,74 @@
+{
+ "name": "correction_drops_old_work",
+ "why": "A newer rev cancels actions waiting from the old one.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "state": "working",
+     "title": "Pie chart"
+    }
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Pie",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    "check_target"
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 2,
+     "state": "working",
+     "title": "Bar chart"
+    }
+   }
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "found": true,
+    "label": "Pie",
+    "role": "button",
+    "secure": false,
+    "app": "Numbers"
+   },
+   "never": [
+    "perform"
+   ]
+  }
+ ]
+}

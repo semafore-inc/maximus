@@ -29,3 +29,6 @@ __pycache__/
 # Never commit recordings of a real screen or microphone
 /captures/
 /recordings/
+
+# Local tool state and session worktrees
+.claude/

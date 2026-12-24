@@ -24,6 +24,7 @@ The first version answers with on-screen text. Spoken conversation comes in the 
 | [Product](docs/product.md) | What the first version does, screen by screen |
 | [Architecture](docs/architecture.md) | The app, the live server, the models and the latency targets |
 | [Safety and privacy](docs/safety.md) | What it may do, when it asks, and what leaves your computer |
+| [Contract](contract/README.md) | What the app, the core and the server agree on |
 | [Roadmap](docs/roadmap.md) | The order of work and how we know each step is done |
 
 ## Contributing
