@@ -20,8 +20,8 @@ MAX_ID = 128
 SETTLED = {"done", "unknown", "denied"}
 FINISHED = ("done", "failed", "ignored")
 STATES = ("listening", "working", "asking", *FINISHED)
-#: These are aimed at one control. A scroll or an app that opens is not.
-AIMED = {"click", "double_click", "right_click", "drag", "type", "key"}
+#: These are aimed at one control. A scroll, a shortcut or an app that opens is not.
+AIMED = {"click", "double_click", "right_click", "drag", "type"}
 
 
 def id_of(message: Any, key: str = "id") -> str | None:
@@ -158,7 +158,8 @@ class Witness:
 
     def _stop(self) -> None:
         self.epoch += 1
-        self._leave_task()
+        # Nothing from before can count any more, whatever its name, because it has the old epoch.
+        self.task, self.past, self.revs, self.newest = None, set(), {}, None
         self._close()
         self.escape = None
         self.busy_since = None

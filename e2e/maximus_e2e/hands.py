@@ -129,6 +129,11 @@ class Hands:
         if control is None:
             return
         self.held = {"mouse"}
+        if action["kind"] in ("right_click", "drag"):
+            # Only opens a menu, or moves something that this desktop does not let move.
+            self._touch(action, control, False)
+            yield self._pace.press
+            return
         self._touch(action, control, control.label in desktop.CONSEQUENTIAL)
         # The press is what counts here. Letting go early can no longer take it back.
         self._put(desktop.click(self._get(), control, double=action["kind"] == "double_click"))

@@ -23,8 +23,9 @@ class Relay:
         self._server: asyncio.Server | None = None
         self._writers: list[asyncio.StreamWriter] = []
         self._pumps: set[asyncio.Task[None]] = set()
-        self._flowing = asyncio.Event()
-        self._flowing.set()
+        self._up, self._down = asyncio.Event(), asyncio.Event()
+        self._up.set()
+        self._down.set()
 
     async def start(self) -> str:
         """Returns the address that the client should use."""
@@ -39,15 +40,15 @@ class Relay:
             writer.transport.abort()
             return
         self._writers += [writer, far_writer]
-        for source, sink in ((reader, far_writer), (far_reader, writer)):
-            pump = asyncio.create_task(self._pump(source, sink))
+        for source, sink, flowing in ((reader, far_writer, self._up), (far_reader, writer, self._down)):
+            pump = asyncio.create_task(self._pump(source, sink, flowing))
             self._pumps.add(pump)
             pump.add_done_callback(self._pumps.discard)
 
-    async def _pump(self, source: asyncio.StreamReader, sink: asyncio.StreamWriter) -> None:
+    async def _pump(self, source: asyncio.StreamReader, sink: asyncio.StreamWriter, flowing: asyncio.Event) -> None:
         with contextlib.suppress(OSError):
             while data := await source.read(65536):
-                await self._flowing.wait()
+                await flowing.wait()
                 sink.write(data)
                 await sink.drain()
         # One side is gone, so the other must hear of it.
@@ -58,11 +59,14 @@ class Relay:
         for writer in self._writers:
             writer.transport.abort()
         self._writers = []
-        self._flowing.set()
+        self._up.set()
+        self._down.set()
 
-    def stall(self) -> None:
-        """Nothing passes any more, and neither side is told."""
-        self._flowing.clear()
+    def stall(self, *, only_down: bool = False) -> None:
+        """Nothing passes any more, or nothing from the server. Neither side is told."""
+        self._down.clear()
+        if not only_down:
+            self._up.clear()
 
     def forget_client(self) -> None:
         """The client gives up on a stalled connection. The server still believes that it is there."""

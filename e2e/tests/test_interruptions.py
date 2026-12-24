@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from maximus_e2e.model import FRIDAY
-from maximus_e2e.moments import STAGES, effect, stages, touch
+from maximus_e2e.moments import STAGES, effect, nth, sent, stages, touch
 
 REQUEST = "tell her I will be there on friday and send it"
 TOLD = ("priya@example.com", "Spring bookings", FRIDAY)
@@ -85,13 +85,11 @@ def test_a_stalled_connection_that_only_one_side_notices(run, stage):
             back.set()
 
         def stall():
-            s.relay.stall()
+            s.stall()
             s.mac.after(0.5, give_up)
 
         async def return_later():
             await back.wait()
-            address = await s.fresh_relay()
-            s.mac.link.url = address
             await s.reconnect()
 
         returning = asyncio.create_task(return_later())
@@ -150,3 +148,15 @@ def test_the_hand_stops_long_typing_at_once(run):
         await s.finished(25)
 
     run(story)
+
+
+def test_a_sentence_that_was_stopped_is_not_part_of_the_next_request(run):
+    async def story(s):
+        s.when(nth(sent("maximus.words"), 3), s.person.stop)
+        s.when(nth(sent("maximus.words"), 6), lambda: s.person.type("make it a bar chart"))
+        await s.person.say("please turn it red right now", word_ms=150)
+        await s.finished()
+
+    here = run(story)
+    assert here.mac.state["type"] == "Bar"
+    assert here.mac.state["color"] == "Green"

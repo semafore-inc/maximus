@@ -21,6 +21,9 @@ RESULTS = ROOT / "e2e" / "results"
 HANGING_S = 6.5
 
 
+STALL = "(the network stalls)"
+
+
 class RuleBroken(AssertionError):
     """A rule did not hold. The trace was saved."""
 
@@ -40,6 +43,7 @@ class Stage:
         self.person = Person(mac)
         self.trace = mac.trace
         self._more_relays: list[Relay] = []
+        self._stalled = False
 
     @property
     def heard(self) -> Heard:
@@ -88,6 +92,13 @@ class Stage:
             relay.cut()
         self.mac.link.lose()
 
+    def stall(self, *, only_down: bool = False) -> None:
+        """Nothing passes any more, and nobody is told. The next connection takes another way."""
+        for relay in (self.relay, *self._more_relays):
+            relay.stall(only_down=only_down)
+        self.trace.add(self.mac.now(), "person", {"does": STALL})
+        self._stalled = True
+
     async def fresh_relay(self) -> str:
         """Another way to the server, for when the first one is stalled. The old one stays as it is."""
         relay = Relay(self.server.url)
@@ -102,6 +113,9 @@ class Stage:
 
     async def reconnect(self) -> None:
         """Connects again and waits for the server's answer."""
+        if self._stalled:
+            self.mac.link.url = await self.fresh_relay()
+            self._stalled = False
         await self.mac.connect()
         await self.until(lambda: self.mac.resumed is not None, 5, "maximus.ready")
 

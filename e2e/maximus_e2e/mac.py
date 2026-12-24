@@ -36,16 +36,18 @@ class MacOptions:
     #: Until a change on the desktop is in a picture, in seconds.
     show: float = 0.06
     start: State = field(default_factory=lambda: dict(desktop.START))
-    # Two things that neither the contract nor the Mac app asks for. Without them the server can wait for ever, see
+    # Three things that neither the contract nor the Mac app asks for. Without them the server can wait for ever, see
     # tests/test_faults.py. They are on elsewhere so that these known faults do not hide others.
     #: Send the picture again after this many seconds without a change. None never does, like the Mac app.
     repeat_picture: float | None = 0.8
     #: After ``maximus.hello``, keep everything back until ``maximus.ready``.
     wait_for_ready: bool = True
+    #: After a reconnection, say the last words again. Otherwise the server may never hear that a sentence ended.
+    repeat_words: bool = True
 
 
 #: Exactly what the contract asks for and what the Mac app does.
-AS_THE_APP: dict[str, Any] = {"repeat_picture": None, "wait_for_ready": False}
+AS_THE_APP: dict[str, Any] = {"repeat_picture": None, "wait_for_ready": False, "repeat_words": False}
 
 
 class Mac:
@@ -67,6 +69,8 @@ class Mac:
         self.pictures = 0
         self.resumed: bool | None = None
         self._resume: str | None = None
+        self._last_words: dict[str, tuple[float, dict[str, Any]]] = {}  # by utterance, with the time
+        self._lost_at = 0.0
         self._held: list[tuple[str, dict[str, Any]]] | None = None  # until the server is ready
         self._zero = time.monotonic()
         self._waiting: deque[dict[str, Any]] = deque()
@@ -245,6 +249,7 @@ class Mac:
 
     def _lost(self) -> None:
         self._held = None
+        self._lost_at = self.now()
         self._cancel_pictures()
         self.trace.add(self.now(), "link", {"up": False})
         self.tell({"event": "connection", "up": False})
@@ -258,9 +263,16 @@ class Mac:
             self._resume = data.pop("resume", None)
             self.resumed = data.get("resumed") is True
             self._let_through()
+            if self.options.repeat_words and self.resumed:
+                self._say_again()
         names = {"task": "task", "action": "action", "say": "say", "ready": "ready"}
         if name := names.get(topic.removeprefix("maximus.")):
             self.tell({"event": name, "message": data})
+
+    def _say_again(self) -> None:
+        for at, words in self._last_words.values():
+            if at > self._lost_at - 1000 and words["epoch"] == self.epoch:
+                self.send("maximus.words", words)
 
     def _let_through(self) -> None:
         held, self._held = self._held, None
@@ -282,8 +294,11 @@ class Mac:
 
     def send_own(self, track: str, **fields: Any) -> None:
         """Sends one of the few messages that the app writes itself. They are not kept while offline."""
+        payload = {"v": 1, "epoch": self.epoch, **fields}
+        if track == "maximus.words":
+            self._last_words[fields["utterance"]] = (self.now(), payload)
         if self.link.up:
-            self.send(track, {"v": 1, "epoch": self.epoch, **fields})
+            self.send(track, payload)
 
     def close(self) -> None:
         """Ends everything without telling the core."""
