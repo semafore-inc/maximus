@@ -35,11 +35,34 @@ def test_every_model_makes_an_app(model, tmp_path):
     assert float(env["MAXIMUS_READY_SECONDS"]) < app["health"]["startup_timeout_s"]
     assert re.fullmatch("[0-9a-f]{40}", source["huggingface"]["revision"])
     assert all(re.fullmatch("sha256:[0-9a-f]{64}", f["sha256"]) for f in app["artifacts"]["files"])
-    engine = json.loads((HERE / "models" / f"{model}.json").read_text())["engine"]
+    about = json.loads((HERE / "models" / f"{model}.json").read_text())
+    assert app["gpu"] == {"type": about["gpu"], "count": about["gpus"]}
+    assert not [word for word in about["serve"] if "parallel-size" in word]  # it follows from "gpus"
+    engine = about["engine"]
     assert re.fullmatch(r"[\w./-]+:[\w.-]+@sha256:[0-9a-f]{64}", engine)
     assert re.findall("^ARG ENGINE=(.*)$", (tmp_path / "Dockerfile").read_text(), re.MULTILINE) == [engine]
     assert (tmp_path / "src/maximus_server/app.py").is_file()
     assert (tmp_path / "deploy/models" / f"{model}.json").is_file()
+
+
+@pytest.mark.parametrize(
+    "wrong", [{"gpus": 0}, {"gpus": 3}, {"gpus": 16}, {"gpus": "2"}, {"gpus": True}, {"gpsu": 2}, {"serve": None}]
+)
+def test_a_model_file_with_a_mistake_makes_no_app(wrong, tmp_path, monkeypatch):
+    about = {**json.loads((HERE / "models" / f"{MODELS[0]}.json").read_text()), **wrong}
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models/m.json").write_text(json.dumps(about))
+    (tmp_path / "app.json").write_bytes((HERE / "app.json").read_bytes())
+    monkeypatch.setattr(release, "HERE", tmp_path)
+    with pytest.raises(SystemExit, match=r"m\.json"):
+        release.app("m", places=1, warm=1, most=1)
+
+
+def test_it_says_how_many_gpus_it_rents(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(release.assemble, "__defaults__", (tmp_path / "project",))
+    monkeypatch.setenv("SEMA_APP", tool(tmp_path, 0))
+    assert release.main(["--model", "deepseek-v4.1-flash-1214", "--most", "2"]) == 0
+    assert "rents 4 B300 for each copy" in capsys.readouterr().out
 
 
 def test_only_what_the_image_needs_is_put_together(tmp_path):
@@ -134,6 +157,8 @@ def test_a_model_is_pinned(tmp_path, monkeypatch):
             {"type": "file", "path": "README.md", "size": 1},
             {"type": "directory", "path": "x"},
             {"type": "file", "path": "config.json", "size": 2},
+            {"type": "file", "path": ".eval_results/x.yaml", "size": 2},
+            {"type": "file", "path": "inference/model.py", "size": 2},
             {"type": "file", "path": "w.safetensors", "size": 9, "lfs": {"oid": "a" * 64}},
         ]
     }
@@ -145,6 +170,13 @@ def test_a_model_is_pinned(tmp_path, monkeypatch):
     assert [f["path"] for f in made["files"]] == ["config.json", "w.safetensors"]
     assert made["engine"] == pin.ENGINE == re.search("^ARG ENGINE=(.*)$", (HERE / "Dockerfile").read_text(), re.M)[1]
     assert made["files"][0]["sha256"] == hashlib.sha256(b"{}").hexdigest()
+    assert (made["gpu"], made["gpus"]) == ("H100", 1)
+    (tmp_path / "m.json").write_text(json.dumps({**made, "live": {"kept": True}}))
+    assert pin.main(["m", "o/r", "b" * 40, "--gpu", "B300", "--gpus", "4", "--", "--flag", "1"]) == 0
+    again = json.loads((tmp_path / "m.json").read_text())
+    assert (again["gpu"], again["gpus"], again["live"]) == ("B300", 4, {"kept": True})
+    with pytest.raises(SystemExit):
+        pin.main(["m", "o/r", "b" * 40, "--gpus", "3"])
     with pytest.raises(SystemExit):
         pin.main(["m", "o/r", "main"])
 

@@ -115,13 +115,17 @@ def _engines(env: Mapping[str, str], model: str) -> tuple[Command, ...]:
 def vision(file: Path, weights: str) -> Command:
     """The command that serves a model of ``models/``."""
     try:
-        extra = json.loads(file.read_text("utf-8"))["serve"]
+        about = json.loads(file.read_text("utf-8"))
+        extra, gpus = about["serve"], about.get("gpus", 1)
     except FileNotFoundError:
         raise BadSettings(f"there is no model {file.stem}") from None
     except (OSError, ValueError, KeyError, TypeError):
         raise BadSettings(f"the file of the model {file.stem} cannot be read") from None
     if not isinstance(extra, list) or not all(isinstance(word, str) for word in extra):
         raise BadSettings(f"the file of the model {file.stem} has no list of options")
+    if type(gpus) is not int or gpus < 1:
+        raise BadSettings(f"the file of the model {file.stem} has no number of GPUs")
+    together = ("--tensor-parallel-size", str(gpus)) if gpus > 1 else ()
     return Command(
         "vision",
         (
@@ -135,6 +139,7 @@ def vision(file: Path, weights: str) -> Command:
             "--served-model-name",
             file.stem,
             "--disable-uvicorn-access-log",
+            *together,
             *extra,
         ),
         "/health",

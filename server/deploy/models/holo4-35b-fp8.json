@@ -3,6 +3,7 @@
  "repository": "Hcompany/Holo4-35B-A3B-FP8",
  "revision": "dbbd4137f404b7eb2be6b61621c6cfa2ab6c26cd",
  "gpu": "H100",
+ "gpus": 1,
  "engine": "vllm/vllm-openai:v0.32.0-cu129@sha256:bc0445dac61accbf1c3b17fbb524a71eee0b1b32f55ba45952095e3be8991c3f",
  "serve": [
   "--max-model-len",

@@ -3,6 +3,7 @@
  "repository": "Qwen/Qwen4-35B-A3B-FP8",
  "revision": "96ea0a8503cae69ab63ba4710bce595e50d2998e",
  "gpu": "H100",
+ "gpus": 1,
  "engine": "vllm/vllm-openai:qwen4@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286",
  "serve": [
   "--max-model-len",

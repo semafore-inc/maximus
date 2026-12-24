@@ -72,11 +72,14 @@ def test_the_model_is_one_setting(tmp_path):
     assert engine.words[-2:] == ("--max-model-len", "32768")
     assert "127.0.0.1" in engine.words
 
+    (tmp_path / "some-model.json").write_text(json.dumps({"serve": ["--x"], "gpus": 4}))
+    assert Hosting.from_env(env).engines[0].words[-3:] == ("--tensor-parallel-size", "4", "--x")
+
     helper = {"MAXIMUS_SPEECH_ENGINE": '{"command": ["listen", "{port}"], "health": "/ok"}'}
     assert [e.name for e in Hosting.from_env({**env, **helper}).engines] == ["vision", "speech"]
 
 
-@pytest.mark.parametrize("text", ["{", "[]", '{"serve": "x"}', '{"serve": [1]}'])
+@pytest.mark.parametrize("text", ["{", "[]", '{"serve": "x"}', '{"serve": [1]}', '{"serve": [], "gpus": 0}'])
 def test_a_broken_model_file(tmp_path, text):
     (tmp_path / "bad.json").write_text(text)
     with pytest.raises(BadSettings):

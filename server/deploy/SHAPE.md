@@ -1,7 +1,7 @@
 # How the server is hosted, and why
 
-**One container for each GPU. It holds the live server, the vision model and the speech recogniser, and they talk over
-the machine's own loopback. Several sessions share the GPU.**
+**One container for each copy of the model, with all the GPUs that the model needs. It holds the live server, the vision
+model and the speech recogniser, and they talk over the machine's own loopback. Several sessions share it.**
 
 ```
  Mac ── wss ──> gateway ──> front ──> live server ──> vLLM ──> GPU

@@ -18,8 +18,12 @@ from pathlib import Path
 from typing import Any
 
 HUB = "https://huggingface.co"
-#: Not needed to run a model.
-LEFT_OUT = re.compile(r"(^|/)(\.gitattributes|\.gitignore)$|\.(md|png|jpe?g|gif|svg|webp|mp4|pdf|html)$", re.IGNORECASE)
+#: Not needed to run a model: what is hidden, examples in code, and documents.
+LEFT_OUT = re.compile(
+    r"(^|/)\.|^(inference|encoding|assets)/|\.(md|png|jpe?g|gif|svg|webp|mp4|pdf|html)$", re.IGNORECASE
+)
+#: What one machine can be divided into.
+SIZES = (1, 2, 4, 8)
 COMMIT = re.compile(r"[0-9a-f]{40}")
 SMALL = 64 * 1024 * 1024
 #: For CUDA 12.9, which more machines can run than CUDA 13. A newer model may need a newer one.
@@ -55,7 +59,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("name")
     parser.add_argument("repository")
     parser.add_argument("revision")
-    parser.add_argument("--gpu", default="H100")
+    parser.add_argument("--gpu", default="H100", help="the kind of GPU (default: H100)")
+    parser.add_argument("--gpus", type=int, choices=SIZES, default=1, help="how many of them it needs (default: 1)")
     parser.add_argument("--engine", default=ENGINE, help="an image with vLLM, with its digest")
     parser.add_argument("--about", default="")
     split = argv.index("--") if "--" in argv else len(argv)
@@ -64,16 +69,19 @@ def main(argv: list[str]) -> int:
         parser.error("the revision must be a full commit, because a branch can change")
     entries = [e for e in _tree(args.repository, args.revision) if not LEFT_OUT.search(e["path"])]
     files = [_pin(args.repository, args.revision, entry) for entry in entries]
+    target = Path(__file__).parent / f"{args.name}.json"
+    before = json.loads(target.read_text("utf-8")) if target.is_file() else {}
     model = {
         "about": args.about,
         "repository": args.repository,
         "revision": args.revision,
         "gpu": args.gpu,
+        "gpus": args.gpus,
         "engine": args.engine,
         "serve": serve,
+        **({"live": before["live"]} if "live" in before else {}),  # belongs to the live server
         "files": files,
     }
-    target = Path(__file__).parent / f"{args.name}.json"
     target.write_text(json.dumps(model, indent=1) + "\n", "utf-8")
     print(f"{target.name}: {len(files)} files, {sum(int(str(f['size'])) for f in files) / 1e9:.1f} GB")
     return 0

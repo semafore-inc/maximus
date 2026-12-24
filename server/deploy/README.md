@@ -70,15 +70,29 @@ docker compose up --build
 | `MAXIMUS_SPEECH` | `module:function` that returns a [`SpeechSource`](../src/maximus_server/speech.py). It gets the address and the key of the speech engine |
 | `MAXIMUS_SPEECH_ENGINE` | A program to run beside the server, as `{"command": ["program", "--port", "{port}"], "health": "/health"}`. Its key is in `VLLM_API_KEY` |
 
-A new model is one command. It writes down the size and SHA-256 of each file:
+A new model is one command. It writes a file into `models/`, with the size and SHA-256 of each file of the model.
+`release.py --model NAME` then uses it:
 
 ```bash
-python3 server/deploy/models/pin.py NAME OWNER/REPOSITORY FULL_COMMIT -- --max-model-len 65536
+python3 server/deploy/models/pin.py NAME OWNER/REPOSITORY FULL_COMMIT --gpu B300 --gpus 2 -- --max-model-len 65536
 ```
 
+`gpus` is the number of GPUs for one copy, all in one machine: 1, 2, 4 or 8. The server tells vLLM to use them together.
+A key `live` in the file belongs to the live server. `pin.py` leaves it as it is.
+
+| Model | GPUs | Weights | Can Semafore run it today? |
+|---|---|---|---|
+| `holo4-35b-fp8` (the default) | 1 H100 | 38 GB | Its settings are accepted |
+| `qwen4-35b-fp8` | 1 H100 | 60 GB | Its settings are accepted. It needs a machine with driver 595 |
+| `inkling-2-small` | 2 B300 | 394 GB | No: more weights than it takes, and no B300 |
+| `deepseek-v4.1-flash-1214` | 4 B300 | 510 GB | No, for the same reasons |
+
+The last two are for a machine of your own, for now. **None of the four has run in this server on a GPU yet.** Their
+options come from the makers and from the recipes of vLLM.
+
 Each model names the image with vLLM that it needs. The usual one is made for CUDA 12.9 and runs with NVIDIA driver 575
-or newer. `qwen4-35b-fp8` needs an image for CUDA 13.2, and so a machine with driver 595. On your own machine, set
-`MAXIMUS_ENGINE` to that image.
+or newer. The other three need an image for CUDA 13.2, which is made for driver 595. On your own machine, set
+`MAXIMUS_ENGINE` to that image, and `MAXIMUS_GPUS` to the number of GPUs.
 
 **There is no speech engine in the image yet**, because none was chosen and the published semafore 0.1.1 has no live
 speech. Until then the server hears only words that the app recognises itself.

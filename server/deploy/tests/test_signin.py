@@ -22,6 +22,7 @@ from rehearsal.mac import Mac, Refusal
 URL = "http://localhost:8770"
 IDP = "http://127.0.0.1:9000"
 SOMEONE = "someone@example.org"
+NOON = time.time() // 86400 * 86400 + 43200  # the limits of a day start again at midnight, and no test is about that
 
 
 class Platform:
@@ -56,7 +57,7 @@ class World:
     """Everything around the service, without a network."""
 
     def __init__(self, folder, *, allow=("@example.org",), names_known=False, **limits):
-        self.now = time.time()
+        self.now = NOON
         self.identity = Identity(IDP)
         inside = httpx.ASGITransport(self.identity.app())
         self.provider = Provider(IDP, CLIENT, "maximus://signed-in", transport=inside, clock=lambda: self.now)
@@ -311,12 +312,12 @@ def test_limits_per_person(run, tmp_path):
         async with refused("sign_in_again"):
             await first.ask("POST", "/v1/connect")
 
-        world.now = time.time()
+        world.now = NOON
         for _ in range(12):
             world.now += 60
             await world.keeper.look()
         assert world.platform.ended[-1] == B  # its ten minutes are over
-        world.now = time.time()
+        world.now = NOON
         async with refused("daily_limit", 429):
             await second.ask("POST", "/v1/connect")
 
