@@ -216,6 +216,8 @@ def parse_line(line: str) -> Line:
     fields = _split(line)[1:]
     if verb in _ACTIONS:
         return Line("act", action=_ACTIONS[verb](fields))
+    if verb == "done" and fields == ['""']:
+        fields = []  # an empty reply is one that was left out
     _need(fields, *_WORDS[verb])
     return Line(verb, text=_string(fields[0]) if fields else None)
 

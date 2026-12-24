@@ -26,7 +26,10 @@ from .tasks import Step, describe, same_place
 log = logging.getLogger("maximus.session")
 
 REFUSED = "You said no to that before. Ask for it by its name if you want it now."
-DECIDE = "The person has finished speaking. Go on, or answer ask or done."
+DECIDE = (
+    "The person has finished speaking, so do not wait. If everything is done, answer done. "
+    "If not, go on, or answer ask or ignore."
+)
 
 
 class Worker(Prover):

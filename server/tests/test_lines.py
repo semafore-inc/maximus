@@ -123,3 +123,15 @@ def test_an_endless_line_is_dropped_and_the_next_one_still_works():
     assert lines.feed("x" * 8) == []
     assert lines.feed("x\nwait\n") == ["wait"]
     assert lines.too_long == 1
+
+
+def test_an_empty_reply_is_one_that_was_left_out():
+    assert parse_line('done ""') == parse_line("done")
+
+
+@pytest.mark.parametrize(
+    "line", ['say ""', 'ask ""', 'fail ""', 'title ""', 'change ""', 'done "" ""', "done ''", 'done " "']
+)
+def test_every_other_empty_text_is_dropped(line):
+    with pytest.raises(BadLine):
+        parse_line(line)

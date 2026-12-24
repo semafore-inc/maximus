@@ -2,6 +2,7 @@
 
 import asyncio
 
+import pytest
 from stage import play
 
 from maximus_server import messages as m
@@ -142,3 +143,23 @@ def test_without_a_step_the_checker_sees_the_screen_from_when_it_was_asked():
     s = play(scene, then='done "Yes."', first=1.0, seconds=20)
     before, after = (p for p in s.check_model.asked[0].messages[-1].parts if hasattr(p, "data"))
     assert (before.number, after.number) == (1, 31)
+
+
+@pytest.mark.parametrize(
+    ("reason", "told"),
+    [
+        (None, "that control was not at that place"),
+        ("target_not_found", "that control was not at that place"),
+        ("target_changed", "that control was not at that place"),
+        ("look_again", "the screen had changed"),
+    ],
+)
+def test_a_stale_step_is_explained_by_its_reason(reason, told):
+    async def scene(s):
+        s.type("press ok")
+        await asyncio.sleep(0.3)
+        s.session.result(m.Result(1, s.actions[0]["id"], "stale", 1, reason))
+        s.show()
+
+    s = play(scene, ['click 5 5 button "OK"\ndone'], then="done", obey=False, seconds=6)
+    assert told in s.heard_by_model(1)

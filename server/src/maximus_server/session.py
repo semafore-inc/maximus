@@ -243,7 +243,7 @@ class LiveSession(Listener):
             return
         if step.rev != self.task.rev and result.status in ("cancelled", "stale"):
             return
-        self._note_result(self.steps[step.id])
+        self._note_result(self.steps[step.id], result.reason)
         self._go_on = True
         if step.rev == self.task.rev:
             self._count_setback(result.status)

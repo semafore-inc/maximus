@@ -50,7 +50,7 @@ class Prover(State):
         self._go_on = self.task is not None
         self._maybe_check()
 
-    def _note_result(self, step: Step) -> None:
+    def _note_result(self, step: Step, reason: str | None = None) -> None:
         note = f"{step.short} {step.status}"
         if step.status == "unknown":
             self._gate.doubtful = {**self._gate.doubtful, step.id: step.action}
@@ -61,7 +61,12 @@ class Prover(State):
             who = "the person said no" if step.status == "denied" else "it is not allowed here"
             note += f": {who}. Do not try it again"
         elif step.status == "stale":
-            note += ": the screen had changed. Look at the newest picture"
+            missed = reason is None or reason.startswith("target_")
+            note += (
+                ": that control was not at that place. Look for it in the newest picture"
+                if missed
+                else ": the screen had changed. Look at the newest picture"
+            )
         if step.status != "done":
             self._finishing = self._was_done = None
         self._briefing.note(note)

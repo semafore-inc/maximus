@@ -105,6 +105,7 @@ class Result:
     id: str
     status: str
     frame: int | None
+    reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -306,7 +307,9 @@ def parse_result(value: Any) -> Result:
     """``maximus.result``."""
     body, epoch = _envelope(value)
     frame = None if body.get("frame") is None else _whole(body, "frame")
-    return Result(epoch, _name(body, "id"), _one_of(body, "status", STATUSES), frame)
+    reason = body.get("reason")  # only a help, so an odd one is no reason to refuse the result
+    known = reason if isinstance(reason, str) and len(reason) <= MAX_ID_CHARS else None
+    return Result(epoch, _name(body, "id"), _one_of(body, "status", STATUSES), frame, known)
 
 
 def parse_control(value: Any) -> Control:

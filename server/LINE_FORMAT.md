@@ -54,7 +54,7 @@ to the model. Both must change together with this page.
 | `title "TEXT"` | A few words for the bar | No |
 | `ask "TEXT"` | A question that must be answered first | Yes |
 | `change "TEXT"` | The person changed the request. `TEXT` is the new one. The server raises `rev` | Yes |
-| `done` or `done "TEXT"` | Everything asked for is finished. The server checks this before it says so | Yes |
+| `done` or `done "TEXT"` | Everything asked for is finished. The server checks this before it says so. `done ""` counts as `done`; every other empty text is dropped | Yes |
 | `fail "TEXT"` | It cannot be done | Yes |
 
 ## Reasons for dropping a line

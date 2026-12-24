@@ -51,6 +51,10 @@ def test_incoming_messages():
     result = m.parse_result({"v": 1, "epoch": 3, "id": "a17", "status": "done", "frame": 483, "new": 1})
     assert result == m.Result(3, "a17", "done", 483)
     assert m.parse_result({"v": 1, "epoch": 3, "id": "a", "status": "unknown"}).frame is None
+    stale = {"v": 1, "epoch": 3, "id": "a", "status": "stale"}
+    assert m.parse_result({**stale, "reason": "look_again"}).reason == "look_again"
+    assert m.parse_result({**stale, "reason": 7}).reason is None
+    assert m.parse_result({**stale, "reason": "x" * 5000}).reason is None
     assert m.parse_control({"v": 1, "epoch": 4, "event": "stop"}) == m.Control(4, "stop")
     assert m.parse_typed({"v": 1, "epoch": 3, "text": " use blue "}) == m.Typed(3, "use blue")
     assert m.parse_pointer({"v": 1, "epoch": 3, "at": 5, "display": 1, "x": 1, "y": 2.5}).y == 2
