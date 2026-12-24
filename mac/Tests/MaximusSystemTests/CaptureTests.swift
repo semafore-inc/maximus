@@ -1,0 +1,81 @@
+import CoreMedia
+import CoreVideo
+import Foundation
+import ScreenCaptureKit
+import Testing
+
+@testable import MaximusSystem
+
+/// Pictures made here, in memory. Nothing starts a capture or asks for the permission.
+struct CaptureTests {
+    private let hidden: Set<String> = ["com.example.bank"]
+    private let bank: (pid_t, String?) = (20, "com.example.bank")
+
+    @Test func everyThirtiethPictureIsFullAndNumbersNeverRestart() {
+        var gate = PictureGate()
+        gate.privacy = Privacy(leftOut: [1])
+        let first = (0..<61).map { _ in gate.judge(running: [], hidden: [], own: 1) }
+        #expect(first.first == .send(1, isFull: true) && first[1] == .send(2, isFull: false))
+        #expect(first.filter { if case .send(_, true) = $0 { true } else { false } }.count == 3)
+        gate.restart()
+        #expect(gate.judge(running: [], hidden: [], own: 1) == .lookAgain, "nothing is left out until the system says so")
+        gate.privacy = Privacy(leftOut: [1])
+        #expect(gate.judge(running: [], hidden: [], own: 1) == .send(62, isFull: true))
+    }
+
+    @Test func aHiddenAppHoldsPicturesBackAndThenEndsCapture() {
+        var gate = PictureGate()
+        gate.privacy = Privacy(leftOut: [1])
+        let held = (0..<PictureGate.patience).map { _ in gate.judge(running: [bank], hidden: hidden, own: 1) }
+        #expect(held.dropLast().allSatisfy { $0 == .lookAgain } && held.last == .giveUp)
+        gate.privacy = Privacy(leftOut: [1, 20])
+        #expect(gate.judge(running: [bank], hidden: hidden, own: 1) == .send(1, isFull: true))
+        gate.privacy = Privacy(leftOut: [1])
+        #expect(gate.judge(running: [bank], hidden: hidden, own: 1) == .lookAgain, "the count begins again")
+    }
+
+    private func sample(_ status: SCFrameStatus?, changed: [CGRect] = [], pixels: Bool = true) throws -> CMSampleBuffer {
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 32, 16, kCVPixelFormatType_32BGRA, nil, &buffer)
+        let image = try #require(buffer)
+        var sample: CMSampleBuffer?
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        if pixels {
+            var format: CMVideoFormatDescription?
+            CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: image, formatDescriptionOut: &format)
+            CMSampleBufferCreateReadyWithImageBuffer(
+                allocator: nil, imageBuffer: image, formatDescription: try #require(format), sampleTiming: &timing,
+                sampleBufferOut: &sample)
+        } else {
+            CMSampleBufferCreateReady(
+                allocator: nil, dataBuffer: nil, formatDescription: nil, sampleCount: 1, sampleTimingEntryCount: 1,
+                sampleTimingArray: &timing, sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &sample)
+        }
+        let made = try #require(sample)
+        if let status, let list = CMSampleBufferGetSampleAttachmentsArray(made, createIfNecessary: true) as? [NSMutableDictionary] {
+            list.first?[SCStreamFrameInfo.status.rawValue] = status.rawValue
+            list.first?[SCStreamFrameInfo.dirtyRects.rawValue] = changed.map(\.dictionaryRepresentation)
+        }
+        return made
+    }
+
+    @MainActor private final class Seen {
+        var pictures: [(width: Int, height: Int, changed: [CGRect])] = []
+        var problems: [String] = []
+    }
+
+    @MainActor @Test func onlyCompletePicturesArePassedOn() async throws {
+        let seen = Seen()
+        let receiver = Receiver { seen.pictures.append(($0.width, $0.height, $1)) } failed: { seen.problems.append($0) }
+        let area = CGRect(x: 2, y: 3, width: 10, height: 5)
+        receiver.receive(try sample(.idle))
+        receiver.receive(try sample(nil))
+        receiver.receive(try sample(.complete, pixels: false))
+        receiver.receive(try sample(.complete, changed: [area]))
+        receiver.stopped(CocoaError(.featureUnsupported))
+        for _ in 0..<500 where seen.pictures.isEmpty || seen.problems.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(seen.pictures.count == 1 && seen.problems.count == 1)
+        let picture = try #require(seen.pictures.first)
+        #expect(picture.width == 32 && picture.height == 16 && picture.changed == [area])
+    }
+}
