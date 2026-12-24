@@ -201,3 +201,30 @@ def test_a_device_that_takes_nothing_keeps_no_connection(run, monkeypatch):
                 assert transport.get_extra_info("socket").fileno() == -1
 
     run(scene())
+
+
+def test_a_session_has_a_secret_name_inside(run):
+    """The name outside is known to a gateway and in its lists. It must not open anything at the runtime."""
+
+    async def scene():
+        async with hosted() as server, device(server) as one, device(server, "another-0123456789abcdef") as two:
+            await one.ready()
+            await two.ready()
+            names = {one.conn.session_id, two.conn.session_id}
+            assert len(names) == 2
+            assert all(name.startswith("door_") and len(name) > 40 for name in names)
+
+    run(scene())
+
+
+def test_a_runtime_that_chooses_the_name_itself_serves_nobody(run, monkeypatch, caplog):
+    async def scene():
+        whole = heads.passed_on
+        monkeypatch.setattr(heads, "passed_on", lambda head, path, _: whole(head, path, "some-other-name-0123456789"))
+        async with hosted() as server:
+            with pytest.raises((ConnectionError, OSError)):
+                async with device(server) as d:
+                    await d.ready()
+
+    run(scene())
+    assert "nobody is served" in caplog.text

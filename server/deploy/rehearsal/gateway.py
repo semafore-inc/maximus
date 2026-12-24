@@ -104,7 +104,7 @@ class Gateway:
         inner: asyncio.StreamWriter | None = None
         try:
             answers, inner = await asyncio.open_connection("127.0.0.1", copy.port)
-            inner.write(heads.passed_on(head, "/agent", name))
+            inner.write(heads.passed_on(head, "/agent", name, header=heads.SESSION_HEADER))
             first = await answers.readuntil(b"\r\n\r\n")
             if b" 101 " not in first.partition(b"\r\n")[0]:
                 return False

@@ -16,8 +16,8 @@ def test_only_what_a_socket_needs_goes_on():
     sent = heads.passed_on(heads.parse(raw), "/agent", "mine-123").decode()
     assert sent.startswith("GET /agent HTTP/1.1\r\n")
     assert "sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==" in sent
-    assert "x-semafore-session: mine-123" in sent
-    for hidden in ("secret", "somebody-else", "Cookie", "cookie", "evil", "x=1", "resident"):
+    assert "x-semaphore-resident-session: mine-123" in sent
+    for hidden in ("secret", "somebody-else", "Cookie", "cookie", "evil", "x=1", "x-semafore", "attachment"):
         assert hidden not in sent
 
 

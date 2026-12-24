@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from maximus_server.door import NAME_HEADER
+
 #: What a WebSocket needs. Everything else stays here: a header that names a session, for example, would let one
 #: person enter the session of another.
 _PASSED_ON = (
@@ -67,10 +69,10 @@ def parse(raw: bytes) -> Head:
     return Head(method, target, headers)
 
 
-def passed_on(head: Head, path: str, session: str | None) -> bytes:
-    """The request for the runtime. Only what a WebSocket needs, and the name of the session."""
+def passed_on(head: Head, path: str, session: str, *, header: str = NAME_HEADER) -> bytes:
+    """The request for the runtime. Only what a WebSocket needs, and the name of the session in ``header``."""
     kept = [(name, value) for name, value in head.headers if name in _PASSED_ON]
     ours = [("connection", "Upgrade"), ("upgrade", "websocket")]
-    named = [(SESSION_HEADER, session)] if session is not None else []
+    named = [(header, session)]
     lines = [f"GET {path} HTTP/1.1", *(f"{name}: {value}" for name, value in (*kept, *ours, *named))]
     return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")

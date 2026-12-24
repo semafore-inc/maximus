@@ -185,18 +185,18 @@ class Front:
         return None
 
     async def _carry(self, relay: Relay, guest: Guest, head: heads.Head) -> None:
-        # semafore 0.1.1 gives the session a name of its own. A newer one takes ours.
-        names: list[str] = []
+        # Inside, a session has another name than outside: a long random one, which nobody else can know.
+        name = self._guests.invite()
 
-        def found(name: str) -> None:
-            names.append(name)
-            self._guests.let_in(name)
+        def found(given: str) -> None:
+            if given != name:
+                log.error("this version of semafore does not let the front name a session, so nobody is served")
+                raise ConnectionError("the session has another name")
 
         try:
-            request = heads.passed_on(head, SESSION_PATH, guest.session)
+            request = heads.passed_on(head, SESSION_PATH, name)
             await relay.run(request, self._port, found, seconds=guest.seconds)
         except NotOpened:
             raise Refused(502, "the runtime opened no session") from None
         finally:
-            for name in names:
-                self._guests.left(name)
+            self._guests.left(name)
