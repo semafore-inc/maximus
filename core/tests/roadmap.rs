@@ -89,7 +89,7 @@ fn nothing_consequential_is_repeated_across_200_forced_disconnects() {
         // The connection drops at a different moment each time: while checking, asking, approved, or under way.
         let (mut app, mut dice) = (App::working(), Dice(cut + 1));
         app.send(json!({"event":"frame","frame":1,"display":1}));
-        let (mut sends, mut agreed) = (0, 0);
+        let (mut sends, mut old_question) = (0, None);
         let mut last = app.act("send", json!({}));
         for moment in 0..4 {
             if moment == cut % 4 {
@@ -98,7 +98,7 @@ fn nothing_consequential_is_repeated_across_200_forced_disconnects() {
             last = if has(&last, "check_target") {
                 app.seen("send", "Send", json!({"app":"Mail"}))
             } else if let Some(shown) = find(&last, "approval_show").cloned() {
-                agreed += 1;
+                old_question = Some(shown.clone());
                 app.answer(&shown, true)
             } else {
                 last
@@ -117,12 +117,17 @@ fn nothing_consequential_is_repeated_across_200_forced_disconnects() {
             }
             let first = app.act(id, json!({"frame":frame}));
             let second = app.seen(id, "Send", json!({"app":"Mail"}));
+            // An old name, or a step planned before the new picture, is not even asked about.
+            let asks = has(&first, "check_target") || has(&second, "approval_show");
+            assert_eq!(asks, id == "send3", "cut {cut}: {id} from picture {frame}");
+            if let Some(shown) = &old_question {
+                assert!(!has(&app.answer(shown, true), "check_target"), "cut {cut}: an old yes still counted");
+            }
             app.at(app.now + 40_000, json!({"event":"tick"}));
             for effects in [&first, &second] {
                 assert!(!has(effects, "perform"), "cut {cut}: repeated without a new yes: {effects:?}");
             }
         }
-        assert!(sends <= agreed);
         performed += sends;
     }
     assert!(performed >= 40, "too few sends were under way when the connection dropped: {performed}");

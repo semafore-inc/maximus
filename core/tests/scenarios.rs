@@ -628,7 +628,7 @@ fn moving_a_boundary_in_the_context_changes_the_digest() {
 #[test]
 fn more_than_anyone_could_review_is_refused() {
     let many: Vec<Value> = (0..201).map(|n| json!({"name":"To","value":n.to_string()})).collect();
-    for context in [json!(many), json!([{"name":"Body","value":"x".repeat(200_001)}])] {
+    for context in [json!(many), json!([{"name":"Body","value":"\u{1F600}".repeat(200_001)}])] {
         let mut app = App::working();
         app.act("a", json!({}));
         let effects = app.seen("a", "Send", json!({"app":"Mail","context":context}));
@@ -644,4 +644,14 @@ fn an_approval_names_a_scroll() {
     app.act("a", json!({"kind":"scroll","dy":3}));
     let effects = app.seen("a", "Items", json!({"role":"list","app":""}));
     assert_eq!(find(&effects, "approval_show").unwrap()["summary"], "Scroll “Items” in an unknown app?");
+}
+
+#[test]
+fn a_takeover_ends_for_the_server_when_the_connection_drops() {
+    let mut app = App::working();
+    app.act("a", json!({}));
+    assert_eq!(controls(&app.send(json!({"event":"user_input","source":"mouse"}))), [("takeover".into(), 1)]);
+    app.send(json!({"event":"connection","up":false}));
+    let effects = app.at(app.now + 10_000, json!({"event":"connection","up":true}));
+    assert_eq!(controls(&effects), [("resume".into(), 1)]);
 }

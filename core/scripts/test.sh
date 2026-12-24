@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 jobs="${CARGO_BUILD_JOBS:-4}"
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT
-cargo test --locked -j "$jobs" --no-run --message-format=json >"$logs/build.json"
+cargo test --locked -j "$jobs" --no-run --message-format=json-render-diagnostics >"$logs/build.json"
 sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' "$logs/build.json" | sort -u >"$logs/programs"
 [ -s "$logs/programs" ] || { echo "no test programs were built" >&2; exit 1; }
 status=0

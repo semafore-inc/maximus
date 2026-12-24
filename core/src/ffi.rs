@@ -7,8 +7,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::machine::Core;
 
-/// Longest event the core reads. Pictures never pass through it.
-const MAX_EVENT_BYTES: usize = 1 << 20;
+/// Longest event the core reads. It has room for the most text an approval may hold. Pictures never pass through it.
+const MAX_EVENT_BYTES: usize = 4 << 20;
 const NOTHING: &CStr = c"[]";
 const LET_GO: &CStr = c"[{\"effect\":\"release_all\"}]";
 

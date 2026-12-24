@@ -24,7 +24,7 @@ maximus_core *maximus_core_new(const char *settings_json);
 /*
  * Gives the core one event and the time, and returns a JSON array of effects to carry out in order.
  * now_ms must come from a clock that never goes back, such as the time since the computer started.
- * An event that cannot be read, or is longer than 1 MiB, changes nothing and returns "[]".
+ * An event that cannot be read, or is longer than 4 MiB, changes nothing and returns "[]".
  * Free the result with maximus_string_free, not with free().
  */
 char *maximus_core_handle(maximus_core *core, const char *event_json, uint64_t now_ms);

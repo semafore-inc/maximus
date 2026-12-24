@@ -162,7 +162,8 @@ impl Core {
         self.online = false;
         self.interrupt_running();
         self.cancel_waiting("connection_lost");
-        self.takeover_sent = false;
+        // Told on the next connection. If the person is still busy then, a new takeover follows.
+        self.end_takeover();
         self.frames.clear();
         self.looked_again = Some(std::collections::BTreeMap::new());
     }

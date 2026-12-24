@@ -196,8 +196,10 @@ Other effects are allowed. An optional `results` maps an action `id` to the `sta
 - A control that was found without `secure` counts as secure.
 - Show every entry of `details` in an approval. If anything it was based on changes while it is showing, send
   `target_checked` again and the core replaces it.
-- `context` may hold 200 entries and 200,000 characters. With more, a consequential action is `refused`, because nobody
-  could review it.
+- `context` may hold 200 entries, and together with `value` 200,000 characters. With more, a consequential action is
+  `refused`, because nobody could review it. An event longer than 4 MiB is ignored, so leave out a `value` that long.
+- Only steps already waiting are `cancelled` when an earlier one does not end as `done`. A step that arrives later is
+  judged by itself, so the server should send no more steps of a plan that failed.
 - `epoch` starts at 1 for every new core.
 - After a reconnection, an action must be based on a `frame` reported since then.
 - An action that arrives while no request is open never runs. It is answered with `stale`.

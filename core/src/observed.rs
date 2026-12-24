@@ -37,7 +37,7 @@ pub struct Observed {
     /// What the action would affect, such as the recipient and the message, as read from the window. `None` when it
     /// could not be read. It is text from the screen: it is shown and covered by the digest, and never lowers a level.
     pub context: Option<Vec<(String, String)>>,
-    /// There was more context than anyone could review.
+    /// There was more to show than anyone could review.
     pub too_much_context: bool,
 }
 
@@ -50,9 +50,9 @@ fn context(event: &Value) -> Option<Vec<(String, String)>> {
     entries.iter().map(|entry| Some((string(entry, "name")?, string(entry, "value")?))).collect()
 }
 
-fn is_too_much(context: &[(String, String)]) -> bool {
+fn is_too_much(context: &[(String, String)], value: &str) -> bool {
     let chars = context.iter().map(|(n, v)| n.chars().count().saturating_add(v.chars().count()));
-    context.len() > MAX_CONTEXT_ENTRIES || chars.fold(0, usize::saturating_add) > MAX_CONTEXT_CHARS
+    context.len() > MAX_CONTEXT_ENTRIES || chars.fold(value.chars().count(), usize::saturating_add) > MAX_CONTEXT_CHARS
 }
 
 fn string(value: &Value, name: &str) -> Option<String> {
@@ -84,13 +84,13 @@ impl Place {
 impl Observed {
     /// Reads a `target_checked` event. Whatever is missing stays unknown, and unknown is never treated as safe.
     pub(crate) fn parse(event: &Value) -> Self {
-        let context = context(event);
+        let (context, value) = (context(event), string(event, "value"));
         Self {
             at: Place::parse(event),
             to: event.get("to").filter(|v| v.is_object()).map(Place::parse),
             window: string(event, "window"),
-            value: string(event, "value"),
-            too_much_context: context.as_deref().is_some_and(is_too_much),
+            too_much_context: is_too_much(context.as_deref().unwrap_or_default(), value.as_deref().unwrap_or_default()),
+            value,
             context,
         }
     }

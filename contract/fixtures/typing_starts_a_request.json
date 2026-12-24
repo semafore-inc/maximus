@@ -9,7 +9,8 @@
     "text": "use blue"
    },
    "expect": [
-    "send"
+    "send",
+    "capture"
    ],
    "never": [
     "perform",
