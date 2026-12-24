@@ -40,7 +40,9 @@ def test_every_action_in_the_shared_fixtures_can_be_written_by_us():
                 message["epoch"], message["task"], message["rev"], message["id"],
                 message["frame"], message["display"], action, from_partial=False, ask=message.get("ask"),
             )  # fmt: skip
-            assert ours == {**message, "from_partial": False}
+            # One fixture is a server that claims an approval. Ours has no way to say that.
+            honest = {k: v for k, v in message.items() if k not in ("approved", "level", "clause_clear")}
+            assert ours == {**honest, "from_partial": False}
             seen += 1
     assert seen
 
