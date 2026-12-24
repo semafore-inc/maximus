@@ -22,15 +22,23 @@ struct VoiceGate {
     private var recent: [[Float]] = []
     private var quiet = 0
     private var loud = 0
+    /// How many blocks in a row stand out, and how many came since enough did. Followed all the time, too.
+    private var run = 0
+    private var sinceSpeech: Int?
+
+    /// Someone spoke less than a second ago, so what comes next may be the rest of it.
+    var isMidSentence: Bool { sinceSpeech.map { $0 < Self.quietBlocks } ?? false }
 
     mutating func shut() {
         isShut = true
         forget()
     }
 
+    /// Something new begins, whatever was heard before.
     mutating func open() {
         isShut = false
         forget()
+        (run, sinceSpeech) = (0, nil)
     }
 
     private mutating func forget() {
@@ -57,7 +65,10 @@ struct VoiceGate {
     private mutating func hear(_ part: [Float]) -> Bool {
         let level = (part.reduce(0) { $0 + $1 * $1 } / Float(part.count)).squareRoot()
         defer { room = level < room ? level : room + (level - room) * 0.002 }
-        return level > max(Self.softest, room * 3)
+        let isLoud = level > max(Self.softest, room * 3)
+        run = isLoud ? run + 1 : 0
+        sinceSpeech = run >= Self.loudBlocks ? 0 : sinceSpeech.map { min($0 + 1, Self.quietBlocks) }
+        return isLoud
     }
 
     private mutating func wait(_ part: [Float], _ isLoud: Bool) -> [Float] {
@@ -67,6 +78,8 @@ struct VoiceGate {
         guard quiet >= Self.quietBlocks, loud >= Self.loudBlocks else { return [] }
         let new = recent.flatMap { $0 }
         open()
+        // It begins with speech.
+        sinceSpeech = 0
         return new
     }
 }

@@ -13,6 +13,7 @@ import MaximusKit
     var shortcutProblem: String?
     var canConnect = true
     var takesToken = true
+    var connection: LinkState?
     var looksForUpdates: Bool? = true
     var practice: (any SetupPractice)? { hasPractice ? practiceWindow : nil }
 

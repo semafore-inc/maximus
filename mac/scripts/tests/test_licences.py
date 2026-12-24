@@ -1,8 +1,10 @@
 """The licence notices that go into the app. Uses made-up crates in a temporary folder."""
 
+import hashlib
 import importlib.util
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 SCRIPT = Path(__file__).parent.parent / "licences.py"
@@ -70,17 +72,18 @@ class LicencesTest(unittest.TestCase):
         with self.assertRaises(licences.Problem):
             licences.package_notice("Sparkle", Path(self.folder))
 
-    def test_a_swift_package_with_a_licence_nobody_looked_at_stops_the_build(self):
-        (Path(self.folder) / "LICENSE").write_text("Proprietary. All rights reserved.")
-        with self.assertRaises(licences.Problem):
-            licences.package_notice("semafore-sdk", Path(self.folder))
-
-    def test_a_swift_package_brings_its_licence_and_notice(self):
-        (Path(self.folder) / "LICENSE").write_text("                                 Apache License\n                           Version 2.0, January 2004")
-        (Path(self.folder) / "NOTICE").write_text("Copyright of somebody")
-        part = licences.package_notice("semafore-sdk", Path(self.folder))
-        self.assertIn("Apache License", part)
-        self.assertIn("Copyright of somebody", part)
+    def test_a_swift_package_needs_a_text_that_somebody_looked_at(self):
+        folder = Path(self.folder)
+        (folder / "LICENSE").write_text("Permission is granted")
+        (folder / "NOTICE").write_text("Copyright of somebody")
+        known = hashlib.sha256(b"Permission is granted").hexdigest()
+        with unittest.mock.patch.dict(licences.LOOKED_AT, {known: "made up"}):
+            part = licences.package_notice("a", folder)
+            self.assertIn("Permission is granted", part)
+            self.assertIn("Copyright of somebody", part)
+            (folder / "LICENSE").write_text("Permission is granted, but not for selling it")
+            with self.assertRaisesRegex(licences.Problem, "nobody has looked at this licence"):
+                licences.package_notice("a", folder)
 
     def test_every_swift_package_is_found_however_deep(self):
         tree = {"name": "Maximus", "path": "/m", "dependencies": [

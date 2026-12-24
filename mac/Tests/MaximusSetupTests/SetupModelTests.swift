@@ -300,17 +300,48 @@ import Testing
         #expect(model.choice == .mac)
     }
 
-    @Test func aServerIsKeptHoweverThePageIsLeft() {
+    /// Half an address is often one too, and the token would go there.
+    @Test func onlyContinueUsesAServer() {
+        let ways: [(SetupModel) -> Void] = [{ $0.go(to: .firstTask) }, { $0.goBack() }, { $0.closed() }, { $0.reopen() }]
+        for way in ways {
+            let model = model()
+            model.go(to: .server)
+            model.choice = .mine
+            model.address = "other.exam"
+            model.token = "secret"
+            way(model)
+            #expect(host.saved == nil && host.settings.destination == .notChosen)
+        }
+    }
+
+    @Test func whatWasTypedIsStillThereWhileSetupIsOpen() {
         let model = model()
         model.go(to: .server)
+        #expect(!model.hasServerEdits)
         model.choice = .mine
-        model.go(to: .firstTask)
-        #expect(host.settings.destination == .notChosen, "without an address there is nothing to save")
-        model.go(to: .server)
-        #expect(model.choice == .mine && model.serverProblem != nil, "and the page says so")
         model.address = "maximus.example.com"
-        model.go(to: .welcome)
-        #expect(host.settings.destination == .server(address: "maximus.example.com"))
+        model.go(to: .firstTask)
+        #expect(model.hasServerEdits, "the last page says that it does not count yet")
+        model.go(to: .server)
+        #expect(model.choice == .mine && model.address == "maximus.example.com")
+        model.goOn()
+        #expect(!model.hasServerEdits && host.settings.destination == .server(address: "maximus.example.com"))
+        model.go(to: .server)
+        model.token = "secret"
+        model.closed()
+        #expect(model.token.isEmpty && !model.hasServerEdits)
+    }
+
+    @Test func aServerChosenInSettingsShowsAtOnce() {
+        let model = model()
+        model.go(to: .server)
+        host.settings.destination = .thisMac
+        model.look()
+        #expect(model.choice == .mac && !model.hasServerEdits)
+        model.choice = .mine
+        host.settings.destination = .notChosen
+        model.look()
+        #expect(model.choice == .mine, "but not over what is being typed")
     }
 
     @Test func decidingLaterIsAnAnswer() {

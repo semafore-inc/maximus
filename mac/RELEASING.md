@@ -19,10 +19,17 @@ It needs Rust for both kinds of Mac, once: `rustup target add aarch64-apple-darw
 **Without keys** the image is called `Maximus-<version>-unsigned.dmg` and the script says that it is not signed. It is for your own
 Mac. With only some of the keys the script stops and names the missing ones.
 
+**The connection to a server** comes from the client library. Name its folder in `MAXIMUS_CLIENT`, as [README.md](README.md) says. A signed release
+without it is refused, because people could only practise with it. An unsigned image is still made, and the script says what is missing.
+The library is linked into the program and has no file of its own to sign. If that ever changes, the script stops and names the new file.
+
+**Until the library is published, the GitHub workflow cannot make a release:** for a tag, its first job stops with that message. After that, put a versioned
+dependency into `Package.swift` in place of the variable.
+
 The version is in one place, the file `VERSION`. It must go up with every release.
 
 `Licences.txt` in the app is made anew by `scripts/licences.py` on every build, from what is really in it: the Rust packages, the Rust
-standard library and Sparkle. A part without a licence text, or with a licence that is not on the list in that file, stops the build.
+standard library, Sparkle and the client library. A part without a licence text, or with a licence that is not on the list in that file, stops the build.
 
 ## Set up once
 
@@ -57,7 +64,7 @@ standard library and Sparkle. A part without a licence text, or with a licence t
 
 ## Release
 
-1. Raise `VERSION` in a pull request and merge it.
+1. Make sure that the workflow has the client library (see above). Raise `VERSION` in a pull request and merge it.
 2. Tag that commit on `main`: `git tag v<version>`, then `git push origin v<version>`.
 3. Approve the `sign` job on GitHub. The workflow leaves a **draft** release with the image, its checksum and `appcast.xml`.
 4. Download the image from the draft and try it: does it open without a warning, on a Mac that never had Maximus? Does an older version

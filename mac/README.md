@@ -1,7 +1,8 @@
 # Maximus for Mac
 
-The bar, the drawings on the screen, the approval card, setup, settings and a practice window. There is no server or
-model yet: a script plays the server in the practice window.
+The bar, the drawings on the screen, the approval card, setup, settings and a practice window. In the practice
+window a script plays the server. The app can also connect to a Maximus server, but only when it is built with a client library that is not
+published yet. See "Connect to a server".
 
 ## Requirements
 
@@ -53,16 +54,111 @@ that people see, and what is left out on purpose.
 ## Setup
 
 Setup opens the first time, and again from the Maximus menu under "Set up again...". It explains each permission before macOS asks, notices by itself when one
-is given, and offers to open Maximus again where macOS needs that. It then comes back to the same page. If a permission that was given is taken back, setup opens at that page
-the next time you come to Maximus. Everything can be left out. `Sources/MaximusSetup` knows nothing about the rest of the app: it reaches it through the
+is given, and offers to open Maximus again where macOS needs that. It then comes back to the same page. If a permission that was given is taken back while
+Maximus uses the real computer, setup opens at that page the next time you come to it. Everything can be left out. The page for the server
+checks the address and the token as Settings does, saves only with Continue, and says how the connection stands while Maximus uses the real
+computer. `Sources/MaximusSetup` knows nothing about the rest of the app: it reaches it through the
 protocol `SetupHost`, and the tests put a made-up one in its place.
 
 Keys: Tab moves between everything, the space bar presses, Return continues, and Command+[ goes back.
 
+## Connect to a server
+
+The connection uses the Swift client of semafore-sdk (product `SemaforeClient`). Until that is published, name the folder of its package
+when you build. Without the variable everything else builds and is tested, and Settings says that this copy has no connection.
+
+```bash
+export MAXIMUS_CLIENT=/path/to/the/client/package
+scripts/build-core.sh
+scripts/make-app.sh
+```
+
+### Try it on your own Mac
+
+The stand-in for the model points at the middle of the screen and shows what it heard. It never clicks or types.
+
+1. In the `server` folder, start it as its README says, with `--demo`. It waits at `ws://127.0.0.1:8765/agent`, which only this Mac can reach.
+2. Build the app as above, run `open dist/Maximus.app`, and allow Screen Recording and Accessibility in setup.
+3. In Settings, choose "This Mac" at "Maximus runs on". Then turn on "Use my real screen, microphone and input" and read what it says.
+   The bar must say "Connected".
+4. Type "hello" in the bar. While it works, the bar says "Screen → this Mac". A pointer with your words appears in the middle of the screen. Then the bar says "Not looking".
+   **Type, do not speak:** the server as it is started here has nothing that turns sound into words.
+5. End the server with Control+C. The bar must say "Trying again". Start it again: after at most 15 seconds, or at once with Retry, the
+   bar says "Connected".
+6. Type something and press Stop at once. Nothing may appear afterwards.
+7. Click in a password field. The bar must say that it is neither looking nor listening.
+8. Turn the setting off. The bar must say "Practice".
+
+With a token, start the server like this, and copy the token that it shows:
+
+```bash
+export MAXIMUS_TOKEN=$(openssl rand -hex 32)
+echo $MAXIMUS_TOKEN
+.venv/bin/maximus-server --demo
+```
+
+Then choose "My server" in Settings, enter `127.0.0.1:8765` and the token, and press "Save and connect". With a wrong token the bar must say
+"Not connected". The token is in the Keychain app as "Maximus server token". After a rebuild macOS may ask whether Maximus may read it, because
+the app is not signed by a developer.
+
+### What goes where
+
+- **Address.** Every connection is encrypted (`wss://`). Only an address on this Mac (`localhost`, `127.x.x.x`, `::1`) works without it. A
+  name, a password or a token in the address is refused.
+- **Token.** It is kept in your login Keychain, one for each server, and never goes to another one. No log and no settings file holds it.
+  Use letters, digits and `-`, `.`, `_`, `~`. Maximus cannot send a token with `/`, `=` or a space, and says so when you enter it.
+  `openssl rand -hex 32` always works. `openssl rand -base64 32` mostly does not.
+- **Pictures** leave only while the core says `capture`: whole JPEG pictures, made smaller until they fit what the server takes. Only the newest one waits.
+- **Nothing old is sent again** after a lost connection. The core knows what is unfinished and says so itself. There is one exception, for
+  connections that Maximus ends itself: see "Stop always arrives" below.
+- **Dropping.** Stop, hiding an app, a password field and the end of a request drop the picture that waits. Stop and a password field also drop
+  sound. The client library cannot give back what it was handed, so Maximus hands it one picture and one piece of sound, of at most 100 ms, at a time. If
+  one of those has not left yet, Maximus ends the connection and makes a new one. What the client library has begun to write to
+  the network cannot be taken back: at most one picture that is on its way, and up to 200 ms of sound.
+- **Stop always arrives.** If Maximus ends a connection itself, the server might miss what the core said just before. So the next connection
+  begins with the results of steps, `stop` and "clear memory" that may not have arrived, in their order and once each. They say what happened, and hearing them twice
+  changes nothing. Words, requests, sound and pictures never go along.
+- **No holes in a sentence.** If you are cut off while you speak, the rest of the sentence is not sent, or "do not delete it" could arrive as "delete
+  it". That holds for Stop, a lost connection, a password field, another microphone, and when you mute and press Talk again within 10 seconds.
+  Maximus hears you again after a second of quiet.
+- **A server cannot keep Stop waiting.** Messages of more than 256 KB end the connection. The rest is read away from the main thread, at most
+  200 messages and 1 MB a second. If far more keeps coming, the connection ends. A message with more than 1000 values is left out, and so is a text that no person
+  writes and that takes seconds to show, such as a letter with thousands of marks. Only the newest 64 drawings stay, with up to 200 characters each.
+  Two things are still slower, because they show a long text whole: an answer of 2000 characters takes up to 0.1 seconds, and the card
+  that asks for your yes up to half a second for 20,000 characters. Stop waits for that.
+
+### Test it against the real server
+
+These tests start the Maximus server on a free port of this Mac, with made-up answers, pictures and sound. Run them by themselves: other
+tests keep the main thread busy for seconds, and then the core rightly gives up on a step.
+
+```bash
+export MAXIMUS_CLIENT=/path/to/the/client/package
+export MAXIMUS_SERVER_PYTHON=/path/to/the/server/.venv/bin/python
+swift test --skip MaximusSemaforeTests
+swift test --filter MaximusSemaforeTests
+MAXIMUS_MEASURE=60 swift test --filter MeasureTests
+```
+
+CI does not run them, because the client library is not published yet.
+
+`FloodTests` lets a server send as much as it can, and as much as Maximus allows, and presses Stop. It must work within 50 ms.
+
+The last command measures everything but the model. On an M-series Mac, against a server with a semafore newer than 0.1.1, the slower of two runs:
+
+| From | To the action's arrival, p50 / p95 | To `perform`, p50 / p95 |
+|---|---|---|
+| Finished words | 7 / 9 ms | 99 / 101 ms |
+| A changed picture of 1470 × 956 | 11 / 15 ms | 103 / 106 ms |
+
+90 ms of the time to `perform` is the visible way of the cursor at the action speed "Fast". It is 280 ms at "Balanced". The time that macOS takes
+to give a new picture, and the network, are not in it. The server takes four pictures a second, or one with semafore 0.1.1. A picture that comes sooner
+after the last one waits for up to that long.
+
 ## What the tests cover
 
-They run on made-up controls, pictures and events, and reach about 82% of the lines (`swift test --enable-code-coverage`).
-That does not count `Sources/MaximusApp`, which only a demo run uses. What is left, and why:
+They run on made-up controls, pictures and events, and reach about 84% of the lines (`swift test --enable-code-coverage`).
+That does not count `Sources/MaximusApp`, which only a demo run uses as a whole. What is left, and why:
 
 | Left out | Why |
 |---|---|
@@ -102,7 +198,8 @@ password is being typed.
 
 ## Try the real parts by hand
 
-Nothing here happens by itself, and no automated test covers it. Pictures and sound stay on this Mac.
+Nothing here happens by itself, and no automated test covers it. Without a server, pictures and sound stay on this Mac. The buttons under
+"Try each part" are there only while no server is connected, so choose "Not chosen" at "Maximus runs on" for this.
 
 1. Run `scripts/build-core.sh`, then `scripts/make-app.sh`, then `open dist/Maximus.app`.
 2. In setup, press "Allow..." for Seeing (Screen Recording), Clicking (Accessibility) and Listening (Microphone). Refuse one first: setup should
@@ -140,8 +237,13 @@ without a mouse.
 ## Known limits
 
 - Only the main display is seen and used.
-- There is no server, so asking for something in the real mode gets one fixed answer.
-- Where it runs, model speed, keep focus and custom instructions are saved but do nothing yet.
+- Without a server, asking for something in the real mode gets one fixed answer.
+- Model speed, keep focus and custom instructions are saved but do nothing yet. The server does not take them.
+- After a lost connection in the middle of a task, the server cannot see whether the last step worked. It says so and ends the task. It does not
+  repeat the step. The client library counts pictures from 1 again on each connection, and the server takes them for old ones.
+- An answer without any step may not be shown: the server sends it before it names the task, and the core shows only answers for a task it knows.
+- Whole pictures are sent. Sending only the areas that changed comes later.
+- Speaking needs a server that turns sound into words. The app cannot tell whether a server does.
 - An approval lists the window's selected rows, fields, choices and all its text, as far as the app tells macOS about them. It says that it
   can miss others: a colour or a picture without a name, for example, is not noticed. A text that is too long for the card is cut, and the card says at the top how much is missing. It also gets a code made
   from the whole text, so any change asks again.
@@ -183,14 +285,10 @@ without a mouse.
 | `Sources/MaximusKit` | Messages, the session that carries out what the core says, the bar's words, settings |
 | `Sources/MaximusRustCore`, `CMaximusCore` | The link to the Rust core |
 | `Sources/MaximusSystem` | Real screen, microphone, Accessibility and input |
+| `Sources/MaximusLink` | The connection to a server: address, token, what waits and what is dropped |
+| `Sources/MaximusSemafore` | The only code that names the client library. Built only with `MAXIMUS_CLIENT` |
 | `Sources/MaximusDemo` | The practice world, the story and the scripted server |
 | `Sources/MaximusUI`, `MaximusApp` | The windows, and the app itself |
 | `Sources/MaximusSetup` | The first-time setup |
 | `Sources/MaximusUpdate` | Looks for new versions, with Sparkle, and waits for the end of a task |
 | `App`, `VERSION` | What goes into the app besides the program, and its version |
-
-## For a real server
-
-A type that conforms to `ServerLink` takes the place of `TryOutLink` in `Live.swift`. It must also do what `TryOutLink` does with
-`session.onPassword`: set it, and drop there the last picture and any sound that was not sent yet. The session calls it at the
-moment a password field gets the keyboard.

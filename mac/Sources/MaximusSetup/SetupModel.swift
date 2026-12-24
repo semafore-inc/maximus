@@ -47,7 +47,7 @@ enum ServerChoice: String, CaseIterable, Identifiable {
     /// What the practice window had counted when an exercise began.
     @ObservationIgnored private var before = (stops: 0, finished: 0)
     /// What the server page showed first. Only a change to it is saved.
-    @ObservationIgnored private var savedServer = (choice: ServerChoice.later, address: "")
+    private var shownServer = Destination.notChosen
 
     init(host: any SetupHost, store: any ProgressStoring, apps finder: any AppFinding, place: InstallPlace) {
         self.host = host
@@ -68,8 +68,6 @@ enum ServerChoice: String, CaseIterable, Identifiable {
     func go(to next: SetupStep) {
         leave()
         step = next
-        // Settings can have changed the same things in the meantime. What could not be saved is still there to be put right.
-        if next == .server, serverProblem == nil { readServer() }
         if next == .hiddenApps { listApps(hidesPasswordManagers: true) }
         if next == .data { looksForUpdates = host.looksForUpdates }
         if next == .firstTask || next == .stop { countFromNow() }
@@ -77,9 +75,9 @@ enum ServerChoice: String, CaseIterable, Identifiable {
         look()
     }
 
-    /// However the person leaves a page, by a button, the list at the side or closing the window.
+    /// However the person leaves a page, by a button, the list at the side or closing the window. A server that was not
+    /// confirmed with Continue is not used: half an address is often one too, and the token would go there.
     private func leave() {
-        if step == .server { _ = saveServer() }
         guard stopTry == .running else { return }
         host.practice?.halt()
         stopTry = .ready
@@ -97,6 +95,7 @@ enum ServerChoice: String, CaseIterable, Identifiable {
     /// The window was closed. Unfinished setup goes on at the same page the next time.
     func closed() {
         leave()
+        readServer()
         if host.settings.finishedSetup { remember { $0.step = nil } }
     }
 
@@ -135,6 +134,8 @@ enum ServerChoice: String, CaseIterable, Identifiable {
                 if wasOff { onAllowed(permission) }
             }
         }
+        // Settings can have changed it in the meantime.
+        if !hasServerEdits, shownServer != host.settings.destination { readServer() }
         followPractice()
     }
 
@@ -215,34 +216,40 @@ enum ServerChoice: String, CaseIterable, Identifiable {
     // MARK: The server
 
     private func readServer() {
-        switch host.settings.destination {
+        shownServer = host.settings.destination
+        token = ""
+        serverProblem = nil
+        switch shownServer {
         case .notChosen: choice = .later
         case .thisMac: choice = .mac
         case .semafore: choice = .semafore
         case .server(let saved): (choice, address) = (.mine, saved)
         }
-        savedServer = (choice, address)
     }
 
+    private var chosenServer: Destination {
+        switch choice {
+        case .later: .notChosen
+        case .mac: .thisMac
+        case .semafore: .semafore
+        case .mine: .server(address: address.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+
+    /// Whether the page holds something that does not count yet.
+    var hasServerEdits: Bool { chosenServer != shownServer || choice == .mine && !token.isEmpty }
+
     private func saveServer() -> Bool {
-        let place = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        let wanted: Destination =
-            switch choice {
-            case .later: .notChosen
-            case .mac: .thisMac
-            case .semafore: .semafore
-            case .mine: .server(address: place)
-            }
-        if choice == .mine, place.isEmpty {
+        // After a mistake that was put right, the app has to hear of it too.
+        guard hasServerEdits || serverProblem != nil else { return true }
+        let wanted = chosenServer
+        guard wanted != .server(address: "") else {
             serverProblem = "Enter the address of your server, or choose “Decide later”."
             return false
         }
-        serverProblem = nil
-        guard (choice, choice == .mine ? place : savedServer.address) != savedServer || !token.isEmpty else { return true }
         serverProblem = host.useServer(wanted, token: choice == .mine ? token : "")
         guard serverProblem == nil else { return false }
-        token = ""
-        savedServer = (choice, place)
+        readServer()
         return true
     }
 

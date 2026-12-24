@@ -229,6 +229,10 @@ private struct ServerPage: View {
             }
         }
         if let problem = model.serverProblem { Notice(.care, problem) }
+        // Only for the server that is saved, and not for one that is being chosen here.
+        if model.serverProblem == nil, !model.hasServerEdits, let state = model.host.connection {
+            Notice(state.look, state.words)
+        }
         if !model.host.canConnect {
             Notice(.plain, "This version of Maximus cannot connect to a server yet. Your choice is saved for later. The practice window works without one.")
         }
@@ -259,6 +263,16 @@ private struct ServerPage: View {
     }
 }
 
+extension LinkState {
+    fileprivate var look: Notice<EmptyView>.Kind {
+        switch self {
+        case .connected: .good
+        case .none, .connecting: .plain
+        case .tryingAgain, .refused: .care
+        }
+    }
+}
+
 private struct FirstTaskPage: View {
     let model: SetupModel
     private var host: any SetupHost { model.host }
@@ -268,7 +282,7 @@ private struct FirstTaskPage: View {
         Text("How it is set up").words(15, .semibold).accessibilityAddTraits(.isHeader)
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Permission.allCases) { line(name($0), model.states[$0] == .allowed ? "Allowed" : "Not allowed", model.states[$0] == .allowed) }
-            line("Where it runs", place, host.settings.destination != .notChosen)
+            line("Where it runs", place, host.settings.destination != .notChosen && (host.connection ?? .connected) == .connected)
             line("Hidden apps", host.settings.hiddenApps.isEmpty ? "None" : "\(host.settings.hiddenApps.count)", !host.settings.hiddenApps.isEmpty)
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Tone.box, in: .rect(cornerRadius: 10))
@@ -277,6 +291,11 @@ private struct FirstTaskPage: View {
                 ? "For now, Maximus stays in its practice window. To use it in your own apps, open Settings and turn on “Use my real screen, microphone and input”."
                 : "This version works in the practice window only, because it cannot connect to a server yet. If you are curious, Settings has a page to try your real screen, microphone and input one by one.")
                 .words(13.5)
+        }
+        if model.hasServerEdits {
+            Notice(.care, "You changed where Maximus runs, but did not press Continue there. It does not count yet.") {
+                SetupButton("Go back to it") { model.go(to: .server) }
+            }
         }
         SetupButton("Open Settings", icon: "gearshape") { host.openSettings() }
     }
@@ -302,6 +321,10 @@ private struct FirstTaskPage: View {
     private func name(_ permission: Permission) -> String { SetupStep(permission).name }
 
     private var place: String {
+        guard let state = host.connection else { return server }
+        return "\(server): \(state.words)"
+    }
+    private var server: String {
         switch host.settings.destination {
         case .notChosen: "Not decided"
         case .server(let address): address

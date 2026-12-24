@@ -41,8 +41,17 @@ import SwiftUI
             host.problem = "Without encryption, others on the network could see your screen. Use an address that starts with wss://."
             model.goOn()
         }),
+        scene("server-refused", .server, prepare: { host, _ in
+            host.settings.destination = .server(address: "maximus.example.com")
+            host.connection = .refused("The token was not accepted")
+        }),
         scene("hidden-apps", .hiddenApps),
         scene("first-task-ready", .firstTask, prepare: { host, _ in host.canConnect = false }),
+        scene("first-task-server-not-saved", .server, then: { model, _ in
+            model.choice = .mine
+            model.address = "maximus.example.com"
+            model.go(to: .firstTask)
+        }),
         scene("first-task-done", .firstTask, prepare: { host, _ in
             host.fakes.states = [.screen: .allowed, .accessibility: .allowed]
         }, then: { _, host in host.practiceWindow.finish() }),

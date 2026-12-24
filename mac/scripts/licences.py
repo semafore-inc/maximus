@@ -7,6 +7,7 @@ It asks cargo and SwiftPM what is really included, so the list cannot fall behin
 or a text that is missing, stops the build.
 """
 
+import hashlib
 import html
 import json
 import re
@@ -22,8 +23,12 @@ ALLOWED = ("MIT", "Apache-2.0", "BSD-3-Clause", "BSD-2-Clause", "ISC", "Zlib", "
 FILES = {"MIT": "LICENSE-MIT", "Apache-2.0": "LICENSE-APACHE", "Unlicense": "UNLICENSE"}
 NOTICES = ("NOTICE", "NOTICE.txt", "NOTICE.md")
 PLAIN = ("LICENSE", "LICENSE.txt", "LICENSE.md", "LICENCE", "COPYING")
-# How the text of an allowed licence begins, for Swift packages, which do not name theirs anywhere else.
-TEXTS = (r"Permission is hereby granted, free of charge", r"Apache License\s+Version 2\.0", r"Redistribution and use in source and binary forms")
+# Swift packages do not name their licence, so somebody has to read it. These texts were read. A changed one has to be read again,
+# and then its SHA-256 goes here.
+LOOKED_AT = {
+    "389a4e4e9a32f059775b13a06e25a591445ba229d2838d26dd3e7c0c45127cfe": "Sparkle: MIT, and MIT, BSD and zlib for what it includes",
+    "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30": "The client library: Apache-2.0",
+}
 LINE = "=" * 78
 
 
@@ -95,8 +100,8 @@ def package_notice(name, folder):
     text = read_first(folder, PLAIN)
     if text is None:
         raise Problem(f"{name} has no licence text")
-    if not any(re.search(known, text) for known in TEXTS):
-        raise Problem(f"{name}: nobody has looked at this licence yet")
+    if hashlib.sha256(text.encode()).hexdigest() not in LOOKED_AT:
+        raise Problem(f"{name}: nobody has looked at this licence yet. Read it, and add it to LOOKED_AT in scripts/licences.py")
     extra = read_first(folder, NOTICES)
     return section(name, text + (f"\n\n{extra}" if extra else ""))
 

@@ -13,6 +13,8 @@ import MaximusKit
     var canConnect: Bool { get }
     /// Whether it takes a token for the person's own server.
     var takesToken: Bool { get }
+    /// How it stands with the server. Nothing while none is used, as in the practice window.
+    var connection: LinkState? { get }
     /// Saves the choice. Gives the problem in plain words if it cannot be used.
     func useServer(_ destination: Destination, token: String) -> String?
 

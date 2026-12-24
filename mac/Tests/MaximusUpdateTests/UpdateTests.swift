@@ -64,6 +64,37 @@ import Testing
         #expect(installed == 1, "a server that is gone for good does not keep updates away")
     }
 
+    /// As one does that this version is too old for. The update may be what helps.
+    @Test func aServerThatKeepsHangingUpDoesNotKeepUpdatesAway() {
+        let work = Work()
+        let timing = timing(work)
+        var installed = 0
+        timing.whenQuiet { installed += 1 }
+        for _ in 0..<10 {
+            work.now = .offline
+            clock.advance(by: 13_000)
+            work.now = .nothing
+            clock.advance(by: 2000)
+        }
+        #expect(installed == 1)
+    }
+
+    /// A task that was running goes on just after the connection is back.
+    @Test func aConnectionThatIsBackIsNotYetQuiet() {
+        let work = Work()
+        work.now = .offline
+        let timing = timing(work)
+        var installed = 0
+        timing.whenQuiet { installed += 1 }
+        clock.advance(by: 60_000)
+        work.now = .nothing
+        clock.advance(by: UpdateTiming.quietMs - 2000)
+        #expect(installed == 0)
+        work.now = .working
+        clock.advance(by: 600_000)
+        #expect(installed == 0)
+    }
+
     /// If Sparkle showed it, it would wait for the app to come to the front and not ask us again by then.
     @Test func sparkleNeverShowsOrInstallsAnythingByItself() {
         for doing in [Doing.nothing, .working, .offline] {

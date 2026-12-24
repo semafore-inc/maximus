@@ -310,4 +310,5 @@ import Observation
         lastFrame = frame.number
     }
     public func send(samples: [Float]) {}
+    public func drop(_ why: Dropping) {}
 }

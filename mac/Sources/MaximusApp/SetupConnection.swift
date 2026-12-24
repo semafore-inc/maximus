@@ -1,6 +1,7 @@
 import Foundation
 import MaximusDemo
 import MaximusKit
+import MaximusLink
 import MaximusSetup
 import MaximusUI
 import MaximusUpdate
@@ -25,12 +26,28 @@ import MaximusUpdate
     /// While the real computer is used, the same field says other things too.
     var shortcutProblem: String? { model.live == nil ? model.problem : nil }
 
-    // There is no connection to a server in this version yet. With one, these ask AppModel.
-    var canConnect: Bool { false }
-    var takesToken: Bool { false }
+    var canConnect: Bool { model.canConnect }
+    var takesToken: Bool { model.canConnect }
+    var connection: LinkState? {
+        guard model.live != nil, model.server != nil else { return nil }
+        // Without its token, the model does not even try.
+        guard model.session.linkState != .none else {
+            return .refused("Your Keychain did not give Maximus the token of this server. Open Maximus again and allow it, or enter the token again.")
+        }
+        return model.session.linkState
+    }
+    /// Never by changing the settings alone: the model checks the address, keeps the token and makes a new connection.
     func useServer(_ destination: Destination, token: String) -> String? {
-        model.change { $0.destination = destination }
-        return nil
+        guard case .server(let address) = destination else {
+            model.choose(destination)
+            return nil
+        }
+        // The same one, only written another way. Connecting again would end a task that is running.
+        if token.isEmpty, [.connecting, .connected].contains(connection), (try? ServerPlace(address)) == model.server {
+            model.choose(model.settings.destination)
+            return nil
+        }
+        return model.useServer(address: address, token: token) ? nil : model.serverProblem ?? "This server cannot be used."
     }
 
     var practice: (any SetupPractice)? { model.demo.map(Practice.init) }

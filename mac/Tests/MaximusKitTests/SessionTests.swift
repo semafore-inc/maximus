@@ -20,6 +20,15 @@ import Testing
     }
     func send(_ frame: CapturedFrame) { pictures += 1 }
     func send(samples: [Float]) { self.samples += samples.count }
+    var dropped: [Dropping] = []
+    /// Like a real one that can only take something back by ending the connection.
+    var cutsWhenDropping = false
+    var wasDroppedAfterDisconnect = false
+    func drop(_ why: Dropping) {
+        dropped.append(why)
+        if disconnects > 0 { wasDroppedAfterDisconnect = true }
+        if cutsWhenDropping { onEvent?(.connection(up: false)) }
+    }
 
     func task(epoch: Int = 1, rev: Int = 1, ask: Int = 1, state: String = "working") {
         onEvent?(.task(["v": 1, "epoch": .number(Double(epoch)), "task": "t", "rev": .number(Double(rev)), "ask": .number(Double(ask)), "state": .string(state), "title": "Work"]))
@@ -78,6 +87,12 @@ final class BrokenCore: Core {
     }
 }
 
+/// Whole numbers at the ends of what each side can hold, and others that no field should have.
+private let extremes: [Double] = [
+    -9_223_372_036_854_775_808, -9_007_199_254_740_992, -1, 0, 0.5, 9_007_199_254_740_992, 9_223_372_036_854_775_808,
+    18_446_744_073_709_551_616, 1e300, -1e300,
+]
+
 /// The app and a core together, against a server that lies.
 @MainActor struct SessionTests {
     @Test func aPlainClickRuns() throws {
@@ -111,6 +126,315 @@ final class BrokenCore: Core {
             #expect(rig.world.chart != .pie)
             #expect(!rig.session.isCapturing)
         }
+    }
+
+    // MARK: What must not leave any more
+
+    @Test func stopDropsWhatWaits() {
+        let rig = Rig()
+        rig.server.task()
+        rig.server.dropped = []
+        rig.session.stop()
+        #expect(rig.server.dropped.contains(.stopped))
+    }
+
+    /// The core ends everything itself then. No button of the app was pressed.
+    @Test func escapeTwiceDropsWhatWaits() {
+        let rig = Rig()
+        rig.server.task()
+        rig.server.dropped = []
+        rig.session.escape()
+        rig.clock.advance(by: 200)
+        rig.session.escape()
+        #expect(rig.server.dropped.contains(.stopped))
+    }
+
+    @Test func theEndOfLookingDropsThePicture() {
+        let rig = Rig()
+        rig.server.task()
+        #expect(rig.session.isCapturing && !rig.server.dropped.contains(.requestOver))
+        rig.server.task(state: "done")
+        #expect(!rig.session.isCapturing && rig.server.dropped.last == .requestOver)
+    }
+
+    @Test func aPasswordDropsWhatWaitsAlsoWhenOnlyTheSystemNoticedIt() {
+        let rig = Rig()
+        rig.session.passwordField(focused: true)
+        #expect(rig.server.dropped.last == .password)
+        final class Typing { var isPassword = false }
+        let typing = Typing(), server = HostileServer(), screen = FakeScreen()
+        let session = Session(
+            core: RustCore(), screen: screen, microphone: FakeMicrophone(), targets: rig.computer, input: rig.computer,
+            link: server, clock: rig.clock, destination: "test", isTypingPassword: { typing.isPassword })
+        session.connect()
+        session.submit("Please start")
+        let pictures = server.pictures
+        typing.isPassword = true
+        screen.give()
+        #expect(server.dropped.last == .password && server.pictures == pictures)
+    }
+
+    /// The core ends the looking when the connection goes, in the middle of all this.
+    @Test func aPasswordStopsTheScreenAlsoWhenTheConnectionIsCut() {
+        let rig = Rig()
+        rig.server.task()
+        rig.session.setMicrophone(on: true)
+        rig.server.cutsWhenDropping = true
+        #expect(rig.screen.isOn && rig.microphone.isOn)
+        rig.session.passwordField(focused: true)
+        #expect(!rig.screen.isOn && !rig.microphone.isOn)
+        rig.session.passwordField(focused: false)
+        #expect(rig.screen.isOn == rig.session.isCapturing && rig.microphone.isOn)
+    }
+
+    /// "Do not ... delete it" with a hole in it must not become "delete it".
+    @Test func theRestOfASentenceIsNotSentAfterALostConnection() {
+        let rig = Rig()
+        rig.session.setMicrophone(on: true)
+        rig.microphone.hear()
+        #expect(rig.server.samples > 0)
+        rig.server.onEvent?(.connection(up: false))
+        let before = rig.server.samples
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        rig.server.onEvent?(.connection(up: true))
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        #expect(rig.server.samples == before)
+        rig.microphone.hear()
+        #expect(rig.server.samples > before, "a new sentence is heard")
+    }
+
+    /// It was quiet for long enough while there was no connection, and then the person began to speak.
+    @Test func aSentenceThatBeganWithoutAConnectionIsNotSentFromItsMiddle() {
+        let rig = Rig()
+        rig.session.setMicrophone(on: true)
+        rig.server.onEvent?(.connection(up: false))
+        rig.microphone.hear()
+        rig.server.onEvent?(.connection(up: true))
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        #expect(rig.server.samples == 0)
+    }
+
+    /// "Do not", a password field that takes and loses the focus, "delete it".
+    @Test func theRestOfASentenceIsNotSentAfterAPasswordField() {
+        let rig = Rig()
+        rig.session.setMicrophone(on: true)
+        rig.microphone.hear()
+        let before = rig.server.samples
+        rig.session.passwordField(focused: true)
+        rig.session.passwordField(focused: false)
+        rig.microphone.hear(FakeMicrophone.hum(32_000))
+        #expect(rig.server.samples == before)
+        rig.server.onEvent?(.speech(.started, text: ""))
+        #expect(!rig.server.sent.contains { $0.payload["event"] == "asked" }, "nor does it open a request")
+        rig.microphone.hear()
+        #expect(rig.server.samples > before, "a new sentence is heard")
+    }
+
+    @Test func theRestOfASentenceIsNotSentAfterMuteAndTalk() {
+        let rig = Rig()
+        rig.session.setMicrophone(on: true)
+        rig.microphone.hear()
+        let before = rig.server.samples
+        rig.session.toggleMicrophone()
+        rig.clock.advance(by: 1000)
+        rig.session.toggleMicrophone()
+        rig.microphone.hear(FakeMicrophone.hum(32_000))
+        #expect(rig.server.samples == before)
+        rig.microphone.hear()
+        #expect(rig.server.samples > before)
+    }
+
+    /// Whoever presses Talk wants to be heard at once, unless they were in the middle of something.
+    @Test(arguments: ["first", "after quiet", "much later"]) func talkIsHeardAtOnce(_ when: String) {
+        let rig = Rig()
+        if when != "first" {
+            rig.session.setMicrophone(on: true)
+            rig.microphone.hear()
+            if when == "after quiet" { rig.microphone.hear([Float](repeating: 0, count: 17_600)) }
+            rig.session.setMicrophone(on: false)
+            if when == "much later" { rig.clock.advance(by: 11_000) }
+        }
+        let before = rig.server.samples
+        rig.session.setMicrophone(on: true)
+        rig.microphone.hear(FakeMicrophone.hum(3200))
+        #expect(rig.server.samples == before + 3200)
+    }
+
+    /// Cut off long ago. Since then nothing was heard, so there is no sentence to go on with.
+    @Test func anOldSentenceDoesNotMakeMaximusDeaf() {
+        let rig = Rig()
+        rig.session.setMicrophone(on: true)
+        rig.microphone.hear()
+        rig.session.setMicrophone(on: false)
+        rig.clock.advance(by: 3_600_000)
+        rig.session.setMicrophone(on: true)
+        rig.session.setMicrophone(on: false)
+        let before = rig.server.samples
+        rig.session.setMicrophone(on: true)
+        rig.microphone.hear(FakeMicrophone.hum(3200))
+        #expect(rig.server.samples == before + 3200)
+    }
+
+    /// Mute, Talk, Mute and Talk again, all in the middle of one sentence.
+    @Test func muteAndTalkTwiceDoesNotLetTheRestThrough() {
+        let rig = Rig()
+        rig.session.setMicrophone(on: true)
+        rig.microphone.hear()
+        let before = rig.server.samples
+        for _ in 0..<2 {
+            rig.session.toggleMicrophone()
+            rig.session.toggleMicrophone()
+        }
+        rig.microphone.hear(FakeMicrophone.hum(32_000))
+        #expect(rig.server.samples == before)
+    }
+
+    /// A headset comes or goes, and what is said meanwhile is lost.
+    @Test func theRestOfASentenceIsNotSentAfterAnotherMicrophone() {
+        let rig = Rig()
+        rig.session.setMicrophone(on: true)
+        rig.microphone.hear()
+        let before = rig.server.samples
+        rig.microphone.onGap?()
+        rig.microphone.hear(FakeMicrophone.hum(32_000))
+        #expect(rig.server.samples == before)
+    }
+
+    // MARK: Numbers and floods
+
+    /// Every number in every message, as large and as small as a server can write it.
+    @Test(arguments: extremes) func noNumberFromAServerEndsTheApp(_ number: Double) throws {
+        let common = ["v", "epoch", "rev", "ask"]
+        let kinds: [(String, [String: JSONValue])] = [
+            ("click", [:]), ("drag", ["x2": 1, "y2": 1]), ("scroll", ["dx": 1, "dy": 1]), ("arrow", ["x2": 1, "y2": 1]),
+            ("circle", ["w": 1, "h": 1]), ("note", ["text": "a"]), ("type", ["text": "a"]), ("open_app", ["app": "Notes"]),
+        ]
+        for field in common {
+            for state in ["listening", "working", "asking", "done", "failed", "ignored"] {
+                let rig = Rig()
+                let base: [String: JSONValue] = ["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1, "state": .string(state), "title": "Work"]
+                rig.server.onEvent?(.task(.object(base.merging([field: .number(number)]) { $1 })))
+                rig.server.onEvent?(.say(.object(base.merging([field: .number(number), "text": "a"]) { $1 })))
+                rig.server.onEvent?(.ready(.object(["v": .number(number), "epoch": .number(number), "resumed": .number(number), "resume": .number(number)])))
+                rig.clock.advance(by: 1000)
+                #expect(!rig.session.hasFailed, "\(field) \(state)")
+            }
+        }
+        for (kind, extra) in kinds {
+            for field in common + ["frame", "display", "x", "y"] + extra.keys {
+                let rig = Rig()
+                rig.server.task()
+                rig.server.act("a", ["kind": .string(kind), "x": 1, "y": 1, "target": ["label": "Bar", "role": "button"]]
+                    .merging(extra) { $1 }.merging([field: .number(number)]) { $1 })
+                rig.clock.advance(by: 6000)
+                rig.session.stop()
+                #expect(!rig.session.hasFailed, "\(kind) \(field)")
+            }
+        }
+    }
+
+    /// The same for what the core gives the app.
+    @Test(arguments: extremes) func noNumberFromTheCoreEndsTheApp(_ number: Double) {
+        let action: JSONValue = [
+            "id": "a", "kind": "scroll", "task": "t", "epoch": .number(number), "rev": .number(number), "frame": .number(number),
+            "display": .number(number), "x": 1, "y": 1, "dx": .number(number), "dy": .number(number),
+        ]
+        let clock = SystemClock()
+        for effect: JSONValue in [
+            ["effect": "wake", "at_ms": .number(number)], ["effect": "epoch", "epoch": .number(number)],
+            ["effect": "check_target", "id": "a", "check": .number(number), "display": .number(number), "x": .number(number), "y": .number(number)],
+            ["effect": "perform", "id": "a", "action": action], ["effect": "draw", "action": action],
+        ] {
+            guard let read = try? CoreEffect(effect) else { continue }
+            if case .wake(let at) = read { clock.at(at) {} }
+        }
+        clock.at(.max) {}
+    }
+
+    @Test func aFloodOfDrawingsKeepsTheNewest() {
+        let rig = Rig()
+        rig.server.task()
+        for number in 0..<500 { rig.server.act("n\(number)", ["kind": "note", "text": "a", "x": 1, "y": 1]) }
+        #expect(rig.session.drawings.count == Session.mostDrawings && rig.session.drawings.last?.id == "n499")
+        rig.server.act("long", ["kind": "note", "text": .string(String(repeating: "a", count: 9000)), "x": 1, "y": 1])
+        #expect(rig.session.drawings.last?.words.unicodeScalars.count == Drawing.mostWords)
+    }
+
+    // MARK: What the core says about itself
+
+    @Test func anUnreachableServerIsSaidOnTheBar() {
+        let rig = Rig()
+        #expect(rig.session.words.headline == "Ask or show me...")
+        rig.server.task()
+        rig.clock.advance(by: 80_000)
+        #expect(rig.session.words.headline.hasPrefix("Maximus cannot reach its server"))
+        #expect(rig.session.reply.isEmpty, "it is no answer")
+        rig.session.setMicrophone(on: true)
+        rig.server.onEvent?(.speech(.started, text: ""))
+        #expect(rig.session.words.headline.hasPrefix("Maximus cannot reach its server"))
+        rig.server.onEvent?(.speech(.partial, text: "what is"))
+        #expect(rig.session.words.headline == "what is")
+        rig.server.task(ask: 2, state: "working")
+        #expect(!rig.session.words.headline.contains("cannot reach"))
+    }
+
+    @Test func aRequestThatGotLostIsSaidOnTheBar() {
+        let rig = Rig()
+        rig.session.submit("Make it a bar chart")
+        rig.server.onEvent?(.connection(up: false))
+        rig.server.onEvent?(.connection(up: true))
+        rig.server.onEvent?(.ready(["v": 1, "epoch": 1, "resumed": false]))
+        #expect(rig.session.words.headline == "That did not get through. Please ask again" && rig.session.reply.isEmpty)
+    }
+
+    @Test func anOldAnswerIsNotTheBarsHeadline() {
+        let rig = Rig()
+        rig.server.task()
+        rig.server.onEvent?(.say(["v": 1, "epoch": 1, "task": "t", "text": "Bookings rose"]))
+        rig.server.task(state: "done")
+        #expect(rig.session.reply == "Bookings rose" && rig.session.words.headline == "Ask or show me...")
+        rig.session.clearReply()
+        #expect(rig.session.words.headline == "Ask or show me...")
+        rig.session.setMicrophone(on: true)
+        rig.server.onEvent?(.speech(.started, text: ""))
+        #expect(rig.session.words.headline == "Go ahead, I'm listening")
+    }
+
+    @Test func aFailedCoreIsNotConnected() {
+        let broken = Rig(BrokenCore())
+        broken.server.onEvent?(.link(.connected))
+        broken.session.escape()
+        #expect(broken.session.bar == .failed && broken.session.linkState == .none)
+        #expect(LinkState.connected.badge(isPractice: false, bar: .failed) == nil)
+    }
+
+    @Test func quittingMakesNoNewConnection() {
+        let rig = Rig()
+        rig.server.onEvent?(.link(.connected))
+        rig.session.shutDown()
+        #expect(rig.server.disconnects >= 1 && rig.server.dropped.isEmpty == false)
+        #expect(rig.server.wasDroppedAfterDisconnect)
+    }
+
+    @Test func hidingAnAppDropsThePicture() {
+        let rig = Rig()
+        rig.session.appsHidden()
+        #expect(rig.server.dropped.last == .appHidden)
+    }
+
+    @Test func theBarFollowsTheConnection() {
+        let rig = Rig()
+        rig.server.onEvent?(.link(.connected))
+        #expect(rig.session.linkState == .connected && rig.session.words.state != "Trying again")
+        rig.server.onEvent?(.link(.tryingAgain("The server does not answer")))
+        rig.server.onEvent?(.connection(up: false))
+        #expect(rig.session.words.state == "Trying again")
+        #expect(rig.session.log.contains { $0.contains("The server does not answer") })
+        rig.server.onEvent?(.link(.refused("The server did not accept the token.")))
+        #expect(rig.session.words.state == "Not connected")
+        #expect(rig.session.words.headline == "The server did not accept the token.")
+        rig.server.onEvent?(.problem("Too long"))
+        #expect(rig.session.problem == "Too long")
     }
 
     @Test func aClaimedApprovalCountsForNothing() throws {

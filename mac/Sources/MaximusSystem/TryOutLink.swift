@@ -184,6 +184,9 @@ import Observation
         picture = frame.image
     }
 
+    /// Nothing waits here. The last picture is only shown in Settings, and goes away by itself where it has to.
+    public func drop(_ why: Dropping) {}
+
     public func send(samples: [Float]) {
         self.samples += samples.count
         peak = max(peak, samples.map(abs).max() ?? 0)

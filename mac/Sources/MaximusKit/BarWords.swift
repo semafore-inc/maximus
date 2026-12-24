@@ -47,28 +47,41 @@ public enum BarButton: Sendable, Equatable, CaseIterable {
     }
 }
 
+/// What the core puts on the bar in place of an answer, word for word. It has no separate effect for either, and an answer
+/// that says the same is only shown in another place.
+enum CoreNotice {
+    static let all: Set<String> = [
+        "Restart Maximus to carry on", "That did not get through. Please ask again", "Maximus cannot reach its server",
+        "Maximus cannot reach its server. Please ask again",
+    ]
+    static func isOne(_ text: String) -> Bool { all.contains(text) }
+}
+
 /// What the bar says in each state. Every state has an icon and words, never colour alone.
 public struct BarWords: Sendable, Equatable {
     public let icon: String
     public let state: String
     public let headline: String
     public let buttons: [BarButton]
+    /// More than one line can show, in Unicode scalars. A long answer takes long to lay out, and has a row of its own.
+    static let longestHeadline = 300
 
     public init(
         state: BarState, text: String, transcript: String, microphone: MicrophoneState, approval: Approval?,
-        atPassword: Bool = false
+        atPassword: Bool = false, link: LinkState = .none
     ) {
+        let text = String(String.UnicodeScalarView(text.unicodeScalars.prefix(Self.longestHeadline)))
         let hears = microphone == .on
         switch state {
         case .idle where hears, .listening:
             icon = "waveform"
             self.state = "Listening"
-            headline = transcript.isEmpty ? "Go ahead, I'm listening" : transcript
+            headline = !transcript.isEmpty ? transcript : text.isEmpty ? "Go ahead, I'm listening" : text
             buttons = [hears ? .mute : .talk] + (state == .idle ? [.settings] : [.stop])
         case .idle:
             icon = "circle"
             self.state = "Ready"
-            headline = "Ask or show me..."
+            headline = text.isEmpty ? "Ask or show me..." : text
             buttons = [.talk, .settings]
         case .working:
             icon = "arrow.triangle.2.circlepath"
@@ -86,10 +99,17 @@ public struct BarWords: Sendable, Equatable {
             headline = atPassword ? "Password field. This part is yours" : text.isEmpty ? "You took over" : text
             buttons = [.resume, .stop]
         case .offline:
-            icon = "wifi.slash"
-            self.state = "Offline"
-            headline = text.isEmpty ? "Connection lost. Nothing is running" : text
-            buttons = [.retry]
+            let lost = text.isEmpty ? "Connection lost. Nothing is running" : text
+            switch link {
+            // For a moment after the server answered, until the core has heard of it.
+            case .none, .connected: (icon, self.state, headline, buttons) = ("wifi.slash", "Offline", lost, [.retry])
+            case .connecting:
+                (icon, self.state, headline, buttons) = ("wifi", "Connecting", "Connecting to your server", [.settings])
+            case .tryingAgain:
+                (icon, self.state, headline, buttons) = ("arrow.clockwise", "Trying again", "No connection to your server", [.retry, .settings])
+            case .refused(let why):
+                (icon, self.state, headline, buttons) = ("wifi.slash", "Not connected", why, [.retry, .settings])
+            }
         case .failed:
             icon = "exclamationmark.triangle"
             self.state = "Stopped"

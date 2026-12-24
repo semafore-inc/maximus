@@ -1,10 +1,14 @@
 import AppKit
 import MaximusDemo
 import MaximusKit
+import MaximusLink
 import MaximusSetup
 import MaximusSystem
 import MaximusUI
 import MaximusUpdate
+#if HAS_CLIENT
+    import MaximusSemafore
+#endif
 import SwiftUI
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -40,13 +44,26 @@ import SwiftUI
             store: isDemo ? MemorySettings() : SavedSettings(),
             permissions: isDemo ? FakePermissions() : SystemPermissions(), clock: SystemClock(),
             answersForPerson: options.autoplay,
-            liveObstacle: isDemo ? "This is a demo run, so it only has the practice window." : nil
-        ) { settings in
-            let live = try Live(settings: settings, keyboard: keyboard.keyboard)
-            return LiveComputer(session: live.session, tryOut: live.link, start: live.start, end: live.end, hide: live.hide)
+            liveObstacle: isDemo ? "This is a demo run, so it only has the practice window." : nil,
+            canConnect: Self.canConnect, tokens: isDemo ? MemoryTokens() : KeychainTokens()
+        ) { wish in
+            let live = try Live(
+                settings: wish.settings, keyboard: keyboard.keyboard,
+                server: wish.server.flatMap { server in Self.link(to: server).map { ($0, server.place.words) } })
+            return LiveComputer(session: live.session, tryOut: live.tryOut, start: live.start, end: live.end, hide: live.hide)
         }
         super.init()
     }
+
+    #if HAS_CLIENT
+        private static let canConnect = true
+        private static func link(to server: ServerAccess) -> (any ServerLink)? {
+            ServerConnection.semafore(to: server.place, token: server.token, clock: SystemClock())
+        }
+    #else
+        private static let canConnect = false
+        private static func link(to server: ServerAccess) -> (any ServerLink)? { nil }
+    #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if options.renderOnly, let folder = options.snapshots {

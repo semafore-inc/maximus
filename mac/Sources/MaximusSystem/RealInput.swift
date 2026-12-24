@@ -31,14 +31,19 @@ extension OwnEvents {
         case .rightDrag(let point): event = mouse(.rightMouseDragged, .right, point, 1, source)
         case .scroll(let point, let dx, let dy):
             event = CGEvent(
-                scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(clamping: Int(-dy)),
-                wheel2: Int32(clamping: Int(-dx)), wheel3: 0)
+                scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: wheel(-dy), wheel2: wheel(-dx),
+                wheel3: 0)
             event?.location = point
         case .keyDown(let key, let flags): event = self.key(key, flags, down: true, source)
         case .keyUp(let key, let flags): event = self.key(key, flags, down: false, source)
         case .text, .wait: event = nil
         }
         return event
+    }
+
+    /// The core allows at most one screen. This only makes sure that no number can end the app.
+    private static func wheel(_ distance: Double) -> Int32 {
+        distance.isFinite ? Int32(min(max(distance, -100_000), 100_000)) : 0
     }
 
     private static func typed(_ text: String, down: Bool, _ source: CGEventSource?) -> CGEvent? {
