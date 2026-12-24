@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::asks::Asks;
+use super::asks::{Asks, Source};
 use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DENIED, MAX_DISPLAYS, MAX_PAST_TASKS};
 use super::{MAX_WAITING, Pointer, READY, Stage, Task, TaskState};
 use crate::action::{self, Action, Kind};
@@ -111,7 +111,7 @@ impl Core {
         self.note_silence();
         // Words do not hide that the server went silent. They have no part in the silence if they show no screen.
         let shows_none = self.unreachable && !self.shows_screen();
-        if shows_none || (on_purpose && !self.silence_counts()) {
+        if shows_none || (on_purpose && !self.wants_pictures()) {
             self.silent_ms = 0;
         }
         self.ask_again = false;
@@ -157,7 +157,7 @@ impl Core {
         self.asks.resumed(self.now, self.online);
         self.last_input = None;
         self.end_takeover();
-        self.send_asked(self.asks.newest());
+        self.send_asked(self.asks.newest(), Source::Resume);
     }
 
     fn answer(&mut self, event: &Value) {
@@ -247,8 +247,8 @@ impl Core {
         match state {
             "started" => {
                 self.before_asking(false);
-                self.asks.start_speaking(self.now, self.online);
-                self.send_asked(self.asks.newest());
+                self.asks.start_speaking(self.now, self.online, !self.unreachable);
+                self.send_asked(self.asks.newest(), Source::Speech);
                 self.take_back_a_yes();
             }
             // `partial` says nothing new: the speech either started before, or it is over.
@@ -318,6 +318,9 @@ impl Core {
                 self.withdraw(&name, rev, ask);
             }
             return;
+        }
+        if matches!(state, "listening" | "working" | "asking") {
+            self.asks.show(ask);
         }
         // A server that only listens has not answered yet. A noise it ignores says nothing about what was asked before.
         if !matches!(state, "listening" | "ignored") {
@@ -528,6 +531,8 @@ impl Core {
             self.request_changed();
         }
         self.names.insert(short_hash(&action.id), None);
+        // Only a step that belongs to the work shows that the server took up what was said after a silence.
+        self.asks.show(action.ask.unwrap_or_default());
         if matches!(action.kind, Kind::Draw { .. } | Kind::Clear { .. }) {
             self.out.push(effect::overlay(&action));
             self.settle(&action.id, Ending::Done, "");
@@ -571,7 +576,8 @@ impl Core {
             _ => Ending::Unknown,
         };
         let reason = shortened(event.get("reason").and_then(Value::as_str).unwrap_or_default(), MAX_TITLE);
-        self.finish_running(running, ending, &reason);
+        let frame = event.get("frame").and_then(Value::as_u64);
+        self.finish_running(running, ending, &reason, frame);
     }
 }
 

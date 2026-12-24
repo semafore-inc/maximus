@@ -1,0 +1,181 @@
+{
+ "name": "only_an_accepted_action_shows_the_screen_after_a_silence",
+ "why": "A step for the new words means that the server took them up, but only if it belongs to the current task and version.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 3,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "frame",
+    "frame": 10,
+    "display": 1
+   }
+  },
+  {
+   "at": 60010,
+   "in": {
+    "event": "tick"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 61000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 61300,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 61400,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 2,
+     "ask": 2,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Bar",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a1",
+      "status": "stale",
+      "reason": "old_rev"
+     }
+    }
+   ],
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 61500,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t2",
+     "rev": 3,
+     "ask": 2,
+     "id": "a2",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Bar",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a2",
+      "status": "stale",
+      "reason": "unknown_task"
+     }
+    }
+   ],
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 61600,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 3,
+     "ask": 2,
+     "id": "a3",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Bar",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a3"
+    },
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  }
+ ]
+}
