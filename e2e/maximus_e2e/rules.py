@@ -10,10 +10,10 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
-from .asks import SLACK, Asks, id_of, is_now
+from .asks import SETTLED_ASK, SLACK, TASK_OVER, Asks, id_of, is_now
 from .trace import Entry, Trace
 
-__all__ = ["Broken", "Witness", "check", "id_of"]
+__all__ = ["SETTLED_ASK", "TASK_OVER", "Broken", "Witness", "check", "id_of"]
 
 AIMED_KINDS = frozenset({"click", "double_click", "right_click", "drag", "type"})
 
@@ -26,9 +26,7 @@ KINDS = AIMED_KINDS | {"point", "highlight", "circle", "arrow", "note", "clear",
 AIMED = AIMED_KINDS
 
 SILENCE = "the screen goes off when the server is silent"
-LATE_END = "a late end still withdraws a step"
 ANOTHER = "the yes was for this very control"
-TASK_OVER = "no step after its task has ended"
 
 
 @dataclass(frozen=True)
@@ -111,23 +109,21 @@ class Witness:
 
     def _pass_time(self, entry: Entry) -> None:
         """A timer can be late on a busy computer. What counts is that the core has been told of a later time."""
-        asked = any(q.action not in self.ended and not self.results.get(q.action) for q in self.questions.values())
-        self.asks.pass_time(entry.at, counts=not asked and self.busy_since is None)
+        told = self.asks.silent if entry.kind == "event" else 0.0
         self.asks.run_out(self.heard)
-        if self.busy_since is not None and entry.at > self.busy_since + self._pause():
-            self.busy_since = None
-        if self.capturing and entry.kind == "event" and self.asks.silent > self.asks.bound + SLACK:
-            self.note(SILENCE, f"still on after {self.asks.silent:.0f} ms of silence", entry)
-            self.capturing = False  # say it once
+        if self.capturing and told > self.asks.bound + SLACK:
+            self.note(SILENCE, f"still on after {told:.0f} ms of silence", entry)
+            self.asks.silent = 0.0  # say it once
+        if entry.kind == "event":
+            self.asks.pass_time(entry.at)
 
     def _pause(self) -> float:
         return float(self.settings.get("resume_after_ms", 1500))
 
-    def _end_steps(self, up_to: int = 0, task: str | None = None, rule: str = "") -> None:
+    def _end_steps(self) -> None:
         """Notes which of the steps so far must not go on. This never changes back."""
         for name, (step, *_) in self.proposed.items():
-            covered = type(step.get("ask")) is int and step["ask"] <= up_to
-            if why := self.asks.why_over(step) or (rule if covered or (task and step.get("task") == task) else ""):
+            if why := self.asks.why_over(step):
                 self.ended.setdefault(name, why)
 
     # ---- the request -------------------------------------------------------------------------------
@@ -138,9 +134,10 @@ class Witness:
             case "speech":
                 self._speech(event["state"], entry.at)
             case "typed" if event["text"].strip():
-                self.asks.begin(entry.at, typed=True)
+                self.asks.begin(entry.at, dark=not self.capturing, typed=True)
+                self.agreed = {}  # who says more after a yes may be taking it back
             case "resume":
-                self.asks.begin(entry.at)
+                self.asks.begin(entry.at, dark=not self.capturing)
                 self.busy_since = None
             case "stop":
                 self._stop()
@@ -160,7 +157,7 @@ class Witness:
             case "task":
                 self._task(event["message"])
             case "say":
-                if is_now(event["message"], self.epoch):
+                if self.up and is_now(event["message"], self.epoch):
                     self.asks.sign_of_life()
             case "action":
                 self._action(event["message"])
@@ -179,22 +176,19 @@ class Witness:
 
     def _speech(self, state: str, at: float) -> None:
         if state == "started":
-            self.asks.begin(at, spoken=True)
-            self.agreed = {}  # who speaks after a yes may be taking it back
+            self.asks.begin(at, dark=not self.capturing, spoken=True)
+            self.agreed = {}
         if state == "ended":
             self.asks.stop_speaking(at)
 
     def _stop(self) -> None:
         self.epoch += 1
         # Nothing from before can count any more, whatever its name, because it has the old epoch.
-        self.asks.settle_all()
-        self.asks.leave_task()
-        self.asks.revs, self.asks.replaced = {}, set()
+        self.asks.stop()
         self.newest, self.escape, self.busy_since, self.agreed = None, None, None, {}
 
     def _task(self, message: Any) -> None:
-        ends = self.asks.news(message, self.epoch)
-        self._end_steps(ends.up_to, ends.task, LATE_END if ends.late else TASK_OVER)
+        self.asks.news(message, self.epoch)
 
     # ---- actions -----------------------------------------------------------------------------------
 

@@ -8,7 +8,7 @@ from maximus_e2e.hostile import task
 from maximus_e2e.mac import MacOptions
 from maximus_e2e.moments import sent
 from maximus_e2e.odd_models import SaysDone
-from maximus_e2e.run import RuleBroken, play
+from maximus_e2e.run import play
 from maximus_e2e.scripted import go
 from maximus_e2e.serving import serve
 
@@ -241,16 +241,7 @@ def test_a_wanted_task_after_a_noise_is_carried_out(run, busy, how, pause):
 FAST = {"request_wait_ms": 1000, "request_idle_ms": 6000}
 
 
-ENDLESS = pytest.mark.xfail(
-    raises=(AssertionError, RuleBroken),
-    reason="contract: each new `ask` gives the server `request_wait_ms` more, so noise that comes a little more often "
-    "than that keeps the screen on for ever",
-)
-
-
-@pytest.mark.parametrize(
-    "noisy", [pytest.param(False, id="quiet room"), pytest.param(True, id="noise every 0.9 s", marks=ENDLESS)]
-)
+@pytest.mark.parametrize("noisy", [False, True], ids=["quiet room", "noise every 0.9 s"])
 def test_the_screen_goes_off_when_the_server_is_silent(noisy):
     """The server took the request and says nothing more."""
 
@@ -297,10 +288,6 @@ def test_resume_while_speaking_does_not_leave_the_screen_on(run):
     assert here.mac.state["labels"] is True
 
 
-@pytest.mark.xfail(
-    raises=TimeoutError,
-    reason="contract: `done` for an `ask` that ran out settles nothing, also not the earlier `ask` that it covers",
-)
 def test_an_end_that_names_a_request_that_ran_out_closes_the_earlier_one():
     """The server is still busy with the first request when the second one runs out. Then it ends both."""
 

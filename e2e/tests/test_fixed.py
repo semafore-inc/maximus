@@ -225,3 +225,26 @@ def test_a_noise_right_after_never_mind_does_not_keep_the_question(run):
         await s.until(lambda: s.mac.question is None, 9)
 
     run(story, "quick")
+
+
+def test_this_one_under_a_resting_pointer(run):
+    async def story(s):
+        s.person.point_at("Budget 2026")
+        await asyncio.sleep(0.3)
+        await s.person.say("open this one")
+        await s.until(lambda: s.mac.state["open"] or s.trace.events("say"), 8)
+
+    assert run(story).mac.state["open"] == "Budget 2026"
+
+
+def test_the_number_of_a_request_is_not_lost_with_the_connection(run):
+    async def story(s):
+        s.stall()  # from here on nothing arrives
+        speaks = asyncio.create_task(s.person.say("turn it red", word_ms=400))
+        await asyncio.sleep(0.1)
+        s.mac.link.lose()
+        await s.reconnect()  # before the first word
+        await speaks
+        await s.finished(8)
+
+    run(story)

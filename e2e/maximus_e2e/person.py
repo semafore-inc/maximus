@@ -13,6 +13,8 @@ from .mac import Mac
 
 #: Where the pointer rests when it is not in use.
 REST = (640, 990)
+#: After Stop, the app takes speech as new only after this much quiet.
+QUIET_MS = 1000.0
 
 
 class Person:
@@ -22,6 +24,7 @@ class Person:
         self.mac = mac
         self._said = 0
         self._speaking = False
+        self._quiet_since = -QUIET_MS
 
     def _note(self, what: str) -> None:
         self.mac.trace.add(self.mac.now(), "person", {"does": what})
@@ -35,6 +38,7 @@ class Person:
 
         ``pointing`` moves the pointer to a control just before a word is spoken.
         """
+        await asyncio.sleep(max(0.0, self._quiet_since + QUIET_MS - self.mac.now()) / 1000)
         self._said += 1
         self._note(f"says: {text}")
         begin = int(self.mac.now())
@@ -68,7 +72,7 @@ class Person:
 
     def make_noise(self, seconds: float = 0.1) -> None:
         """The microphone hears something without words. While somebody speaks, it is a part of that."""
-        if not self._speaking:
+        if not self._speaking and self.mac.now() >= self._quiet_since + QUIET_MS:
             self._speaking = True
             self.mac.tell({"event": "speech", "state": "started"})
             self.mac.after(seconds, self._hush)
@@ -83,6 +87,7 @@ class Person:
     def move_pointer(self, x: int, y: int) -> None:
         """Moves the person's own pointer. The app tells the core, and the server while the screen is shown."""
         self.mac.tell({"event": "user_input", "source": "mouse"})
+        self.mac.tell({"event": "pointer", "display": 1, "x": x, "y": y})
         if self.mac.capturing and self.mac.link.up:
             self.mac.send_own("maximus.pointer", at=int(self.mac.now()), display=1, x=x, y=y)
 
@@ -122,11 +127,13 @@ class Person:
     def stop(self) -> None:
         """Presses Stop."""
         self._note("presses Stop")
+        self._quiet_since = self.mac.now()
         self.mac.tell({"event": "stop"})
 
     def escape_twice(self) -> None:
         """Presses Esc twice."""
         self._note("presses Esc twice")
+        self._quiet_since = self.mac.now()
         self.mac.tell({"event": "escape"})
         self.mac.tell({"event": "escape"})
 

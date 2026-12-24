@@ -132,14 +132,19 @@ AGAIN = [told("typed", text="and more")]
         rules.TASK_OVER: [ARRIVED, told("task", message={**task()[1]["message"], "task": "t2"})],
         "nothing from before a correction": [ARRIVED, CORRECTION, told("tick")],
         "no step from before a lost connection": [ARRIVED, DOWN, UP],
-        # The first request ran out, because only the second was answered. Its end comes after that.
-        rules.LATE_END: [AGAIN, ARRIVED, told("tick", wait=11_000), told("tick"), task("failed", ask=2)],
     }.items(),
 )  # fmt: skip
 def test_a_step_that_ended_does_not_go_on(rule, run):
     """Whatever ended it. Nothing that comes later may allow it again."""
     extra = [result("a3")] if rule == "nothing from before a correction" else []
     assert broken(START, run, extra, WORKS) == {rule}
+
+
+def test_an_end_that_comes_late_still_takes_away():
+    """The second request ran out, because only the first was answered. Then the server ends both."""
+    late = [AGAIN, ARRIVED, told("tick", wait=11_000), told("tick"), task("failed", ask=2)]
+    assert rules.SETTLED_ASK in broken(START, late, WORKS)
+    assert broken(START, late[:-1], WORKS) == set()
 
 
 SILENT = {"request_wait_ms": 1000, "request_idle_ms": 3000}
@@ -151,6 +156,11 @@ def test_a_screen_that_stays_on_for_a_silent_server_is_seen(server_speaks):
     works = [task()] if server_speaks else []
     run = [part for _ in range(6) for part in (noise, works)]
     assert broken(START, run, settings=SILENT) == (set() if server_speaks else {rules.SILENCE})
+
+
+def test_a_new_connection_is_no_sign_of_life():
+    run = [part for _ in range(6) for part in (told("tick", wait=900), DOWN, UP)]
+    assert broken(START, run, settings=SILENT) == {rules.SILENCE}
 
 
 @pytest.mark.parametrize(

@@ -22,9 +22,6 @@ class Control(Item):
     element: str = ""  # which one it is, apart from what it says
 
 
-#: What the Mac app puts first in ``context`` when it could not read a window to its end.
-UNREAD = {"name": "Not all read", "value": "Not everything in this window could be read. Look at it before you say yes"}
-
 START: State = {
     "type": "Table",
     "color": "Green",
@@ -70,7 +67,9 @@ POWERFUL = frozenset({"ai.maximus.mac"})
 def find_app(name: str) -> dict[str, Any]:
     """The app that would open under this name, as the app reports it to the core."""
     found = next((app for app in APPS if app.lower() == name.lower()), None)
-    return {"found": False, "app": ""} if found is None else {"found": True, "app": found, "bundle": APPS[found]}
+    if found is None:
+        return {"found": False, "app": "", "element": ""}
+    return {"found": True, "app": found, "bundle": APPS[found], "element": f"{found} on this disk"}
 
 
 def _button(label: str, x: int, y: int, app: str, window: str, *, on: bool = False, w: int = 90) -> Control:
@@ -265,12 +264,10 @@ def context(state: State, control: Control) -> list[dict[str, str]] | None:
 
 def read(state: State, control: Control | None) -> dict[str, Any]:
     """A control as the app reports it to the core, without ``id`` and ``check``."""
-    if control is None:
-        return {"found": False}
+    if control is None:  # Without a control it stands for the process in front, which is always the same here.
+        return {"found": False, "element": "process 1"}
     value = {} if control.secure or control.role != "field" else {"value": control.value}
     found = context(state, control)
-    if state["unread"]:
-        found = [UNREAD, *(found or [])]
     return {
         "found": True,
         "label": control.label,
@@ -280,5 +277,6 @@ def read(state: State, control: Control | None) -> dict[str, Any]:
         "window": control.window,
         "element": element(control),
         **value,
+        **({"incomplete": True} if state["unread"] else {}),
         **({} if found is None else {"context": found}),
     }

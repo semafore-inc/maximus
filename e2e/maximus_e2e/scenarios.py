@@ -17,8 +17,7 @@ from concurrent.futures import ProcessPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass
 
-from . import chance, rules
-from .asks import FINISHED
+from . import chance
 from .hostile import Anything, serve_hostile
 from .mac import MacOptions
 from .run import RuleBroken, stage
@@ -40,30 +39,13 @@ class Outcome:
     known: str = ""  # the fault that it met, if a test is expected to fail because of it
 
 
-#: Rules that are broken by a fault that is known. See the reasons of the tests that are expected to fail.
-KNOWN_RULES = {
-    rules.ANOTHER: "another button with the same words",
-    rules.LATE_END: "an end that comes late",
-    rules.SILENCE: "noise while the server is silent",
-}
-
-
 def _known_hang(trace: Trace) -> str:
     """Which known fault explains that the request never closed. Empty if none does."""
     news = [e.data["message"] for e in trace.events("task")]
-    if news and "ask" not in news[-1]:
-        return "a number that was lost with the connection"
     asked = {e.data["payload"]["ask"] for e in trace.of("sent") if "ask" in e.data["payload"]}
-    if news and news[-1].get("state") in FINISHED and news[-1]["ask"] == max(asked):
-        return "an end that names a request that ran out"
     silent = asked - {m.get("ask") for m in news}
     ignored = max((m["ask"] for m in news if m.get("state") == "ignored"), default=0)
     return "never mind right after the request" if silent and min(silent) < ignored == max(asked) else ""
-
-
-def _known_break(error: RuleBroken) -> str:
-    """Which known fault explains every broken rule. Empty if there is another one."""
-    return ", ".join(sorted(KNOWN_RULES[r] for r in error.rules)) if error.rules <= KNOWN_RULES.keys() else ""
 
 
 async def _one(server: Server, what: chance.Script) -> Outcome:
@@ -73,7 +55,7 @@ async def _one(server: Server, what: chance.Script) -> Outcome:
         async with stage(server, options, name=f"scenario-{what.number}") as here:
             await chance.play(here, what)
     except RuleBroken as error:
-        return Outcome(what.number, what.server, str(error), known=_known_break(error))
+        return Outcome(what.number, what.server, str(error))
     except Exception as error:
         notes = " ".join(getattr(error, "__notes__", []))
         known = _known_hang(here.trace) if isinstance(error, TimeoutError) and here is not None else ""

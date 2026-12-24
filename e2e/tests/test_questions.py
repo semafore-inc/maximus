@@ -8,7 +8,7 @@ from maximus_e2e import desktop
 from maximus_e2e.hostile import action, task
 from maximus_e2e.mac import MacOptions
 from maximus_e2e.odd_models import Stubborn
-from maximus_e2e.run import RuleBroken, play
+from maximus_e2e.run import play
 from maximus_e2e.scripted import go, results, sign
 from maximus_e2e.serving import serve
 
@@ -29,11 +29,6 @@ async def asked(s):
 # ---- news that comes after its request ran out ------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    raises=RuleBroken,
-    reason="contract: a message for an `ask` that is settled changes nothing. So the end of the work comes too late to "
-    "take the question away, and a yes still sends",
-)
 @pytest.mark.parametrize("state", ["failed", "done"])
 @pytest.mark.parametrize("rev", [1, 2])
 def test_never_mind_counts_even_when_its_answer_is_late(state, rev):
@@ -72,10 +67,6 @@ def test_late_news_cannot_ask_for_a_request_that_ran_out():
 # ---- exactly what the card showed -------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    raises=(RuleBroken, TimeoutError),
-    reason="contract, then core: `element` is new, so the digest does not cover it yet",
-)
 @pytest.mark.parametrize("noticed", [False, True], ids=["not noticed yet", "noticed"])
 def test_another_button_with_the_same_words_needs_its_own_yes(noticed):
     async def story(s):
@@ -93,14 +84,6 @@ def test_another_button_with_the_same_words_needs_its_own_yes(noticed):
     assert len(here.mac.state["sent"]) == 1
 
 
-cannot_say_unread = pytest.mark.xfail(
-    raises=AssertionError,
-    reason="contract: there is no field for a window that was not read to its end. The Mac app puts a line for the "
-    "person into `context`, which the core cannot tell from text of the window. The core then asks",
-)
-
-
-@cannot_say_unread
 def test_a_window_that_was_not_read_to_its_end_is_left_to_the_person():
     async def story(s):
         s.person.type("send it")
@@ -114,7 +97,6 @@ def test_a_window_that_was_not_read_to_its_end_is_left_to_the_person():
     assert here.mac.state["sent"] == ()
 
 
-@cannot_say_unread
 def test_a_window_that_can_no_longer_be_read_takes_the_question_away():
     async def story(s):
         old = await asked(s)
