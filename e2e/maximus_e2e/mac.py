@@ -239,8 +239,9 @@ class Mac:
         self.trace.add(self.now(), "sent", {"track": track, "payload": shown, "left": left})
 
     def send_own(self, track: str, **fields: Any) -> None:
-        """Sends one of the few messages that the app writes itself."""
-        self.send(track, {"v": 1, "epoch": self.epoch, **fields})
+        """Sends one of the few messages that the app writes itself. They are not kept while offline."""
+        if self.link.up:
+            self.send(track, {"v": 1, "epoch": self.epoch, **fields})
 
     def close(self) -> None:
         """Ends everything without telling the core."""

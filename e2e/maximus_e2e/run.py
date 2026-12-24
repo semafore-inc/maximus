@@ -39,6 +39,7 @@ class Stage:
         self.mac = mac
         self.person = Person(mac)
         self.trace = mac.trace
+        self._more_relays: list[Relay] = []
 
     @property
     def heard(self) -> Heard:
@@ -83,8 +84,21 @@ class Stage:
 
     def cut(self) -> None:
         """The connection breaks now. The app notices at once, as it does when the socket closes."""
-        self.relay.cut()
+        for relay in (self.relay, *self._more_relays):
+            relay.cut()
         self.mac.link.lose()
+
+    async def fresh_relay(self) -> str:
+        """Another way to the server, for when the first one is stalled. The old one stays as it is."""
+        relay = Relay(self.server.url)
+        self._more_relays.append(relay)
+        return await relay.start()
+
+    async def close(self) -> None:
+        """Ends the network."""
+        for relay in (self.relay, *self._more_relays):
+            with contextlib.suppress(Exception):
+                await relay.close()
 
     async def reconnect(self) -> None:
         """Connects again and waits for the server's answer."""
@@ -116,8 +130,7 @@ async def stage(server: Server, options: MacOptions | None = None) -> AsyncItera
         raise
     finally:
         mac.close()
-        with contextlib.suppress(Exception):
-            await relay.close()
+        await here.close()
     if found := rules.check(mac.trace, mac.options.settings):
         raise RuleBroken(found, _save(mac.trace))
 
