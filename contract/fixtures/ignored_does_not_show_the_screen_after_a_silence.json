@@ -1,0 +1,156 @@
+{
+ "name": "ignored_does_not_show_the_screen_after_a_silence",
+ "why": "The server is back, and says that the words were for somebody else. Only words that begin after that show the screen.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 60010,
+   "in": {
+    "event": "tick"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 61000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "event": "asked",
+      "ask": 2,
+      "from": "speech"
+     }
+    }
+   ],
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 61500,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "event": "asked",
+      "ask": 3,
+      "from": "speech"
+     }
+    }
+   ],
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 61600,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 2,
+     "state": "ignored",
+     "title": "Chart"
+    }
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 61700,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 3,
+     "state": "ignored",
+     "title": "Chart"
+    }
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 62000,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 63000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "event": "asked",
+      "ask": 4,
+      "from": "speech"
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  }
+ ]
+}

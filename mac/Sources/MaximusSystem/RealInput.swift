@@ -31,14 +31,19 @@ extension OwnEvents {
         case .rightDrag(let point): event = mouse(.rightMouseDragged, .right, point, 1, source)
         case .scroll(let point, let dx, let dy):
             event = CGEvent(
-                scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(clamping: Int(-dy)),
-                wheel2: Int32(clamping: Int(-dx)), wheel3: 0)
+                scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: wheel(-dy), wheel2: wheel(-dx),
+                wheel3: 0)
             event?.location = point
         case .keyDown(let key, let flags): event = self.key(key, flags, down: true, source)
         case .keyUp(let key, let flags): event = self.key(key, flags, down: false, source)
         case .text, .wait: event = nil
         }
         return event
+    }
+
+    /// The core allows at most one screen. This only makes sure that no number can end the app.
+    private static func wheel(_ distance: Double) -> Int32 {
+        distance.isFinite ? Int32(min(max(distance, -100_000), 100_000)) : 0
     }
 
     private static func typed(_ text: String, down: Bool, _ source: CGEventSource?) -> CGEvent? {
@@ -158,7 +163,7 @@ struct Surroundings: Sendable {
         runner.cut()
     }
 
-    public func perform(_ action: Action, expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void) {
+    public func perform(_ action: Action, expecting: ControlReading?, reply: StepReply) {
         if action.kind == .openApp { return open(action.json["bundle"]?.string, expecting, reply: reply) }
         guard let display = displays(action.display) else { return reply(.failed("that display is gone")) }
         // Keys may be pressed with no focused control. Everything else needs one that was checked.
@@ -185,21 +190,23 @@ struct Surroundings: Sendable {
             // The click moved the person's pointer, so it is put back where they left it.
             last: { [around] in if let pointer { around.putPointerBack(pointer) } },
             done: { [around] result in
+                // Now, and not when the main thread gets to it: pictures from in between show what the step did.
+                let at = SystemClock.now
                 // What was typed may have gone to Maximus instead.
                 let isLost = types && around.keyboard.isHeld
                 Task { @MainActor in
                     switch result {
-                    case .finished where isLost: reply(.cut(partial: true))
-                    case .finished: reply(.done)
-                    case .changed: reply(.failed("the control changed"))
-                    case .cut(let partial): reply(.cut(partial: partial))
+                    case .finished where isLost: reply(.cut(partial: true), at: at)
+                    case .finished: reply(.done, at: at)
+                    case .changed: reply(.failed("the control changed"), at: at)
+                    case .cut(let partial): reply(.cut(partial: partial), at: at)
                     }
                 }
             })
     }
 
     /// Opens exactly the app the core judged, never a document or whatever has the name by now.
-    private func open(_ bundle: String?, _ expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void) {
+    private func open(_ bundle: String?, _ expecting: ControlReading?, reply: StepReply) {
         guard let url = around.findApp(bundle, expecting) else { return reply(.failed("not the app that was checked")) }
         let started = round
         around.openApp(url) { [weak self] error in

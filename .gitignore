@@ -24,6 +24,7 @@ __pycache__/
 !.env.example
 *.pem
 *.p12
+*.p8
 *.mobileprovision
 
 # Never commit recordings of a real screen or microphone

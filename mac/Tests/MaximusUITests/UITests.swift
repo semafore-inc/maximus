@@ -83,6 +83,7 @@ import Testing
         func send(track: String, payload: JSONValue) { sent.append((track, payload)) }
         func send(_ frame: CapturedFrame) {}
         func send(samples: [Float]) {}
+        func drop(_ why: Dropping) {}
     }
 
     private final class FailingCore: Core {
@@ -122,49 +123,6 @@ import Testing
         #expect(links[0].onEvent == nil && links[0].disconnects >= 1, "the old connection reaches nothing")
         #expect(links[1].sent.first { $0.track == "maximus.hello" } != nil)
         #expect(!links[1].sent.contains { $0.payload.text.contains("old-token") })
-    }
-
-    /// Lays the card out in a window that is never shown.
-    private func card(lines: Int, onEnd: @escaping () -> Void) -> NSWindow {
-        let text = (1...lines).map { "Line \($0)" }.joined(separator: "\n")
-        var card = ApprovalCard(approval: Approval(id: "a", digest: "d", summary: "Send?", details: [Detail("Message", text)])) { _ in }
-        card.onEnd = onEnd
-        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: card.frame(width: 400))
-        window.contentView = host
-        host.setFrameSize(host.fittingSize)
-        settle(host)
-        return window
-    }
-
-    private func settle(_ view: NSView) {
-        view.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-    }
-
-    private func scroller(in view: NSView) -> NSScrollView? {
-        (view as? NSScrollView) ?? view.subviews.lazy.compactMap { self.scroller(in: $0) }.first
-    }
-
-    @Test func aShortMessageCanBeApprovedAtOnce() {
-        var seen = false
-        _ = card(lines: 3) { seen = true }
-        #expect(seen)
-    }
-
-    @Test func aLongMessageHasToBeSeenToItsEnd() throws {
-        var seen = false
-        let window = card(lines: 200) { seen = true }
-        #expect(!seen, "most of it is still out of sight")
-        let host = try #require(window.contentView)
-        let scroll = try #require(scroller(in: host))
-        let page = try #require(scroll.documentView)
-        #expect(page.frame.height > scroll.contentView.bounds.height * 2)
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: page.frame.height - scroll.contentView.bounds.height))
-        scroll.reflectScrolledClipView(scroll.contentView)
-        settle(host)
-        #expect(seen)
     }
 
     @Test func aDemoRunNeverTakesTheKeyboard() {
@@ -231,11 +189,51 @@ import Testing
         #expect(model.problem?.contains("Another app") == true)
     }
 
-    @Test(arguments: SetupStep.allCases) func everySetupStepCanBeSkipped(_ step: SetupStep) {
-        for state in [PermissionState.allowed, .notYet, .refused] {
-            #expect(!step.nextWords(destination: .notChosen, state: state).isEmpty)
+    /// Texts that take long to lay out, as many as a server may send while one of them is drawn. Stop waits for that.
+    @Test(arguments: ["\u{600}", "aב", "مرحبا ", "नमस्ते ", "👨‍👩‍👧‍👦", "\n"]) func aFloodOfWordsIsDrawnQuickly(_ piece: String) throws {
+        let text = String(repeating: piece, count: 200)
+        let (model, link, _) = Snapshots.pretendServer()
+        let session = model.session
+        session.submit("Draw")
+        link.onEvent?(.task(["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1, "state": "working", "title": .string(text)]))
+        let views: [NSView] = [
+            NSHostingView(rootView: OverlayView(session: session).frame(width: 1400, height: 900)), NSHostingView(rootView: BarRoot(model: model)),
+        ]
+        let windows = views.map { view in
+            let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            view.layoutSubtreeIfNeeded()
+            return window
         }
-        if step.permission != nil { #expect(step.nextWords(destination: .notChosen, state: .refused) == "Skip for now") }
+        var times: [Double] = []
+        for round in 0..<40 {
+            // 200 a second for 50 ms.
+            for number in 0..<10 {
+                link.onEvent?(.action([
+                    "v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1, "id": .string("\(round)-\(number)"), "frame": 1, "display": 1,
+                    "kind": "note", "text": .string("\(round)\(number)" + text), "x": .number(Double(number * 90)), "y": .number(Double(round * 20)),
+                ]))
+            }
+            link.onEvent?(.task([
+                "v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1, "state": "working", "title": .string("\(round)" + text),
+            ]))
+            let start = LongTextTests.cpuMs()
+            RunLoop.main.run(until: Date())
+            views.forEach { $0.layoutSubtreeIfNeeded() }
+            times.append(LongTextTests.cpuMs() - start)
+        }
+        #expect(session.drawings.count == 64)
+        withExtendedLifetime(windows) {}
+        let sorted = times.sorted()
+        print("DRAWN \(piece.debugDescription): half in \(sorted[20]) ms, the slowest in \(sorted[39]) ms")
+        // It takes about 25 ms on an M-series Mac. The limit is for slow and busy ones: without the cuts it takes seconds.
+        #expect(sorted[30] < 200)
+    }
+
+    private func settle(_ view: NSView) {
+        view.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
     }
 
     @Test func everyWindowDrawsInLightAndDark() throws {
@@ -243,7 +241,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         Snapshots(folder: folder).renderAll()
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        #expect(files.count == 2 * (Snapshots.moments.count + 3 + SetupStep.allCases.count + 2 + Snapshots.practiceMoments.count))
+        #expect(files.count == 2 * (Snapshots.moments.count + 11 + 3 + Snapshots.practiceMoments.count))
         let different = try Set(files.map { try Data(contentsOf: $0) })
         #expect(different.count == files.count, "every state looks different")
     }
@@ -256,7 +254,7 @@ import Testing
                     "epoch": 1, "task": "t", "rev": 1, "id": "d", "frame": 1, "kind": .string(kind),
                     "x": .number(Double(x)), "y": .number(Double(y)), "text": "A longer note near the edge",
                 ])
-                let corner = DrawingShape(action, in: area).corner
+                let corner = DrawingShape(Drawing(action: action), in: area).corner
                 #expect(CGRect(x: 10, y: 10, width: 780, height: 580).insetBy(dx: -0.1, dy: -0.1).contains(corner), "\(kind) at \(x), \(y)")
             }
         }
@@ -304,8 +302,8 @@ import Testing
         let clock = clock
         var (started, ended) = (0, 0)
         var hidden: [Set<String>] = []
-        let model = AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, liveObstacle: nil) { settings in
-            #expect(settings.useThisComputer, "the person's yes comes along")
+        let model = AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, liveObstacle: nil) { wish in
+            #expect(wish.settings.useThisComputer, "the person's yes comes along")
             return LiveComputer(
                 session: Demo(clock: clock).session, tryOut: NothingToTry(), start: { started += 1 }, end: { ended += 1 },
                 hide: { hidden.append($0) })

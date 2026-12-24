@@ -10,17 +10,19 @@ public struct RealInputPermit: Sendable {
     fileprivate init() {}
 }
 
-public enum LiveError: Error, Equatable { case notTurnedOn }
+public enum LiveError: Error, Equatable { case notTurnedOn, noLink }
 
 /// Joins the real screen, microphone, Accessibility and input to the Rust core.
 @MainActor public final class Live {
     public let session: Session
-    public let link: TryOutLink
+    /// Stands in while there is no server.
+    public let tryOut: TryOutLink?
     private let watcher: PersonWatcher
 
     private let hidden: HiddenApps
 
-    public init(settings: AppSettings, keyboard: OwnKeyboard) throws {
+    /// - Parameter server: the connection, and what the bar calls the place that the screen goes to.
+    public init(settings: AppSettings, keyboard: OwnKeyboard, server: (link: any ServerLink, name: String)? = nil) throws {
         guard settings.useThisComputer else { throw LiveError.notTurnedOn }
         let core = RustCore(settings: settings.core)
         let clock = SystemClock()
@@ -29,17 +31,21 @@ public enum LiveError: Error, Equatable { case notTurnedOn }
         let hidden = HiddenApps(Set(settings.hiddenApps))
         let finder = ControlFinder.real(isOwnKeyboard: { keyboard.isHeld })
         let reader = AccessibilityReader(hidden: hidden, finder: finder, displays: display)
-        let link = TryOutLink(reader: reader, clock: clock, checkWindow: { reader.checkWindow(reply: $0) }) {
-            guard let point = CGEvent(source: nil)?.location, let area = display(1), area.contains(point) else { return nil }
-            return DisplaySpace.point(point, in: area)
-        }
+        let tryOut =
+            server != nil
+            ? nil
+            : TryOutLink(reader: reader, clock: clock, checkWindow: { reader.checkWindow(reply: $0) }) {
+                guard let point = CGEvent(source: nil)?.location, let area = display(1), area.contains(point) else { return nil }
+                return DisplaySpace.point(point, in: area)
+            }
+        guard let link: any ServerLink = server?.link ?? tryOut else { throw LiveError.noLink }
         let session = Session(
             core: core, screen: ScreenCapture(hidden: { hidden.now }), microphone: Microphone(), targets: reader,
             input: RealInput(
                 permit: RealInputPermit(), reader: reader, hidden: hidden, keyboard: keyboard, displays: display),
-            link: link, clock: clock, destination: "this Mac only", speed: settings.actionSpeed, keyboard: keyboard,
+            link: link, clock: clock, destination: server?.name ?? "this Mac only", speed: settings.actionSpeed, keyboard: keyboard,
             isTypingPassword: { IsSecureEventInputEnabled() })
-        link.session = session
+        tryOut?.session = session
         let pointer = PointerGate.real(hidden, clock: clock) { [weak session] point in
             guard let area = display(1) else { return }
             // On another display it is not over anything that Maximus sees.
@@ -57,7 +63,7 @@ public enum LiveError: Error, Equatable { case notTurnedOn }
             },
             onPointer: { pointer.moved(to: $0) }, onLook: { pointer.lookAgain() })
         self.hidden = hidden
-        self.link = link
+        self.tryOut = tryOut
         self.session = session
     }
 
@@ -67,8 +73,7 @@ public enum LiveError: Error, Equatable { case notTurnedOn }
     /// From now on, nothing in these apps is seen, read, clicked or typed into.
     public func hide(_ apps: Set<String>) {
         hidden.replace(apps)
-        // It may rest on one of them.
-        session.pointer(at: nil, display: 1)
-        link.forgetPicture()
+        session.appsHidden()
+        tryOut?.forgetPicture()
     }
 }

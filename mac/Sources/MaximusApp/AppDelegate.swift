@@ -1,8 +1,14 @@
 import AppKit
 import MaximusDemo
 import MaximusKit
+import MaximusLink
+import MaximusSetup
 import MaximusSystem
 import MaximusUI
+import MaximusUpdate
+#if HAS_CLIENT
+    import MaximusSemafore
+#endif
 import SwiftUI
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -19,6 +25,15 @@ import SwiftUI
     private var snapshots: Snapshots?
     /// Whether a demo run ever became the active app. It never should.
     private var tookKeyboard = false
+    private lazy var updates = Updates { [model] in model.doing }
+    private lazy var setup: SetupWindow = .init(
+        host: SetupConnection(
+            model: model, updates: updates,
+            showPractice: { [weak self] in
+                self?.openPractice()
+                if let practice = self?.windows["practice"] { self?.setup.sit(beside: practice) }
+            },
+            showSettings: { [weak self] in self?.openSettings() }))
 
     init(options: Options) {
         self.options = options
@@ -29,17 +44,31 @@ import SwiftUI
             store: isDemo ? MemorySettings() : SavedSettings(),
             permissions: isDemo ? FakePermissions() : SystemPermissions(), clock: SystemClock(),
             answersForPerson: options.autoplay,
-            liveObstacle: isDemo ? "This is a demo run, so it only has the practice window." : nil
-        ) { settings in
-            let live = try Live(settings: settings, keyboard: keyboard.keyboard)
-            return LiveComputer(session: live.session, tryOut: live.link, start: live.start, end: live.end, hide: live.hide)
+            liveObstacle: isDemo ? "This is a demo run, so it only has the practice window." : nil,
+            canConnect: Self.canConnect, tokens: isDemo ? MemoryTokens() : KeychainTokens()
+        ) { wish in
+            let live = try Live(
+                settings: wish.settings, keyboard: keyboard.keyboard,
+                server: wish.server.flatMap { server in Self.link(to: server).map { ($0, server.place.words) } })
+            return LiveComputer(session: live.session, tryOut: live.tryOut, start: live.start, end: live.end, hide: live.hide)
         }
         super.init()
     }
 
+    #if HAS_CLIENT
+        private static let canConnect = true
+        private static func link(to server: ServerAccess) -> (any ServerLink)? {
+            ServerConnection.semafore(to: server.place, token: server.token, clock: SystemClock())
+        }
+    #else
+        private static let canConnect = false
+        private static func link(to server: ServerAccess) -> (any ServerLink)? { nil }
+    #endif
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         if options.renderOnly, let folder = options.snapshots {
             Snapshots(folder: folder).renderAll()
+            SetupPictures.save(to: folder)
             return NSApp.terminate(nil)
         }
         NSApp.mainMenu = MainMenu.make(self)
@@ -60,7 +89,8 @@ import SwiftUI
         self.hotKey = hotKey
         model.onShortcut = { hotKey.use($0) }
         model.useShortcut()
-        if model.settings.finishedSetup { openPractice() } else { openSetup() }
+        if !setup.openIfNeeded() { openPractice() }
+        if model.settings.finishedSetup { updates.start() }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -102,21 +132,10 @@ import SwiftUI
         show("practice", "Maximus practice window") { FollowingTextSize(model) { PracticeView(model: model) } }
     }
 
-    @objc func openSetup() {
-        // Always from the first page.
-        if windows["setup"]?.isVisible != true {
-            windows["setup"]?.contentViewController = nil
-            windows["setup"] = nil
-        }
-        show("setup", "Set up Maximus") {
-            FollowingTextSize(model) {
-                SetupView(model: model) { [weak self] in
-                    self?.model.change { $0.finishedSetup = true }
-                    self?.windows["setup"]?.close()
-                    self?.openPractice()
-                }
-            }
-        }
+    @objc func openSetup() { setup.open() }
+    @objc func checkForUpdates() { updates.check() }
+    @objc func openLicences() {
+        if let file = Bundle.main.url(forResource: "Licences", withExtension: "txt") { NSWorkspace.shared.open(file) }
     }
 
     private func show(_ name: String, _ title: String, @ViewBuilder _ content: () -> some View) {

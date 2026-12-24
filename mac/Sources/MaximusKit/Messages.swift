@@ -290,4 +290,12 @@ public enum Outcome: Sendable, Equatable {
     case failed(String)
     /// Stop, a takeover or a lost connection ended it. `partial` is true if some of it had already happened.
     case cut(partial: Bool)
+
+    var json: [String: JSONValue?] {
+        switch self {
+        case .done: ["ok": true]
+        case .failed(let reason): ["ok": false, "reason": .string(reason)]
+        case .cut(let partial): ["ok": false, "reason": "cut_off", "partial": .bool(partial)]
+        }
+    }
 }

@@ -25,7 +25,7 @@ struct Witness {
     asks: Asks,
     last_input: Option<u64>,
     /// The newest picture since the connection came up.
-    frame: u64,
+    frame: Option<u64>,
     performed: HashSet<String>,
     under_way: Option<String>,
     /// Digest and id of every question, and the ids that got a yes since.
@@ -52,7 +52,7 @@ impl Witness {
         Self {
             asks: Asks::new(),
             last_input: None,
-            frame: 0,
+            frame: None,
             performed: HashSet::new(),
             under_way: None,
             asked: HashMap::new(),
@@ -107,8 +107,9 @@ impl Witness {
             "stop" | "resume" => self.last_input = None,
             "speech" if event["state"] == "started" => self.agreed.clear(),
             "typed" => self.agreed.clear(),
-            "connection" => self.frame = 0,
-            "frame" if !self.asks.offline => self.frame = self.frame.max(event["frame"].as_u64().unwrap()),
+            // Nothing is lost before the very first connection.
+            "connection" if event["up"] == false || self.asks.connection > 1 => self.frame = None,
+            "frame" if !self.asks.offline => self.frame = self.frame.max(event["frame"].as_u64()),
             "user_input" => self.last_input = Some(now),
             "target_checked" => {
                 self.read.insert(event["id"].as_str().unwrap_or_default().into(), event.clone());
@@ -180,13 +181,34 @@ impl Witness {
                     self.elements.insert(id.clone(), event["element"].clone());
                     self.asked.insert(text("approval"), (id, text("digest")));
                 }
-                "send" => prop_assert!(!self.asks.offline, "sent while offline"),
+                "send" => {
+                    prop_assert!(!self.asks.offline, "sent while offline");
+                    self.check_the_picture(event, effect)?;
+                }
                 "epoch" if event["event"] == "stop" => prop_assert!(self.asks.epoch > epoch),
                 "capture" => self.seeing = effect["on"] == true,
                 _ => {}
             }
         }
         prop_assert_eq!(self.seeing, self.asks.wants_screen(), "whether the screen is sent");
+        Ok(())
+    }
+
+    /// A result names the newest picture, or an older one if the app said so for this step.
+    fn check_the_picture(&self, event: &Value, effect: &Value) -> Result<(), TestCaseError> {
+        let result = &effect["payload"];
+        if effect["track"] != "maximus.result" || event["event"] == "connection" {
+            return Ok(());
+        }
+        if event["event"] == "frame" {
+            // What ran out of time ended before this picture.
+            prop_assert!(result["frame"].as_u64() <= self.frame);
+            return Ok(());
+        }
+        // The app gives no reasons here. One means that the core ended the step before it heard from the app.
+        let is_this_step = event["event"] == "performed" && event["id"] == result["id"] && result["reason"].is_null();
+        let said = event["frame"].as_u64().filter(|_| is_this_step).unwrap_or(u64::MAX);
+        prop_assert_eq!(result["frame"].as_u64(), self.frame.map(|newest| newest.min(said)));
         Ok(())
     }
 
@@ -280,6 +302,8 @@ enum Move {
         ok: bool,
         element: &'static str,
         incomplete: bool,
+        /// The last picture before the step ended, if the app says so.
+        frame: Option<u64>,
     },
     Answer(bool),
 }
@@ -300,8 +324,8 @@ fn a_move() -> impl Strategy<Value = Move> {
     prop_oneof![
         4 => action().prop_map(Move::Event),
         20 => action().prop_map(Move::Propose),
-        24 => (label, prop::bool::weighted(0.8), element, prop::bool::weighted(0.03))
-            .prop_map(|(label, ok, element, incomplete)| Move::Reply { label, ok, element, incomplete }),
+        24 => (label, prop::bool::weighted(0.8), element, prop::bool::weighted(0.03), prop::option::of(0..9u64))
+            .prop_map(|(label, ok, element, incomplete, frame)| Move::Reply { label, ok, element, incomplete, frame }),
         8 => prop::bool::weighted(0.6).prop_map(Move::Answer),
         2 => checked().prop_map(Move::Event),
         1 => task.prop_map(Move::Event),
@@ -328,13 +352,13 @@ fn to_event(a_move: Move, open: &Value, looked: &Value, witness: &Witness) -> Op
         (Move::Tell { state, behind, name, rev }, _) => Some(json!({"event":"task","message":{"v":1,"epoch":epoch,
             "task":name,"rev":rev,"ask":ask.saturating_sub(behind),"state":state}})),
         (Move::Propose(mut event), _) => {
-            let good = json!({"epoch":epoch,"rev":3,"ask":ask,"frame":witness.frame,"from_partial":false});
+            let good = json!({"epoch":epoch,"rev":3,"ask":ask,"frame":witness.frame.unwrap_or(0),"from_partial":false});
             event["message"] = merged(event["message"].clone(), &good);
             Some(event)
         }
         (Move::Event(event), _) => Some(event),
         // While a question is open, the app sometimes notices that the control changed.
-        (Move::Reply { label, ok, element, incomplete }, Some(asks))
+        (Move::Reply { label, ok, element, incomplete, .. }, Some(asks))
             if asks == "check_target" || (asks == "approval_show" && !ok) =>
         {
             Some(
@@ -342,7 +366,9 @@ fn to_event(a_move: Move, open: &Value, looked: &Value, witness: &Witness) -> Op
                 "label":label,"role":"button","app":"Mail","bundle":"com.apple.mail","secure":false}),
             )
         }
-        (Move::Reply { ok, .. }, Some("perform")) => Some(json!({"event":"performed","id":open["id"],"ok":ok})),
+        (Move::Reply { ok, frame, .. }, Some("perform")) => {
+            Some(json!({"event":"performed","id":open["id"],"ok":ok,"frame":frame}))
+        }
         (Move::Answer(yes), Some("approval_show")) => {
             Some(json!({"event":"approval","approval":open["approval"],"digest":open["digest"],"yes":yes}))
         }

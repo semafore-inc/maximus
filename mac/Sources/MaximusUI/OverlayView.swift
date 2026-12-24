@@ -10,14 +10,15 @@ struct DrawingShape {
     let note: CGPoint
     let text: String
 
-    init(_ action: Action, in area: CGSize, scale: CGFloat = 1) {
+    init(_ drawing: Drawing, in area: CGSize, scale: CGFloat = 1) {
+        let (action, words) = (drawing.action, drawing.words)
         func place(_ point: ScreenPoint) -> CGPoint {
             CGPoint(x: point.x / 1000 * area.width, y: point.y / 1000 * area.height)
         }
         let centre = action.point.map(place) ?? CGPoint(x: area.width / 2, y: area.height * 0.85)
         let size = action.size.map(place) ?? CGPoint(x: 44, y: 44)
         let box = CGRect(x: centre.x - size.x / 2, y: centre.y - size.y / 2, width: size.x, height: size.y)
-        text = action.text ?? ""
+        text = words
         var path = Path()
         var corner = box.origin
         var note = CGPoint(x: box.midX, y: box.maxY + 18 * scale)
@@ -78,7 +79,7 @@ public struct OverlayView: View {
         GeometryReader { area in
             ZStack(alignment: .topLeading) {
                 ForEach(session.drawings) { drawing in
-                    drawn(DrawingShape(drawing.action, in: area.size, scale: scale), drawing)
+                    drawn(DrawingShape(drawing, in: area.size, scale: scale), drawing)
                 }
                 if let person {
                     pointer(Look.ink, "You").offset(place(person, area.size)).allowsHitTesting(false)

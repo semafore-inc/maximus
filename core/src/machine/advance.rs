@@ -30,7 +30,7 @@ impl Core {
         self.drop_settled("server_silent");
         if let Some(running) = self.running.take_if(|r| r.until <= self.now) {
             self.out.push(effect::release_all());
-            self.finish_running(running, Ending::Unknown, "no_answer");
+            self.finish_running(running, Ending::Unknown, "no_answer", None);
         }
         match self.queue.front().map(|item| &item.stage) {
             Some(Stage::Checking { until, void: true }) if *until <= self.now => self.set_stage(READY),
@@ -79,13 +79,13 @@ impl Core {
     /// What the person asked for shows the screen, once there is a connection. After a long silence, words alone do not,
     /// because a noise can sound like speech, and nobody may be there to answer it.
     pub(super) fn shows_screen(&self) -> bool {
-        self.asks.is_open() && (!self.unreachable || self.asks.has_on_purpose())
+        self.asks.is_seen()
     }
 
-    /// A server that is there reports at least every 20 seconds, also while it waits for the person. Without the screen,
-    /// it has nothing to be silent about.
+    /// A server that is there reports at least every 20 seconds, also while it waits for the person. If it is known to be
+    /// away, and does not get the screen, it has nothing to be silent about.
     pub(super) fn silence_counts(&self) -> bool {
-        self.online && self.shows_screen()
+        self.online && self.asks.is_open() && (self.shows_screen() || !self.unreachable)
     }
 
     /// The approval on the screen.
@@ -191,13 +191,14 @@ impl Core {
         });
     }
 
-    pub(super) fn finish_running(&mut self, running: Running, ending: Ending, reason: &str) {
+    /// `frame` is as in `settle_after`.
+    pub(super) fn finish_running(&mut self, running: Running, ending: Ending, reason: &str, frame: Option<u64>) {
         if ending == Ending::Unknown {
             self.remember_uncertain(running.likeness);
         } else if let Some(likeness) = running.likeness {
             self.uncertain.retain(|u| *u != likeness);
         }
-        self.settle(&running.action.id, ending, reason);
+        self.settle_after(&running.action.id, ending, reason, frame);
         if !running.outdated {
             self.stop_after_a_miss(ending);
         }

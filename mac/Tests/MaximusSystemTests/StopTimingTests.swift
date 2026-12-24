@@ -25,6 +25,7 @@ private final class TimedEvents: EventPosting, @unchecked Sendable {
     func send(track: String, payload: JSONValue) { answers.append(payload.text) }
     func send(_ frame: CapturedFrame) {}
     func send(samples: [Float]) {}
+    func drop(_ why: Dropping) {}
 
     func task(rev: Int = 1, state: String = "working") {
         onEvent?(.task(["v": 1, "epoch": 1, "task": "t", "rev": .number(Double(rev)), "ask": 1, "state": .string(state), "title": "Typing"]))
@@ -53,6 +54,7 @@ private final class TimedEvents: EventPosting, @unchecked Sendable {
 @MainActor private final class NoMicrophone: MicrophoneCapturing {
     var onSamples: (([Float]) -> Void)?
     var onFailure: ((String) -> Void)?
+    var onGap: (() -> Void)?
     func start() {}
     func stop() {}
 }
@@ -111,7 +113,7 @@ private final class TimedEvents: EventPosting, @unchecked Sendable {
                 "epoch": 1, "task": "t", "rev": 1, "id": "a", "frame": 1, "display": 1, "kind": .string(kind), "x": 100, "y": 100, "x2": 900, "y2": 900,
             ]))
             var outcome: Outcome?
-            input.perform(action, expecting: mac.now.reading) { outcome = $0 }
+            input.perform(action, expecting: mac.now.reading, reply: StepReply { result, _ in outcome = result })
             while events.all.isEmpty { usleep(200) }
             let start = DispatchTime.now().uptimeNanoseconds
             input.releaseAll()

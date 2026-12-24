@@ -26,6 +26,17 @@ struct WordsTests {
         #expect(words(.offline).buttons == [.retry])
     }
 
+    @Test func theCoresWordsAreShownWhateverTheState() {
+        for state in BarState.allCases where state != .offline { #expect(words(state, text: "Look here").headline == "Look here") }
+        #expect(words(.idle, mic: .on, text: "Look here").headline == "Look here")
+        #expect(words(.listening, transcript: "what is", text: "Look here").headline == "what is")
+    }
+
+    /// It stands on one line. An answer can have 2000 characters, and the row below the bar shows all of them.
+    @Test func aLongHeadlineIsCut() {
+        #expect(words(.working, text: String(repeating: "a", count: 2000)).headline.count == 300)
+    }
+
     @Test func aMutedMicrophoneNeverLooksOn() {
         #expect(words(.listening, mic: .off).buttons.first == .talk)
         #expect(MicrophoneState.off.icon != MicrophoneState.on.icon)

@@ -543,3 +543,12 @@ fn the_core_asks_to_be_woken_when_nobody_answers() {
 fn controls_named(effects: &[Value], name: &str) -> usize {
     controls(effects).iter().filter(|(event, _)| event == name).count()
 }
+
+#[test]
+fn resume_without_an_answer_does_not_ask_the_person_to_repeat_anything() {
+    let mut app = App::new();
+    app.event("resume");
+    let effects = app.at(app.now + 10_000, json!({"event":"tick"}));
+    assert_eq!(find(&effects, "capture").unwrap()["on"], false, "it got no answer");
+    assert!(find(&effects, "bar").is_none_or(|bar| bar["text"] == ""), "{effects:?}");
+}

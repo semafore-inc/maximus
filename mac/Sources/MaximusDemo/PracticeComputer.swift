@@ -8,7 +8,7 @@ import MaximusKit
     private let clock: any SessionClock
     private var round = 0
     /// Answers for typing that is still going on.
-    private var typing: (@MainActor (Outcome) -> Void)?
+    private var typing: StepReply?
     /// Every action that reached the world, for tests.
     public private(set) var performed: [Action] = []
     public private(set) var releases = 0
@@ -34,7 +34,7 @@ import MaximusKit
             window: world.tab.rawValue, identity: ControlIdentity(process: 0, element: control.id), context: world.context(for: control))
     }
 
-    public func perform(_ action: Action, expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void) {
+    public func perform(_ action: Action, expecting: ControlReading?, reply: StepReply) {
         guard let expecting, reading(at: action.point) == expecting else { return reply(.failed("the control changed")) }
         switch action.kind {
         case .click:
@@ -95,10 +95,11 @@ import MaximusKit
     public func stop() { isOn = false }
 
     /// Also lets a test send a picture that was already on its way when capture stopped.
-    public func give() {
+    /// - Parameter ms: when it was taken, on the device's clock.
+    public func give(takenAt ms: UInt64? = nil) {
         number += 1
         guard let image = Self.picture(shade: Double(number % 10) / 10) else { return }
-        onFrame?(CapturedFrame(number: number, display: 1, image: image, changed: [], isFull: true))
+        onFrame?(CapturedFrame(number: number, display: 1, image: image, changed: [], isFull: true, takenAt: ms))
     }
 
     public static func picture(shade: Double, size: Int = 8) -> CGImage? {
@@ -115,6 +116,7 @@ import MaximusKit
 @MainActor public final class FakeMicrophone: MicrophoneCapturing {
     public var onSamples: (([Float]) -> Void)?
     public var onFailure: ((String) -> Void)?
+    public var onGap: (() -> Void)?
     public private(set) var isOn = false
     public init() {}
     public func start() { isOn = true }

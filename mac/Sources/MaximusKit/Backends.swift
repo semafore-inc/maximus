@@ -11,12 +11,17 @@ public struct CapturedFrame: Sendable {
     /// Areas that differ from the last picture, in the picture's pixels. Empty for a full picture.
     public let changed: [CGRect]
     public let isFull: Bool
-    public init(number: Int, display: Int, image: CGImage, changed: [CGRect], isFull: Bool) {
+    /// When the screen looked like this, on the device's clock, if the system says so. It can take a while to get here.
+    public let takenAt: UInt64?
+    /// It was taken before the last step ended, and only came after that. So it does not show what the step did.
+    public var isLate = false
+    public init(number: Int, display: Int, image: CGImage, changed: [CGRect], isFull: Bool, takenAt: UInt64? = nil) {
         self.number = number
         self.display = display
         self.image = image
         self.changed = changed
         self.isFull = isFull
+        self.takenAt = takenAt
     }
 }
 
@@ -31,6 +36,8 @@ public struct CapturedFrame: Sendable {
     /// 16 kHz mono samples, from -1 to 1.
     var onSamples: (([Float]) -> Void)? { get set }
     var onFailure: ((String) -> Void)? { get set }
+    /// Some of what was said is missing here, as when a headset comes or goes. Never called for `stop` and `start`.
+    var onGap: (() -> Void)? { get set }
     func start()
     func stop()
 }
@@ -39,10 +46,17 @@ public struct CapturedFrame: Sendable {
     func read(_ check: TargetCheck, reply: @escaping @MainActor (ControlReading) -> Void)
 }
 
+/// Says how a step ended, and when its last input was sent, on the device's clock. Without a time, it ended just now.
+public struct StepReply: Sendable {
+    private let tell: @MainActor (Outcome, UInt64?) -> Void
+    public init(_ tell: @escaping @MainActor (Outcome, UInt64?) -> Void) { self.tell = tell }
+    @MainActor public func callAsFunction(_ outcome: Outcome, at ms: UInt64? = nil) { tell(outcome, ms) }
+}
+
 @MainActor public protocol InputPerforming: AnyObject {
     /// Carries out one action if the control is still the one that was checked. Nothing is expected for actions that
     /// have no control, such as opening an app.
-    func perform(_ action: Action, expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void)
+    func perform(_ action: Action, expecting: ControlReading?, reply: StepReply)
     /// Lets go of every key and button. Once it returns, nothing from an earlier `perform` may be sent.
     func releaseAll()
 }
@@ -54,6 +68,9 @@ public enum ServerEvent: Sendable, Equatable {
     case action(JSONValue)
     case say(JSONValue)
     case speech(SpeechState, text: String)
+    case link(LinkState)
+    /// Something that the person should know, in words for them.
+    case problem(String)
 }
 
 @MainActor public protocol ServerLink: AnyObject {
@@ -64,6 +81,9 @@ public enum ServerEvent: Sendable, Equatable {
     func send(track: String, payload: JSONValue)
     func send(_ frame: CapturedFrame)
     func send(samples: [Float])
+    /// What waits to be sent and is not under way yet must never leave. Once it returns, nothing from before may be handed
+    /// on.
+    func drop(_ why: Dropping)
 }
 
 @MainActor public protocol SessionClock: AnyObject {
@@ -73,10 +93,14 @@ public enum ServerEvent: Sendable, Equatable {
 
 @MainActor public final class SystemClock: SessionClock {
     public init() {}
-    public var nowMs: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
+    public var nowMs: UInt64 { Self.now }
+    /// The same from any thread.
+    public nonisolated static var now: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
     public func at(_ ms: UInt64, _ work: @escaping @MainActor () -> Void) {
         let now = nowMs
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms > now ? Int(ms - now) : 0)) {
+        // A day at most. Whoever waits longer is asked again then, and no number is too large.
+        let wait = ms > now ? min(ms - now, 86_400_000) : 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(wait))) {
             MainActor.assumeIsolated(work)
         }
     }
