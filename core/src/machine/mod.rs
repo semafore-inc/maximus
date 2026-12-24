@@ -27,6 +27,8 @@ const MAX_DISPLAYS: usize = 64;
 const MAX_PAST_TASKS: usize = 256;
 const MAX_UNSENT: usize = 1_000;
 const MAX_UNCERTAIN: usize = 64;
+/// Steps the person said no to, remembered until they ask for something again.
+const MAX_DENIED: usize = 64;
 /// Two Escapes this close together mean Stop.
 const ESCAPE_WINDOW_MS: u64 = 1_000;
 /// How long the app may take to read a control.
@@ -69,7 +71,7 @@ enum Stage {
     /// The app is reading the target. The answer is thrown away when `void`, because the person moved something.
     Checking { until: u64, void: bool },
     /// The person is being asked.
-    Asking { approval: Approval },
+    Asking,
 }
 
 const READY: Stage = Stage::Waiting { until: 0, for_silence: false };
@@ -81,8 +83,15 @@ struct Item {
     stage: Stage,
     /// The digest the person said yes to. It is used up by the next check, whatever that finds.
     approved: Option<String>,
-    /// The person was asked about it. From then on it runs only with a yes.
-    asked_about: bool,
+    /// The last question about it. Once there is one, it runs only with a yes.
+    asked: Option<Approval>,
+}
+
+impl Item {
+    /// The approval on the screen, if there is one.
+    fn question(&self) -> Option<&Approval> {
+        self.asked.as_ref().filter(|_| matches!(self.stage, Stage::Asking))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -130,6 +139,8 @@ pub struct Core {
     checks: u64,
     /// Consequential actions that may or may not have happened.
     uncertain: VecDeque<String>,
+    /// What the approvals showed that got a no since the newest request. The same is not asked about again.
+    denied: VecDeque<String>,
 
     /// The request was lost with the connection, and the person has to repeat it.
     ask_again: bool,
@@ -187,6 +198,7 @@ impl Core {
             approvals: 0,
             checks: 0,
             uncertain: VecDeque::new(),
+            denied: VecDeque::new(),
             ask_again: false,
             silent_ms: 0,
             last_input: None,
@@ -226,6 +238,9 @@ impl Core {
                 self.told_epoch = Some(self.epoch);
             }
             self.advance();
+            if !self.asks.is_open() {
+                self.denied.clear();
+            }
             self.refresh();
         }
         Value::Array(std::mem::take(&mut self.out)).to_string()

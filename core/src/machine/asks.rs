@@ -15,9 +15,16 @@ struct Ask {
     since: u64,
     /// The server on this connection gets all of it.
     carried: bool,
+    /// The newest request whose end spared it, because the person was still saying it. 0 if there is none.
+    spared: u64,
 }
 
 impl Ask {
+    /// The end of the request `ask` left this one alone before, so hearing it again changes nothing.
+    fn is_spared(&self, number: u64, ask: u64) -> bool {
+        number < ask && ask <= self.spared
+    }
+
     /// When it runs out of time.
     fn due(&self, wait: u64, silent: bool) -> Option<u64> {
         self.said.filter(|_| silent || !self.answered).map(|said| said.saturating_add(wait))
@@ -82,17 +89,17 @@ impl Asks {
 
     /// Text reaches the server in full, now or on the next connection.
     pub(super) fn typed(&mut self, now: u64) {
-        self.add(Ask { said: Some(now), answered: false, typed: true, since: now, carried: true });
+        self.add(Ask { said: Some(now), answered: false, typed: true, since: now, carried: true, spared: 0 });
     }
 
     /// The person gave the computer back, which is a request to go on.
     pub(super) fn resumed(&mut self, now: u64, carried: bool) {
-        self.add(Ask { said: Some(now), answered: false, typed: false, since: now, carried });
+        self.add(Ask { said: Some(now), answered: false, typed: false, since: now, carried, spared: 0 });
     }
 
     /// The person started to speak. Whatever they were saying before is complete.
     pub(super) fn start_speaking(&mut self, now: u64, carried: bool) {
-        self.add(Ask { said: None, answered: false, typed: false, since: now, carried });
+        self.add(Ask { said: None, answered: false, typed: false, since: now, carried, spared: 0 });
         self.stop_speaking(now);
         self.speaking = Some(self.newest);
     }
@@ -119,11 +126,25 @@ impl Asks {
         self.unsettled.remove(&ask);
     }
 
+    /// Words of an earlier request that the person is still saying are spared. What the server did for them is over, so
+    /// they need an answer of their own.
     fn settle_up_to(&mut self, ask: u64) {
-        self.unsettled.retain(|other, _| *other > ask);
+        if let Some(speaking) = self.speaking.filter(|speaking| *speaking < ask)
+            && let Some(words) = self.unsettled.get_mut(&speaking).filter(|words| words.spared < ask)
+        {
+            words.spared = ask;
+            words.answered = false;
+        }
+        self.unsettled.retain(|number, other| *number > ask || other.is_spared(*number, ask));
     }
 
-    /// Settles this one and every earlier one, or waits until the person has said it to the end.
+    /// The end of the request `ask` ends the steps of this one, unless they came after the same news.
+    pub(super) fn is_covered(&self, step: Option<u64>, ask: u64) -> bool {
+        let is_spared = |number: u64| self.unsettled.get(&number).is_some_and(|other| other.is_spared(number, ask));
+        step.is_none_or(|number| number <= ask && !is_spared(number))
+    }
+
+    /// Settles this one and every earlier one that is finished, or waits until the person has said this one to the end.
     pub(super) fn finish(&mut self, ask: u64) {
         if self.speaking == Some(ask) {
             self.finished = Some(ask);

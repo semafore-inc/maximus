@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use super::asks::Asks;
-use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DISPLAYS, MAX_PAST_TASKS};
+use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DENIED, MAX_DISPLAYS, MAX_PAST_TASKS};
 use super::{MAX_WAITING, Pointer, READY, Stage, Task, TaskState};
 use crate::action::{self, Action, Kind};
 use crate::effect;
@@ -108,6 +108,7 @@ impl Core {
             self.silent_ms = 0;
         }
         self.ask_again = false;
+        self.denied.clear();
         if self.names_used_up() {
             // The app may have put something else in the place of this notice.
             self.shown_bar = None;
@@ -153,21 +154,27 @@ impl Core {
     fn answer(&mut self, event: &Value) {
         let text = |name: &str| event.get(name).and_then(Value::as_str);
         let Some(item) = self.queue.front_mut() else { return };
-        let Stage::Asking { approval } = &item.stage else { return };
+        let Some(approval) = &item.asked else { return };
         if text("approval") != Some(&approval.name) || text("digest") != Some(&approval.digest) {
             return;
         }
         match event.get("yes") {
-            Some(Value::Bool(true)) => {
-                let (name, digest) = (approval.name.clone(), approval.digest.clone());
-                item.approved = Some(digest);
+            Some(Value::Bool(true)) if matches!(item.stage, Stage::Asking) => {
+                item.approved = Some(approval.digest.clone());
                 item.stage = READY;
-                self.out.push(effect::approval_hide(&name));
+                self.out.push(effect::approval_hide(&approval.name));
                 // The person moved the mouse to say yes. That is not a wish to take over.
                 self.last_input = None;
                 self.end_takeover();
             }
-            Some(Value::Bool(false)) => self.finish_first(Ending::Denied, "person_said_no"),
+            // A no also counts if the question went away at that moment, to look again.
+            Some(Value::Bool(false)) => {
+                self.denied.push_back(approval.shown.clone());
+                if self.denied.len() > MAX_DENIED {
+                    self.denied.pop_front();
+                }
+                self.finish_first(Ending::Denied, "person_said_no");
+            }
             _ => {}
         }
     }
@@ -296,8 +303,8 @@ impl Core {
             }
             return;
         }
-        // A server that only listens has not answered yet.
-        if state != "listening" {
+        // A server that only listens has not answered yet. A noise it ignores says nothing about what was asked before.
+        if !matches!(state, "listening" | "ignored") {
             self.asks.answer(ask);
         }
         match state {
@@ -349,9 +356,11 @@ impl Core {
     }
 
     fn finish_up_to(&mut self, ask: u64) {
-        if let Some(task) = self.task.as_mut().filter(|t| t.ask <= ask) {
+        if let Some(task) = self.task.as_mut().filter(|t| self.asks.is_covered(Some(t.ask), ask)) {
             task.state = TaskState::Finished;
         }
+        // Also those of words that are spared now, because the person is still saying them.
+        self.drop_steps(|asks, action| asks.is_covered(action.ask, ask), "task_finished");
         self.asks.finish(ask);
     }
 
@@ -506,7 +515,7 @@ impl Core {
             self.settle(&action.id, Ending::Done, "");
             return;
         }
-        self.queue.push_back(Item { action, arrived: self.now, stage: READY, approved: None, asked_about: false });
+        self.queue.push_back(Item { action, arrived: self.now, stage: READY, approved: None, asked: None });
     }
 
     fn target_checked(&mut self, event: &Value) {
@@ -521,13 +530,13 @@ impl Core {
             Stage::Waiting { .. } => {}
             Stage::Checking { void: true, .. } => item.stage = READY,
             Stage::Checking { .. } => self.decide(seen),
-            Stage::Asking { approval } => {
+            Stage::Asking => {
                 // The app noticed a change while the question was on the screen. Look again when the person's hands are
                 // still, and ask again from there.
-                if approval.digest != crate::approval::digest(&item.action, &seen) {
-                    let name = approval.name.clone();
+                let digest = crate::approval::digest(&item.action, &seen);
+                if let Some(approval) = item.asked.as_ref().filter(|approval| approval.digest != digest) {
                     item.stage = READY;
-                    self.out.push(effect::approval_hide(&name));
+                    self.out.push(effect::approval_hide(&approval.name));
                 }
             }
         }

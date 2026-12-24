@@ -127,7 +127,7 @@
     "role": "text field",
     "secure": false,
     "app": "Safari",
-    "value": "example.org",
+    "value": "example.com",
     "browser_ui": true,
     "element": "el-a2"
    },

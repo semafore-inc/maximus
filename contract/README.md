@@ -43,8 +43,8 @@ turned down then.
 | What happens | What it settles |
 |---|---|
 | `ignored` | Only its own `ask`, whatever `task` and `rev` it names. Noise therefore stops nothing, because earlier steps carry an older `ask` |
-| `done` or `failed` | Its `ask` and every earlier one, whatever `task` it names. Steps with a newer `ask` go on, unless `rev` goes up |
-| No answer within `request_wait_ms` | That `ask`. The time counts from when the person finished saying or typing it, and starts again with a new connection. An action, or any `state` except `listening`, answers its own `ask` and every earlier one |
+| `done` or `failed` | Its `ask`, and every earlier one that the person has finished, whatever `task` it names. Steps with a newer `ask` go on, unless `rev` goes up |
+| No answer within `request_wait_ms` | That `ask`. The time counts from when the person finished saying or typing it, and starts again with a new connection. An action, or any `state` except `listening` and `ignored`, answers its own `ask` and every earlier one. `ignored` says nothing about an earlier one, which still runs out of time by itself |
 | Silence for `request_idle_ms` | Every `ask` that has had its `request_wait_ms`, counted as above, answered or not. The others follow when they have |
 | Silence for `request_idle_ms` and `request_wait_ms` together, or Stop | Every `ask` |
 | A connection that comes up again | Every `ask` that waited longer than `request_idle_ms` without one. Text typed meanwhile has its own time |
@@ -74,13 +74,19 @@ speech never ends.
 
 **`done` and `failed`:**
 
-- If the person is still speaking the words of its `ask`, the steps end at once and no new one is accepted under that
-  `ask` or an earlier one, but it settles only when they stop. The core forgets it if `rev` goes up first, or if
-  `working` or `asking` names a task that was not the current one.
-- With an older `rev` of the current task, it settles nothing.
+- Every step with its `ask` or an earlier one ends at once.
+- If the person is still speaking the words of its `ask`, it settles only when they stop. Until then, no new step is
+  accepted under that `ask` or an earlier one. A higher `rev`, in a task or in an action, cancels this wait and may bring
+  new steps at once. So does `working` or `asking` that names a task that was not the current one.
+- If the person is still speaking the words of an earlier `ask`, as when they type while they speak, it spares those
+  words. That `ask` stays unsettled and counts as not answered, so it gets its own answer or runs out of time once the
+  person has finished it. New steps may be proposed for it, unless a `done` or `failed` of its own already waits. The
+  same news again, or news of an older `ask`, does not settle a spared `ask` and ends none of its new steps. Only the
+  end of its own `ask`, or of one newer than the one that spared it, does.
+- With an older `rev` of the current task, it settles nothing and ends no step.
 - For the current task, with this `epoch` and a `rev` that is not older, it counts even if its own `ask` is already
-  settled: every earlier `ask` is settled, and their steps end. A late "never mind" therefore still takes a question
-  away. This is no sign of life. It does not change `rev` either, so steps with a newer `ask` go on.
+  settled: it settles the earlier ones and ends their steps, as above. A late "never mind" therefore still takes a
+  question away. This is no sign of life. It does not change `rev` either, so steps with a newer `ask` go on.
 
 **Lost and unsent:**
 
@@ -93,6 +99,9 @@ speech never ends.
   open.
 - After `maximus.hello`, the core sends `asked` again for every unsettled `ask` that was spoken or came from `resume`.
   The server ignores a number it already has. Text that was lost on its way is not sent again.
+- A server that never got the end of an `ask`, such as words that were cut off with the connection, may answer it only
+  with `asking`, `failed` or `ignored`, and proposes no steps for it. The core cannot always know this, so it is a rule
+  for the server.
 
 ## Server to device
 
@@ -132,6 +141,9 @@ checked. `ignored` means the speech was not meant for Maximus; nothing is shown.
 | `type` | `text` of at most 20,000 characters, `target`. A longer one is `refused` |
 | `key` | `keys`, such as `["cmd", "s"]` |
 | `open_app` | `app` |
+
+`dx` and `dy` are thousandths of the display's width and height, from -1000 to 1000. Positive `dy` moves down the page,
+and positive `dx` moves right.
 
 `maximus.say`: a short reply shown on the screen. A separate `speech` field is reserved for the second version.
 
@@ -285,6 +297,13 @@ clock that `at` uses. The app keeps `resume` in memory and never shows it to any
 8. If the app could not read the window to its end, it sends `incomplete` true. The core then never asks for a yes,
    because nobody could see all of what it means. An action that needs one is `refused` with the reason
    `not_fully_read`, and left to the person. An action that needs no yes still runs.
+9. A no covers the same step under a new `id`. The core then does not ask, and the action ends as `denied` with the
+   reason `already_denied`, until the person makes a new `ask`. It is the same step if everything the approval showed is
+   equal: `summary` and every entry of `details`, except a warning that it may already have happened. What was not shown
+   makes no difference, such as `id`, `rev`, `frame`, the exact point, `role`, `browser_ui` or `element`, so a page that
+   is drawn again does not ask again and again. It is denied even if it would no longer need a question. A no also counts
+   if the question just went away and the core is looking at the control again. The core remembers the last 64 of these,
+   and none after the request closes.
 
 ### Fixtures
 

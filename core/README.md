@@ -37,6 +37,7 @@ core/scripts/test-c.sh
 | `tests/scenarios.rs` | Queue, speech, approvals, takeover, Stop and connection |
 | `tests/requests.rs` | When a request opens and closes, and what happens to its work |
 | `tests/settled.rs` | Which `ask` is settled when, and that settled is final |
+| `tests/denied.rs` | A no covers the same step until the person asks for something again |
 | `tests/element.rs` | A yes is for one control, and never for a window that was not read to its end |
 | `tests/silence.rs` | How long the screen may be sent to a server that says nothing |
 | `tests/noise.rs` | Speech that the server ignores, and what it must leave alone |
@@ -53,6 +54,7 @@ core/scripts/test-c.sh
 3. When its turn comes, the app reads the real control. The level comes from that reading alone.
 4. A consequential action is asked about. The approval holds a digest of the action and everything the app read. After
    the yes, the control is read once more. If anything differs, it asks again. So does a yes followed by new speech.
+   After a no, the same step is turned down without a question until the person asks for something again.
 5. It runs, and nothing else runs until the app reports how it ended.
 
 If a step does not finish, the steps planned after it are cancelled.
@@ -80,6 +82,6 @@ steps run only while one is unsettled or the person is speaking. [asks.rs](src/m
 - The rules are only as good as the app's reading. The role must come from the control's fixed role, never from a
   description that a page can write.
 - An approval shows a recipient or a price only if the app sends it in `context`. Without it, the approval says so.
-- The screen is still sent while a question waits for an answer, or while the person keeps working during a takeover,
-  however long the server has been silent.
+- A no is for what the approval showed. If the same step shows something else, such as a clock in its text, it asks
+  again. Any new speech lifts a no, also a noise.
 - Text typed into a page is visible to that page at once, before Return. That counts as an edit.
