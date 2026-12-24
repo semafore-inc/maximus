@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 
 from .messages import Action
-from .refusals import allows, does, is_refused, repeats
+from .refusals import allows, does, is_refused, may_be_refused, repeats
 from .rules import needs_finished_speech, plain
 from .seeing import Frame
 from .tasks import near, same_step
@@ -102,9 +102,16 @@ class Gate:
     refusals: tuple[Refusal, ...] = ()
     #: What the words of each utterance took back. They may turn out to be for somebody else.
     taken_back: dict[str, tuple[tuple[Refusal, ...], dict[str, Action]]] = field(default_factory=dict)
+    #: What the person perhaps refused, and the model is told about with the next question.
+    in_doubt: frozenset[str] = frozenset()
+    #: The same, once the model was told. In its next answer it may decide that the person wants it.
+    weighed: frozenset[str] = frozenset()
+    #: The same, once the model proposed the step again in that answer.
+    decided: frozenset[str] = frozenset()
 
     def end_work(self) -> None:
         """The work is over. What the person said no to stays refused until they say otherwise."""
+        self.in_doubt = self.weighed = self.decided = frozenset()
         self.queue = []
         self.doubtful = {}
         self.taken_back = {}
@@ -124,6 +131,7 @@ class Gate:
 
         Only that can take back a "no", and only one from before.
         """
+        self.in_doubt = self.weighed = self.decided = frozenset()  # the model decided about older words
         back = tuple(
             r
             for r in self.refusals
@@ -167,6 +175,18 @@ class Gate:
         if any(same_step(action, a) for a in self.doubtful.values()):
             return "may_have_run", "it may already have run. Ask the person"
         return None
+
+    def doubts(self, action: Action, noes: tuple[frozenset[str], frozenset[str]]) -> bool:
+        """Whether the model has to read once more that the person perhaps said not to do this."""
+        perhaps = may_be_refused(action, noes[0]) | may_be_refused(action, noes[1], surely=True)
+        self.decided = self.decided | (perhaps & self.weighed)
+        new = perhaps - self.decided
+        self.in_doubt = self.in_doubt | new
+        return bool(new)
+
+    def told(self) -> None:
+        """The model gets every note now, so its next answer decides. Later answers are careless again."""
+        self.weighed, self.in_doubt = self.in_doubt, frozenset()
 
     def must_wait(self, action: Action, *, speaking: bool) -> bool:
         """Whether a step has to wait for more words. Later steps then wait behind it."""

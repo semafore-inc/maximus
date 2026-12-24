@@ -2,7 +2,8 @@
 
 semafore has no sign-in of its own. So it listens where only this computer can reach it, and this door listens
 in its place. It reads the first request of a connection and passes the connection on if the token is right.
-After that it only carries bytes.
+Then it reads the name of the new session, because only sessions that came this way are served. After that it
+only carries bytes.
 """
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ from collections.abc import Callable
 
 import semafore as sf
 
+from .app import MaximusAgent
+from .guests import Guests, answer_of
 from .settings import BadSettings, Door
 
 log = logging.getLogger("maximus.door")
@@ -84,9 +87,10 @@ def _digest(text: str) -> bytes:
 class Doorkeeper:
     """Answers new connections. ``token`` is kept only as a digest."""
 
-    def __init__(self, token: str, port: int) -> None:
+    def __init__(self, token: str, port: int, guests: Guests) -> None:
         self._expected = _digest(token)
         self._port = port
+        self._guests = guests
         self._strangers: tuple[asyncio.StreamWriter, ...] = ()  # the oldest first
         self._all: frozenset[asyncio.StreamWriter] = frozenset()
 
@@ -147,7 +151,7 @@ class Doorkeeper:
         inner_writer.write(raw)
         ways = [
             asyncio.create_task(_carry(reader, inner_writer)),
-            asyncio.create_task(_carry(inner_reader, writer)),
+            asyncio.create_task(self._carry_out(inner_reader, writer)),
         ]
         try:
             # When one side is gone, the other has nobody to talk to.
@@ -157,6 +161,27 @@ class Doorkeeper:
                 way.cancel()
             await asyncio.gather(*ways, return_exceptions=True)
             inner_writer.close()
+
+    async def _carry_out(self, inner: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """What the runtime answers. The device can say nothing in a session before it knows the name."""
+        names: list[str] = []
+
+        def found(name: str) -> None:
+            names.append(name)
+            self._guests.let_in(name)
+
+        try:
+            with contextlib.suppress(OSError):
+                async with contextlib.aclosing(answer_of(inner, found)) as pieces:
+                    async for piece in pieces:
+                        writer.write(piece)
+                        await writer.drain()
+                if not names:
+                    log.warning("the runtime opened no session for a connection")
+                await _carry(inner, writer)
+        finally:
+            for name in names:
+                self._guests.left(name)
 
 
 async def _reply(writer: asyncio.StreamWriter, answer: bytes) -> None:
@@ -172,13 +197,14 @@ async def _carry(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> 
 
 
 async def serve(
-    agent: sf.Agent, host: str, port: int, door: Door, *, ready: Callable[[int], None] | None = None
+    agent: MaximusAgent, host: str, port: int, door: Door, *, ready: Callable[[int], None] | None = None
 ) -> None:
     """Serves ``agent`` until cancelled. With a token, only behind the door. ``ready`` is told the port."""
     check(host, door)
     if door.token is None:
         await sf.serve(agent, host=host, port=port, ready=lambda s: ready(s.port) if ready else None)
         return
+    agent.guests.only_through_the_door()
     inside: asyncio.Future[int] = asyncio.get_running_loop().create_future()
     serving = asyncio.create_task(
         sf.serve(agent, host="127.0.0.1", port=0, ready=lambda s: inside.set_result(s.port))
@@ -191,7 +217,7 @@ async def serve(
             if serving.done():
                 await serving  # says why it could not start
             raise
-        keeper = Doorkeeper(door.token, await inside)
+        keeper = Doorkeeper(door.token, await inside, agent.guests)
         async with await asyncio.start_server(keeper.answer, host, port, limit=HEAD_BYTES) as outside:
             bound = outside.sockets[0].getsockname()[1]
             log.info("listening on %s port %d, for those who know the token", host, bound)

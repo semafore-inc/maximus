@@ -407,7 +407,7 @@ def test_a_step_that_waits_is_dropped_when_the_answer_to_the_newer_words_is_lost
 
 
 @pytest.mark.parametrize("words", ["um the blue", "wait not"])
-def test_work_goes_on_without_cut_words_only_if_they_cannot_have_meant_stop(words):
+def test_work_never_goes_on_by_itself_after_words_were_cut_off(words):
     async def scene(s):
         await s.say("make it a bar chart")
         await asyncio.sleep(0.05)
@@ -417,7 +417,8 @@ def test_work_goes_on_without_cut_words_only_if_they_cannot_have_meant_stop(word
         return "wait" if "still" in talk.messages[-1].text else BAR + "done"
 
     s = play(scene, ["wait"], first=2.0, then=model, seconds=200)
-    assert s.labels == ([] if "wait" in words else ["Bar"])
+    assert s.labels == []
+    assert s.states[-1][0] == "asking"
 
 
 def test_the_persons_next_words_let_the_work_go_on():

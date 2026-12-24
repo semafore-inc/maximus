@@ -84,8 +84,10 @@ class Stage:
 def rule_breaks(events):
     """What a device would refuse. Every number is settled once: by ``ignored``, or by an end with it or a newer one.
 
-    An unfinished task must not be replaced by another one either, because that cancels its steps.
+    An unfinished task must not be replaced by another one either, because that cancels its steps. The end of a
+    newer number spares words that are still being spoken, so ``ignored`` may still answer those.
     """
+    answered = set()
     breaks, settled, running, last_end, epoch, numbered = [], set(), None, None, 0, False
     for at, topic, data in events:
         ask, state = data.get("ask"), data.get("state")
@@ -96,12 +98,14 @@ def rule_breaks(events):
             continue  # an end is said again after a lost connection
         if data["epoch"] > epoch:
             epoch, running = data["epoch"], None  # Stop ended it
-        if ask in settled:
+        if ask in settled and not (state == "ignored" and ask not in answered):
             breaks.append(f"{at:.1f} s: {state or data['kind']} for {ask}, which is settled")
         elif state == "ignored":
             settled |= {ask}
+            answered |= {ask}
         elif state in ("done", "failed"):
             settled |= set(range(ask + 1))
+            answered |= {ask}
             running, last_end = None, data
         elif topic == m.TASK:
             if running is not None and running[0] != data["task"] and running[1] not in settled:

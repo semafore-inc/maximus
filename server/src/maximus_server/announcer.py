@@ -12,6 +12,7 @@ from .hearing import Transcript
 from .refusals import How, Said, asked_for, for_later, still_refused
 from .runtime import Options, Publish, Runtime
 from .tasks import Task, TaskLog
+from .way_out import WayOut
 
 #: States that close a request on the device.
 CLOSING = frozenset({"done", "failed", "ignored"})
@@ -38,6 +39,7 @@ class Announcer:
         self._ids = m.Ids()
         self._transcript = Transcript()
         self._asks = Asks()
+        self._way_out = WayOut(self._asks)
         self._answer_timer: asyncio.TimerHandle | None = None
         self._answer_by: float | None = None
         self._repeat_timer: asyncio.TimerHandle | None = None
@@ -120,7 +122,10 @@ class Announcer:
         if ask is None:  # nothing certain, but the device takes no news without a number
             self._asks.accept(task.utterances)
             ask = self._asks.closing if closes else self._asks.current
-        publish(m.TASK, m.task_message(self.epoch, task.id, task.rev, task.state, task.title, ask))
+        message = m.task_message(self.epoch, task.id, task.rev, task.state, task.title, ask)
+        state = self._way_out.send_task(message, publish)
+        if self.task is task and state != task.state:
+            self.task = task = replace(task, state=state)
         self._asks.sent(ask)
         self._shown_ask = ask
         if task.state in ("done", "failed"):
@@ -174,7 +179,7 @@ class Announcer:
         if self.task is None or not self.task.announced:
             return  # the device does not know of it, and only needs an answer to its numbers
         began = self.task.began
-        alone = self._asks.is_newest(began)
+        alone = self._asks.is_alone(began)
         ends = began if alone else self._asks.closing
         if self._shown_ask is not None and not self._asks.is_over(ends):
             self._leave_shown()  # it is answered once the person has finished
@@ -188,7 +193,7 @@ class Announcer:
         """Answers speech that was not for us. It gets a task of its own, so that it cannot end another."""
         for number in numbers:
             message = m.task_message(self.epoch, self._ids.task(), 1, "ignored", "", number)
-            self.runtime.publish(m.TASK, message)
+            self._way_out.send_task(message, self.runtime.publish)
             self._asks.ignored(number)
 
     def _repeat_end(self) -> None:
@@ -198,9 +203,8 @@ class Announcer:
         task, ask, reply, at = self._ended
         if reply is not None and reply.shown and self._now() - at < self.options.reply_again:
             self.runtime.publish(m.SAY, m.say_message(self.epoch, task.id, reply))
-        self.runtime.publish(
-            m.TASK, m.task_message(self.epoch, task.id, task.rev, task.state, task.title, ask)
-        )
+        message = m.task_message(self.epoch, task.id, task.rev, task.state, task.title, ask)
+        self._way_out.send_task(message, self.runtime.publish)
 
     def _answer_asks(self) -> None:
         """Answers what was heard to its end, or sets a time by which to do so."""

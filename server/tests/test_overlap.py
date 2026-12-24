@@ -303,7 +303,7 @@ def test_words_of_a_settled_number_start_nothing():
     assert s.said[-1] == UNHEARD
 
 
-def test_a_given_up_sentence_of_a_settled_number_starts_nothing():
+def test_a_given_up_sentence_may_still_go_on():
     async def scene(s):
         await s.say("make it a bar chart")
         await s.say("um the", utterance="u2", final=False)
@@ -318,8 +318,7 @@ def test_a_given_up_sentence_of_a_settled_number_starts_nothing():
         first=2.0,
         seconds=30,
     )
-    assert len(s.actions) == s.before
-    assert s.said[-1] == UNHEARD
+    assert len(s.actions) == s.before + 1
 
 
 def test_speech_right_after_resume_keeps_its_number():
@@ -461,3 +460,55 @@ def test_side_talk_that_follows_a_forgotten_sentence_is_answered():
 
     s = play(scene, seconds=30)
     assert tasks(s)[-1] == ("ignored", 1)
+
+
+# ---- Words that go on while newer ones end the work
+
+
+def answers(s, ask):
+    return [data["state"] for _, topic, data in s.events if topic == m.TASK and data["ask"] == ask]
+
+
+@pytest.mark.parametrize("rest", ["please", "please and make it blue", ""])
+def test_words_still_spoken_at_never_mind_get_an_answer_of_their_own(rest):
+    """The device spares them, so the end of the newer number does not settle theirs."""
+
+    async def scene(s):
+        await s.say("make it a bar", final=False)
+        await asyncio.sleep(0.5)
+        s.session.typed(m.Typed(1, "never mind", 2))
+        s.ask = 2
+        await asyncio.sleep(1)
+        assert answers(s, 1) == ["working"]  # not before the person has finished
+        await s.say(f"make it a bar {rest}".strip())
+
+    s = play(scene, then=BAR + "done", seconds=20)
+    assert answers(s, 2)[-1] == "failed"
+    assert answers(s, 1) == ["working", "ignored"]
+
+
+def test_finished_words_get_no_second_answer():
+    async def scene(s):
+        await s.say("make it a bar chart")
+        await asyncio.sleep(0.5)
+        s.session.typed(m.Typed(1, "never mind", 2))
+        s.ask = 2
+
+    s = play(scene, first=0.2, then=BAR + "wait", seconds=20)
+    assert "ignored" not in answers(s, 1)
+
+
+def test_never_mind_also_closes_the_request_that_was_worked_on_under_its_number():
+    """The first step comes when "never" was read too, so it names that number. ``ignored`` only answers one."""
+
+    async def scene(s):
+        for ask, words, final in ((1, "make it a bar chart", True), (2, "never", False)):
+            s.session.control(m.Control(1, "asked", ask))
+            s.session.heard(m.WordUpdate(f"u{ask}", words, final))
+        s.numbered.add("u2")
+        await asyncio.sleep(1)
+        await s.say("never mind", utterance="u2")
+
+    s = play(scene, [BAR + "wait"], then="wait", first=0.1, seconds=60)
+    assert s.labels == ["Bar"]
+    assert tasks(s)[-1] == ("failed", 2)

@@ -21,6 +21,7 @@ from semafore.provider import ChatProvider, ChatRequest, ToolCall
 from . import messages as m
 from . import newer
 from .checker import Checker
+from .guests import Guests
 from .joining import Part
 from .models import ActionModel
 from .ordering import AfterHello, InOrder, Newest
@@ -102,10 +103,19 @@ class _SdkRuntime:
             log.info("not started, the connection is gone: %s", type(error).__name__)
 
 
+class MaximusAgent(sf.Agent):
+    """The agent, and which sessions it serves. The door has to know both."""
+
+    guests: Guests
+
+
 class Connections:
     """The live sessions of one server, and those whose connection was just lost."""
 
-    def __init__(self, model: ActionModel, checker: Checker | None, options: Options | None) -> None:
+    def __init__(
+        self, model: ActionModel, checker: Checker | None, options: Options | None, guests: Guests
+    ) -> None:
+        self._guests = guests
         self._model = model
         self._checker = checker
         self._options = options
@@ -117,10 +127,12 @@ class Connections:
         """The connection of a runtime session, if it is still open."""
         return self._open.get(session_id)
 
-    def get(self, ctx: sf.Context) -> _Connection:
-        """The connection of a runtime session, made on its first message."""
+    def get(self, ctx: sf.Context) -> _Connection | None:
+        """The connection of a runtime session, or ``None`` if it went around the door."""
         found = self._open.get(ctx.session_id)
         if found is None:
+            if not self._guests.knows(ctx.session_id):
+                return None
             # First, because it fails if the session has just ended. Then nothing may be kept.
             ctx.spawn(self.jobs["watch"], lane="perception", survives="detach")
             runtime = _SdkRuntime(ctx, self.jobs)
@@ -128,9 +140,8 @@ class Connections:
             found = self._open[ctx.session_id] = _Connection(live)
         return found
 
-    def hello(self, ctx: sf.Context, hello: m.Hello) -> None:
+    def hello(self, ctx: sf.Context, connection: _Connection, hello: m.Hello) -> None:
         """Starts afresh, or continues the session whose connection was lost."""
-        connection = self.get(ctx)
         earlier = self._take(hello.resume) if hello.resume else None
         if earlier is not None:
             connection.live = earlier
@@ -205,23 +216,26 @@ def build_agent(
     check_model: ActionModel | None = None,
     speech: SpeechSource | None = None,
     options: Options | None = None,
-) -> sf.Agent:
+) -> MaximusAgent:
     """The agent that ``semafore`` serves."""
+    guests = Guests()
     checker = Checker(check_model) if check_model is not None else None
     if speech is not None and not speech.live:
         # Without words while the person speaks, a long sentence must not be taken for a noise.
         options = replace(options or Options(), no_words=60.0)
-    connections = Connections(model, checker, options)
+    connections = Connections(model, checker, options, guests)
 
     def heard(ctx: sf.Context, part: Part) -> None:
         try:
             connection = connections.get(ctx)
         except RuntimeError:
             return  # the end of speech that the end of its session cut off
-        connection.early.run(lambda: connection.live.spoken(part))
+        if connection is not None:
+            connection.early.run(lambda: connection.live.spoken(part))
 
     extra = {**newer.picture_limits(), **(speech.options(heard) if speech is not None else {})}
-    agent = sf.Agent("maximus", PythonModel(_NoChat()), **extra)
+    agent = MaximusAgent("maximus", PythonModel(_NoChat()), **extra)
+    agent.guests = guests
 
     async def work(ctx: sf.TaskContext, turn: int) -> None:
         if found := connections.find(ctx.session_id):
@@ -248,8 +262,12 @@ def build_agent(
     async def on_message(ctx: sf.Context, change: sf.Change) -> None:
         connection = connections.get(ctx)
         track = change.key.removeprefix("obs.")
+        if connection is None:
+            if track == m.HELLO_TRACK:
+                log.warning("did not answer a session that did not come through the door")
+            return
         if track == m.HELLO_TRACK:
-            _safely(connection, lambda v: connections.hello(ctx, m.parse_hello(v)), change)
+            _safely(connection, lambda v: connections.hello(ctx, connection, m.parse_hello(v)), change)
             connection.early.open()
             return
         connection.early.run(partial(in_turn, connection, track, change))
@@ -277,7 +295,7 @@ def build_agent(
     async def on_picture(ctx: sf.Context, change: sf.Change) -> None:
         connection = connections.get(ctx)
         image = ctx.image(m.SCREEN_TRACK)
-        if image is None:
+        if image is None or connection is None:
             return
         if connection.newest.setdefault(m.SCREEN_TRACK, Newest()).is_new(image.seq):
             frame = Frame(image.seq, image.captured_at_ms, 1, image.media_type, image.data)
