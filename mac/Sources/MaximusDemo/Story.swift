@@ -7,6 +7,7 @@ public enum PersonMove: Sendable, Equatable {
     case takeOver
     case stop
     case removeDrawing(String)
+    case clearDrawings
     /// Played only when nobody is there to answer. Otherwise the demo waits for a real press.
     case sayYes
 }
@@ -146,9 +147,7 @@ public struct Chapter: Sendable, Identifiable {
                 .person(.removeDrawing("mark 4")),
                 .caption("You remove one with its X. “Clear that” removes the rest."),
                 .pause(1600),
-                .task("Clearing"),
-                .act("clear", ["kind": "clear"]),
-                .task("Cleared", state: "done"),
+                .person(.clearDrawings),
                 .pause(900),
             ]),
         Chapter(
@@ -203,6 +202,9 @@ public struct Chapter: Sendable, Identifiable {
             words: ["offline", "connection"], setUp: withBars,
             steps: [
                 .caption("The connection drops half way. Nothing runs while it is gone."),
+                .person(.talk),
+                .hear("Put the legend at the top", overMs: 1500),
+                .untilHeard,
                 .task("Moving the legend to the top"),
                 click("Legend top"),
                 .pause(200),

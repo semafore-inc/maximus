@@ -28,6 +28,7 @@ import Observation
     @ObservationIgnored private var task = 0
     @ObservationIgnored private var rev = 1
     @ObservationIgnored private var sent = 0
+    @ObservationIgnored private var lastFrame = 0
     @ObservationIgnored private var names: [String: String] = [:]
     @ObservationIgnored private var proposals: [String: [String: JSONValue]] = [:]
     @ObservationIgnored private var waitingFor: Set<String> = []
@@ -200,7 +201,7 @@ import Observation
         waitingFor.insert(id)
         var all = fields
         all["id"] = .string(id)
-        all["frame"] = .number(Double(pictures))
+        all["frame"] = .number(Double(lastFrame))
         all["display"] = 1
         onEvent?(.action(marked(all, epoch: epoch, rev: rev)))
     }
@@ -255,6 +256,9 @@ import Observation
             steps: quiet))
     }
 
-    public func send(_ frame: CapturedFrame) { pictures += 1 }
+    public func send(_ frame: CapturedFrame) {
+        pictures += 1
+        lastFrame = frame.number
+    }
     public func send(samples: [Float]) {}
 }

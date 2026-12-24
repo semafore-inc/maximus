@@ -51,6 +51,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var lastPointer: UInt64?
     @ObservationIgnored private var restingPointer = 0
     @ObservationIgnored private var readings: [String: ControlReading] = [:]
+    @ObservationIgnored private var checks: [String: TargetCheck] = [:]
+    /// The check behind the question on the screen.
+    @ObservationIgnored private var asked: TargetCheck?
+    @ObservationIgnored private var watching = 0
     /// Goes up whenever everything is let go, so checks and results from before are ignored.
     @ObservationIgnored private var round = 0
 
@@ -255,13 +259,21 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             let next = waiting.removeFirst()
             guard !hasFailed else { continue }
             do {
-                try core.handle(next, nowMs: clock.nowMs).forEach(carryOut)
+                let effects = try core.handle(next, nowMs: clock.nowMs)
+                if case .targetChecked(let id, _) = next, effects.contains(where: \.isQuestion) { asked = checks[id] }
+                effects.forEach(carryOut)
+                // The Rust core answers like this, and only like this, once it has failed inside.
+                if effects == [.releaseAll] { fail("The safety core stopped working") }
             } catch {
-                hasFailed = true
-                endEverything()
-                note("The safety core gave an answer that could not be read: \(error)")
+                fail("The safety core gave an answer that could not be read: \(error)")
             }
         }
+    }
+
+    private func fail(_ reason: String) {
+        hasFailed = true
+        endEverything()
+        note(reason)
     }
 
     private func carryOut(_ effect: CoreEffect) {
@@ -274,7 +286,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .clear(let ids):
             drawings.removeAll { ids?.contains($0.id) ?? true }
         case .releaseAll: letGo()
-        case .approvalShow(let approval): self.approval = approval
+        case .approvalShow(let approval):
+            self.approval = approval
+            watchQuestion()
         case .approvalHide(let id): if approval?.id == id { approval = nil }
         case .bar(let state, let text): show(state, text)
         case .say(let text): reply = text
@@ -304,20 +318,36 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             guard let self, round == started else { return }
             targets.read(check) { [weak self] reading in
                 guard let self, round == started else { return }
+                checks = [check.id: check]
                 readings[check.id] = reading
                 tell(.targetChecked(id: check.id, reading))
             }
         }
     }
 
+    /// While a question waits, the control is read again every second. If the person edits the message, the core sees it
+    /// and replaces the card, so the card always shows what a yes would do now.
+    private func watchQuestion() {
+        watching += 1
+        let turn = watching
+        clock.at(clock.nowMs + 1000) { [weak self] in
+            guard let self, watching == turn, approval != nil, let asked else { return }
+            targets.read(asked) { [weak self] reading in
+                guard let self, watching == turn, approval != nil else { return }
+                if reading != readings[asked.id] {
+                    readings[asked.id] = reading
+                    tell(.targetChecked(id: asked.id, reading))
+                }
+                if watching == turn { watchQuestion() }
+            }
+        }
+    }
+
     private func perform(_ id: String, _ action: Action) {
         let reading = readings.removeValue(forKey: id)
-        let started = round
         if action.point != nil { cursor?.clicks += 1 }
-        input.perform(action, expecting: reading) { [weak self] outcome in
-            guard let self, round == started else { return }
-            tell(.performed(id: id, outcome))
-        }
+        // Reported even after everything was let go: the core has to know whether some of it had happened.
+        input.perform(action, expecting: reading) { [weak self] in self?.tell(.performed(id: id, $0)) }
     }
 
     private func capture(_ on: Bool) {

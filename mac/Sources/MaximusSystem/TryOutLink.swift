@@ -32,7 +32,7 @@ import Observation
 
     public func connect() { onEvent?(.connection(up: true)) }
 
-    public func run(_ step: TryOutStep) {
+    private func run(_ step: TryOutStep) {
         guard !isBusy else { return }
         isBusy = true
         task = UUID().uuidString
@@ -123,6 +123,7 @@ import Observation
             session?.setMicrophone(on: false)
             end("Stopped.")
         case "maximus.typed":
+            if let step = TryOutStep.allCases.first(where: { $0.words == payload["text"]?.string }) { return run(step) }
             task = UUID().uuidString
             send(state: "done", title: "")
             onEvent?(.say(marked(["text": "There is no server yet, so I cannot answer. Settings has things to try."])))

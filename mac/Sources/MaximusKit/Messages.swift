@@ -167,10 +167,13 @@ public struct ControlReading: Sendable, Hashable {
     public var to: Place?
     /// The window's title.
     public var window: String?
+    /// What the control holds now. Never read from a field that hides what is typed.
+    public var value: String?
     /// From the window: for a message, its recipient, subject, attachments and words.
     public var context: [Detail]
 
-    public init(at: Place, to: Place? = nil, window: String? = nil, context: [Detail] = []) {
+    public init(at: Place, to: Place? = nil, window: String? = nil, value: String? = nil, context: [Detail] = []) {
+        self.value = value
         self.at = at
         self.to = to
         self.window = window
@@ -182,6 +185,7 @@ public struct ControlReading: Sendable, Hashable {
     var json: [String: JSONValue?] {
         at.fields.merging([
             "to": to.map { .fields($0.fields) }, "window": window.map(JSONValue.string),
+            "value": value.map(JSONValue.string),
             "context": context.isEmpty ? nil : .array(context.map(\.json)),
         ]) { $1 }
     }
@@ -206,5 +210,8 @@ public struct Detail: Sendable, Hashable {
 /// What came of carrying out one action.
 public enum Outcome: Sendable, Equatable {
     case done
+    /// Nothing was carried out.
     case failed(String)
+    /// Stop, a takeover or a lost connection ended it. `partial` is true if some of it had already happened.
+    case cut(partial: Bool)
 }

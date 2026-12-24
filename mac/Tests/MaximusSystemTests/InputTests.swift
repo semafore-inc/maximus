@@ -111,7 +111,7 @@ struct InputTests {
             usleep(50_000)
             runner.cut()
         }
-        #expect(end == .cut)
+        #expect(end == .cut(partial: true))
         #expect(events.steps.contains(.release(.left, .zero, clicks: 1)))
         #expect(events.steps.contains(.keyUp(1, [])))
         let count = events.steps.count

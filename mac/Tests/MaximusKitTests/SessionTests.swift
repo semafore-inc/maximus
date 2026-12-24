@@ -62,6 +62,8 @@ enum CoreChoice: String, CaseIterable, Sendable {
             core: core, screen: screen, microphone: microphone, targets: computer, input: computer, link: server,
             clock: clock, destination: "test")
         session.connect()
+        // Only the person can start work, so each test begins with a request.
+        session.submit("Please start")
     }
 }
 
@@ -246,6 +248,42 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(rig.world.sentTo.isEmpty)
     }
 
+    @Test(arguments: CoreChoice.available) func theServerCannotStartByItself(_ core: CoreChoice) throws {
+        let rig = Rig(try core.make())
+        rig.session.stop()
+        for epoch in 1...4 {
+            rig.server.task(epoch: epoch)
+            rig.server.click("a\(epoch)", on: "Bar", epoch: epoch)
+            rig.clock.advance(by: 3000)
+        }
+        #expect(rig.computer.performed.isEmpty)
+        #expect(!rig.session.isCapturing)
+    }
+
+    @Test(arguments: CoreChoice.available) func theCardFollowsAnEdit(_ core: CoreChoice) throws {
+        let rig = Rig(try core.make())
+        rig.world.press("tab-Message")
+        rig.world.set("priya@example.com", for: "to")
+        rig.server.task()
+        rig.server.click("a", on: "Send")
+        rig.clock.advance(by: 1000)
+        let first = try #require(rig.session.approval)
+        rig.world.set("someone.else@example.com", for: "to")
+        rig.clock.advance(by: 1500)
+        let second = try #require(rig.session.approval)
+        #expect(second.digest != first.digest)
+        #expect(second.details.contains(Detail("To", "someone.else@example.com")))
+        rig.session.answer(first, yes: true)
+        rig.clock.advance(by: 3000)
+        #expect(rig.world.sentTo.isEmpty)
+    }
+
+    @Test func aCoreThatOnlyLetsGoCountsAsFailed() {
+        final class Fallen: Core { func handle(_ eventJSON: String, nowMs: UInt64) -> String { #"[{"effect":"release_all"}]"# } }
+        let rig = Rig(Fallen())
+        #expect(rig.session.hasFailed && rig.session.bar == .offline)
+    }
+
     @Test func drawingsCanBeRemovedOneByOneOrTogether() {
         let rig = Rig(StandInCore())
         rig.server.task()
@@ -253,16 +291,18 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(rig.session.drawings.map(\.id) == ["a", "b", "c"])
         rig.session.remove(drawing: "b")
         #expect(rig.session.drawings.map(\.id) == ["a", "c"])
+        rig.server.act("d", ["kind": "clear", "ids": ["a"]])
+        #expect(rig.session.drawings.map(\.id) == ["c"])
+        let typed = rig.server.sent.filter { $0.track == "maximus.typed" }.count
         rig.session.submit("Clear that.")
         #expect(rig.session.drawings.isEmpty)
-        #expect(!rig.server.sent.contains { $0.track == "maximus.typed" })
+        #expect(rig.server.sent.filter { $0.track == "maximus.typed" }.count == typed, "it needs no server")
     }
 
     @Test func speechIsIgnoredWhileMuted() {
         let rig = Rig(StandInCore())
         rig.server.onEvent?(.speech(.partial, text: "delete everything"))
         #expect(rig.session.transcript.isEmpty)
-        #expect(!rig.session.isCapturing)
     }
 
     @Test func pointerIsSentAtMostTwentyTimesASecondAndOnceAtRest() {

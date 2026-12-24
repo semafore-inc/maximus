@@ -109,19 +109,21 @@ public struct SettingsView: View {
             Text("Off means that Maximus only uses its practice window.").font(.callout).foregroundStyle(.secondary)
         }
         if let problem = model.problem { Label(problem, systemImage: "exclamationmark.triangle") }
-        if let live = model.live { TryOutView(tryOut: live.tryOut) }
+        if let live = model.live { TryOutView(tryOut: live.tryOut) { live.session.submit($0.words) } }
     }
 }
 
 struct TryOutView: View {
     let tryOut: any TryingOut
+    /// Each button is a request from the person, just as if they had typed its words.
+    let ask: (TryOutStep) -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Try each part").font(.headline)
             Text("For the last three, put the pointer over a control in another app. Maximus waits 3 seconds first.")
                 .font(.callout).foregroundStyle(.secondary)
             ForEach(TryOutStep.allCases) { step in
-                Button(step.words) { tryOut.run(step) }.disabled(tryOut.isBusy)
+                Button(step.words) { ask(step) }.disabled(tryOut.isBusy)
             }
             Text(tryOut.outcome).font(.callout).textSelection(.enabled)
             if let picture = tryOut.picture {

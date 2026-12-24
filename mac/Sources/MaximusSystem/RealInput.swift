@@ -120,7 +120,7 @@ public final class RealEvents: EventPosting, @unchecked Sendable {
                     switch result {
                     case .finished: reply(.done)
                     case .changed: reply(.failed("the control changed"))
-                    case .cut: reply(.failed("cut off"))
+                    case .cut(let partial): reply(.cut(partial: partial))
                     }
                 }
             })

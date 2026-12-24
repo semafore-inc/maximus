@@ -29,18 +29,21 @@ public final class InputRunner: @unchecked Sendable {
         let started = lock.withLock { round }
         queue.async { [self] in
             guard isStillRight() else { return done(.changed) }
+            var sent = 0
             for step in steps {
                 if case .wait(let ms) = step {
                     usleep(UInt32(ms) * 1000)
-                } else if !send(step, started) {
-                    return done(.cut)
+                } else if send(step, started) {
+                    sent += 1
+                } else {
+                    return done(.cut(partial: sent > 0))
                 }
             }
-            done(lock.withLock { round == started } ? .finished : .cut)
+            done(.finished)
         }
     }
 
-    public enum End: Sendable { case finished, changed, cut }
+    public enum End: Sendable, Equatable { case finished, changed, cut(partial: Bool) }
 
     /// Ends every run and lets go of whatever is held down.
     public func cut() {

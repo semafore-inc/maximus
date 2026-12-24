@@ -19,5 +19,4 @@ public enum TryOutStep: String, CaseIterable, Sendable, Identifiable {
     var outcome: String { get }
     var picture: CGImage? { get }
     var isBusy: Bool { get }
-    func run(_ step: TryOutStep)
 }

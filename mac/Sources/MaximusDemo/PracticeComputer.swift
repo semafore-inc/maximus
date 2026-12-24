@@ -7,6 +7,8 @@ import MaximusKit
     public let world: PracticeWorld
     private let clock: any SessionClock
     private var round = 0
+    /// Answers for typing that is still going on.
+    private var typing: (@MainActor (Outcome) -> Void)?
     /// Every action that reached the world, for tests.
     public private(set) var performed: [Action] = []
     public private(set) var releases = 0
@@ -42,7 +44,8 @@ import MaximusKit
         case .type:
             guard let focus = world.focus else { return reply(.failed("nothing has the focus")) }
             performed.append(action)
-            type(action, Array(action.text ?? ""), into: focus, round: round, reply: reply)
+            typing = reply
+            type(action, Array(action.text ?? ""), into: focus, round: round)
         default: reply(.failed("the practice window cannot do this"))
         }
     }
@@ -50,21 +53,28 @@ import MaximusKit
     public func releaseAll() {
         round += 1
         releases += 1
+        let reply = typing
+        typing = nil
+        reply?(.cut(partial: true))
     }
 
     /// A few letters at a time, so that Stop and a takeover can cut it short.
     private func type(
-        _ action: Action, _ rest: [Character], into focus: String, round started: Int,
-        reply: @escaping @MainActor (Outcome) -> Void
+        _ action: Action, _ rest: [Character], into focus: String, round started: Int
     ) {
         unfinished[action.id] = rest.isEmpty ? nil : String(rest)
         guard round == started else { return }
-        guard !rest.isEmpty else { return reply(.done) }
+        guard !rest.isEmpty else {
+            let reply = typing
+            typing = nil
+            reply?(.done)
+            return
+        }
         world.set((world.text[focus] ?? "") + String(rest.prefix(3)), for: focus)
         unfinished[action.id] = String(rest.dropFirst(3))
         clock.at(clock.nowMs + 25) { [weak self] in
             guard let self, round == started else { return }
-            type(action, Array(rest.dropFirst(3)), into: focus, round: started, reply: reply)
+            type(action, Array(rest.dropFirst(3)), into: focus, round: started)
         }
     }
 }

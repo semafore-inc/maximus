@@ -35,6 +35,8 @@ public final class StandInCore: Core {
     private var paused = false
     private var lastInput: UInt64 = 0
     private var speaking = false
+    /// Only the person opens a request. While none is open, the server is ignored.
+    private var isOpen = false
     private var online = true
     private var capturing = false
     private var lastEscape: UInt64?
@@ -78,19 +80,22 @@ public final class StandInCore: Core {
         case "performed": return onPerformed(event)
         case "user_input": return onUserInput(now)
         case "speech":
-            speaking = event["state"]?.string != "ended"
-            return captureNeeded()
+            return onSpeech(event["state"]?.string ?? "ended")
         case "typed":
             guard online, let text = event["text"]?.string else { return [] }
             let on = capturing ? [] : [CoreEffect.capture(on: true)]
             capturing = true
+            isOpen = true
+            if let last = task, ["done", "failed"].contains(last.state) { task = nil }
             return [send("maximus.typed", ["text": .string(text)])] + on
         case "stop": return stop()
         case "escape":
             defer { lastEscape = now }
             guard let last = lastEscape, now - last <= 1000 else { return [] }
             return stop()
-        case "resume": return paused ? resume() : []
+        case "resume":
+            isOpen = true
+            return paused ? resume() : []
         case "approval": return onApproval(event)
         case "connection": return onConnection(event["up"]?.bool ?? false, resume: event["resume"])
         case "clear_memory": return [send("maximus.control", ["event": "clear_memory"])]
@@ -110,14 +115,31 @@ public final class StandInCore: Core {
         return messageEpoch >= epoch
     }
 
+    /// Speech that was already under way at Stop does not open a request: only new speech does.
+    private func onSpeech(_ state: String) -> [CoreEffect] {
+        if state == "started" {
+            isOpen = true
+            // A new request. The end of the last one says nothing about it.
+            if let last = task, ["done", "failed"].contains(last.state) { task = nil }
+        }
+        speaking = state != "ended" && isOpen
+        closeIfFinished()
+        return captureNeeded()
+    }
+
+    private func closeIfFinished() {
+        if let task, ["done", "failed"].contains(task.state), !speaking { isOpen = false }
+    }
+
     private func onTask(_ message: JSONValue?) -> [CoreEffect] {
-        guard let message, isCurrent(message), let id = message["task"]?.string, let rev = message["rev"]?.int,
+        guard isOpen, let message, isCurrent(message), let id = message["task"]?.string, let rev = message["rev"]?.int,
             let state = message["state"]?.string
         else { return [] }
         if let task, task.id == id, rev < task.rev { return [] }
         epoch = message["epoch"]?.int ?? epoch
         let changed = task.map { $0.id != id || $0.rev != rev } ?? false
         task = TaskState(id: id, rev: rev, state: state, title: message["title"]?.string ?? "")
+        closeIfFinished()
         return (changed ? cancelJobs(status: "stale") : []) + captureNeeded()
     }
 
@@ -127,7 +149,7 @@ public final class StandInCore: Core {
             return [result(id, "refused")]
         }
         guard !seen.contains(action.id) else { return [] }
-        guard online, let task, action.epoch == epoch, action.task == task.id, action.rev == task.rev else {
+        guard online, isOpen, let task, action.epoch == epoch, action.task == task.id, action.rev == task.rev else {
             return [result(action.id, "stale")]
         }
         seen.insert(action.id)
@@ -156,6 +178,12 @@ public final class StandInCore: Core {
         let job = jobs[index]
         let verdict = Rules.judge(job.action, event)
         switch (job.stage, verdict) {
+        case (.approving(let digest), .ask(let approval)):
+            // Read again while the card was open. A changed message gets a new card.
+            guard digest != approval.digest else { return [] }
+            jobs[index].stage = .approving(digest: approval.digest)
+            return [.approvalShow(approval)]
+        case (.approving, _): return [.approvalHide(id: id)] + finish(index, "stale")
         case (.checking, .refuse), (.rechecking, .refuse): return finish(index, "refused")
         case (.checking, .missing), (.rechecking, .missing): return finish(index, "failed")
         case (.checking, .ask) where job.action.fromPartial && speaking:
@@ -179,7 +207,7 @@ public final class StandInCore: Core {
         guard let id = event["id"]?.string,
             let index = jobs.firstIndex(where: { $0.action.id == id && $0.stage == .performing })
         else { return [] }
-        return finish(index, event["ok"]?.bool == true ? "done" : "failed")
+        return finish(index, event["ok"]?.bool == true ? "done" : event["partial"]?.bool == true ? "unknown" : "failed")
     }
 
     private func onApproval(_ event: JSONValue) -> [CoreEffect] {
@@ -237,6 +265,7 @@ public final class StandInCore: Core {
         task = nil
         paused = false
         speaking = false
+        isOpen = false
         capturing = false
         lastEscape = nil
         return [.releaseAll] + dropped + [.capture(on: false), send("maximus.control", ["event": "stop"])]

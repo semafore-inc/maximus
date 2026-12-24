@@ -39,6 +39,8 @@ public enum CoreEvent: Sendable, Equatable {
         case .performed(let id, .done): ["event": "performed", "id": .string(id), "ok": true]
         case .performed(let id, .failed(let reason)):
             ["event": "performed", "id": .string(id), "ok": false, "reason": .string(reason)]
+        case .performed(let id, .cut(let partial)):
+            ["event": "performed", "id": .string(id), "ok": false, "reason": "cut_off", "partial": .bool(partial)]
         case .frame(let frame, let display):
             ["event": "frame", "frame": .number(Double(frame)), "display": .number(Double(display))]
         case .userInput(let source): ["event": "user_input", "source": .string(source.rawValue)]
@@ -173,6 +175,8 @@ public enum CoreEffect: Sendable, Equatable {
         case .epoch: "epoch"
         }
     }
+
+    var isQuestion: Bool { if case .approvalShow = self { true } else { false } }
 
     /// Accepts a list of name and value pairs, or an object, whose names are then sorted.
     private static func details(_ json: JSONValue?) -> [Detail] {

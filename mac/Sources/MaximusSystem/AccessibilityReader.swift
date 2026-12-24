@@ -28,7 +28,7 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
         let window = control.window
         return ControlReading(
             at: control.place, to: end.map { Element.at($0)?.control.place ?? Place(found: false) },
-            window: window?.string(kAXTitleAttribute),
+            window: window?.string(kAXTitleAttribute), value: control.openText,
             context: control.isPressable ? window.map(WindowReader.context) ?? [] : [])
     }
 }
@@ -118,6 +118,12 @@ struct Element {
         return string(kAXPlaceholderValueAttribute) ?? string(kAXHelpAttribute) ?? ""
     }
 
+    /// What a text field holds, unless it hides it.
+    var openText: String? {
+        guard role.contains("Text") || role == "AXComboBox", role != "AXStaticText", place.secure == false else { return nil }
+        return string(kAXValueAttribute).map(WindowReader.shortened)
+    }
+
     var place: Place {
         var pid: pid_t = 0
         guard AXUIElementGetPid(ax, &pid) == .success else { return Place(found: false) }
@@ -140,7 +146,7 @@ enum WindowReader {
         var found: [Detail] = []
         var seen = 0
         while !waiting.isEmpty {
-            guard seen < 600, Date() < deadline else {
+            guard seen < 600, found.count < 40, Date() < deadline else {
                 return found + [Detail("Not read", "This window has more in it than Maximus could read in time")]
             }
             let next = waiting.removeFirst()
@@ -156,6 +162,12 @@ enum WindowReader {
             let value = element.string(kAXValueAttribute)
         else { return nil }
         let label = element.label
-        return Detail(label.isEmpty || label == value ? "Text" : label, value)
+        return Detail(label.isEmpty || label == value ? "Text" : label, shortened(value))
+    }
+
+    /// The core takes events of up to 1 MiB. Text that is cut always says so, and by how much.
+    static func shortened(_ text: String) -> String {
+        let limit = 8000
+        return text.count <= limit ? text : text.prefix(limit) + "... (\(text.count - limit) more characters are not shown)"
     }
 }

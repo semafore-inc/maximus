@@ -31,6 +31,7 @@ import MaximusStandIn
         case .takeOver: session.personUsed(.mouse)
         case .stop: session.stop()
         case .removeDrawing(let name): server.id(of: name).map(session.remove(drawing:))
+        case .clearDrawings: session.submit("Clear that")
         case .sayYes: session.approval.map { session.answer($0, yes: true) }
         }
     }
