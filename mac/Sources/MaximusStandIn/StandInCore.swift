@@ -7,7 +7,7 @@ import MaximusKit
 /// reviewed as a safety boundary, and it cannot give the permit that real input asks for.
 public final class StandInCore: Core {
     private enum Stage: Equatable {
-        case settling(until: UInt64)
+        case waiting(until: UInt64)
         case checking
         case approving(digest: String)
         case rechecking(digest: String)
@@ -52,6 +52,7 @@ public final class StandInCore: Core {
     public func handle(_ eventJSON: String, nowMs now: UInt64) -> String {
         guard let event = try? JSONValue(parsing: eventJSON), let name = event["event"]?.string else { return "[]" }
         var out = effects(name, event, now)
+        out += startNext(now)
         let bar = barEffect()
         if bar != lastBar, name != "settings" {
             lastBar = bar
@@ -83,7 +84,7 @@ public final class StandInCore: Core {
             defer { lastEscape = now }
             guard let last = lastEscape, now - last <= 1000 else { return [] }
             return stop()
-        case "resume": return paused ? resume(now) : []
+        case "resume": return paused ? resume() : []
         case "approval": return onApproval(event)
         case "connection": return onConnection(event["up"]?.bool ?? false)
         case "clear_memory": return [send("maximus.control", ["event": "clear_memory"])]
@@ -126,12 +127,18 @@ public final class StandInCore: Core {
         seen.insert(action.id)
         if action.kind == .clear { return [.clear(ids: action.ids), result(action.id, "done")] }
         if action.kind.isDrawing { return [.draw(action), result(action.id, "done")] }
-        if Rules.needsSettling(action), editWait > 0 {
-            jobs.append(Job(action: action, stage: .settling(until: now + editWait)))
-            return [.wake(atMs: now + editWait)]
+        let ready = Rules.needsSettling(action) ? now + editWait : now
+        jobs.append(Job(action: action, stage: .waiting(until: ready)))
+        return ready > now ? [.wake(atMs: ready)] : []
+    }
+
+    /// One action at a time, in the order they came.
+    private func startNext(_ now: UInt64) -> [CoreEffect] {
+        guard !paused, online, let first = jobs.first, case .waiting(let until) = first.stage, now >= until else {
+            return []
         }
-        jobs.append(Job(action: action, stage: .checking))
-        return paused ? [] : [check(action)]
+        jobs[0].stage = .checking
+        return [check(first.action)]
     }
 
     // MARK: From the app
@@ -145,6 +152,9 @@ public final class StandInCore: Core {
         switch (job.stage, verdict) {
         case (.checking, .refuse), (.rechecking, .refuse): return finish(index, "refused")
         case (.checking, .missing), (.rechecking, .missing): return finish(index, "failed")
+        case (.checking, .ask) where job.action.fromPartial && speaking:
+            // Nothing consequential starts from an unfinished sentence.
+            return finish(index, "refused")
         case (.checking, .ask(let approval)):
             jobs[index].stage = .approving(digest: approval.digest)
             return [.approvalShow(approval)]
@@ -183,29 +193,18 @@ public final class StandInCore: Core {
         guard !paused else { return [wake] }
         paused = true
         let interrupted = jobs.filter { $0.stage == .performing }.map { result($0.action.id, "unknown") }
-        jobs = jobs.filter { $0.stage != .performing }.map { Job(action: $0.action, stage: Self.restarted($0.stage)) }
+        // Anything already checked is checked again afterwards, because the person may have changed the screen.
+        jobs = jobs.filter { $0.stage != .performing }.map { Job(action: $0.action, stage: .waiting(until: now)) }
         return [.releaseAll] + interrupted + [send("maximus.control", ["event": "takeover"]), wake]
     }
 
-    private static func restarted(_ stage: Stage) -> Stage {
-        if case .rechecking = stage { .checking } else { stage }
-    }
-
-    private func resume(_ now: UInt64) -> [CoreEffect] {
+    private func resume() -> [CoreEffect] {
         paused = false
         return [send("maximus.control", ["event": "resume"])]
-            + jobs.filter { $0.stage == .checking }.map { check($0.action) }
     }
 
     private func onTick(_ now: UInt64) -> [CoreEffect] {
-        var out: [CoreEffect] = []
-        if paused, now >= lastInput + resumeAfter { out += resume(now) }
-        for index in jobs.indices {
-            guard case .settling(let until) = jobs[index].stage, now >= until else { continue }
-            jobs[index].stage = .checking
-            if !paused { out.append(check(jobs[index].action)) }
-        }
-        return out
+        paused && now >= lastInput + resumeAfter ? resume() : []
     }
 
     private func onConnection(_ up: Bool) -> [CoreEffect] {

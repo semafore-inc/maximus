@@ -1,0 +1,309 @@
+import CoreGraphics
+import Foundation
+import Observation
+
+/// Maximus's own cursor. It is a drawing, not the person's pointer.
+public struct OwnCursor: Sendable, Equatable {
+    public var point: ScreenPoint
+    public var display: Int
+    public var travelMs: UInt64
+    public var clicks = 0
+}
+
+public struct Drawing: Sendable, Equatable, Identifiable {
+    public let action: Action
+    public var id: String { action.id }
+}
+
+/// Joins the core to the screen, the microphone, the input and the server. It decides nothing about safety: it gives
+/// the core events and carries out the effects in order.
+@MainActor @Observable public final class Session {
+    // What the windows show.
+    public private(set) var bar = BarState.offline
+    public private(set) var barText = "Not connected. Nothing is running"
+    public private(set) var transcript = ""
+    public private(set) var reply = ""
+    public private(set) var approval: Approval?
+    public private(set) var drawings: [Drawing] = []
+    public private(set) var cursor: OwnCursor?
+    public private(set) var microphone = MicrophoneState.off
+    public private(set) var isCapturing = false
+    public private(set) var atPassword = false
+    public private(set) var problem: String?
+    public private(set) var log: [String] = []
+    /// The core gave an answer that could not be read. Only a new session with a new core can go on.
+    public private(set) var hasFailed = false
+    public var destination: String
+    public var speed: ActionSpeed
+
+    @ObservationIgnored private let core: any Core
+    @ObservationIgnored private let screen: any ScreenCapturing
+    @ObservationIgnored private let mic: any MicrophoneCapturing
+    @ObservationIgnored private let targets: any TargetReading
+    @ObservationIgnored private let input: any InputPerforming
+    @ObservationIgnored private let link: any ServerLink
+    @ObservationIgnored private let clock: any SessionClock
+    @ObservationIgnored private var waiting: [CoreEvent] = []
+    @ObservationIgnored private var isHandling = false
+        @ObservationIgnored private var readings: [String: ControlReading] = [:]
+    /// Goes up whenever everything is let go, so checks and results from before are ignored.
+    @ObservationIgnored private var round = 0
+
+    public init(
+        core: any Core, screen: any ScreenCapturing, microphone: any MicrophoneCapturing, targets: any TargetReading,
+        input: any InputPerforming, link: any ServerLink, clock: any SessionClock, destination: String,
+        speed: ActionSpeed = .balanced
+    ) {
+        self.core = core
+        self.screen = screen
+        mic = microphone
+        self.targets = targets
+        self.input = input
+        self.link = link
+        self.clock = clock
+        self.destination = destination
+        self.speed = speed
+        link.onEvent = { [weak self] in self?.receive($0) }
+        screen.onFrame = { [weak self] in self?.receive($0) }
+        screen.onFailure = { [weak self] in self?.captureFailed($0) }
+        mic.onSamples = { [weak self] in self?.receive(samples: $0) }
+        mic.onFailure = { [weak self] in self?.microphoneFailed($0) }
+    }
+
+    public var words: BarWords {
+        BarWords(
+            state: bar, text: barText, transcript: transcript, microphone: microphone, approval: approval,
+            atPassword: atPassword)
+    }
+
+    public var looking: Looking {
+        guard isCapturing else { return .no }
+        return atPassword ? .resting : .yes(destination: destination)
+    }
+
+    // MARK: From the person
+
+    public func connect() { link.connect() }
+
+    /// Works without the server, and even if the core gives no answer.
+    public func stop() {
+        letGo()
+        transcript = ""
+        note("You stopped it")
+        tell(.stop)
+        // If the core did not answer, everything it would have ended is ended here.
+        if hasFailed { endEverything() }
+    }
+
+    public func escape() { tell(.escape) }
+    public func resume() { tell(.resume) }
+
+    public func submit(_ text: String) {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return }
+        switch words.lowercased().trimmingCharacters(in: .punctuationCharacters) {
+        case "stop", "cancel": stop()
+        case "clear", "clear that", "clear the drawings": clearDrawings()
+        default:
+            reply = ""
+            tell(.typed(words))
+        }
+    }
+
+    /// Only the approval card calls this, for the person's own press.
+    public func answer(_ approval: Approval, yes: Bool) {
+        guard self.approval == approval else { return }
+        note(yes ? "You said yes: \(approval.summary)" : "You said no: \(approval.summary)")
+        tell(.approval(id: approval.id, digest: approval.digest, yes: yes))
+    }
+
+    /// The person's own mouse or keyboard in another app. Never called for events Maximus made.
+    public func personUsed(_ source: InputSource) { tell(.userInput(source)) }
+
+    public func setMicrophone(on: Bool) {
+        guard on != (microphone == .on) else { return }
+        microphone = on ? (atPassword ? .resting : .on) : .off
+        if microphone == .on { mic.start() } else { mic.stop() }
+    }
+
+    public func toggleMicrophone() { setMicrophone(on: microphone != .on && microphone != .resting) }
+
+    /// While a password field has the focus, Maximus neither looks nor listens.
+    public func passwordField(focused: Bool) {
+        guard focused != atPassword else { return }
+        atPassword = focused
+        if focused {
+            if isCapturing { screen.stop() }
+            if microphone == .on {
+                microphone = .resting
+                mic.stop()
+            }
+        } else {
+            if isCapturing { screen.start() }
+            if microphone == .resting {
+                microphone = .on
+                mic.start()
+            }
+        }
+    }
+
+    public func remove(drawing id: String) { drawings.removeAll { $0.id == id } }
+    public func clearDrawings() { drawings = [] }
+    public func clearReply() { reply = "" }
+    public func clearMemory() { tell(.clearMemory) }
+
+    public func apply(_ settings: AppSettings) {
+        speed = settings.actionSpeed
+        tell(.settings(settings.core))
+    }
+
+    /// Ends everything before the app switches backends or quits.
+    public func shutDown() {
+        stop()
+        setMicrophone(on: false)
+        link.onEvent = nil
+    }
+
+    // MARK: From the server and the computer
+
+    private func receive(_ event: ServerEvent) {
+        switch event {
+        case .connection(let up): tell(.connection(up: up))
+        case .task(let message):
+            tell(.task(message))
+        case .action(let message): tell(.action(message))
+        case .say(let message): tell(.say(message))
+        case .speech(let state, let text):
+            guard microphone == .on else { return }
+            if state == .started { reply = "" }
+            transcript = state == .ended ? "" : text
+            tell(.speech(state))
+        }
+    }
+
+    private func receive(_ frame: CapturedFrame) {
+        guard isCapturing, !atPassword, !hasFailed else { return }
+        tell(.frame(frame.number, display: frame.display))
+        link.send(frame)
+    }
+
+    private func receive(samples: [Float]) {
+        guard microphone == .on, bar != .offline else { return }
+        link.send(samples: samples)
+    }
+
+    private func captureFailed(_ reason: String) {
+        problem = reason
+        isCapturing = false
+    }
+
+    private func microphoneFailed(_ reason: String) {
+        microphone = .blocked(reason)
+        problem = reason
+    }
+
+    // MARK: The core
+
+    private func tell(_ event: CoreEvent) {
+        waiting.append(event)
+        guard !isHandling else { return }
+        isHandling = true
+        defer { isHandling = false }
+        while !waiting.isEmpty {
+            let next = waiting.removeFirst()
+            guard !hasFailed else { continue }
+            do {
+                try core.handle(next, nowMs: clock.nowMs).forEach(carryOut)
+            } catch {
+                hasFailed = true
+                endEverything()
+                note("The safety core gave an answer that could not be read: \(error)")
+            }
+        }
+    }
+
+    private func carryOut(_ effect: CoreEffect) {
+        switch effect {
+        case .checkTarget(let check): look(at: check)
+        case .perform(let id, let action): perform(id, action)
+        case .draw(let action):
+            drawings.removeAll { $0.id == action.id }
+            drawings.append(Drawing(action: action))
+        case .clear(let ids):
+            drawings.removeAll { ids?.contains($0.id) ?? true }
+        case .releaseAll: letGo()
+        case .approvalShow(let approval): self.approval = approval
+        case .approvalHide(let id): if approval?.id == id { approval = nil }
+        case .bar(let state, let text): show(state, text)
+        case .say(let text): reply = text
+        case .capture(let on): capture(on)
+        case .send(let track, let payload): link.send(track: track, payload: payload)
+        case .wake(let at): clock.at(at) { [weak self] in self?.tell(.tick) }
+        }
+    }
+
+    private func show(_ state: BarState, _ text: String) {
+        if state != bar || text != barText, state != .idle { note(text.isEmpty ? state.rawValue.capitalized : text) }
+        bar = state
+        barText = text
+        if state == .idle || state == .offline { cursor = nil }
+    }
+
+    /// The cursor travels first and the control is read on arrival, so the click follows the check at once.
+    private func look(at check: TargetCheck) {
+        let started = round
+        var delay: UInt64 = 0
+        if let point = check.point {
+            delay = speed.travelMs
+            cursor = OwnCursor(point: point, display: check.display, travelMs: delay, clicks: cursor?.clicks ?? 0)
+        }
+        clock.at(clock.nowMs + delay) { [weak self] in
+            guard let self, round == started else { return }
+            targets.read(check) { [weak self] reading in
+                guard let self, round == started else { return }
+                readings[check.id] = reading
+                tell(.targetChecked(id: check.id, reading))
+            }
+        }
+    }
+
+    private func perform(_ id: String, _ action: Action) {
+        guard let reading = readings.removeValue(forKey: id) else {
+            tell(.performed(id: id, .failed("not checked")))
+            return
+        }
+        let started = round
+        if action.point != nil { cursor?.clicks += 1 }
+        input.perform(action, expecting: reading) { [weak self] outcome in
+            guard let self, round == started else { return }
+            tell(.performed(id: id, outcome))
+        }
+    }
+
+    private func capture(_ on: Bool) {
+        guard on != isCapturing else { return }
+        isCapturing = on
+        guard !atPassword else { return }
+        if on { screen.start() } else { screen.stop() }
+    }
+
+    private func letGo() {
+        round += 1
+        readings = [:]
+        input.releaseAll()
+    }
+
+    /// The safe state when the core cannot be trusted to give one.
+    private func endEverything() {
+        letGo()
+        approval = nil
+        cursor = nil
+        capture(false)
+        show(.offline, "Something went wrong. Nothing is running")
+    }
+
+    /// Kept on this Mac, in memory. Never holds typed text.
+    private func note(_ line: String) {
+        log = Array((log + [line]).suffix(200))
+    }
+}
