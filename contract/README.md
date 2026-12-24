@@ -41,6 +41,8 @@ Sent as semafore-sdk app events.
 
 - `x` and `y` run from 0 to 1000 across the display that `frame` shows.
 - `from_partial` is true when the person had not finished speaking.
+- `clause_clear` is optional. With `from_partial`, it says this part of the request is already clear, so navigation may
+  run at once. Without it, navigation waits as long as an edit does. It never applies to edits.
 
 | Kind | Extra fields |
 |---|---|
@@ -72,7 +74,8 @@ Sent as JSON observations. The track name is in the first column.
 | `maximus.typed` | `{"v":1,"epoch":3,"text":"use blue"}` | The person typed to Maximus |
 
 Result `status` is one of `done`, `denied`, `refused`, `stale`, `cancelled`, `failed`, `unknown`. `unknown` means it may have
-run: look at the screen before trying again.
+run: look at the screen before trying again. An optional `reason` says why, such as `old_rev`, `target_changed` or
+`unfinished_speech`. When one step does not end as `done`, the steps waiting behind it are `cancelled`.
 
 Pictures and the microphone use semafore-sdk's own media tracks, named `screen` and `mic`.
 
@@ -116,9 +119,39 @@ void maximus_core_free(maximus_core *core);
 | `send` | `track`, `payload` |
 | `wake` | `at_ms` |
 
+### Optional fields
+
+| Where | Field | Meaning |
+|---|---|---|
+| `target_checked` | `bundle` | The app's bundle identifier. App names change with the language, so send it when known |
+| | `own` | True when the control belongs to Maximus |
+| | `window` | The window's title |
+| | `value` | What the control holds now. An address bar needs it, or Return there asks |
+| | `details` | A list of `{"name", "value"}` to show in an approval, such as the recipient and the subject |
+| | `to` | For a drag: `found`, `label`, `role`, `secure`, `app`, `bundle` and `own` of the control at the end |
+| `check_target` | `x2`, `y2` | For a drag: where it ends. Read that control into `to` |
+
+- `check_target` has no `x` and `y` for `type` and `key`. Read the control that has the keyboard focus.
+- `role` is the control's fixed role, such as `AXButton` or `button`. Never send a description that a web page can write,
+  such as `AXRoleDescription`.
+- A control that was found without `secure` counts as secure.
+- `details` in `approval_show` is a list of `{"name", "value"}`. Show all of it. If anything the approval was based on
+  changes while it is showing, send `target_checked` again and the core replaces it.
+- `epoch` starts at 1 for every new core.
+- After Stop, the core ignores the server until the person asks again: `speech` with `started`, or `resume`.
+- After a reconnection, an action must be based on a `frame` reported since then.
+- A task that is `done` or `failed` opens again only with a higher `rev`.
+
+### Reading the fixtures
+
+Each step gives the core one event `in` at the time `at`. Every effect in `expect` must be in the answer, and none of
+those in `never`. An optional `results` maps an action `id` to the `status` that must be sent for it. Other effects are
+allowed.
+
 ## Defaults to try first
 
-These are starting points to adjust in testing. Each one is a setting.
+These are starting points to adjust in testing. Each one is a setting. The core reads the first two as
+`resume_after_ms` and `edit_hold_ms`.
 
 | Setting | Default |
 |---|---|

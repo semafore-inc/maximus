@@ -1,4 +1,5 @@
 //! The rules for the queue, speech, approvals, takeover, Stop and the connection, one story each.
+#![allow(clippy::arithmetic_side_effects)]
 
 mod common;
 

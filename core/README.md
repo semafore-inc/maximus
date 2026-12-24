@@ -1,0 +1,68 @@
+# Core
+
+Decides what may run on the person's computer: the action queue, safety rules, approvals, Stop, takeover and what
+happens after a lost connection. The app gives it an event and the time, and carries out the effects it returns. It has
+no clock, threads, network, screen or input code.
+
+The events and effects are in the [contract](../contract/README.md). The rules it enforces are in
+[Safety and privacy](../docs/safety.md).
+
+## Use it
+
+```bash
+core/scripts/build-macos.sh
+```
+
+This builds `core/target/macos/lib/libmaximus_core.a` for Apple silicon, with the header and a module map for Swift in
+`core/target/macos/include/`. Add `--intel` for one file that also runs on Intel.
+
+- Call one core from a single serial queue. It has no locks.
+- Pass a time that never goes back, such as the time since the computer started.
+- Carry out the effects in order. On `release_all`, let go of every key and button first.
+
+## Test it
+
+```bash
+core/scripts/test.sh
+```
+
+```bash
+core/scripts/test-c.sh
+```
+
+| File | What it proves |
+|---|---|
+| `tests/fixtures.rs` | Every shared fixture in `contract/fixtures` |
+| `tests/safety.rs` | What each kind of control, key and typed text counts as |
+| `tests/scenarios.rs` | Queue, speech, approvals, takeover, Stop and connection |
+| `tests/properties.rs` | The rules hold for random and hostile events, judged by a separate check |
+| `tests/roadmap.rs` | No input after Stop in 1,000 trials. Nothing consequential repeated across 200 disconnects |
+| `tests/c_interface.c` | The header, the library and unreadable input, from C |
+
+## How it decides
+
+1. An action is reduced to the fields the contract names. Anything else the server sent is dropped.
+2. An old `epoch` or `rev`, an unknown task, a repeated `id` or a picture the server cannot have seen ends it.
+3. When its turn comes, the app reads the real control. The level comes from that reading alone.
+4. A consequential action is asked about. The approval holds a digest of the action and everything the app read. After
+   the yes, the control is read once more. If anything differs, it asks again.
+5. It runs, and nothing else runs until the app reports how it ended.
+
+If a step does not finish, the steps planned after it are cancelled.
+
+### What it asks about
+
+- **Buttons, switches and menu items** run without asking only if every word is on the harmless list in
+  [words.rs](src/words.rs). An unknown word or another language asks.
+- **Links, rows, tabs and text** can say anything, so they ask when a word warns. The warning list covers several
+  languages, and is not complete.
+- **Keys** run without asking only if the shortcut means the same nearly everywhere. Return asks, except in a search
+  field, in a document, or in a browser's address bar holding a plain address.
+- **Terminals and code editors** ask about all typing and most keys, because text there can run at once.
+
+### Limits
+
+- A web page chooses its own labels and roles. A "Buy" button that calls itself "Show more" is not noticed.
+- The rules are only as good as the app's reading. The role must come from the control's fixed role, never from a
+  description that a page can write.
+- An approval shows a recipient or a price only if the app sends it in `details`.

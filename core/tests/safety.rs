@@ -1,4 +1,5 @@
 //! What each control and key counts as. The app's reading of the real control decides, never the server.
+#![allow(clippy::arithmetic_side_effects)]
 
 use maximus_core::{Core, Level, Observed};
 use serde_json::{Value, json};

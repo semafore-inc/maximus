@@ -1,4 +1,5 @@
 //! Runs every shared fixture in `contract/fixtures`.
+#![allow(clippy::arithmetic_side_effects)]
 
 use std::path::Path;
 

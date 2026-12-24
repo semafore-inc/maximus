@@ -39,3 +39,7 @@ overflow-checks = true
 lto = true
 codegen-units = 1
 strip = "debuginfo"
+
+[profile.dev]
+# Optimised enough that the random tests stay quick. Overflow checks and debug assertions stay on.
+opt-level = 1

@@ -1,0 +1,68 @@
+{
+ "name": "send_never_starts_from_partial",
+ "why": "Nothing consequential starts from unfinished speech, not even the question.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "state": "working",
+     "title": "Example"
+    }
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 900,
+     "y": 80,
+     "target": {
+      "label": "Send",
+      "role": "button"
+     },
+     "from_partial": true
+    }
+   },
+   "expect": [
+    "check_target"
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "found": true,
+    "label": "Send",
+    "role": "button",
+    "secure": false,
+    "app": "Mail"
+   },
+   "expect": [
+    "send"
+   ],
+   "never": [
+    "perform",
+    "approval_show"
+   ],
+   "results": {
+    "a1": "stale"
+   }
+  }
+ ]
+}
