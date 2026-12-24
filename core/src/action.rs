@@ -2,6 +2,7 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::apps;
 use crate::keys::Chord;
 use crate::text;
 
@@ -101,6 +102,8 @@ pub struct Action {
     pub epoch: u64,
     /// The version of the request it was proposed for.
     pub rev: u64,
+    /// The newest request of the person it belongs to. Without it, the action is stale.
+    pub ask: Option<u64>,
     /// The picture it was based on.
     pub frame: u64,
     /// The display that picture shows.
@@ -217,10 +220,12 @@ fn kind(name: &str, fields: &Fields) -> Result<Kind, &'static str> {
         })(),
         "type" => typed(fields),
         "key" => chord(fields),
-        "open_app" => fields
-            .get("app")
-            .and_then(|v| short_text(v, MAX_LABEL))
-            .map(|app| Kind::OpenApp { app: app.trim().to_owned() }),
+        "open_app" => {
+            let app = fields.get("app").and_then(|v| short_text(v, MAX_LABEL)).ok_or("bad_fields")?;
+            // A path or an address never reaches the app, not even to be looked up.
+            let app = app.trim().to_owned();
+            return if apps::is_a_name(&app) { Ok(Kind::OpenApp { app }) } else { Err("not_an_app_name") };
+        }
         _ => return Err("unknown_kind"),
     };
     parsed.ok_or("bad_fields")
@@ -246,6 +251,7 @@ impl Action {
             task: name(fields.get("task")).ok_or(bad("bad_fields"))?,
             epoch: number("epoch")?,
             rev: number("rev")?,
+            ask: fields.get("ask").and_then(Value::as_u64),
             frame: number("frame")?,
             display: number("display")?,
             // Anything but a clear "no" counts as unfinished speech.

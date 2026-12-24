@@ -35,6 +35,7 @@ core/scripts/test-c.sh
 | `tests/fixtures.rs` | Every shared fixture in `contract/fixtures` |
 | `tests/safety.rs` | What each kind of control, key and typed text counts as |
 | `tests/scenarios.rs` | Queue, speech, approvals, takeover, Stop and connection |
+| `tests/requests.rs` | When a request opens and closes, and what happens to its work |
 | `tests/properties.rs` | The rules hold for random and hostile events, judged by a separate check |
 | `tests/roadmap.rs` | No input after Stop in 1,000 trials. Nothing consequential repeated across 200 disconnects |
 | `tests/c_interface.c` | The header, the library and unreadable input, from C |
@@ -43,13 +44,18 @@ core/scripts/test-c.sh
 
 1. Nothing the server proposes counts until the person speaks, types or presses Resume. An action is then reduced to the
    fields the contract names. Anything else the server sent is dropped.
-2. An old `epoch` or `rev`, an unknown task, a repeated `id` or a picture the server cannot have seen ends it.
+2. An old `epoch` or `rev`, an `ask` from before the open request, an unknown task, a repeated `id` or a picture the
+   server cannot have seen ends it.
 3. When its turn comes, the app reads the real control. The level comes from that reading alone.
 4. A consequential action is asked about. The approval holds a digest of the action and everything the app read. After
-   the yes, the control is read once more. If anything differs, it asks again.
+   the yes, the control is read once more. If anything differs, it asks again. So does a yes followed by new speech.
 5. It runs, and nothing else runs until the app reports how it ended.
 
 If a step does not finish, the steps planned after it are cancelled.
+
+A request closes, and the screen is no longer sent, on Stop, when the server says it is finished, when a new connection
+finds that the server forgot it, or when the server says nothing for too long. Time in which the server has to wait for
+the person does not count. Closing it, or correcting it, also interrupts the action that is under way.
 
 ### What it asks about
 
@@ -60,6 +66,7 @@ If a step does not finish, the steps planned after it are cancelled.
 - **Keys** run without asking only if the shortcut means the same nearly everywhere. Return asks, except in a search
   field, in a document, or in a browser's address bar holding a search or a short address without a query.
 - **Drags** are read at both ends, and count as at least a click on any button there.
+- **Apps** open without asking only if the app says which one would really open, and it is an ordinary one.
 - **Files** open without asking only in the file manager, and only if the name ends like a document.
 - **Terminals and code editors** ask about all typing and most keys, because text there can run at once.
 
@@ -69,4 +76,6 @@ If a step does not finish, the steps planned after it are cancelled.
 - The rules are only as good as the app's reading. The role must come from the control's fixed role, never from a
   description that a page can write.
 - An approval shows a recipient or a price only if the app sends it in `context`. Without it, the approval says so.
+- The screen is still sent while a question waits for an answer, or while the person keeps working during a takeover,
+  however long the server has been silent.
 - Text typed into a page is visible to that page at once, before Return. That counts as an edit.

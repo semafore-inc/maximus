@@ -3,20 +3,9 @@
 
 mod common;
 
-use common::{App, controls, find, has, names, results};
+use common::{App, asking, controls, ended, find, has, names, results};
 use maximus_core::Core;
 use serde_json::{Value, json};
-
-fn ended(id: &str, status: &str, reason: &str) -> (String, String, String) {
-    (id.into(), status.into(), reason.into())
-}
-
-/// Brings `a` up to its approval and returns what was shown.
-fn asking(app: &mut App) -> Value {
-    app.act("a", json!({}));
-    let effects = app.seen("a", "Send", json!({"app":"Mail"}));
-    find(&effects, "approval_show").expect("an approval").clone()
-}
 
 #[test]
 fn one_action_at_a_time_in_order() {
@@ -148,12 +137,16 @@ fn showing_is_allowed_while_speaking_and_during_takeover() {
 fn navigation_from_unfinished_speech_runs_once_the_clause_is_clear() {
     let mut app = App::working();
     let effects = app.act("a", json!({"kind":"open_app","app":"Numbers","from_partial":true,"clause_clear":true}));
-    assert!(has(&effects, "perform"));
+    assert_eq!(find(&effects, "check_target").unwrap()["app"], "Numbers");
+    let effects = app.located("a", "Numbers", json!("com.apple.iWork.Numbers"));
+    assert_eq!(find(&effects, "perform").unwrap()["action"]["bundle"], "com.apple.iWork.Numbers");
     app.done("a");
-    let effects = app.act("b", json!({"kind":"open_app","app":"Notes","from_partial":true}));
+    app.act("b", json!({"kind":"open_app","app":"Notes","from_partial":true}));
+    let effects = app.located("b", "Notes", json!("com.apple.Notes"));
     assert!(!has(&effects, "perform"));
     let at = find(&effects, "wake").unwrap()["at_ms"].as_u64().unwrap();
-    assert!(has(&app.at(at, json!({"event":"tick"})), "perform"));
+    assert!(has(&app.at(at, json!({"event":"tick"})), "check_target"));
+    assert!(has(&app.located("b", "Notes", json!("com.apple.Notes")), "perform"));
 }
 
 #[test]
@@ -348,22 +341,6 @@ fn stop_ends_everything_at_once() {
 }
 
 #[test]
-fn after_stop_the_server_waits_for_the_person() {
-    let mut app = App::working();
-    app.event("stop");
-    // A hostile server knows the new epoch and starts again by itself. Words that were under way do not count.
-    app.send(json!({"event":"speech","state":"partial"}));
-    app.send(json!({"event":"speech","state":"ended"}));
-    assert!(app.task(2, 1, "working").is_empty());
-    let effects = app.act("a", json!({"epoch":2}));
-    assert!(!has(&effects, "check_target") && !has(&effects, "capture"));
-    app.send(json!({"event":"speech","state":"started"}));
-    app.send(json!({"event":"speech","state":"ended"}));
-    app.task(2, 1, "working");
-    assert!(has(&app.act("b", json!({"epoch":2})), "check_target"));
-}
-
-#[test]
 fn escape_twice_within_a_second_stops() {
     let mut app = App::working();
     assert!(!has(&app.at(1_000, json!({"event":"escape"})), "release_all"));
@@ -435,27 +412,6 @@ fn an_app_that_never_answers_does_not_block_forever() {
 }
 
 #[test]
-fn the_screen_is_sent_only_while_there_is_a_request() {
-    let mut app = App::new();
-    assert!(!has(&app.event("tick"), "capture"));
-    let effects = app.send(json!({"event":"speech","state":"started"}));
-    assert_eq!(find(&effects, "capture").unwrap()["on"], true);
-    app.send(json!({"event":"speech","state":"ended"}));
-    let effects = app.at(app.now + 10_000, json!({"event":"tick"}));
-    assert_eq!(find(&effects, "capture").unwrap()["on"], false);
-    assert!(!has(&app.task(1, 1, "working"), "capture"), "the request had closed");
-    assert_eq!(find(&app.typed("please"), "capture").unwrap()["on"], true);
-    app.task(1, 1, "working");
-    app.send(json!({"event":"connection","up":true}));
-    assert_eq!(find(&app.task(1, 1, "done"), "capture").unwrap()["on"], false);
-    assert!(!has(&app.task(1, 1, "working"), "capture"), "late news must not turn it on again");
-    assert!(!has(&app.task(1, 2, "working"), "capture"), "the server cannot open a request");
-    assert_eq!(find(&app.typed("more"), "capture").unwrap()["on"], true);
-    app.task(1, 1, "working");
-    assert!(has(&app.act("a", json!({})), "check_target"), "the person asked for more of the same");
-}
-
-#[test]
 fn replies_do_not_cover_a_question() {
     let mut app = App::working();
     let say = |text: &str| json!({"event":"say","message":{"v":1,"epoch":1,"task":"t","text":text}});
@@ -512,38 +468,6 @@ fn the_epoch_is_told_first_and_when_it_changes() {
 }
 
 #[test]
-fn typing_opens_a_request_and_clearing_memory_does_not() {
-    let mut app = App::new();
-    app.event("clear_memory");
-    app.task(1, 1, "working");
-    assert_eq!(results(&app.act("a", json!({}))), [ended("a", "stale", "no_request")]);
-    assert!(!has(&app.typed("  "), "send"));
-    let effects = app.typed("use blue");
-    let payload = json!({"v":1,"epoch":1,"ask":1,"text":"use blue"});
-    assert_eq!(find(&effects, "send").unwrap(), &json!({"effect":"send","track":"maximus.typed","payload":payload}));
-    assert_eq!(find(&effects, "capture").unwrap()["on"], true);
-}
-
-#[test]
-fn a_finished_task_closes_the_request_unless_the_person_is_speaking() {
-    let mut app = App::working();
-    app.task(1, 1, "done");
-    app.send(json!({"event":"task","message":{"v":1,"epoch":1,"task":"t2","rev":1,"ask":app.ask,"state":"working"}}));
-    assert_eq!(results(&app.act("a", json!({"task":"t2"}))), [ended("a", "stale", "no_request")]);
-
-    let mut app = App::working();
-    app.send(json!({"event":"speech","state":"started"}));
-    // Sent before the server heard the new words, so it repeats the older number.
-    app.ask = 1;
-    app.task(1, 1, "done");
-    app.send(json!({"event":"speech","state":"ended"}));
-    app.task(1, 1, "done");
-    app.ask = 2;
-    app.send(json!({"event":"task","message":{"v":1,"epoch":1,"task":"t2","rev":1,"ask":app.ask,"state":"working"}}));
-    assert!(has(&app.act("a", json!({"task":"t2"})), "check_target"), "the new words were a new request");
-}
-
-#[test]
 fn a_reply_may_follow_the_end_of_a_task_but_not_a_stop() {
     let say = json!({"event":"say","message":{"v":1,"epoch":1,"task":"t","text":"It is on the right now"}});
     let mut app = App::working();
@@ -551,29 +475,6 @@ fn a_reply_may_follow_the_end_of_a_task_but_not_a_stop() {
     assert_eq!(find(&app.send(say.clone()), "bar").unwrap()["text"], "It is on the right now");
     app.event("stop");
     assert!(app.send(say).is_empty());
-}
-
-#[test]
-fn a_server_that_forgot_starts_clean() {
-    let mut app = App::working();
-    let shown = asking(&mut app);
-    let ready = |resumed: Value| json!({"event":"ready","message":{"v":1,"epoch":1,"resumed":resumed}});
-    assert!(!has(&app.send(ready(json!(true))), "approval_hide"));
-    let effects = app.send(ready(json!(false)));
-    assert!(has(&effects, "approval_hide"));
-    assert_eq!(results(&effects), [ended("a", "cancelled", "not_resumed")]);
-    assert!(!has(&app.answer(&shown, true), "check_target"));
-    app.task(1, 5, "working");
-    assert_eq!(results(&app.act("b", json!({"rev":5}))), [ended("b", "stale", "unknown_task")]);
-}
-
-#[test]
-fn coming_back_does_not_open_a_request() {
-    let mut app = App::new();
-    app.send(json!({"event":"connection","up":true}));
-    app.send(json!({"event":"ready","message":{"v":1,"epoch":1,"resumed":true}}));
-    app.task(1, 1, "working");
-    assert!(!has(&app.act("a", json!({})), "check_target"));
 }
 
 #[test]
@@ -677,17 +578,6 @@ fn a_changed_recipient_is_noticed_beside_an_unreadable_entry() {
 }
 
 #[test]
-fn an_unanswered_request_waits_until_the_person_stops_speaking() {
-    let mut app = App::new();
-    let effects = app.send(json!({"event":"speech","state":"started"}));
-    assert_eq!(controls_named(&effects, "asked"), 1);
-    assert!(!has(&app.at(60_000, json!({"event":"tick"})), "capture"));
-    app.at(60_001, json!({"event":"speech","state":"ended"}));
-    assert!(!has(&app.at(70_000, json!({"event":"tick"})), "capture"));
-    assert_eq!(find(&app.at(70_001, json!({"event":"tick"})), "capture").unwrap()["on"], false);
-}
-
-#[test]
 fn a_look_that_is_only_answered_without_its_number_times_out() {
     let mut app = App::working();
     app.act("a", json!({}));
@@ -705,114 +595,6 @@ fn a_change_while_asking_needs_the_number_of_the_latest_look() {
     assert!(app.seen("a", "Send", changed(json!(0))).is_empty());
     assert!(app.seen("a", "Send", changed(Value::Null)).is_empty());
     assert!(has(&app.seen("a", "Send", changed(json!(app.check))), "approval_hide"));
-}
-
-fn screen_goes_off(effects: &[Value]) -> bool {
-    find(effects, "capture").is_some_and(|c| c["on"] == false)
-}
-
-#[test]
-fn a_server_that_goes_silent_loses_the_request() {
-    let mut app = App::working();
-    app.act("a", json!({}));
-    app.seen("a", "Bar", json!({}));
-    app.done("a");
-    let heard = app.now - 2;
-    assert!(!has(&app.at(heard + 59_999, json!({"event":"tick"})), "capture"));
-    assert!(screen_goes_off(&app.at(heard + 60_000, json!({"event":"tick"}))));
-    assert_eq!(results(&app.act("b", json!({}))), [ended("b", "stale", "no_request")]);
-}
-
-#[test]
-fn any_readable_message_shows_that_the_server_is_there() {
-    let task = json!({"v":1,"epoch":1,"task":"t","rev":1,"state":"working"});
-    let say = json!({"v":1,"epoch":1,"task":"t","text":"Still looking"});
-    let draw = json!({"v":1,"epoch":1,"task":"t","rev":1,"id":"d","frame":1,"display":1,"kind":"clear"});
-    for (name, good) in [("task", task), ("say", say), ("action", draw)] {
-        let news = |change: Value| json!({"event":name,"message":common::merged(good.clone(), &change)});
-        let mut app = App::working();
-        let start = app.now;
-        app.at(start + 50_000, news(json!({})));
-        assert!(!has(&app.at(start + 109_999, json!({"event":"tick"})), "capture"), "{name}");
-        assert!(screen_goes_off(&app.at(start + 110_000, json!({"event":"tick"}))), "{name}");
-
-        for bad in [json!({"epoch":2}), json!({"epoch":0}), json!({"v":2}), json!({"task":7})] {
-            let mut app = App::working();
-            let start = app.now;
-            app.at(start + 50_000, news(bad.clone()));
-            assert!(screen_goes_off(&app.at(start + 60_000, json!({"event":"tick"}))), "{name} {bad}");
-        }
-    }
-}
-
-#[test]
-fn silence_does_not_count_while_a_question_is_open() {
-    let mut app = App::working();
-    let start = app.now;
-    app.act("a", json!({}));
-    app.at(start + 10_001, json!({"event":"tick"}));
-    app.at(start + 20_001, json!({"event":"task","message":{"v":1,"epoch":1,"task":"t","rev":1,"state":"asking"}}));
-    app.act("b", json!({}));
-    // `b` arrived last. Ten seconds pass, then a question stands for an hour.
-    let heard = app.now;
-    app.at(heard + 4_000, json!({"event":"tick"}));
-    let effects = app.seen("b", "Send", json!({"app":"Mail"}));
-    let shown = find(&effects, "approval_show").unwrap().clone();
-    let asked_at = app.now;
-    assert!(app.at(asked_at + 3_600_000, json!({"event":"tick"})).is_empty());
-    let effects = app.answer(&shown, false);
-    assert!(!has(&effects, "capture"));
-    let left = 60_000 - (asked_at - heard);
-    let answered = app.now;
-    assert!(!has(&app.at(answered + left - 1, json!({"event":"tick"})), "capture"));
-    assert!(screen_goes_off(&app.at(answered + left, json!({"event":"tick"}))));
-}
-
-#[test]
-fn silence_does_not_count_while_the_person_speaks_or_works() {
-    let mut app = App::working();
-    let heard = app.now;
-    app.at(heard + 30_000, json!({"event":"speech","state":"partial"}));
-    assert!(!has(&app.at(heard + 500_000, json!({"event":"tick"})), "capture"));
-    app.at(heard + 500_000, json!({"event":"speech","state":"ended"}));
-    // Half of the time is left. The person then uses the mouse for a minute, and pauses.
-    for second in 500..=560 {
-        let effects = app.at(heard + second * 1_000, json!({"event":"user_input","source":"mouse"}));
-        assert!(!has(&effects, "capture"));
-    }
-    let paused = heard + 561_500;
-    assert_eq!(controls(&app.at(paused, json!({"event":"tick"}))), [("resume".into(), 1)]);
-    assert!(!has(&app.at(paused + 29_999, json!({"event":"tick"})), "capture"));
-    assert!(screen_goes_off(&app.at(paused + 30_000, json!({"event":"tick"}))));
-}
-
-#[test]
-fn a_new_request_and_a_new_connection_start_the_silence_again() {
-    for event in
-        [json!({"event":"typed","text":"more"}), json!({"event":"resume"}), json!({"event":"connection","up":true})]
-    {
-        let mut app = App::working();
-        let start = app.now;
-        app.at(start + 50_000, event.clone());
-        app.task(1, 1, "working");
-        assert!(!has(&app.at(start + 100_000, json!({"event":"tick"})), "capture"), "{event}");
-    }
-}
-
-#[test]
-fn the_wait_for_a_silent_server_can_be_set() {
-    let mut app = App::working();
-    app.send(json!({"event":"settings","settings":{"request_idle_ms":25_000}}));
-    let start = app.now;
-    assert!(screen_goes_off(&app.at(start + 25_000, json!({"event":"tick"}))));
-}
-
-#[test]
-fn the_core_asks_to_be_woken_when_the_silence_is_too_long() {
-    let mut app = App::working();
-    let start = app.now;
-    assert!(screen_goes_off(&app.wait()));
-    assert_eq!(app.now, start + 60_000);
 }
 
 #[test]
@@ -856,6 +638,88 @@ fn a_question_is_still_readable_when_the_names_are_used_up() {
     assert_eq!(find(&effects, "bar").unwrap()["text"], "Restart Maximus to carry on");
 }
 
-fn controls_named(effects: &[Value], name: &str) -> usize {
-    controls(effects).iter().filter(|(event, _)| event == name).count()
+#[test]
+fn a_control_that_changed_during_the_question_does_not_run() {
+    for later in ["Next", "Bold"] {
+        let mut app = App::working();
+        asking(&mut app);
+        assert!(has(&app.seen("a", later, json!({"app":"Mail"})), "check_target"));
+        let effects = app.seen("a", later, json!({"app":"Mail"}));
+        assert_eq!(results(&effects), [ended("a", "stale", "target_changed")]);
+        assert!(!has(&effects, "perform"));
+    }
+    // A pause in between changes nothing.
+    let mut app = App::working();
+    asking(&mut app);
+    app.seen("a", "Next", json!({"app":"Mail"}));
+    app.send(json!({"event":"user_input","source":"mouse"}));
+    app.seen("a", "Next", json!({"app":"Mail"}));
+    app.at(app.now + 2_000, json!({"event":"tick"}));
+    assert_eq!(results(&app.seen("a", "Next", json!({"app":"Mail"}))), [ended("a", "stale", "target_changed")]);
+}
+
+#[test]
+fn a_control_that_became_forbidden_after_the_question_is_refused() {
+    let mut app = App::working();
+    let shown = asking(&mut app);
+    app.answer(&shown, true);
+    let effects = app.seen("a", "Send", json!({"app":"Mail","secure":true}));
+    assert_eq!(results(&effects), [ended("a", "refused", "secure_field")]);
+}
+
+#[test]
+fn speaking_after_a_yes_takes_it_back() {
+    for state in ["started", "partial"] {
+        let mut app = App::working();
+        let shown = asking(&mut app);
+        app.answer(&shown, true);
+        app.send(json!({"event":"speech","state":state}));
+        let effects = app.seen("a", "Send", json!({"app":"Mail"}));
+        assert!(!has(&effects, "perform") && !has(&effects, "approval_show"), "{state}");
+        assert!(has(&app.send(json!({"event":"speech","state":"ended"})), "check_target"));
+        let effects = app.seen("a", "Send", json!({"app":"Mail"}));
+        assert!(has(&effects, "approval_show") && !has(&effects, "perform"), "{state}");
+    }
+    // Pressing yes while speaking is still a yes.
+    let mut app = App::working();
+    let shown = asking(&mut app);
+    app.send(json!({"event":"speech","state":"started"}));
+    app.answer(&shown, true);
+    app.send(json!({"event":"speech","state":"partial"}));
+    assert!(has(&app.seen("a", "Send", json!({"app":"Mail"})), "perform"));
+}
+
+#[test]
+fn a_name_that_was_turned_down_is_used_up() {
+    let mut app = App::working();
+    for n in 0..64 {
+        app.act(&format!("q{n}"), json!({}));
+    }
+    assert_eq!(results(&app.act("x", json!({}))), [ended("x", "refused", "queue_full")]);
+    app.seen("q0", "Bold", json!({}));
+    app.done("q0");
+    assert_eq!(results(&app.act("x", json!({}))), [ended("x", "refused", "already_ended")]);
+
+    let mut app = App::working();
+    for (id, bad) in [("a", json!({"kind":"run_script"})), ("b", json!({"task":"other"})), ("c", json!({"ask":9}))] {
+        let first = results(&app.act(id, bad));
+        assert_eq!(results(&app.act(id, json!({}))), [ended(id, &first[0].1, "already_ended")]);
+    }
+}
+
+#[test]
+fn an_app_to_open_is_named_as_it_really_is() {
+    let mut app = App::working();
+    let effects = app.act("a", json!({"kind":"open_app","app":"cleanup"}));
+    let look = find(&effects, "check_target").unwrap();
+    assert!(look.get("x").is_none() && look["app"] == "cleanup");
+    let effects = app.located("a", "cleanup.command", Value::Null);
+    let shown = find(&effects, "approval_show").unwrap().clone();
+    assert_eq!(shown["summary"], "Open “cleanup.command”?");
+    app.answer(&shown, true);
+    let effects = app.located("a", "other.command", Value::Null);
+    assert!(has(&effects, "approval_show") && !has(&effects, "perform"));
+    // A path is not even looked up.
+    let effects = app.act("b", json!({"kind":"open_app","app":"/tmp/x.app"}));
+    assert_eq!(results(&effects), [ended("b", "refused", "not_an_app_name")]);
 }

@@ -32,6 +32,8 @@ pub struct Observed {
     pub to: Option<Place>,
     /// The window's title.
     pub window: Option<String>,
+    /// The control is part of the browser itself, outside the page's content. Only the app can tell.
+    pub browser_ui: bool,
     /// What the control holds now.
     pub value: Option<String>,
     /// What the action would affect, such as the recipient and the message, as read from the window. `None` when it
@@ -91,6 +93,7 @@ impl Observed {
             at: Place::parse(event),
             to: event.get("to").filter(|v| v.is_object()).map(Place::parse),
             window: string(event, "window"),
+            browser_ui: event.get("browser_ui") == Some(&Value::Bool(true)),
             too_much_context: is_too_much(context.as_deref().unwrap_or_default(), value.as_deref().unwrap_or_default()),
             value,
             context,
@@ -104,6 +107,7 @@ impl Observed {
             "at": self.at.to_json(),
             "to": self.to.as_ref().map(Place::to_json),
             "window": self.window,
+            "browser_ui": self.browser_ui,
             "value": self.value,
             "context": self.raw_context,
         })

@@ -3,6 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::action::{Action, Kind};
+use crate::observed::Observed;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BarState {
@@ -35,17 +36,26 @@ pub(crate) fn check_target(action: &Action, number: u64) -> Value {
     let points = match &action.kind {
         Kind::Click { at, .. } | Kind::Scroll { at, .. } => vec![("x", at.x), ("y", at.y)],
         Kind::Drag { from, to, .. } => vec![("x", from.x), ("y", from.y), ("x2", to.x), ("y2", to.y)],
-        // Without a point, the app reads the control that has the keyboard focus.
+        // For an app, the name is enough. Without a point, the app reads the control that has the keyboard focus.
         _ => Vec::new(),
     };
     if let Some(fields) = effect.as_object_mut() {
+        if let Kind::OpenApp { app } = &action.kind {
+            fields.insert("app".to_owned(), json!(app));
+        }
         fields.extend(points.into_iter().map(|(name, v)| (name.to_owned(), json!(v))));
     }
     effect
 }
 
-pub(crate) fn perform(action: &Action) -> Value {
-    json!({"effect": "perform", "id": action.id, "action": action.to_json()})
+/// An app is opened by the bundle that was judged, since its name could lead to another one.
+pub(crate) fn perform(action: &Action, seen: &Observed) -> Value {
+    let mut fields = action.to_json();
+    if let (Kind::OpenApp { .. }, Some(bundle), Some(fields)) = (&action.kind, &seen.at.bundle, fields.as_object_mut())
+    {
+        fields.insert("bundle".to_owned(), json!(bundle));
+    }
+    json!({"effect": "perform", "id": action.id, "action": fields})
 }
 
 pub(crate) fn overlay(action: &Action) -> Value {

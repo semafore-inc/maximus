@@ -12,6 +12,27 @@ use crate::text::shortened;
 const MAX_TITLE: usize = 200;
 const MAX_REPLY: usize = 2_000;
 
+const EVENTS: [&str; 18] = [
+    "stop",
+    "escape",
+    "user_input",
+    "resume",
+    "approval",
+    "connection",
+    "speech",
+    "task",
+    "action",
+    "say",
+    "target_checked",
+    "performed",
+    "frame",
+    "settings",
+    "typed",
+    "clear_memory",
+    "ready",
+    "tick",
+];
+
 fn is_version_1(message: &Value) -> bool {
     message.get("v").and_then(Value::as_u64) == Some(1)
 }
@@ -20,7 +41,15 @@ impl Core {
     /// Returns false for an event the core does not know.
     pub(super) fn apply(&mut self, event: &Value) -> bool {
         let message = event.get("message").unwrap_or(&Value::Null);
-        match event.get("event").and_then(Value::as_str).unwrap_or_default() {
+        let name = event.get("event").and_then(Value::as_str).unwrap_or_default();
+        if !EVENTS.contains(&name) {
+            return false;
+        }
+        if name != "connection" {
+            // What ran out of time before this event is over, even if the tick for it is late.
+            self.expire();
+        }
+        match name {
             "stop" => self.stop(),
             "escape" => self.escape(),
             "user_input" => self.user_input(),
@@ -41,13 +70,13 @@ impl Core {
             "clear_memory" => self.control("clear_memory"),
             "ready" => self.ready(message),
             "tick" => self.wake_at = None,
-            _ => return false,
+            _ => {}
         }
         true
     }
 
     fn stop(&mut self) {
-        self.out.push(effect::release_all());
+        self.out.insert(0, effect::release_all());
         if let Some(running) = self.running.take() {
             self.remember_uncertain(running.likeness);
             self.settle(&running.action.id, Ending::Unknown, "stopped");
@@ -58,6 +87,9 @@ impl Core {
         self.task = None;
         self.past_tasks.clear();
         self.reply.clear();
+        self.ask_again = false;
+        // The app may stop listening as well, and never say that the speech ended.
+        self.speaking = false;
         self.last_input = None;
         self.takeover_sent = false;
         self.last_escape = None;
@@ -68,8 +100,13 @@ impl Core {
 
     /// The person asked for something, so the server may propose steps.
     fn open_request(&mut self) {
-        self.asked = true;
         self.ask = self.ask.saturating_add(1);
+        if !self.asked {
+            self.opened_ask = self.ask;
+        }
+        self.asked = true;
+        self.ask_again = false;
+        self.fresh_ask = self.online.then_some(self.ask);
         self.silent_ms = 0;
         self.wait_for_answer();
     }
@@ -85,7 +122,12 @@ impl Core {
         if let Some(task) = &mut self.task {
             task.state = TaskState::Finished;
         }
-        self.cancel_waiting(reason);
+        self.drop_work(reason);
+    }
+
+    /// The message is about the open request, not about one that closed or one the person never made.
+    fn is_about_the_request(&self, ask: Option<u64>) -> bool {
+        self.asked && ask.is_some_and(|ask| (self.opened_ask..=self.ask).contains(&ask))
     }
 
     /// The server finished what the person last asked for, and the person is not saying more.
@@ -100,6 +142,8 @@ impl Core {
             return;
         }
         self.open_request();
+        // Without a connection, the text waits and is sent on the next one.
+        self.fresh_ask = Some(self.ask);
         self.send_typed(text);
     }
 
@@ -117,14 +161,6 @@ impl Core {
         self.interrupt_running();
         if let Some(Item { stage: Stage::Checking { void, .. }, .. }) = self.queue.front_mut() {
             *void = true;
-        }
-    }
-
-    /// Lets go of whatever is under way. What it did so far is no longer certain.
-    fn interrupt_running(&mut self) {
-        if let Some(running) = self.running.as_mut().filter(|r| !r.interrupted) {
-            running.interrupted = true;
-            self.out.push(effect::release_all());
         }
     }
 
@@ -178,14 +214,20 @@ impl Core {
         if let Some(task) = self.task.take() {
             self.leave_behind(task.name);
         }
-        self.cancel_waiting("not_resumed");
         self.reply.clear();
+        if self.asked && self.fresh_ask != Some(self.ask) {
+            self.close_request("not_resumed");
+            self.ask_again = true;
+        } else {
+            self.opened_ask = self.ask;
+            self.drop_work("not_resumed");
+        }
     }
 
     fn lose_connection(&mut self) {
         self.online = false;
-        self.interrupt_running();
-        self.cancel_waiting("connection_lost");
+        self.fresh_ask = None;
+        self.drop_work("connection_lost");
         // Told on the next connection. If the person is still busy then, a new takeover follows.
         self.end_takeover();
         self.frames.clear();
@@ -197,9 +239,9 @@ impl Core {
             "started" => {
                 self.open_request();
                 self.send_asked();
-                self.speaking = true;
+                self.start_speaking();
             }
-            "partial" => self.speaking = true,
+            "partial" if !self.speaking => self.start_speaking(),
             "ended" => {
                 self.speaking = false;
                 if self.answer_due.is_some() {
@@ -208,6 +250,14 @@ impl Core {
                 self.close_if_finished();
             }
             _ => {}
+        }
+    }
+
+    /// Whoever speaks after a yes may be taking it back, so the action asks again once they are silent.
+    fn start_speaking(&mut self) {
+        self.speaking = true;
+        if let Some(item) = self.queue.front_mut() {
+            item.approved = None;
         }
     }
 
@@ -231,9 +281,11 @@ impl Core {
     }
 
     fn task_message(&mut self, message: &Value) {
-        if !self.asked || !self.is_current(message) {
+        let ask = message.get("ask").and_then(Value::as_u64);
+        if !self.is_about_the_request(ask) || !self.is_current(message) {
             return;
         }
+        let ask = ask.unwrap_or_default();
         let state = match message.get("state").and_then(Value::as_str) {
             Some("listening") => TaskState::Listening,
             Some("working" | "asking") => TaskState::Working,
@@ -246,17 +298,22 @@ impl Core {
         };
         self.silent_ms = 0;
         let title = shortened(message.get("title").and_then(Value::as_str).unwrap_or_default(), MAX_TITLE);
-        if !self.accepts_task(&name, rev) {
+        let newest = ask == self.ask;
+        let finished = state == TaskState::Finished;
+        // News from before the server heard the rest of the request cannot end or replace what came of it.
+        let is_late = (finished && !newest) || self.task.as_ref().is_some_and(|t| ask < t.ask);
+        if is_late || !self.accepts_task(&name, rev) {
             return;
         }
-        self.task = Some(Task { name, rev, state, title });
-        let finished = state == TaskState::Finished;
+        self.task = Some(Task { name, rev, ask, state, title });
         if finished {
-            self.cancel_waiting("task_finished");
+            self.drop_work("task_finished");
         }
-        // Only news about the newest request can answer or close it.
-        if message.get("ask").and_then(Value::as_u64) == Some(self.ask) {
-            self.answer_due = None;
+        if newest {
+            // A server that only listens has not answered yet.
+            if state != TaskState::Listening {
+                self.answer_due = None;
+            }
             self.finished_ask = finished.then_some(self.ask);
             self.close_if_finished();
         }
@@ -293,7 +350,7 @@ impl Core {
 
     fn request_changed(&mut self) {
         self.reply.clear();
-        self.cancel_waiting("request_changed");
+        self.drop_work("request_changed");
     }
 
     fn say_message(&mut self, message: &Value) {
@@ -313,7 +370,7 @@ impl Core {
             return;
         }
         let parsed = Action::parse(message);
-        if parsed.as_ref().is_ok_and(|action| action.epoch == self.epoch) {
+        if parsed.as_ref().is_ok_and(|a| a.epoch == self.epoch && self.is_about_the_request(a.ask)) {
             self.silent_ms = 0;
         }
         if let Some(known) =
@@ -329,15 +386,23 @@ impl Core {
             Ok(action) => action,
             Err(bad) => {
                 if let Some(id) = bad.id {
-                    self.send_result(&id, Ending::Refused, bad.reason);
+                    self.turn_down(&id, Ending::Refused, bad.reason);
                 }
                 return;
             }
         };
         match self.reason_to_drop(&action) {
-            Some((ending, reason)) => self.send_result(&action.id, ending, reason),
+            Some((ending, reason)) => self.turn_down(&action.id, ending, reason),
             None => self.accept(action),
         }
+    }
+
+    /// Answers an action that is not accepted. Its name is used up, so a copy cannot run later.
+    fn turn_down(&mut self, id: &str, ending: Ending, reason: &str) {
+        if !self.names_used_up() {
+            self.names.insert(short_hash(id), Some(ending));
+        }
+        self.send_result(id, ending, reason);
     }
 
     fn reason_to_drop(&self, action: &Action) -> Option<(Ending, &'static str)> {
@@ -346,6 +411,9 @@ impl Core {
         }
         if !self.asked {
             return Some((Ending::Stale, "no_request"));
+        }
+        if !self.is_about_the_request(action.ask) {
+            return Some((Ending::Stale, "old_request"));
         }
         let Some(task) = self.task.as_ref().filter(|t| t.name == action.task) else {
             return Some((Ending::Stale, "unknown_task"));
@@ -396,7 +464,7 @@ impl Core {
             self.settle(&action.id, Ending::Done, "");
             return;
         }
-        self.queue.push_back(Item { action, arrived: self.now, stage: READY, approved: None });
+        self.queue.push_back(Item { action, arrived: self.now, stage: READY, approved: None, asked_about: false });
     }
 
     fn target_checked(&mut self, event: &Value) {

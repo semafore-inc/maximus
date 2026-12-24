@@ -4,8 +4,9 @@
  * Events and effects are JSON in UTF-8. They are described in contract/README.md.
  *
  * Threads: a core has no locks. Use each one from a single thread or a serial queue.
- * Failure: no call throws, exits or returns null. If a core ever fails inside, it answers every later event with
- * [{"effect":"release_all"}] and allows nothing more. Create a new one to carry on.
+ * Failure: no call throws, exits or returns null. If a core ever fails inside, it answers that event and every later
+ * one with [{"effect":"release_all"},{"effect":"capture","on":false}] and allows nothing more. Hide any approval that is
+ * still showing, and create a new core to carry on.
  */
 #ifndef MAXIMUS_CORE_H
 #define MAXIMUS_CORE_H

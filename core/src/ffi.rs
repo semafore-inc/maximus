@@ -10,7 +10,8 @@ use crate::machine::Core;
 /// Longest event the core reads. It has room for the most text an approval may hold. Pictures never pass through it.
 const MAX_EVENT_BYTES: usize = 4 << 20;
 const NOTHING: &CStr = c"[]";
-const LET_GO: &CStr = c"[{\"effect\":\"release_all\"}]";
+/// All that a failed core still says: let go of the keys and the mouse, and stop sending the screen.
+const LET_GO: &CStr = c"[{\"effect\":\"release_all\"},{\"effect\":\"capture\",\"on\":false}]";
 
 /// A core as C sees it. `None` once it has failed.
 #[allow(non_camel_case_types)]
@@ -109,7 +110,8 @@ mod tests {
     fn a_failed_core_only_lets_go() {
         let mut holder = maximus_core(None);
         for event in [r#"{"event":"action"}"#, r#"{"event":"resume"}"#, "nonsense"] {
-            assert_eq!(handle(&mut holder, event, 1).as_c_str(), LET_GO);
+            let answer = handle(&mut holder, event, 1).into_string().unwrap();
+            assert_eq!(answer, r#"[{"effect":"release_all"},{"effect":"capture","on":false}]"#);
         }
     }
 }

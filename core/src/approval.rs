@@ -42,6 +42,11 @@ fn named(label: &str) -> String {
     }
 }
 
+/// The app that would open, or the name the server used when the app did not say.
+fn real_name<'a>(asked_for: &'a str, seen: &'a Observed) -> &'a str {
+    if seen.at.app.trim().is_empty() { asked_for } else { &seen.at.app }
+}
+
 fn summary(action: &Action, seen: &Observed) -> String {
     let place = &seen.at;
     let control = named(&place.label);
@@ -58,7 +63,7 @@ fn summary(action: &Action, seen: &Observed) -> String {
         Kind::Scroll { .. } => format!("Scroll {control}"),
         Kind::Type { .. } => format!("Type into {control}"),
         Kind::Key { chord } => format!("Press {} in {control}", chord.names().join("+")),
-        Kind::OpenApp { app } => return format!("Open {}?", named(app)),
+        Kind::OpenApp { app } => return format!("Open {}?", named(real_name(app, seen))),
         _ => format!("Click {control}"),
     };
     let app = if place.app.trim().is_empty() { "an unknown app".to_owned() } else { shortened(&place.app, 60) };
@@ -73,7 +78,10 @@ fn details(action: &Action, seen: &Observed, may_repeat: bool) -> Vec<Value> {
     if may_repeat {
         rows.push(row("Careful", "This may already have happened. Look before you say yes."));
     }
-    if !matches!(action.kind, Kind::OpenApp { .. }) {
+    if let Kind::OpenApp { app } = &action.kind {
+        rows.push(row("App", real_name(app, seen)));
+        rows.push(row("Identifier", place.bundle.as_deref().unwrap_or("It has none")));
+    } else {
         rows.extend([row("App", &place.app), row("Control", &place.label)]);
     }
     if let Some(window) = &seen.window {

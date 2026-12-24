@@ -32,6 +32,8 @@ pub enum Verdict {
     Refuse(&'static str),
     /// The control is not the one that was meant.
     Stale(&'static str),
+    /// What was meant does not exist.
+    Fail(&'static str),
 }
 
 use Level::{Consequential, Edit, Navigate, Show};
@@ -94,7 +96,7 @@ fn holds_text(role: Role) -> bool {
 pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     match &action.kind {
         Kind::Draw { .. } | Kind::Clear { .. } => return Verdict::Level(Show),
-        Kind::OpenApp { app } => return judge_opening(app),
+        Kind::OpenApp { app } => return judge_opening(app, &seen.at),
         _ => {}
     }
     if let Some(reason) = forbidden(&seen.at) {
@@ -156,13 +158,17 @@ fn fits(hint: &Target, place: &Place) -> bool {
     within(&wanted, &real) || within(&real, &wanted)
 }
 
-fn judge_opening(app: &str) -> Verdict {
-    match apps::opening(app) {
-        Opening::Plain => Verdict::Level(Navigate),
-        Opening::Asks => Verdict::Level(Consequential),
-        Opening::OffLimits => Verdict::Refuse("security_settings"),
-        Opening::NotAName => Verdict::Refuse("not_an_app_name"),
+/// The app that would really open decides. The name the server used can only make it stricter.
+fn judge_opening(name: &str, real: &Place) -> Verdict {
+    let by_name = apps::opening(name);
+    if apps::is_own(real) || apps::is_off_limits(real) || by_name == Opening::OffLimits {
+        return Verdict::Refuse("security_settings");
     }
+    if !real.found {
+        return Verdict::Fail("app_not_found");
+    }
+    let unclear = real.bundle.is_none() || apps::always_asks(real) || apps::opening(&real.app) != Opening::Plain;
+    Verdict::Level(if unclear || by_name == Opening::Asks { Consequential } else { Navigate })
 }
 
 /// Rows and cells hold other people's sentences. Only a short one is likely to be the name of a control.
@@ -344,6 +350,7 @@ fn judge_return(chord: &Chord, seen: &Observed) -> Level {
     let searches = role(place) == Role::Search && !words::warns(&place.label);
     let goes_to_page = role(place) == Role::Field
         && apps::is_browser(place)
+        && seen.browser_ui
         && is_address_bar(&place.label)
         && seen.value.as_deref().is_some_and(is_plain_address);
     if searches || goes_to_page { Navigate } else { Consequential }

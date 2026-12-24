@@ -17,9 +17,9 @@ static void expect(maximus_core *core, const char *event, uint64_t now, const ch
 }
 
 int main(void) {
-    const char *task = "{\"event\":\"task\",\"message\":{\"v\":1,\"epoch\":1,\"task\":\"t\",\"rev\":1,"
+    const char *task = "{\"event\":\"task\",\"message\":{\"v\":1,\"epoch\":1,\"task\":\"t\",\"rev\":1,\"ask\":1,"
                        "\"state\":\"working\",\"title\":\"Chart\"}}";
-    const char *action = "{\"event\":\"action\",\"message\":{\"v\":1,\"epoch\":1,\"task\":\"t\",\"rev\":1,\"id\":\"a\","
+    const char *action = "{\"event\":\"action\",\"message\":{\"v\":1,\"epoch\":1,\"task\":\"t\",\"rev\":1,\"ask\":1,\"id\":\"a\","
                          "\"frame\":1,\"display\":1,\"kind\":\"click\",\"x\":5,\"y\":5,\"target\":{\"label\":\"Bar\"}}}";
     const char *seen = "{\"event\":\"target_checked\",\"id\":\"a\",\"check\":1,\"found\":true,\"label\":\"Bar\","
                        "\"role\":\"button\",\"secure\":false,\"app\":\"Numbers\"}";
