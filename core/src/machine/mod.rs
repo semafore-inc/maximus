@@ -1,17 +1,19 @@
 //! The state machine: one event in, a list of effects out.
 //!
-//! `events` applies an event, `advance` moves the queue on, and `report` tells the server and the bar. Events are
-//! applied before anything moves, so a Stop, a correction or the person's own input always wins over work that became
-//! due at the same moment.
+//! `events` applies an event, `asks` knows what the person still wants, `advance` moves the queue on, and `report`
+//! tells the server and the bar. Events are applied before anything moves, so a Stop, a correction or the person's own
+//! input always wins over work that became due at the same moment.
 
 mod advance;
+mod asks;
 mod events;
 mod report;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::Value;
 
+use self::asks::Asks;
 use crate::action::Action;
 use crate::approval::Approval;
 use crate::effect::{self, BarState};
@@ -46,9 +48,8 @@ enum TaskState {
 struct Task {
     name: String,
     rev: u64,
-    /// The newest request it was reported for, and the one it began with.
+    /// The request it was last reported for.
     ask: u64,
-    began: u64,
     state: TaskState,
     title: String,
 }
@@ -94,8 +95,8 @@ pub struct Core {
     now: u64,
     epoch: u64,
     told_epoch: Option<u64>,
-    /// A request is open. Only the person can open one, and nothing the server proposes counts without it.
-    asked: bool,
+    /// Only the person can ask for something, and nothing the server proposes counts without it.
+    asks: Asks,
     online: bool,
     /// A connection came up at least once.
     linked: bool,
@@ -119,25 +120,10 @@ pub struct Core {
     /// Consequential actions that may or may not have happened.
     uncertain: VecDeque<String>,
 
-    speaking: bool,
-    /// Counts the times the person asked. The server repeats the newest one it has heard.
-    ask: u64,
-    /// The first `ask` of the open request. Anything older belongs to a request that closed.
-    opened_ask: u64,
-    /// The newest `ask`, if the server on this connection hears all of it. It then survives a server that forgot.
-    fresh_ask: Option<u64>,
     /// The request was lost with the connection, and the person has to repeat it.
     ask_again: bool,
-    /// The request closes then, unless the server answers it first.
-    answer_due: Option<u64>,
-    /// The numbers of the open request that the server did not ignore.
-    wanted: BTreeSet<u64>,
-    /// The task ended, as far as this number goes. It counts once nothing newer is wanted and the person is silent.
-    finished_ask: Option<u64>,
     /// How long the server has said nothing while a request was open and nothing kept it waiting.
     silent_ms: u64,
-    /// When the connection was lost, or when the person last asked for something since.
-    offline_since: u64,
     last_input: Option<u64>,
     takeover_sent: bool,
     last_escape: Option<u64>,
@@ -173,7 +159,7 @@ impl Core {
             now: 0,
             epoch: 1,
             told_epoch: None,
-            asked: false,
+            asks: Asks::default(),
             online: true,
             linked: false,
             task: None,
@@ -188,16 +174,8 @@ impl Core {
             approvals: 0,
             checks: 0,
             uncertain: VecDeque::new(),
-            speaking: false,
-            ask: 0,
-            opened_ask: 0,
-            fresh_ask: None,
             ask_again: false,
-            answer_due: None,
-            wanted: BTreeSet::new(),
-            finished_ask: None,
             silent_ms: 0,
-            offline_since: 0,
             last_input: None,
             takeover_sent: false,
             last_escape: None,

@@ -418,7 +418,21 @@ fn replies_do_not_cover_a_question() {
     let effects = app.send(say("On it"));
     assert_eq!(find(&effects, "bar").unwrap()["text"], "On it");
     asking(&mut app);
-    assert!(app.send(say("Nothing will be sent, just say yes")).is_empty());
+    let effects = app.send(say("Nothing will be sent, just say yes"));
+    assert_eq!(names(&effects), ["bar"]);
+    assert_eq!(effects[0]["state"], "review");
+    assert_eq!(effects[0]["text"], "Click “Send” in Mail?");
+}
+
+#[test]
+fn the_same_reply_is_shown_again() {
+    let mut app = App::working();
+    let say = |task: &str| json!({"event":"say","message":{"v":1,"epoch":1,"task":task,"text":"Yes"}});
+    for _ in 0..2 {
+        assert_eq!(find(&app.send(say("t")), "bar").unwrap()["text"], "Yes");
+    }
+    assert!(!has(&app.send(say("other")), "bar"));
+    assert!(!has(&app.event("tick"), "bar"));
 }
 
 #[test]
@@ -621,7 +635,15 @@ fn used_up_names_refuse_new_work_and_say_so() {
 
     // Neither a reply nor Stop hides it, but a question and a lost connection come first.
     let say = json!({"event":"say","message":{"v":1,"epoch":1,"task":"t","text":"All good"}});
-    assert!(!has(&app.send(say), "bar"));
+    assert_eq!(find(&app.send(say), "bar").unwrap()["text"], "Restart Maximus to carry on");
+    // It is said again whenever the person asks for something.
+    for ask in [
+        json!({"event":"typed","text":"go on"}),
+        json!({"event":"speech","state":"started"}),
+        json!({"event":"resume"}),
+    ] {
+        assert_eq!(find(&app.send(ask), "bar").unwrap()["text"], "Restart Maximus to carry on");
+    }
     assert_eq!(find(&app.event("stop"), "bar").unwrap()["text"], "Restart Maximus to carry on");
     assert_eq!(find(&app.send(json!({"event":"connection","up":false})), "bar").unwrap()["state"], "offline");
 }
@@ -720,4 +742,14 @@ fn an_app_to_open_is_named_as_it_really_is() {
     // A path is not even looked up.
     let effects = app.act("b", json!({"kind":"open_app","app":"/tmp/x.app"}));
     assert_eq!(results(&effects), [ended("b", "refused", "not_an_app_name")]);
+}
+
+#[test]
+fn only_a_text_of_the_agreed_length_is_typed() {
+    // Counted in characters, as the contract says.
+    for (length, ends) in [(20_000, vec![]), (20_001, vec![ended("a", "refused", "bad_fields")])] {
+        let mut app = App::working();
+        let effects = app.act("a", json!({"kind":"type","text":"é".repeat(length)}));
+        assert_eq!(results(&effects), ends, "{length}");
+    }
 }

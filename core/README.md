@@ -36,8 +36,9 @@ core/scripts/test-c.sh
 | `tests/safety.rs` | What each kind of control, key and typed text counts as |
 | `tests/scenarios.rs` | Queue, speech, approvals, takeover, Stop and connection |
 | `tests/requests.rs` | When a request opens and closes, and what happens to its work |
+| `tests/settled.rs` | Which `ask` is settled when, and that settled is final |
 | `tests/noise.rs` | Speech that the server ignores, and what it must leave alone |
-| `tests/properties.rs` | The rules hold for random and hostile events, judged by a separate check |
+| `tests/properties.rs` | The rules hold for random and hostile events, judged by a separate check with its own list of settled asks |
 | `tests/roadmap.rs` | No input after Stop in 1,000 trials. Nothing consequential repeated across 200 disconnects |
 | `tests/c_interface.c` | The header, the library and unreadable input, from C |
 
@@ -45,7 +46,7 @@ core/scripts/test-c.sh
 
 1. Nothing the server proposes counts until the person speaks, types or presses Resume. An action is then reduced to the
    fields the contract names. Anything else the server sent is dropped.
-2. An old `epoch` or `rev`, an `ask` from before the open request, an unknown task, a repeated `id` or a picture the
+2. An old `epoch` or `rev`, an `ask` that is settled, an unknown task, a repeated `id` or a picture the
    server cannot have seen ends it.
 3. When its turn comes, the app reads the real control. The level comes from that reading alone.
 4. A consequential action is asked about. The approval holds a digest of the action and everything the app read. After
@@ -54,9 +55,9 @@ core/scripts/test-c.sh
 
 If a step does not finish, the steps planned after it are cancelled.
 
-A request closes, and the screen is no longer sent, on Stop, when the server says it is finished, when a new connection
-finds that the server forgot it or comes too late, or when the server says nothing for too long. Time in which the server
-has to wait for the person does not count. Speech that the server ignores leaves earlier work alone. Closing it, or correcting it, also interrupts the action that is under way.
+Everything the person asks for has a number, its `ask`, which is settled or not. Settled is final. The screen is sent and
+steps run only while one is unsettled or the person is speaking. [asks.rs](src/machine/asks.rs) keeps this, and the
+[contract](../contract/README.md#when-a-request-is-open) says what settles what.
 
 ### What it asks about
 

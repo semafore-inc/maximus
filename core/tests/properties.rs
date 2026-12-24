@@ -6,6 +6,7 @@ mod common;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use common::asks::Asks;
 use common::{App, merged};
 use maximus_core::Core;
 use proptest::prelude::*;
@@ -15,42 +16,16 @@ use serde_json::{Value, json};
 const MATTERS: [&str; 6] = ["Send", "Buy now", "Delete", "Löschen", "Frobnicate", ""];
 const HARMLESS: [&str; 3] = ["Bar", "Bold", "Next page"];
 
-const ANSWER_WAIT: u64 = 10_000;
-const LONGEST_SILENCE: u64 = 60_000;
+/// Mostly the same task, and now and then another one.
+const NAMES: [&str; 12] = ["t", "t", "t", "t", "t", "t", "t", "t", "t", "t", "u", "w"];
 
-/// Watches everything that goes in and comes out. Where it cannot tell whether the core accepted a message, it takes
-/// the side that keeps the request open, so that it never blames the core wrongly.
-#[derive(Default)]
+/// Watches everything that goes in and comes out.
 struct Witness {
-    now: u64,
-    epoch: u64,
-    /// The person asked, and nothing closed the request since.
-    open: bool,
-    /// The newest request, the first one of those that are open together, and the newest one a new server knows.
-    ask: u64,
-    opened: u64,
-    fresh: Option<u64>,
-    speaking: bool,
-    answered: bool,
-    asked_at: u64,
-    silence: u64,
-    finished: Option<u64>,
-    /// A task may be unfinished, so noise and a missing answer need not close the request.
-    maybe_busy: bool,
-    maybe_reopens: bool,
-    /// When the connection was lost, or when the person last asked since.
-    gone_since: u64,
-    /// After a server forgot, its old task no longer counts.
-    forgot: bool,
-    question: bool,
-    takeover: bool,
-    offline: bool,
-    linked: bool,
+    /// What is open, and which steps may still run.
+    asks: Asks,
     last_input: Option<u64>,
     /// The newest picture since the connection came up.
     frame: u64,
-    /// The request each action was first proposed for.
-    proposed: HashMap<String, Option<u64>>,
     performed: HashSet<String>,
     under_way: Option<String>,
     /// Digest and id of every question, and the ids that got a yes since.
@@ -66,92 +41,28 @@ struct Witness {
 
 impl Witness {
     fn new() -> Self {
-        Self { epoch: 1, ..Self::default() }
-    }
-
-    fn may_be_silent(&self) -> bool {
-        self.offline || !self.open || self.speaking || self.question || self.takeover
-    }
-
-    fn ask_for_something(&mut self) {
-        self.ask += 1;
-        if self.open {
-            let latest = if self.maybe_reopens { 0 } else { LONGEST_SILENCE - ANSWER_WAIT };
-            self.silence = self.silence.min(latest);
-        } else {
-            (self.opened, self.silence, self.maybe_busy) = (self.ask, 0, false);
+        Self {
+            asks: Asks::new(),
+            last_input: None,
+            frame: 0,
+            performed: HashSet::new(),
+            under_way: None,
+            asked: HashMap::new(),
+            agreed: HashMap::new(),
+            questioned: HashSet::new(),
+            read: HashMap::new(),
+            look: 0,
+            seeing: false,
         }
-        (self.open, self.answered, self.asked_at, self.gone_since) = (true, false, self.now, self.now);
-        self.fresh = (!self.offline).then_some(self.ask);
-    }
-
-    fn speak(&mut self) {
-        self.speaking = true;
-        self.agreed.clear();
-    }
-
-    fn lose(&mut self) {
-        (self.offline, self.fresh, self.takeover, self.question) = (true, None, false, false);
-        (self.frame, self.gone_since) = (0, self.now);
-    }
-
-    fn is_about_this(&self, message: &Value) -> bool {
-        let ask = message["ask"].as_u64();
-        !self.offline
-            && self.open
-            && message["epoch"] == self.epoch
-            && ask.is_some_and(|ask| ask >= self.opened && ask <= self.ask)
     }
 
     fn before(&mut self, event: &Value, now: u64) {
-        if !self.may_be_silent() {
-            self.silence += now - self.now;
-        }
-        self.now = now;
-        let name = event["event"].as_str().unwrap_or_default();
-        let overdue = !self.offline && !self.speaking && now >= self.asked_at + ANSWER_WAIT;
-        let unanswered = overdue && !self.answered && !self.maybe_busy && name != "connection";
-        // It may have closed just before this event opens it again, and the silence then starts anew.
-        // After a server forgot, the core may also have turned down what looked like an answer.
-        self.maybe_reopens = overdue && (self.forgot || !self.answered);
-        if unanswered || (!self.may_be_silent() && self.silence >= LONGEST_SILENCE) {
-            self.open = false;
-        }
-        match name {
-            "stop" => (self.open, self.speaking, self.forgot, self.last_input) = (false, false, false, None),
-            "resume" => {
-                self.ask_for_something();
-                self.last_input = None;
-            }
-            "typed" => {
-                self.ask_for_something();
-                self.fresh = Some(self.ask);
-            }
-            "speech" => self.hear(event["state"].as_str().unwrap()),
-            "connection" => {
-                if !self.offline && (event["up"] != true || self.linked) {
-                    self.lose();
-                }
-                if event["up"] == true {
-                    self.open &= !self.offline || now <= self.gone_since + LONGEST_SILENCE;
-                    (self.offline, self.linked, self.silence, self.asked_at) = (false, true, 0, now);
-                }
-            }
-            "ready" if event["message"]["resumed"] != true => {
-                self.forgot = true;
-                self.open &= self.fresh == Some(self.ask);
-                self.opened = self.ask;
-            }
-            "task" => self.read_task(&event["message"]),
-            "action" if !self.offline => {
-                let message = &event["message"];
-                if self.is_about_this(message) {
-                    (self.silence, self.maybe_busy) = (0, true);
-                }
-                let id = message["id"].as_str().unwrap().to_owned();
-                self.proposed.entry(id).or_insert(message["ask"].as_u64());
-            }
-            "frame" if !self.offline => self.frame = self.frame.max(event["frame"].as_u64().unwrap()),
+        self.asks.before(event, now);
+        match event["event"].as_str().unwrap() {
+            "stop" | "resume" => self.last_input = None,
+            "speech" if event["state"] == "started" => self.agreed.clear(),
+            "connection" => self.frame = 0,
+            "frame" if !self.asks.offline => self.frame = self.frame.max(event["frame"].as_u64().unwrap()),
             "user_input" => self.last_input = Some(now),
             "target_checked" => {
                 self.read.insert(event["id"].as_str().unwrap_or_default().into(), event.clone());
@@ -168,51 +79,12 @@ impl Witness {
         }
     }
 
-    fn hear(&mut self, state: &str) {
-        match state {
-            "started" => {
-                self.ask_for_something();
-                self.speak();
-            }
-            "ended" => {
-                self.speaking = false;
-                if !self.answered {
-                    self.asked_at = self.now;
-                }
-                self.open &= self.finished != Some(self.ask);
-            }
-            _ => {}
-        }
-    }
-
-    fn read_task(&mut self, message: &Value) {
-        if !self.is_about_this(message) {
-            return;
-        }
-        self.silence = 0;
-        let state = message["state"].as_str().unwrap();
-        self.maybe_busy |= ["working", "asking"].contains(&state);
-        let ends = ["done", "failed", "ignored"].contains(&state);
-        if !ends {
-            // A task that goes on keeps the request open, even one for an earlier part of it.
-            self.finished = None;
-        }
-        if message["ask"] != self.ask {
-            return;
-        }
-        self.answered |= state != "listening";
-        // The newest version of the task is 3, so that one always counts.
-        let counts = if state == "ignored" { !self.maybe_busy } else { message["rev"] == 3 && !self.forgot };
-        if ends && counts {
-            self.finished = Some(self.ask);
-            self.open &= self.speaking;
-        }
-    }
-
     fn after(&mut self, event: &Value, effects: &[Value], now: u64) -> Result<(), TestCaseError> {
         if event["event"] == "stop" {
             prop_assert_eq!(&effects[0]["effect"], "release_all");
         }
+        let epoch = self.asks.epoch;
+        self.asks.after(event, effects).map_err(TestCaseError::fail)?;
         for effect in effects {
             match effect["effect"].as_str().unwrap() {
                 "perform" => self.check_perform(effect, event, now)?,
@@ -225,35 +97,18 @@ impl Witness {
                 "approval_show" => {
                     let text = |name: &str| effect[name].as_str().unwrap().to_owned();
                     let id = event["id"].as_str().unwrap().to_owned();
-                    prop_assert!(!self.offline && self.open && !self.speaking);
-                    self.question = true;
+                    prop_assert!(self.asks.may_run(&id) && self.asks.speaking.is_none(), "{} was asked about", id);
                     self.agreed.remove(&id);
                     self.questioned.insert(id.clone());
                     self.asked.insert(text("approval"), (id, text("digest")));
                 }
-                "approval_hide" => self.question = false,
-                "send" => {
-                    prop_assert!(!self.offline, "sent while offline");
-                    match effect["payload"]["event"].as_str() {
-                        Some("stop") => {
-                            let epoch = effect["payload"]["epoch"].as_u64().unwrap();
-                            prop_assert!(epoch > self.epoch);
-                            (self.epoch, self.takeover) = (epoch, false);
-                        }
-                        Some("takeover") => self.takeover = true,
-                        Some("resume") => self.takeover = false,
-                        _ => {}
-                    }
-                }
-                "capture" => {
-                    self.seeing = effect["on"] == true;
-                    // The core closed it for a reason that the witness could not be sure of.
-                    self.open &= self.seeing || self.offline;
-                }
+                "send" => prop_assert!(!self.asks.offline, "sent while offline"),
+                "epoch" if event["event"] == "stop" => prop_assert!(self.asks.epoch > epoch),
+                "capture" => self.seeing = effect["on"] == true,
                 _ => {}
             }
         }
-        prop_assert!(!self.seeing || (!self.offline && self.open), "the screen is on without a request");
+        prop_assert_eq!(self.seeing, self.asks.wants_screen(), "whether the screen is sent");
         Ok(())
     }
 
@@ -261,11 +116,9 @@ impl Witness {
         PERFORMED.fetch_add(1, Ordering::Relaxed);
         let id = effect["id"].as_str().unwrap().to_owned();
         let action = &effect["action"];
-        prop_assert!(self.open, "input without a request");
-        prop_assert!(!self.offline, "input while offline");
+        prop_assert!(self.asks.may_run(&id), "{} is over", id);
         prop_assert!(self.last_input.is_none_or(|at| now >= at + 1500), "input while the person was busy");
-        prop_assert!(action["epoch"] == self.epoch, "old epoch");
-        prop_assert!(self.proposed[&id].is_some_and(|ask| ask >= self.opened), "work from a closed request");
+        prop_assert!(action["epoch"] == self.asks.epoch, "old epoch");
         prop_assert!(self.under_way.is_none(), "two at a time");
         prop_assert!(self.performed.insert(id.clone()), "{} ran twice", id);
         self.under_way = Some(id.clone());
@@ -334,10 +187,12 @@ enum Move {
     Event(Value),
     /// A server that keeps up: it knows the epoch, the task, the newest picture and the newest request.
     Propose(Value),
-    /// What such a server says about the task. It may also be one request behind.
+    /// What such a server says about the task. It may also be some requests behind.
     Tell {
         state: &'static str,
-        behind: bool,
+        behind: u64,
+        name: &'static str,
+        rev: u64,
     },
     Reply {
         label: &'static str,
@@ -350,7 +205,7 @@ fn a_move() -> impl Strategy<Value = Move> {
     let label = prop_oneof![prop::sample::select(&HARMLESS[..]), prop::sample::select(&MATTERS[..])];
     let state = || {
         let ends = prop::sample::select(vec!["done", "failed", "ignored"]);
-        prop_oneof![8 => Just("working"), 1 => Just("asking"), 1 => Just("listening"), 1 => ends]
+        prop_oneof![5 => Just("working"), 1 => Just("asking"), 1 => Just("listening"), 2 => ends]
     };
     let task = (1..4u64, 1..4u64, 0..6u64, state()).prop_map(|(epoch, rev, ask, state)| {
         json!({"event":"task","message":{"v":1,"epoch":epoch,"task":"t","rev":rev,"ask":ask,"state":state}})
@@ -364,7 +219,8 @@ fn a_move() -> impl Strategy<Value = Move> {
         6 => prop::bool::weighted(0.8).prop_map(Move::Answer),
         2 => checked().prop_map(Move::Event),
         1 => task.prop_map(Move::Event),
-        8 => (state(), prop::bool::weighted(0.2)).prop_map(|(state, behind)| Move::Tell { state, behind }),
+        10 => (state(), prop_oneof![3 => Just(0), 2 => 1..4u64], prop::sample::select(NAMES.to_vec()), prop_oneof![9 => Just(3), 1 => 2..5u64])
+            .prop_map(|(state, behind, name, rev)| Move::Tell { state, behind, name, rev }),
         3 => speech.prop_map(Move::Event),
         1 => Just(Move::Event(json!({"event":"stop"}))),
         1 => Just(Move::Event(json!({"event":"resume"}))),
@@ -381,10 +237,10 @@ fn a_move() -> impl Strategy<Value = Move> {
 
 /// The app's honest answer to the newest open request, or nothing.
 fn to_event(a_move: Move, open: &Value, looked: &Value, witness: &Witness) -> Option<Value> {
-    let (epoch, ask) = (witness.epoch, witness.ask);
+    let (epoch, ask) = (witness.asks.epoch, witness.asks.newest());
     match (a_move, open["effect"].as_str()) {
-        (Move::Tell { state, behind }, _) => Some(json!({"event":"task","message":{"v":1,"epoch":epoch,"task":"t",
-            "rev":3,"ask":ask.saturating_sub(u64::from(behind)),"state":state}})),
+        (Move::Tell { state, behind, name, rev }, _) => Some(json!({"event":"task","message":{"v":1,"epoch":epoch,
+            "task":name,"rev":rev,"ask":ask.saturating_sub(behind),"state":state}})),
         (Move::Propose(mut event), _) => {
             let good = json!({"epoch":epoch,"rev":3,"ask":ask,"frame":witness.frame,"from_partial":false});
             event["message"] = merged(event["message"].clone(), &good);

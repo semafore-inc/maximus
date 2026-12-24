@@ -244,7 +244,8 @@ fn late_work_from_a_closed_request_never_runs() {
     app.typed("two");
     task_for(&mut app, "t", 1, json!(1), "working");
     assert_eq!(results(&app.act("a", json!({"ask":1}))), [ended("a", "stale", "old_request")]);
-    assert_eq!(results(&app.act("b", json!({}))), [ended("b", "stale", "task_finished")]);
+    // Work for the new request is not late, whatever name the server gives it.
+    assert!(has(&app.act("b", json!({})), "check_target"));
 }
 
 #[test]
