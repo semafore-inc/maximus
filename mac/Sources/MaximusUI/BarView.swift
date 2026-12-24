@@ -46,6 +46,7 @@ public struct BarView: View {
         }
         .onChange(of: session.problem) { _, problem in announce(problem ?? "") }
         .onChange(of: session.reply) { _, reply in announce(reply) }
+        .onChange(of: session.notice) { _, notice in announce(notice) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Maximus")
     }
@@ -69,6 +70,8 @@ public struct BarView: View {
     }
 
     /// The field often has the keyboard while Maximus works. What is happening still has to show.
+    /// The words only invite the person to write here.
+    private var isInvitation: Bool { session.bar == .idle && session.notice.isEmpty }
     private var showsHeadline: Bool { !isTyping || words.state != "Ready" }
 
     private var field: some View {
@@ -82,8 +85,9 @@ public struct BarView: View {
             if showsHeadline, model.fieldText.isEmpty {
                 // The end of a long sentence matters most, so the start is what gets cut.
                 Text(words.headline).lineLimit(1).truncationMode(session.transcript.isEmpty ? .tail : .head)
-                    .fontWeight(session.bar == .idle ? .regular : .semibold)
-                    .foregroundStyle(session.bar == .idle ? Look.quiet : .primary)
+                    .fontWeight(isInvitation ? .regular : .semibold)
+                    .foregroundStyle(isInvitation ? Look.quiet : .primary)
+                    .minimumScaleFactor(0.8)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -132,6 +136,10 @@ public struct BarView: View {
                 Label(words.state, systemImage: words.icon).fontWeight(.semibold)
                     .symbolEffect(.pulse, isActive: session.bar == .working && !calm)
             }
+            if let badge = session.linkState.badge(isPractice: model.demo != nil, bar: session.bar) {
+                Label(badge.words, systemImage: badge.icon).foregroundStyle(Look.quiet).fixedSize()
+                    .help(model.demo != nil ? "This is the practice window. Nothing is sent" : session.linkState.words)
+            }
             Spacer(minLength: 0)
             Label(session.looking.words, systemImage: session.looking.icon)
                 .foregroundStyle(isLooking ? Look.hotText : Look.quiet).truncationMode(.middle)
@@ -170,7 +178,7 @@ public struct BarView: View {
         HStack(spacing: 6) {
             Menu("Drawings: \(session.drawings.count)") {
                 ForEach(session.drawings) { drawing in
-                    Button("Remove “\(drawing.action.text ?? drawing.action.kind.rawValue)”") { session.remove(drawing: drawing.id) }
+                    Button("Remove “\(drawing.words.isEmpty ? drawing.action.kind.rawValue : drawing.words)”") { session.remove(drawing: drawing.id) }
                 }
             }
             .fixedSize()

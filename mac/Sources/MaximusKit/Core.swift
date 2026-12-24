@@ -177,7 +177,8 @@ public enum CoreEffect: Sendable, Equatable {
         case "send": self = .send(track: try need("track"), payload: json["payload"] ?? .null)
         case "wake":
             guard let at = json["at_ms"]?.number, at >= 0 else { throw ContractError.missing("at_ms") }
-            self = .wake(atMs: UInt64(at))
+            // The largest that a whole number in JSON surely keeps. It never comes.
+            self = .wake(atMs: UInt64(min(at, 9_007_199_254_740_992)))
         case "epoch":
             guard let epoch = json["epoch"]?.int else { throw ContractError.missing("epoch") }
             self = .epoch(epoch)

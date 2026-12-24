@@ -69,6 +69,11 @@ struct InputTests {
         #expect(throws: InputPlanError.self) { try InputPlan.steps(for: action(["kind": "note", "text": "x"]), on: display) }
     }
 
+    /// Builds the events and sends none.
+    @Test(arguments: [Double.infinity, -.infinity, .nan, 1e300, -1e300]) func noDistanceEndsTheApp(_ far: Double) {
+        #expect(OwnEvents.make(.scroll(at: .zero, dx: far, dy: far), source: nil).count == 1)
+    }
+
     @Test func everyEventCarriesMaximussMark() throws {
         let steps: [InputStep] = [
             .press(.left, .zero, clicks: 1), .release(.right, .zero, clicks: 1), .drag(.zero), .scroll(at: .zero, dx: 1, dy: 2),
