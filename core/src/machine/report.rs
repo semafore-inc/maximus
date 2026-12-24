@@ -3,14 +3,14 @@
 use serde_json::{Value, json};
 
 use super::events::short_hash;
-use super::{Core, Ending, MAX_UNSENT, Stage, TaskState};
+use super::{Core, Ending, MAX_UNSENT, Pointer, Stage, TaskState};
 use crate::effect::{self, BarState};
 
 /// Shown when no more actions can be accepted. Names are never forgotten, so only a new core helps.
 const RESTART: &str = "Restart Maximus to carry on";
 
 /// Shown when the server lost the request together with the connection.
-const ASK_AGAIN: &str = "The connection was lost. Please ask again";
+const ASK_AGAIN: &str = "That did not get through. Please ask again";
 
 impl Ending {
     fn status(self) -> &'static str {
@@ -70,11 +70,19 @@ impl Core {
     }
 
     pub(super) fn send_typed(&mut self, text: &str) {
-        self.send("maximus.typed", json!({"v": 1, "epoch": self.epoch, "ask": self.ask, "text": text}));
+        self.send("maximus.typed", json!({"v": 1, "epoch": self.epoch, "ask": self.asks.newest(), "text": text}));
     }
 
-    pub(super) fn send_asked(&mut self) {
-        self.send("maximus.control", json!({"v": 1, "epoch": self.epoch, "event": "asked", "ask": self.ask}));
+    pub(super) fn send_asked(&mut self, ask: u64) {
+        self.send("maximus.control", json!({"v": 1, "epoch": self.epoch, "event": "asked", "ask": ask}));
+    }
+
+    /// "This one" can mean something that the pointer rested on before the server was listening.
+    fn send_pointer(&mut self) {
+        if let Some(Pointer { at, display, x, y }) = self.pointer.clone() {
+            let payload = json!({"v": 1, "epoch": self.epoch, "at": at, "display": display, "x": x, "y": y});
+            self.send("maximus.pointer", payload);
+        }
     }
 
     /// Introduces the core on a new connection, then sends what could not be sent before.
@@ -89,10 +97,14 @@ impl Core {
             fields.insert("resume".to_owned(), json!(resume));
         }
         self.send("maximus.hello", payload);
-        if self.answer_due.is_some() {
-            self.wait_for_answer();
-        }
-        self.silent_ms = 0;
+        self.asks.wait_again(self.now);
+        // A request that was settled before it could be sent is not sent any more.
+        let is_wanted = |ask: &Value| self.asks.is_unsettled(ask.as_u64());
+        self.unsent.retain(|effect| effect.pointer("/payload/ask").is_none_or(is_wanted));
+        // A number can get lost with the connection. Without it, the server could not answer the words.
+        let waiting: Vec<_> = self.unsent.iter().filter_map(|e| e.pointer("/payload/ask")?.as_u64()).collect();
+        let lost: Vec<_> = self.asks.not_typed().filter(|ask| !waiting.contains(ask)).collect();
+        lost.into_iter().for_each(|ask| self.send_asked(ask));
         self.out.extend(std::mem::take(&mut self.unsent));
     }
 
@@ -121,6 +133,9 @@ impl Core {
         if capturing != self.capturing {
             self.out.push(effect::capture(capturing));
             self.capturing = capturing;
+            if capturing {
+                self.send_pointer();
+            }
         }
         self.schedule();
     }
@@ -135,39 +150,44 @@ impl Core {
         if self.last_input.is_some() && self.has_work() {
             return (BarState::Paused, "You took over".to_owned());
         }
-        let title = self.task.as_ref().filter(|t| t.state != TaskState::Finished).map_or("", |t| t.title.as_str());
+        // What the server hears changes the bar only, and only as long as the person wants an answer to it.
+        let heard = self.heard.as_ref().filter(|(ask, _)| self.asks.is_unsettled(Some(*ask)));
+        let task = self.task.as_ref().filter(|t| t.state != TaskState::Finished).map_or("", |t| t.title.as_str());
+        let title = heard.map(|(_, title)| title.as_str()).filter(|title| !title.is_empty());
         let text = match () {
             () if self.names_used_up() => RESTART,
             () if self.ask_again => ASK_AGAIN,
-            () if self.reply.is_empty() => title,
+            () if title.is_some() => title.unwrap_or_default(),
+            () if self.reply.is_empty() => task,
             () => &self.reply,
         };
-        let listening =
-            (self.asked && self.speaking) || self.task.as_ref().is_some_and(|t| t.state == TaskState::Listening);
-        let state = match (self.has_work(), listening) {
-            (true, _) => BarState::Working,
-            (false, true) => BarState::Listening,
-            (false, false) => BarState::Idle,
+        let state = match () {
+            () if self.has_steps() => BarState::Working,
+            () if heard.is_some() => BarState::Listening,
+            () if self.has_work() => BarState::Working,
+            () if self.asks.is_speaking() => BarState::Listening,
+            () => BarState::Idle,
         };
         (state, text.to_owned())
     }
 
     /// The screen is sent only while there is a request.
     fn wants_pictures(&self) -> bool {
-        self.online && self.asked
+        self.online && self.asks.is_open()
     }
 
     fn schedule(&mut self) {
         let first = self.queue.front().and_then(|item| match &item.stage {
             Stage::Waiting { until, .. } | Stage::Checking { until, .. } => Some(*until),
-            Stage::Asking { .. } => None,
+            Stage::Asking => None,
         });
         let carries_on = self.last_input.map(|last| last.saturating_add(self.settings.resume_after_ms));
-        let left = self.settings.request_idle_ms.saturating_sub(self.silent_ms);
+        let limit = if self.is_silent() { self.longest_silence() } else { self.settings.request_idle_ms };
+        let left = limit.saturating_sub(self.silent_ms);
         let due = [
             first,
             carries_on,
-            self.answer_due.filter(|_| !self.speaking),
+            self.asks.next_due(self.settings.request_wait_ms, self.is_silent()),
             self.silence_counts().then(|| self.now.saturating_add(left)),
             self.running.as_ref().map(|r| r.until),
         ];

@@ -1,0 +1,250 @@
+{
+ "name": "reconnecting_does_not_hide_a_silent_server",
+ "why": "The connection is lost again and again, and the server never says a word. All in all, it gets the screen for 70 seconds.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 9000,
+   "in": {
+    "event": "connection",
+    "up": false
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 10000,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 19000,
+   "in": {
+    "event": "connection",
+    "up": false
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 20000,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 29000,
+   "in": {
+    "event": "connection",
+    "up": false
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 30000,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 39000,
+   "in": {
+    "event": "connection",
+    "up": false
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 40000,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 49000,
+   "in": {
+    "event": "connection",
+    "up": false
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 50000,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 59000,
+   "in": {
+    "event": "connection",
+    "up": false
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 60000,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 69000,
+   "in": {
+    "event": "connection",
+    "up": false
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 70000,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 76999,
+   "in": {
+    "event": "tick"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 77000,
+   "in": {
+    "event": "tick"
+   },
+   "expect": [
+    {
+     "effect": "bar",
+     "state": "idle"
+    },
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 78000,
+   "in": {
+    "event": "connection",
+    "up": false
+   }
+  },
+  {
+   "at": 79000,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "never": [
+    "capture"
+   ]
+  }
+ ]
+}

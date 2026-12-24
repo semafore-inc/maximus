@@ -1,6 +1,6 @@
 {
  "name": "drag_is_checked_at_both_ends",
- "why": "Dropping on the wrong place can delete or share, so an end that was not read asks.",
+ "why": "Dropping on the wrong place can delete or share. Nobody can say yes to an end that was not read, so the person does it.",
  "steps": [
   {
    "at": 0,
@@ -71,8 +71,10 @@
      "label": "Chart",
      "role": "canvas",
      "secure": false,
-     "app": "Numbers"
-    }
+     "app": "Numbers",
+     "element": "el-end"
+    },
+    "element": "el-a1"
    },
    "expect": [
     {
@@ -150,13 +152,87 @@
     "label": "Legend",
     "role": "image",
     "secure": false,
-    "app": "Numbers"
+    "app": "Numbers",
+    "element": "el-a2"
    },
    "expect": [
-    "approval_show"
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a2",
+      "status": "refused",
+      "reason": "element_unknown"
+     }
+    }
    ],
    "never": [
-    "perform"
+    "perform",
+    "approval_show"
+   ]
+  },
+  {
+   "at": 60,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a3",
+     "frame": 10,
+     "display": 1,
+     "kind": "drag",
+     "x": 100,
+     "y": 100,
+     "x2": 900,
+     "y2": 900,
+     "target": {
+      "label": "Legend",
+      "role": "image"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a3"
+    }
+   ]
+  },
+  {
+   "at": 70,
+   "in": {
+    "event": "target_checked",
+    "id": "a3",
+    "check": "$check",
+    "found": true,
+    "label": "Legend",
+    "role": "image",
+    "secure": false,
+    "app": "Numbers",
+    "element": "el-a2",
+    "to": {
+     "found": false,
+     "element": "process-7"
+    }
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a3",
+      "status": "refused",
+      "reason": "element_unknown"
+     }
+    }
+   ],
+   "never": [
+    "perform",
+    "approval_show"
    ]
   }
  ]

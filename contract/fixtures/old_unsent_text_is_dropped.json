@@ -1,0 +1,63 @@
+{
+ "name": "old_unsent_text_is_dropped",
+ "why": "Something typed an hour ago without a connection is not sent. What was typed just now is.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "connection",
+    "up": false
+   }
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "typed",
+    "text": "send the draft"
+   }
+  },
+  {
+   "at": 3600000,
+   "in": {
+    "event": "typed",
+    "text": "hello"
+   }
+  },
+  {
+   "at": 3600010,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.typed",
+     "payload": {
+      "ask": 2,
+      "text": "hello"
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ],
+   "never": [
+    {
+     "effect": "send",
+     "payload": {
+      "text": "send the draft"
+     }
+    }
+   ]
+  }
+ ]
+}

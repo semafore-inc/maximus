@@ -62,7 +62,8 @@
     "label": "Message",
     "role": "text area",
     "secure": false,
-    "app": "Slack"
+    "app": "Slack",
+    "element": "el-a1"
    },
    "expect": [
     "approval_show"

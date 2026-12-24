@@ -63,7 +63,8 @@
     "label": "",
     "role": "button",
     "secure": false,
-    "app": "Numbers"
+    "app": "Numbers",
+    "element": "el-a1"
    },
    "expect": [
     "approval_show"

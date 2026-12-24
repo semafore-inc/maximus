@@ -36,7 +36,12 @@ core/scripts/test-c.sh
 | `tests/safety.rs` | What each kind of control, key and typed text counts as |
 | `tests/scenarios.rs` | Queue, speech, approvals, takeover, Stop and connection |
 | `tests/requests.rs` | When a request opens and closes, and what happens to its work |
-| `tests/properties.rs` | The rules hold for random and hostile events, judged by a separate check |
+| `tests/settled.rs` | Which `ask` is settled when, and that settled is final |
+| `tests/denied.rs` | A no covers the same step until the person asks for something again |
+| `tests/element.rs` | A yes is for one control, and never for a window that was not read to its end |
+| `tests/silence.rs` | How long the screen may be sent to a server that says nothing |
+| `tests/noise.rs` | Speech that the server ignores, and what it must leave alone |
+| `tests/properties.rs` | The rules hold for random and hostile events, judged by a separate model that was written from the contract alone |
 | `tests/roadmap.rs` | No input after Stop in 1,000 trials. Nothing consequential repeated across 200 disconnects |
 | `tests/c_interface.c` | The header, the library and unreadable input, from C |
 
@@ -44,18 +49,19 @@ core/scripts/test-c.sh
 
 1. Nothing the server proposes counts until the person speaks, types or presses Resume. An action is then reduced to the
    fields the contract names. Anything else the server sent is dropped.
-2. An old `epoch` or `rev`, an `ask` from before the open request, an unknown task, a repeated `id` or a picture the
+2. An old `epoch` or `rev`, an `ask` that is settled, an unknown task, a repeated `id` or a picture the
    server cannot have seen ends it.
 3. When its turn comes, the app reads the real control. The level comes from that reading alone.
 4. A consequential action is asked about. The approval holds a digest of the action and everything the app read. After
    the yes, the control is read once more. If anything differs, it asks again. So does a yes followed by new speech.
+   After a no, the same step is turned down without a question until the person asks for something again.
 5. It runs, and nothing else runs until the app reports how it ended.
 
 If a step does not finish, the steps planned after it are cancelled.
 
-A request closes, and the screen is no longer sent, on Stop, when the server says it is finished, when a new connection
-finds that the server forgot it, or when the server says nothing for too long. Time in which the server has to wait for
-the person does not count. Closing it, or correcting it, also interrupts the action that is under way.
+Everything the person asks for has a number, its `ask`, which is settled or not. Settled is final. The screen is sent and
+steps run only while one is unsettled or the person is speaking. [asks.rs](src/machine/asks.rs) keeps this, and the
+[contract](../contract/README.md#when-a-request-is-open) says what settles what.
 
 ### What it asks about
 
@@ -76,6 +82,6 @@ the person does not count. Closing it, or correcting it, also interrupts the act
 - The rules are only as good as the app's reading. The role must come from the control's fixed role, never from a
   description that a page can write.
 - An approval shows a recipient or a price only if the app sends it in `context`. Without it, the approval says so.
-- The screen is still sent while a question waits for an answer, or while the person keeps working during a takeover,
-  however long the server has been silent.
+- A no is for what the approval showed. If the same step shows something else, such as a clock in its text, it asks
+  again. Any new speech lifts a no, also a noise.
 - Text typed into a page is visible to that page at once, before Return. That counts as an edit.
