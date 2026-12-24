@@ -1,0 +1,190 @@
+import Foundation
+
+/// The safety core, as the C interface in contract/README.md describes it: JSON and the time in, a JSON array out.
+///
+/// It decides; the app only carries out its effects. There are two: `RustCore`, and `StandInCore` for tests and the
+/// demo. Real input asks for a permit that only `RustCore` can give, so the stand-in can never reach it.
+public protocol Core: AnyObject {
+    func handle(_ eventJSON: String, nowMs: UInt64) -> String
+}
+
+public enum InputSource: String, Sendable { case mouse, key }
+public enum SpeechState: String, Sendable { case started, partial, ended }
+
+public enum CoreEvent: Sendable, Equatable {
+    case task(JSONValue)
+    case action(JSONValue)
+    case say(JSONValue)
+    case targetChecked(id: String, ControlReading)
+    case performed(id: String, Outcome)
+    case frame(Int, display: Int)
+    case userInput(InputSource)
+    case speech(SpeechState)
+    case typed(String)
+    case stop, resume, escape
+    case approval(id: String, digest: String, yes: Bool)
+    case connection(up: Bool)
+    case settings(JSONValue)
+    case clearMemory
+    case tick
+
+    public var json: JSONValue {
+        switch self {
+        case .task(let message): ["event": "task", "message": message]
+        case .action(let message): ["event": "action", "message": message]
+        case .say(let message): ["event": "say", "message": message]
+        case .targetChecked(let id, let reading):
+            .fields([
+                "event": "target_checked", "id": .string(id), "found": .bool(reading.found),
+                "label": .string(reading.label), "role": .string(reading.role), "secure": .bool(reading.secure),
+                "app": .string(reading.app),
+                "context": reading.context.isEmpty ? nil : .array(reading.context.map(\.json)),
+            ])
+        case .performed(let id, .done): ["event": "performed", "id": .string(id), "ok": true]
+        case .performed(let id, .failed(let reason)):
+            ["event": "performed", "id": .string(id), "ok": false, "reason": .string(reason)]
+        case .frame(let frame, let display):
+            ["event": "frame", "frame": .number(Double(frame)), "display": .number(Double(display))]
+        case .userInput(let source): ["event": "user_input", "source": .string(source.rawValue)]
+        case .speech(let state): ["event": "speech", "state": .string(state.rawValue)]
+        case .typed(let text): ["event": "typed", "text": .string(text)]
+        case .stop: ["event": "stop"]
+        case .resume: ["event": "resume"]
+        case .escape: ["event": "escape"]
+        case .approval(let id, let digest, let yes):
+            ["event": "approval", "approval": .string(id), "digest": .string(digest), "yes": .bool(yes)]
+        case .connection(let up): ["event": "connection", "up": .bool(up)]
+        case .settings(let settings): ["event": "settings", "settings": settings]
+        case .clearMemory: ["event": "clear_memory"]
+        case .tick: ["event": "tick"]
+        }
+    }
+}
+
+public enum BarState: String, Sendable, CaseIterable {
+    case idle, listening, working, review, paused, offline
+}
+
+public struct Approval: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let digest: String
+    public let summary: String
+    public let details: [Detail]
+    public init(id: String, digest: String, summary: String, details: [Detail]) {
+        self.id = id
+        self.digest = digest
+        self.summary = summary
+        self.details = details
+    }
+}
+
+public struct TargetCheck: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let display: Int
+    /// Missing for typing and keys, which go to the focused control.
+    public let point: ScreenPoint?
+    public let target: Target?
+    public init(id: String, display: Int, point: ScreenPoint?, target: Target?) {
+        self.id = id
+        self.display = display
+        self.point = point
+        self.target = target
+    }
+}
+
+public enum CoreEffect: Sendable, Equatable {
+    case checkTarget(TargetCheck)
+    case perform(id: String, Action)
+    case draw(Action)
+    case clear(ids: [String]?)
+    case releaseAll
+    case approvalShow(Approval)
+    case approvalHide(id: String)
+    case bar(BarState, text: String)
+    case say(String)
+    case capture(on: Bool)
+    case send(track: String, payload: JSONValue)
+    case wake(atMs: UInt64)
+
+    public init(_ json: JSONValue) throws {
+        func need(_ key: String) throws -> String {
+            guard let value = json[key]?.string else { throw ContractError.missing(key) }
+            return value
+        }
+        func action() throws -> Action {
+            guard let value = json["action"] else { throw ContractError.missing("action") }
+            return try Action(value)
+        }
+        switch try need("effect") {
+        case "check_target":
+            var point: ScreenPoint?
+            if let x = json["x"]?.number, let y = json["y"]?.number { point = ScreenPoint(x: x, y: y) }
+            self = .checkTarget(
+                TargetCheck(
+                    id: try need("id"), display: json["display"]?.int ?? 1, point: point, target: Target(json["target"])
+                ))
+        case "perform": self = .perform(id: try need("id"), try action())
+        case "draw": self = .draw(try action())
+        case "clear": self = .clear(ids: json["ids"]?.array?.compactMap(\.string))
+        case "release_all": self = .releaseAll
+        case "approval_show":
+            self = .approvalShow(
+                Approval(
+                    id: try need("approval"), digest: try need("digest"), summary: try need("summary"),
+                    details: Self.details(json["details"])))
+        case "approval_hide": self = .approvalHide(id: try need("approval"))
+        case "bar":
+            guard let state = BarState(rawValue: try need("state")) else { throw ContractError.missing("state") }
+            self = .bar(state, text: json["text"]?.string ?? "")
+        case "say": self = .say(try need("text"))
+        case "capture":
+            guard let on = json["on"]?.bool else { throw ContractError.missing("on") }
+            self = .capture(on: on)
+        case "send": self = .send(track: try need("track"), payload: json["payload"] ?? .null)
+        case "wake":
+            guard let at = json["at_ms"]?.number, at >= 0 else { throw ContractError.missing("at_ms") }
+            self = .wake(atMs: UInt64(at))
+        case let other: throw ContractError.unknownKind(other)
+        }
+    }
+
+    public var name: String {
+        switch self {
+        case .checkTarget: "check_target"
+        case .perform: "perform"
+        case .draw: "draw"
+        case .clear: "clear"
+        case .releaseAll: "release_all"
+        case .approvalShow: "approval_show"
+        case .approvalHide: "approval_hide"
+        case .bar: "bar"
+        case .say: "say"
+        case .capture: "capture"
+        case .send: "send"
+        case .wake: "wake"
+        }
+    }
+
+    /// Accepts a list of name and value pairs, or an object, whose names are then sorted.
+    private static func details(_ json: JSONValue?) -> [Detail] {
+        if let list = json?.array { return list.compactMap(Detail.init) }
+        guard let fields = json?.object else { return [] }
+        return fields.sorted { $0.key < $1.key }.compactMap { name, value in
+            switch value {
+            case .string(let text): Detail(name.capitalized, text)
+            case .null: nil
+            default: Detail(name.capitalized, value.text)
+            }
+        }
+    }
+}
+
+extension Core {
+    /// Fails if any effect cannot be read, because carrying out half of an answer is not safe.
+    public func handle(_ event: CoreEvent, nowMs: UInt64) throws -> [CoreEffect] {
+        guard let list = try? JSONValue(parsing: handle(event.json.text, nowMs: nowMs)).array else {
+            throw ContractError.notJSON
+        }
+        return try list.map(CoreEffect.init)
+    }
+}
