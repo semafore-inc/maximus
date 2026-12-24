@@ -133,6 +133,10 @@ class OneSpeech:
         """Whether the open speech came from there."""
         return self.name is not None and self._open is not None and self._open.source == source
 
+    def is_late(self, part: Part) -> bool:
+        """Whether the sentence of this part was over before the part itself was."""
+        return any(merged.part == (part.source, part.number) for merged in self._merged)
+
     def take(self, part: Part, now: float, *, active: bool = False) -> Joined | None:
         """The whole speech with this part, or ``None`` if the part changes nothing.
 

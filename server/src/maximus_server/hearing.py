@@ -66,6 +66,7 @@ _GIVE_UP: frozenset[tuple[str, ...]] = frozenset(
 )
 #: Around the words above, these change nothing: "please stop", "okay, cancel that now".
 _POLITE = frozenset({"please", "ok", "okay", "now", "maximus", "hey", "just", "thanks", "um", "uh", "oh"})
+_HESITATES = frozenset({"no", "nope", "wait", "actually", "sorry", "oops", "hold", "on", "and", "um", "uh"})
 #: "with no border" and "there is no rush" are not corrections.
 _NO_BEFORE = frozenset(
     {"with", "has", "have", "is", "are", "there's", "there", "or", "means", "say", "says", "yes"}
@@ -175,7 +176,26 @@ def _is_aside(text: str) -> bool:
 
 
 def _gives_up(tokens: tuple[str, ...]) -> bool:
-    return tuple(word for word in tokens if word not in _POLITE) in _GIVE_UP
+    """Whether this says nothing but "stop" or the like, also as "no wait, stop, stop"."""
+    words = tuple(word for word in tokens if word not in _POLITE)
+    at, gave_up = 0, False
+    while at < len(words):
+        size = next((n for n in (2, 1) if words[at : at + n] in _GIVE_UP), 0)
+        if not size and words[at] not in _HESITATES:
+            return False
+        gave_up = size > 0
+        at += size or 1
+    return gave_up
+
+
+def wants_nothing(text: str) -> bool:
+    """Whether these words are only a "stop" or the like, said while there is no work."""
+    return _wants_nothing(tuple(plain(text).split()))
+
+
+def _wants_nothing(tokens: tuple[str, ...]) -> bool:
+    """The same without work that it could end. "Cancel" may then be about something on the screen."""
+    return _gives_up(tokens) and "cancel" not in tokens
 
 
 def _cue_at(tokens: tuple[str, ...], start: int) -> tuple[int, int] | None:
@@ -395,8 +415,11 @@ class Transcript:
     ) -> tuple[Relation, int]:
         handled = old.handled if old else 0
         was_aside = old is not None and old.aside and (old.tokens == tokens or not may_limit(update.text))
-        if not typed and (was_aside or _is_aside(update.text)):
+        nothing = update.final and not tokens and (old is None or not old.tokens)  # a noise
+        if not typed and (was_aside or nothing or _is_aside(update.text)):
             return Relation.ASIDE, handled
+        if not active and _wants_nothing(tokens):
+            return (Relation.ABANDONED if update.final else Relation.HOLD), 0
         if old is None and not active:
             return Relation.NEW, len(tokens)
         if old and old.tokens == tokens and not update.final:

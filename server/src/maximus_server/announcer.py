@@ -9,7 +9,7 @@ from typing import NamedTuple
 from . import messages as m
 from .asks import Asks
 from .hearing import Transcript
-from .refusals import How, Said, still_refused
+from .refusals import How, Said, asked_for, for_later, still_refused
 from .runtime import Options, Publish, Runtime
 from .tasks import Task, TaskLog
 
@@ -45,7 +45,9 @@ class Announcer:
         self._ended: _End | None = None
         self._reply: m.Reply | None = None  # the last one for the current request
         self._old_noes: frozenset[str] = frozenset()  # verbs refused in work that is over
+        self._given_up: frozenset[str] = frozenset()  # what the work was to do that the person just gave up
         self._yeses: dict[str, str] = {}  # utterances that say yes, and to which question
+        self._answered_no: dict[str, str] = {}  # the same for no
         #: Work that nobody wants any more, but that the device still shows. It could not be ended yet.
         self._left: Task | None = None
         self._shown_ask: int | None = None  # the number that the device last saw with a task
@@ -82,13 +84,23 @@ class Announcer:
         return now, ever
 
     def _meant(self, name: str, text: str) -> Said:
+        no = self._answered_no.get(name, "")
         if self.task is not None and name in self.task.noes:
-            return Said(text, How.ASIDE)
-        return Said(text, How.YES, self._yeses[name]) if name in self._yeses else Said(text)
+            return Said(text, How.ASIDE, refuses=no)
+        how = How.YES if name in self._yeses else How.OURS
+        return Said(text, how, self._yeses.get(name, ""), no)
 
     def _keep_noes(self) -> None:
         """The work is over. A "no" goes on until the person asks for the same thing."""
-        self._old_noes, self._yeses = self._refused_verbs()[1], {}
+        self._old_noes = for_later(self._refused_verbs()[1]) | self._given_up
+        self._given_up = frozenset()
+        self._yeses, self._answered_no = {}, {}
+
+    def _refuse_the_rest(self) -> None:
+        """The person gave this work up. What it was to do, they have to ask for again."""
+        if self.task is not None:
+            texts = self._transcript.texts(self.task.utterances)
+            self._given_up = asked_for(self._meant(*pair) for pair in texts)
 
     def _announce(
         self, publish: Publish | None = None, state: m.TaskState | None = None, *, ends: int | None = None

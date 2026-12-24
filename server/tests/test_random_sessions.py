@@ -144,19 +144,26 @@ class Erratic(Stage):
         return self.session.task is not None and self.session.task.state != "asking" and not unanswered
 
 
+async def session(seed, *, overlap, breaks, stops):
+    stage = Erratic(random.Random(seed))
+    stage.show()
+    await stage.live(overlap=overlap, breaks=breaks, stops=stops)
+    await asyncio.sleep(900)
+    # Speech that was ignored is answered again after a lost connection.
+    wrong = [b for b in rule_breaks(stage.events) if not (breaks and ": ignored for" in b)]
+    wrong += stage.wrong + stage.runtime.failures + ["left open"] * stage.left_open()
+    stage.runtime.close()
+    return wrong
+
+
 @pytest.mark.parametrize("stops", [False, True])
 @pytest.mark.parametrize(("overlap", "breaks"), [(0, False), (0.5, False), (0, True), (0.4, True)])
 def test_what_must_hold_in_every_session(overlap, breaks, stops):
-    async def session(seed):
-        stage = Erratic(random.Random(seed))
-        stage.show()
-        await stage.live(overlap=overlap, breaks=breaks, stops=stops)
-        await asyncio.sleep(900)
-        # Speech that was ignored is answered again after a lost connection.
-        wrong = [b for b in rule_breaks(stage.events) if not (breaks and ": ignored for" in b)]
-        wrong += stage.wrong + stage.runtime.failures + ["left open"] * stage.left_open()
-        stage.runtime.close()
-        return wrong
-
-    found = {seed: wrong for seed in range(250) if (wrong := run_virtual(session(seed)))}
+    how = {"overlap": overlap, "breaks": breaks, "stops": stops}
+    found = {seed: wrong for seed in range(250) if (wrong := run_virtual(session(seed, **how)))}
     assert found == {}
+
+
+def test_a_failure_does_not_wait_for_ever_for_an_old_sentence():
+    """Found among many more sessions: the end of an old sentence never came, and "fail" waited for it."""
+    assert run_virtual(session(232684, overlap=0.5, breaks=False, stops=False)) == []

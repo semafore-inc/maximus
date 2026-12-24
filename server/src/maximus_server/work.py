@@ -257,7 +257,8 @@ class Worker(Prover):
         turn.complete = True
         self._close_turn()
         self._change_told = False
-        broken = turn.ended == "done" and bool(turn.blocked or turn.late or turn.dropped or turn.twice)
+        unsent = turn.blocked or turn.late or turn.dropped or turn.twice or turn.held
+        broken = turn.ended == "done" and bool(unsent)
         if turn.ended == "done" and not broken:
             self._take_done(m.Reply(turn.reply))
         nothing = turn.ended is None and not (
@@ -519,6 +520,14 @@ class Worker(Prover):
         elif self._repeats(action, turn):
             self.counters["blocked_repeat"] += 1
             self._go_on = not turn.queued  # once the first one can be seen
+            if not turn.queued and not needs_finished_speech(action):
+                # It may want the same once more, as in "next, and next again". For a step like "Send" that is
+                # too unlikely to ask, and the check still has to find that the request is finished.
+                turn.held += 1
+                self._briefing.note(
+                    f"not sent again: {describe(action)}. Look at what the first one did. Write it again if "
+                    "one was not enough."
+                )
         else:
             if not action.draws:
                 self._finishing = self._was_done = None  # an earlier "done" did not count on this step

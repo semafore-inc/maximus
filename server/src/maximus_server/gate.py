@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 
 from .messages import Action
-from .refusals import allows, does, repeats
+from .refusals import allows, does, is_refused, repeats
 from .rules import needs_finished_speech, plain
 from .seeing import Frame
 from .tasks import near, same_step
@@ -157,7 +157,7 @@ class Gate:
         """
         if frame is None and action.kind != "note":
             return "no_picture", "there is no picture yet"
-        if does(action) & noes[0] or does(action, surely=True) & noes[1]:
+        if is_refused(action, noes[0]) or is_refused(action, noes[1], surely=True):
             return (
                 "forbidden",
                 "the person said not to, or never finished asking for it. Ask, and name the step",

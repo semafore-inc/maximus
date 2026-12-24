@@ -14,10 +14,10 @@ from types import MappingProxyType
 from . import messages as m
 from .announcer import short_title
 from .conversation import Conversation
-from .hearing import KEEP, Judgement, Relation
+from .hearing import KEEP, Judgement, Relation, wants_nothing
 from .joining import Joined, Part
 from .prompt import ACTION_PROMPT
-from .refusals import is_yes, named_verbs, negated_verbs
+from .refusals import is_no, is_yes, named_verbs, negated_verbs
 from .rules import may_limit
 from .runtime import Runtime
 from .seeing import Frame
@@ -54,8 +54,10 @@ class LiveSession(Worker):
             return
         # Something was cut off. Words after that are read together with it, as from the microphone.
         cut = self._transcript.get(speech.name or "")
-        joined = speech.take(self._as_part(update), self._now(), active=self.task is not None)
+        part = self._as_part(update)
+        joined = speech.take(part, self._now(), active=self.task is not None)
         if joined is None:
+            self._keep_late_no(part)
             return
         self._goes_on(joined)
         if joined.goes_on:
@@ -64,6 +66,11 @@ class LiveSession(Worker):
             self._words_before = ()
         words = (*self._words_before, *update.words)
         self._take_words(replace(joined.update, words=words, epoch=update.epoch), typed=False)
+
+    def _keep_late_no(self, part: Part) -> None:
+        """A sentence that is over got its own end now. It asks for nothing, but it may say what not to do."""
+        if part.state == "final" and self._speech.is_late(part):
+            self._old_noes = self._old_noes | negated_verbs(part.text)
 
     def _goes_on(self, joined: Joined) -> None:
         """Speech that was cut off goes on. The device may have taken that for new speech."""
@@ -87,6 +94,7 @@ class LiveSession(Worker):
             self._speech.close()  # what follows talk with somebody else may well be for us
         joined = self._speech.take(part, self._now(), active=self.task is not None)
         if joined is None:
+            self._keep_late_no(part)
             return
         self._goes_on(joined)
         self._take_words(joined.update, typed=False)
@@ -94,6 +102,7 @@ class LiveSession(Worker):
             said = self._transcript.get(joined.update.utterance)
             if self.task is None and said is not None and said.aside:
                 return  # talk with somebody else, and there is no work that the missing piece could stop
+            self._wait_for_the_rest()
             self._ask_after(self.options.unheard)
 
     def typed(self, typed: m.Typed) -> None:
@@ -236,6 +245,7 @@ class LiveSession(Worker):
         busy = self.task is not None
         if self.task is not None:
             self.log.add("stopped", self.task.id, self.task.rev)
+            self._refuse_the_rest()
         self._drop_request()
         self._asks.close()
         self._stop_timers()
@@ -252,7 +262,10 @@ class LiveSession(Worker):
     def forget(self) -> None:
         """Forgets the conversation, the pictures and the log, and ends the request."""
         self._dismiss()
+        speech = self._speech.name
         self._drop_request()
+        if speech is not None and self._speech.name not in (None, speech):
+            self._asks.inherit(speech, self._speech.name)  # its number is still open
         self._gate.forget()
         self._speech.forget()
         self._old_noes, self._past, self._words_before = frozenset(), {}, ()
@@ -331,8 +344,13 @@ class LiveSession(Worker):
 
     def _end_speech(self, name: str) -> None:
         said = self._transcript.get(name)
-        if said is not None and said.aside:
+        if said is not None and (said.aside or (self.task is None and wants_nothing(said.text))):
+            self._shut(name)
             self._listen_until(self.options.silence)  # it is for somebody else. Something may still be open
+            self._release()
+            self._settle()  # what waited for its end
+            self._maybe_check()
+            self._poke()
             return
         if self._speech.holds(name):
             self._ask_to_repeat()
@@ -351,6 +369,12 @@ class LiveSession(Worker):
             self._words_before = ()
             self._speech.adopt(name, self._as_part(m.WordUpdate(name, said.text, False)))
             self._ask_to_repeat()
+
+    def _wait_for_the_rest(self) -> None:
+        """Does nothing new until the person speaks, because a piece is missing. Other work may go on."""
+        alone = self.task is not None and set(self.task.utterances) <= {self._speech.name}
+        if alone or self._may_have_stopped():
+            self._must_hear = True
 
     def _ask_to_repeat(self) -> None:
         """The end of a sentence is missing. It may have said the opposite, so nothing is taken from it.
@@ -374,9 +398,7 @@ class LiveSession(Worker):
         elif not self.task.announced and self._asks.is_hopeless(self.task.utterances):
             self._refuse_unnumbered()
             return
-        alone = self.task is not None and set(self.task.utterances) <= {self._speech.name}
-        if alone or self._may_have_stopped():
-            self._must_hear = True  # nothing new until the person speaks. Other work may go on
+        self._wait_for_the_rest()
         self._speech.asked(self._now())
         self._asked_for = self._speech.name
         self._briefing.note("The end of the last sentence was not heard. The person was asked to repeat it.")
@@ -435,6 +457,8 @@ class LiveSession(Worker):
             self.adopt_epoch(update.epoch)
         elif self._stopped:
             self.counters["words_ignored"] += 1  # the end of what was being said at Stop
+            if update.final:
+                self._old_noes = self._old_noes | negated_verbs(update.text)
             return
         later = self._transcript.after_stop(update, active=self.task is not None)
         if later is None and update.final:
@@ -451,6 +475,8 @@ class LiveSession(Worker):
             return
         judged = self._transcript.update(update, active=self.task is not None, typed=typed)
         self._last_words = self._now()
+        if before is not None and before.aside and judged.relation is Relation.SAME:
+            judged = Judgement(Relation.ASIDE, False)  # an update without words
         ours = judged.relation is not Relation.ASIDE
         if ours and before is not None and before.aside:
             self._asks.reconsider(update.utterance)
@@ -491,6 +517,8 @@ class LiveSession(Worker):
         self._gate.heard(update.utterance, update.text, question=self._question)
         if self._question and is_yes(update.text, asked=True):
             self._yeses = {**self._yeses, update.utterance: self._question}
+        elif self._question and is_no(update.text):
+            self._answered_no = {**self._answered_no, update.utterance: self._question}
         self._question = ""
 
     def _refuse_unnumbered(self) -> None:
@@ -523,7 +551,7 @@ class LiveSession(Worker):
             return
         self._ready = self._ready - {update.utterance} | ({update.utterance} if judged.ready else set())
         if self.task is None:
-            if self._transcript.get(update.utterance) is None or relation is Relation.SAME:
+            if self._transcript.get(update.utterance) is None or relation in (Relation.SAME, Relation.HOLD):
                 return
             self._open_task(update)
             return
@@ -565,6 +593,7 @@ class LiveSession(Worker):
         if self.task is None:
             return
         self.log.add("abandoned", self.task.id, self.task.rev)
+        self._refuse_the_rest()
         self.task = replace(self.task, rev=self.task.rev + 1)
         self._dismiss()
         self._drop_request()

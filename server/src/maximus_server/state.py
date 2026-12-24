@@ -38,6 +38,7 @@ class Turn:
     blocked: int = 0
     late: int = 0  # steps that newer words overtook
     twice: int = 0  # steps that it wrote more than once
+    held: int = 0  # steps of earlier answers that it wrote again before it could see what they did
     wrote: tuple[m.Action, ...] = ()  # steps sent, or waiting to be
     dropped: int = 0
     ignored: bool = False

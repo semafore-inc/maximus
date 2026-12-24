@@ -98,12 +98,13 @@ Messages between the server and the device follow the [contract](../contract/REA
   what is being written and what is waiting, from the first partial word on. Only the model that has read them, or what
   the person says next, lets it go on. No timer does, and no list of side-talk phrases. The word list may only add
   caution.
-- **Only the person takes back a "no".** After a refusal on the device, or a "don't", the model cannot propose that step
-  again, whatever it answers. The person has to name the step again, or say yes to a question about it. A yes to
+- **Only the person takes back a "no".** After a refusal on the device, or a "don't", the model cannot propose that
+  step again, whatever it answers. The person has to name the step again, or say yes to a question about it. A yes to
   another question does not count, and neither do words that were for somebody else. That "no" also counts in later
-  requests, until the person asks for it or uses `clear_memory`. A key such as Return is free again in the next request.
-  The quick rules for this read English word by word. They block too much rather than too little, and are only a
-  backstop behind the model and the question on the device.
+  requests, until the person asks for it or uses `clear_memory`. A plain "no" refuses what the question offered, "don't
+  press the blue button" refuses that button, and what was given up with "never mind" or Stop has to be asked for
+  again. A key such as Return is free again in the next request. The quick rules for this read English word by word.
+  They block too much rather than too little, and are only a backstop behind the model and the question on the device.
 - **Half a sentence never becomes a whole one.** If the end does not come, the server asks for it again. If the words so
   far may have meant "stop", the work waits until the person speaks. What an unfinished sentence named, such as
   deleting, has to be asked for again.
@@ -117,9 +118,10 @@ Messages between the server and the device follow the [contract](../contract/REA
 - **Words without an open number start nothing.** The device would refuse what comes of them, for example when a sentence
   goes on after Stop. The server asks the person to say it again.
 - **`done` needs proof.** It is said only after the person has finished, and only when a picture taken after the last
-  step shows it. Pictures that were on their way before the step ended do not count. If no step ran, the check
-  looks at the screen as it was and as it is now, and at what the person was told. If a step of that answer was not sent, or a newer one was, its `done` does not count. If the check cannot confirm it, or does not answer, the request
-  ends as `failed`.
+  step shows it. Pictures that were on their way before the step ended do not count. If no step ran, the check looks at
+  the screen as it was and as it is now, and at what the person was told. If a step of that answer was not sent, or a
+  newer one was, its `done` does not count. If the check cannot confirm it, or does not answer, the request ends as
+  `failed`.
 - **Nobody waits for ever.** A finished request gets an answer within seconds, even if the model is slow or unsure. If the
   model breaks or falls silent, the request ends as `failed`. While
   a request is open, the server says every 15 seconds that it is still there.
