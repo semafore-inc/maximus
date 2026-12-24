@@ -1,4 +1,5 @@
-//! A second reading of the rules for `ask`, written from CONTRACT.md alone, without looking at the core or its tests.
+//! A second reading of the rules for `ask`, first written from the contract alone, without looking at the core or its
+//! tests. Change it only to follow the text of the contract, never to follow the core.
 //! It knows which `ask` is settled, whether the request is open, and which accepted steps may still live.
 #![allow(dead_code)]
 
