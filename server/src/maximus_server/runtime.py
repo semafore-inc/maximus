@@ -42,9 +42,13 @@ class Options:
     first_picture: float = 1.0  #: Wait for a picture before asking without one.
     after_step: float = 1.0  #: Wait for the screen to change after a step.
     idle: float = 1.5  #: Quiet time before a shorter conversation is prepared.
+    #: The device closes a request that is not answered within 10 s of the end of speech.
+    answer: float = 4.0  #: When to answer if the model has not said anything yet.
+    no_words: float = 6.0  #: Speech that has no words after this long was a noise.
     max_tokens: int = 600
     shorten_at: int = 16_000  #: Rough prompt size at which to prepare a shorter one.
     shorten_now: int = 48_000  #: Rough prompt size at which not to wait for a quiet moment.
     check_each_step: bool = True
     max_failed_checks: int = 3
     max_model_errors: int = 3
+    max_setbacks: int = 4  #: Steps in a row that did not work before giving up.

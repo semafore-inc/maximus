@@ -25,6 +25,7 @@ class Task:
     named: bool = False  #: Whether the model gave the title.
     utterances: tuple[str, ...] = ()
     failed_checks: int = 0
+    setbacks: int = 0  #: Steps in a row that the device could not carry out.
 
 
 @dataclass(frozen=True)

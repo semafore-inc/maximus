@@ -9,18 +9,19 @@ from contextlib import aclosing
 from dataclasses import dataclass, replace
 
 from . import messages as m
+from .announcer import Announcer, short_title
 from .briefing import Briefing
 from .checker import GOAL, UNSURE, Checker, Verdict
 from .conversation import Conversation
 from .gate import NO_PICTURE, Gate
-from .hearing import Transcript, must_finish
+from .hearing import must_finish
 from .lines import BadLine, Line, LineAssembler, parse_line
 from .models import ActionModel, End, ModelError
 from .prompt import ACTION_PROMPT, quoted
 from .runtime import Options, Publish, Runtime
 from .seeing import Frame, Frames, PointerTrail
 from .shorten import shorter
-from .tasks import Step, Task, TaskLog, describe, same_step
+from .tasks import Step, describe, same_step
 
 log = logging.getLogger("maximus.session")
 
@@ -41,7 +42,7 @@ class _Turn:
     ended: str | None = None
 
 
-class Worker:
+class Worker(Announcer):
     """State and work of one session. :class:`~maximus_server.session.LiveSession` adds the inputs."""
 
     def __init__(
@@ -53,20 +54,14 @@ class Worker:
         options: Options | None = None,
         epoch: int = 1,
     ) -> None:
+        super().__init__(runtime, options, epoch)
         self._model = model
         self._checker = checker or Checker(model)
-        self.runtime = runtime
-        self.options = options or Options()
-        self.epoch = epoch
-        self.task: Task | None = None
         self.steps: dict[str, Step] = {}
-        self.log = TaskLog()
         self.frames = Frames()
         self.conversation = Conversation().add("system", ACTION_PROMPT)
         #: What happened, as numbers only. Safe to log.
         self.counters: Counter[str] = Counter()
-        self._ids = m.Ids()
-        self._transcript = Transcript()
         self._trail = PointerTrail()
         self._briefing = Briefing()
         self._displays: dict[int, int] = {}
@@ -82,6 +77,7 @@ class Worker:
         self._go_on = False
         self._last_words = 0.0
         self._look_after: int | None = None
+        self._seen_before = 0  # pictures up to here are from before the request. The screen was off since
         self._gate = Gate()
         self._finishing: m.Reply | None = None
         self._errors = 0
@@ -105,17 +101,7 @@ class Worker:
         if task.announced:
             self._announce()
 
-    def _request(self) -> str:
-        """Everything the person said about the current request."""
-        if self.task is None:
-            return ""
-        heard = (self._transcript.get(name) for name in self.task.utterances)
-        return ". ".join(u.text for u in heard if u is not None and not u.aside)
-
     # ---- work --------------------------------------------------------------------------------
-
-    def _now(self) -> float:
-        return asyncio.get_running_loop().time()
 
     def _replace_work(self, why: str) -> None:
         """Stops the current answer here and now, and tells the runtime to cancel its task."""
@@ -182,7 +168,7 @@ class Worker:
         if not due:
             return None
         delay = max(0.0, min(due))
-        if self.frames.latest is None:
+        if self.frames.arrivals <= self._seen_before:
             delay = max(delay, self.task.started + self.options.first_picture - now)
         return delay
 
@@ -324,7 +310,7 @@ class Worker:
         if self._errors < self.options.max_model_errors:
             self._go_on = True
         else:
-            self._fail("I could not work out the next step.", self.runtime.publish)
+            self._give_up("I could not work out the next step.", self.runtime.publish)
 
     async def _model_failed(self, why: str, publish: Publish) -> None:
         self._close_turn()
@@ -387,7 +373,7 @@ class Worker:
         elif verb == "done":
             self._finishing = m.Reply(text)
         elif verb == "fail":
-            self._fail(text, publish)
+            self._give_up(text, publish)
         elif verb == "change":
             self.counters["model_changes"] += 1
             self._change(text)
@@ -399,7 +385,8 @@ class Worker:
         task = self.task
         if task is None:
             return
-        last = self._transcript.get(task.utterances[-1]) if task.utterances else None
+        told = [u for u in task.utterances if self._briefing.knows(u)]
+        last = self._transcript.get(told[-1]) if told else None
         if last is None or last.typed:
             return
         self._transcript.mark_aside(last.id)
@@ -410,18 +397,15 @@ class Worker:
         """Takes words that were not for us out of the request, and ends it if nothing is left."""
         if self._speaking == utterance:
             self._speaking = None
-        if self.task is None:
-            return
-        rest = tuple(u for u in self.task.utterances if u != utterance)
-        self.task = replace(self.task, utterances=rest)
-        if rest:
-            return
-        if self.task.announced:
-            # A higher rev makes the device drop steps that have not run yet.
-            waiting = any(self._runs(s) for s in self._mine())
-            self.task = replace(self.task, rev=self.task.rev + waiting, title="")
-            self._announce(state="listening")
-        self._end_task("left_out")
+        if self.task is not None:
+            rest = tuple(u for u in self.task.utterances if u != utterance)
+            self.task = replace(self.task, utterances=rest)
+            if not rest:
+                if self.task.announced or self._asks.due:
+                    self.task = replace(self.task, title="")
+                    self._announce(state="ignored")
+                self._end_task("left_out")
+        self._answer_asks()
 
     def _propose(self, action: m.Action, turn: _Turn, publish: Publish) -> None:
         blocked = self.counters["blocked"]
@@ -501,22 +485,6 @@ class Worker:
         mine = [s for s in self._mine() if not s.action.draws]
         open_steps = {s.frame for s in mine if s.verdict is None}
         self.frames.keep_for_check(open_steps | {s.frame for s in mine[:1]})
-
-    def _announce(self, publish: Publish | None = None, state: m.TaskState | None = None) -> None:
-        if self.task is None:
-            return
-        if not self.task.announced and not self.task.named:
-            self.task = replace(self.task, title=short_title(self._request()))
-        self.task = replace(self.task, announced=True, state=state or self.task.state)
-        task = self.task
-        (publish or self.runtime.publish)(
-            m.TASK, m.task_message(self.epoch, task.id, task.rev, task.state, task.title)
-        )
-
-    def _say(self, reply: m.Reply, publish: Publish) -> None:
-        if self.task is not None and reply.shown:
-            self.log.add("said", self.task.id, self.task.rev, shown=reply.shown, spoken=reply.spoken)
-            publish(m.SAY, m.say_message(self.epoch, self.task.id, reply))
 
     # ---- results and checks ------------------------------------------------------------------
 
@@ -628,7 +596,7 @@ class Worker:
         self.task = replace(self.task, failed_checks=self.task.failed_checks + 1)
         self._finishing = None
         if self.task.failed_checks >= self.options.max_failed_checks:
-            self._fail("I could not confirm that it worked. Please have a look.", publish)
+            self._give_up("I could not confirm that it worked. Please have a look.", publish)
             return
         because = f": {quoted(verdict.reason)}" if verdict.reason else ""
         state = "not finished" if verdict.answer == "no" else "the pictures do not show that it is finished"
@@ -649,6 +617,15 @@ class Worker:
         self._announce(publish, state="done")
         self._end_task("done")
 
+    def _give_up(self, text: str, publish: Publish) -> None:
+        """Fails, unless the person has just said something that the model has not read yet."""
+        task = self.task
+        if task is not None and self._briefing.has_new_text(self._transcript, task.utterances):
+            self.task = replace(task, failed_checks=0, setbacks=0)
+            self._errors = 0
+            return
+        self._fail(text, publish)
+
     def _fail(self, text: str, publish: Publish) -> None:
         self._say(m.Reply(text), publish)
         self._announce(publish, state="failed")
@@ -662,6 +639,7 @@ class Worker:
         self._gate.clear()
         self._go_on = False
         self._errors = 0
+        self._seen_before = self.frames.arrivals
         self.frames.keep_for_check(set())
         self._wake.set()
         self._maybe_tidy()
@@ -695,9 +673,3 @@ class Worker:
 
     def _shorter(self) -> Conversation:
         return shorter(self.log, self._request(), self.frames.latest)
-
-
-def short_title(text: str) -> str:
-    """A short title for the bar."""
-    text = " ".join(text.split())
-    return text if len(text) <= 60 else text[:59].rstrip() + "…"

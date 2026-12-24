@@ -245,6 +245,40 @@ def test_a_wrong_resume_token_starts_afresh():
     assert ready["epoch"] == 7
 
 
+def test_clearing_the_memory_voids_the_resume_value():
+    server, _ = serve([])
+
+    async def scene(url):
+        async with device(url) as d:
+            d.send(m.HELLO_TRACK)
+            first = (await d.until(m.READY))[0]
+            d.send(m.CONTROL_TRACK, event="clear_memory")
+            await asyncio.sleep(0.1)
+        async with device(url) as again:
+            again.send(m.HELLO_TRACK, resume=first["resume"])
+            return (await again.until(m.READY))[0]
+
+    with server as url:
+        assert asyncio.run(scene(url))["resumed"] is False
+
+
+def test_a_numbered_request_is_closed_with_its_number():
+    server, _ = serve([BAR + "done"])
+
+    async def scene(url):
+        async with device(url) as d:
+            d.show()
+            d.send(m.CONTROL_TRACK, event="asked", ask=1)
+            await d.say("make it a bar chart")
+            async with asyncio.timeout(8):
+                while d.of(m.TASK)[-1]["state"] != "done":  # noqa: ASYNC110
+                    await asyncio.sleep(0.01)
+            return d.of(m.TASK)
+
+    with server as url:
+        assert asyncio.run(scene(url))[-1]["ask"] == 1
+
+
 def test_nothing_private_reaches_logs_or_disk(caplog, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("TMPDIR", str(tmp_path))

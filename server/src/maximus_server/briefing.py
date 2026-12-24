@@ -37,6 +37,10 @@ class Briefing:
             for u in _heard(transcript, utterances)
         )
 
+    def knows(self, utterance: str) -> bool:
+        """Whether the model was told any of this utterance."""
+        return utterance in self._told
+
     def know_finished(self, utterance: str) -> None:
         """Takes the end of a sentence as told, when it adds nothing the model needs."""
         if utterance in self._told:

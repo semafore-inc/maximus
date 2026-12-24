@@ -10,7 +10,7 @@ import asyncio
 import logging
 import secrets
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any
 
@@ -137,7 +137,9 @@ class Connections:
                 connection.token = None
                 live = connection.live
                 live.disconnected()
-                connection.live = LiveSession(self._model, live.runtime, checker=self._checker)
+                connection.live = LiveSession(
+                    self._model, live.runtime, checker=self._checker, options=self._options
+                )
                 return live
         return None
 
@@ -158,11 +160,22 @@ class Connections:
         self._lost[token] = (connection.live, timer)
 
 
-def _handlers(live: Callable[[], LiveSession]) -> dict[str, Callable[[Any], None]]:
+def _control(connection: _Connection, value: Any) -> None:
+    control = m.parse_control(value)
+    if control.event == "clear_memory":
+        connection.token = None  # what is forgotten cannot be continued
+    connection.live.control(control)
+
+
+def _handlers(connection: _Connection) -> dict[str, Callable[[Any], None]]:
     """What to do with each message that must be handled in order."""
+
+    def live() -> LiveSession:
+        return connection.live  # a resumed session takes the place of a new one
+
     return {
+        m.CONTROL_TRACK: partial(_control, connection),
         m.RESULT_TRACK: lambda v: live().result(m.parse_result(v)),
-        m.CONTROL_TRACK: lambda v: live().control(m.parse_control(v)),
         m.TYPED_TRACK: lambda v: live().typed(m.parse_typed(v)),
         m.WORDS_TRACK: lambda v: live().heard(m.parse_words(v)),
         m.SCREEN_INFO_TRACK: lambda v: live().screen_info(m.parse_screen(v)),
@@ -179,6 +192,9 @@ def build_agent(
     """The agent that ``semafore`` serves."""
     agent = sf.Agent("maximus", PythonModel(_NoChat()))
     checker = Checker(check_model) if check_model is not None else None
+    if speech is not None and not speech.live:
+        # Without words while the person speaks, a long sentence must not be taken for a noise.
+        options = replace(options or Options(), no_words=60.0)
     connections = Connections(model, checker, options)
 
     async def work(ctx: sf.TaskContext, turn: int) -> None:
@@ -216,7 +232,7 @@ def build_agent(
         if track == m.CONTROL_TRACK:
             _safely(connection, partial(_stop_now, connection.live), change)
         if track not in connection.tracks:
-            handle = _handlers(lambda: connection.live).get(track)
+            handle = _handlers(connection).get(track)
             if handle is None:
                 connection.refused += 1
                 return
