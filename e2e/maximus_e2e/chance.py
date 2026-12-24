@@ -23,8 +23,10 @@ SAYINGS = (
     "make it a line chart | and then turn it blue | and put the legend on the right", "never mind",
     "Hey Sam, did you delete the chart yet",
 )  # fmt: skip
+#: How words for somebody else begin.
+SIDE = "Hey Sam"
 #: Typed words are always for Maximus. A model that ignores them meets a known fault, see tests/test_faults.py.
-TYPED = tuple(s for s in SAYINGS if not s.startswith("Hey Sam"))
+TYPED = tuple(s for s in SAYINGS if not s.startswith(SIDE))
 #: Which servers, and how often. The slow one takes the longest, so it comes less often.
 SERVERS = {"good": 40, "quick": 22, "careless": 20, "hostile": 12, "slow": 3, "silent": 3}
 
@@ -125,6 +127,7 @@ class _Player:
     script: Script
     back: list[asyncio.Task[None]] = field(default_factory=list)
     questions: list[dict[str, Any]] = field(default_factory=list)
+    over: bool = False
     away: bool = False  # the network is failing, and will be back
 
     async def play(self) -> None:
@@ -178,6 +181,8 @@ class _Player:
 
     def _happen(self, trouble: Trouble) -> None:
         here, person = self.here, self.here.person
+        if self.over:
+            return
         match trouble.what:
             case "stop":
                 person.stop()
@@ -225,4 +230,10 @@ class _Player:
 
 async def play(here: Stage, what: Script) -> None:
     """Plays a script to its end."""
-    await _Player(here, what).play()
+    player = _Player(here, what)
+    try:
+        await player.play()
+    finally:
+        player.over = True
+        for task in player.back:
+            task.cancel()

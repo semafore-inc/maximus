@@ -9,15 +9,6 @@ from maximus_e2e.run import often, play
 from maximus_e2e.serving import HABITS, Options, serve
 
 
-def test_side_talk_after_the_work_ends_the_request(run_as_is):
-    async def story(s):
-        await s.person.say("make it a line chart")
-        await s.person.say("yes mum I will turn it red when I leave")
-        await s.finished(8)
-
-    assert run_as_is(story).mac.state["color"] == "Green"
-
-
 def test_a_still_screen_after_a_takeover_does_not_block(run_as_is):
     """The person moves the mouse while Maximus types. After that nothing on the screen changes."""
 

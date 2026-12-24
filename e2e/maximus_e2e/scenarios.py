@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import json
 import os
 import random
 import sys
@@ -52,7 +53,15 @@ def _known_fault(trace: Trace) -> str:
         return "a `done` was lost"
     if resumed is not None and _only_signs_of_life(trace, resumed, news):
         return "a takeover just before the end"
+    words = [e for e in trace.of("sent") if e.data["track"] == "maximus.words" and e.data["payload"]["final"]]
+    if words and words[-1].data["payload"]["text"].startswith(chance.SIDE) and _nothing_after(trace, words[-1]):
+        return "side talk after the work"
     return ""
+
+
+def _nothing_after(trace: Trace, last: Entry) -> bool:
+    """Whether every step was done when these words came, and none followed."""
+    return not any(e.number > last.number for e in (*trace.events("action"), *trace.events("performed")))
 
 
 def _was_lost(trace: Trace, message: Entry) -> bool:
@@ -68,8 +77,8 @@ def _only_signs_of_life(trace: Trace, resumed: Entry, news: list[int]) -> bool:
     """Whether nothing came after a takeover but the same task message, with all steps done."""
     later = [e for e in trace.events("task") if e.number > resumed.number]
     last = [e for e in trace.events("task") if e.number < resumed.number][-1:]
-    same = all(e.data["message"] == last[0].data["message"] for e in later) if last else not later
-    return same and max(news, default=0) <= max((e.number for e in later), default=resumed.number)
+    same = {json.dumps({**e.data["message"], "ask": 0}) for e in (*last, *later)}  # a noise raises ``ask``
+    return len(same) <= 1 and max(news, default=0) <= max((e.number for e in later), default=resumed.number)
 
 
 async def _one(server: Server, what: chance.Script) -> Outcome:

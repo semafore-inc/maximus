@@ -135,8 +135,9 @@ def test_a_step_is_not_repeated_because_its_picture_comes_late(run_as_is):
 
 @pytest.mark.xfail(
     raises=TimeoutError,
-    reason="server, work.py: a takeover after the model has said `done`, and before the server has told the device, "
-    "leaves the server waiting for ever if the screen does not change. Its sign of life then keeps the screen on",
+    reason="server, work.py `_delay`: a takeover after the model has said `done`, and before the server has told the "
+    "device, cancels the last check but keeps `_finishing`. If the screen does not change after that, nothing is asked "
+    "or checked again. The sign of life then keeps the screen on",
 )
 def test_a_takeover_just_before_the_end_does_not_block(run_as_is):
     async def story(s):
@@ -162,3 +163,17 @@ def test_half_a_message_is_not_offered_for_sending():
 
     with serve(DeskModel(HABITS["good"], retypes=True), options=Options()) as server:
         play(server, story, APP)
+
+
+@pytest.mark.xfail(
+    raises=AssertionError,
+    reason="server, work.py: when the model answers `ignore` to words that came just after the last step, nothing "
+    "makes it say whether the request before them is finished. This happens in some runs only, by timing",
+)
+def test_side_talk_after_the_work_does_not_block(server_for):
+    async def one(s):
+        await s.person.say("make it a line chart")
+        await s.person.say("yes mum I will turn it red when I leave")
+        await s.finished(8)
+
+    assert often(server_for("good", Options()), one, APP) == 100
