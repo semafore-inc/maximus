@@ -5,14 +5,7 @@ import Foundation
 import MaximusKit
 import MaximusRustCore
 
-/// Marks the events Maximus makes, so its own input is never taken for the person's, and is never accepted by
-/// Maximus's own windows.
-public enum OwnEvents {
-    public static let tag: Int64 = 0x4D41_5849_4D55
-
-    public static func isOwn(_ event: CGEvent) -> Bool { event.getIntegerValueField(.eventSourceUserData) == tag }
-    @MainActor public static func isOwn(_ event: NSEvent) -> Bool { event.cgEvent.map(isOwn) ?? false }
-
+extension OwnEvents {
     /// Builds the events for a step, or none for a wait. Building one does not send it.
     static func make(_ step: InputStep, source: CGEventSource?) -> [CGEvent] {
         let events =

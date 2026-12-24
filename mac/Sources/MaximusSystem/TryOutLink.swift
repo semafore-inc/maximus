@@ -1,0 +1,144 @@
+import AppKit
+import Foundation
+import MaximusKit
+import Observation
+
+/// Stands where the server will be. Each button plays one small request through the real core and the real computer, so
+/// the person can check a part by hand. Nothing leaves this Mac.
+@MainActor @Observable public final class TryOutLink: ServerLink, TryingOut {
+    public private(set) var outcome = "Nothing tried yet."
+    public private(set) var picture: CGImage?
+    public private(set) var isBusy = false
+
+    @ObservationIgnored public var onEvent: ((ServerEvent) -> Void)?
+    @ObservationIgnored public weak var session: Session?
+    @ObservationIgnored private let reader: any TargetReading
+    @ObservationIgnored private let clock: any SessionClock
+    @ObservationIgnored private let pointer: @MainActor () -> ScreenPoint?
+    @ObservationIgnored private var epoch = 0
+    @ObservationIgnored private var task = ""
+    @ObservationIgnored private var action = ""
+    @ObservationIgnored private var pictures = 0
+    @ObservationIgnored private var areas = 0
+    @ObservationIgnored private var samples = 0
+    @ObservationIgnored private var peak: Float = 0
+    @ObservationIgnored private var lastFrame = 0
+
+    public init(reader: any TargetReading, clock: any SessionClock, pointer: @escaping @MainActor () -> ScreenPoint?) {
+        self.reader = reader
+        self.clock = clock
+        self.pointer = pointer
+    }
+
+    public func connect() { onEvent?(.connection(up: true)) }
+
+    public func run(_ step: TryOutStep) {
+        guard !isBusy else { return }
+        isBusy = true
+        task = UUID().uuidString
+        switch step {
+        case .look: look()
+        case .listen: listen()
+        case .read, .circle, .press:
+            outcome = "Put the pointer over a control in another app..."
+            after(3000) { $0.aim(step) }
+        }
+    }
+
+    private func look() {
+        pictures = 0
+        areas = 0
+        picture = nil
+        send(state: "working", title: "Looking at the screen")
+        after(3000) { link in
+            link.send(state: "done", title: "")
+            link.end("\(link.pictures) pictures, \(link.areas) changed areas. A still screen sends few.")
+        }
+    }
+
+    private func listen() {
+        samples = 0
+        peak = 0
+        session?.setMicrophone(on: true)
+        after(5000) { link in
+            link.session?.setMicrophone(on: false)
+            link.end("\(link.samples) samples, loudest \(Int(link.peak * 100))%. About 80000 is right for 5 seconds.")
+        }
+    }
+
+    private func aim(_ step: TryOutStep) {
+        guard let point = pointer() else { return end("The pointer is not on the main display.") }
+        let check = TargetCheck(id: "try", display: 1, point: point, target: nil)
+        reader.read(check) { [weak self] reading in
+            guard let self else { return }
+            let at = reading.at
+            guard at.found else { return end("No control could be read there. Is Accessibility allowed?") }
+            let name = "“\(at.label)”, \(at.role), in \(at.app)"
+            guard step != .read else { return end(name + (at.secure == false ? "" : ". It counts as secret, so it is left to you")) }
+            send(state: "working", title: step == .press ? "Pressing \(at.label)" : "Showing \(at.label)")
+            action = UUID().uuidString
+            var fields: [String: JSONValue] = [
+                "id": .string(action), "frame": .number(Double(lastFrame)), "display": 1, "x": .number(point.x),
+                "y": .number(point.y),
+            ]
+            if step == .press {
+                fields["kind"] = "click"
+                fields["target"] = Target(label: at.label, role: at.role).json
+            } else {
+                fields.merge(["kind": "circle", "w": 60, "h": 60, "text": .string(at.label)]) { $1 }
+            }
+            outcome = "Asked the core about \(name)."
+            onEvent?(.action(marked(fields)))
+        }
+    }
+
+    private func end(_ words: String) {
+        outcome = words
+        isBusy = false
+    }
+
+    private func after(_ ms: UInt64, _ work: @escaping @MainActor (TryOutLink) -> Void) {
+        let started = task
+        clock.at(clock.nowMs + ms) { [weak self] in
+            guard let self, isBusy, task == started else { return }
+            work(self)
+        }
+    }
+
+    private func send(state: String, title: String) {
+        onEvent?(.task(marked(["state": .string(state), "title": .string(title)])))
+    }
+
+    private func marked(_ fields: [String: JSONValue]) -> JSONValue {
+        .object(fields.merging(["v": 1, "epoch": .number(Double(max(epoch, 1))), "task": .string(task), "rev": 1]) { mine, _ in mine })
+    }
+
+    public func send(track: String, payload: JSONValue) {
+        epoch = max(epoch, payload["epoch"]?.int ?? epoch)
+        switch track {
+        case "maximus.result" where payload["id"]?.string == action:
+            send(state: "done", title: "")
+            end("The core's answer: \(payload["status"]?.string ?? "none").")
+        case "maximus.control" where payload["event"] == "stop":
+            session?.setMicrophone(on: false)
+            end("Stopped.")
+        case "maximus.typed":
+            task = UUID().uuidString
+            send(state: "done", title: "")
+            onEvent?(.say(marked(["text": "There is no server yet, so I cannot answer. Settings has things to try."])))
+        default: break
+        }
+    }
+
+    public func send(_ frame: CapturedFrame) {
+        lastFrame = frame.number
+        pictures += 1
+        areas += frame.changed.count
+        picture = frame.image
+    }
+
+    public func send(samples: [Float]) {
+        self.samples += samples.count
+        peak = max(peak, samples.map(abs).max() ?? 0)
+    }
+}

@@ -31,6 +31,17 @@ public enum ActionSpeed: String, Codable, Sendable, CaseIterable {
 public enum ModelSpeed: String, Codable, Sendable, CaseIterable { case automatic, faster, careful }
 public enum KeepFocus: String, Codable, Sendable, CaseIterable { case automatic, always, never }
 
+public enum TextSize: String, Codable, Sendable, CaseIterable {
+    case standard, large, larger
+    public var scale: Double {
+        switch self {
+        case .standard: 1
+        case .large: 1.2
+        case .larger: 1.45
+        }
+    }
+}
+
 public enum BarCorner: String, Codable, Sendable, CaseIterable {
     case left, centre, right
 
@@ -69,6 +80,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var modelSpeed = ModelSpeed.automatic
     public var keepFocus = KeepFocus.automatic
     public var corner = BarCorner.centre
+    /// On top of the text size set in System Settings.
+    public var textSize = TextSize.standard
     /// Bundle identifiers whose windows are removed from every picture.
     public var hiddenApps: [String] = []
     public var resumeAfterMs = 1500
@@ -98,6 +111,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         modelSpeed = read(.modelSpeed, base.modelSpeed)
         keepFocus = read(.keepFocus, base.keepFocus)
         corner = read(.corner, base.corner)
+        textSize = read(.textSize, base.textSize)
         hiddenApps = read(.hiddenApps, base.hiddenApps)
         resumeAfterMs = read(.resumeAfterMs, base.resumeAfterMs)
         editWaitMs = read(.editWaitMs, base.editWaitMs)

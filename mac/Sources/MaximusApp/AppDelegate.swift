@@ -1,0 +1,154 @@
+import AppKit
+import MaximusDemo
+import MaximusKit
+import MaximusSystem
+import MaximusUI
+import SwiftUI
+
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let options: Options
+    private let model: AppModel
+    private var bar: BarWindow?
+    private var overlay: ScreenOverlay?
+    private var windows: [String: NSWindow] = [:]
+    private var hotKey: HotKey?
+    private var status: StatusItem?
+    private var escapeMonitor: Any?
+    private var hadApproval = false
+
+    init(options: Options) {
+        self.options = options
+        let isDemo = options.isDemoRun
+        // `hidden` is read at every picture, so a change in Settings counts at once.
+        let box = ModelBox()
+        model = AppModel(
+            store: isDemo ? MemorySettings() : SavedSettings(),
+            permissions: isDemo ? FakePermissions() : SystemPermissions(), clock: SystemClock(),
+            answersForPerson: options.autoplay,
+            liveObstacle: isDemo ? "This is a demo run, so it only has the practice window." : Live.obstacle
+        ) { settings in
+            let live = try Live(settings: settings) { Set(box.model?.settings.hiddenApps ?? settings.hiddenApps) }
+            return LiveComputer(session: live.session, tryOut: live.link, start: live.start, end: live.end)
+        }
+        box.model = model
+        super.init()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if options.renderOnly, let folder = options.snapshots {
+            Snapshots(folder: folder).renderAll()
+            return NSApp.terminate(nil)
+        }
+        NSApp.mainMenu = MainMenu.make(self)
+        model.onOpenSettings = { [weak self] in self?.openSettings() }
+        let bar = BarWindow(model: model)
+        self.bar = bar
+        overlay = ScreenOverlay(model: model)
+        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53, OwnPanel.accepts(event) { self?.model.escape() }
+            return event
+        }
+        follow()
+        if options.isDemoRun { return playDemo() }
+
+        status = StatusItem(model: model, delegate: self)
+        let hotKey = HotKey { [weak self] in self?.model.toggleBar() }
+        self.hotKey = hotKey
+        hotKey.use(model.settings.shortcut)
+        model.onShortcut = { hotKey.use($0) }
+        if model.settings.finishedSetup { openPractice() } else { openSetup() }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) { model.quit() }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Shows, hides and places the bar as the model changes.
+    private func follow() {
+        withObservationTracking {
+            let isAsking = model.session.approval != nil
+            // A question brings the bar back, but never takes the keyboard from what the person is typing.
+            if isAsking, !hadApproval, model.isMinimised { model.isMinimised = false }
+            hadApproval = isAsking
+            _ = (model.settings.corner, model.settings.textSize, model.session.reply, model.session.drawings.count)
+            if model.isMinimised { bar?.hide() } else { bar?.show(takingKeyboard: false) }
+            _ = model.fieldRequests
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.follow() }
+        }
+        if model.fieldRequests > keyboardRequests, !model.isMinimised {
+            keyboardRequests = model.fieldRequests
+            bar?.show(takingKeyboard: true)
+        }
+        if model.reviewRequests > keyboardReviews {
+            keyboardReviews = model.reviewRequests
+            bar?.show(takingKeyboard: true)
+        }
+    }
+    private var keyboardRequests = 0
+    private var keyboardReviews = 0
+
+    // MARK: Windows
+
+    @objc func openSettings() {
+        show("settings", "Maximus settings") { SettingsView(model: model) }
+    }
+
+    @objc func openPractice() {
+        show("practice", "Maximus practice window") { FollowingTextSize(model) { PracticeView(model: model) } }
+    }
+
+    @objc func openSetup() {
+        show("setup", "Set up Maximus") {
+            FollowingTextSize(model) {
+                SetupView(model: model) { [weak self] in
+                    self?.model.change { $0.finishedSetup = true }
+                    self?.windows["setup"]?.close()
+                    self?.openPractice()
+                }
+            }
+        }
+    }
+
+    private func show(_ name: String, _ title: String, @ViewBuilder _ content: () -> some View) {
+        let window =
+            windows[name]
+            ?? {
+                let window = NSWindow(contentViewController: NSHostingController(rootView: content()))
+                window.title = title
+                window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+                window.isReleasedWhenClosed = false
+                window.center()
+                windows[name] = window
+                return window
+            }()
+        if options.isDemoRun { return window.orderFrontRegardless() }
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: Menu
+
+    @objc func stopTask() { model.press(.stop) }
+    @objc func switchVoice() { model.switchVoiceAndTyping() }
+    @objc func review() { if model.session.approval != nil { model.press(.review) } }
+    @objc func resume() { model.press(.resume) }
+    @objc func toggleBar() { model.toggleBar() }
+
+    // MARK: Demo run
+
+    private func playDemo() {
+        openPractice()
+        guard let practice = windows["practice"], let panel = bar?.panel, let demo = model.demo else { return }
+        let snapshots = options.snapshots.map { Snapshots(folder: $0) }
+        snapshots?.watch(model: model, practice: practice, bar: panel)
+        demo.server.playAll()
+        Task { @MainActor in
+            while demo.server.isPlaying { try? await Task.sleep(for: .milliseconds(200)) }
+            print("chapters played: \(demo.server.finished.joined(separator: ", "))")
+            print("sent in the practice window: \(demo.world.sentTo.joined(separator: ", "))")
+            NSApp.terminate(nil)
+        }
+    }
+}
+
+@MainActor private final class ModelBox { weak var model: AppModel? }

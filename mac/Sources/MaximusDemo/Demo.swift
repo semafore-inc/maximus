@@ -40,4 +40,11 @@ import MaximusStandIn
         session.personUsed(.mouse)
         world.press(id)
     }
+
+    /// The person's own typing in the practice window.
+    public func personTyped(_ text: String, into id: String) {
+        guard world.text[id] ?? "" != text else { return }
+        session.personUsed(.key)
+        world.set(text, for: id)
+    }
 }
