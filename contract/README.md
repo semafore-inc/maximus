@@ -137,8 +137,9 @@ as unreachable too, until it answers the next words.
   anything else, in their order, once each and with the `epoch` they had. These say what happened and ask for nothing.
   It never does this with `asked`, `takeover`, `resume`, `typed`, words, sound or pictures. So a message can reach the
   server twice. A `stop` with an `epoch` that it already has, also from `maximus.hello`, and a second result for the
-  same `id`, change nothing. A second `clear_memory` forgets again, also what came in between. Such a result has `frame`
-  0, if it had one, because the new connection has not shown a picture yet.
+  same `id`, change nothing. A second `clear_memory` forgets again, also what came in between. Such a result has as its
+  `frame`, if it had one, the number of the last picture that left before the new connection, or 0 if there was none. So
+  only a picture from the new connection can show what the step did.
 
 ## Server to device
 

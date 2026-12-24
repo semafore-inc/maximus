@@ -82,12 +82,27 @@ import SwiftUI
                 Detail("App", "Mail"), Detail("Control", "Send"),
                 .notShown(53_000, of: 173_000, code: String(repeating: "0a1b2c3d", count: 8)), Detail("Subject", "Spring"),
             ])
+        let long = Approval(
+            id: "a", digest: "d", summary: "Type into “Message” in Mail?",
+            details: [
+                Detail("App", "Mail"), Detail("Control", "Message"),
+                Detail("Text", String(repeating: "Hello everyone,\nthe garden party is on Saturday at three. Please bring a chair.\n", count: 60)),
+            ])
+        let (talkative, server, _) = Self.pretendServer()
+        talkative.session.submit("Tell me about gardens")
+        let task: [String: JSONValue] = ["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1]
+        let words = String(repeating: "Roses like the sun, and ferns like the shade. ", count: 40)
+        server.onEvent?(.task(.object(task.merging(["state": "working", "title": "Gardens"]) { $1 })))
+        server.onEvent?(.say(.object(task.merging(["text": .string(words)]) { $1 })))
+        server.onEvent?(.task(.object(task.merging(["state": "done"]) { $1 })))
         let stopped = Self.model()
         stopped.session.setMicrophone(on: true)
         stopped.session.stop()
         let extra = [
             ("approval-cut-short", draw(ApprovalCard(approval: partly) { _ in }.frame(width: 420).background(Look.card), nil, dark)),
+            ("approval-in-parts", draw(ApprovalCard(approval: long) { _ in }.frame(width: 420).background(Look.card), nil, dark)),
             ("bar-stopped-microphone-on", bar(stopped, dark)),
+            ("bar-long-answer", bar(talkative, dark)),
         ]
         let links: [(String, LinkState, Bool)] = [
             ("connected", .connected, true), ("connecting", .connecting, false),
@@ -173,7 +188,7 @@ import SwiftUI
     }
 
     /// Looks as if it was connected to a server. The link in it reaches nothing.
-    static func pretendServer(size: TextSize = .standard) -> (model: AppModel, link: NoLink, clock: ManualClock) {
+    static func pretendServer(size: TextSize = .standard, core: any Core = RustCore()) -> (model: AppModel, link: NoLink, clock: ManualClock) {
         let clock = ManualClock(), link = NoLink()
         var settings = AppSettings()
         settings.destination = .server(address: "maximus.example.com")
@@ -184,7 +199,7 @@ import SwiftUI
             let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
             return LiveComputer(
                 session: Session(
-                    core: RustCore(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer, input: computer,
+                    core: core, screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer, input: computer,
                     link: link, clock: clock, destination: wish.server?.place.words ?? "nowhere"),
                 tryOut: nil, start: {}, end: {})
         }

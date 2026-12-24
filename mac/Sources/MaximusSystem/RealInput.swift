@@ -163,7 +163,7 @@ struct Surroundings: Sendable {
         runner.cut()
     }
 
-    public func perform(_ action: Action, expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void) {
+    public func perform(_ action: Action, expecting: ControlReading?, reply: StepReply) {
         if action.kind == .openApp { return open(action.json["bundle"]?.string, expecting, reply: reply) }
         guard let display = displays(action.display) else { return reply(.failed("that display is gone")) }
         // Keys may be pressed with no focused control. Everything else needs one that was checked.
@@ -190,21 +190,23 @@ struct Surroundings: Sendable {
             // The click moved the person's pointer, so it is put back where they left it.
             last: { [around] in if let pointer { around.putPointerBack(pointer) } },
             done: { [around] result in
+                // Now, and not when the main thread gets to it: pictures from in between show what the step did.
+                let at = SystemClock.now
                 // What was typed may have gone to Maximus instead.
                 let isLost = types && around.keyboard.isHeld
                 Task { @MainActor in
                     switch result {
-                    case .finished where isLost: reply(.cut(partial: true))
-                    case .finished: reply(.done)
-                    case .changed: reply(.failed("the control changed"))
-                    case .cut(let partial): reply(.cut(partial: partial))
+                    case .finished where isLost: reply(.cut(partial: true), at: at)
+                    case .finished: reply(.done, at: at)
+                    case .changed: reply(.failed("the control changed"), at: at)
+                    case .cut(let partial): reply(.cut(partial: partial), at: at)
                     }
                 }
             })
     }
 
     /// Opens exactly the app the core judged, never a document or whatever has the name by now.
-    private func open(_ bundle: String?, _ expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void) {
+    private func open(_ bundle: String?, _ expecting: ControlReading?, reply: StepReply) {
         guard let url = around.findApp(bundle, expecting) else { return reply(.failed("not the app that was checked")) }
         let started = round
         around.openApp(url) { [weak self] error in

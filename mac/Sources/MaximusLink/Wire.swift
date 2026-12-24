@@ -19,6 +19,8 @@ public enum WireEvent: Sendable, Equatable {
     case speech(SpeechState, text: String)
     /// The connection is gone. Another one may work.
     case lost(String)
+    /// The app's own side ended it, so what was handed over last may not have left. Another one may work.
+    case ended(String)
     /// Trying again would not help: the person has to change something first.
     case refused(String)
 
@@ -38,7 +40,9 @@ public enum WireError: Error, Sendable, Equatable {
 /// go out over the next one.
 @MainActor public protocol Wire: AnyObject {
     var onEvent: ((WireEvent) -> Void)? { get set }
-    func open()
+    /// - Parameter last: the number of the last picture that left over any connection before, so that no number ever stands
+    ///   for two pictures.
+    func open(picturesAfter last: Int)
     /// Ends it at once. What has not left yet is dropped, and no event follows.
     func close()
     func send(track: String, _ message: JSONValue) throws(WireError)
@@ -46,6 +50,14 @@ public enum WireError: Error, Sendable, Equatable {
     func send(picture: Data, takenAt ms: UInt64) throws(WireError)
     /// 16 kHz mono samples, from -1 to 1.
     func send(sound: [Float]) throws(WireError)
+    /// The number of the last picture that left, whether or not it arrived. It stays known after the end.
+    var lastPicture: Int { get }
+    /// Takes back a picture that only waits. It never gets a number.
+    ///
+    /// - Returns: whether one is on its way. That one cannot be taken back, and may still arrive.
+    func takeBackPicture() -> Bool
+    /// The same for sound.
+    func takeBackSound() -> Bool
     /// The last picture was handed over, and has not been written to the network to its end.
     var hasPicture: Bool { get }
     /// The same for sound, but only roughly: the client library counts a piece as sent when it begins to write it.

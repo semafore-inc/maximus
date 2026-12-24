@@ -113,7 +113,7 @@ private final class TimedEvents: EventPosting, @unchecked Sendable {
                 "epoch": 1, "task": "t", "rev": 1, "id": "a", "frame": 1, "display": 1, "kind": .string(kind), "x": 100, "y": 100, "x2": 900, "y2": 900,
             ]))
             var outcome: Outcome?
-            input.perform(action, expecting: mac.now.reading) { outcome = $0 }
+            input.perform(action, expecting: mac.now.reading, reply: StepReply { result, _ in outcome = result })
             while events.all.isEmpty { usleep(200) }
             let start = DispatchTime.now().uptimeNanoseconds
             input.releaseAll()
