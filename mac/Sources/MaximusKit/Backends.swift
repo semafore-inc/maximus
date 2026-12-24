@@ -8,8 +8,9 @@ public struct CapturedFrame: Sendable {
     public let number: Int
     public let display: Int
     public let image: CGImage
-    /// Areas that differ from the last picture, in the picture's pixels. Empty for a full picture.
+    /// What the system reports as changed since the last picture, in pixels. Empty for a full picture.
     public let changed: [CGRect]
+    /// It has to be sent in full, because an earlier one may show something else than this display and these apps.
     public let isFull: Bool
     /// When the screen looked like this, on the device's clock, if the system says so. It can take a while to get here.
     public let takenAt: UInt64?

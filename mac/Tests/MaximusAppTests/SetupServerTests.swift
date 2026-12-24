@@ -26,7 +26,7 @@ import Testing
         private(set) var connection: SetupConnection!
 
         init(
-            canConnect: Bool = true, tokens other: (any TokenStoring)? = nil, clock: any SessionClock = ManualClock(),
+            core: @escaping @MainActor () -> any Core = { RustCore() }, canConnect: Bool = true, tokens other: (any TokenStoring)? = nil, clock: any SessionClock = ManualClock(),
             link: @escaping @MainActor (ServerAccess) -> any ServerLink = { _ in SilentLink() }
         ) {
             model = AppModel(
@@ -36,7 +36,7 @@ import Testing
                 wishes.append(wish)
                 let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
                 let session = Session(
-                    core: RustCore(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer, input: computer,
+                    core: core(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer, input: computer,
                     link: wish.server.map(link) ?? SilentLink(), clock: clock, destination: "test")
                 return LiveComputer(session: session, tryOut: nil, start: {}, end: {})
             }
@@ -199,6 +199,21 @@ import Testing
     }
 
     // MARK: How it stands
+
+    private final class BrokenCore: Core {
+        func handle(_ eventJSON: String, nowMs: UInt64) -> String { "not json" }
+    }
+
+    /// Nothing is wrong with the Keychain then.
+    @Test func aCoreThatFailedIsSaidAsWhatItIs() {
+        let desk = Desk(core: { BrokenCore() })
+        desk.enter("maximus.example.com", token: "made-up-token")
+        desk.model.useThisComputer(true)
+        desk.model.session.submit("Hello")
+        #expect(desk.model.session.hasFailed)
+        guard case .refused(let why) = desk.connection.connection else { return #expect(Bool(false), "setup does not say it") }
+        #expect(why.contains("restarted") && !why.contains("Keychain") && !why.contains("token"))
+    }
 
     @Test func setupSaysHowTheConnectionStands() {
         let link = SilentLink()

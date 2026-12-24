@@ -12,16 +12,21 @@ struct CaptureTests {
     private let hidden: Set<String> = ["com.example.bank"]
     private let bank: (pid_t, String?) = (20, "com.example.bank")
 
-    @Test func everyThirtiethPictureIsFullAndNumbersNeverRestart() {
+    /// The connection sees to it that a full one goes now and then.
+    @Test func aStartAndOtherHiddenAppsWantAFullPictureAndNumbersNeverRestart() {
         var gate = PictureGate()
         gate.privacy = Privacy(leftOut: [1])
         let first = (0..<61).map { _ in gate.judge(running: [], hidden: [], own: 1) }
         #expect(first.first == .send(1, isFull: true) && first[1] == .send(2, isFull: false))
-        #expect(first.filter { if case .send(_, true) = $0 { true } else { false } }.count == 3)
+        #expect(first.filter { if case .send(_, true) = $0 { true } else { false } }.count == 1)
         gate.restart()
         #expect(gate.judge(running: [], hidden: [], own: 1) == .lookAgain, "nothing is left out until the system says so")
         gate.privacy = Privacy(leftOut: [1])
         #expect(gate.judge(running: [], hidden: [], own: 1) == .send(62, isFull: true))
+        #expect(gate.judge(running: [], hidden: [], own: 1) == .send(63, isFull: false))
+        gate.privacy = Privacy(leftOut: [1, 20])
+        #expect(gate.judge(running: [bank], hidden: hidden, own: 1) == .send(64, isFull: true))
+        #expect(gate.judge(running: [bank], hidden: hidden, own: 1) == .send(65, isFull: false))
     }
 
     @Test func aHiddenAppHoldsPicturesBackAndThenEndsCapture() {

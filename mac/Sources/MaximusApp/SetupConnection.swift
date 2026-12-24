@@ -30,6 +30,10 @@ import MaximusUpdate
     var takesToken: Bool { model.canConnect }
     var connection: LinkState? {
         guard model.live != nil, model.server != nil else { return nil }
+        // Nothing is tried any more, whatever the Keychain gave.
+        guard !model.session.hasFailed else {
+            return .refused("Maximus must be restarted. Press Restart in its bar, or quit it and open it again.")
+        }
         // Without its token, the model does not even try.
         guard model.session.linkState != .none else {
             return .refused("Your Keychain did not give Maximus the token of this server. Open Maximus again and allow it, or enter the token again.")

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 import MaximusDemo
 import MaximusKit
 import MaximusLink
@@ -134,38 +135,50 @@ struct RealServerTests {
         second.end()
     }
 
-    /// The network takes nothing any more, so pictures pile up in the client library.
-    @Test(arguments: [Dropping.password, .stopped, .appHidden, .requestOver])
-    func aDroppedPictureNeverArrives(why: Dropping) async throws {
+    /// A picture that cannot leave, because the server takes nothing from the network any more.
+    private func stuckPicture() async throws -> (server: RealServer, link: ServerConnection, wires: Wires, number: Int)? {
         let server = try await RealServer()
         let wires = Wires()
         let link = ServerConnection(encoder: BigPictures(), clock: SystemClock()) { [place = try server.place] in
             wires.add(SemaforeWire(place: place, token: nil))
         }
-        var isUp = false
-        link.onEvent = { if case .connection(let up) = $0 { isUp = up } }
+        link.onEvent = { if case .connection(let up) = $0 { wires.isUp = up } }
         link.connect()
-        try await eventually { isUp }
+        try await eventually { wires.isUp }
         server.freeze()
         var number = 0
-        // One that is only slow to leave does not count as stuck.
-        while true {
+        while wires.isUp {
             number += 1
-            try #require(number < 200, "the network took everything")
             link.send(CapturedFrame(number: number, display: 1, image: FakeScreen.picture(shade: 0.5)!, changed: [], isFull: true))
             try await Task.sleep(for: .milliseconds(270))
             guard wires.last?.hasPicture == true else { continue }
+            // One that is only slow to leave does not count as stuck.
             try await Task.sleep(for: .milliseconds(500))
-            if wires.last?.hasPicture == true { break }
+            if wires.isUp, wires.last?.hasPicture == true { return (server, link, wires, number) }
         }
+        // On a busy Mac the client may give up on the silent server before the network is full.
+        link.disconnect()
+        server.end()
+        return nil
+    }
+
+    /// The network takes nothing any more, so pictures pile up in the client library.
+    @Test(arguments: [Dropping.password, .stopped, .appHidden, .requestOver])
+    func aDroppedPictureNeverArrives(why: Dropping) async throws {
+        var found = try await stuckPicture()
+        for _ in 0..<3 where found == nil { found = try await stuckPicture() }
+        let (server, link, wires, number) = try #require(found, "the connection always ended before the network was full")
         let stuck = wires.pictures
         link.drop(why)
         try await Task.sleep(for: .milliseconds(400))
         server.thaw()
-        try await Task.sleep(for: .milliseconds(1500))
+        try await eventually { wires.isUp && wires.count == 2 }
+        // What comes later does arrive, with the number after the one that was dropped.
+        link.send(CapturedFrame(number: number + 1, display: 1, image: FakeScreen.picture(shade: 0.5)!, changed: [], isFull: true))
+        try await eventually { server.pictures.contains { $0["picture"]?.int == stuck + 1 } }
+        try await Task.sleep(for: .milliseconds(500))
         #expect(wires.count == 2, "it needs a new connection for that")
-        #expect(server.pictures.allSatisfy { ($0["picture"]?.int ?? 0) < stuck }, "picture \(stuck) was dropped")
-        #expect(!server.lines.isEmpty)
+        #expect(!server.pictures.contains { $0["picture"]?.int == stuck }, "picture \(stuck) was dropped")
         link.disconnect()
     }
 
@@ -173,7 +186,7 @@ struct RealServerTests {
     @Test func waitingMediaComesBackAndNumbersGoOn() async throws {
         let server = try await RealServer()
         let place = try server.place
-        let picture = Data([0xFF, 0xD8, 0xFF, 0xE0]) + Data(repeating: 7, count: 1000)
+        let picture = BigPictures.jpeg(1000)
         let clock = SystemClock()
         func connect(after last: Int) async throws -> SemaforeWire {
             let wire = SemaforeWire(place: place, token: nil)
@@ -185,21 +198,21 @@ struct RealServerTests {
         }
         let first = try await connect(after: 0)
         #expect(first.lastPicture == 0 && !first.takeBackPicture() && !first.takeBackSound())
-        try first.send(picture: picture, takenAt: clock.nowMs)
+        _ = try first.send(picture: .still(picture), takenAt: clock.nowMs)
         try await eventually { !first.hasPicture }
         // The server takes only so many a second, so this one has to wait.
-        try first.send(picture: picture, takenAt: clock.nowMs)
+        _ = try first.send(picture: .still(picture), takenAt: clock.nowMs)
         #expect(first.hasPicture)
         #expect(!first.takeBackPicture() && !first.hasPicture && first.lastPicture == 1)
         try await Task.sleep(for: .milliseconds(1200))
-        try first.send(picture: picture, takenAt: clock.nowMs)
+        _ = try first.send(picture: .still(picture), takenAt: clock.nowMs)
         try await eventually { server.pictures.count == 2 }
         #expect(first.lastPicture == 2)
-        try first.send(picture: picture, takenAt: clock.nowMs)
+        _ = try first.send(picture: .still(picture), takenAt: clock.nowMs)
         first.close()
         #expect(first.lastPicture == 2, "the last one never left")
         let second = try await connect(after: first.lastPicture)
-        try second.send(picture: picture, takenAt: clock.nowMs)
+        _ = try second.send(picture: .still(picture), takenAt: clock.nowMs)
         try await eventually { server.pictures.count == 3 }
         try await Task.sleep(for: .milliseconds(1200))
         #expect(server.pictures.compactMap { $0["picture"]?.int } == [1, 2, 3], "neither the first one that waited nor the last one")
@@ -237,6 +250,20 @@ struct RealServerTests {
         session.shutDown()
     }
 
+    @Test func aServerThatHearsNothingKeepsTheMicrophoneOff() async throws {
+        let server = try await RealServer()
+        guard server.saysVoice else { return print("VOICE IS NOT TESTED: this server does not say whether it can hear") }
+        let app = WholeApp(try server.place)
+        try await app.connected()
+        // The connection stands a moment before the server has said what it can do.
+        try await eventually {
+            app.session.setMicrophone(on: true)
+            return app.session.problem?.contains("cannot hear you") == true
+        }
+        #expect(app.session.microphone == .off && !app.microphone.isOn)
+        app.session.shutDown()
+    }
+
     @Test func spokenWordsBecomeAStepBeforeTheSentenceEnds() async throws {
         let server = try await RealServer([
             "answers": .array(["wait", .string(WholeApp.click("Bar") + "done \"It is a bar chart now.\"")]),
@@ -264,6 +291,8 @@ struct RealServerTests {
 /// Remembers the connections that a link made.
 @MainActor final class Wires {
     private var all: [SemaforeWire] = []
+    /// Whether the link has said that it is connected.
+    var isUp = false
     var last: SemaforeWire? { all.last }
     var count: Int { all.count }
     /// How many pictures the newest one was given.
@@ -276,8 +305,16 @@ struct RealServerTests {
 
 /// Pictures of 200 KB that need no work.
 @MainActor final class BigPictures: PictureEncoding {
-    func encode(_ image: CGImage, maxBytes: Int, reply: @escaping @MainActor (Data?) -> Void) {
-        reply(Data([0xFF, 0xD8, 0xFF, 0xE0]) + Data(repeating: 7, count: 200_000))
+    /// A real one, because the server reads its size. What follows its end means nothing.
+    static func jpeg(_ bytes: Int) -> Data {
+        let data = NSMutableData()
+        let file = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil)!
+        CGImageDestinationAddImage(file, FakeScreen.picture(shade: 0.5)!, nil)
+        CGImageDestinationFinalize(file)
+        return data as Data + Data(repeating: 7, count: bytes)
+    }
+    func encode(_ image: CGImage, _ order: PictureOrder, reply: @escaping @MainActor (EncodedPicture?) -> Void) {
+        reply(EncodedPicture(.still(Self.jpeg(200_000))))
     }
 }
 
@@ -308,8 +345,11 @@ struct RealServerTests {
     func takeBackSound() -> Bool { real.takeBackSound() || waits.sound }
     func close() { real.close() }
     func send(track: String, _ message: MaximusKit.JSONValue) throws(WireError) { if !isClogged { try real.send(track: track, message) } }
-    func send(picture: Data, takenAt ms: UInt64) throws(WireError) {
-        if isClogged { waits.picture = true } else { try real.send(picture: picture, takenAt: ms) }
+    var needsWhole: Bool { real.needsWhole }
+    func send(picture: WirePicture, takenAt ms: UInt64) throws(WireError) -> Bool {
+        guard isClogged else { return try real.send(picture: picture, takenAt: ms) }
+        waits.picture = true
+        return true
     }
     func send(sound: [Float]) throws(WireError) { if isClogged { waits.sound = true } else { try real.send(sound: sound) } }
 }

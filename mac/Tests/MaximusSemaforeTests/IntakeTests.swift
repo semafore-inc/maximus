@@ -55,6 +55,11 @@ struct IntakeTests {
         #expect(Intake.read(.reconnecting) == .nothing)
     }
 
+    @Test func theAppHearsWhenItsPicturesAreOfNoUse() {
+        #expect(Intake.read(.videoRefresh(VideoRefresh(trackID: "screen"))) == .event(.needsWhole))
+        #expect(Intake.read(.videoRefresh(VideoRefresh(trackID: "camera"))) == .nothing)
+    }
+
     @Test func aVeryLongTranscriptKeepsItsEnd() {
         let words = InputTranscript(
             trackID: "mic", utterance: 1, revision: 1, state: "live", reason: nil, settled: String(repeating: "a", count: 200_000),
@@ -161,6 +166,7 @@ struct IntakeTests {
     func open(picturesAfter last: Int) {}
     func close() {}
     func send(track: String, _ message: MaximusKit.JSONValue) throws(WireError) { tracks.append(track) }
-    func send(picture: Data, takenAt ms: UInt64) throws(WireError) {}
+    var needsWhole: Bool { true }
+    func send(picture: WirePicture, takenAt ms: UInt64) throws(WireError) -> Bool { true }
     func send(sound: [Float]) throws(WireError) {}
 }
