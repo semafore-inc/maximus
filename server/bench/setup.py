@@ -119,5 +119,15 @@ def _cases_hash() -> str:
     return _hash(b"".join([*parts, *(draw(c.app, c.start) for c in CASES)]))
 
 
+#: These start, stop, show or judge. They do not change what is measured.
+AROUND = ("__main__.py", "commands.py", "decide.py", "guard.py", "rehearse.py", "report.py", "servers.py")
+
+
+def test_hash() -> str:
+    """Covers what measures. When it changes, the numbers before and after do not belong together."""
+    files = [p for p in sorted(HERE.rglob("*.py")) if "tests" not in p.relative_to(HERE).parts]
+    return _hash(b"".join(p.read_bytes() for p in files if p.name not in AROUND))
+
+
 def _hash(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()[:16]

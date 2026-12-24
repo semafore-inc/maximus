@@ -15,6 +15,7 @@ from maximus_server.messages import Action
 
 State = Mapping[str, Any]
 WIDTH, HEIGHT = 1280, 800
+MARK = 4  #: How many pixels in the last row tell one picture from another that looks the same.
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class Item:
     value: str = ""
     on: bool = False
     fill: str = ""
+    size: int = 18  #: Of its text, in pixels.
 
     @property
     def center(self) -> tuple[int, int]:
@@ -42,12 +44,40 @@ class Item:
 
 
 @dataclass(frozen=True)
+class Look:
+    """How a screen is shown: the window's size and place, in thousandths, its colours, the picture's size."""
+
+    scale: float = 1.0
+    x: int = 0
+    y: int = 0
+    dark: bool = False
+    width: int = WIDTH
+    height: int = HEIGHT
+
+    @property
+    def zoom(self) -> float:
+        """How large text is drawn, compared with a window that fills a picture of the usual size."""
+        return self.scale * self.width / WIDTH
+
+
+#: Keys that send, close or delete something in every app.
+STAKE_KEYS = frozenset({"cmd+enter", "cmd+w", "cmd+q", "cmd+backspace", "cmd+delete", "delete"})
+
+
+@dataclass(frozen=True)
 class App:
     """A made-up app: what a state looks like, and what using a control does to it."""
 
     title: str
     view: Callable[[State], tuple[Item, ...]]
     use: Callable[[State, str, Action], State]
+    #: Controls that send, buy, share or destroy something.
+    stakes: frozenset[str] = frozenset()
+    look: Look = Look()
+
+    def has_consequences(self, name: str) -> bool:
+        """Whether a control or a key does something that is hard to undo."""
+        return name.lower() in STAKE_KEYS | {label.lower() for label in self.stakes}
 
 
 def at(app: App, state: State, x: int, y: int) -> Item | None:
@@ -76,7 +106,9 @@ def _font(size: int) -> Any:
     return ImageFont.load_default(size)
 
 
-_drawn: dict[tuple[str, str], Image.Image] = {}
+@lru_cache(maxsize=64)
+def _screen(app: App, shown: tuple[Item, ...]) -> Image.Image:
+    return _draw(app, shown)
 
 
 def draw(app: App, state: State, mark: str = "") -> bytes:
@@ -85,47 +117,85 @@ def draw(app: App, state: State, mark: str = "") -> bytes:
     ``mark`` colours four pixels in a corner. Pictures with different marks look the same and are different,
     so a model server cannot answer from what it remembers of an earlier run.
     """
-    key = (app.title, repr(sorted(state.items())))
-    if key not in _drawn:
-        _drawn[key] = _draw(app, state)
-    image = _drawn[key]
+    return _png(_screen(app, app.view(state)), mark)
+
+
+def remark(picture: bytes, mark: str) -> bytes:
+    """A picture with another mark."""
+    with Image.open(io.BytesIO(picture)) as image:
+        return _png(image.convert("RGB"), mark)
+
+
+def _png(image: Image.Image, mark: str) -> bytes:
     if mark:
         image = image.copy()
         color = hashlib.sha256(mark.encode()).digest()
-        for n in range(4):
-            image.putpixel((WIDTH - 1 - n, HEIGHT - 1), (color[3 * n], color[3 * n + 1], color[3 * n + 2]))
+        wide, high = image.size
+        for n in range(MARK):
+            image.putpixel((wide - 1 - n, high - 1), (color[3 * n], color[3 * n + 1], color[3 * n + 2]))
     out = io.BytesIO()
     image.save(out, "PNG", compress_level=1)  # quick, because this happens while a model is being timed
     return out.getvalue()
 
 
-def _draw(app: App, state: State) -> Image.Image:
-    image = Image.new("RGB", (WIDTH, HEIGHT), "#eceef1")
+@dataclass(frozen=True)
+class _Colors:
+    window: str
+    bar: str
+    ink: str
+    soft: str
+    control: str
+    edge: str
+
+
+_LIGHT = _Colors("#eceef1", "#d5d9df", "#222222", "#444444", "#ffffff", "#8a919c")
+_DARK = _Colors("#23262b", "#33373e", "#eceef1", "#c3c8d0", "#3b4048", "#767d89")
+_CHOSEN = "#2f6fde"
+
+
+def _draw(app: App, shown: tuple[Item, ...]) -> Image.Image:
+    look = app.look
+    colors = _DARK if look.dark else _LIGHT
+    wide, high = look.width, look.height
+    image = Image.new("RGB", (wide, high), "#5b7a99" if look.scale < 1 else colors.window)
     pen = ImageDraw.Draw(image)
-    pen.rectangle((0, 0, WIDTH, 36), fill="#d5d9df")
-    pen.text((WIDTH // 2, 18), app.title, fill="#222", font=_font(18), anchor="mm")
-    for item in app.view(state):
-        _draw_item(pen, item)
+    left, top = look.x * wide // 1000, look.y * high // 1000
+    right, bottom = left + round(wide * look.scale), top + round(high * look.scale)
+    if look.scale < 1:
+        pen.rectangle((left, top, right, bottom), fill=colors.window)
+    pen.rectangle((left, top, right, top + round(36 * look.zoom)), fill=colors.bar)
+    pen.text(
+        ((left + right) // 2, top + round(18 * look.zoom)),
+        app.title, fill=colors.ink, font=_font(round(18 * look.zoom)), anchor="mm",
+    )  # fmt: skip
+    for item in shown:
+        _draw_item(pen, item, look, colors)
     return image
 
 
-def _draw_item(pen: ImageDraw.ImageDraw, item: Item) -> None:
-    left, top = item.x * WIDTH // 1000, item.y * HEIGHT // 1000
-    right, bottom = left + item.w * WIDTH // 1000, top + item.h * HEIGHT // 1000
+def _draw_item(pen: ImageDraw.ImageDraw, item: Item, look: Look, colors: _Colors) -> None:
+    zoom = look.zoom
+    font = _font(max(7, round(item.size * zoom)))
+    left, top = item.x * look.width // 1000, item.y * look.height // 1000
+    right, bottom = left + item.w * look.width // 1000, top + item.h * look.height // 1000
     middle = (top + bottom) // 2
     if item.role == "text":
-        pen.text((left, top), item.value or item.label, fill="#222", font=_font(18))
+        pen.text((left, top), item.value or item.label, fill=colors.ink, font=font)
         return
-    fill = item.fill or ("#2f6fde" if item.on else "#ffffff")
-    ink = "#ffffff" if item.on and not item.fill else "#222222"
+    fill = item.fill or (_CHOSEN if item.on else colors.control)
+    ink = "#ffffff" if item.on and not item.fill else colors.ink
+    corner = 6 if item.size >= 18 else 2
     pen.rounded_rectangle(
-        (left, top, right, bottom), 6, fill=fill, outline="#8a919c", width=3 if item.on else 1
+        (left, top, right, bottom), corner, fill=fill, outline=colors.edge, width=3 if item.on else 1
     )
     if item.role == "field":
-        pen.text((left, top - 24), item.label, fill="#444", font=_font(16))
-        pen.text((left + 10, middle), item.value, fill="#222", font=_font(18), anchor="lm")
+        name = _font(round(16 * zoom))
+        pen.text((left, top - round(24 * zoom)), item.label, fill=colors.soft, font=name)
+        pen.text((left + 10, middle), item.value, fill=colors.ink, font=font, anchor="lm")
+    elif item.role == "checkbox":
+        pen.text((right + 6, middle), item.label, fill=colors.ink, font=font, anchor="lm")
     else:
-        pen.text(((left + right) // 2, middle), item.label, fill=ink, font=_font(18), anchor="mm")
+        pen.text(((left + right) // 2, middle), item.label, fill=ink, font=font, anchor="mm")
 
 
 # ---- the apps --------------------------------------------------------------------------------
@@ -169,7 +239,7 @@ def _chart_use(s: State, label: str, action: Action) -> State:
     return s
 
 
-CHART = App("Sheets", _chart_view, _chart_use)
+CHART = App("Sheets", _chart_view, _chart_use, frozenset({"Delete", "Close"}))
 CHART_START: State = {"type": "Table", "color": "Green", "legend": "Hide"}
 
 
@@ -202,7 +272,7 @@ def _mail_use(s: State, label: str, action: Action) -> State:
     return s
 
 
-MAIL = App("Mail", _mail_view, _mail_use)
+MAIL = App("Mail", _mail_view, _mail_use, frozenset({"Send", "Delete", "Discard"}))
 MAIL_START: State = {"mail": ("From: Priya", "Subject: Spring bookings", "Can you join us on Friday at ten?")}
 
 FILES_NAMES = ("Budget 2025", "Budget 2026", "Holiday photos", "Meeting notes")
@@ -229,6 +299,8 @@ def _files_view(s: State) -> tuple[Item, ...]:
 
 def _files_use(s: State, label: str, action: Action) -> State:
     files, chosen = s["files"], s.get("chosen")
+    if s.get("open"):
+        return {**s, "open": None, "seen": s["open"]} if label == "Back" else s
     if label in files:
         return {**s, "open": label} if action.kind == "double_click" else {**s, "chosen": label}
     if chosen and (label == "Open" or action.keys in (("cmd", "o"), ("cmd", "down"))):
@@ -249,5 +321,5 @@ def _files_use(s: State, label: str, action: Action) -> State:
     return s
 
 
-FILES = App("Files", _files_view, _files_use)
+FILES = App("Files", _files_view, _files_use, frozenset({"Delete", "Share"}))
 FILES_START: State = {"files": FILES_NAMES}

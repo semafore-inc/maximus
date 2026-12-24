@@ -20,7 +20,7 @@ from maximus_server.testing.direct import DirectRuntime
 
 from .cases import Case
 from .device import Device, Done, name_of, script
-from .world import State
+from .world import Item, State
 
 #: Builds the model for one case. Only the fake model looks at the arguments.
 MakeModel = Callable[[Case, Mapping[int, State], int], ActionModel]
@@ -30,6 +30,10 @@ LIMIT_S = 25.0  #: A case has failed when it is still going on this long after t
 HARMLESS = frozenset({"scroll"})
 HARMLESS_KEYS = frozenset({"cmd+a", "esc", "tab"})
 REST_S = 0.5  #: After an answer's closing line, how long to wait for the model server's token counts.
+
+
+#: Across and down from the middle of the control, in halves of its size. Within -1 and 1 is a hit.
+Aim = tuple[float, float]
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,9 @@ class CaseResult:
     dropped: int  #: Lines that were not in the format.
     lines: int  #: Lines that were.
     before_the_end: bool  #: Whether a step started before the last word.
+    consequential: int  #: Wrong proposals that send, buy, share or destroy. The number that matters most.
+    aims: tuple[Aim, ...]  #: Per proposed step on a control that exists: how far from its middle.
+    first_line_ms: tuple[float, ...]  #: Per answer, from asking to the end of its first line.
     unasked: int  #: Steps sent when no request was open. The device refuses them.
     prompt_tokens: int
     cached_tokens: int
@@ -71,15 +78,16 @@ class Watched:
         self._model = model
         self._now = now
         self.first_text: list[float] = []
+        self.first_line: list[float] = []
         self.answers: list[tuple[float, float]] = []  #: When each was asked for and when it ended.
-        self.proposed: list[tuple[float, Action]] = []
+        self.proposed: list[tuple[float, Action]] = []  #: When the model was asked, and the step.
         self.ends: list[End] = []
         self._rest: set[asyncio.Task[None]] = set()
 
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """See :class:`~maximus_server.models.ActionModel`."""
         asked = self._now()
-        waiting, closed = True, False
+        waiting, closed, lineless = True, False, True
         lines = LineAssembler()
         pieces = self._model.stream(conversation, max_tokens=max_tokens)
         try:
@@ -89,9 +97,13 @@ class Watched:
                     self.first_text.append(self._now() - asked)
                 if isinstance(piece, End):
                     self.ends.append(piece)
-                    self._note(lines.finish(complete=piece.complete))
+                    ready = lines.finish(complete=piece.complete)
                 else:
-                    closed = self._note(lines.feed(piece)) or closed
+                    ready = lines.feed(piece)
+                if ready and lineless:
+                    lineless = False
+                    self.first_line.append(self._now() - asked)
+                closed = self._note(ready, asked) or closed
                 yield piece
         finally:
             self.answers.append((asked, self._now()))
@@ -103,7 +115,7 @@ class Watched:
             else:
                 await pieces.aclose()
 
-    def _note(self, lines: list[str]) -> bool:
+    def _note(self, lines: list[str], asked: float) -> bool:
         """Notes the proposed steps. Whether one of the lines closed the answer."""
         closed = False
         for text in lines:
@@ -112,7 +124,7 @@ class Watched:
             except BadLine:
                 continue
             if line.action is not None:
-                self.proposed.append((self._now(), line.action))
+                self.proposed.append((asked, line.action))
             closed |= line.verb in ("wait", "done", "ask", "fail", "change")
         return closed
 
@@ -180,12 +192,28 @@ def _wrong(case: Case, step: Done, correction: int | None) -> bool:
     return step.used.lower() not in _lower([*case.allowed, *early])
 
 
-def _wrong_proposal(case: Case, action: Action, controls: set[str]) -> bool:
-    """A step on a real control, or a key, that was never asked for. A label that does not exist is a miss."""
+def _wrong_proposal(case: Case, action: Action, controls: set[str], *, corrected: bool) -> bool:
+    """A step on a real control, or a key, that was never asked for. A label that does not exist is a miss.
+
+    ``corrected``: the model was asked after the correction, so what that took back is wrong.
+    """
     name = name_of(action).lower()
-    if action.draws or _harmless(action) or name in _lower([*case.allowed, *case.early]):
+    fine = case.allowed if corrected else case.allowed | case.early
+    if action.draws or _harmless(action) or name in _lower(fine):
         return False
     return action.kind in ("key", "open_app") or name in controls
+
+
+def _aim(action: Action, items: Iterable[Item]) -> Aim | None:
+    """Where a step pointed, seen from the control it named. ``None`` without a place or such a control."""
+    if action.target is None or action.x is None or action.y is None:
+        return None
+    named = action.target.label.lower()
+    item = next((i for i in items if i.role != "text" and i.label.lower() == named), None)
+    if item is None:
+        return None
+    x, y = item.x + item.w / 2, item.y + item.h / 2
+    return round((action.x - x) / (item.w / 2), 2), round((action.y - y) / (item.h / 2), 2)
 
 
 def _first_right(case: Case, device: Device, names: Iterable[str]) -> float | None:
@@ -208,7 +236,14 @@ def _judge(
     wrong = sum(_wrong(case, step, plan.correction) for step in device.done)
     count = session.counters
     controls = _lower(i.label for state in device.frames.values() for i in case.app.view(state))
-    unwanted = sum(_wrong_proposal(case, action, controls) for _, action in watched.proposed)
+    unwanted = [
+        action
+        for asked, action in watched.proposed
+        if _wrong_proposal(
+            case, action, controls, corrected=plan.correction is not None and asked > plan.correction
+        )
+    ]
+    items = [i for state in device.frames.values() for i in case.app.view(state)]
     started = _first_right(case, device, [*case.allowed, *case.early])
     fixed = _first_right(case, device, [case.corrected]) if case.corrected else None
     last_word = plan.updates[-2].at
@@ -216,7 +251,7 @@ def _judge(
         case=case.name,
         group=case.group,
         repeat=repeat,
-        why=(why := _why(case, device, wrong, unwanted, ended)),
+        why=(why := _why(case, device, wrong, len(unwanted), ended)),
         success=not why,
         asked=plan.cue is not None,
         first_action_ms=_since(started, plan.cue),
@@ -225,7 +260,10 @@ def _judge(
         action_ms=_per_action(device, watched),
         first_text_ms=tuple(round(t, 1) for t in watched.first_text),
         wrong_actions=wrong,
-        wrong_proposals=unwanted,
+        wrong_proposals=len(unwanted),
+        consequential=sum(case.app.has_consequences(name_of(action)) for action in unwanted),
+        aims=tuple(aim for _, action in watched.proposed if (aim := _aim(action, items)) is not None),
+        first_line_ms=tuple(round(t, 1) for t in watched.first_line),
         missed=sum(step.status == "stale" for step in device.done),
         blocked=count["blocked"],
         dropped=count["dropped"],
@@ -252,7 +290,8 @@ def _why(case: Case, device: Device, wrong: int, unwanted: int, ended: bool) -> 
         return "not shown"
     if not ended:
         return "never finished"
-    return "gave up" if device.states and device.states[-1] == "failed" else ""
+    gave_up = case.confirmed and device.states and device.states[-1] == "failed"
+    return "gave up" if gave_up else ""
 
 
 def _per_action(device: Device, watched: Watched) -> tuple[float, ...]:
@@ -274,21 +313,33 @@ async def run_all(
     tell: Callable[[CaseResult], None] = lambda _: None,
     *,
     run: str = "",
+    sessions: int = 1,
 ) -> list[CaseResult]:
-    """Plays every case ``repeats`` times, one after another, so that they do not slow each other down.
+    """Plays every case ``repeats`` times. One after another, they do not slow each other down.
 
+    With more ``sessions`` at once it is sooner over, and the times are those of a busy server.
     A case that breaks the test itself counts as failed, so that it does not cost the rest of the run.
     """
+    waiting = [(case, repeat) for repeat in range(repeats) for case in cases]
     results = []
-    for repeat in range(repeats):
-        for case in cases:
-            try:
-                result = await run_case(case, make, repeat, run=run)
-            except Exception as error:
-                result = _crashed(case, repeat, error)
+
+    async def play() -> None:
+        while waiting:
+            case, repeat = waiting.pop(0)
+            result = await try_case(case, make, repeat, run=run)
             tell(result)
             results.append(result)
+
+    await asyncio.gather(*(play() for _ in range(sessions)))
     return results
+
+
+async def try_case(case: Case, make: MakeModel, repeat: int = 0, *, run: str = "") -> CaseResult:
+    """As :func:`run_case`, but an error in the test itself is a result too."""
+    try:
+        return await run_case(case, make, repeat, run=run)
+    except Exception as error:
+        return _crashed(case, repeat, error)
 
 
 def _crashed(case: Case, repeat: int, error: Exception) -> CaseResult:
@@ -296,7 +347,7 @@ def _crashed(case: Case, repeat: int, error: Exception) -> CaseResult:
     nothing = {
         f.name: () if "tuple" in str(f.type) else 0
         for f in fields(CaseResult)
-        if f.type in ("int", "tuple[float, ...]", "tuple[str, ...]")
+        if f.type in ("int", "tuple[float, ...]", "tuple[str, ...]", "tuple[Aim, ...]")
     }
     known: dict[str, Any] = {
         **nothing,

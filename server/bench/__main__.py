@@ -1,4 +1,4 @@
-"""``python -m bench``: compares action models on made-up screens. See ``bench/README.md``."""
+"""``python -m bench``: compares models on made-up screens and speech. See ``bench/README.md``."""
 
 from __future__ import annotations
 
@@ -15,9 +15,11 @@ from typing import Any
 from maximus_server.models.vllm import VllmModel
 from maximus_server.testing.virtual import run_virtual
 
+from . import commands as more
 from . import delays, report, setup
 from .cases import CASES, Case
 from .fake import FAKES, FakeModel
+from .more_cases import FULL
 from .run import CaseResult, MakeModel, run_all
 
 KEY = "MAXIMUS_MODEL_KEY"
@@ -34,12 +36,14 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--hardware", help="such as '1x H200 141 GB'")
     run.add_argument("--url", default="http://127.0.0.1:8000/v1", help="the server's address")
     run.add_argument("--repeats", type=int, default=5)
-    run.add_argument("--case", action="append", choices=[c.name for c in CASES], help="only this case")
+    run.add_argument("--case", action="append", choices=[c.name for c in FULL], help="only this case")
+    run.add_argument("--full", action="store_true", help="all cases, and not only the first 18")
     run.add_argument("--out", type=Path, required=True, help="a new results file")
     compare = commands.add_parser("compare", help="put results files side by side")
     compare.add_argument("files", nargs="+", type=Path)
     own = commands.add_parser("delays", help="measure what the server itself adds, without a model")
     own.add_argument("--rounds", type=int, default=50)
+    more.add(commands)
     return parser
 
 
@@ -117,6 +121,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     """Runs a command and returns the exit code."""
     args = _parser().parse_args(arguments)
     try:
+        if args.command in more.RUN:
+            return more.run(args)
         if args.command == "compare":
             print(report.compare([report.read(path) for path in args.files]), end="")
             return 0
@@ -127,7 +133,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
             raise setup.Unfit("repeats must be at least 1")
         if args.out.exists():
             raise setup.Unfit(f"{args.out} exists already")
-        cases = [c for c in CASES if not args.case or c.name in args.case]
+        known = FULL if args.full or args.case else CASES
+        cases = [c for c in known if not args.case or c.name in args.case]
         content = _run_fake(args, cases) if args.fake else _run_real(args, cases)
         report.write(args.out, content)
         print(report.compare([content]), end="")
