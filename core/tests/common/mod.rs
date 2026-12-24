@@ -1,6 +1,8 @@
 //! A small driver that talks to the core the way the app does.
 #![allow(dead_code)]
 
+pub mod asks;
+
 use maximus_core::Core;
 use serde_json::{Value, json};
 

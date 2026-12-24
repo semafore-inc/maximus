@@ -17,7 +17,7 @@ fixtures in the same change. Ignore unknown fields. Refuse unknown action kinds.
 1. The server proposes and the core decides. The core never trusts a safety level, or a claim of approval, from the
    server.
 2. Every action carries `epoch`, `task`, `rev`, `ask` and `frame`. The core drops an action whose `epoch` or `rev` is old,
-   or whose `ask` is from before the open request.
+   or whose `ask` is settled.
 3. Stop raises `epoch` on the device at once, without waiting for the server.
 4. The core runs one action `id` at most once, including after a reconnection. An `id` that was turned down is used up
    too, so a new proposal needs a new `id`.
@@ -26,45 +26,37 @@ fixtures in the same change. Ignore unknown fields. Refuse unknown action kinds.
 
 ### When a request is open
 
-- It opens when new speech starts, or with `typed` or `resume`. Speech that was already under way at Stop does not open
-  one.
-- New speech, `typed` and `resume` each raise a number, `ask`, that the core sends to the server, also while a request is
-  already open.
-- Every `maximus.task` and `maximus.action` repeats the newest `ask` it belongs to, even if the person is still speaking.
-  The core ignores a task without `ask`, with one from before the open request, or with one it never sent. It answers
-  such an action with `stale`. Late work from a request that closed therefore never runs under the next one.
-- The server sends `done`, `failed` or `ignored` only after it has heard that request to the end.
-- A task is **unfinished** from `working` or `asking` until it is `done` or `failed`, and while one of its actions has not
-  ended.
+New speech, `typed` and `resume` each raise a number, `ask`, that the core sends to the server. Every `ask` is settled or
+not. It starts unsettled, and settled is final. **The request is open while any `ask` is unsettled or the person is
+speaking.** The core sends `capture` on only while the request is open and the connection is up.
 
-`ignored` answers only its own `ask`, whatever `task` it names. An unfinished task that began with an earlier `ask` goes
-on, and the request stays open. The server then keeps reporting that task under its own `ask`. A noise while Maximus works
-therefore stops nothing, and an approval that is showing stays.
+Every `maximus.task` and `maximus.action` repeats the newest `ask` it belongs to, even if the person is still speaking.
+If that `ask` is settled, missing or was never sent, the message changes nothing, and such an action ends as `stale`.
 
-It closes, and the core sends `capture` off:
+| What happens | What it settles |
+|---|---|
+| `ignored` | Only its own `ask`. It touches no task, step or approval, so noise stops nothing |
+| `done` or `failed` | Its `ask` and every earlier one. The steps of that task with these numbers end at once, and so do their approvals. Steps with a newer `ask` stay |
+| No answer within `request_wait_ms` | That `ask`. The time counts from when the person finished saying or typing it, and starts again with a new connection. An action, or any `state` except `listening`, answers its own `ask` and every earlier one |
+| Silence for `request_idle_ms`, or Stop | Every `ask` |
+| A connection that comes up again | Every `ask` that waited longer than `request_idle_ms` without one. Text typed meanwhile has its own time |
+| `maximus.ready` with `resumed` false | Every `ask`, except one that the new connection carried in full: typed while there was no connection, or begun after it came up |
 
-- With Stop.
-- When a task is `done` or `failed` and its `ask` is the newest one that was not `ignored`. While the person is speaking,
-  the core holds this until they stop. With an older `ask`, it changes nothing yet. It counts once every newer `ask` was
-  `ignored`. The core forgets a `done` or `failed` that it holds when `rev` goes up or the task goes on.
-- When the newest `ask` is `ignored` and no earlier task is unfinished. The core also holds this while the person is
-  speaking.
-- When the server has not answered the newest `ask` within `request_wait_ms`, counted from when the person finished
-  speaking or typing, and no task is unfinished. Any `state` except `listening` is an answer. The screen is not left on
-  because of a noise or a silent server.
-- When the server has been silent for `request_idle_ms`. Silence ends with any `maximus.task` or `maximus.action` for the
-  open request, any `maximus.say` with the current `epoch`, and a new connection. Time does not count while an approval
-  is showing, the person is speaking, or the person has taken over. A new `ask` does not end silence, but it gives the
-  server at least `request_wait_ms`. While a request is open, the server therefore repeats its `maximus.task` at least
-  every 20 seconds.
-- When a connection comes up after more than `request_idle_ms` without one. The core closes the request before it sends
-  any `capture`, and `bar` says that the person must ask again. If the person typed while there was no connection, the time
-  counts from then. Text that is older is not sent.
-- When `maximus.ready` says `resumed` false, because the server kept nothing. `bar` then says that the person must ask
-  again. A request stays open if the new connection carried all of it: one that was typed while there was no connection,
-  or that began after the new connection came up.
+- If the person is still speaking the words of a `done` or `failed`, its steps end at once, but it settles only when they
+  stop. The core forgets it if `rev` goes up or another task starts first.
+- A `done` or `failed` with an old `rev` settles nothing.
+- A new `task` name takes the place of the current task and ends its steps. The server therefore reports noise under the
+  name of the current task until it knows better.
+- When Stop, silence or a connection settles words that are still being spoken, they no longer count as speech. The person
+  has to start again.
+- Text that is settled before it could be sent is never sent. If a connection or `maximus.ready` settles the last `ask`,
+  `bar` says that the person must ask again.
+- Silence ends with any `maximus.task` or `maximus.action` for an unsettled `ask`, any `maximus.say` with the current
+  `epoch`, and a new connection. Time does not count while an approval is showing, the person is speaking, or the person
+  has taken over. A new `ask` gives the server at least `request_wait_ms`. While a request is open, the server therefore
+  repeats its `maximus.task` at least every 20 seconds.
 
-When a request closes, or its `rev` goes up, the core also interrupts the action that is under way, with `release_all`.
+When the request closes, or `rev` goes up, every step ends. The core interrupts the one under way with `release_all`.
 
 ## Server to device
 
@@ -100,7 +92,7 @@ checked. `ignored` means the speech was not meant for Maximus; nothing is shown.
 | `click`, `double_click`, `right_click` | `x`, `y`, `target` |
 | `drag` | `x`, `y`, `x2`, `y2`, `target` |
 | `scroll` | `x`, `y`, `dx`, `dy` |
-| `type` | `text`, `target` |
+| `type` | `text` of at most 20,000 characters, `target`. A longer one is `refused` |
 | `key` | `keys`, such as `["cmd", "s"]` |
 | `open_app` | `app` |
 
@@ -199,6 +191,8 @@ void maximus_core_free(maximus_core *core);
 | `wake` | `at_ms` |
 | `epoch` | `epoch`. Sent when the core starts and whenever the number changes |
 
+The core sends `bar` again after every `maximus.say` for the current task, so the same answer can be shown twice.
+
 The core answers `typed` with `send` on `maximus.typed` and `capture` on. It answers `clear_memory` with `send` on
 `maximus.control`. When a connection comes up it answers with `send` on `maximus.hello`, because only the core knows what
 is unfinished. The app never writes these messages itself.
@@ -278,7 +272,8 @@ the latest `check_target`.
   judged by itself, so the server should send no more steps of a plan that failed.
 - `epoch` starts at 1 for every new core.
 - A core remembers 200,000 action names and never forgets one. After that it answers every new action with `refused` and
-  the reason `too_many_actions`, and the text of `bar` says that Maximus must be restarted. Show it in every `state`.
+  the reason `too_many_actions`, and the text of `bar` says that Maximus must be restarted. Show it in every `state`. The core sends that `bar`
+  again each time the person asks for something.
 - After a reconnection, an action must be based on a `frame` reported since then.
 - After `maximus.hello`, the core also sends how the `waiting` actions ended, where it knows.
 

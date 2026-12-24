@@ -1,0 +1,96 @@
+{
+ "name": "noise_taken_for_work_does_not_keep_the_screen_on",
+ "why": "The server first takes a noise for work and then ignores it. The end of the real work still closes the request.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 1000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   }
+  },
+  {
+   "at": 1500,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   }
+  },
+  {
+   "at": 1600,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 2,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 2000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t2",
+     "rev": 1,
+     "ask": 2,
+     "state": "ignored",
+     "title": "Chart"
+    }
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 3000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "done",
+     "title": "Chart"
+    }
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  }
+ ]
+}

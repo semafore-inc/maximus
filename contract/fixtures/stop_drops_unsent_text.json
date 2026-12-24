@@ -1,0 +1,63 @@
+{
+ "name": "stop_drops_unsent_text",
+ "why": "Stop also ends what was typed without a connection.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "connection",
+    "up": false
+   }
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "typed",
+    "text": "send the draft"
+   }
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "stop"
+   }
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.hello"
+    },
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "event": "stop"
+     }
+    }
+   ],
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.typed"
+    },
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  }
+ ]
+}

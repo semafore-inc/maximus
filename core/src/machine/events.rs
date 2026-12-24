@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 
+use super::asks::Asks;
 use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DISPLAYS, MAX_PAST_TASKS};
 use super::{MAX_WAITING, READY, Stage, Task, TaskState};
 use crate::action::{self, Action, Kind};
@@ -35,10 +36,6 @@ const EVENTS: [&str; 18] = [
 
 fn is_version_1(message: &Value) -> bool {
     message.get("v").and_then(Value::as_u64) == Some(1)
-}
-
-fn names_a_task(message: &Value) -> bool {
-    action::name(message.get("task")).is_some() && message.get("rev").is_some_and(Value::is_u64)
 }
 
 impl Core {
@@ -87,85 +84,52 @@ impl Core {
         }
         self.cancel_waiting("stopped");
         self.epoch = self.epoch.saturating_add(1);
-        self.asked = false;
+        self.asks.settle_all();
         self.task = None;
         self.past_tasks.clear();
         self.reply.clear();
         self.ask_again = false;
-        // The app may stop listening as well, and never say that the speech ended.
-        self.speaking = false;
         self.last_input = None;
         self.takeover_sent = false;
         self.last_escape = None;
-        self.answer_due = None;
         self.tell_epoch();
         self.control("stop");
     }
 
-    /// The person asked for something, so the server may propose steps.
-    fn open_request(&mut self) {
-        self.ask = self.ask.saturating_add(1);
-        if self.asked {
+    /// Something new was asked for, so the server may propose steps. The request that was open before stays open.
+    fn before_asking(&mut self) {
+        if self.asks.is_open() {
             // The server gets its usual time to answer, but noise must not hide that it went silent.
             let latest = self.settings.request_idle_ms.saturating_sub(self.settings.request_wait_ms);
             self.silent_ms = self.silent_ms.min(latest);
         } else {
-            self.start_from_this_ask();
             self.silent_ms = 0;
         }
-        self.wanted.insert(self.ask);
-        self.asked = true;
         self.ask_again = false;
-        self.fresh_ask = self.online.then_some(self.ask);
-        self.offline_since = self.now;
-        self.wait_for_answer();
+        if self.names_used_up() {
+            // The app may have put something else in the place of this notice.
+            self.shown_bar = None;
+        }
     }
 
-    /// Nothing from before the newest `ask` belongs to the open request.
-    fn start_from_this_ask(&mut self) {
-        self.opened_ask = self.ask;
-        self.wanted = std::iter::once(self.ask).collect();
-    }
-
-    /// The screen is not left on for a server that says nothing.
-    pub(super) fn wait_for_answer(&mut self) {
-        self.answer_due = Some(self.now.saturating_add(self.settings.request_wait_ms));
-    }
-
-    pub(super) fn close_request(&mut self, reason: &str) {
-        self.asked = false;
-        self.answer_due = None;
+    /// Ends all work once every request is settled and the person is silent.
+    pub(super) fn close_if_settled(&mut self, reason: &str) {
+        if self.asks.is_open() {
+            return;
+        }
         if let Some(task) = &mut self.task {
             task.state = TaskState::Finished;
         }
         self.drop_work(reason);
     }
 
-    /// The message is about the open request, not about one that closed or one the person never made.
-    fn is_about_the_request(&self, ask: Option<u64>) -> bool {
-        self.asked && ask.is_some_and(|ask| (self.opened_ask..=self.ask).contains(&ask))
-    }
-
-    /// Nothing newer than this waits for the server, apart from what it ignored.
-    fn is_newest_wanted(&self, ask: u64) -> bool {
-        self.wanted.last().is_none_or(|newest| ask >= *newest)
-    }
-
-    /// The server finished what the person last asked for, and the person is not saying more.
-    fn close_if_finished(&mut self) {
-        let finished = self.finished_ask.is_some_and(|ask| self.is_newest_wanted(ask));
-        if self.asked && !self.speaking && finished {
-            self.close_request("task_finished");
-        }
-    }
-
     fn typed(&mut self, text: &str) {
         if text.trim().is_empty() {
             return;
         }
-        self.open_request();
+        self.before_asking();
         // Without a connection, the text waits and is sent on the next one.
-        self.fresh_ask = Some(self.ask);
+        self.asks.ask(self.now, self.settings.request_wait_ms, true);
         self.send_typed(text);
     }
 
@@ -187,7 +151,8 @@ impl Core {
     }
 
     fn resume(&mut self) {
-        self.open_request();
+        self.before_asking();
+        self.asks.ask(self.now, self.settings.request_wait_ms, self.online);
         self.last_input = None;
         self.end_takeover();
         self.send_asked();
@@ -224,26 +189,27 @@ impl Core {
             self.lose_connection();
         }
         if up {
-            self.close_if_offline_too_long();
+            if !self.online {
+                // The screen must not come back on for something the person asked long ago.
+                self.settle_lost("connection_lost", |asks, now, limit| asks.settle_older(now, limit));
+            }
             self.online = true;
             self.linked = true;
             self.say_hello(event.get("resume").and_then(Value::as_str));
         }
         if silent {
             // Only now, so that how the work ended goes to the new connection, and after the hello.
-            self.close_request("server_silent");
+            self.asks.settle_all();
+            self.close_if_settled("server_silent");
         }
     }
 
-    /// The screen must not come back on for something the person asked long ago.
-    fn close_if_offline_too_long(&mut self) {
-        let gone = self.now.saturating_sub(self.offline_since);
-        if self.online || !self.asked || gone <= self.settings.request_idle_ms {
-            return;
-        }
-        self.close_request("connection_lost");
-        self.ask_again = true;
-        self.forget_unsent_requests();
+    /// Settles what was lost with the connection. If nothing is left, the person has to ask again.
+    fn settle_lost(&mut self, reason: &str, settle: impl Fn(&mut Asks, u64, u64)) {
+        let was_open = self.asks.is_open();
+        settle(&mut self.asks, self.now, self.settings.request_idle_ms);
+        self.close_if_settled(reason);
+        self.ask_again |= was_open && !self.asks.is_open();
     }
 
     /// A server that kept nothing cannot continue the old task.
@@ -255,19 +221,13 @@ impl Core {
             self.leave_behind(task.name);
         }
         self.reply.clear();
-        if self.asked && self.fresh_ask != Some(self.ask) {
-            self.close_request("not_resumed");
-            self.ask_again = true;
-        } else {
-            self.start_from_this_ask();
-            self.drop_work("not_resumed");
-        }
+        self.drop_work("not_resumed");
+        self.settle_lost("not_resumed", |asks, _, _| asks.settle_not_carried());
     }
 
     fn lose_connection(&mut self) {
         self.online = false;
-        self.offline_since = self.now;
-        self.fresh_ask = None;
+        self.asks.disconnect(self.now);
         self.drop_work("connection_lost");
         // Told on the next connection. If the person is still busy then, a new takeover follows.
         self.end_takeover();
@@ -278,25 +238,22 @@ impl Core {
     fn speech(&mut self, state: &str) {
         match state {
             "started" => {
-                self.open_request();
+                self.before_asking();
+                self.asks.start_speaking(self.now, self.settings.request_wait_ms, self.online);
                 self.send_asked();
-                self.start_speaking();
+                self.take_back_a_yes();
             }
             // `partial` says nothing new: the speech either started before, or it is over.
             "ended" => {
-                self.speaking = false;
-                if self.answer_due.is_some() {
-                    self.wait_for_answer();
-                }
-                self.close_if_finished();
+                self.asks.stop_speaking(self.now, self.settings.request_wait_ms);
+                self.close_if_settled("task_finished");
             }
             _ => {}
         }
     }
 
     /// Whoever speaks after a yes may be taking it back, so the action asks again once they are silent.
-    fn start_speaking(&mut self) {
-        self.speaking = true;
+    fn take_back_a_yes(&mut self) {
         if let Some(item) = self.queue.front_mut() {
             item.approved = None;
         }
@@ -321,80 +278,65 @@ impl Core {
         self.online && is_version_1(message) && epoch == Some(self.epoch)
     }
 
-    fn task_message(&mut self, message: &Value) {
-        let ask = message.get("ask").and_then(Value::as_u64);
-        if !self.is_about_the_request(ask) || !self.is_current(message) {
-            return;
+    /// The person still wants what this message is about, so it counts, and it shows that the server is there.
+    fn is_wanted(&mut self, ask: Option<u64>) -> bool {
+        let wanted = self.asks.is_unsettled(ask);
+        if wanted {
+            self.silent_ms = 0;
         }
-        let ask = ask.unwrap_or_default();
-        let state = match message.get("state").and_then(Value::as_str) {
-            Some("listening") => TaskState::Listening,
-            Some("working" | "asking") => TaskState::Working,
-            Some("done" | "failed") => TaskState::Finished,
-            Some("ignored") => {
-                if names_a_task(message) {
-                    self.ignore(ask);
-                }
-                return;
-            }
-            _ => return,
-        };
-        let (Some(name), Some(rev)) = (action::name(message.get("task")), message.get("rev").and_then(Value::as_u64))
+        wanted
+    }
+
+    fn task_message(&mut self, message: &Value) {
+        let number = |name: &str| message.get(name).and_then(Value::as_u64);
+        let state = message.get("state").and_then(Value::as_str).unwrap_or_default();
+        let (Some(name), Some(rev), Some(ask)) = (action::name(message.get("task")), number("rev"), number("ask"))
         else {
             return;
         };
-        self.silent_ms = 0;
-        // News from before the server heard the rest of the request cannot end or replace what came of it.
-        if self.task.as_ref().is_some_and(|t| ask < t.ask) {
+        let is_known = ["listening", "working", "asking", "done", "failed", "ignored"].contains(&state);
+        if !is_known || !self.is_current(message) || !self.is_wanted(Some(ask)) {
             return;
         }
-        let newest = self.is_newest_wanted(ask);
-        if state == TaskState::Finished && !newest {
-            if self.task.as_ref().is_some_and(|t| t.name == name && t.rev == rev) {
-                self.finished_ask = Some(ask);
-            }
-            return;
-        }
-        if !self.accepts_task(&name, rev) {
-            return;
-        }
-        let title = shortened(message.get("title").and_then(Value::as_str).unwrap_or_default(), MAX_TITLE);
-        let goes_on = self.task.as_ref().filter(|t| t.name == name && t.state != TaskState::Finished);
-        let began = goes_on.map_or(ask, |t| t.began);
-        self.task = Some(Task { name, rev, ask, began, state, title });
-        self.finished_ask = None;
         // A server that only listens has not answered yet.
-        if newest && state != TaskState::Listening {
-            self.answer_due = None;
+        if state != "listening" {
+            self.asks.answer(ask);
         }
-        if state == TaskState::Finished {
-            self.finish_task(ask);
+        match state {
+            "ignored" => self.asks.settle(ask),
+            "done" | "failed" => self.finish_task(&name, rev, ask),
+            _ => {
+                let title = shortened(message.get("title").and_then(Value::as_str).unwrap_or_default(), MAX_TITLE);
+                let state = if state == "listening" { TaskState::Listening } else { TaskState::Working };
+                self.report_task(Task { name, rev, ask, state, title });
+            }
+        }
+        self.close_if_settled("task_finished");
+    }
+
+    fn report_task(&mut self, task: Task) {
+        // Old news of another task does not replace the one that came after it.
+        let is_late = self.task.as_ref().is_some_and(|t| t.name != task.name && task.ask < t.ask);
+        if !is_late && self.accepts_task(&task.name, task.rev) {
+            self.task = Some(task);
         }
     }
 
-    fn finish_task(&mut self, ask: u64) {
-        if let Some(task) = &mut self.task {
-            task.state = TaskState::Finished;
+    /// Ends what the task did for this request and the earlier ones. Steps for a newer one stay.
+    fn finish_task(&mut self, name: &str, rev: u64, ask: u64) {
+        if self.task.as_ref().is_some_and(|t| t.name == name) {
+            if !self.accepts_task(name, rev) {
+                return;
+            }
+            self.drop_steps_up_to(ask);
+            if let Some(task) = &mut self.task {
+                task.rev = rev;
+                if task.ask <= ask {
+                    task.state = TaskState::Finished;
+                }
+            }
         }
-        self.drop_work("task_finished");
-        self.finished_ask = Some(ask);
-        self.close_if_finished();
-    }
-
-    /// What the person said last was not meant for Maximus. That says nothing about work they asked for before.
-    fn ignore(&mut self, ask: u64) {
-        self.silent_ms = 0;
-        self.wanted.remove(&ask);
-        if ask != self.ask {
-            return;
-        }
-        self.answer_due = None;
-        if self.has_unfinished_task() && self.task.as_ref().is_some_and(|t| t.began < ask) {
-            // Its own end may have come during the noise.
-            self.close_if_finished();
-        } else {
-            self.finish_task(ask);
-        }
+        self.asks.finish(ask);
     }
 
     /// Drops late news about an earlier request, and cancels waiting work when the request changed.
@@ -427,7 +369,7 @@ impl Core {
     }
 
     fn request_changed(&mut self) {
-        self.finished_ask = None;
+        self.asks.forget_finish();
         self.reply.clear();
         self.drop_work("request_changed");
     }
@@ -441,6 +383,8 @@ impl Core {
         self.silent_ms = 0;
         if self.task.as_ref().is_some_and(|t| t.name == task) {
             self.reply = shortened(reply, MAX_REPLY);
+            // The same answer can come twice, and is then shown twice.
+            self.shown_bar = None;
         }
     }
 
@@ -449,8 +393,11 @@ impl Core {
             return;
         }
         let parsed = Action::parse(message);
-        if parsed.as_ref().is_ok_and(|a| a.epoch == self.epoch && self.is_about_the_request(a.ask)) {
-            self.silent_ms = 0;
+        if let Ok(action) = &parsed
+            && action.epoch == self.epoch
+            && self.is_wanted(action.ask)
+        {
+            self.asks.answer(action.ask.unwrap_or_default());
         }
         if let Some(known) =
             action::name(message.get("id")).and_then(|id| Some((self.names.get(&short_hash(&id))?, id)))
@@ -488,10 +435,10 @@ impl Core {
         if action.epoch != self.epoch {
             return Some((Ending::Stale, "old_epoch"));
         }
-        if !self.asked {
+        if !self.asks.is_open() {
             return Some((Ending::Stale, "no_request"));
         }
-        if !self.is_about_the_request(action.ask) {
+        if !self.asks.is_unsettled(action.ask) {
             return Some((Ending::Stale, "old_request"));
         }
         let Some(task) = self.task.as_ref().filter(|t| t.name == action.task) else {
@@ -500,7 +447,7 @@ impl Core {
         if action.rev < task.rev {
             return Some((Ending::Stale, "old_rev"));
         }
-        if action.rev == task.rev && task.state == TaskState::Finished {
+        if action.rev == task.rev && self.asks.is_finished(action.ask) {
             return Some((Ending::Stale, "task_finished"));
         }
         if !self.has_seen(action) {
@@ -536,10 +483,6 @@ impl Core {
             task.rev = action.rev;
             task.state = TaskState::Working;
             self.request_changed();
-        }
-        if self.finished_ask.is_some_and(|finished| action.ask > Some(finished)) {
-            // The task carries on for the newer request.
-            self.finished_ask = None;
         }
         self.names.insert(short_hash(&action.id), None);
         if matches!(action.kind, Kind::Draw { .. } | Kind::Clear { .. }) {

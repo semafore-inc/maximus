@@ -1,8 +1,10 @@
 //! Moves the queue on, one input action at a time.
 
-use super::{CHECK_LIMIT_MS, Core, Ending, LET_GO_LIMIT_MS, MAX_UNCERTAIN, PERFORM_LIMIT_MS};
+use std::collections::VecDeque;
+
+use super::{CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_UNCERTAIN, PERFORM_LIMIT_MS};
 use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState};
-use crate::action::Kind;
+use crate::action::{Action, Kind};
 use crate::approval::{self, Approval};
 use crate::effect;
 use crate::observed::Observed;
@@ -23,11 +25,12 @@ impl Core {
         if !self.online {
             return;
         }
-        if self.waits_for_answer() && self.answer_due.is_some_and(|due| due <= self.now) {
-            self.close_request("request_unanswered");
-        }
-        if self.is_silent_too_long() {
-            self.close_request("server_silent");
+        let silent = self.is_silent_too_long();
+        self.asks.settle_unanswered(self.now);
+        self.close_if_settled("request_unanswered");
+        if silent {
+            self.asks.settle_all();
+            self.close_if_settled("server_silent");
         }
         if let Some(running) = self.running.take_if(|r| r.until <= self.now) {
             self.out.push(effect::release_all());
@@ -46,17 +49,6 @@ impl Core {
         self.silence_counts() && self.silent_ms >= self.settings.request_idle_ms
     }
 
-    /// The newest request closes if nobody answers it. While a task is unfinished, only silence closes it.
-    pub(super) fn waits_for_answer(&self) -> bool {
-        !self.speaking && !self.has_unfinished_task()
-    }
-
-    /// The server is working on a task, or one of its steps has not ended.
-    pub(super) fn has_unfinished_task(&self) -> bool {
-        let working = self.finished_ask.is_none() && self.task.as_ref().is_some_and(|t| t.state == TaskState::Working);
-        working || !self.queue.is_empty() || self.running.as_ref().is_some_and(|r| !r.outdated)
-    }
-
     /// Notices that the person paused, or that they took over while there is work.
     fn follow_the_person(&mut self) {
         let Some(last) = self.last_input else { return };
@@ -71,8 +63,8 @@ impl Core {
 
     /// A request is open and the server has no reason to be silent.
     pub(super) fn silence_counts(&self) -> bool {
-        let kept_waiting = self.speaking || self.takeover_sent || self.question().is_some();
-        self.online && self.asked && !kept_waiting
+        let kept_waiting = self.asks.is_speaking() || self.takeover_sent || self.question().is_some();
+        self.online && self.asks.is_open() && !kept_waiting
     }
 
     /// The approval on the screen.
@@ -92,7 +84,7 @@ impl Core {
     fn check_first(&mut self) {
         let Some(item) = self.queue.front() else { return };
         let Stage::Waiting { until, for_silence } = item.stage else { return };
-        let not_yet = until > self.now || (for_silence && self.speaking) || self.last_input.is_some();
+        let not_yet = until > self.now || (for_silence && self.asks.is_speaking()) || self.last_input.is_some();
         if not_yet || self.running.is_some() {
             return;
         }
@@ -125,7 +117,7 @@ impl Core {
             return self.finish_first(Ending::Stale, "target_changed");
         }
         if level == Level::Consequential {
-            return match (from_partial, self.speaking) {
+            return match (from_partial, self.asks.is_speaking()) {
                 (true, _) => self.finish_first(Ending::Stale, "unfinished_speech"),
                 (false, true) => self.set_stage(Stage::Waiting { until: 0, for_silence: true }),
                 (false, false) => self.ask(&seen),
@@ -133,7 +125,7 @@ impl Core {
         }
         let clear = level == Level::Navigate && item.action.clause_clear;
         let until = item.arrived.saturating_add(self.settings.edit_wait_ms);
-        if (from_partial || self.speaking) && !clear && self.now < until {
+        if (from_partial || self.asks.is_speaking()) && !clear && self.now < until {
             self.set_stage(Stage::Waiting { until, for_silence: false });
         } else {
             self.start(&seen, level);
@@ -225,8 +217,24 @@ impl Core {
         self.cancel_waiting(reason);
     }
 
+    /// Ends the steps of the current task that belong to this request or an earlier one.
+    pub(super) fn drop_steps_up_to(&mut self, ask: u64) {
+        if self.running.as_ref().is_some_and(|r| r.action.ask <= Some(ask)) {
+            self.interrupt_running();
+            self.running.iter_mut().for_each(|r| r.outdated = true);
+        }
+        self.cancel(|action| action.ask <= Some(ask), "task_finished");
+    }
+
     pub(super) fn cancel_waiting(&mut self, reason: &str) {
-        for item in std::mem::take(&mut self.queue) {
+        self.cancel(|_| true, reason);
+    }
+
+    fn cancel(&mut self, is_over: impl Fn(&Action) -> bool, reason: &str) {
+        let (over, rest) = std::mem::take(&mut self.queue).into_iter().partition(|item| is_over(&item.action));
+        self.queue = rest;
+        let over: VecDeque<Item> = over;
+        for item in over {
             if let Stage::Asking { approval } = &item.stage {
                 self.out.push(effect::approval_hide(&approval.name));
             }

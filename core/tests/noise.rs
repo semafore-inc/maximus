@@ -23,19 +23,19 @@ fn ignored_speech_does_not_touch_an_earlier_task() {
 }
 
 #[test]
-fn ignored_speech_closes_a_request_without_unfinished_work() {
-    // The task it answers is its own, or one that only listens, or there is none.
-    for (state, ask) in [("working", 2), ("listening", 1), ("listening", 2)] {
+fn ignored_speech_settles_only_itself() {
+    // Whatever was said about the earlier request, or if nothing was.
+    for state in [None, Some("working"), Some("listening")] {
         let mut app = App::new();
         app.typed("one");
-        app.typed("two");
-        task_for(&mut app, "t", 1, json!(ask), state);
-        assert!(screen_goes_off(&task_for(&mut app, "x", 1, json!(2), "ignored")), "{state} {ask}");
+        noise(&mut app);
+        if let Some(state) = state {
+            task_for(&mut app, "t", 1, json!(1), state);
+        }
+        assert!(!has(&task_for(&mut app, "x", 1, json!(2), "ignored"), "capture"), "{state:?}");
+        assert!(screen_goes_off(&task_for(&mut app, "x", 1, json!(1), "ignored")), "{state:?}");
     }
-    let mut app = App::new();
-    noise(&mut app);
-    assert!(screen_goes_off(&task_for(&mut app, "x", 1, json!(1), "ignored")));
-    // While the person speaks, it waits like every other ending.
+    // While the person speaks, the request stays open.
     let mut app = App::new();
     app.send(json!({"event":"speech","state":"started"}));
     assert!(!has(&task_for(&mut app, "x", 1, json!(1), "ignored"), "capture"));
@@ -89,7 +89,7 @@ fn a_finished_task_does_not_keep_an_unanswered_request_open() {
         app.typed("two");
         task_for(&mut app, "t", 1, json!(1), "done");
         if by_task {
-            task_for(&mut app, "t", 1, json!(1), "working");
+            task_for(&mut app, "t", 1, json!(2), "working");
         } else {
             app.act("a", json!({"ask":2}));
             app.seen("a", "Bar", json!({}));
@@ -100,12 +100,12 @@ fn a_finished_task_does_not_keep_an_unanswered_request_open() {
 }
 
 #[test]
-fn a_held_finish_counts_even_if_a_step_has_not_ended() {
+fn an_end_counts_even_if_a_step_has_not_ended() {
     let mut app = typing();
     noise(&mut app);
-    assert!(task_for(&mut app, "t", 1, json!(1), "done").is_empty());
-    let effects = task_for(&mut app, "x", 1, json!(2), "ignored");
-    assert!(has(&effects, "release_all") && screen_goes_off(&effects));
+    let effects = task_for(&mut app, "t", 1, json!(1), "done");
+    assert!(has(&effects, "release_all") && !has(&effects, "capture"));
+    assert!(screen_goes_off(&task_for(&mut app, "x", 1, json!(2), "ignored")));
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn noise_does_not_keep_a_silent_server_alive() {
 }
 
 #[test]
-fn a_task_that_only_listens_is_unfinished_while_a_step_is() {
+fn a_task_that_only_listens_is_not_over() {
     let listening = || {
         let mut app = App::new();
         app.typed("one");
@@ -140,11 +140,12 @@ fn a_task_that_only_listens_is_unfinished_while_a_step_is() {
     assert!(task_for(&mut app, "x", 1, json!(2), "ignored").is_empty());
     assert!(!has(&app.at(20_000, json!({"event":"tick"})), "release_all"));
 
-    // A step of the version before a correction does not count.
+    // The same after a correction that ended every step.
     let mut app = typing();
     app.task(1, 2, "listening");
     noise(&mut app);
-    assert!(screen_goes_off(&task_for(&mut app, "x", 1, json!(2), "ignored")));
+    assert!(!has(&task_for(&mut app, "x", 1, json!(2), "ignored"), "capture"));
+    assert!(screen_goes_off(&task_for(&mut app, "t", 2, json!(1), "done")));
 }
 
 #[test]
@@ -203,12 +204,12 @@ fn ignoring_an_older_noise_leaves_the_newer_request_alone() {
 }
 
 #[test]
-fn an_ignored_task_accepts_nothing_more() {
+fn ignored_words_accept_nothing_more() {
     let mut app = App::new();
     app.send(json!({"event":"speech","state":"started"}));
     app.task(1, 1, "working");
     app.task(1, 1, "ignored");
-    assert_eq!(results(&app.act("a", json!({}))), [ended("a", "stale", "task_finished")]);
+    assert_eq!(results(&app.act("a", json!({}))), [ended("a", "stale", "old_request")]);
 }
 
 #[test]
@@ -224,10 +225,12 @@ fn a_task_that_starts_again_belongs_to_the_newer_words() {
 }
 
 #[test]
-fn only_the_end_of_the_current_task_is_held() {
-    let mut app = App::working();
+fn an_end_settles_its_request_whatever_task_it_names() {
+    let mut app = typing();
     noise(&mut app);
-    task_for(&mut app, "x", 1, json!(1), "done");
-    assert!(task_for(&mut app, "y", 1, json!(2), "ignored").is_empty());
-    assert!(has(&app.act("a", json!({"ask":1})), "check_target"));
+    // It ends only the steps of its own task.
+    assert!(!has(&task_for(&mut app, "x", 1, json!(1), "done"), "release_all"));
+    assert_eq!(results(&app.act("b", json!({"ask":1}))), [ended("b", "stale", "old_request")]);
+    let effects = task_for(&mut app, "y", 1, json!(2), "ignored");
+    assert!(has(&effects, "release_all") && screen_goes_off(&effects));
 }

@@ -70,16 +70,11 @@ impl Core {
     }
 
     pub(super) fn send_typed(&mut self, text: &str) {
-        self.send("maximus.typed", json!({"v": 1, "epoch": self.epoch, "ask": self.ask, "text": text}));
-    }
-
-    /// A request that closed before it could be sent is not sent any more.
-    pub(super) fn forget_unsent_requests(&mut self) {
-        self.unsent.retain(|effect| effect.pointer("/payload/ask").is_none());
+        self.send("maximus.typed", json!({"v": 1, "epoch": self.epoch, "ask": self.asks.newest(), "text": text}));
     }
 
     pub(super) fn send_asked(&mut self) {
-        self.send("maximus.control", json!({"v": 1, "epoch": self.epoch, "event": "asked", "ask": self.ask}));
+        self.send("maximus.control", json!({"v": 1, "epoch": self.epoch, "event": "asked", "ask": self.asks.newest()}));
     }
 
     /// Introduces the core on a new connection, then sends what could not be sent before.
@@ -94,10 +89,11 @@ impl Core {
             fields.insert("resume".to_owned(), json!(resume));
         }
         self.send("maximus.hello", payload);
-        if self.answer_due.is_some() {
-            self.wait_for_answer();
-        }
+        self.asks.wait_again(self.now, self.settings.request_wait_ms);
         self.silent_ms = 0;
+        // A request that was settled before it could be sent is not sent any more.
+        let is_wanted = |ask: &Value| self.asks.is_unsettled(ask.as_u64());
+        self.unsent.retain(|effect| effect.pointer("/payload/ask").is_none_or(is_wanted));
         self.out.extend(std::mem::take(&mut self.unsent));
     }
 
@@ -147,8 +143,7 @@ impl Core {
             () if self.reply.is_empty() => title,
             () => &self.reply,
         };
-        let listening =
-            (self.asked && self.speaking) || self.task.as_ref().is_some_and(|t| t.state == TaskState::Listening);
+        let listening = self.asks.is_speaking() || self.task.as_ref().is_some_and(|t| t.state == TaskState::Listening);
         let state = match (self.has_work(), listening) {
             (true, _) => BarState::Working,
             (false, true) => BarState::Listening,
@@ -159,7 +154,7 @@ impl Core {
 
     /// The screen is sent only while there is a request.
     fn wants_pictures(&self) -> bool {
-        self.online && self.asked
+        self.online && self.asks.is_open()
     }
 
     fn schedule(&mut self) {
@@ -172,7 +167,7 @@ impl Core {
         let due = [
             first,
             carries_on,
-            self.answer_due.filter(|_| self.waits_for_answer()),
+            self.asks.next_due(),
             self.silence_counts().then(|| self.now.saturating_add(left)),
             self.running.as_ref().map(|r| r.until),
         ];
