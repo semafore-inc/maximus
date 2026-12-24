@@ -1,0 +1,133 @@
+import CoreGraphics
+import Foundation
+import MaximusKit
+
+public enum MouseButton: Sendable, Hashable { case left, right }
+
+/// One small thing to do to the mouse or keyboard.
+public enum InputStep: Sendable, Equatable {
+    case press(MouseButton, CGPoint, clicks: Int)
+    case release(MouseButton, CGPoint, clicks: Int)
+    case drag(CGPoint)
+    case scroll(at: CGPoint, dx: Double, dy: Double)
+    case keyDown(CGKeyCode, CGEventFlags)
+    case keyUp(CGKeyCode, CGEventFlags)
+    /// At most 20 UTF-16 units, which is what one keyboard event can carry.
+    case text(String)
+    case wait(milliseconds: Int)
+}
+
+public enum InputPlanError: Error, Equatable {
+    case unknownKey(String)
+    case notInput(String)
+}
+
+/// Turns an action into steps. Pure, so that it can be tested without touching the computer.
+public enum InputPlan {
+    public static func steps(for action: Action, on display: CGRect) throws -> [InputStep] {
+        func place(_ point: ScreenPoint?) throws -> CGPoint {
+            guard let point else { throw InputPlanError.notInput(action.kind.rawValue) }
+            return DisplaySpace.point(point, on: display)
+        }
+        switch action.kind {
+        case .click: return press(.left, try place(action.point), times: 1)
+        case .doubleClick: return press(.left, try place(action.point), times: 2)
+        case .rightClick: return press(.right, try place(action.point), times: 1)
+        case .drag: return drag(from: try place(action.point), to: try place(action.end))
+        case .scroll:
+            // Like x and y, dx and dy are thousandths of the display. Positive dy moves down the page.
+            return [
+                .scroll(
+                    at: try place(action.point), dx: action.scroll.x / 1000 * display.width,
+                    dy: action.scroll.y / 1000 * display.height)
+            ]
+        case .type: return typing(action.text ?? "")
+        case .key: return try chord(action.keys)
+        default: throw InputPlanError.notInput(action.kind.rawValue)
+        }
+    }
+
+    private static func press(_ button: MouseButton, _ point: CGPoint, times: Int) -> [InputStep] {
+        (1...times).flatMap { count -> [InputStep] in
+            [.press(button, point, clicks: count), .wait(milliseconds: 20), .release(button, point, clicks: count)]
+        }
+    }
+
+    private static func drag(from start: CGPoint, to end: CGPoint) -> [InputStep] {
+        let moves = (1...12).flatMap { step -> [InputStep] in
+            let part = Double(step) / 12
+            let point = CGPoint(x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part)
+            return [.drag(point), .wait(milliseconds: 12)]
+        }
+        return [.press(.left, start, clicks: 1), .wait(milliseconds: 40)] + moves + [.release(.left, end, clicks: 1)]
+    }
+
+    /// A line break goes as Shift and Return, because plain Return sends the message in many chat apps.
+    static func typing(_ text: String) -> [InputStep] {
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        return lines.enumerated().flatMap { index, line -> [InputStep] in
+            let start: [InputStep] = index == 0 ? [] : [.keyDown(36, .maskShift), .keyUp(36, .maskShift)]
+            return start + pieces(of: line).flatMap { [.text($0), .wait(milliseconds: 6)] }
+        }
+    }
+
+    /// Never cuts a character in half.
+    static func pieces(of line: String) -> [String] {
+        line.reduce(into: [String]()) { pieces, character in
+            if let last = pieces.last, last.utf16.count + String(character).utf16.count <= 20 {
+                pieces[pieces.count - 1].append(character)
+            } else {
+                pieces.append(String(character))
+            }
+        }
+    }
+
+    static func chord(_ names: [String]) throws -> [InputStep] {
+        var flags: CGEventFlags = []
+        var codes: [CGKeyCode] = []
+        for name in names.map({ $0.lowercased() }) {
+            if let flag = KeyNames.modifiers[name] {
+                flags.insert(flag)
+            } else if let code = KeyNames.codes[name] {
+                codes.append(code)
+            } else {
+                throw InputPlanError.unknownKey(name)
+            }
+        }
+        guard codes.count == 1 else { throw InputPlanError.unknownKey(names.joined(separator: "+")) }
+        return [.keyDown(codes[0], flags), .wait(milliseconds: 15), .keyUp(codes[0], flags)]
+    }
+}
+
+public enum DisplaySpace {
+    public static func point(_ point: ScreenPoint, on display: CGRect) -> CGPoint {
+        // The last thousandth would be one point outside the display.
+        CGPoint(
+            x: min(display.minX + point.x / 1000 * display.width, display.maxX - 1),
+            y: min(display.minY + point.y / 1000 * display.height, display.maxY - 1))
+    }
+
+    public static func point(_ point: CGPoint, in display: CGRect) -> ScreenPoint {
+        ScreenPoint(
+            x: min(max((point.x - display.minX) / display.width * 1000, 0), 1000),
+            y: min(max((point.y - display.minY) / display.height * 1000, 0), 1000))
+    }
+}
+
+/// Key positions on an ANSI keyboard, by the names in the contract.
+enum KeyNames {
+    static let modifiers: [String: CGEventFlags] = [
+        "cmd": .maskCommand, "command": .maskCommand, "ctrl": .maskControl, "control": .maskControl,
+        "alt": .maskAlternate, "option": .maskAlternate, "shift": .maskShift, "fn": .maskSecondaryFn,
+    ]
+    static let codes: [String: CGKeyCode] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13,
+        "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25,
+        "7": 26, "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "return": 36,
+        "enter": 36, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46,
+        ".": 47, "tab": 48, "space": 49, "`": 50, "delete": 51, "backspace": 51, "escape": 53, "esc": 53, "f1": 122,
+        "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103,
+        "f12": 111, "home": 115, "page_up": 116, "pageup": 116, "forward_delete": 117, "end": 119, "page_down": 121,
+        "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126,
+    ]
+}

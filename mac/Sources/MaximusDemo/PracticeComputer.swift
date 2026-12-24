@@ -27,12 +27,12 @@ import MaximusKit
             return .nothing
         }
         return ControlReading(
-            found: true, label: control.label, role: control.role, secure: control.secure, app: "Practice window",
-            context: world.context(for: control))
+            at: Place(found: true, label: control.label, role: control.role, secure: control.secure, app: "Practice window"),
+            window: world.tab.rawValue, context: world.context(for: control))
     }
 
-    public func perform(_ action: Action, expecting: ControlReading, reply: @escaping @MainActor (Outcome) -> Void) {
-        guard reading(at: action.point) == expecting else { return reply(.failed("the control changed")) }
+    public func perform(_ action: Action, expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void) {
+        guard let expecting, reading(at: action.point) == expecting else { return reply(.failed("the control changed")) }
         switch action.kind {
         case .click:
             guard let point = action.point, let control = world.control(at: point) else { return reply(.failed("nothing there")) }

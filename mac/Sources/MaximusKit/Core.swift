@@ -35,12 +35,7 @@ public enum CoreEvent: Sendable, Equatable {
         case .action(let message): ["event": "action", "message": message]
         case .say(let message): ["event": "say", "message": message]
         case .targetChecked(let id, let reading):
-            .fields([
-                "event": "target_checked", "id": .string(id), "found": .bool(reading.found),
-                "label": .string(reading.label), "role": .string(reading.role), "secure": .bool(reading.secure),
-                "app": .string(reading.app),
-                "context": reading.context.isEmpty ? nil : .array(reading.context.map(\.json)),
-            ])
+            .fields(reading.json.merging(["event": "target_checked", "id": .string(id)]) { $1 })
         case .performed(let id, .done): ["event": "performed", "id": .string(id), "ok": true]
         case .performed(let id, .failed(let reason)):
             ["event": "performed", "id": .string(id), "ok": false, "reason": .string(reason)]
@@ -86,8 +81,11 @@ public struct TargetCheck: Sendable, Equatable, Identifiable {
     public let display: Int
     /// Missing for typing and keys, which go to the focused control.
     public let point: ScreenPoint?
+    /// Where a drag would end.
+    public let end: ScreenPoint?
     public let target: Target?
-    public init(id: String, display: Int, point: ScreenPoint?, target: Target?) {
+    public init(id: String, display: Int, point: ScreenPoint?, end: ScreenPoint? = nil, target: Target?) {
+        self.end = end
         self.id = id
         self.display = display
         self.point = point
@@ -121,11 +119,14 @@ public enum CoreEffect: Sendable, Equatable {
         }
         switch try need("effect") {
         case "check_target":
-            var point: ScreenPoint?
-            if let x = json["x"]?.number, let y = json["y"]?.number { point = ScreenPoint(x: x, y: y) }
+            func point(_ x: String, _ y: String) -> ScreenPoint? {
+                guard let x = json[x]?.number, let y = json[y]?.number else { return nil }
+                return ScreenPoint(x: x, y: y)
+            }
             self = .checkTarget(
                 TargetCheck(
-                    id: try need("id"), display: json["display"]?.int ?? 1, point: point, target: Target(json["target"])
+                    id: try need("id"), display: json["display"]?.int ?? 1, point: point("x", "y"),
+                    end: point("x2", "y2"), target: Target(json["target"])
                 ))
         case "perform": self = .perform(id: try need("id"), try action())
         case "draw": self = .draw(try action())

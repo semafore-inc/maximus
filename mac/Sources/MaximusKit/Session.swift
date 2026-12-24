@@ -311,10 +311,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func perform(_ id: String, _ action: Action) {
-        guard let reading = readings.removeValue(forKey: id) else {
-            tell(.performed(id: id, .failed("not checked")))
-            return
-        }
+        let reading = readings.removeValue(forKey: id)
         let started = round
         if action.point != nil { cursor?.clicks += 1 }
         input.perform(action, expecting: reading) { [weak self] outcome in

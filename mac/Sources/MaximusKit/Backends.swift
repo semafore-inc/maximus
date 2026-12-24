@@ -40,8 +40,9 @@ public struct CapturedFrame: Sendable {
 }
 
 @MainActor public protocol InputPerforming: AnyObject {
-    /// Carries out one action if the control is still the one that was checked.
-    func perform(_ action: Action, expecting: ControlReading, reply: @escaping @MainActor (Outcome) -> Void)
+    /// Carries out one action if the control is still the one that was checked. Nothing is expected for actions that
+    /// have no control, such as opening an app.
+    func perform(_ action: Action, expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void)
     /// Lets go of every key and button. Once it returns, nothing from an earlier `perform` may be sent.
     func releaseAll()
 }

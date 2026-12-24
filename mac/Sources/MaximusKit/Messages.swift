@@ -126,29 +126,65 @@ public struct Action: Sendable, Hashable, Identifiable {
     }
 }
 
-/// What the app read from the real control under a point.
-public struct ControlReading: Sendable, Hashable {
+/// One real control, as Accessibility describes it.
+public struct Place: Sendable, Hashable {
     public var found: Bool
-    public var label: String
-    public var role: String
-    public var secure: Bool
-    public var app: String
-    /// What an approval should say, read from the window: recipient, subject, attachments.
-    public var context: [Detail]
+    public var label = ""
+    /// Plain lower-case words, such as `button` or `text field`.
+    public var role = ""
+    /// Whether it hides what is typed. Nothing when the app did not say, which the core treats as a yes.
+    public var secure: Bool?
+    public var app = ""
+    public var bundle: String?
+    /// It belongs to Maximus itself.
+    public var own = false
 
     public init(
-        found: Bool, label: String = "", role: String = "", secure: Bool = false, app: String = "",
-        context: [Detail] = []
+        found: Bool, label: String = "", role: String = "", secure: Bool? = false, app: String = "",
+        bundle: String? = nil, own: Bool = false
     ) {
         self.found = found
         self.label = label
         self.role = role
         self.secure = secure
         self.app = app
+        self.bundle = bundle
+        self.own = own
+    }
+
+    var fields: [String: JSONValue?] {
+        [
+            "found": .bool(found), "label": .string(label), "role": .string(role), "secure": secure.map(JSONValue.bool),
+            "app": .string(app), "bundle": bundle.map(JSONValue.string), "own": own ? true : nil,
+        ]
+    }
+}
+
+/// What the app read just before an action: the control, and what an approval should say about it.
+public struct ControlReading: Sendable, Hashable {
+    public var at: Place
+    /// Where a drag would end.
+    public var to: Place?
+    /// The window's title.
+    public var window: String?
+    /// From the window: for a message, its recipient, subject, attachments and words.
+    public var context: [Detail]
+
+    public init(at: Place, to: Place? = nil, window: String? = nil, context: [Detail] = []) {
+        self.at = at
+        self.to = to
+        self.window = window
         self.context = context
     }
 
-    public static let nothing = ControlReading(found: false)
+    public static let nothing = ControlReading(at: Place(found: false))
+
+    var json: [String: JSONValue?] {
+        at.fields.merging([
+            "to": to.map { .fields($0.fields) }, "window": window.map(JSONValue.string),
+            "context": context.isEmpty ? nil : .array(context.map(\.json)),
+        ]) { $1 }
+    }
 }
 
 public struct Detail: Sendable, Hashable {
