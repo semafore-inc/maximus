@@ -125,18 +125,18 @@ def rule_breaks(events):
     return breaks
 
 
-def play(scene, *args, seconds=5.0, breaks=0, **kwargs):
+def play(scene, *args, seconds=5.0, breaks=0, stage=None, **kwargs):
     """Runs ``scene(stage)`` and lets things settle; fails if any background work raised."""
 
     async def main():
-        stage = Stage(*args, **kwargs)
-        stage.show()
-        await scene(stage)
+        s = (stage or Stage)(*args, **kwargs)
+        s.show()
+        await scene(s)
         await asyncio.sleep(seconds)
-        stage.runtime.close()
-        assert stage.runtime.failures == []
-        found = rule_breaks(stage.events)
+        s.runtime.close()
+        assert s.runtime.failures == []
+        found = rule_breaks(s.events)
         assert len(found) == breaks, found
-        return stage
+        return s
 
     return run_virtual(main())

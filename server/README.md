@@ -136,6 +136,9 @@ Messages between the server and the device follow the [contract](../contract/REA
   short answer sometimes has to be said again as a sentence. What follows "don't" or "stop" asks for nothing either, so
   "stop sharing" waits too, while "click stop sharing" does not. Words that may stop the work still count at once. One place
   checks this for everything that is sent. What an unfinished sentence named, such as deleting, has to be asked for again.
+- **Half a text is not completed twice.** While no picture is newer than the end of the typing, new words wait for one, for up
+  to a second. A new answer that begins with a `type` into the same field is not sent before a picture shows the last one, for up
+  to three seconds, and nor is what follows it. In one answer, the model may type into a field as often as it likes.
 - **A sentence that was cut never becomes a request again.** Once new words let the work go on, they are all that the model
   is given. The cut sentence is taken out of what it knows, with all that it made of it. The same holds once the question
   has run out, and after "never mind" or Stop. The model is only told that an earlier sentence was lost, and that nothing may

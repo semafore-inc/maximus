@@ -39,6 +39,7 @@ class Turn:
     blocked: int = 0
     late: int = 0  # steps that newer words overtook
     twice: int = 0  # steps that it wrote more than once
+    unread: bool = False  # it wants to type on, and has not seen yet what was typed before
     held: int = 0  # steps of earlier answers that it wrote again before it could see what they did
     wrote: tuple[m.Action, ...] = ()  # steps sent, or waiting to be
     dropped: int = 0
@@ -136,13 +137,18 @@ class State(Announcer):
         """Whether the device may still carry this step out. Steps of an older ``rev`` are dropped there."""
         return step.waiting and self.task is not None and step.rev == self.task.rev
 
-    def _until_seen(self, now: float) -> float:
-        """Seconds until the picture shows what the last steps did."""
-        patience = self.options.proof * self._blind or self.options.after_step
+    def _until_seen(self, now: float, *, typed: bool = False) -> float:
+        """Seconds until the picture shows what the last steps did.
+
+        ``typed`` asks about typing only, for new words. Those never wait longer than after a first step.
+        """
+        patience = self.options.after_step if typed else self.options.proof * self._blind
+        patience = patience or self.options.after_step
         waits = [
             s.ended + patience - now
             for s in self._mine()
-            if s.status == "done" and not s.action.draws and not self._shows(s)
+            if s.status == "done"
+            and not (s.action.draws or self._shows(s) or (typed and s.action.kind != "type"))
         ]
         return max(waits, default=0.0)
 

@@ -120,10 +120,38 @@ class Worker(Prover):
             due.append(self._nudge_at - now)
         if not due:
             return None
-        delay = max(0.0, min(due), self._asks.wait_for_number(now))
+        # A picture from the middle of the typing shows a part of the text, and the model would add the rest.
+        delay = max(0.0, min(due), self._asks.wait_for_number(now), self._until_seen(now, typed=True))
         if self.frames.seen <= self._seen_before:
             delay = max(delay, self.task.started + self.options.first_picture - now)
         return delay
+
+    def _too_early(self, action: m.Action, turn: Turn) -> bool:
+        """Whether the model may only complete a text that its picture shows a part of.
+
+        What follows such a text in the same answer waits too: Return would send what is there. It may type
+        into the same field twice in one answer, or after it has done something else.
+        """
+        if action.draws:
+            return False
+        if action.kind == "type" and all(wrote.target == action.target for wrote in turn.wrote):
+            since = self._now() - self.options.proof + 0.002  # no picture may ever come
+            typed = (s for s in self._mine() if s.id in turn.unseen and s.action.kind == "type")
+            fresh = [s.action for s in typed if self._runs(s) or s.ended > since]
+            # The same text again is no rest of it. Only that is left out then, by :meth:`_repeats`.
+            whole = any(same_place(action, earlier) for earlier in fresh)
+            into_it = any(earlier.target == action.target for earlier in fresh)
+            turn.unread = turn.unread or (into_it and not whole)
+        if not turn.unread:
+            return False
+        turn.held += 1
+        self._blind = max(1, self._blind)  # with the same picture, it would only write the same again
+        self._go_on = True
+        self._briefing.note(
+            f"not sent yet: {describe(action)}. The picture did not show yet what was typed before. "
+            "Look at the newest one, and write what is still missing."
+        )
+        return True
 
     def _repeats(self, action: m.Action, turn: Turn) -> bool:
         """Whether the model asks for a step again only because it has not seen the first one work.
@@ -526,6 +554,8 @@ class Worker(Prover):
             turn.late += 1
             self.counters["late"] += 1
             self._briefing.note(f"not sent, because more was said: {describe(action)}.")
+        elif self._too_early(action, turn):
+            self.counters["held_typing"] += 1
         elif self._repeats(action, turn):
             self.counters["blocked_repeat"] += 1
             self._go_on = not turn.queued  # once the first one can be seen
