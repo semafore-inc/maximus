@@ -22,8 +22,40 @@ Nothing here is built yet. Figures are targets or estimates unless a source is g
 
 ## The live server
 
-One container handles a session: pictures, voice, text and actions. It is meant to run on
-[Semafore](https://github.com/semafore-inc/semafore-sdk) or on a person's own GPU machine, from the same image.
+One container handles a session: pictures, voice, text and actions. It is meant to run on Semafore or on a person's
+own GPU machine, from the same image.
+
+| Layer | What we use | Its job |
+|---|---|---|
+| Session runtime | [semafore-sdk](https://github.com/semafore-inc/semafore-sdk) | Live connection, interruptions, dropping cancelled output, shared context, background tasks |
+| Agent logic | Our own small loop | Decide whether to act, wait, ask or ignore |
+| Model serving | vLLM | Run the action model |
+| Safety and input | The app | Allow and carry out each action |
+
+**No agent framework in the live loop.** The loop must react while the person is mid-sentence and drop stale actions at
+once. The runtime already owns the session, so a second system tracking the same state would add work without a benefit.
+A framework such as LangGraph may suit long background jobs later. It would run as a background task, outside the live
+loop, and only if our own planner becomes hard to manage.
+
+### Closing gaps
+
+When the runtime lacks something Maximus needs, we build it. Where it goes depends on who else can use it:
+
+| The missing piece | Where it goes |
+|---|---|
+| Useful to any realtime agent | semafore-sdk |
+| Specific to controlling a desktop, or to this product | This repository |
+
+Everything a person needs to run their own server must be in one of these two public repositories.
+
+Gaps we know about:
+
+| Gap | Where |
+|---|---|
+| Starting work from unfinished speech. Not confirmed in the runtime yet, so it is the first thing to test | semafore-sdk, if missing |
+| A native Mac client for the runtime's protocol | Swift client in this repository first, then semafore-sdk once it is stable |
+| Changed-area screen pictures at a higher rate | semafore-sdk |
+| Light, fast actions. Durable actions stay for consequential steps such as sending | General mechanism in semafore-sdk, desktop actions here |
 
 ## The loop
 
