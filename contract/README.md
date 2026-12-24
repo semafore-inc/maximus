@@ -19,6 +19,10 @@ fixtures in the same change. Ignore unknown fields. Refuse unknown action kinds.
 2. Every action carries `epoch`, `task`, `rev` and `frame`. The core drops an action whose `epoch` or `rev` is old.
 3. Stop raises `epoch` on the device at once, without waiting for the server.
 4. The core runs one action `id` at most once, including after a reconnection.
+5. Only the person can start work. A request opens when new speech starts, or with `typed` or `resume`. It closes with
+   Stop, or when the task is `done` or `failed` and the person is not speaking. While no request is open, the core
+   ignores tasks and actions from the server, whatever their `epoch`. Speech that was already under way at Stop does
+   not open one.
 
 ## Server to device
 
@@ -121,7 +125,7 @@ void maximus_core_free(maximus_core *core);
 |---|---|
 | `task`, `action`, `say` | `message`: the server message above |
 | `target_checked` | `id`, `found`, and `label`, `role`, `secure`, `app` as read from the real control. Optional `context`: what the action would affect, as `[{"name": "To", "value": "priya@example.com"}]` |
-| `performed` | `id`, `ok`, optional `reason` |
+| `performed` | `id`, `ok`, optional `reason`. Optional `partial`: true if some of it was already carried out. The result is then `unknown` |
 | `frame` | `frame`, `display` |
 | `user_input` | `source`: `mouse` or `key`. Never sent for the app's own input |
 | `speech` | `state`: `started`, `partial` or `ended` |
@@ -139,7 +143,7 @@ void maximus_core_free(maximus_core *core);
 | `check_target` | `id`, `display`, `x`, `y`, `target`. Read the control under the point |
 | `perform` | `id`, `action`. Carry it out now |
 | `draw`, `clear` | `action`, or `ids` |
-| `release_all` | none. Let go of every key and button |
+| `release_all` | none. Let go of every key and button, and abandon the action being carried out, including the rest of a long `type`. Then report `performed` with `ok` false |
 | `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs |
 | `approval_hide` | `approval` |
 | `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused` or `offline`, and `text` |
