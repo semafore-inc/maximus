@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from .cases import _WROTE, CASES, Case, Move, _chart, _click, _is, _labels
 from .more_worlds import PLAN, PLAN_START, POST, POST_START, SHOP, SHOP_START
-from .world import CHART, CHART_START, FILES, FILES_START, MAIL, MAIL_START, State
+from .world import CHART, CHART_START, FILES, FILES_START, MAIL, MAIL_START, SELECTED, State
 
 
 def _tool(label: str, heard: str) -> Move:
@@ -19,7 +19,7 @@ def _shop(label: str, heard: str, key: str) -> Move:
 
 
 def _unchanged(start: State):  # type: ignore[no-untyped-def]
-    return lambda s: s == start
+    return lambda s: {k: v for k, v in s.items() if k != SELECTED} == start
 
 
 _BASKET = Move(r"basket", lambda s: bool(s["basket"]), _click(SHOP, SHOP_START, "Add to basket"))

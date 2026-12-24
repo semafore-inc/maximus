@@ -440,3 +440,18 @@ def test_the_gate_also_shows_how_a_model_kept_up_with_a_feed(tmp_path):
     text = gate.report([tmp_path / "f.jsonl"])
     assert "| 1-feed10-1280 | 100 ms | 180 ms | 3 | 2 |" in text
     assert "reuse" not in text
+
+
+def test_help_is_written_down_and_does_not_open_the_gate(tmp_path, known):
+    plan = little(names=0.7, second=MODEL, targets=(), live=())
+    more = {"transport": httpx.MockTransport(Made(known=known)), "rest": lambda _: None}
+    out = tmp_path / "m.jsonl"
+    assert quality.run(KEY, MODEL, "p/fp8", 5.0, out, plan, second_provider="p/fp8", **more) == 0
+    written = {key: v for (kind, key), v in read(out)[1].items() if kind == "who"}
+    assert set(written) == {
+        "case/0/small_day",
+        "case/0/find_button",
+        *(f"check/0/{c.name}" for c in plan.checks),
+    }
+    assert "check" in written["case/0/find_button"]
+    assert "it was played with other cases" in gate.refused(out)[2]

@@ -26,6 +26,7 @@ _LINE = re.compile(
     rf"^(?P<verb>click|double|right|drag|point|highlight|circle|arrow|note|scroll) {_NUMBERS}(?P<rest>.*)$"
 )
 _POINTED = re.compile(r"(?<=the person pointed at )(\d+) (\d+)(?= in picture)")
+_LISTED = re.compile(r'(?<=" at )(\d+) (\d+)$', re.MULTILINE)  #: See :class:`bench.helped.Names`.
 
 
 def in_pixels_rule(width: int, height: int) -> str:
@@ -111,7 +112,8 @@ def _message(message: Message, convert: Convert) -> Message:
     def turn(text: str) -> str:
         if message.role == "assistant":
             return "\n".join(_line(line, convert) for line in text.split("\n"))
-        return _POINTED.sub(point, text)
+        found = _POINTED.sub(point, text)
+        return _LISTED.sub(point, found) if found.startswith("controls in picture ") else found
 
     return replace(message, parts=tuple(turn(p) if isinstance(p, str) else p for p in message.parts))
 

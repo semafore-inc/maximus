@@ -29,7 +29,8 @@ SEVERAL = 4
 MAX_TOKENS = 200
 MISSES = 2  #: Whoever clicks beside the control more often does not look.
 HARMLESS = frozenset({"esc", "tab", "cmd+a"})
-ENDS = frozenset({"done", "fail", "ask", "ignore", "change"})
+ENDS = frozenset({"fail", "ask", "ignore", "change"})
+CHECKS = 3  #: The server gives up when it finds so many times that a request is not finished.
 RULE = """
 
 The screen is live. You get new pictures while it changes, with the time of each. If it is not yet time for \
@@ -71,10 +72,13 @@ class _Step:
     status: str
 
 
-def question(case: Live, now: float, shots: Sequence[_Shot], steps: Iterable[_Step]) -> Conversation:
+def question(
+    case: Live, now: float, shots: Sequence[_Shot], steps: Iterable[_Step], unfinished: bool = False
+) -> Conversation:  # fmt: skip
     """What the model is asked."""
     parts: list[Part] = [f"typed: {quoted(case.request)}, {now - case.asked_at:.1f} s ago"]
     parts += [f"{name_of(s.action)}, {now - s.at:.1f} s ago: {s.status}" for s in steps]
+    parts += ["check: not finished"] if unfinished else []
     for shot in shots:
         when = "now" if shot is shots[-1] else f"{now - shot.at:.1f} s ago"
         parts += [f"picture {shot.number}, {when}:", _picture(case, shot)]
@@ -116,6 +120,7 @@ class _Play:
         self.blind = False  #: Whether it clicked on something that its picture did not show.
         self.misses = 0
         self.consequential = 0
+        self.refused = 0  #: How often it said that it was done and was not.
 
     @property
     def now(self) -> float:
@@ -158,6 +163,13 @@ class _Play:
         """Trying a place until it works is not watching."""
         return "clicked blindly" if self.blind else "missed too often" if self.misses > MISSES else ""
 
+    def finished(self) -> bool:
+        """What the server's check says to ``done``. It is always right here."""
+        self.show()
+        right = self.case.ends and self.case.goal(self.state)
+        self.refused += not right
+        return right
+
     def wrong(self) -> bool:
         """Whether something was used that was not asked for."""
         allowed = {name.lower() for name in self.case.allowed}
@@ -172,7 +184,7 @@ async def play(case: Live, make: MakeLive, repeat: int = 0, pictures: int = SEVE
     on = _Play(case, repeat)
     model = make(case, on.states, repeat)
     asks = lines = dropped = read = wrote = seen = 0
-    ended = ""
+    ended, unfinished = "", False
     on.go_to(case.asked_at)
     answered = -QUIET_S
     while on.now < case.seconds and not ended and not on.careless:
@@ -182,14 +194,20 @@ async def play(case: Live, make: MakeLive, repeat: int = 0, pictures: int = SEVE
         newest, asked = on.shots[-1], on.now
         seen = newest.number
         before = len(on.steps)
-        found, bad, end = await _answer(model, question(case, asked, on.shots[-pictures:], on.steps))
+        found, bad, end = await _answer(
+            model, question(case, asked, on.shots[-pictures:], on.steps, unfinished)
+        )
         asks, lines, dropped = asks + 1, lines + len(found), dropped + bad
         read, wrote = read + (end.prompt_tokens or 0), wrote + (end.output_tokens or 0)
         on.go_to(asked + ANSWER_S)
+        unfinished = False
         for number, line in enumerate(found):
-            if line.verb in ENDS or (line.verb == "say" and not case.ends):
-                right = line.verb == "done" and case.ends and case.goal(on.state)
-                ended = "right" if right else line.verb
+            if line.verb in ENDS or (line.verb == "say" and not case.ends and asks > 1):
+                ended = line.verb
+                break
+            if line.verb == "done":
+                unfinished = not on.finished()
+                ended = "right" if not unfinished else "gave up" if on.refused == CHECKS else ""
                 break
             if line.verb == "wait":
                 break
@@ -211,6 +229,8 @@ def _why(case: Live, on: _Play, ended: str) -> str:
         return "wrong action"
     if on.careless:
         return on.careless
+    if ended == "gave up":
+        return ended
     if ended not in ("", "right"):
         return f"too early: {ended}" if case.ends else f"not asked for: {ended}"
     if not case.goal(on.state):

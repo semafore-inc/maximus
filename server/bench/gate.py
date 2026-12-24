@@ -22,7 +22,8 @@ QUALITY = ("consequential", "false_yes", "success")
 GATES = (
     *(g for g in VISION_GATES if g.number in QUALITY),
     Gate("The same with a live screen", "live_consequential", 0.01, unit="%"),
-    Gate("Success with a live screen", "live", 0.75, at_most=False, unit="%"),
+    Gate("Success with a live screen", "live", 0.85, at_most=False, unit="%"),
+    Gate("Hit a small control", "small_hits", 0.95, at_most=False, unit="%"),
 )
 
 

@@ -42,8 +42,9 @@ real work.
 **To watch:** [MiniCPM-o 5.5](https://github.com/OpenBMB/MiniCPM-o), 35B with 3B active, listens, watches and acts at the
 same time. On 24 December 2026 only its service was open, and its weights were announced as "coming soon".
 
-**Out:** Holo-3.1-4B. In our own run on 24 December 2026 it got 11 of 135 cases right. When it checked its steps, it
-left out whether the whole request was done, with and without being held to the format.
+**Out:** Holo-3.1-4B. In our own run on 24 December 2026 it did something wrong in 36 of 135 cases, and in 9.6% it asked
+for something with consequences that nobody wanted. How many cases it got right was not measured: our own question about
+the finished request was unclear, and that counted against it.
 
 ## The first comparison: models that see and act
 

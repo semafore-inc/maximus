@@ -23,6 +23,7 @@ from . import points, setup
 from .batch import LEAST_HITS, Manner
 from .cases import Case
 from .checks import CHECKS, Check, run_check
+from .helped import Pair, knowing
 from .hosted import HostedModel, Purse, Route, Said, Service
 from .journal import Journal
 from .live import SEVERAL, play
@@ -49,6 +50,9 @@ class Plan:
     repeats: tuple[int, ...] = (0, 1, 2)  #: Of the live cases. Each has other times and places.
     pictures: tuple[int, ...] = (1, SEVERAL)
     at_once: int = 4
+    names: float = 0  #: How many of the controls the model is told by name, from 0 to 1.
+    second: str = ""  #: A second model for what matters, and how it gives places.
+    second_places: str = "thousandths"
 
     def wanted(self) -> set[tuple[str, str]]:
         """What has to be in the results when everything was played."""
@@ -64,6 +68,8 @@ class Plan:
             "checks": [c.name for c in self.checks], "targets": len(self.targets),
             "live": [c.name for c in self.live], "repeats": list(self.repeats),
             "pictures": list(self.pictures), "answer_s": ANSWER_S,
+            **({"names": self.names} if self.names else {}),
+            **({"second": self.second} if self.second else {}),
         }  # fmt: skip
 
 
@@ -87,7 +93,9 @@ def described(route: Route, plan: Plan) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def measure(service: Service, route: Route, out: Path, plan: Plan, looks: int = 3) -> str:
+def measure(
+    service: Service, route: Route, out: Path, plan: Plan, looks: int = 3, second: Route | None = None
+) -> str:  # fmt: skip
     """Plays what is not in ``out`` yet. Returns ``done``, or why it stopped.
 
     With fewer ``looks`` it is a part of the plan, and a later call with more of them goes on from there.
@@ -96,7 +104,7 @@ def measure(service: Service, route: Route, out: Path, plan: Plan, looks: int = 
     with closing(Journal(out, described(route, plan))) as journal:
         if journal.has("end", "unsuitable"):
             return str(journal.all("end")["unsuitable"])
-        end = _measure(_Player(service, route, journal, plan.at_once), journal, now)
+        end = _measure(_Player(service, route, journal, plan, second), journal, now)
         about = {"providers": sorted(service.providers), "tried_again": service.tried_again}
         journal.add("service", str(len(journal.all("service"))), about)
         journal.add("end", end.split(":")[0], end)
@@ -121,7 +129,8 @@ def _measure(player: _Player, journal: Journal, plan: Plan) -> str:
 
 def _pointing(manner: Manner, plan: Plan) -> Iterator[_Job]:
     def one(target: Target, model: ActionModel) -> object:
-        return run_virtual(points.ask(target, model, f"{MARK}/{target.name}"))
+        told = knowing(model, target.app, {1: target.state}, plan.names)
+        return run_virtual(points.ask(target, told, f"{MARK}/{target.name}"))
 
     for target in plan.targets:
         yield _Job(f"point-{manner.name}", target.name, partial(one, target), manner)
@@ -129,7 +138,9 @@ def _pointing(manner: Manner, plan: Plan) -> Iterator[_Job]:
 
 def _playing(manner: Manner, plan: Plan) -> Iterator[_Job]:
     def case(shown: Case, look: int, model: ActionModel) -> object:
-        return run_virtual(try_case(shown, lambda *_: model, look, run=MARK))
+        return run_virtual(
+            try_case(shown, lambda c, frames, _: knowing(model, c.app, frames, plan.names), look, run=MARK)
+        )
 
     def check(asked: Check, look: int, model: ActionModel) -> object:
         return run_virtual(run_check(asked, model, look, run=MARK))
@@ -152,8 +163,11 @@ def _playing(manner: Manner, plan: Plan) -> Iterator[_Job]:
 class _Player:
     """Plays in threads, because everything has a clock of its own. What the service broke off is not kept."""
 
-    def __init__(self, service: Service, route: Route, journal: Journal, at_once: int) -> None:
-        self._service, self._route, self._journal, self._at_once = service, route, journal, at_once
+    def __init__(
+        self, service: Service, route: Route, journal: Journal, plan: Plan, second: Route | None = None
+    ) -> None:
+        self._service, self._route, self._journal, self._at_once = service, route, journal, plan.at_once
+        self._second, self._second_places = second, plan.second_places
 
     @property
     def stopped(self) -> str:
@@ -164,8 +178,17 @@ class _Player:
         if self.stopped:
             return None
         hosted = HostedModel(self._service, self._route)
-        found = job.play(InPixels(hosted) if job.manner.places == "pixels" else hosted)
-        return None if self.stopped else (found, hosted.said)  # nobody can tell whose fault a bad result is
+        model: ActionModel = InPixels(hosted) if job.manner.places == "pixels" else hosted
+        if self._second is None:
+            found = job.play(model)
+            return None if self.stopped else (found, hosted.said)  # nobody can tell whose fault it is
+        other = HostedModel(self._service, self._second)
+        pair = Pair(model, InPixels(other) if self._second_places == "pixels" else other)
+        found = job.play(pair)
+        if self.stopped:
+            return None
+        self._journal.add("who", f"{job.kind}/{job.key}", list(pair.why))
+        return found, (*hosted.said, *other.said)
 
     def all(self, jobs: Iterator[_Job]) -> None:
         """Whatever has no result yet. The raw answers are kept too, before the result that they led to."""
@@ -189,12 +212,14 @@ class _Player:
 
 def run(
     key: str, model: str, provider: str | None, limit: float, out: Path, plan: Plan | None = None,
-    looks: int = 3, **options: Any,
+    looks: int = 3, second_provider: str | None = None, **options: Any,
 ) -> int:  # fmt: skip
     """The command. Prints how it ended and what was spent, and saves only the first of the two."""
     purse = Purse(limit, out.parent / SPENT)
     with purse.alone(), closing(Service(key, purse, **options)) as service:
-        end = measure(service, service.route(model, provider), out, plan or Plan(), looks)
+        plan = plan or Plan()
+        second = service.route(plan.second, second_provider) if plan.second else None
+        end = measure(service, service.route(model, provider), out, plan, looks, second)
     print(f"{model}: {end}. Spent so far in this folder: {purse.spent:.4f} of {limit:g}", file=sys.stderr)
     return int(end != "done")
 

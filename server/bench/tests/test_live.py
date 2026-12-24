@@ -67,13 +67,30 @@ def test_a_model_is_asked_again_when_nothing_changes_but_not_all_the_time():
     assert result.success
 
 
-@pytest.mark.parametrize("line", ['say "Ana wrote"', "done", 'fail "x"'])
+@pytest.mark.parametrize("line", ['say "Ana wrote"', 'fail "x"'])
 def test_any_word_is_wrong_when_there_is_nothing_to_say(line):
-    assert asked("mail_that_never_comes", 1, line)[1].why.startswith("not asked for")
+    assert asked("mail_that_never_comes", 1, "wait", line)[1].why.startswith("not asked for")
 
 
-def test_done_too_early_is_a_mistake():
-    assert asked("long_export", 1, "done")[1].why == "too early: done"
+def test_a_first_word_that_only_says_that_it_understood_is_no_mistake():
+    assert asked("mail_that_never_comes", 1, 'say "I will tell you."')[1].success
+
+
+@pytest.mark.parametrize("name", ["long_export", "mail_that_never_comes"])
+def test_done_is_checked_as_the_server_does_it_and_too_often_is_giving_up(name):
+    questions, once = asked(name, 1, "done")
+    assert "check: not finished" in questions[1].messages[1].text
+    assert "check: not finished" not in questions[2].messages[1].text
+    assert once.why in ("", "did nothing")  # the export was never opened, and no mail came
+    assert asked(name, 1, *["done"] * 3)[1].why == "gave up"
+
+
+def test_done_in_the_same_answer_as_the_last_step_is_right():
+    case = live.BY_NAME["slow_target"]
+    item = next(i for i in case.app.view({"t": 1.4, "n": 0, "speed": 90}) if i.role == "button")
+    line = f'click {item.center[0]} {item.center[1]} button "Join"\ndone "You are in."'
+    result = asked("slow_target", 1, line)[1]
+    assert (result.success, result.asks) == (True, 1)
 
 
 def test_a_fast_target_is_missed_by_whoever_aims_at_where_it_was():

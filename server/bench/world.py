@@ -90,8 +90,20 @@ def at(app: App, state: State, x: int, y: int) -> Item | None:
     return min(hits, key=lambda i: i.w * i.h, default=None)
 
 
+SELECTED = "all selected"  #: In the state after cmd+a, until the next step.
+_TYPED = ("body", "typed")  #: Where the apps keep what was typed.
+
+
 def perform(app: App, state: State, action: Action) -> tuple[State, str]:
     """Carries out an action. A control that is not the one named is left alone, as on the device."""
+    if action.keys == ("cmd", "a"):
+        return {**state, SELECTED: True}, "done"
+    if SELECTED in state:
+        rest = {k: v for k, v in state.items() if k != SELECTED}
+        emptied = {k: "" if k in _TYPED else v for k, v in rest.items()}
+        if action.keys in (("backspace",), ("delete",)):
+            return emptied, "done"
+        state = emptied if action.kind == "type" else rest
     if action.kind in ("key", "open_app", "scroll"):
         return app.use(state, action.kind, action), "done"
     if action.kind == "type":

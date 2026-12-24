@@ -9,6 +9,7 @@ import secrets
 import signal
 import sys
 from collections.abc import Callable, Coroutine, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,12 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--provider", help="with --hosted: who runs the model. Without it, all are listed")
     run.add_argument("--limit", type=float, help="with --hosted: spend at most this much, in dollars")
     run.add_argument("--looks", type=int, default=3, choices=(1, 2, 3), help="with --hosted: how often")
+    run.add_argument(
+        "--names", type=float, default=0, help="with --hosted: tell it this share of the controls"
+    )
+    run.add_argument("--second", default="", help="with --hosted: a second model for what matters")
+    run.add_argument("--second-provider", help="with --second: who runs it")
+    run.add_argument("--second-places", choices=("thousandths", "pixels"), default="thousandths")
     run.add_argument("--repeats", type=int, default=5)
     run.add_argument("--case", action="append", choices=[c.name for c in FULL], help="only this case")
     run.add_argument("--full", action="store_true", help="all cases, and not only the first 18")
@@ -122,8 +129,13 @@ def _run_hosted(args: argparse.Namespace) -> int:
     if args.out.suffix != ".jsonl":
         raise setup.Unfit("the results of a hosted run are a .jsonl file")
     key = os.environ.get(HOSTED_KEY, "")
-    plan = quality.only(args.case or ())
-    return quality.run(key, args.model, args.provider, args.limit, args.out, plan, args.looks)
+    if not 0 <= args.names <= 1:
+        raise setup.Unfit("--names is a share from 0 to 1")
+    help_ = {"names": args.names, "second": args.second, "second_places": args.second_places}
+    plan = replace(quality.only(args.case or ()), **help_)
+    return quality.run(
+        key, args.model, args.provider, args.limit, args.out, plan, args.looks, args.second_provider
+    )
 
 
 def _delays(rounds: int) -> str:
