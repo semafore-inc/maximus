@@ -182,6 +182,21 @@ def test_without_a_newer_picture_the_request_goes_on_but_the_step_stays_blocked(
     assert s.labels == ["Bar"]
 
 
+def test_a_step_that_could_not_be_checked_is_checked_with_the_next_picture():
+    """The screen stood still after the person had taken over, so no picture came for a while."""
+
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+        await asyncio.sleep(0.3)
+        s.finish(s.actions[0]["id"], "unknown", picture=False)
+        await asyncio.sleep(4)
+        s.finish(s.actions[1]["id"])
+
+    s = play(scene, [BAR, BLUE, BAR + "done"], checks=["no a1"], obey=False)
+    assert s.labels == ["Bar", "Blue", "Bar"]
+    assert "check: a1 did not run" in s.heard_by_model(2)
+
+
 def test_a_running_step_that_a_change_stopped_is_looked_at_first():
     async def scene(s):
         await s.say("make it a bar chart", final=False, gap=0.4)
@@ -214,6 +229,34 @@ def test_a_result_that_comes_after_a_reconnection_beats_the_assumption():
     assert s.labels == ["Bar"]
     assert "a1 done" in s.heard_by_model(1)
     assert closed(s) == [("done", 1)]
+
+
+@pytest.mark.parametrize(("away", "said"), [(1, 2), (60, 1)])
+def test_an_end_that_was_lost_with_the_connection_is_said_again(away, said):
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+        await asyncio.sleep(2)
+        assert closed(s) == [("done", 1)]
+        s.session.disconnected()
+        await asyncio.sleep(away)
+        s.session.reconnected(s.runtime, m.Hello(1, "x", ()))
+        assert closed(s) == [("done", 1)] * 2
+
+    s = play(scene, [BAR + 'done "It is one now."'])
+    assert s.said == ["It is one now."] * said
+    assert len(s.actions) == 1
+
+
+def test_after_stop_an_older_end_is_not_said_again():
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+        await asyncio.sleep(2)
+        s.session.control(m.Control(2, "stop"))
+        s.session.disconnected()
+        s.session.reconnected(s.runtime, m.Hello(2, "x", ()))
+        assert len(closed(s)) == 1
+
+    play(scene, [BAR + "done"])
 
 
 # ---- what is over does not count for the next request
@@ -413,3 +456,153 @@ def test_a_device_without_hello_waits_only_for_a_moment():
         return got
 
     assert run_virtual(main()) == ["words"]
+
+
+# ---- found in the second review
+
+
+def test_a_step_that_waits_is_not_queued_twice():
+    async def scene(s):
+        await s.say("write to bob and hit", "write to bob and hit that button", final=False, gap=1)
+        await s.say("write to bob and hit that button")
+
+    s = play(scene, then=SEND, obey=False, seconds=2)
+    assert s.labels == ["Send"]
+
+
+def test_giving_up_waits_for_the_end_of_the_sentence():
+    async def scene(s):
+        await s.say("make it a", "make it a bar chart", final=False, gap=1)
+        assert closed(s) == []
+        await s.say("make it a bar chart and then make it blue")
+
+    s = play(scene, ["wait", BAR + 'fail "I see no chart."', BLUE + "done"], seconds=8)
+    assert s.labels == ["Bar", "Blue"]
+    assert closed(s) == [("done", 1)]
+
+
+def test_giving_up_is_said_when_nothing_more_comes():
+    async def scene(s):
+        await s.say("make it a bar chart", final=False, gap=1)
+        await s.say("make it a bar chart")
+
+    s = play(scene, ['fail "I see no chart."'])
+    assert closed(s) == [("failed", 1)]
+    assert s.said == ["I see no chart."]
+    assert len(s.model.asked) == 1
+
+
+def test_ignoring_typed_words_does_not_go_on_for_ever():
+    async def scene(s):
+        typed(s, "open the menu", 1)
+
+    s = play(scene, [BAR], then="ignore", seconds=60)
+    assert closed(s) == [("failed", 1)]
+    assert len(s.model.asked) < 10
+
+
+def test_a_step_that_never_changes_anything_is_not_repeated_for_ever():
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+
+    s = play(scene, then=BAR, then_check="\n".join(f"no a{n}" for n in range(1, 30)), seconds=60)
+    assert len(s.actions) <= 5
+    assert closed(s) == [("failed", 1)]
+
+
+def test_even_steps_that_work_do_not_go_on_for_ever():
+    async def scene(s):
+        typed(s, "press down until I say so", 1)
+
+    s = play(scene, then="key down\n", options=Options(check_each_step=False, max_alone=20), seconds=120)
+    assert len(s.actions) <= 20
+    assert closed(s) == [("failed", 1)]
+
+
+def test_speech_whose_end_was_lost_with_the_connection_is_finished():
+    async def scene(s):
+        await s.say("make it a bar chart", final=False, gap=0.4)
+        s.session.disconnected()
+        s.session.reconnected(s.runtime, m.Hello(1, "x", ()))
+        s.show()
+
+    s = play(scene, [BAR + "done"], then=BAR + "done", seconds=20)
+    assert closed(s) == [("done", 1)]
+
+
+@pytest.mark.parametrize(
+    ("more", "step"),
+    [("but do not open mail yet use the notes app", 'open "Mail"\n'), ("tomorrow", SEND)],
+)
+def test_steps_of_an_old_answer_do_not_overtake_the_end_of_the_sentence(more, step):
+    async def scene(s):
+        await s.say("make it a bar chart and tell priya", final=False, gap=0.6)
+        while not s.actions:  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+        await s.say("make it a bar chart and tell priya " + more, gap=0)
+
+    slow = BAR + 'say "Now the mail, one moment please."\n' + step
+    s = play(scene, [slow, "wait"], per_piece=0.05, seconds=1.5)
+    assert s.labels == ["Bar"]
+    assert "not sent, because more was said" in s.heard_by_model(1)
+
+
+def test_speech_from_before_stop_opens_nothing_and_takes_no_number():
+    async def scene(s):
+        s.ask = None
+        s.session.control(m.Control(1, "asked", 1))
+        s.session.heard(m.WordUpdate("u1", "make it a", False))
+        s.session.control(m.Control(2, "stop"))
+        s.session.heard(m.WordUpdate("u9", "make it a bar chart", True))  # recognised too late
+        s.session.heard(m.WordUpdate("u1", "make it a bar chart", True))
+        await asyncio.sleep(0.5)
+        s.session.control(m.Control(2, "asked", 2))
+        await asyncio.sleep(0.5)
+        assert closed(s) == []
+        s.session.heard(m.WordUpdate("u2", "make it blue", True))
+
+    s = play(scene, [BLUE + "done"])
+    assert s.labels == ["Blue"]
+    assert closed(s) == [("done", 2)]
+
+
+def test_a_step_that_nobody_saw_is_no_proof():
+    async def scene(s):
+        typed(s, "make it a blue bar chart", 1)
+        await asyncio.sleep(0.3)
+        s.finish(s.actions[0]["id"])
+        await asyncio.sleep(0.5)
+        s.finish(s.actions[1]["id"], "unknown", picture=False)
+
+    s = play(scene, [BAR + BLUE], then="done", obey=False, seconds=60)
+    assert closed(s) == [("failed", 1)]
+
+
+def test_a_cough_during_the_last_step_is_answered():
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+        s.session.control(m.Control(1, "asked", 2))
+
+    s = play(scene, [BAR + "done"], seconds=9)
+    assert closed(s) == [("done", 1), ("ignored", 2)]
+
+
+def test_a_takeover_does_not_outlast_its_request():
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+        s.session.control(m.Control(1, "takeover"))
+        s.session.adopt_epoch(2)
+        typed(s, "make it blue", 2, epoch=2)
+
+    s = play(scene, [BLUE + "done"], first=0.1)
+    assert closed(s) == [("done", 2)]
+
+
+def test_side_talk_after_the_work_does_not_keep_the_request_open():
+    async def scene(s):
+        await s.say("make it a bar chart", gap=0.05)
+        await asyncio.sleep(0.02)
+        await s.say("yes mum I will be home by nine", utterance="u2")
+
+    s = play(scene, [BAR + "done", "ignore"], seconds=8)
+    assert closed(s) == [("done", 2)]

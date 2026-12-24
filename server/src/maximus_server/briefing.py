@@ -37,6 +37,15 @@ class Briefing:
             for u in _heard(transcript, utterances)
         )
 
+    def unread(self, transcript: Transcript, utterances: tuple[str, ...]) -> str:
+        """The words that the model has not been told, with two before them: "do" may be known, "not" new."""
+        parts = []
+        for said in _heard(transcript, utterances):
+            told, now = plain(self._told.get(said.id, ("", False))[0]).split(), plain(said.text).split()
+            if told != now:
+                parts.append(" ".join(now[max(0, len(told) - 2) :] if now[: len(told)] == told else now))
+        return ". ".join(parts)
+
     def knows(self, utterance: str) -> bool:
         """Whether the model was told any of this utterance."""
         return utterance in self._told

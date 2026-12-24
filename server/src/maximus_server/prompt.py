@@ -32,7 +32,8 @@ X, Y, W and H run from 0 to 1000 across the picture. Texts are JSON strings. LAB
 
 Rules:
 1. Act as soon as part of the request is clear, even while the person is still speaking. Otherwise answer wait.
-2. More detail does not undo earlier steps. Go on from where you are and do not repeat a step.
+2. More detail does not undo earlier steps. Go on from where you are and do not repeat a step. \
+A step that was "not sent" did not happen: write it again if it still holds.
 3. Do only what was asked. "Don't close that" means leave it alone.
 4. Words to someone else, or not about the computer, are not for you: ignore. Then go on with unfinished work, if any.
 5. "This one" is the control at the place the person pointed at when they said it.

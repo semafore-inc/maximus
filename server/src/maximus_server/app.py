@@ -259,7 +259,8 @@ def build_agent(
             connection.early.run(lambda: connection.live.picture(frame))
 
     def heard(ctx: sf.Context, update: m.WordUpdate) -> None:
-        connections.get(ctx).live.heard(update)
+        connection = connections.get(ctx)
+        connection.early.run(lambda: connection.live.heard(update))
 
     if speech is not None:
         speech.attach(agent, heard)
