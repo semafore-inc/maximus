@@ -111,7 +111,6 @@ impl Core {
             self.silent_ms = self.silent_ms.min(latest);
         } else {
             self.start_from_this_ask();
-            self.finished_ask = None;
             self.silent_ms = 0;
         }
         self.wanted.insert(self.ask);
@@ -391,9 +390,11 @@ impl Core {
         }
         self.answer_due = None;
         if self.has_unfinished_task() && self.task.as_ref().is_some_and(|t| t.began < ask) {
-            return;
+            // Its own end may have come during the noise.
+            self.close_if_finished();
+        } else {
+            self.finish_task(ask);
         }
-        self.finish_task(ask);
     }
 
     /// Drops late news about an earlier request, and cancels waiting work when the request changed.

@@ -143,3 +143,21 @@ pub fn asking(app: &mut App) -> Value {
 pub fn screen_goes_off(effects: &[Value]) -> bool {
     find(effects, "capture").is_some_and(|c| c["on"] == false)
 }
+
+pub fn task_for(app: &mut App, name: &str, rev: u64, ask: Value, state: &str) -> Vec<Value> {
+    app.send(json!({"event":"task","message":{"v":1,"epoch":1,"task":name,"rev":rev,"ask":ask,"state":state}}))
+}
+
+/// A long text is being typed as `a`.
+pub fn typing() -> App {
+    let mut app = App::working();
+    app.act("a", json!({"kind":"type","text":"x".repeat(20_000)}));
+    assert!(has(&app.seen("a", "Title", json!({"role":"text field"})), "perform"));
+    app
+}
+
+/// Speech that was not meant for Maximus.
+pub fn noise(app: &mut App) {
+    app.send(json!({"event":"speech","state":"started"}));
+    app.send(json!({"event":"speech","state":"ended"}));
+}
