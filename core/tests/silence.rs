@@ -554,7 +554,7 @@ fn typed_text_gets_its_own_time_after_words_that_did_not_show_the_screen() {
     let mut app = dead();
     speaks(&mut app);
     app.task(1, 1, "ignored");
-    app.now += 50_000;
+    app.now += 65_000;
     assert!(screen_goes_on(&app.typed("hello?")));
     let start = app.now;
     assert!(!has(&tick(&mut app, start + 9_999), "capture"));

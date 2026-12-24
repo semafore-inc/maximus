@@ -81,8 +81,9 @@ The server must answer every new `ask` at once, without waiting for a picture, b
 `listening` is enough if it does not know yet what the words mean, except for an `ask` whose end it never got, see
 "Lost and unsent" below.
 
-If somebody speaks on for `request_idle_ms` after `ignored`, there is no unsettled `ask` that the server could report
-on. It then counts as unreachable too, until it answers the next words.
+If somebody speaks on after `ignored`, there is no unsettled `ask` that the server could report on, so the silence goes
+on. If they stop after `request_idle_ms` or more, or are still speaking when the 70 seconds are over, the server counts
+as unreachable too, until it answers the next words.
 
 **The current task** is the one that `working` or `asking` last named, with its `rev` and `ask`.
 
