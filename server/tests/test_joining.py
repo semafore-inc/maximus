@@ -242,7 +242,7 @@ def test_an_answer_in_writing_settles_it():
     async def scene(s):
         asked(s, 1)
         s.session.spoken(part(1, "do not", "gap"))
-        await asyncio.sleep(13)
+        await asyncio.sleep(16)
         assert s.said
         s.session.typed(m.Typed(1, "delete the files", 2))
 
@@ -290,6 +290,21 @@ def test_a_cut_no_outlives_the_request_it_was_said_in(between):
 
     s = play(scene, then=DELETE + "done")
     assert s.actions == []
+
+
+def test_news_of_a_gap_may_take_ten_seconds():
+    async def scene(s):
+        asked(s, 1)
+        s.session.spoken(part(1, "make it a bar chart"))
+        await asyncio.sleep(10.2)
+        s.session.spoken(part(1, "make it a bar chart", "gap"))
+        await asyncio.sleep(0.2)
+        s.session.spoken(part(2, "", "over"))
+
+    s = play(scene, [BAR + "done"])
+    assert s.said == []
+    assert s.labels == ["Bar"]
+    assert tasks(s)[-1] == ("done", 1)
 
 
 @pytest.mark.parametrize("piece", ["", "do"])
@@ -343,7 +358,9 @@ def test_words_do_not_outlive_their_request(end, cut):
         s.show()
         s.session.spoken(part(2, "open notes", "final"))
 
-    s = play(scene, then=OPEN + "done")
+    # A question that was forgotten has no end, because its words had none. The next request replaces it.
+    replaced = int(end == "clear_memory" and cut == "lost")
+    s = play(scene, then=OPEN + "done", breaks=replaced)
     assert len(s.model.asked) > s.before
     assert all("drafts" not in s.heard_by_model(i) for i in range(s.before, len(s.model.asked)))
     assert tasks(s)[-1] == ("done", 3)
@@ -353,7 +370,7 @@ def test_other_typing_does_not_make_up_for_a_no():
     async def scene(s):
         asked(s, 1)
         s.session.spoken(part(1, "do not", "gap"))
-        await asyncio.sleep(13)
+        await asyncio.sleep(16)
         s.session.typed(m.Typed(1, "open notes", 2))
         await asyncio.sleep(3)
         s.show()

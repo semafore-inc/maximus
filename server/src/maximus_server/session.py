@@ -415,6 +415,7 @@ class LiveSession(Worker):
 
     def _drop_request(self) -> None:
         self._stop_timers()
+        self._asks.dropped()
         self._speech.outlive()  # "do not", Stop, "delete the files" must not delete them
         self.task = None
         self.steps = {}

@@ -60,6 +60,8 @@ class Announcer:
         ask = self._asks.closing if closes else self._asks.current
         publish(m.TASK, m.task_message(self.epoch, task.id, task.rev, task.state, task.title, ask))
         self._asks.sent(ask)
+        if task.state in ("done", "failed"):
+            self._asks.ended(ask)
         self._ended = (task, self._reply, self._now()) if closes else None
         self._reply = None if closes else self._reply
         if task.state != "listening":  # which the device does not take for an answer
@@ -145,7 +147,9 @@ class Announcer:
                 # The model may still find that this was not for us. Then the words are not shown, and
                 # earlier work does not move to their number.
                 # More speech must not put the answer off.
-                self._answer_by = self._answer_by or now + self.options.answer
+                known = self.task.announced  # then only the new words wait, and "working" would claim them
+                patience = self.options.answer_unsure if known else self.options.answer
+                self._answer_by = self._answer_by or now + patience
                 self._set_answer_timer(self._answer_by - now)
                 return
         self._answer_by = None
