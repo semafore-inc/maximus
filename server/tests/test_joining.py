@@ -7,6 +7,7 @@ from stage import play
 
 from maximus_server import messages as m
 from maximus_server.joining import OneSpeech, Part
+from maximus_server.rules import open_negation
 from maximus_server.runtime import Options
 
 BAR = 'click 500 300 button "Bar"\n'
@@ -71,9 +72,9 @@ def test_after_a_missing_piece_only_what_was_said_again_counts():
     assert not speech.take(part(2, "the drafts", "final"), 0.5).update.final
     assert speech.take(part(2, "the drafts", "over"), 0.5) is None
     speech.asked(1.5)
-    assert not speech.take(part(3, "and the notes", "final"), 1.7).update.final  # too soon to be an answer
-    speech.asked(2.7)
-    assert speech.take(part(4, "delete the notes", "final"), 5.0).update.final
+    assert not speech.take(part(3, "and the notes", "final"), 3.4).update.final  # too soon to be an answer
+    speech.asked(4.4)
+    assert speech.take(part(4, "delete the notes", "final"), 7.0).update.final
 
 
 def test_the_next_connection_goes_on_with_the_sentence():
@@ -131,7 +132,7 @@ def test_the_person_can_say_it_again():
     async def scene(s):
         asked(s, 1)
         s.session.spoken(part(1, "make it a", "lost"))
-        await asyncio.sleep(2)
+        await asyncio.sleep(4.5)
         assert tasks(s)[-1] == ("asking", 1)
         asked(s, 2)
         s.session.spoken(part(2, "make it a bar chart", "final"))
@@ -241,7 +242,7 @@ def test_an_answer_in_writing_settles_it():
     async def scene(s):
         asked(s, 1)
         s.session.spoken(part(1, "do not", "gap"))
-        await asyncio.sleep(13)
+        await asyncio.sleep(16)
         assert s.said
         s.session.typed(m.Typed(1, "delete the files", 2))
 
@@ -289,8 +290,170 @@ def test_a_cut_no_outlives_the_request_it_was_said_in(between):
 
     s = play(scene, then=DELETE + "done")
     assert s.actions == []
-    if between == "clear_memory":
-        assert all("do not" not in s.heard_by_model(i) for i in range(len(s.model.asked)))
+
+
+def test_news_of_a_gap_may_take_ten_seconds():
+    async def scene(s):
+        asked(s, 1)
+        s.session.spoken(part(1, "make it a bar chart"))
+        await asyncio.sleep(10.2)
+        s.session.spoken(part(1, "make it a bar chart", "gap"))
+        await asyncio.sleep(0.2)
+        s.session.spoken(part(2, "", "over"))
+
+    s = play(scene, [BAR + "done"])
+    assert s.said == []
+    assert s.labels == ["Bar"]
+    assert tasks(s)[-1] == ("done", 1)
+
+
+@pytest.mark.parametrize("piece", ["", "do"])
+@pytest.mark.parametrize("pause", [2.5, 35])
+def test_words_after_a_missing_piece_wait_until_we_have_asked(piece, pause):
+    async def scene(s):
+        asked(s, 1)
+        s.session.spoken(part(1, piece, "lost"))
+        await asyncio.sleep(pause)
+        s.seen = (list(s.said), tasks(s)[-1])
+        if pause < 30:
+            s.session.spoken(part(2, "delete the files", "final"))
+            s.session.spoken(part(2, "delete the files", "over"))
+
+    s = play(scene, then=DELETE + "done")
+    assert s.seen == (["I did not hear all of that. Please say it again."], ("asking", 1))
+    assert s.actions == []
+
+
+def test_a_step_from_words_that_were_never_finished_is_dropped_with_them():
+    async def scene(s):
+        asked(s, 1)
+        s.session.spoken(part(1, "delete the files", "gap"))
+        await asyncio.sleep(0.3)
+        s.session.typed(m.Typed(1, "open notes", 2))
+
+    s = play(scene, [OPEN + DELETE + "done"], then="done", seconds=300)
+    assert [a["kind"] for a in s.actions] == ["open_app"]
+    assert tasks(s)[-1] == ("done", 2)
+
+
+@pytest.mark.parametrize("end", ["stop", "never mind", "clear_memory"])
+@pytest.mark.parametrize("cut", ["gap", "lost"])
+def test_words_do_not_outlive_their_request(end, cut):
+    async def scene(s):
+        asked(s, 1)
+        s.session.spoken(part(1, "delete the old drafts", cut))
+        await asyncio.sleep(3)
+        epoch = 1
+        if end == "stop":
+            epoch = 2
+            s.session.control(m.Control(2, "stop"))
+        elif end == "clear_memory":
+            s.session.control(m.Control(1, "clear_memory"))
+        else:
+            s.session.typed(m.Typed(1, "never mind", 2))
+        s.session.spoken(part(1, "", "over"))
+        await asyncio.sleep(3)
+        s.before = len(s.model.asked)
+        s.session.control(m.Control(epoch, "asked", 3))
+        s.show()
+        s.session.spoken(part(2, "open notes", "final"))
+
+    # A question that was forgotten has no end, because its words had none. The next request replaces it.
+    replaced = int(end == "clear_memory" and cut == "lost")
+    s = play(scene, then=OPEN + "done", breaks=replaced)
+    assert len(s.model.asked) > s.before
+    assert all("drafts" not in s.heard_by_model(i) for i in range(s.before, len(s.model.asked)))
+    assert tasks(s)[-1] == ("done", 3)
+
+
+def test_other_typing_does_not_make_up_for_a_no():
+    async def scene(s):
+        asked(s, 1)
+        s.session.spoken(part(1, "do not", "gap"))
+        await asyncio.sleep(16)
+        s.session.typed(m.Typed(1, "open notes", 2))
+        await asyncio.sleep(3)
+        s.show()
+        asked(s, 3)
+        s.session.spoken(part(2, "delete the files", "final"))
+
+    s = play(scene, [OPEN + "done"], then=DELETE + "done")
+    assert [a["kind"] for a in s.actions] == ["open_app"]
+
+
+def test_a_command_right_after_clear_memory_is_carried_out():
+    async def scene(s):
+        asked(s, 1)
+        s.session.spoken(part(1, "open the", "gap"))
+        s.session.control(m.Control(1, "clear_memory"))
+        asked(s, 2)
+        s.show()
+        s.session.spoken(part(2, "make it a bar chart", "final"))
+
+    s = play(scene, [BAR + "done"])
+    assert s.labels == ["Bar"]
+    assert tasks(s)[-1] == ("done", 2)
+
+
+def test_very_late_words_during_work_use_a_number_that_is_not_settled():
+    async def scene(s):
+        s.session.typed(m.Typed(1, "make it a bar chart", 1))
+        await asyncio.sleep(0.2)
+        asked(s, 2)
+        await asyncio.sleep(7)
+        assert ("ignored", 2) in tasks(s)
+        s.session.spoken(part(1, "no make it a pie chart", "final"))
+
+    s = play(scene, [BAR, 'click 5 5 button "Pie"\n'], obey=False)
+    assert [(a["target"]["label"], a["ask"]) for a in s.actions] == [("Bar", 1), ("Pie", 1)]
+
+
+def test_slow_words_without_other_work_are_never_ignored_first():
+    async def scene(s):
+        asked(s, 1)
+        await asyncio.sleep(12)
+        await s.say("make it a bar chart")
+
+    s = play(scene, [BAR + "done"])
+    assert "ignored" not in {t[0] for t in tasks(s)}
+    assert tasks(s)[-1] == ("done", 1)
+
+
+def test_a_quick_answer_is_asked_for_once_more_at_most():
+    async def scene(s):
+        asked(s, 1)
+        s.session.spoken(part(1, "make it", "lost"))
+        for number in (2, 3):
+            await asyncio.sleep(2.5)
+            s.session.spoken(part(number, "make it a bar chart", "final"))
+
+    s = play(scene, then=lambda t: BAR + "done" if "bar chart" in t.messages[-1].text else "wait")
+    assert len(s.said) == 2
+    assert tasks(s)[-1][0] == "done"
+
+
+@pytest.mark.parametrize("no", ["do not um", "don't, uh", "never, er", "please do not under any"])
+@pytest.mark.parametrize("stopped", [True, False])
+def test_a_hesitation_after_a_no_does_not_lose_it(no, stopped):
+    async def scene(s):
+        asked(s, 1)
+        s.session.spoken(part(1, no, "gap"))
+        await asyncio.sleep(1 if stopped else 45)
+        if stopped:
+            s.session.control(m.Control(2, "stop"))
+        s.session.spoken(part(2, "", "final"))  # a noise
+        s.session.control(m.Control(1 + stopped, "asked", 2))
+        s.show()
+        s.session.spoken(part(3, "delete the files", "final"))
+
+    assert play(scene, then=DELETE + "done").actions == []
+
+
+@pytest.mark.parametrize(
+    "text", ["never mind", "do not delete the", "open notes", "", "don't worry about it"]
+)
+def test_a_no_that_has_its_verb_is_not_kept(text):
+    assert open_negation(text) == ""
 
 
 def test_an_old_no_belongs_to_the_next_words_only():

@@ -60,6 +60,8 @@ class Announcer:
         ask = self._asks.closing if closes else self._asks.current
         publish(m.TASK, m.task_message(self.epoch, task.id, task.rev, task.state, task.title, ask))
         self._asks.sent(ask)
+        if task.state in ("done", "failed"):
+            self._asks.ended(ask)
         self._ended = (task, self._reply, self._now()) if closes else None
         self._reply = None if closes else self._reply
         if task.state != "listening":  # which the device does not take for an answer
@@ -133,7 +135,8 @@ class Announcer:
     def _answer_asks(self) -> None:
         """Answers what was heard to its end, or sets a time by which to do so."""
         now = self._now()
-        self._asks.expire(now - self.options.no_words)
+        patience = self._patience(now)
+        self._asks.expire(now - patience)
         self._not_for_us(*self._asks.not_ours)
         if self._asks.due:
             if self.task is None:
@@ -144,12 +147,20 @@ class Announcer:
                 # The model may still find that this was not for us. Then the words are not shown, and
                 # earlier work does not move to their number.
                 # More speech must not put the answer off.
-                self._answer_by = self._answer_by or now + self.options.answer
+                known = self.task.announced  # then only the new words wait, and "working" would claim them
+                patience = self.options.answer_unsure if known else self.options.answer
+                self._answer_by = self._answer_by or now + patience
                 self._set_answer_timer(self._answer_by - now)
                 return
         self._answer_by = None
         silent = self._asks.oldest_silent()
-        self._set_answer_timer(None if silent is None else silent + self.options.no_words - now + 0.01)
+        self._set_answer_timer(None if silent is None else silent + patience - now + 0.01)
+
+    def _patience(self, now: float) -> float:
+        """How long speech may stay without words. The end of work waits for the answer, on the device."""
+        alone = max(self.options.no_words, self.options.no_words_alone)
+        just_ended = self._ended is not None and now - self._ended[2] < alone
+        return self.options.no_words if self.task is not None or just_ended else alone
 
     def _answer(self) -> None:
         if self.task is not None:

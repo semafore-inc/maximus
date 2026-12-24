@@ -702,3 +702,21 @@ def test_unfinished_words_do_not_hold_up_others_that_are_ready():
 
     s = play(scene, [BAR], obey=False, seconds=0.1)
     assert s.labels == ["Bar"]
+
+
+def test_the_first_word_of_side_talk_does_not_leave_the_work_waiting():
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+        await asyncio.sleep(0.2)
+        s.session.control(m.Control(1, "asked", 2))
+        await s.say("Hey", final=False)
+        s.finish(s.actions[0]["id"])
+        await asyncio.sleep(2)  # the model waits for the rest of it
+        await s.say("Hey Sam")
+
+    def model(talk):
+        text = talk.messages[-1].text
+        return BAR if "typed" in text else "wait" if "still speaking" in text else "done"
+
+    s = play(scene, then=model, obey=False)
+    assert closed(s)[-1] == ("done", 1)

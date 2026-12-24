@@ -175,7 +175,7 @@ def test_a_recogniser_that_fails_makes_us_ask_again():
         await d.talk(800)
         await d.until(m.SAY)
         assert d.of(m.TASK)[-1]["state"] == "asking"
-        await asyncio.sleep(1.2)  # to read it. Words that come sooner were not said in answer
+        await asyncio.sleep(3.2)  # to read it. Words that come sooner were not said in answer
         await d.talk(800)
         await d.until(m.SAY, 2)
 
@@ -184,7 +184,8 @@ def test_a_recogniser_that_fails_makes_us_ask_again():
 
 
 @needs_live
-def test_what_follows_a_piece_that_was_never_recognised_is_not_done():
+@pytest.mark.parametrize("pause", [900, 2_500])
+def test_what_follows_a_piece_that_was_never_recognised_is_not_done(pause):
     delete = 'click 5 5 button "Delete files"\ndone'
     scripts = [[{"at_ms": 300, "fail": "out of order"}], [{"at_ms": 300, "settled": "delete the files"}]]
     server, _ = listening(scripts, then=delete)
@@ -193,7 +194,7 @@ def test_what_follows_a_piece_that_was_never_recognised_is_not_done():
         d.ask += 1
         d.send(m.CONTROL_TRACK, event="asked", ask=d.ask)
         await d.sound(800)
-        await d.sound(900, speech=False)
+        await d.sound(pause, speech=False)
         await d.sound(800)
         await d.sound(1_500, speech=False)
         await d.until(m.SAY)

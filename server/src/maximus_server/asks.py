@@ -13,8 +13,6 @@ from dataclasses import dataclass, replace
 
 #: Words can overtake the message that numbers them, because they travel on another track.
 OVERTAKEN_S = 1.0
-#: Speech that looked like a noise can still turn out to have words, when recognising them takes long.
-LATE_S = 30.0
 #: How long the first step waits for such a number. The device refuses a step without one.
 NUMBER_S = 0.15
 KEEP = 50
@@ -53,7 +51,9 @@ class Asks:
     def _reset(self) -> None:
         self._numbers: dict[int, _Ask] = {}
         self._ignored: frozenset[int] = frozenset()  # the device was told
-        self._sent = 0  # the newest number that a task or step named. The device takes no lower one
+        self._sent = 0  # the newest number that a task or step named
+        self._carried: frozenset[int] = frozenset()  # all of those. The end of the work settles them
+        self._ended = 0  # this number and all before it are settled, because the work ended
         self._told = 0
         self._unnumbered: _Unnumbered | None = None
 
@@ -61,9 +61,9 @@ class Asks:
 
     @property
     def current(self) -> int | None:
-        """The newest number that the work certainly belongs to."""
-        ours = [n for n, ask in self._numbers.items() if ask.ours]
-        return max([*ours, self._sent]) or None
+        """The newest open number that the work certainly belongs to."""
+        ours = {n for n, ask in self._numbers.items() if ask.ours} | self._carried
+        return max((n for n in ours - self._ignored if n > self._ended), default=None)
 
     @property
     def heard(self) -> int | None:
@@ -88,9 +88,12 @@ class Asks:
 
     @property
     def not_ours(self) -> tuple[int, ...]:
-        """Numbers that were heard to their end, were not for us, and still have to be ignored."""
+        """Numbers that were heard to their end, were not for us, and still have to be ignored.
+
+        Not those that work was reported under: the device would take no more news of it.
+        """
         over = (n for n, ask in self._numbers.items() if ask.over and ask.ours is False)
-        return tuple(sorted(n for n in over if n not in self._ignored))
+        return tuple(sorted(n for n in over if n > self._ended and n not in self._ignored | self._carried))
 
     def is_newest(self, number: int | None) -> bool:
         """Whether the device has given no newer number."""
@@ -150,16 +153,7 @@ class Asks:
         known = any(ask.utterance == utterance for ask in self._numbers.values())
         waiting = self._unnumbered is not None and self._unnumbered.utterance == utterance
         if not known and not waiting and not self._claim(utterance):
-            self._take_back(utterance, now)
             self._unnumbered = _Unnumbered(utterance, now)
-
-    def _take_back(self, utterance: str, now: float) -> None:
-        """Gives an utterance the newest number, if that was taken for a noise a moment ago."""
-        newest = max(self._numbers, default=0)
-        ask = self._numbers.get(newest)
-        if ask is not None and ask.utterance is None and ask.ours is False and now - ask.opened < LATE_S:
-            self._put({newest: _Ask(ask.opened, utterance)})
-            self._ignored -= {newest}
 
     def goes_on(self, utterance: str, now: float) -> None:
         """An utterance was cut off and goes on. The device may have taken that for new speech."""
@@ -197,6 +191,17 @@ class Asks:
     def sent(self, number: int | None) -> None:
         """A task or a step named this number."""
         self._sent = max(self._sent, number or 0)
+        if number is not None:
+            self._carried = frozenset(sorted({*self._carried, number})[-KEEP:])
+
+    def ended(self, number: int | None) -> None:
+        """The device was told that the work is done or has failed."""
+        self._ended = max(self._ended, number or 0)
+        self._carried = frozenset()
+
+    def dropped(self) -> None:
+        """The work is gone without an end. Its numbers still need an answer."""
+        self._carried = frozenset()
 
     def told(self) -> None:
         """The device was answered about ``heard``."""

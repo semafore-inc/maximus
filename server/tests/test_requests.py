@@ -146,8 +146,8 @@ def test_side_talk_that_only_the_model_recognises_keeps_the_work():
     assert [a["ask"] for a in s.actions] == [1, 1]
 
 
-def test_work_that_went_on_under_a_number_keeps_it_when_those_words_were_not_for_us():
-    """The device refuses a task whose number went down."""
+def test_work_does_not_take_a_number_before_it_knows_who_the_words_were_for():
+    """Slow models get eight seconds. After that the number stays with the work, and is not ignored."""
 
     async def scene(s):
         s.session.typed(m.Typed(1, "make it a bar chart", 1))
@@ -156,11 +156,12 @@ def test_work_that_went_on_under_a_number_keeps_it_when_those_words_were_not_for
         s.model._first = 6  # so slow that the words are answered before it has read them
         await s.say("I like the red one")
         await asyncio.sleep(5)
-        assert tasks(s)[-1] == ("working", 2)
+        assert tasks(s)[-1] == ("working", 1)
 
     s = play(scene, [BAR], then="ignore", obey=False, seconds=20)
+    assert ("working", 2) not in tasks(s)
     assert ("ignored", 2) in tasks(s)
-    assert tasks(s)[-1] == ("working", 2)
+    assert tasks(s)[-1] == ("working", 1)
 
 
 def test_giving_up_with_new_words_ends_the_earlier_work():
@@ -191,13 +192,15 @@ def test_what_was_ignored_is_told_again_after_a_reconnection():
     assert tasks(s) == [("working", 1), ("ignored", 2)]
 
 
-def test_a_noise_is_answered_in_time():
+def test_a_noise_without_work_is_answered_late():
+    """The device closes the request by itself before that. The person may still be speaking."""
+
     async def scene(s):
         asked(s, 1)
 
-    s = play(scene, seconds=9)
+    s = play(scene, seconds=40)
     assert tasks(s) == [("ignored", 1)]
-    assert s.events[0][0] < 10
+    assert 20 < s.events[0][0] < 30
 
 
 def test_a_noise_during_work_keeps_the_work():
@@ -363,3 +366,25 @@ def test_clear_memory_ends_the_request_and_empties_the_log():
 
     s = play(scene, [BAR], obey=False)
     assert "hunter2" not in repr(s.session.conversation)
+
+
+@pytest.mark.parametrize("slow", [0.1, 3, 6, 9])
+def test_side_talk_that_a_slow_model_recognises_late_keeps_the_work(slow):
+    async def scene(s):
+        s.session.typed(m.Typed(1, "make it a bar chart", 1))
+        s.ask = 1
+        await asyncio.sleep(slow + 0.2)
+        await s.say("the meeting is at noon")
+        await asyncio.sleep(2 * slow + 1)
+        s.finish(s.actions[0]["id"])
+
+    def model(talk):
+        text = talk.messages[-1].text
+        return BAR if "typed" in text else "ignore" if "noon" in text else "done"
+
+    s = play(scene, then=model, first=slow, obey=False, seconds=60)
+    state, ask = tasks(s)[-1]
+    assert state == "done"
+    answered = {a for t, a in tasks(s) if t == "ignored"} | set(range(ask + 1))
+    assert answered >= {1, 2}  # nothing keeps the screen on
+    assert len({t["task"] for t in s.of(m.TASK) if t["state"] != "ignored"}) == 1

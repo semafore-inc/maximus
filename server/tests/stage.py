@@ -81,7 +81,33 @@ class Stage:
         return self.model.asked[index].messages[-1].text
 
 
-def play(scene, *args, seconds=5.0, **kwargs):
+def rule_breaks(events):
+    """What a device would refuse. Every number is settled once: by ``ignored``, or by an end with it or a newer one.
+
+    An unfinished task must not be replaced by another one either, because that cancels its steps.
+    """
+    breaks, settled, running, last_end, epoch = [], set(), None, None, 0
+    for at, topic, data in events:
+        ask, state = data.get("ask"), data.get("state")
+        if topic not in (m.TASK, m.ACTION) or ask is None or data == last_end:
+            continue  # an end is said again after a lost connection
+        if data["epoch"] > epoch:
+            epoch, running = data["epoch"], None  # Stop ended it
+        if ask in settled:
+            breaks.append(f"{at:.1f} s: {state or data['kind']} for {ask}, which is settled")
+        elif state == "ignored":
+            settled |= {ask}
+        elif state in ("done", "failed"):
+            settled |= set(range(ask + 1))
+            running, last_end = None, data
+        elif topic == m.TASK:
+            if running is not None and running[0] != data["task"] and running[1] not in settled:
+                breaks.append(f"{at:.1f} s: {data['task']} replaces {running[0]}")
+            running = (data["task"], ask)
+    return breaks
+
+
+def play(scene, *args, seconds=5.0, breaks=0, **kwargs):
     """Runs ``scene(stage)`` and lets things settle; fails if any background work raised."""
 
     async def main():
@@ -91,6 +117,8 @@ def play(scene, *args, seconds=5.0, **kwargs):
         await asyncio.sleep(seconds)
         stage.runtime.close()
         assert stage.runtime.failures == []
+        found = rule_breaks(stage.events)
+        assert len(found) == breaks, found
         return stage
 
     return run_virtual(main())

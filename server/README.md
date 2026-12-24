@@ -49,8 +49,13 @@ With 0.1.1, `FinishedSpeech` gives the text of a sentence once the person has st
 
 Sound can stop in the middle of a sentence, for example when the connection is lost. What comes after the gap is read
 together with what came before it, so "do not", a gap, "delete the files" is one request. If a piece stays missing, the
-server asks the person to say it again. Until then it says neither `done`, `failed` nor `ignored`, and proposes no step
-that could do harm.
+server asks the person to say it again, and holds back every step that could do harm. Words that come sooner than three
+seconds after that question may be the rest of the sentence, so it asks once more. Later ones count as the answer. Timing
+alone cannot tell an answer from somebody who simply goes on, so the question on the device before a risky step matters
+here too.
+
+A "do not" whose sentence was cut off is kept for the next spoken words, even after Stop, "never mind" or
+`clear_memory`. No other word outlives them.
 
 ## How it works
 

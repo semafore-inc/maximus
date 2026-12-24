@@ -44,7 +44,12 @@ class Options:
     idle: float = 1.5  #: Quiet time before a shorter conversation is prepared.
     #: The device closes a request that is not answered within 10 s of the end of speech.
     answer: float = 4.0  #: When to answer if the model has not said anything yet.
-    no_words: float = 6.0  #: Speech that has no words after this long was a noise.
+    #: The same for new words during work, as long as nobody knows whether they were meant for us.
+    answer_unsure: float = 8.0
+    no_words: float = 6.0  #: Speech during work that has no words after this long was a noise.
+    #: The same without work. The device closes such a request by itself soon after the person is silent, and
+    #: until then nobody knows whether words are still to come.
+    no_words_alone: float = 25.0
     patience: float = 3.0  #: How long a finished request may stay unclear before the model has to decide.
     proof: float = 3.0  #: How long to wait for a picture that shows the last step, before saying "done".
     look: float = 3.0  #: How long to wait for a newer picture when a step may have run.
@@ -59,7 +64,9 @@ class Options:
     max_failed_checks: int = 3
     max_model_errors: int = 3
     max_alone: int = 80  #: Questions to the model without a word from the person before giving up.
-    silence: float = 10.0  #: Speech that stops without an end counts as finished after this long.
+    #: Speech that stops without an end counts as finished after this long. semafore needs up to 10 s to say
+    #: that the sound has stopped, and that is better news.
+    silence: float = 12.0
     unheard: float = 1.0  #: How long speech with a missing piece has to clear up before we ask again.
     say_again: float = 30.0  #: How long the person has to say it again. Then those words are left out.
     max_setbacks: int = 4  #: Steps in a row that did not work before giving up.

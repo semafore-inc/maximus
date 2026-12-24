@@ -10,14 +10,14 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 from .messages import WordUpdate
-from .rules import has_negation
+from .rules import open_negation
 
 #: ``live``: more may come. ``final``: this part is complete. ``gap``: the audio stopped, and everything up to
 #: there is known. ``lost``: some of what was said is not known. ``over``: no more words. The recogniser knows
 #: all of the speech this part belongs to, also across gaps. It says nothing about an earlier ``lost`` part.
 PartState = Literal["live", "final", "gap", "lost", "over"]
-#: Words that come sooner than this after we asked were not said in answer.
-REACT_S = 1.0
+#: Words that come sooner than this after we asked may be the rest of the sentence. Then we ask once more.
+REACT_S = 3.0
 
 
 @dataclass(frozen=True)
@@ -40,6 +40,7 @@ class _Speech:
     cut: bool = False  # the newest part ended, but the speech did not
     lost: bool = False
     asked: float | None = None  # when the person was asked to say it again
+    carried: bool = False  # it began in a request that is over, and nothing was said since
 
 
 @dataclass(frozen=True)
@@ -80,9 +81,13 @@ class OneSpeech:
         return self._open.name if self._open is not None else None
 
     def asked(self, now: float) -> None:
-        """The person was asked to say it again. Only words from after that can make up for a lost piece."""
+        """The person was asked to say it again. Only words from after that can make up for a lost piece.
+
+        The first time counts, so that somebody who answers quickly is asked twice at most.
+        """
         if self._open is not None:
-            self._open = replace(self._open, cut=True, asked=now)
+            first = self._open.asked if self._open.asked is not None else now
+            self._open = replace(self._open, cut=True, asked=first)
 
     def was_asked(self) -> bool:
         """Whether the person was asked to say it again."""
@@ -103,6 +108,8 @@ class OneSpeech:
             return None
         if part.state == "over":
             return self._over(part)
+        if not part.text.strip() and part.state != "lost" and not self._is_open(part):
+            return None  # a noise. It must neither finish what was cut off nor use up a "do not"
         speech, goes_on = self._place(part, now)
         text = _join(speech.before, part.text)
         lost = speech.lost or part.state == "lost"
@@ -112,6 +119,9 @@ class OneSpeech:
             self.close()
         return Joined(WordUpdate(speech.name, text, final), goes_on)
 
+    def _is_open(self, part: Part) -> bool:
+        return self._open is not None and (self._open.source, self._open.number) == (part.source, part.number)
+
     def _place(self, part: Part, now: float) -> tuple[_Speech, bool]:
         """The speech this part belongs to, and whether it goes on after a cut."""
         speech = self._open
@@ -119,10 +129,10 @@ class OneSpeech:
             self._count += 1
             before, self._no = self._no, ""
             return _Speech(f"speech-{self._count}", part.source, part.number, before=before), False
-        if (speech.source, speech.number) == (part.source, part.number):
+        if self._is_open(part):
             return speech, False
         lost, asked = (False, None) if self.answered(now) else (speech.lost, speech.asked)
-        speech = replace(speech, source=part.source, number=part.number, before=speech.text)
+        speech = replace(speech, source=part.source, number=part.number, before=speech.text, carried=False)
         return replace(speech, lost=lost, asked=asked), True
 
     def _over(self, part: Part) -> Joined | None:
@@ -131,6 +141,9 @@ class OneSpeech:
         if speech is None or not speech.cut or speech.source != part.source or part.number < speech.number:
             return None
         if speech.lost:
+            return None
+        if speech.carried:
+            self.close()  # it ended with the request it belonged to
             return None
         self._open = replace(speech, number=part.number)
         self.close()
@@ -141,25 +154,25 @@ class OneSpeech:
         if self._open is not None:
             self._open = replace(self._open, cut=True)
 
-    def outlive(self, *, words: bool = True) -> None:
-        """The request ends here. Cut speech goes on into the next one, if leaving it out could do harm.
+    def outlive(self) -> None:
+        """The request ends here. Of cut speech, only what could turn the next words around goes on.
 
-        Without ``words`` only the fact stays that something is missing.
+        That is a "do not" at its end, and the fact that a piece is missing. No other word is kept.
         """
-        speech, self._no = self._open, self._no if words else ""
-        if speech is None or not speech.cut or not (speech.lost or has_negation(speech.text)):
+        speech = self._open
+        left = open_negation(speech.text) if speech is not None else ""
+        if speech is None or not speech.cut or not (speech.lost or left):
             self.close()
             return
         self._count += 1
-        self._open = replace(speech, name=f"speech-{self._count}")
-        if not words:
-            self._open = replace(self._open, before="", text="", lost=True)
+        name = f"speech-{self._count}"
+        self._open = replace(speech, name=name, before="", text=left, carried=True)
 
     def give_up(self) -> None:
-        """Nobody finished the speech. Only a "do not" is kept, for the next words."""
-        text = self.text
+        """Nobody finished the speech. Only a "do not" at its end is kept, for the next words."""
+        left = open_negation(self.text)
         self.close()
-        self._no = text if has_negation(text) else ""
+        self._no = left
 
     def close(self) -> None:
         """Nothing more belongs to this speech."""
