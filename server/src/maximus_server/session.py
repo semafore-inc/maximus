@@ -14,7 +14,7 @@ from types import MappingProxyType
 from . import messages as m
 from .announcer import short_title
 from .conversation import Conversation
-from .hearing import KEEP, Judgement, Relation, Utterance, is_side_talk, wants_nothing
+from .hearing import KEEP, Judgement, Relation, Utterance, is_side_talk, says_nothing_yet, wants_nothing
 from .joining import Joined, Part
 from .prompt import ACTION_PROMPT
 from .refusals import is_no, is_yes, named_verbs, negated_verbs
@@ -40,6 +40,8 @@ class LiveSession(Worker):
     _words_before: tuple[m.Word, ...] = ()
     _unheard: bool = False  # the connection was lost during speech that is not in ``_open``
     _others: Mapping[str, float] = MappingProxyType({})  # unfinished talk with somebody else, like ``_open``
+    _began: tuple[str, float] = ("", -1.0)  # the newest sentence, and when its first word came
+    _whole: tuple[str, float] = ("", -1.0)  # the same for the last one that was heard to its end
     _late: frozenset[str] = frozenset()  # utterances that go on although the device has closed their number
 
     # ---- what the device sends ---------------------------------------------------------------
@@ -369,10 +371,43 @@ class LiveSession(Worker):
         self._silence_timer = asyncio.get_running_loop().call_later(delay, self._ask_to_repeat)
 
     def _fell_silent(self, name: str) -> None:
-        if name in self._open:
+        if self._said_since(name):
+            self._leave_unfinished(name)
+        elif name in self._open:
             self._end_speech(name)
         else:
             self._listen_until(self.options.silence)  # it was put aside. Something else may still be open
+
+    def _said_since(self, name: str) -> bool:
+        """Whether a whole sentence for us began after the last words of this one, before it was cut off."""
+        whole, began = self._whole
+        if name not in self._open or name == whole or began <= self._open[name] or self._way_out.misses(name):
+            return False
+        mine = self.task.utterances if self.task is not None else ()
+        return name not in mine or whole in mine
+
+    def _leave_unfinished(self, name: str) -> None:
+        """This speech never ended, but the person has said a whole sentence since. That one counts."""
+        said = self._transcript.get(name)
+        self._way_out.cut(name)
+        self._way_out.heard(self._whole[0], ours=True)
+        self._shut(name)
+        if self._speech.holds(name):
+            self._speech.give_up()
+        if said is not None and not said.aside:
+            self._old_noes = self._old_noes | named_verbs(said.text)
+        if self.task is not None and name in self.task.utterances:
+            self.task = replace(self.task, utterances=tuple(u for u in self.task.utterances if u != name))
+            self._briefing.note("An earlier sentence was never finished. Do nothing because of it.")
+            if self._turn is not None and name in self._turn.read:
+                self._replace_work("cut")
+        self._go_on = self._finishing is None  # the model may have waited for the rest of it
+        self._listen_until(self.options.silence)
+        self._release()
+        self._settle()
+        self._maybe_check()
+        self._answer_asks()
+        self._poke()
 
     def _end_speech(self, name: str) -> None:
         said = self._transcript.get(name)
@@ -495,6 +530,9 @@ class LiveSession(Worker):
             if update.final:
                 self._old_noes = self._old_noes | negated_verbs(update.text)
             return
+        if update.final:
+            self._asks.finish_spared(update.utterance)
+            self._not_for_us(*self._asks.not_ours)
         later = self._transcript.after_stop(update, active=self.task is not None)
         if later is None and update.final:
             self._old_noes = self._old_noes | negated_verbs(update.text)
@@ -539,8 +577,7 @@ class LiveSession(Worker):
         if not typed:
             self._asks.words(update.utterance, self._last_words)
         joined = new is not None and plain(new) != plain(update.text)
-        if plain(update.text) and not (joined and is_side_talk(new or "")):
-            self._hear_more(update.utterance, ours=ours)
+        self._hear(update, before, new if joined else None, ours=ours)
         if self._speech.holds(update.utterance) and (self._speech.cut or self._speech.lost):
             self._lose_end(update.utterance)  # before anything is sent because of these words
         self._note_side_talk(update, ours=ours)
@@ -568,6 +605,8 @@ class LiveSession(Worker):
     def _put_aside(self, utterance: str) -> None:
         if utterance in self._open:
             self._others = {**self._others, utterance: self._open[utterance]}
+        if self._whole[0] == utterance:
+            self._whole = ("", -1.0)
         super()._put_aside(utterance)
 
     def _says_more(self, update: m.WordUpdate, before: Utterance | None) -> bool:
@@ -578,6 +617,22 @@ class LiveSession(Worker):
             return before is None and not self._asks.knows(update.utterance)
         same = before is not None and plain(before.text) == words
         return update.final or not same or not self._way_out.misses(update.utterance)
+
+    def _hear(self, update: m.WordUpdate, before: Utterance | None, new: str | None, *, ours: bool) -> None:
+        """Decides whether these are the person's next words. ``new`` is the part that is new, if known."""
+        said = new if new is not None else update.text
+        if new is not None and is_side_talk(new):
+            return
+        if before is None:
+            self._began = (update.utterance, self._last_words)
+        own = self._way_out.misses(update.utterance)
+        if not own and says_nothing_yet(said, final=update.final):
+            return
+        # A sentence that ends with the words we know says nothing new. That only makes up for its own end.
+        same = before is not None and plain(before.text) == plain(update.text)
+        self._hear_more(update.utterance, ours=ours and not same)
+        if ours and update.final and self._began[0] == update.utterance:
+            self._whole = self._began
 
     def _hear_more(self, utterance: str, *, ours: bool) -> None:
         """New words may make up for an end that is missing, also for one that nobody has noticed yet."""

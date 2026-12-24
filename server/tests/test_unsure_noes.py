@@ -9,6 +9,32 @@ from maximus_server.lines import parse_line
 from maximus_server.refusals import Said, is_refused, may_be_refused, negated_verbs, still_refused
 
 REFUSED = [
+    # "Don't X and Y" refuses both, unless something says that Y is wanted.
+    ("don't close it and delete it", "Delete"),
+    ("don't save and close", "Close"),
+    ("don't go ahead and delete it", "Delete"),
+    ("don't open it and delete it", "Delete"),
+    ("don't go in there and just delete it", "Delete"),
+    ("don't read it and then delete it", "Delete"),
+    ("don't sign it and send it", "Send"),
+    ("don't fill it in and submit it", "Submit"),
+    ("don't continue and pay", "Pay"),
+    ("do not under any circumstances go ahead and delete it", "Delete"),
+    ("never go ahead and send it", "Send"),
+    ("I don't want you to go ahead and send it", "Send"),
+    ("don't let it sleep and install the update", "Install"),
+    # These name something. They do not ask for anything.
+    ("don't touch the waiting list or delete it", "Delete"),
+    ("don't touch the missing files or delete them", "Delete"),
+    ("don't open the skipped messages or delete them", "Delete"),
+    ("never click the stop button and delete the recording", "Delete"),
+    ("don't hit stop or delete", "Delete"),
+    ("don't stop sharing or delete anything", "Delete"),
+    ("that email is not to be sent", "Send"),
+    ("the message is not to be deleted", "Delete"),
+    ("this text is not to be sent", "Send"),
+    ("I ask that the mail is not to be sent", "Send"),
+    ("tell Bob the file is not to be deleted", "Delete"),
     ("save nothing and close it", "Save"),
     ("I'd rather send it than save it", "Save"),
     ("don't touch that stop deleting things", "Delete"),
@@ -58,12 +84,10 @@ UNSURE = [
     ("make sure you don't forget to send it", "Send"),
     ("don't delay sending it", "Send"),
     ("don't save, just close", "Close"),
-    ("don't save and close", "Close"),
     ("don't change anything and send it", "Send"),
     ("don't make it pretty just send it", "Send"),
     ("don't print it and send it instead", "Send"),
     ("without a signature please send it", "Send"),
-    ("don't let it sleep and install the update", "Install"),
     ("I have nothing to add send it", "Send"),
     ("don't quit without saving", "Save"),
     ("make sure nobody sees it and delete it", "Delete"),
@@ -76,7 +100,6 @@ UNSURE = [
     ("don't put off paying it", "Pay"),
     ("don't leave without saving", "Save"),
     ("don't let me forget to send it", "Send"),
-    ("don't close it and delete it", "Delete"),
 ]
 WANTED = [
     ("no order was placed, order it", "Order"),
@@ -152,7 +175,7 @@ def test_the_model_decides_after_it_read_the_words_again():
 
 
 def test_a_step_in_doubt_is_not_sent_if_the_model_drops_it():
-    s = labels("don't save and close", [step("Close") + "\ndone"], then='ask "Shall I close it?"')
+    s = labels("don't save, just close", [step("Close") + "\ndone"], then='ask "Shall I close it?"')
     assert s.labels == []
 
 
@@ -160,6 +183,13 @@ def test_writing_it_twice_in_one_answer_is_no_decision():
     twice = f"{step('Close')}\n{step('Close')}\ndone"
     s = labels("don't save, just close it", [twice], then='ask "Shall I close it?"')
     assert s.labels == []
+
+
+def test_the_decision_counts_only_in_the_next_answer():
+    """Later on, the step may come from a careless answer again."""
+    answers = [step("Close"), step("Next"), step("Close") + '\nask "This one?"']
+    s = labels("don't save, just close it", answers)
+    assert s.labels == ["Next"]
 
 
 def test_what_was_surely_refused_is_never_the_models_to_decide():
@@ -173,7 +203,7 @@ def test_new_words_have_to_be_weighed_again():
         await asyncio.sleep(5)
         await s.say("hmm the other window I guess", utterance="u2")
 
-    first = [step("Close") + '\nask "This one?"', step("Next") + '\nask "This one?"']
+    first = [step("Close") + '\nask "This one?"', step("Close") + '\nask "This one?"']
     s = play(scene, first, then=step("Close") + '\nask "So?"', seconds=20)
     held = s.session.counters["held_doubtful"]
     assert held == 2

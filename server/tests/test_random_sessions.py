@@ -178,6 +178,8 @@ class Broken(Erratic):
 
     def __init__(self, dice):
         self.lost, self.held, self.texts, self.numbers = set(), False, {}, {}
+        self.whole = -1.0  # when the last typed sentence came
+        self.ended = 0  # the newest number that work ended with
         super().__init__(dice)
 
     def on_event(self, topic, data):
@@ -186,7 +188,8 @@ class Broken(Erratic):
             self.events.append((asyncio.get_running_loop().time(), topic, data))
             return  # said again after a lost connection
         self.fall_silent(12.01)  # perhaps this is sent in the same moment
-        if topic == m.TASK and ask in self.lost and data["state"] not in ("asking", "failed"):
+        settled = data.get("state") == "ignored" and (ask or 0) <= self.ended  # the work ended before the cut
+        if topic == m.TASK and ask in self.lost and data["state"] not in ("asking", "failed") and not settled:
             self.wrong.append(f"{data['state']} for {ask}, whose end is missing")
         if topic == m.TASK and self.held and data["state"] in ("working", "listening", "done"):
             self.wrong.append(f"{data['state']} for {ask}, while the end of a sentence is missing")
@@ -195,7 +198,7 @@ class Broken(Erratic):
         if topic == m.ACTION and data["kind"] in m.INPUT_KINDS and self.held:
             self.wrong.append(f"{data['kind']} for {ask}, while the end of a sentence is missing")
         if topic == m.TASK and data["state"] in ("done", "failed"):
-            self.held = False
+            self.held, self.ended = False, max(self.ended, ask)
             self.lost = {n for n in self.lost if n > ask}
             self.texts = {name: t for name, t in self.texts.items() if self.numbers[name] > ask}
         super().on_event(topic, data)
@@ -227,7 +230,8 @@ class Broken(Erratic):
             self.texts.pop(name, None)
         elif self.numbers[name] not in self.lost:
             self.lost.add(self.numbers[name])
-            self.held = True
+            said_since = since >= 12 and self.whole >= self.texts.get(name, ("", 0))[1]
+            self.held = self.held or not said_since
 
     def update(self, name, text, final):
         """Only words that were not known, or the end of those that were, make up for anything."""
@@ -249,6 +253,10 @@ class Broken(Erratic):
         if final and news:
             self.texts.pop(name, None)  # it may have been settled meanwhile
 
+    def type(self, text, ask):
+        self.held, self.whole = False, asyncio.get_running_loop().time()
+        self.session.typed(m.Typed(self.session.epoch, text, ask))
+
     async def reconnect(self):
         for name in list(self.texts):
             self.lose(name)
@@ -269,8 +277,8 @@ class Broken(Erratic):
         await asyncio.sleep(self.dice.choice([0, 5, 60]))
         for ask, text in ((900, "make it a pie chart"), (901, "make it a line chart")):
             self.fall_silent()
-            asked, self.held = len(self.model.asked), False
-            self.session.typed(m.Typed(self.session.epoch, text, ask))
+            asked = len(self.model.asked)
+            self.type(text, ask)
             await asyncio.sleep(15)
         told = "".join(str(vars(message)) for talk in self.model.asked[asked:] for message in talk.messages)
         unanswered = any(step.status == "sent" for step in self.session.steps.values())
@@ -298,8 +306,7 @@ class Broken(Erratic):
             elif what < 0.9:
                 ask += 1
                 self.fall_silent()
-                self.held = False
-                self.session.typed(m.Typed(self.session.epoch, dice.choice(ASKS), ask))
+                self.type(dice.choice(ASKS), ask)
             else:
                 self.show()
             if name not in self.texts:

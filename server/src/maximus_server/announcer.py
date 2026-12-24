@@ -179,7 +179,7 @@ class Announcer:
         if self.task is None or not self.task.announced:
             return  # the device does not know of it, and only needs an answer to its numbers
         began = self.task.began
-        alone = self._asks.is_newest(began)
+        alone = self._asks.is_alone(began)
         ends = began if alone else self._asks.closing
         if self._shown_ask is not None and not self._asks.is_over(ends):
             self._leave_shown()  # it is answered once the person has finished

@@ -239,7 +239,12 @@ def _refused(rest: str, no: str) -> tuple[set[str], str]:
         if first and not leads_on and _starts_anew(words, at, wants=wants):
             return result(at)
         found = verbs((bare,))
-        if found and first and may_be_wanted(no, words, at, uses=first in _USES, leads_on=leads_on):
+        again = bool(found & refused)
+        if (
+            found
+            and first
+            and may_be_wanted(no, words, at, uses=first in _USES, leads_on=leads_on, again=again)
+        ):
             unsure |= found
         elif first in _USES and not unsure and bare not in _EMPTY | _KINDS:
             named.append(bare)

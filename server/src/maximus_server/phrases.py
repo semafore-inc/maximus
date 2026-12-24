@@ -57,28 +57,31 @@ def spell_out(text: str) -> str:
 
 # ---- How far a "no" reaches
 
-#: "Don't forget to send it" asks for it.
+#: "Don't forget to send it" asks for it. Not "don't touch the waiting list or delete it".
 _NEGLECTS = re.compile(
-    r"\b(?:forget\w*|skip\w*|fail\w*|delay\w*|postpon\w+|miss|missing|neglect\w*|omit\w*|hesitat\w+|refus\w+|"
-    r"avoid\w*|stop|stopping|wait|waiting|(?:put|putting|hold|holding) (?:it |this |that )?(?:off|back|up))\b"
+    r"(?<!the )(?<!a )(?<!this )(?<!that )(?<!my )\b(?:"
+    r"(?:forget|skip|fail|delay|postpon|miss|neglect|omit|hesitat|refus|stop|wait)(?:e|ing|ping|ting)?"
+    r"|(?:put|putting|hold|holding)(?: it| this| that)? (?:off|back|up)"
+    r")(?: (?:it|this|that|me|on|about|from|with))?(?: to)?$"
 )
-_NEW_START = frozenset({"and", "then", "just", "please", "now", "so"})
 _MODAL = frozenset({"should", "must", "may", "might", "can", "could", "will", "would", "shall"})
 _GOVERNS = _MODAL | {"to", "that", "which", "who", "ever", "be", "gets", "get", "not", "don't"}
-_PAIRS = frozenset({"go", "try", "come"})  # "don't go and delete it" is one step
+_NEW_START = frozenset({"just", "please", "now", "so"})
 _PRONOUNS = frozenset({"it", "him", "her", "them", "this", "that", "me", "us", "you"})
-_WHOLE = frozenset(
-    {"it", "this", "that", "them", "these", "those", "anything", "anymore", "more", "again", "yet"}
-)
+#: "Don't change anything and send it": the thought is whole before "and". "Don't open it and send it" is not.
+_WHOLE = frozenset({"anything", "anybody", "anyone"})
+_IDLE = frozenset({"ask", "bother", "worry", "wait", "forget", "miss", "hesitate"})
 _PLACES = frozenset({"in", "on", "at", "under", "with", "for", "from"})
 #: After these comes "sending", never "send".
 _WANTS_ING = re.compile(
     r"^(?:without|avoid|refrain from|stop|quit|no|hold off|(?:wait|hold off|hold on).* (?:on|with))$"
 )
+_PUTS_OFF = re.compile(r"^(?:wait|hold)\b")
 _NO_SUBJECT = re.compile(r"^(?:nothing|nobody|no one|none|not (?:a single|one|any))$")
+#: Not "that email is not to be sent".
 _SOMEBODY_ELSE = re.compile(
-    r"\b(?:tell|ask|remind|warn|advise|email|mail|text|message) (?!me\b|you\b|yourself\b|maximus\b)"
-    r"(?:\w+ ){1,3}not to$"
+    r"(?<!the )(?<!that )(?<!this )(?<!my )(?<!a )\b(?:tell|ask|remind|warn|advise|email|mail|text|message) "
+    r"(?!me\b|you\b|yourself\b|maximus\b|that\b)(?:(?!is\b|are\b|was\b|were\b)\w+ ){1,3}not to$"
 )
 
 
@@ -93,29 +96,29 @@ def starts_after_a_pause(no: str, rest: str) -> bool:
     return _NO_SUBJECT.match(no) is not None and rest[:1] == "," and bool(following & set(PLAIN))
 
 
-def may_be_wanted(no: str, words: list[str], at: int, *, uses: bool, leads_on: bool) -> bool:
+def may_be_wanted(no: str, words: list[str], at: int, *, uses: bool, leads_on: bool, again: bool) -> bool:
     """Whether the verb at this place, some way after a "no", may as well be asked for.
 
-    ``uses`` is for "don't press ...", where a control may have a verb for its name, and ``leads_on`` for
-    "don't let ...", after which the thought is not complete at "it".
+    Only if something says so. "Don't open it and send it" refuses both. ``uses`` is for "don't press ...",
+    where a control may have a verb for its name, ``leads_on`` for "don't let ...", after which the thought is
+    not complete at "it", and ``again`` for a verb that was refused just before.
     """
+    no = no.strip()
+    no = no.strip()
     bare = [word.rstrip(",") for word in words[:at]]
-    if _NEGLECTS.search(" ".join(bare)):
+    if not uses and _NEGLECTS.search(" ".join(bare)):
         return True
-    if words[at].rstrip(",") not in PLAIN or not bare:
+    if words[at].rstrip(",") not in PLAIN or not bare or bare[-1] in _GOVERNS | {"or", "nor"}:
         return False
-    before = bare[-1]
-    if before in _GOVERNS:
-        return False
-    if _WANTS_ING.match(no):
+    if _WANTS_ING.match(no) or (_NO_SUBJECT.match(no) and not _MODAL & set(bare)):
         return True
-    if _NO_SUBJECT.match(no) and not _MODAL & set(bare):
-        return True
-    earlier = bare[-2] if len(bare) > 1 else ""
-    if before == "and":
-        return earlier not in _PAIRS and not (uses and earlier not in _WHOLE)
+    before, earlier = bare[-1], bare[-2] if len(bare) > 1 else ""
+    if before == "then":
+        return again or _PUTS_OFF.match(no) is not None
+    if before == "and" or (before == "just" and earlier == "and"):
+        whole = _WHOLE & set(bare) or _IDLE & set(bare[:2])
+        return bool(whole) or "instead" in words[at:]
     if before in _NEW_START:
-        governed = earlier in _GOVERNS or (leads_on and set(bare[1:-1]) <= _PRONOUNS)
-        return not governed
+        return not (earlier in _GOVERNS or (leads_on and set(bare[1:-1]) <= _PRONOUNS))
     listed = bool({"or", "nor"} & {word.rstrip(",") for word in words})
     return words[at - 1].endswith(",") and not listed and not uses and words[0] not in _PLACES

@@ -5,7 +5,8 @@ number it belongs to, also while the person is still speaking. A number that tur
 side talk is answered on its own with ``ignored``, and earlier work goes on under its own number.
 ``ignored`` may only name a number that was heard to its end. The end of work names the newest number
 that it was reported under. If that sentence was never finished, the device settles it once the person
-has stopped speaking.
+has stopped speaking. An end spares earlier words that are still being spoken, as when the person types
+meanwhile. They get an answer of their own once they are finished.
 """
 
 from __future__ import annotations
@@ -60,6 +61,7 @@ class Asks:
         self._sent = 0  # the newest number that a task or step named
         self._carried: frozenset[int] = frozenset()  # all of those. The end of the work settles them
         self._ended = 0  # this number and all before it are settled, because the work ended
+        self._spared: frozenset[int] = frozenset()  # of those, the ones that were still being spoken
         self._told: frozenset[int] = frozenset()  # the device knows that these were heard
         self._unnumbered: _Unnumbered | None = None
 
@@ -111,11 +113,13 @@ class Asks:
         """
         over = (n for n, ask in self._numbers.items() if ask.over and ask.ours is False and not ask.lost)
         answered = (self._ignored - self._again) | self._carried
-        return tuple(sorted(n for n in over if n > self._ended and n not in answered))
+        open_ones = (n for n in over if n > self._ended or n in self._spared)
+        return tuple(sorted(n for n in open_ones if n not in answered))
 
-    def is_newest(self, number: int | None) -> bool:
-        """Whether the device has given no newer number."""
-        return max(self._numbers, default=0) <= (number or 0)
+    def is_alone(self, number: int | None) -> bool:
+        """Whether the device has given no newer number, and waits for nothing on an earlier one."""
+        earlier = (n for n, ask in self._numbers.items() if n < (number or 0) and ask.ours is not False)
+        return max(self._numbers, default=0) <= (number or 0) and all(map(self.is_settled, earlier))
 
     def is_over(self, number: int | None) -> bool:
         """Whether this number was heard to its end."""
@@ -160,11 +164,16 @@ class Asks:
             self._unnumbered = replace(early, ours=ours)
 
     def _claim(self, utterance: str) -> bool:
-        """Gives an utterance the oldest number that has no words yet."""
-        silent = [n for n, ask in self._numbers.items() if ask.utterance is None and not ask.over]
-        if silent:
-            self._put({min(silent): replace(self._numbers[min(silent)], utterance=utterance, lost=False)})
-        return bool(silent)
+        """Gives an utterance the oldest number that has no words yet.
+
+        If only numbers are left whose speech was cut off before its first word, it is what the person says
+        next, so it makes up for all of them.
+        """
+        silent = [n for n, a in self._numbers.items() if a.utterance is None and not a.over]
+        fresh = [n for n in silent if not self._numbers[n].lost]
+        mine = [min(fresh)] if fresh else silent
+        self._put({n: replace(self._numbers[n], utterance=utterance, lost=False) for n in mine})
+        return bool(mine)
 
     def opened(self, number: int, now: float) -> None:
         """New speech started. Its words come later, or have just begun to."""
@@ -216,6 +225,11 @@ class Asks:
         self._put({n: replace(ask, ours=None) for n, ask in mine.items() if not self.is_settled(n)})
         if self._unnumbered is not None and self._unnumbered.utterance == utterance:
             self._unnumbered = replace(self._unnumbered, ours=None)
+
+    def finish_spared(self, utterance: str) -> None:
+        """Words end that were still being spoken at the end of the work. Nothing came of them after it."""
+        mine = [n for n in self.numbers_of(utterance) if n in self._spared]
+        self._put({n: replace(self._numbers[n], ours=False, over=True, lost=False) for n in mine})
 
     def inherit(self, old: str, new: str) -> None:
         """A sentence that was given up goes on after all, under another name."""
@@ -299,7 +313,16 @@ class Asks:
 
     def ended(self, number: int | None) -> None:
         """The device was told that the work is done or has failed."""
-        self._ended = max(self._ended, number or 0)
+        if (number or 0) > self._ended:
+            earlier = {n: ask for n, ask in self._numbers.items() if n < (number or 0)}
+            self._spared = frozenset(
+                n
+                for n, ask in earlier.items()
+                if ask.utterance is not None
+                and not (ask.over or ask.lost)
+                and (n in self._spared or not self.is_settled(n))
+            )
+            self._ended = number or 0
         self._carried = frozenset()
 
     def dropped(self) -> None:

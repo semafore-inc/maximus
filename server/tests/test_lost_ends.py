@@ -299,6 +299,101 @@ def test_a_settled_sentence_without_an_end_does_not_take_the_next_one_along():
     assert s.actions[-1]["ask"] == 3
 
 
+# ---- Which words count as the person's next words
+
+
+async def lose_silent_requests(s, count):
+    for _ in range(count):
+        s.ask += 1
+        s.session.control(m.Control(1, "asked", s.ask))
+    await break_off(s)
+
+
+@pytest.mark.parametrize("count", [1, 2, 3])
+def test_a_sentence_after_several_lost_requests_without_words_is_read(count):
+    async def scene(s):
+        await s.say("sort the list")
+        await asyncio.sleep(1)
+        await lose_silent_requests(s, count)
+        await asyncio.sleep(5)
+        await s.say("open the settings", utterance="u2")
+
+    s = play(scene, ["wait"], then=CLICK, seconds=20)
+    assert s.labels[-1:] == ["General"]
+
+
+@pytest.mark.parametrize("gap", [10, 11.5])
+@pytest.mark.parametrize("first", [0.05, 1.0, 3.0])
+def test_a_whole_sentence_counts_although_an_older_one_falls_silent_after_it(gap, first):
+    async def scene(s):
+        await s.say("and then click", final=False)
+        await asyncio.sleep(gap)
+        await s.say("open the settings", utterance="u2")
+
+    s = play(scene, then=CLICK, first=first, seconds=60)
+    assert "General" in s.labels
+    assert not s.session._way_out.held
+
+
+def test_a_sentence_from_before_the_lost_end_does_not_make_up_for_it():
+    """The empty end comes after the typed sentence, so there may have been more words after it, too."""
+
+    async def scene(s):
+        await s.say("but not that", final=False)
+        s.type("open the settings")
+        await asyncio.sleep(0.05)
+        s.session.heard(m.WordUpdate("u1", "", True))
+        s.sent = len(s.actions)
+
+    s = play(scene, then=CLICK, first=0.5, seconds=60)
+    assert s.session._way_out.held
+    assert len(s.actions) == s.sent
+
+
+def test_a_sentence_for_somebody_else_does_not_make_up_for_an_older_one():
+    async def scene(s):
+        await s.say("open the settings", final=False)
+        await asyncio.sleep(5)
+        await s.say("not yet", utterance="u2")
+
+    s = play(scene, ["wait", "ignore"], then="wait", seconds=300)
+    assert s.states[-1][0] in ("asking", "failed")
+
+
+@pytest.mark.parametrize("numbered", [True, False])
+@pytest.mark.parametrize("cut", ["empty end", "connection"])
+def test_the_end_of_an_older_sentence_says_nothing_new(numbered, cut):
+    async def scene(s):
+        s.ask = 0 if numbered else None
+        await s.say("sort the list", final=False, gap=0.05)
+        await s.say("and then stop", utterance="u2", final=False, gap=0.05)
+        if cut == "connection":
+            await break_off(s)
+        else:
+            s.session.heard(m.WordUpdate("u2", "", True))
+        s.sent = len(s.actions)
+        await asyncio.sleep(1)
+        s.session.heard(m.WordUpdate("u1", "sort the list", True))
+        assert s.session._way_out.held
+
+    clicks = [f'click {n * 90} 5 button "B{n}"' for n in range(1, 11)]
+    s = play(scene, clicks, first=0.3, seconds=3)
+    assert len(s.actions) == s.sent
+
+
+@pytest.mark.parametrize("sound", ["um", "uh well", "Hey", "hello"])
+def test_a_sound_or_a_greeting_releases_nothing_yet(sound):
+    async def scene(s):
+        await s.say("make it a bar chart", final=False, gap=0.05)
+        await break_off(s)
+        await s.say(sound, utterance="u2", final=False)
+        assert s.session._way_out.held
+        await s.say(f"{sound} open the settings", utterance="u2")
+        assert not s.session._way_out.held
+
+    play(scene, then=CLICK, seconds=5)
+
+
 def test_only_one_place_sends_steps_and_task_messages():
     source = pathlib.Path(maximus_server.__file__).parent
     senders = {

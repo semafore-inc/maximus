@@ -212,6 +212,7 @@ def test_a_polite_stop_ends_the_work(words):
         "stop deleting things",
         "send it but don't delete it",
         "don't send or delete it",
+        "don't close it and delete it",
     ],
 )
 def test_a_refusal_covers_every_risky_verb_in_its_clause(said):

@@ -109,11 +109,12 @@ Messages between the server and the device follow the [contract](../contract/REA
   They block too much rather than too little, and are only a backstop behind the model and the question on the device.
 - **Where the words do not settle it, the model decides, with a second look.** In "don't save, just close it", "save" is
   refused, but "close" may be wanted. The first such step is held, the model is told to read the words again, and only
-  what it then writes again is sent.
+  what it writes again in its next answer is sent. "Don't open it and delete it" refuses both.
 - **Half a sentence never becomes a whole one.** If the end does not come, because of a lost connection, a gap, silence or
   an empty end, the server asks for it again. That request gets only `asking` or `failed`, and earlier work gets no step
-  either until the person says something new. An empty update is not something new. One place checks this for everything
-  that is sent. What an unfinished sentence named, such as deleting, has to be asked for again.
+  either until the person says something new. An empty update, "um", "thanks" or the end of another sentence that was
+  known already is not something new. A whole sentence that began after the unfinished one is. One place checks this for
+  everything that is sent. What an unfinished sentence named, such as deleting, has to be asked for again.
 - **Side talk covers only what the model has read.** If the sentence goes on, or gets a "wait", it is read again as a
   whole.
 - **Some steps wait for the end of the sentence,** such as sending, closing or deleting, and everything that presses
