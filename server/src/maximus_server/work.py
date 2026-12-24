@@ -125,7 +125,7 @@ class Worker(Prover):
             return None
         # A picture from the middle of the typing shows a part of the text, and the model would add the rest.
         delay = max(0.0, min(due), self._asks.wait_for_number(now), self._until_seen(now, typed=True))
-        if self.frames.seen <= self._seen_before:
+        if not self._has_current_picture():
             delay = max(delay, self.task.started + self.options.first_picture - now)
         return delay
 

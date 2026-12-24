@@ -170,6 +170,10 @@ class State(Announcer):
             )
         )
 
+    def _has_current_picture(self) -> bool:
+        """Whether the newest picture is from this request. Between two, the screen may have been off."""
+        return self.frames.seen > self._seen_before
+
     def _shows(self, step: Step) -> bool:
         latest = self.frames.latest
         # Pictures from before the step ended may still be on their way. With 0, the device has shown

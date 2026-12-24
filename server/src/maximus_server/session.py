@@ -16,21 +16,21 @@ from . import messages as m
 from .announcer import short_title
 from .asking import asks_for_something
 from .conversation import Conversation
+from .feed import Feed
 from .hearing import KEEP, Judgement, Relation, wants_nothing
 from .joining import Joined, Part, alone_if_it_stops
-from .listener import UNHEARD, Listener
+from .listener import UNHEARD
 from .prompt import ACTION_PROMPT
 from .refusals import named_verbs, negated_verbs
 from .rules import may_limit, plain
 from .runtime import Runtime
-from .seeing import Frame
 from .tasks import Task
 
 #: How soon after a new connection the device repeats the numbers that are still open.
 AGAIN_S = 0.5
 
 
-class LiveSession(Listener):
+class LiveSession(Feed):
     """See the module text."""
 
     _resumed: float = -1.0  # when the person last let us go on
@@ -197,24 +197,6 @@ class LiveSession(Listener):
             self._asks.complete(typed.ask)
         self._take_words(m.WordUpdate(name, typed.text, True, epoch=typed.epoch), typed=True)
 
-    def picture(self, frame: Frame, *, arrival: int | None = None) -> None:
-        """A new picture of the screen. ``arrival`` is from ``frames.arrive()``, if it came some time ago."""
-        display = self._displays.pop(frame.number, frame.display)
-        if not self.frames.add(replace(frame, display=display), arrival):
-            return
-        self._blind = 0
-        if self._look_after is not None and self.frames.seen > self._look_after:
-            self._look_after = None
-        self._maybe_check()
-        self._wake.set()
-
-    def screen_info(self, info: m.ScreenInfo) -> None:
-        """Which display the next picture shows."""
-        self.adopt_epoch(info.epoch)
-        self.frames.set_display(info.frame, info.display)
-        if info.epoch == self.epoch:
-            self._displays = {**dict(list(self._displays.items())[-8:]), info.frame: info.display}
-
     def pointer(self, point: m.Pointer) -> None:
         """Where the person's own pointer is."""
         self.adopt_epoch(point.epoch)
@@ -336,6 +318,7 @@ class LiveSession(Listener):
             self._briefing.note(
                 "The person pressed Stop. That request is over. Its last step may be half done."
             )
+        self._confirm()  # with the new epoch
 
     def stop_talking(self) -> None:
         """Ends spoken output only. The first version does not speak, so there is nothing to end."""
@@ -412,6 +395,7 @@ class LiveSession(Listener):
         self._close_turn()
         self._stop_timers()
         self._listen_until(None)
+        self._leave_view()
         self._working = self._checking = self._tidying = False
         self._drop_queue("the connection was lost")
 
@@ -732,7 +716,7 @@ class LiveSession(Listener):
             self._briefing.know_finished(update.utterance)
 
     def _open_task(self, update: m.WordUpdate) -> None:
-        latest = self.frames.latest if self.frames.seen > self._seen_before else None
+        latest = self.frames.latest if self._has_current_picture() else None
         left, self._left = self._left, None
         task = Task(
             self._ids.task(),

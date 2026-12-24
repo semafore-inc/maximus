@@ -15,12 +15,14 @@ TASK = "maximus.task"
 ACTION = "maximus.action"
 SAY = "maximus.say"
 READY = "maximus.ready"
+SEEN = "maximus.seen"
 
 RESULT_TRACK = "maximus.result"
 CONTROL_TRACK = "maximus.control"
 TYPED_TRACK = "maximus.typed"
 POINTER_TRACK = "maximus.pointer"
 SCREEN_INFO_TRACK = "maximus.screen"
+VIEW_TRACK = "maximus.view"
 WORDS_TRACK = "maximus.words"
 HELLO_TRACK = "maximus.hello"
 SCREEN_TRACK = "screen"
@@ -31,6 +33,10 @@ DRAW_KINDS = frozenset({"point", "highlight", "circle", "arrow", "note", "clear"
 INPUT_KINDS = frozenset({"click", "double_click", "right_click", "drag", "scroll", "type", "key", "open_app"})
 STATUSES = frozenset({"done", "denied", "refused", "stale", "cancelled", "failed", "unknown"})
 CONTROLS = frozenset({"stop", "takeover", "resume", "clear_memory", "asked"})
+
+#: What the device sends pictures for.
+LIVE, REQUEST, OFF = "live", "request", "off"
+VIEWS = frozenset({LIVE, REQUEST, OFF})
 
 MAX_TYPED_CHARS = 8000
 MAX_ID_CHARS = 128
@@ -151,6 +157,14 @@ class ScreenInfo:
 
 
 @dataclass(frozen=True)
+class View:
+    """What the device sends pictures for from now on: ``live``, ``request`` or ``off``."""
+
+    epoch: int
+    view: str
+
+
+@dataclass(frozen=True)
 class Word:
     """One word and, when known, the moment it was spoken on the device's clock."""
 
@@ -254,6 +268,11 @@ def ready_message(epoch: int, resume: str, resumed: bool, *, voice: bool) -> dic
     return {"v": VERSION, "epoch": epoch, "resume": resume, "resumed": resumed, "voice": voice}
 
 
+def seen_message(epoch: int, frame: int) -> dict[str, Any]:
+    """``maximus.seen``: the newest picture that arrived in the live view."""
+    return {"v": VERSION, "epoch": epoch, "frame": frame}
+
+
 # ---- device to server ------------------------------------------------------------------------
 
 
@@ -347,6 +366,12 @@ def parse_screen(value: Any) -> ScreenInfo:
     """``maximus.screen``."""
     body, epoch = _envelope(value)
     return ScreenInfo(epoch, _whole(body, "frame"), _whole(body, "display"))
+
+
+def parse_view(value: Any) -> View:
+    """``maximus.view``."""
+    body, epoch = _envelope(value)
+    return View(epoch, _one_of(body, "view", VIEWS))
 
 
 def parse_words(value: Any) -> WordUpdate:
