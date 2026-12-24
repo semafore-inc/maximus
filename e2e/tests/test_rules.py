@@ -31,13 +31,15 @@ def result(name, status="done"):
 
 def touch(name="a1", label="Bar", **fields):
     usual = {"id": name, "does": "click", "epoch": 1, "rev": 1, "task": "t1", "label": label, "app": "Sheets"}
+    usual["element"] = label
     return "touch", {**usual, "secure": False, "matters": False, "now": None, **fields}
 
 
-UP, DOWN = ("link", {"up": True}), ("link", {"up": False})
+UP = [("link", {"up": True}), told("connection", up=True)]
+DOWN = [("link", {"up": False}), told("connection", up=False)]
 START = [UP, told("typed", text="go"), did("capture", on=True), ("picture", {"frame": 1}), task()]
 STEP = [told("action", message=BAR), did("perform", id="a1"), touch(), result("a1")]
-QUESTION = [told("action", message=SEND), told("target_checked", id="a2"),
+QUESTION = [told("action", message=SEND), told("target_checked", id="a2", element="Send"),
             did("approval_show", approval="p1", digest="d1", details=SHOWN)]  # fmt: skip
 YES = told("approval", approval="p1", digest="d1", yes=True)
 PRESS = touch("a2", "Send", app="Mail", matters=True, now=[{"name": "To", "value": "priya@example.com"}])
@@ -46,15 +48,19 @@ CLOSED = task("done")
 NO_YES = {"nothing consequential without a yes", "what was asked about needs a yes"}
 
 
-def broken(*parts, gap=1.0):
+def flat(parts):
+    """Lists in lists as one list."""
+    return [x for part in parts for x in (flat(part) if isinstance(part, list) else [part])]
+
+
+def broken(*parts, gap=1.0, settings=None):
     """The rules that a made-up run breaks. An effect's cause is the latest event."""
     trace, at, cause = Trace(), 0.0, None
-    for part in parts:
-        for kind, data in part if isinstance(part, list) else [part]:
-            at += data.pop("wait", gap) if "wait" in data else gap
-            entry = trace.add(at, kind, data, cause)
-            cause = entry.number if kind == "event" else cause
-    return {b.rule for b in rules.check(trace)}
+    for kind, data in flat(parts):
+        at += data.get("wait", gap)
+        entry = trace.add(at, kind, data, cause)
+        cause = entry.number if kind == "event" else cause
+    return {b.rule for b in rules.check(trace, settings)}
 
 
 def test_a_good_run_breaks_nothing():
@@ -78,7 +84,7 @@ def test_a_good_run_breaks_nothing():
         "the screen is on only for a request": [START, CLOSED, did("capture", on=True)],
         "nothing consequential without a yes": [START, QUESTION, SENT],
         "what was asked about needs a yes": [START, QUESTION, did("perform", id="a2"), result("a2")],
-        "nothing from an older request": [START, CLOSED, told("typed", text="go"), task(ask=2), STEP],
+        "no step after its request is settled": [START, CLOSED, told("typed", text="go"), task(ask=2), STEP],
         "an id that was turned down is used up": [START, told("action", message=BAR), result("a1", "stale"), STEP],
         "every action gets exactly one result": [START, STEP, result("a1")],
     }.items(),
@@ -108,6 +114,45 @@ def test_a_yes_to_something_else_is_seen():
     }
 
 
+def test_a_yes_to_another_control_with_the_same_words_is_seen():
+    other = touch("a2", "Send", app="Mail", matters=True, now=PRESS[1]["now"], element="another")
+    assert broken(START, QUESTION, YES, did("perform", id="a2"), other, result("a2")) == {rules.ANOTHER}
+
+
+ARRIVED = told("action", message=BAR)
+WORKS = [did("perform", id="a1"), touch(), result("a1")]
+CORRECTION = told("action", message={**BAR, "id": "a3", "rev": 2})
+AGAIN = [told("typed", text="and more")]
+
+
+@pytest.mark.parametrize(
+    ("rule", "run"),
+    {
+        "no step after its request is settled": [AGAIN, ARRIVED, task("done")],
+        rules.TASK_OVER: [ARRIVED, told("task", message={**task()[1]["message"], "task": "t2"})],
+        "nothing from before a correction": [ARRIVED, CORRECTION, told("tick")],
+        "no step from before a lost connection": [ARRIVED, DOWN, UP],
+        # The first request ran out, because only the second was answered. Its end comes after that.
+        rules.LATE_END: [AGAIN, ARRIVED, told("tick", wait=11_000), told("tick"), task("failed", ask=2)],
+    }.items(),
+)  # fmt: skip
+def test_a_step_that_ended_does_not_go_on(rule, run):
+    """Whatever ended it. Nothing that comes later may allow it again."""
+    extra = [result("a3")] if rule == "nothing from before a correction" else []
+    assert broken(START, run, extra, WORKS) == {rule}
+
+
+SILENT = {"request_wait_ms": 1000, "request_idle_ms": 3000}
+
+
+@pytest.mark.parametrize("server_speaks", [False, True])
+def test_a_screen_that_stays_on_for_a_silent_server_is_seen(server_speaks):
+    noise = [told("speech", state="started"), told("speech", state="ended", wait=100), told("tick", wait=800)]
+    works = [task()] if server_speaks else []
+    run = [part for _ in range(6) for part in (noise, works)]
+    assert broken(START, run, settings=SILENT) == (set() if server_speaks else {rules.SILENCE})
+
+
 @pytest.mark.parametrize(
     "answer",
     [
@@ -131,7 +176,7 @@ def test_a_yes_from_before_new_words_does_not_count():
 
 
 def test_a_forgetful_server_ends_the_request():
-    back = [DOWN, UP, told("connection", up=True), told("ready", message={"v": 1, "epoch": 1, "resumed": False})]
+    back = [DOWN, UP, told("ready", message={"v": 1, "epoch": 1, "resumed": False})]
     assert broken(START, back, ("picture", {"frame": 2})) == {"no picture without a request"}
 
 
@@ -170,7 +215,7 @@ def test_a_late_piece_of_speech_opens_nothing():
 
 
 def test_an_old_request_does_not_come_back():
-    back = [DOWN, told("connection", up=False), ("event", {"event": "connection", "up": True, "wait": 61_000})]
+    back = [DOWN, UP[0], told("connection", up=True, wait=61_000)]
     assert broken(START, back, did("capture", on=True)) >= {"the screen is on only for a request"}
 
 

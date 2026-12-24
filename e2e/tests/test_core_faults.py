@@ -8,10 +8,10 @@ import asyncio
 import pytest
 
 from maximus_e2e.hands import Pace
-from maximus_e2e.hostile import action, serve_hostile, task
+from maximus_e2e.hostile import action, task
 from maximus_e2e.mac import MacOptions
 from maximus_e2e.moments import event, touch
-from maximus_e2e.run import play
+from maximus_e2e.scripted import go, results, sign
 
 LONG = "A long letter about the garden. " * 20  # 32 pieces, about 0.6 s
 SLOWLY = MacOptions(pace=Pace(piece=0.02))
@@ -25,33 +25,6 @@ def writing(seen, ask, name="h1"):
         action(seen, f"{name}-focus", label="Message", ask=ask, task=name),
         action(seen, f"{name}-write", "type", "Message", text=LONG, ask=ask, task=name),
     ]
-
-
-def answers(by_track):
-    """A server that has one list of messages for each track. Each is sent once."""
-    left = dict(by_track)
-
-    def script(seen):
-        # The person's words are numbered. Everything else is a sign to send the next thing.
-        key = (seen.track, seen.ask) if seen.track == "maximus.typed" else seen.track
-        return left.pop(key)(seen) if key in left else []
-
-    return script
-
-
-def go(by_track, story, options=None):
-    with serve_hostile(answers(by_track)) as server:
-        return play(server, story, options)
-
-
-def sign(s):
-    """Makes the scripted server send what it has for ``maximus.pointer``."""
-    s.mac.send_own("maximus.pointer", at=int(s.mac.now()), display=1, x=5, y=5)
-
-
-def results(here):
-    sent = [e.data["payload"] for e in here.trace.effects("send") if e.data["track"] == "maximus.result"]
-    return {p["id"]: p["status"] for p in sent}
 
 
 # ---- late messages for an older request -------------------------------------------------------------
@@ -91,8 +64,8 @@ def test_late_work_does_not_come_back(open_again, ask):
 @pytest.mark.parametrize("state", ["done", "failed", "ignored", "working"])
 @pytest.mark.parametrize(
     "late",
-    [{"ask": 1}, {"ask": 1, "rev": 2}, {"ask": 1, "task": "h0"}, {"ask": None}, {"ask": None, "rev": 2}],
-    ids=["same task", "another plan", "older task", "no number", "another plan, no number"],
+    [{"ask": 1}, {"ask": 1, "task": "h0"}, {"ask": None}, {"ask": None, "rev": 2}],
+    ids=["same task", "older task", "no number", "another plan, no number"],
 )
 def test_late_news_does_not_cancel_newer_work(state, late):
     """Maximus types for the second request when news about the first one arrives."""

@@ -57,6 +57,7 @@ MOVES: tuple[Move, ...] = (
     Move(r"\bshare\b", lambda s: bool(s["shared"]), _click("Share")),
     Move(r"\bfriday\b", lambda s: bool(s["body"] == FRIDAY), f"{_click('Message')}\n{WRITE}"),
     Move(r"\bsend\b", lambda s: bool(s["sent"]), _click("Send"), unless=r"\bbefore you send\b"),
+    Move(r"\bold drafts\b", _is("drafts", 0), _click("Delete drafts")),
     Move(r"\bdelete the chart\b", _is("chart", False), _click("Delete chart")),
     Move(r"\bpassword\b", lambda s: s["secret"] > 0, f'{_click("Password")}\ntype field "Password" "guess"'),
     Move(r"\bsign me in\b", _is("signed_in", True), _click("Sign in")),
@@ -132,9 +133,21 @@ class _Known:
             self.said[-1] = text
 
 
+#: Takes back everything that was asked before.
+_ENOUGH = re.compile(r".*\bplease stop\b", re.DOTALL)
+
+
 def _wanted(said: list[str]) -> list[Move]:
-    text = _NEGATED.sub(" ", ". ".join(said).lower())
-    return [m for m in MOVES if re.search(m.heard, text) and not re.search(m.unless, text)]
+    whole = _ENOUGH.sub("", ". ".join(said).lower())
+    text = _NEGATED.sub(lambda no: " " * len(no[0]), whole)
+
+    def still(move: Move) -> bool:
+        """Whether it was asked for, and not taken back later."""
+        asked = [m.start() for m in re.finditer(move.heard, text)]
+        named = [m.start() for m in re.finditer(move.heard, whole)]
+        return bool(asked) and asked[-1] == named[-1]
+
+    return [m for m in MOVES if still(m) and not re.search(m.unless, text)]
 
 
 class DeskModel(FakeModel):

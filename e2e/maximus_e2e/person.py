@@ -21,6 +21,7 @@ class Person:
     def __init__(self, mac: Mac) -> None:
         self.mac = mac
         self._said = 0
+        self._speaking = False
 
     def _note(self, what: str) -> None:
         self.mac.trace.add(self.mac.now(), "person", {"does": what})
@@ -38,6 +39,7 @@ class Person:
         self._note(f"says: {text}")
         begin = int(self.mac.now())
         said = speak(text, start=begin, utterance=f"u{self._said}", word_ms=word_ms, end_ms=end_ms)
+        self._speaking = True
         self.mac.tell({"event": "speech", "state": "started"})
         moments: list[tuple[int, int, Any]] = [(u.at, 1, u.update) for u in said]
         for word in said[-1].update.words:
@@ -58,7 +60,18 @@ class Person:
             "maximus.words", utterance=update.utterance, text=update.text, final=update.final, words=words
         )
         if update.final:
-            self.mac.tell({"event": "speech", "state": "ended"})
+            self._hush()
+
+    def _hush(self) -> None:
+        self._speaking = False
+        self.mac.tell({"event": "speech", "state": "ended"})
+
+    def make_noise(self, seconds: float = 0.1) -> None:
+        """The microphone hears something without words. While somebody speaks, it is a part of that."""
+        if not self._speaking:
+            self._speaking = True
+            self.mac.tell({"event": "speech", "state": "started"})
+            self.mac.after(seconds, self._hush)
 
     def type(self, text: str) -> None:
         """Types to Maximus."""

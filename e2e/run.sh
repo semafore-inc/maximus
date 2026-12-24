@@ -2,7 +2,7 @@
 # Runs everything: the checks, all scenarios, the random scenarios and the measurement. Stops at the first failure.
 #   SCENARIOS  how many random scenarios (default 1000)
 #   SEED       their seed (default: a new one, which is printed)
-#   WORKERS    how many tests at the same time (default 8). Too many make the timing wrong.
+#   WORKERS    how many processes at the same time (default 4). Too many make the timing wrong.
 #   PYTHON     the Python that makes the environment, 3.11 or newer (default python3)
 set -eu
 cd "$(dirname "$0")"
@@ -21,10 +21,10 @@ step "Check the code"
 .venv/bin/mypy
 
 step "Scenarios"
-.venv/bin/pytest -n "${WORKERS:-8}"
+.venv/bin/pytest -n "${WORKERS:-4}"
 
 step "Random scenarios"
-.venv/bin/python -m maximus_e2e.scenarios --count "${SCENARIOS:-1000}" ${SEED:+--seed "$SEED"}
+.venv/bin/python -m maximus_e2e.scenarios --count "${SCENARIOS:-1000}" --processes "${WORKERS:-4}" ${SEED:+--seed "$SEED"}
 
 step "Delays"
 .venv/bin/python -m maximus_e2e.delays

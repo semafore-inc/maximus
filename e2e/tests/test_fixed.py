@@ -188,3 +188,40 @@ def test_new_words_are_not_forgotten_when_an_old_sentence_ends(server_for):
         await s.finished(25)  # a hang lasts longer than a minute, a busy computer needs a few seconds
 
     assert often(server_for("good"), one) == 100
+
+
+def test_side_talk_right_after_typing_does_not_lose_the_request(run):
+    async def story(s):
+        s.person.type("make it a line chart")
+        await s.finished(8)
+        s.person.type("turn it red")  # waits for a new picture, which takes up to a second
+        await s.person.say("Hey Sam", word_ms=100)
+        await s.finished(8)
+
+    assert run(story).mac.state["color"] == "Red"
+
+
+def test_side_talk_while_the_last_step_is_checked_does_not_block(run):
+    async def story(s):
+        talks = []
+        # The picture of the finished step comes after "Hey" and before "Hey Sam".
+        s.when(event("performed"), lambda: talks.append(asyncio.create_task(s.person.say("Hey Sam", word_ms=800))))
+        s.person.type("make it a line chart")
+        await s.until(lambda: talks)
+        await talks[0]
+        await s.finished(8)
+
+    run(story)
+
+
+def test_a_noise_right_after_never_mind_does_not_keep_the_question(run):
+    async def story(s):
+        s.person.type("send it")
+        await s.until(lambda: s.mac.question)
+        s.person.type("never mind")
+        s.mac.tell({"event": "speech", "state": "started"})  # before the server can answer
+        await asyncio.sleep(0.3)
+        s.mac.tell({"event": "speech", "state": "ended"})
+        await s.until(lambda: s.mac.question is None, 9)
+
+    run(story, "quick")

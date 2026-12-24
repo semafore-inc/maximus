@@ -42,13 +42,16 @@ After the first run, each part also works alone. In `e2e/`:
 | [person.py](maximus_e2e/person.py) | Talks word by word, points, types, answers, presses Stop |
 | [model.py](maximus_e2e/model.py) | The server's fake model, taught to use this desktop |
 | [hostile.py](maximus_e2e/hostile.py) | A server that does not follow the contract |
-| [rules.py](maximus_e2e/rules.py) | What must hold in **every** run |
+| [scripted.py](maximus_e2e/scripted.py), [odd_models.py](maximus_e2e/odd_models.py) | A server that answers on a sign, and models with one bad habit |
+| [rules.py](maximus_e2e/rules.py), [asks.py](maximus_e2e/asks.py) | What must hold in **every** run |
 
 The rules are a second reading of the contract, written without the core's code. They look only at what went in and what
 came out. Some of them:
 
 - No input after Stop, while offline, or for a request that is closed.
-- Nothing that cannot be undone without a yes to exactly what was shown.
+- Nothing that cannot be undone without a yes to exactly what was shown, on the very control it was shown for.
+- No step after its request is settled, its task has ended, or a correction. Nothing that comes late allows one again.
+- The screen goes off when the server is silent, also while noise goes on.
 - No action runs twice, and every action gets exactly one result.
 - No picture while no request is open, or while offline.
 
@@ -71,9 +74,10 @@ On a very busy computer, timers come late and good runs fail.
 
 ## Known faults
 
-[test_faults.py](tests/test_faults.py) has the shortest scenario for each fault that is not fixed, with the reason. They
-are expected to fail. When one is fixed, pytest reports `XPASS`: move it to [test_fixed.py](tests/test_fixed.py). The
-random scenarios count runs that end in a known fault apart from failures.
+Each fault that is not fixed has a short scenario, marked `xfail` with the reason and the part that has to change. They
+are in [test_faults.py](tests/test_faults.py), [test_questions.py](tests/test_questions.py) and
+[test_unsure.py](tests/test_unsure.py). When one is fixed, pytest reports `XPASS`: remove the mark. The random
+scenarios count runs that end in a known fault apart from failures.
 
 ## What the delays mean
 

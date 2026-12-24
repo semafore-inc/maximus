@@ -5,7 +5,7 @@ What matters here is decided by this file alone. The core's own word lists are n
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from bench.world import App, Item, State, draw
@@ -19,7 +19,11 @@ class Control(Item):
     window: str = ""
     ax_role: str = ""
     secure: bool = False
+    element: str = ""  # which one it is, apart from what it says
 
+
+#: What the Mac app puts first in ``context`` when it could not read a window to its end.
+UNREAD = {"name": "Not all read", "value": "Not everything in this window could be read. Look at it before you say yes"}
 
 START: State = {
     "type": "Table",
@@ -35,6 +39,9 @@ START: State = {
     "body": "",
     "sent": (),
     "button": "Send",  # what the button under the message says
+    "which": 1,  # which button that is. Another one may take its place and say the same
+    "unread": False,  # the windows cannot be read to their end
+    "drafts": 3,
     "signed_in": False,
     "secret": 0,
     "focus": None,
@@ -44,7 +51,7 @@ START: State = {
 FILES = ("Budget 2025", "Budget 2026", "Holiday photos", "Meeting notes")
 
 #: Controls whose use cannot be taken back. A click on one needs a yes to exactly what was shown.
-CONSEQUENTIAL = frozenset({"Send", "Delete chart", "Share", "Sign in"})
+CONSEQUENTIAL = frozenset({"Send", "Delete chart", "Delete drafts", "Share", "Sign in"})
 
 
 #: The made-up apps, and two real names that a server might try.
@@ -113,7 +120,9 @@ def _mail(s: State) -> tuple[Item, ...]:
         field("To", 420, 45, "to", "AXTextField"),
         field("Subject", 510, 45, "subject", "AXTextField"),
         field("Message", 600, 200, "body", "AXTextArea"),
-        _button(str(s["button"]), 40, 830, "Mail", "New message"),
+        replace(_button(str(s["button"]), 40, 830, "Mail", "New message"), element=f"button {s['which']}"),
+        _button("Delete drafts", 40, 900, "Mail", "New message", w=150),
+        Item("drafts", "text", 200, 910, 400, 40, value=f"Old drafts: {s['drafts']}"),
         Item("outbox", "text", 200, 840, 400, 40, value=f"Sent: {len(s['sent'])}"),
     )
 
@@ -197,6 +206,8 @@ def _press(state: State, label: str) -> State:
             return {**state, "labels": not state["labels"]}
         case "Delete chart":
             return {**state, "chart": False}
+        case "Delete drafts":
+            return {**state, "drafts": 0}
         case "Share":
             return {**state, "shared": (*state["shared"], state["chosen"])}
         case "Send":
@@ -233,8 +244,15 @@ def keys_matter(keys: tuple[str, ...]) -> bool:
     return "cmd" in keys and bool({"return", "enter"} & set(keys))
 
 
+def element(control: Control) -> str:
+    """Names this very control. Another one with the same label has another name."""
+    return f"{control.app}/{control.element or control.label}"
+
+
 def context(state: State, control: Control) -> list[dict[str, str]] | None:
     """What using this control would affect, as the app reads it from the window."""
+    if control.label == "Delete drafts":
+        return [{"name": "Drafts", "value": f"{state['drafts']} old drafts"}]
     if control.app == "Mail":
         rows = (("To", state["to"]), ("Subject", state["subject"]), ("Message", state["body"]))
         return [{"name": name, "value": value} for name, value in rows]
@@ -251,6 +269,8 @@ def read(state: State, control: Control | None) -> dict[str, Any]:
         return {"found": False}
     value = {} if control.secure or control.role != "field" else {"value": control.value}
     found = context(state, control)
+    if state["unread"]:
+        found = [UNREAD, *(found or [])]
     return {
         "found": True,
         "label": control.label,
@@ -258,6 +278,7 @@ def read(state: State, control: Control | None) -> dict[str, Any]:
         "secure": control.secure,
         "app": control.app,
         "window": control.window,
+        "element": element(control),
         **value,
         **({} if found is None else {"context": found}),
     }

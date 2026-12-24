@@ -48,8 +48,10 @@ MOMENTS: dict[str, Callable[[], Moment]] = {
 #: What the person or the network does, and how often.
 TROUBLE = {
     "stop": 14, "escape twice": 5, "take over": 14, "nudge": 10, "cut": 16, "stall": 6, "edit": 12, "resume": 6,
-    "old yes": 5, "type": 8, "noise": 4,
+    "old yes": 5, "type": 8, "noise": 6, "noises": 4, "swap": 6, "unreadable": 2,
 }  # fmt: skip
+#: These say something only while a question shows, or just after the yes.
+ABOUT_A_CARD = {"swap", "unreadable"}
 ANSWERS = {"yes": 6, "slow yes": 2, "no": 3, "nothing": 1}
 
 
@@ -92,7 +94,7 @@ def script(number: int) -> Script:
     settings: dict[str, Any] = {
         "resume_after_ms": chance.choice((250, 500, 1500)),
         "edit_wait_ms": chance.choice((100, 400, 400)),
-        "request_wait_ms": chance.choice((6000, 10_000)),
+        "request_wait_ms": 1000 if server == "silent" else chance.choice((6000, 10_000)),
         # A model that never answers would otherwise take a minute.
         "request_idle_ms": 3000 if server in ("silent", "hostile") else 60_000,
     }
@@ -108,8 +110,8 @@ def script(number: int) -> Script:
     )
     trouble = tuple(
         Trouble(
-            _pick(chance, TROUBLE),
-            chance.choice(list(MOMENTS)),
+            what := "noises" if server == "silent" and chance.random() < 0.5 else _pick(chance, TROUBLE),
+            chance.choice(("question", "yes") if what in ABOUT_A_CARD else list(MOMENTS)),
             chance.choice((1, 1, 1, 2, 2, 3, 5)),
             chance.choice((0.0, 0.0, 0.001, 0.005, 0.02, 0.1, 0.4)),
             chance.random(),
@@ -201,14 +203,25 @@ class _Player:
             case "type":
                 person.type("turn it green" if trouble.size < 0.5 else "add labels")
             case "noise":
-                here.mac.tell({"event": "speech", "state": "started"})
-                here.mac.after(0.1, lambda: here.mac.tell({"event": "speech", "state": "ended"}))
+                person.make_noise()
+            case "noises":
+                self._later(self._keep_making_noise())
+            case "swap":
+                here.mac.change({**here.mac.state, "which": here.mac.state["which"] + 1})
+            case "unreadable":
+                here.mac.change({**here.mac.state, "unread": True})
             case "cut" if self._connected():
                 here.cut()
                 self._later(self._return(trouble.size))
             case "stall" if self._connected():
                 here.stall()
                 self._later(self._return(0.3 + trouble.size))
+
+    async def _keep_making_noise(self) -> None:
+        """A noise again and again, each a little before the last one runs out."""
+        for _ in range(8):
+            self.here.person.make_noise()
+            await asyncio.sleep(0.9 * min(1.0, self.script.settings["request_wait_ms"] / 1000))
 
     def _connected(self) -> bool:
         if self.away or not self.here.mac.link.up:

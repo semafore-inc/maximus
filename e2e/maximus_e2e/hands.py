@@ -117,6 +117,7 @@ class Hands:
                 "task": action["task"],
                 "label": control.label if control else None,
                 "app": control.app if control else None,
+                "element": desktop.element(control) if control else None,
                 "secure": bool(control and control.secure),
                 "matters": matters,
                 "now": desktop.context(state, control) if control else None,

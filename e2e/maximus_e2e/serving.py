@@ -24,6 +24,8 @@ HABITS = {
     "quick": Habits(first=0.0, per_piece=0.0),
     "good": Habits(first=0.12, per_piece=0.006),
     "slow": Habits(first=2.5, per_piece=0.02),
+    #: Writes slowly enough for the person to say something in the middle of an answer.
+    "thoughtful": Habits(first=0.4, per_piece=0.05),
     "careless": Habits(first=0.08, per_piece=0.004, bad_lines=0.15, wrong=0.2),
 }
 

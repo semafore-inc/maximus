@@ -8,8 +8,6 @@ import asyncio
 
 import pytest
 
-from maximus_e2e.moments import event
-
 
 @pytest.mark.xfail(
     raises=AssertionError,
@@ -43,59 +41,3 @@ def test_the_number_of_a_request_is_not_lost_with_the_connection(run):
         await s.finished(8)
 
     run(story)
-
-
-@pytest.mark.xfail(
-    raises=AssertionError,
-    reason="contract: a request that the server has not answered yet does not count as unfinished. When the server "
-    "ignores the side talk that came after it, the core closes both. The typed words are never carried out, and nobody "
-    "is told",
-)
-def test_side_talk_right_after_typing_does_not_lose_the_request(run):
-    async def story(s):
-        s.person.type("make it a line chart")
-        await s.finished(8)
-        s.person.type("turn it red")  # waits for a new picture, which takes up to a second
-        await s.person.say("Hey Sam", word_ms=100)
-        await s.finished(8)
-
-    assert run(story).mac.state["color"] == "Red"
-
-
-@pytest.mark.xfail(
-    raises=TimeoutError,
-    strict=False,  # depends on which comes first, the picture or a word
-    reason="server, work.py `_leave_out`: the first word of side talk (`Hey`) still counts as part of the request, so "
-    "the model waits for more. When the next word shows that it is side talk, the server drops the words, but does not "
-    "ask the model again whether the work is finished. The sign of life then keeps the screen on",
-)
-def test_side_talk_while_the_last_step_is_checked_does_not_block(run):
-    async def story(s):
-        talks = []
-        # The picture of the finished step comes after "Hey" and before "Hey Sam".
-        s.when(event("performed"), lambda: talks.append(asyncio.create_task(s.person.say("Hey Sam", word_ms=800))))
-        s.person.type("make it a line chart")
-        await s.until(lambda: talks)
-        await talks[0]
-        await s.finished(8)
-
-    run(story)
-
-
-@pytest.mark.xfail(
-    raises=TimeoutError,
-    reason="core, events.rs `task_message`: for `never mind` the server sends `failed` with a higher `rev`. If a newer "
-    "`ask` has just opened, the core keeps an older `failed` only when its `rev` has not changed. It forgets this one. "
-    "After the newer `ask` is ignored the question is still there, and a yes sends the message",
-)
-def test_a_noise_right_after_never_mind_does_not_keep_the_question(run):
-    async def story(s):
-        s.person.type("send it")
-        await s.until(lambda: s.mac.question)
-        s.person.type("never mind")
-        s.mac.tell({"event": "speech", "state": "started"})  # before the server can answer
-        await asyncio.sleep(0.3)
-        s.mac.tell({"event": "speech", "state": "ended"})
-        await s.until(lambda: s.mac.question is None, 9)
-
-    run(story, "quick")
