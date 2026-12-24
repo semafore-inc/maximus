@@ -59,15 +59,18 @@ approval or a takeover. While a request is open, the server therefore repeats it
 seconds, and sends it soon after a new connection.
 
 **After such a silence, spoken words alone do not show the screen.** Once a request has closed after a silence of
-`request_idle_ms` or more, the server counts as unreachable. It stops doing so only with a `maximus.task` or
-`maximus.action` for an unsettled `ask`, which is always newer than the silence. A new connection, `maximus.ready` or a
-`maximus.say` is not enough. Until then:
+`request_idle_ms` or more, the server counts as unreachable. It counts as reachable again with any `maximus.task` or
+`maximus.action` for an unsettled `ask`, also with `ignored`. That `ask` is always newer than the silence. A new
+connection, `maximus.ready` or a `maximus.say` is not enough.
 
-- A spoken `ask` is sent as always and opens a request, but does not turn `capture` on. As soon as the server sends
-  `listening`, `working` or `asking` for it, `capture` goes on.
+- A spoken `ask` that began while the server was unreachable is sent as always and opens a request, but does not turn
+  `capture` on. Only `listening`, `working`, `asking` or an action does that, for this `ask` or a newer one. `ignored`,
+  `done` and `failed` do not, even if the person is still speaking. Until then its `request_wait_ms` runs as if it had
+  no answer.
+- Words that begin once the server is reachable again turn `capture` on as usual.
 - `typed` and `resume` turn `capture` on while their own `ask` is unsettled, because the person does them on purpose.
-- The `text` of `bar` says that Maximus cannot reach its server. The `state` stays what it is, and is not `offline`,
-  because the words still go to the server.
+- Until the server is reachable again, the `text` of `bar` says that Maximus cannot reach it. The `state` stays what it
+  is, and is not `offline`, because the words still go to the server.
 
 So if the server says nothing, `capture` is on for at most `request_idle_ms` and `request_wait_ms` together, 70
 seconds, until the person types or presses Resume. That holds whatever noise there is, however often the connection is
@@ -120,6 +123,9 @@ on. It then counts as unreachable too, until it answers the next words.
   open.
 - After `maximus.hello`, the core sends `asked` again for every unsettled `ask` that was spoken or came from `resume`.
   The server ignores a number it already has. Text that was lost on its way is not sent again.
+- `asked` has an optional `from`: `speech` or `resume`, the same each time it is sent. After `resume`, no words follow,
+  so the server has all of that `ask`. The order of messages does not show this, because the core also sends the
+  control `resume` when a takeover ended with the connection.
 - A server that never got the end of an `ask`, such as words that were cut off with the connection, may answer it only
   with `asking`, `failed` or `ignored`, and proposes no steps for it. The core cannot always know this, so it is a rule
   for the server.
@@ -180,13 +186,17 @@ Sent as JSON observations. The track name is in the first column.
 |---|---|---|
 | `maximus.result` | `{"v":1,"epoch":3,"id":"a17","status":"done","frame":483}` | An action ended |
 | `maximus.control` | `{"v":1,"epoch":4,"event":"stop"}` | Stop, `takeover`, `resume`, `clear_memory` |
-| `maximus.control` | `{"v":1,"epoch":4,"event":"asked","ask":6}` | New speech or `resume`. The request is open. Again after `maximus.hello` |
+| `maximus.control` | `{"v":1,"epoch":4,"event":"asked","ask":6,"from":"speech"}` | New speech or `resume`. The request is open. Again after `maximus.hello` |
 | `maximus.typed` | `{"v":1,"epoch":3,"ask":5,"text":"use blue"}` | The person typed to Maximus |
 
 Result `status` is one of `done`, `denied`, `refused`, `stale`, `cancelled`, `failed`, `unknown`. `unknown` means it may have
 run: look at the screen before trying again. An optional `reason` says why, such as `old_rev`, `target_changed` or
 `unfinished_speech`. When one step was tried or turned down and does not end as `done`, the steps waiting behind it are
 `cancelled`. A step that ends only because its `ask` was settled takes no other step with it.
+
+`frame` in a result is the number of the last picture that was taken before the step's input ended, if the app said it,
+and otherwise the newest one that the core knows. It is left out if the core knows none. Only a picture with a higher
+number can show what the step did.
 
 Pictures and the microphone use semafore-sdk's own media tracks, named `screen` and `mic`.
 
@@ -235,7 +245,7 @@ void maximus_core_free(maximus_core *core);
 |---|---|
 | `task`, `action`, `say` | `message`: the server message above |
 | `target_checked` | `id`, `check`: the number from the latest `check_target`, `found`, `element` (see [Approvals](#approvals)), and `label`, `role`, `secure`, `app` as read from the real control. Optional `context`: what the action would affect, as `[{"name": "To", "value": "priya@example.com"}]` |
-| `performed` | `id`, `ok`, optional `reason`. Optional `partial`: true if some of it was already carried out. The result is then `unknown` |
+| `performed` | `id`, `ok`, optional `reason`. Optional `partial`: true if some of it was already carried out. The result is then `unknown`. Optional `frame`: the number of the last picture that was taken before the step's input ended, for the `maximus.result`. The core never passes on a higher number than the newest one from a `frame` event |
 | `frame` | `frame`, `display` |
 | `user_input` | `source`: `mouse` or `key`. Never sent for the app's own input |
 | `speech` | `state`: `started`, `partial` or `ended`. Always send `started` first. A `partial` alone changes nothing, so one that arrives late does no harm. After `stop`, speech counts as new only after a full second of quiet, so the app sends no `started` before that |

@@ -40,6 +40,7 @@ core/scripts/test-c.sh
 | `tests/denied.rs` | A no covers the same step until the person asks for something again |
 | `tests/element.rs` | A yes is for one control, and never for a window that was not read to its end |
 | `tests/silence.rs` | How long the screen may be sent to a server that says nothing, and what brings it back |
+| `tests/results.rs` | Which picture a result names, and where an `asked` says it came from |
 | `tests/noise.rs` | Speech that the server ignores, and what it must leave alone |
 | `tests/properties.rs` | The rules hold for random and hostile events, judged by a separate model that was written from the contract alone |
 | `tests/roadmap.rs` | No input after Stop in 1,000 trials. Nothing consequential repeated across 200 disconnects |
@@ -61,7 +62,7 @@ If a step does not finish, the steps planned after it are cancelled.
 
 Everything the person asks for has a number, its `ask`, which is settled or not. Settled is final. The screen is sent
 and steps run only while one is unsettled or the person is speaking. After a long silence of the server, words alone do
-not show the screen until it answers them. [asks.rs](src/machine/asks.rs) keeps this, and the
+not show the screen until it takes them up. [asks.rs](src/machine/asks.rs) keeps this, and the
 [contract](../contract/README.md#when-a-request-is-open) says what settles what.
 
 ### What it asks about

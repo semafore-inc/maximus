@@ -2,6 +2,7 @@
 
 use serde_json::{Value, json};
 
+use super::asks::Source;
 use super::events::short_hash;
 use super::{Core, Ending, MAX_UNSENT, Pointer, Stage, TaskState};
 use crate::effect::{self, BarState};
@@ -33,6 +34,11 @@ impl Ending {
 impl Core {
     /// Records how an accepted action ended, and reports it.
     pub(super) fn settle(&mut self, id: &str, ending: Ending, reason: &str) {
+        self.settle_after(id, ending, reason, None);
+    }
+
+    /// `frame` is the last picture before the action ended, if the app said which one.
+    pub(super) fn settle_after(&mut self, id: &str, ending: Ending, reason: &str, frame: Option<u64>) {
         self.names.insert(short_hash(id), Some(ending));
         if !self.online {
             self.ended_offline.push_back(id.to_owned());
@@ -40,14 +46,20 @@ impl Core {
                 self.ended_offline.pop_front();
             }
         }
-        self.send_result(id, ending, reason);
+        self.send_result_after(id, ending, reason, frame);
     }
 
     pub(super) fn send_result(&mut self, id: &str, ending: Ending, reason: &str) {
+        self.send_result_after(id, ending, reason, None);
+    }
+
+    /// Only a picture after `frame` can show what the action did. Without it, that is one after the newest.
+    fn send_result_after(&mut self, id: &str, ending: Ending, reason: &str, frame: Option<u64>) {
         let mut payload = json!({"v": 1, "epoch": self.epoch, "id": id, "status": ending.status()});
         if let Some(fields) = payload.as_object_mut() {
             if let Some(newest) = self.frames.values().max() {
-                fields.insert("frame".to_owned(), json!(newest));
+                let last = frame.map_or(*newest, |frame| frame.min(*newest));
+                fields.insert("frame".to_owned(), json!(last));
             }
             if !reason.is_empty() {
                 fields.insert("reason".to_owned(), json!(reason));
@@ -77,8 +89,17 @@ impl Core {
         self.send("maximus.typed", json!({"v": 1, "epoch": self.epoch, "ask": self.asks.newest(), "text": text}));
     }
 
-    pub(super) fn send_asked(&mut self, ask: u64) {
-        self.send("maximus.control", json!({"v": 1, "epoch": self.epoch, "event": "asked", "ask": ask}));
+    pub(super) fn send_asked(&mut self, ask: u64, source: Source) {
+        let mut payload = json!({"v": 1, "epoch": self.epoch, "event": "asked", "ask": ask});
+        let from = match source {
+            Source::Typed => None,
+            Source::Speech => Some("speech"),
+            Source::Resume => Some("resume"),
+        };
+        if let (Some(fields), Some(from)) = (payload.as_object_mut(), from) {
+            fields.insert("from".to_owned(), json!(from));
+        }
+        self.send("maximus.control", payload);
     }
 
     /// "This one" can mean something that the pointer rested on before the server was listening.
@@ -107,8 +128,8 @@ impl Core {
         self.unsent.retain(|effect| effect.pointer("/payload/ask").is_none_or(is_wanted));
         // A number can get lost with the connection. Without it, the server could not answer the words.
         let waiting: Vec<_> = self.unsent.iter().filter_map(|e| e.pointer("/payload/ask")?.as_u64()).collect();
-        let lost: Vec<_> = self.asks.not_typed().filter(|ask| !waiting.contains(ask)).collect();
-        lost.into_iter().for_each(|ask| self.send_asked(ask));
+        let lost: Vec<_> = self.asks.not_typed().filter(|(ask, _)| !waiting.contains(ask)).collect();
+        lost.into_iter().for_each(|(ask, source)| self.send_asked(ask, source));
         self.out.extend(std::mem::take(&mut self.unsent));
     }
 

@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{App, find, has, noise, screen_goes_off};
+use common::{App, find, has, noise, screen_goes_off, task_for};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -451,4 +451,73 @@ fn a_say_without_the_screen_is_no_sign_of_life() {
     let start = app.now;
     assert!(!has(&tick(&mut app, start + 19_999), "capture"));
     assert!(screen_goes_off(&tick(&mut app, start + 20_000)));
+}
+
+/// The person speaks, without a pause between the words of two requests.
+fn speaks(app: &mut App) -> Vec<Value> {
+    app.send(json!({"event":"speech","state":"started"}))
+}
+
+#[test]
+fn an_end_does_not_show_the_screen_for_words_that_began_before_it() {
+    for state in ["ignored", "done", "failed"] {
+        // For the words themselves, while they are still being said.
+        let mut app = dead();
+        speaks(&mut app);
+        let effects = app.task(1, 1, state);
+        assert!(!has(&effects, "capture"), "{state}");
+        assert!(has(&effects, "bar") && !says(&effects, GONE), "the server is there: {state}");
+        app.now += 100_000;
+        assert!(!has(&app.event("tick"), "capture"));
+        assert!(!has(&app.send(json!({"event":"speech","state":"ended"})), "capture"));
+        assert!(screen_goes_on(&speaks(&mut app)), "{state}");
+
+        // For words before them.
+        let mut app = dead();
+        speaks(&mut app);
+        speaks(&mut app);
+        assert!(!has(&task_for(&mut app, "t", 1, json!(2), state), "capture"), "{state}");
+        assert!(screen_goes_on(&task_for(&mut app, "t", 1, json!(3), "listening")), "{state}");
+    }
+}
+
+#[test]
+fn an_answer_to_newer_words_shows_the_screen_for_older_ones() {
+    let mut app = dead();
+    speaks(&mut app);
+    speaks(&mut app);
+    assert!(screen_goes_on(&task_for(&mut app, "t", 1, json!(3), "listening")));
+    // The older words are still open, and count as any others now.
+    assert!(!has(&task_for(&mut app, "t", 1, json!(3), "ignored"), "capture"));
+    // But not the other way round.
+    let mut app = dead();
+    speaks(&mut app);
+    speaks(&mut app);
+    assert!(screen_goes_on(&task_for(&mut app, "t", 1, json!(2), "listening")));
+    assert!(screen_goes_off(&task_for(&mut app, "t", 1, json!(2), "ignored")));
+}
+
+#[test]
+fn words_beside_typed_text_do_not_keep_the_screen_on() {
+    for state in ["ignored", "done", "failed"] {
+        let mut app = dead();
+        speaks(&mut app);
+        assert!(screen_goes_on(&app.typed("hello?")));
+        assert!(screen_goes_off(&task_for(&mut app, "t", 1, json!(3), state)), "{state}");
+        assert!(screen_goes_on(&task_for(&mut app, "t", 1, json!(2), "working")), "{state}");
+    }
+}
+
+#[test]
+fn words_that_do_not_show_the_screen_run_out_of_time_whatever_comes() {
+    // An older `rev` answers them, but does not end them.
+    let mut app = App::working();
+    task_for(&mut app, "t", 5, json!(1), "working");
+    let heard = app.now;
+    assert!(screen_goes_off(&tick(&mut app, heard + 60_000)));
+    noise(&mut app);
+    let said = app.now;
+    assert!(!has(&task_for(&mut app, "t", 1, json!(2), "done"), "capture"));
+    tick(&mut app, said + 10_000);
+    assert!(!has(&task_for(&mut app, "t", 5, json!(2), "working"), "capture"), "it is settled");
 }

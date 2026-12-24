@@ -2,17 +2,23 @@
 //!
 //! The screen is sent, and steps run, only while a request is unsettled or the person is speaking.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// How the person asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Source {
+    /// Its number went with the text.
+    Typed,
+    Speech,
+    Resume,
+}
 
 #[derive(Clone, Debug)]
 struct Ask {
     /// When the person had finished it, or when the connection came up after that. Not set while they still say it.
     said: Option<u64>,
     answered: bool,
-    /// It was typed, so its number went with the text.
-    typed: bool,
-    /// It was typed or came from `resume`. A noise can sound like speech, but nobody does this by accident.
-    on_purpose: bool,
+    source: Source,
     /// When it was made, or when the connection was lost after that.
     since: u64,
     /// The server on this connection gets all of it.
@@ -39,6 +45,8 @@ pub(super) struct Asks {
     unsettled: BTreeMap<u64, Ask>,
     /// The request the person is still saying.
     speaking: Option<u64>,
+    /// Words that do not show the screen, because they began while nobody seemed to be there to answer them.
+    unseen: BTreeSet<u64>,
     /// The server finished that request already. It counts once the person has said it to the end.
     finished: Option<u64>,
 }
@@ -50,6 +58,16 @@ impl Asks {
 
     pub(super) fn is_open(&self) -> bool {
         self.is_speaking() || !self.unsettled.is_empty()
+    }
+
+    /// Some of what is open may show the screen.
+    pub(super) fn is_seen(&self) -> bool {
+        self.unsettled.keys().chain(&self.speaking).any(|ask| !self.unseen.contains(ask))
+    }
+
+    /// The server took these words up, and so the ones before, which may show the screen from now on.
+    pub(super) fn show(&mut self, ask: u64) {
+        self.unseen.retain(|unseen| *unseen > ask);
     }
 
     pub(super) fn is_speaking(&self) -> bool {
@@ -76,16 +94,12 @@ impl Asks {
     }
 
     /// What was spoken, or came from `resume`, and is still wanted.
-    pub(super) fn not_typed(&self) -> impl Iterator<Item = u64> {
-        self.unsettled.iter().filter(|(_, ask)| !ask.typed).map(|(number, _)| *number)
+    pub(super) fn not_typed(&self) -> impl Iterator<Item = (u64, Source)> {
+        self.unsettled.iter().map(|(number, ask)| (*number, ask.source)).filter(|(_, source)| *source != Source::Typed)
     }
 
     pub(super) fn has_typed(&self) -> bool {
-        self.unsettled.values().any(|ask| ask.typed)
-    }
-
-    pub(super) fn has_on_purpose(&self) -> bool {
-        self.unsettled.values().any(|ask| ask.on_purpose)
+        self.unsettled.values().any(|ask| ask.source == Source::Typed)
     }
 
     fn add(&mut self, ask: Ask) {
@@ -95,35 +109,24 @@ impl Asks {
 
     /// Text reaches the server in full, now or on the next connection.
     pub(super) fn typed(&mut self, now: u64) {
-        self.add(Ask {
-            said: Some(now),
-            answered: false,
-            typed: true,
-            on_purpose: true,
-            since: now,
-            carried: true,
-            spared: 0,
-        });
+        self.add(Ask { said: Some(now), answered: false, source: Source::Typed, since: now, carried: true, spared: 0 });
     }
 
     /// The person gave the computer back, which is a request to go on.
     pub(super) fn resumed(&mut self, now: u64, carried: bool) {
-        self.add(Ask {
-            said: Some(now),
-            answered: false,
-            typed: false,
-            on_purpose: true,
-            since: now,
-            carried,
-            spared: 0,
-        });
+        self.add(Ask { said: Some(now), answered: false, source: Source::Resume, since: now, carried, spared: 0 });
     }
 
     /// The person started to speak. Whatever they were saying before is complete.
-    pub(super) fn start_speaking(&mut self, now: u64, carried: bool) {
-        self.add(Ask { said: None, answered: false, typed: false, on_purpose: false, since: now, carried, spared: 0 });
+    pub(super) fn start_speaking(&mut self, now: u64, carried: bool, seen: bool) {
+        self.add(Ask { said: None, answered: false, source: Source::Speech, since: now, carried, spared: 0 });
         self.stop_speaking(now);
         self.speaking = Some(self.newest);
+        // Only what is still open counts.
+        self.unseen.retain(|ask| self.unsettled.contains_key(ask));
+        if !seen {
+            self.unseen.insert(self.newest);
+        }
     }
 
     pub(super) fn stop_speaking(&mut self, now: u64) {
@@ -139,9 +142,11 @@ impl Asks {
         }
     }
 
-    /// The server reacted to this one, and so to the ones before.
+    /// The server reacted to this one, and so to the ones before. Words that do not show the screen still run out of
+    /// time, because the silence does not count for them.
     pub(super) fn answer(&mut self, ask: u64) {
-        self.unsettled.range_mut(..=ask).for_each(|(_, ask)| ask.answered = true);
+        let seen = self.unsettled.range_mut(..=ask).filter(|(number, _)| !self.unseen.contains(number));
+        seen.for_each(|(_, ask)| ask.answered = true);
     }
 
     pub(super) fn settle(&mut self, ask: u64) {

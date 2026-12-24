@@ -1,0 +1,171 @@
+{
+ "name": "asked_says_where_it_came_from",
+ "why": "The takeover ended with the connection, so the control resume is sent before the number of new words. Only from tells that these words are not Resume.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Bar",
+      "role": "button"
+     }
+    }
+   }
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "user_input",
+    "source": "mouse"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "event": "takeover"
+     }
+    }
+   ]
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "connection",
+    "up": false
+   }
+  },
+  {
+   "at": 50,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "never": [
+    "send"
+   ]
+  },
+  {
+   "at": 60,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.hello"
+    },
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "event": "resume"
+     }
+    },
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "event": "asked",
+      "ask": 2,
+      "from": "speech"
+     }
+    }
+   ]
+  },
+  {
+   "at": 70,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   }
+  },
+  {
+   "at": 80,
+   "in": {
+    "event": "resume"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "event": "asked",
+      "ask": 3,
+      "from": "resume"
+     }
+    }
+   ]
+  },
+  {
+   "at": 90,
+   "in": {
+    "event": "connection",
+    "up": false
+   }
+  },
+  {
+   "at": 100,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "event": "asked",
+      "ask": 2,
+      "from": "speech"
+     }
+    },
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "event": "asked",
+      "ask": 3,
+      "from": "resume"
+     }
+    }
+   ]
+  }
+ ]
+}

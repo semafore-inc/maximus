@@ -27,6 +27,8 @@ struct Ask {
     spared_by: u64,
     /// Typed, or from `resume`.
     on_purpose: bool,
+    /// Spoken words that began while the server was unreachable, and that it has not taken up since.
+    dark: bool,
 }
 
 #[rustfmt::skip]
@@ -58,13 +60,13 @@ pub struct Asks {
     /// Number 1 is at index 0.
     asks: Vec<Ask>,
     /// Counts the connections that came up.
-    connection: u64,
+    pub connection: u64,
     came_up: u64,
     lost: u64,
     /// How long the server was silent while the screen was sent, and the time of the last event.
     silence: u64,
     clock: u64,
-    /// A request closed after a silence that was too long, and no newer one was answered since.
+    /// A request closed after a silence that was too long, and nothing came for a newer one since.
     unreachable: bool,
     /// The newest `ask` that the last event answered.
     pub answered: u64,
@@ -93,7 +95,7 @@ impl Asks {
     pub fn is_open(&self) -> bool { self.speaking.is_some() || self.asks.iter().any(|a| !a.settled) }
     pub fn wants_screen(&self) -> bool { self.shows_screen() && !self.offline }
     fn shows_screen(&self) -> bool {
-        self.is_open() && (!self.unreachable || self.asks.iter().any(|a| a.on_purpose && !a.settled))
+        self.asks.iter().zip(1..).any(|(a, n)| !a.dark && (!a.settled || self.speaking == Some(n)))
     }
     pub fn may_run(&self, id: &str) -> bool { self.steps.get(id).is_some_and(|step| self.lives(step)) }
     fn lives(&self, s: &Step) -> bool { !s.ended && !s.over && s.epoch == self.epoch && self.unsettled(s.ask) }
@@ -182,6 +184,7 @@ impl Asks {
             begun: now,
             finished: finished.then_some(now),
             on_purpose,
+            dark: !on_purpose && self.unreachable,
             // The next connection carries text in full. For anything else it only hears that it was asked.
             connection: self.connection + u64::from(self.offline && typed),
             ..Ask::default()
@@ -223,13 +226,17 @@ impl Asks {
         (self.offline, self.came_up) = (false, now);
     }
 
-    /// A message for an unsettled `ask` is a sign of life. Says whether it is one.
-    fn hear(&mut self, ask: u64, answers: bool) -> bool {
+    /// A message for an unsettled `ask` is a sign of life. Says whether it is one. If it `shows`, the screen may be sent
+    /// for that `ask` and the ones before.
+    fn hear(&mut self, ask: u64, answers: bool, shows: bool) -> bool {
         let counts = self.unsettled(ask);
         if counts {
             (self.silence, self.unreachable) = (0, false);
             self.answered = if answers { ask } else { 0 };
-            self.asks.iter_mut().zip(1..).filter(|(_, n)| answers && *n <= ask).for_each(|(a, _)| a.answered = true);
+            for (a, _) in self.asks.iter_mut().zip(1..).filter(|(_, n)| *n <= ask) {
+                a.dark &= !shows;
+                a.answered |= answers && !a.dark;
+            }
         }
         counts
     }
@@ -248,7 +255,8 @@ impl Asks {
         let ask = message["ask"].as_u64().unwrap_or(0);
         let known = ["listening", "working", "asking", "done", "failed", "ignored"].contains(&state);
         let Some(rev) = message["rev"].as_u64().filter(|_| known) else { return };
-        let counts = self.hear(ask, !["listening", "ignored"].contains(&state));
+        let shows = ["listening", "working", "asking"].contains(&state);
+        let counts = self.hear(ask, !["listening", "ignored"].contains(&state), shows);
         let current = self.current_rev(name);
         // The current task may still take away what is older than an `ask` that is already settled.
         let late = current.is_some() && self.get(ask).is_some_and(|a| a.settled);
@@ -309,7 +317,7 @@ impl Asks {
         let refused = match self.current_rev(&name) {
             _ if !readable => Some("it cannot be read"),
             _ if !current => Some("it has another epoch or came without a connection"),
-            _ if !self.hear(ask, true) => Some("its ask is settled or was never sent"),
+            _ if !self.hear(ask, true, true) => Some("its ask is settled or was never sent"),
             None => Some("it does not name the current task"),
             newest if rev < newest => Some("its rev is old"),
             // A higher `rev` would mean that the work goes on after all.
@@ -327,6 +335,12 @@ impl Asks {
         }
         if let Some(proposal) = self.proposal.take().filter(|p| p.new) {
             self.judge(proposal, effects)?;
+        }
+        for number in effects.iter().map(|e| &e["payload"]).filter(|p| p["event"] == "asked") {
+            let resumed = number["ask"].as_u64().and_then(|n| self.get(n)).is_some_and(|a| a.on_purpose);
+            if number["from"] != if resumed { "resume" } else { "speech" } {
+                return Err(format!("{number} came from somewhere else"));
+            }
         }
         effects.iter().for_each(|effect| self.follow(effect));
         self.check_the_ended()
