@@ -9,7 +9,7 @@ description = "The live server for Maximus: hears, sees and proposes actions whi
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
-dependencies = ["semafore>=0.1.1,<0.2", "httpx>=0.28,<1"]
+dependencies = ["semafore>=0.1.1,<0.3", "httpx>=0.28,<1"]
 
 [project.optional-dependencies]
 bench = ["pillow>=11,<13"]

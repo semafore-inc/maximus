@@ -130,10 +130,18 @@ class Worker(State):
             turn.again = (*turn.again, action)
             return True
         often = action.kind in ("key", "scroll")
-        return any(
-            same_step(action, s.action) and (s.id in turn.unseen or (self._runs(s) and not often))
-            for s in self._mine()
-        )
+        same = [s for s in self._mine() if same_step(action, s.action)]
+        if any(s.status == "done" and s.id in turn.unseen and not self._shows(s) for s in same):
+            self._wait_for_picture(action)
+            return True
+        return any(s.id in turn.unseen or (self._runs(s) and not often) for s in same)
+
+    def _wait_for_picture(self, action: m.Action) -> None:
+        """The model cannot see yet that a step is done. It is asked again later, but not for ever."""
+        self._blind += 1
+        self._briefing.note(f"not sent again: {describe(action)} is done, but no picture shows it yet.")
+        if self._blind > self.options.max_model_errors:
+            self._give_up("I cannot see whether it worked. Please have a look.", self.runtime.publish)
 
     async def _ask(self, turn: int, publish: Publish) -> None:
         task = self.task
@@ -164,7 +172,7 @@ class Worker(State):
         read = tuple(u for u in task.utterances if self._briefing.knows(u))
         current = Turn(self.frames.latest, self._go_on, [], read, queued, reread, unseen=self._unseen())
         self._turn = current
-        self._ready = self._go_on = False
+        self._ready, self._go_on = frozenset(), False
         self.counters["asked"] += 1
         lines = LineAssembler()
         try:
@@ -695,7 +703,7 @@ class Worker(State):
         """Nothing of a request that is over may count for the next one."""
         self._finishing = self._was_done = None
         self._failure = None
-        self._alone = 0
+        self._alone = self._blind = 0
         self._change_told = self._nudged = False
         self._nudge_at = None
         self._errors = 0

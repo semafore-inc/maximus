@@ -19,7 +19,9 @@ from semafore.models import PythonModel
 from semafore.provider import ChatProvider, ChatRequest, ToolCall
 
 from . import messages as m
+from . import newer
 from .checker import Checker
+from .joining import Part
 from .models import ActionModel
 from .ordering import AfterHello, InOrder, Newest
 from .runtime import Options
@@ -119,10 +121,11 @@ class Connections:
         """The connection of a runtime session, made on its first message."""
         found = self._open.get(ctx.session_id)
         if found is None:
+            # First, because it fails if the session has just ended. Then nothing may be kept.
+            ctx.spawn(self.jobs["watch"], lane="perception", survives="detach")
             runtime = _SdkRuntime(ctx, self.jobs)
             live = LiveSession(self._model, runtime, checker=self._checker, options=self._options)
             found = self._open[ctx.session_id] = _Connection(live)
-            ctx.spawn(self.jobs["watch"], lane="perception", survives="detach")
         return found
 
     def hello(self, ctx: sf.Context, hello: m.Hello) -> None:
@@ -204,12 +207,21 @@ def build_agent(
     options: Options | None = None,
 ) -> sf.Agent:
     """The agent that ``semafore`` serves."""
-    agent = sf.Agent("maximus", PythonModel(_NoChat()))
     checker = Checker(check_model) if check_model is not None else None
     if speech is not None and not speech.live:
         # Without words while the person speaks, a long sentence must not be taken for a noise.
         options = replace(options or Options(), no_words=60.0)
     connections = Connections(model, checker, options)
+
+    def heard(ctx: sf.Context, part: Part) -> None:
+        try:
+            connection = connections.get(ctx)
+        except RuntimeError:
+            return  # the end of speech that the end of its session cut off
+        connection.early.run(lambda: connection.live.spoken(part))
+
+    extra = {**newer.picture_limits(), **(speech.options(heard) if speech is not None else {})}
+    agent = sf.Agent("maximus", PythonModel(_NoChat()), **extra)
 
     async def work(ctx: sf.TaskContext, turn: int) -> None:
         if found := connections.find(ctx.session_id):
@@ -232,7 +244,7 @@ def build_agent(
 
     connections.jobs = {"work": work, "check": check, "tidy": tidy, "watch": watch}
 
-    @agent.on("obs.maximus.*")
+    @newer.on(agent, "obs.maximus.*", keep="all")
     async def on_message(ctx: sf.Context, change: sf.Change) -> None:
         connection = connections.get(ctx)
         track = change.key.removeprefix("obs.")
@@ -261,7 +273,7 @@ def build_agent(
             )
         connection.tracks[track].put(change.version, change)
 
-    @agent.on(f"obs.{m.SCREEN_TRACK}")
+    @newer.on(agent, f"obs.{m.SCREEN_TRACK}", keep="all")
     async def on_picture(ctx: sf.Context, change: sf.Change) -> None:
         connection = connections.get(ctx)
         image = ctx.image(m.SCREEN_TRACK)
@@ -270,10 +282,6 @@ def build_agent(
         if connection.newest.setdefault(m.SCREEN_TRACK, Newest()).is_new(image.seq):
             frame = Frame(image.seq, image.captured_at_ms, 1, image.media_type, image.data)
             connection.early.run(lambda: connection.live.picture(frame))
-
-    def heard(ctx: sf.Context, update: m.WordUpdate) -> None:
-        connection = connections.get(ctx)
-        connection.early.run(lambda: connection.live.heard(update))
 
     if speech is not None:
         speech.attach(agent, heard)

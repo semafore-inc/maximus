@@ -14,6 +14,7 @@ from .conversation import Conversation
 from .gate import Gate
 from .models import ActionModel
 from .prompt import ACTION_PROMPT
+from .rules import needs_finished_speech
 from .runtime import Options, Runtime
 from .seeing import Frame, Frames, PointerTrail
 from .tasks import Step
@@ -71,7 +72,8 @@ class State(Announcer):
         self._turn: Turn | None = None
         self._paused = False
         self._speaking: str | None = None
-        self._ready = False
+        self._ready: frozenset[str] = frozenset()  # utterances with words worth asking about now
+        self._blind = 0  # times that a step was proposed again before a picture showed it
         self._go_on = False
         self._last_words = 0.0
         self._look_after: int | None = None
@@ -107,21 +109,30 @@ class State(Announcer):
 
     def _until_seen(self, now: float) -> float:
         """Seconds until the picture shows what the last steps did."""
+        patience = self.options.proof * self._blind or self.options.after_step
         waits = [
-            s.ended + self.options.after_step - now
+            s.ended + patience - now
             for s in self._mine()
             if s.status == "done" and not s.action.draws and not self._shows(s)
         ]
         return max(waits, default=0.0)
 
     def _unseen(self) -> frozenset[str]:
-        """Steps that are still running, or whose effect no picture shows yet."""
+        """Steps that are still running, or whose effect no picture shows yet.
+
+        A harmless step may be tried again after a while, because a screen that stands still sends no
+        pictures. One that could do harm twice may not.
+        """
         now = self._now()
         return frozenset(
             s.id
             for s in self._mine()
             if self._runs(s)
-            or (s.status == "done" and not self._shows(s) and now < s.ended + self.options.after_step)
+            or (
+                s.status == "done"
+                and not self._shows(s)
+                and (now < s.ended + self.options.proof - 0.002 or needs_finished_speech(s.action))
+            )
         )
 
     def _shows(self, step: Step) -> bool:

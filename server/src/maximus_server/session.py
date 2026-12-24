@@ -8,20 +8,28 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+from typing import Any
 
 from . import messages as m
 from .announcer import short_title
 from .conversation import Conversation
 from .hearing import Judgement, Relation
+from .joining import OneSpeech, Part
 from .prompt import ACTION_PROMPT
 from .runtime import Runtime
 from .seeing import Frame
 from .tasks import Task
 from .work import Worker
 
+UNHEARD = "I did not hear all of that. Please say it again."
+
 
 class LiveSession(Worker):
     """See the module text."""
+
+    def __init__(self, *args: Any, **options: Any) -> None:
+        super().__init__(*args, **options)
+        self._speech = OneSpeech()
 
     _resumed: float = -1.0  # when the person last let us go on
     _stopped: bool = False  # until the device numbers a new request
@@ -33,8 +41,21 @@ class LiveSession(Worker):
         """Speech, finished or not."""
         self._take_words(update, typed=False)
 
+    def spoken(self, part: Part) -> None:
+        """Speech from the microphone. Parts of one sentence are only ever judged together."""
+        joined = self._speech.take(part)
+        if joined is None:
+            return
+        if joined.goes_on:
+            self._asks.goes_on(joined.update.utterance, self._now())
+        self._take_words(joined.update, typed=False)
+        if self._speech.cut and self._speech.lost:
+            self._listen_until(self.options.unheard)
+
     def typed(self, typed: m.Typed) -> None:
         """Text typed to Maximus. It counts as a finished sentence that is certainly for us."""
+        if self._speech.cut:
+            self._speaking = None  # the person goes on in writing. Speech after the gap is still joined
         self.counters["typed"] += 1
         name = f"typed-{self.counters['typed']}"
         if typed.ask is not None and typed.epoch >= self.epoch:
@@ -47,6 +68,7 @@ class LiveSession(Worker):
         """A new picture of the screen."""
         display = self._displays.pop(frame.number, frame.display)
         self.frames.add(replace(frame, display=display))
+        self._blind = 0
         if self._look_after is not None and self.frames.arrivals > self._look_after:
             self._look_after = None
         self._maybe_check()
@@ -188,6 +210,7 @@ class LiveSession(Worker):
         """The device is back on a new connection. Anything not answered may or may not have run."""
         self.runtime = runtime
         self._working = self._checking = self._tidying = False
+        self._paused = False  # "resume" may have been lost. The device says it again if the person is busy
         self._turns += 1
         self._close_turn()
         if hello.epoch > self.epoch:
@@ -207,7 +230,8 @@ class LiveSession(Worker):
             self._repeat_end()
         self._asks.ignored_again()
         self._answer_asks()
-        self._listen_until(self.options.patience)
+        self._speech.interrupt()
+        self._listen_until(self.options.silence if self._speech.cut else self.options.patience)
         self._poke()
 
     def disconnected(self) -> None:
@@ -225,16 +249,40 @@ class LiveSession(Worker):
         """Speech whose end got lost, with a connection for example, must not stay open for ever."""
         if self._silence_timer is not None:
             self._silence_timer.cancel()
+        self._silence_timer = None
         name, loop = self._speaking, asyncio.get_running_loop()
-        self._silence_timer = (
-            None if delay is None or name is None else loop.call_later(delay, self._end_speech, name)
-        )
+        if delay is not None and name is not None:
+            self._silence_timer = loop.call_later(delay, self._end_speech, name)
+        elif delay is not None and self._speech.cut:
+            self._silence_timer = loop.call_later(self.options.away, self._forget_cut)
 
     def _end_speech(self, name: str) -> None:
         said = self._transcript.get(name)
-        if self._speaking == name and said is not None:
+        if self._speech.holds(name):
+            self._ask_to_repeat()
+        elif self._speaking == name and said is not None:
             self.counters["speech_lost"] += 1
             self._take_words(m.WordUpdate(name, said.text, True, said.words), typed=False)
+
+    def _ask_to_repeat(self) -> None:
+        """The end of a sentence is missing. It may have said the opposite, so nothing is taken from it.
+
+        The speech stays open: what the person says next is read together with it.
+        """
+        self.counters["speech_cut"] += 1
+        self._speech.interrupt()
+        self._silence_timer = asyncio.get_running_loop().call_later(self.options.away, self._forget_cut)
+        if self.task is None:
+            return
+        self._briefing.note("The end of the last sentence was not heard. The person was asked to repeat it.")
+        self._announce(state="asking")
+        self._say(m.Reply(UNHEARD), self.runtime.publish)
+
+    def _forget_cut(self) -> None:
+        """Nobody said it again. The device closes the request by itself when it hears no more from us."""
+        if self._speech.holds(self._speaking):
+            self._drop_request()
+        self._speech.close()
 
     def _take_words(self, update: m.WordUpdate, *, typed: bool) -> None:
         if update.epoch is not None:
@@ -286,7 +334,7 @@ class LiveSession(Worker):
         if relation is Relation.SAME and not update.final:
             return
         self._gate.held_until = None
-        self._ready = judged.ready
+        self._ready = self._ready - {update.utterance} | ({update.utterance} if judged.ready else set())
         if self.task is None:
             if self._transcript.get(update.utterance) is None or relation is Relation.SAME:
                 return
@@ -326,12 +374,13 @@ class LiveSession(Worker):
 
     def _drop_request(self) -> None:
         self._stop_timers()
+        self._speech.close()
         self.task = None
         self.steps = {}
         self._gate.clear()
         self._start_clean()
         self._listen_until(None)
-        self._go_on = self._ready = False
+        self._go_on, self._ready = False, frozenset()
         self._speaking = None
         self._transcript.close()
         self._seen_before = self.frames.arrivals

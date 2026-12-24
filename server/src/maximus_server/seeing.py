@@ -27,7 +27,7 @@ class Frame:
 class Frames:
     """The last few pictures."""
 
-    def __init__(self, keep: int = 8) -> None:
+    def __init__(self, keep: int = 16) -> None:
         self._keep = keep
         self._frames: dict[int, Frame] = {}
         self._pinned: frozenset[int] = frozenset()

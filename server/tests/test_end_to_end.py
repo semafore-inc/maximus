@@ -94,9 +94,9 @@ class Device:
 
 
 @asynccontextmanager
-async def device(url, *, greet=True, **options):
-    conn = await connect_agent(url, required=NEEDS)
-    d = Device(conn, **options)
+async def device(url, *, greet=True, make=None, needs=(), **options):
+    conn = await connect_agent(url, required=(*NEEDS, *needs))
+    d = (make or Device)(conn, **options)
     if greet:
         d.send(m.HELLO_TRACK)
     try:
