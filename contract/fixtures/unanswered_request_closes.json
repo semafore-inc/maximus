@@ -9,7 +9,19 @@
     "text": "make a bar chart"
    },
    "expect": [
-    "send"
+    {
+     "effect": "send",
+     "track": "maximus.typed",
+     "payload": {
+      "epoch": 1,
+      "ask": 1,
+      "text": "make a bar chart"
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true
+    }
    ]
   },
   {
@@ -18,7 +30,10 @@
     "event": "tick"
    },
    "expect": [
-    "capture"
+    {
+     "effect": "capture",
+     "on": false
+    }
    ]
   },
   {
@@ -49,6 +64,7 @@
      "epoch": 1,
      "task": "t1",
      "rev": 1,
+     "ask": 1,
      "id": "a1",
      "frame": 10,
      "display": 1,

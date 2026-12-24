@@ -1,0 +1,163 @@
+{
+ "name": "drag_is_checked_at_both_ends",
+ "why": "Dropping on the wrong place can delete or share, so an end that was not read asks.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "please help"
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Example"
+    }
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "drag",
+     "x": 100,
+     "y": 100,
+     "x2": 900,
+     "y2": 900,
+     "target": {
+      "label": "Legend",
+      "role": "image"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": true,
+    "label": "Legend",
+    "role": "image",
+    "secure": false,
+    "app": "Numbers",
+    "to": {
+     "found": true,
+     "label": "Chart",
+     "role": "canvas",
+     "secure": false,
+     "app": "Numbers"
+    }
+   },
+   "expect": [
+    {
+     "effect": "perform",
+     "id": "a1",
+     "action": {
+      "kind": "drag",
+      "x": 100,
+      "y": 100,
+      "x2": 900,
+      "y2": 900
+     }
+    }
+   ],
+   "never": [
+    "approval_show"
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "performed",
+    "id": "a1",
+    "ok": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a1",
+      "status": "done"
+     }
+    }
+   ]
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a2",
+     "frame": 10,
+     "display": 1,
+     "kind": "drag",
+     "x": 100,
+     "y": 100,
+     "x2": 900,
+     "y2": 900,
+     "target": {
+      "label": "Legend",
+      "role": "image"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a2"
+    }
+   ]
+  },
+  {
+   "at": 50,
+   "in": {
+    "event": "target_checked",
+    "id": "a2",
+    "check": "$check",
+    "found": true,
+    "label": "Legend",
+    "role": "image",
+    "secure": false,
+    "app": "Numbers"
+   },
+   "expect": [
+    "approval_show"
+   ],
+   "never": [
+    "perform"
+   ]
+  }
+ ]
+}

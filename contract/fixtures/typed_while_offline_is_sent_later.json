@@ -1,0 +1,123 @@
+{
+ "name": "typed_while_offline_is_sent_later",
+ "why": "Words typed without a connection reach the new server, so that request stays open.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "connection",
+    "up": false
+   }
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   },
+   "never": [
+    "send",
+    "capture"
+   ]
+  },
+  {
+   "at": 5000,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.hello"
+    },
+    {
+     "effect": "send",
+     "track": "maximus.typed",
+     "payload": {
+      "epoch": 1,
+      "ask": 1,
+      "text": "make a bar chart"
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 5010,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": false
+    }
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 5020,
+   "in": {
+    "event": "frame",
+    "frame": 1,
+    "display": 1
+   }
+  },
+  {
+   "at": 5030,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 5040,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 1,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,162 @@
+{
+ "name": "work_without_a_request_number_is_ignored",
+ "why": "The core cannot tell which request it belongs to.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "please help"
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   },
+   "never": [
+    "bar"
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "",
+      "role": "button"
+     }
+    }
+   },
+   "never": [
+    "check_target",
+    "perform"
+   ],
+   "results": {
+    "a1": "stale"
+   }
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "id": "a2",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "",
+      "role": "button"
+     }
+    }
+   },
+   "never": [
+    "check_target",
+    "perform"
+   ],
+   "results": {
+    "a2": "stale"
+   }
+  },
+  {
+   "at": 50,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 2,
+     "id": "a3",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "",
+      "role": "button"
+     }
+    }
+   },
+   "never": [
+    "check_target",
+    "perform"
+   ],
+   "results": {
+    "a3": "stale"
+   }
+  },
+  {
+   "at": 60,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a4",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a4"
+    }
+   ]
+  }
+ ]
+}

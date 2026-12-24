@@ -1,0 +1,221 @@
+//! Moves the queue on, one input action at a time.
+
+use super::{CHECK_LIMIT_MS, Core, Ending, LET_GO_LIMIT_MS, MAX_UNCERTAIN, PERFORM_LIMIT_MS};
+use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState};
+use crate::action::Kind;
+use crate::approval::{self, Approval};
+use crate::effect;
+use crate::observed::Observed;
+use crate::safety::{Level, Verdict, judge};
+
+impl Core {
+    pub(super) fn advance(&mut self) {
+        if !self.online {
+            return;
+        }
+        self.expire();
+        self.follow_the_person();
+        self.check_first();
+    }
+
+    /// Ends whatever ran out of time.
+    pub(super) fn expire(&mut self) {
+        if !self.online {
+            return;
+        }
+        if !self.speaking && self.answer_due.is_some_and(|due| due <= self.now) {
+            self.close_request("request_unanswered");
+        }
+        if self.silence_counts() && self.silent_ms >= self.settings.request_idle_ms {
+            self.close_request("server_silent");
+        }
+        if let Some(running) = self.running.take_if(|r| r.until <= self.now) {
+            self.out.push(effect::release_all());
+            self.finish_running(running, Ending::Unknown, "no_answer");
+        }
+        match self.queue.front().map(|item| &item.stage) {
+            Some(Stage::Checking { until, void: true }) if *until <= self.now => self.set_stage(READY),
+            Some(Stage::Checking { until, .. }) if *until <= self.now => {
+                self.finish_first(Ending::Failed, "target_not_read");
+            }
+            _ => {}
+        }
+    }
+
+    /// Notices that the person paused, or that they took over while there is work.
+    fn follow_the_person(&mut self) {
+        let Some(last) = self.last_input else { return };
+        if self.now >= last.saturating_add(self.settings.resume_after_ms) {
+            self.last_input = None;
+            self.end_takeover();
+        } else if !self.takeover_sent && self.has_work() {
+            self.takeover_sent = true;
+            self.control("takeover");
+        }
+    }
+
+    /// A request is open and the server has no reason to be silent.
+    pub(super) fn silence_counts(&self) -> bool {
+        let kept_waiting = self.speaking || self.takeover_sent || self.question().is_some();
+        self.online && self.asked && !kept_waiting
+    }
+
+    /// The approval on the screen.
+    pub(super) fn question(&self) -> Option<&Approval> {
+        match &self.queue.front()?.stage {
+            Stage::Asking { approval } => Some(approval),
+            _ => None,
+        }
+    }
+
+    pub(super) fn has_work(&self) -> bool {
+        let working = self.task.as_ref().is_some_and(|t| t.state == TaskState::Working);
+        working || self.running.is_some() || !self.queue.is_empty()
+    }
+
+    /// Has the first action's target read, when it is due and nothing else is under way.
+    fn check_first(&mut self) {
+        let Some(item) = self.queue.front() else { return };
+        let Stage::Waiting { until, for_silence } = item.stage else { return };
+        let not_yet = until > self.now || (for_silence && self.speaking) || self.last_input.is_some();
+        if not_yet || self.running.is_some() {
+            return;
+        }
+        self.checks = self.checks.saturating_add(1);
+        self.out.push(effect::check_target(&item.action, self.checks));
+        self.set_stage(Stage::Checking { until: self.now.saturating_add(CHECK_LIMIT_MS), void: false });
+    }
+
+    pub(super) fn set_stage(&mut self, stage: Stage) {
+        if let Some(item) = self.queue.front_mut() {
+            item.stage = stage;
+        }
+    }
+
+    /// Applies the safety rules to the first action, now that its real control is known.
+    pub(super) fn decide(&mut self, seen: Observed) {
+        let Some(item) = self.queue.front_mut() else { return };
+        let level = match judge(&item.action, &seen) {
+            Verdict::Refuse(reason) => return self.finish_first(Ending::Refused, reason),
+            Verdict::Stale(reason) => return self.finish_first(Ending::Stale, reason),
+            Verdict::Fail(reason) => return self.finish_first(Ending::Failed, reason),
+            Verdict::Level(level) => level,
+        };
+        let from_partial = item.action.from_partial;
+        if item.approved.take().is_some_and(|approved| approved == approval::digest(&item.action, &seen)) {
+            return self.start(&seen, level);
+        }
+        if item.asked_about && level != Level::Consequential {
+            // The person was shown something else, and did not agree to this.
+            return self.finish_first(Ending::Stale, "target_changed");
+        }
+        if level == Level::Consequential {
+            return match (from_partial, self.speaking) {
+                (true, _) => self.finish_first(Ending::Stale, "unfinished_speech"),
+                (false, true) => self.set_stage(Stage::Waiting { until: 0, for_silence: true }),
+                (false, false) => self.ask(&seen),
+            };
+        }
+        let clear = level == Level::Navigate && item.action.clause_clear;
+        let until = item.arrived.saturating_add(self.settings.edit_wait_ms);
+        if (from_partial || self.speaking) && !clear && self.now < until {
+            self.set_stage(Stage::Waiting { until, for_silence: false });
+        } else {
+            self.start(&seen, level);
+        }
+    }
+
+    fn ask(&mut self, seen: &Observed) {
+        if seen.too_much_context {
+            return self.finish_first(Ending::Refused, "too_much_to_review");
+        }
+        let Some(item) = self.queue.front_mut() else { return };
+        self.approvals = self.approvals.saturating_add(1);
+        let approval = Approval::new(self.approvals, &item.action, seen);
+        let may_repeat = self.uncertain.contains(&approval::likeness(&item.action, seen));
+        self.out.push(approval.show(&item.action, seen, may_repeat));
+        item.asked_about = true;
+        item.stage = Stage::Asking { approval };
+    }
+
+    /// The only place that lets an action reach the computer.
+    fn start(&mut self, seen: &Observed, level: Level) {
+        let Some(item) = self.queue.pop_front() else { return };
+        let characters = match &item.action.kind {
+            Kind::Type { text, .. } => u64::try_from(text.chars().count()).unwrap_or(u64::MAX),
+            _ => 0,
+        };
+        let limit = PERFORM_LIMIT_MS.saturating_add(characters.saturating_mul(PERFORM_LIMIT_PER_CHAR_MS));
+        self.out.push(effect::perform(&item.action, seen));
+        self.running = Some(Running {
+            until: self.now.saturating_add(limit),
+            interrupted: false,
+            outdated: false,
+            likeness: (level == Level::Consequential).then(|| approval::likeness(&item.action, seen)),
+            action: item.action,
+        });
+    }
+
+    pub(super) fn finish_running(&mut self, running: Running, ending: Ending, reason: &str) {
+        if ending == Ending::Unknown {
+            self.remember_uncertain(running.likeness);
+        } else if let Some(likeness) = running.likeness {
+            self.uncertain.retain(|u| *u != likeness);
+        }
+        self.settle(&running.action.id, ending, reason);
+        if !running.outdated {
+            self.stop_after_a_miss(ending);
+        }
+    }
+
+    pub(super) fn remember_uncertain(&mut self, likeness: Option<String>) {
+        self.uncertain.extend(likeness);
+        while self.uncertain.len() > MAX_UNCERTAIN {
+            self.uncertain.pop_front();
+        }
+    }
+
+    /// Ends the first action without running it.
+    pub(super) fn finish_first(&mut self, ending: Ending, reason: &str) {
+        let Some(item) = self.queue.pop_front() else { return };
+        if let Stage::Asking { approval } = &item.stage {
+            self.out.push(effect::approval_hide(&approval.name));
+        }
+        self.settle(&item.action.id, ending, reason);
+        self.stop_after_a_miss(ending);
+    }
+
+    /// Later steps were planned on the idea that this one worked.
+    fn stop_after_a_miss(&mut self, ending: Ending) {
+        if ending != Ending::Done {
+            self.cancel_waiting("earlier_step_did_not_finish");
+        }
+    }
+
+    /// Lets go of whatever is under way. What it did so far is no longer certain.
+    pub(super) fn interrupt_running(&mut self) {
+        if let Some(running) = self.running.as_mut().filter(|r| !r.interrupted) {
+            running.interrupted = true;
+            running.until = running.until.min(self.now.saturating_add(LET_GO_LIMIT_MS));
+            self.out.push(effect::release_all());
+        }
+    }
+
+    /// Ends everything that was planned so far, whether it waits or runs.
+    pub(super) fn drop_work(&mut self, reason: &str) {
+        self.interrupt_running();
+        if let Some(running) = &mut self.running {
+            running.outdated = true;
+        }
+        self.cancel_waiting(reason);
+    }
+
+    pub(super) fn cancel_waiting(&mut self, reason: &str) {
+        for item in std::mem::take(&mut self.queue) {
+            if let Stage::Asking { approval } = &item.stage {
+                self.out.push(effect::approval_hide(&approval.name));
+            }
+            self.settle(&item.action.id, Ending::Cancelled, reason);
+        }
+    }
+}

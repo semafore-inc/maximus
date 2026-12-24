@@ -1,0 +1,216 @@
+{
+ "name": "old_look_does_not_count",
+ "why": "A reading counts only for the latest look. Without its number it is ignored, and the look times out.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "please help"
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Bar",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "found": true,
+    "label": "Bar",
+    "role": "button",
+    "secure": false,
+    "app": "Numbers"
+   },
+   "never": [
+    "perform",
+    "send"
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": 0,
+    "found": true,
+    "label": "Bar",
+    "role": "button",
+    "secure": false,
+    "app": "Numbers"
+   },
+   "never": [
+    "perform",
+    "send"
+   ]
+  },
+  {
+   "at": 5010,
+   "in": {
+    "event": "tick"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a1",
+      "status": "failed",
+      "reason": "target_not_read"
+     }
+    }
+   ],
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 5020,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a2",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Send",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a2"
+    }
+   ]
+  },
+  {
+   "at": 5030,
+   "in": {
+    "event": "target_checked",
+    "id": "a2",
+    "check": "$check",
+    "found": true,
+    "label": "Send",
+    "role": "button",
+    "secure": false,
+    "app": "Mail"
+   },
+   "expect": [
+    "approval_show"
+   ],
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 6000,
+   "in": {
+    "event": "approval",
+    "approval": "$approval",
+    "digest": "$digest",
+    "yes": true
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a2"
+    }
+   ],
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 6010,
+   "in": {
+    "event": "target_checked",
+    "id": "a2",
+    "check": 0,
+    "found": true,
+    "label": "Send",
+    "role": "button",
+    "secure": false,
+    "app": "Mail"
+   },
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 6020,
+   "in": {
+    "event": "target_checked",
+    "id": "a2",
+    "check": "$check",
+    "found": true,
+    "label": "Send",
+    "role": "button",
+    "secure": false,
+    "app": "Mail"
+   },
+   "expect": [
+    {
+     "effect": "perform",
+     "id": "a2",
+     "action": {
+      "kind": "click",
+      "x": 500,
+      "y": 300
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,5 @@
+module MaximusCore {
+    header "maximus_core.h"
+    link "maximus_core"
+    export *
+}

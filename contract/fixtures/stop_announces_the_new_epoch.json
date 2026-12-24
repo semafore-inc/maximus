@@ -8,7 +8,18 @@
     "event": "stop"
    },
    "expect": [
-    "epoch"
+    {
+     "effect": "epoch",
+     "epoch": 2
+    },
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "epoch": 2,
+      "event": "stop"
+     }
+    }
    ],
    "never": [
     "perform"

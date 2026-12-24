@@ -18,6 +18,7 @@
      "epoch": 1,
      "task": "t1",
      "rev": 1,
+     "ask": 1,
      "state": "working",
      "title": "Bar chart"
     }
@@ -36,7 +37,23 @@
     "event": "stop"
    },
    "expect": [
-    "release_all"
+    "release_all",
+    {
+     "effect": "epoch",
+     "epoch": 2
+    },
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "epoch": 2,
+      "event": "stop"
+     }
+    },
+    {
+     "effect": "capture",
+     "on": false
+    }
    ]
   },
   {
@@ -48,6 +65,7 @@
      "epoch": 2,
      "task": "t1",
      "rev": 1,
+     "ask": 2,
      "state": "working",
      "title": "Bar chart"
     }
@@ -66,6 +84,7 @@
      "epoch": 2,
      "task": "t1",
      "rev": 1,
+     "ask": 2,
      "id": "a1",
      "frame": 10,
      "display": 1,
@@ -103,6 +122,7 @@
      "epoch": 2,
      "task": "t1",
      "rev": 1,
+     "ask": 2,
      "id": "a2",
      "frame": 10,
      "display": 1,
@@ -132,7 +152,22 @@
    "in": {
     "event": "speech",
     "state": "started"
-   }
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "epoch": 2,
+      "event": "asked",
+      "ask": 3
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
   },
   {
    "at": 90,
@@ -143,6 +178,7 @@
      "epoch": 2,
      "task": "t1",
      "rev": 1,
+     "ask": 3,
      "state": "working",
      "title": "Bar chart"
     }
@@ -157,6 +193,7 @@
      "epoch": 2,
      "task": "t1",
      "rev": 1,
+     "ask": 3,
      "id": "a3",
      "frame": 10,
      "display": 1,
@@ -170,7 +207,10 @@
     }
    },
    "expect": [
-    "check_target"
+    {
+     "effect": "check_target",
+     "id": "a3"
+    }
    ]
   }
  ]
