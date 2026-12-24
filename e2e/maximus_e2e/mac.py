@@ -41,7 +41,7 @@ class MacOptions:
     #: After a reconnection, say the last words again. Neither the contract nor the Mac app asks for this. Without it
     #: the server may never hear that a sentence ended, see tests/test_faults.py. It is on elsewhere so that this
     #: known fault does not hide others.
-    repeat_words: bool = True
+    repeat_words: bool = False
 
 
 #: Exactly what the contract asks for and what the Mac app does.

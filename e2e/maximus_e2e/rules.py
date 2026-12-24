@@ -20,6 +20,8 @@ MAX_ID = 128
 SETTLED = {"done", "unknown", "denied"}
 FINISHED = ("done", "failed")
 STATES = ("listening", "working", "asking", *FINISHED, "ignored")
+#: A rule of its own, because the core does not keep it. See tests/test_faults.py about "never mind".
+GIVING_UP = "giving up ends the work"
 #: These are aimed at one control. A scroll, a shortcut or an app that opens is not.
 AIMED = {"click", "double_click", "right_click", "drag", "type"}
 
@@ -78,6 +80,7 @@ class Witness:
     performed: set[str] = field(default_factory=set)
     under_way: str | None = None
     revs: dict[str, int] = field(default_factory=dict)
+    given_up: dict[str, int] = field(default_factory=dict)  # tasks that were ``ignored`` with this higher ``rev``
     task: str | None = None
     task_state: str = ""
     task_ask: int = 0  # the newest request that this task was named with
@@ -197,7 +200,7 @@ class Witness:
     def _stop(self) -> None:
         self.epoch += 1
         # Nothing from before can count any more, whatever its name, because it has the old epoch.
-        self.task, self.past, self.revs, self.newest = None, set(), {}, None
+        self.task, self.past, self.revs, self.given_up, self.newest = None, set(), {}, {}, None
         self.task_state, self.task_ask, self.began = "", 0, 0
         self._close()
         self.escape = None
@@ -250,7 +253,7 @@ class Witness:
         if ask != self.ask:
             return
         if name == self.task and rev > self.revs[name]:
-            self.revs[name] = rev  # the contract has no exception to what a higher ``rev`` means
+            self.given_up[name] = rev
         self.due = None
         if not (self._unfinished() and self.began < ask):
             self.finished_ask = ask
@@ -340,6 +343,8 @@ class Witness:
             self.note("never a password field", what, entry)
         if touch["rev"] < self.revs.get(touch["task"], 0):
             self.note("nothing from before a correction", what, entry)
+        elif touch["rev"] < self.given_up.get(touch["task"], 0):
+            self.note(GIVING_UP, what, entry)
         pause = float(self.settings.get("resume_after_ms", 1500))
         if self.busy_since is not None and entry.at < self.busy_since + pause - 2:
             self.note("the person's own input comes first", what, entry)

@@ -117,3 +117,77 @@ def test_new_words_are_not_forgotten_when_an_old_sentence_ends(server_for):
         await s.finished(8)
 
     assert often(server_for("good", Options()), one, APP) == 100
+
+
+@pytest.mark.xfail(
+    raises=TimeoutError,
+    reason="contract: the number of a request (`asked`) that is lost with the connection is never sent again, not even "
+    "in `maximus.hello`. The server hears the words but has no number for them. It then sends `done` without `ask`, "
+    "which the core has to ignore, so the screen stays on",
+)
+def test_the_number_of_a_request_is_not_lost_with_the_connection(run_as_is):
+    async def story(s):
+        s.stall()  # from here on nothing arrives
+        speaks = asyncio.create_task(s.person.say("turn it red", word_ms=400))
+        await asyncio.sleep(0.1)
+        s.mac.link.lose()
+        await s.reconnect()  # before the first word
+        await speaks
+        await s.finished(8)
+
+    run_as_is(story)
+
+
+@pytest.mark.xfail(
+    raises=TimeoutError,
+    reason="server: the first word of side talk (`Hey`) still counts as part of the request, and takes back that the "
+    "typed words are ready. When the next word shows that it is side talk, the server drops it, but does not mark the "
+    "typed words as ready again. They are never carried out, and the sign of life keeps the screen on",
+)
+def test_side_talk_right_after_typing_does_not_lose_the_request(run_as_is):
+    async def story(s):
+        s.person.type("make it a line chart")
+        await s.finished(8)
+        s.person.type("turn it red")  # waits for a new picture, which takes up to a second
+        await s.person.say("Hey Sam")
+        await s.finished(8)
+
+    assert run_as_is(story).mac.state["color"] == "Red"
+
+
+@pytest.mark.xfail(
+    raises=TimeoutError,
+    strict=False,  # depends on which comes first, the picture or a word
+    reason="server: the same first word, while the last step is checked. The model waits for more words, and is not "
+    "asked again when they turn out to be side talk",
+)
+def test_side_talk_while_the_last_step_is_checked_does_not_block(run_as_is):
+    async def story(s):
+        talks = []
+        # The picture of the finished step comes after "Hey" and before "Hey Sam".
+        s.when(event("performed"), lambda: talks.append(asyncio.create_task(s.person.say("Hey Sam", word_ms=800))))
+        s.person.type("make it a line chart")
+        await s.until(lambda: talks)
+        await talks[0]
+        await s.finished(8)
+
+    run_as_is(story)
+
+
+@pytest.mark.xfail(
+    raises=TimeoutError,
+    reason="server: when the end of side talk is lost with the connection, its number is never answered. The server "
+    "finishes the request before it, and the core goes on waiting for the newer one",
+)
+def test_side_talk_that_ends_while_offline_does_not_block(run_as_is):
+    async def story(s):
+        s.person.type("make it a line chart")
+        await s.finished(8)
+        s.when(event("speech", state="ended"), s.cut)
+        s.person.type("turn it red")
+        await s.person.say("Hey Sam, did you delete it")
+        await asyncio.sleep(0.5)
+        await s.reconnect()
+        await s.finished(12)
+
+    run_as_is(story)

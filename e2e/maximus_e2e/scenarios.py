@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from . import chance
 from .hostile import Anything, serve_hostile
 from .mac import MacOptions
+from .rules import GIVING_UP
 from .run import STALL, RuleBroken, stage
 from .serving import Server, serve
 from .trace import Entry, Trace
@@ -39,12 +40,26 @@ class Outcome:
     known: str = ""  # the fault from tests/test_faults.py that it met
 
 
+NEVER_MIND = "`never mind` does not stop the work"
+
+
 def _known_fault(trace: Trace) -> str:
     """Which known fault explains that the request never closed. Empty if none does."""
     hands = [e for e in trace.of("sent") if e.data["payload"].get("event") in ("takeover", "resume")]
     if hands and hands[-1].data["payload"]["event"] == "resume" and _was_lost(trace, hands[-1]):
         return "a `resume` was lost"
-    return ""
+    return "" if _gave_up(trace) is None else NEVER_MIND
+
+
+def _gave_up(trace: Trace) -> Entry | None:
+    """The server's message that the person gave up: ``ignored`` with a higher ``rev``."""
+    revs: dict[str, int] = {}
+    for entry in trace.events("task"):
+        news = entry.data["message"]  # never from the hostile server: its runs do not wait for an end
+        if news["state"] == "ignored" and news["rev"] > revs.get(news["task"], news["rev"]):
+            return entry
+        revs[news["task"]] = news["rev"]
+    return None
 
 
 def _was_lost(trace: Trace, message: Entry) -> bool:
@@ -63,7 +78,8 @@ async def _one(server: Server, what: chance.Script) -> Outcome:
         async with stage(server, options, name=f"scenario-{what.number}") as here:
             await chance.play(here, what)
     except RuleBroken as error:
-        return Outcome(what.number, what.server, str(error))
+        known = NEVER_MIND if error.rules == {GIVING_UP} else ""
+        return Outcome(what.number, what.server, str(error), known=known)
     except Exception as error:
         notes = " ".join(getattr(error, "__notes__", []))
         known = _known_fault(here.trace) if isinstance(error, TimeoutError) and here is not None else ""

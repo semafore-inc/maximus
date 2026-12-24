@@ -36,6 +36,7 @@ def test_stop_at_every_stage(run, stage, how):
 
         s.when(stages()[stage], stop)
         await talk(s)
+        await asyncio.sleep(0.05)  # the last stage is the one that ends the request
         assert after, "the stage never came"
         await asyncio.sleep(0.8)
         assert s.mac.state == after[0]
