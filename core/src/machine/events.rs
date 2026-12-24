@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use super::asks::Asks;
-use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DISPLAYS, MAX_PAST_TASKS};
+use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DENIED, MAX_DISPLAYS, MAX_PAST_TASKS};
 use super::{MAX_WAITING, Pointer, READY, Stage, Task, TaskState};
 use crate::action::{self, Action, Kind};
 use crate::effect;
@@ -108,6 +108,7 @@ impl Core {
             self.silent_ms = 0;
         }
         self.ask_again = false;
+        self.denied.clear();
         if self.names_used_up() {
             // The app may have put something else in the place of this notice.
             self.shown_bar = None;
@@ -167,7 +168,13 @@ impl Core {
                 self.last_input = None;
                 self.end_takeover();
             }
-            Some(Value::Bool(false)) => self.finish_first(Ending::Denied, "person_said_no"),
+            Some(Value::Bool(false)) => {
+                self.denied.push_back(approval.shown.clone());
+                if self.denied.len() > MAX_DENIED {
+                    self.denied.pop_front();
+                }
+                self.finish_first(Ending::Denied, "person_said_no");
+            }
             _ => {}
         }
     }
@@ -296,8 +303,8 @@ impl Core {
             }
             return;
         }
-        // A server that only listens has not answered yet.
-        if state != "listening" {
+        // A server that only listens has not answered yet. A noise it ignores says nothing about what was asked before.
+        if !matches!(state, "listening" | "ignored") {
             self.asks.answer(ask);
         }
         match state {
@@ -353,6 +360,8 @@ impl Core {
             task.state = TaskState::Finished;
         }
         self.asks.finish(ask);
+        // Also those of words that are spared, because the person is still saying them.
+        self.drop_steps(|_, action| action.ask <= Some(ask), "task_finished");
     }
 
     /// Drops late news about an earlier request, and cancels waiting work when the request changed.

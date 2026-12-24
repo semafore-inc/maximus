@@ -1,0 +1,84 @@
+{
+ "name": "spared_words_run_out_of_time",
+ "why": "Words spared by the end of a newer request need an answer of their own, also if they had one before.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   }
+  },
+  {
+   "at": 500,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 1000,
+   "in": {
+    "event": "typed",
+    "text": "never mind"
+   }
+  },
+  {
+   "at": 2000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 2,
+     "state": "done",
+     "title": "Chart"
+    }
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 3000,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 12999,
+   "in": {
+    "event": "tick"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 13000,
+   "in": {
+    "event": "tick"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  }
+ ]
+}

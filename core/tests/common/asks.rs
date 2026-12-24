@@ -226,7 +226,7 @@ impl Asks {
         let ask = message["ask"].as_u64().unwrap_or(0);
         let known = ["listening", "working", "asking", "done", "failed", "ignored"].contains(&state);
         let Some(rev) = message["rev"].as_u64().filter(|_| known) else { return };
-        let counts = self.hear(ask, state != "listening", now);
+        let counts = self.hear(ask, !["listening", "ignored"].contains(&state), now);
         let current = self.current_rev(name);
         // The current task may still take away what is older than an `ask` that is already settled.
         let late = current.is_some() && self.get(ask).is_some_and(|a| a.settled);
@@ -237,11 +237,14 @@ impl Asks {
             "done" | "failed" if counts || late => {
                 let higher = if counts { rev } else { 0 };
                 self.raise_rev(name, higher);
+                self.end_steps(ask);
                 if self.speaking == Some(ask) {
-                    self.end_steps(ask);
                     self.held = Some(ask);
                 } else {
-                    self.settle(|n, _| n <= ask);
+                    // Earlier words that are still being spoken are spared, and need an answer of their own.
+                    self.settle(|n, a| n == ask || n < ask && a.finished.is_some());
+                    let earlier = self.asks.iter_mut().zip(1..).filter(|(_, n)| *n < ask);
+                    earlier.filter(|(a, _)| a.finished.is_none()).for_each(|(a, _)| a.answered = false);
                 }
             }
             _ => {}

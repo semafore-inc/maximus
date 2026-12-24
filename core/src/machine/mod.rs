@@ -27,6 +27,8 @@ const MAX_DISPLAYS: usize = 64;
 const MAX_PAST_TASKS: usize = 256;
 const MAX_UNSENT: usize = 1_000;
 const MAX_UNCERTAIN: usize = 64;
+/// Steps the person said no to, remembered until they ask for something again.
+const MAX_DENIED: usize = 64;
 /// Two Escapes this close together mean Stop.
 const ESCAPE_WINDOW_MS: u64 = 1_000;
 /// How long the app may take to read a control.
@@ -130,6 +132,8 @@ pub struct Core {
     checks: u64,
     /// Consequential actions that may or may not have happened.
     uncertain: VecDeque<String>,
+    /// What the approvals showed that got a no since the newest request. The same is not asked about again.
+    denied: VecDeque<String>,
 
     /// The request was lost with the connection, and the person has to repeat it.
     ask_again: bool,
@@ -187,6 +191,7 @@ impl Core {
             approvals: 0,
             checks: 0,
             uncertain: VecDeque::new(),
+            denied: VecDeque::new(),
             ask_again: false,
             silent_ms: 0,
             last_input: None,
@@ -226,6 +231,9 @@ impl Core {
                 self.told_epoch = Some(self.epoch);
             }
             self.advance();
+            if !self.asks.is_open() {
+                self.denied.clear();
+            }
             self.refresh();
         }
         Value::Array(std::mem::take(&mut self.out)).to_string()

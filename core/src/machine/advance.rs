@@ -157,8 +157,12 @@ impl Core {
         if let Some(reason) = seen.reason_not_to_ask(matches!(item.action.kind, Kind::Drag { .. })) {
             return self.finish_first(Ending::Refused, reason);
         }
-        self.approvals = self.approvals.saturating_add(1);
-        let approval = Approval::new(self.approvals, &item.action, seen);
+        let number = self.approvals.saturating_add(1);
+        let approval = Approval::new(number, &item.action, seen);
+        if self.denied.contains(&approval.shown) {
+            return self.finish_first(Ending::Denied, "already_denied");
+        }
+        self.approvals = number;
         let may_repeat = self.uncertain.contains(&approval::likeness(&item.action, seen));
         self.out.push(approval.show(&item.action, seen, may_repeat));
         item.asked_about = true;
@@ -244,11 +248,16 @@ impl Core {
         {
             task.state = TaskState::Finished;
         }
-        if self.running.as_ref().is_some_and(|r| !self.asks.allows_steps(r.action.ask)) {
+        self.drop_steps(|asks, action| !asks.allows_steps(action.ask), reason);
+    }
+
+    /// Ends these steps, whether they wait or run. The others go on.
+    pub(super) fn drop_steps(&mut self, is_over: impl Fn(&Asks, &Action) -> bool, reason: &str) {
+        if self.running.as_ref().is_some_and(|r| is_over(&self.asks, &r.action)) {
             self.interrupt_running();
             self.running.iter_mut().for_each(|r| r.outdated = true);
         }
-        self.cancel(|asks, action| !asks.allows_steps(action.ask), reason);
+        self.cancel(is_over, reason);
     }
 
     pub(super) fn cancel_waiting(&mut self, reason: &str) {

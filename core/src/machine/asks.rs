@@ -119,11 +119,17 @@ impl Asks {
         self.unsettled.remove(&ask);
     }
 
+    /// Words of an earlier request that the person is still saying are spared. What the server did for them is over, so
+    /// they need an answer of their own.
     fn settle_up_to(&mut self, ask: u64) {
-        self.unsettled.retain(|other, _| *other > ask);
+        let spared = self.speaking.filter(|speaking| *speaking < ask);
+        self.unsettled.retain(|other, _| *other > ask || Some(*other) == spared);
+        if let Some(spared) = spared.and_then(|spared| self.unsettled.get_mut(&spared)) {
+            spared.answered = false;
+        }
     }
 
-    /// Settles this one and every earlier one, or waits until the person has said it to the end.
+    /// Settles this one and every earlier one that is finished, or waits until the person has said this one to the end.
     pub(super) fn finish(&mut self, ask: u64) {
         if self.speaking == Some(ask) {
             self.finished = Some(ask);

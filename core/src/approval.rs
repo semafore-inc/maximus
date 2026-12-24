@@ -13,11 +13,16 @@ pub(crate) struct Approval {
     pub name: String,
     pub digest: String,
     pub summary: String,
+    /// Stands for all that the person sees, without the warning that it may repeat something.
+    pub shown: String,
 }
 
 /// Object keys are sorted, so the same content always gives the same digest.
 pub(crate) fn digest(action: &Action, seen: &Observed) -> String {
-    let content = json!({"purpose": "maximus.approval.v1", "action": action.to_json(), "seen": seen.to_json()});
+    hashed(&json!({"purpose": "maximus.approval.v1", "action": action.to_json(), "seen": seen.to_json()}))
+}
+
+fn hashed(content: &Value) -> String {
     Sha256::digest(content.to_string().as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -30,8 +35,7 @@ pub(crate) fn likeness(action: &Action, seen: &Observed) -> String {
         _ => String::new(),
     };
     let place = &seen.at;
-    let content = json!([action.kind_name(), what, place.label, place.role, place.app, seen.window]);
-    Sha256::digest(content.to_string().as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    hashed(&json!([action.kind_name(), what, place.label, place.role, place.app, seen.window]))
 }
 
 fn named(label: &str) -> String {
@@ -105,7 +109,9 @@ fn details(action: &Action, seen: &Observed, may_repeat: bool) -> Vec<Value> {
 
 impl Approval {
     pub(crate) fn new(number: u64, action: &Action, seen: &Observed) -> Self {
-        Self { name: format!("ap{number}"), digest: digest(action, seen), summary: summary(action, seen) }
+        let summary = summary(action, seen);
+        let shown = hashed(&json!([summary, details(action, seen, false)]));
+        Self { name: format!("ap{number}"), digest: digest(action, seen), summary, shown }
     }
 
     pub(crate) fn show(&self, action: &Action, seen: &Observed, may_repeat: bool) -> Value {
