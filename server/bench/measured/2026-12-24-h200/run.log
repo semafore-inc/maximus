@@ -1,0 +1,217 @@
+
+#### 20:22:04 The guard
+This machine ends in 198 minutes, or sooner if nothing happens.
+
+#### 20:22:04 Prepare
+
+== The machine
+NVIDIA H200, 143771 MiB, 595.112.13
+MemTotal:       3170421800 kB
+overlay         500G  120M  500G   1% /
+0.36.0rc1.dev762+g82b5942db
+
+== The test's own packages, apart from those of the model server
+
+[notice] A new release of pip is available: 26.3 -> 26.3.1
+[notice] To update, run: /root/maximus/server/.venv/bin/python -m pip install --upgrade pip
+
+[notice] A new release of pip is available: 26.3 -> 26.3.1
+[notice] To update, run: /root/maximus/server/.venv/bin/python -m pip install --upgrade pip
+
+== What vLLM needs for sound
+WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+
+== NeMo-Speech.cpp 0.4.0
+nemo-speech 0.4.0
+
+== Ready
+
+#### 20:23:14 Check the voices
+45 clips, 4.2 minutes
+No file is broken. Whether the words are right was not checked.
+
+#### 20:23:15 Download holo-3.1-4b holo4-35b-a3b nemotron-3.5-asr voxtral-mini-realtime
+Hint: The `hf-cli` skill is not installed. Run `hf skills add -g` to teach your AI agents how to use the `hf` CLI.
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+holo-3.1-4b: ready
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+No local file found. Retrying..
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Hcompany/Holo4-35B-A3B-FP8/resolve/dbbd4137f404b7eb2be6b61621c6cfa2ab6c26cd/model.safetensors.index.json
+Retrying in 1s [Retry 1/5].
+No local file found. Retrying..
+holo4-35b-a3b: ready
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+nemotron-3.5-asr: ready
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+voxtral-mini-realtime: ready
+
+#### 20:25:20 Measure holo-3.1-4b
+holo-3.1-4b: ready after 166 s
+  asks for thousandths-strict
+  45 cases, look 0
+  1-reuse-1280
+  4-reuse-1280
+  8-reuse-1280
+  2-reuse-1280
+  45 cases, look 1
+  45 cases, look 2
+  1-anew-1280
+  4-anew-1280
+  8-anew-1280
+  2-anew-1280
+  1-reuse-1920
+
+#### 20:42:30 NEW PLAN: Qwen4 and two recognisers. holo-3.1-4b was stopped early. holo4, agent-venus and nemotron-asr-en are left out
+
+#### 20:42:30 Download qwen4-35b-a3b
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+No local file found. Retrying..
+No local file found. Retrying..
+No local file found. Retrying..
+No local file found. Retrying..
+No local file found. Retrying..
+No local file found. Retrying..
+'[Errno -3] Temporary failure in name resolution' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/model.safetensors.index.json
+Retrying in 1s [Retry 1/5].
+'[Errno -3] Temporary failure in name resolution' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/preprocessor_config.json
+Retrying in 1s [Retry 1/5].
+'[Errno -3] Temporary failure in name resolution' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/processing_qwen4.py
+Retrying in 1s [Retry 1/5].
+'[Errno -3] Temporary failure in name resolution' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/processor_config.json
+Retrying in 1s [Retry 1/5].
+'[Errno -3] Temporary failure in name resolution' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/qwen4_detector.py
+Retrying in 1s [Retry 1/5].
+No local file found. Retrying..
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/model.safetensors.index.json
+Retrying in 2s [Retry 2/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/tokenization_qwen4.py
+Retrying in 1s [Retry 1/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/preprocessor_config.json
+Retrying in 2s [Retry 2/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/processing_qwen4.py
+Retrying in 2s [Retry 2/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/processor_config.json
+Retrying in 2s [Retry 2/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/tokenizer-compat/chat_template.jinja
+Retrying in 1s [Retry 1/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/qwen4_detector.py
+Retrying in 2s [Retry 2/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/tokenization_qwen4.py
+Retrying in 2s [Retry 2/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/model.safetensors.index.json
+Retrying in 4s [Retry 3/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/preprocessor_config.json
+Retrying in 4s [Retry 3/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/processing_qwen4.py
+Retrying in 4s [Retry 3/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/tokenizer-compat/chat_template.jinja
+Retrying in 2s [Retry 2/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/processor_config.json
+Retrying in 4s [Retry 3/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/qwen4_detector.py
+Retrying in 4s [Retry 3/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/tokenization_qwen4.py
+Retrying in 4s [Retry 3/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/model.safetensors.index.json
+Retrying in 8s [Retry 4/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/tokenizer-compat/chat_template.jinja
+Retrying in 4s [Retry 3/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/preprocessor_config.json
+Retrying in 8s [Retry 4/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/processing_qwen4.py
+Retrying in 8s [Retry 4/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/processor_config.json
+Retrying in 8s [Retry 4/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/qwen4_detector.py
+Retrying in 8s [Retry 4/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/tokenization_qwen4.py
+Retrying in 8s [Retry 4/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/tokenizer-compat/chat_template.jinja
+Retrying in 8s [Retry 4/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/model.safetensors.index.json
+Retrying in 8s [Retry 5/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/preprocessor_config.json
+Retrying in 8s [Retry 5/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/processing_qwen4.py
+Retrying in 8s [Retry 5/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/processor_config.json
+Retrying in 8s [Retry 5/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/qwen4_detector.py
+Retrying in 8s [Retry 5/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/tokenization_qwen4.py
+Retrying in 8s [Retry 5/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/tokenizer-compat/chat_template.jinja
+Retrying in 8s [Retry 5/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/model.safetensors.index.json
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/preprocessor_config.json
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/processing_qwen4.py
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/processor_config.json
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/qwen4_detector.py
+No local file found. Retrying..
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/tokenization_qwen4.py
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/tokenizer-compat/merges.txt
+Retrying in 1s [Retry 1/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/tokenizer-compat/chat_template.jinja
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/tokenizer-compat/merges.txt
+Retrying in 2s [Retry 2/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/tokenizer-compat/merges.txt
+Retrying in 4s [Retry 3/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/tokenizer-compat/merges.txt
+Retrying in 8s [Retry 4/5].
+'[Errno 101] Network is unreachable' thrown while requesting HEAD https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8/resolve/96ea0a8503cae69ab63ba4710bce595e50d2998e/tokenizer-compat/merges.txt
+Retrying in 8s [Retry 5/5].
+Error: Local entry not found. [Errno 101] Network is unreachable
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+qwen4-35b-a3b: ready
+
+#### 20:45:59 Measure qwen4-35b-a3b
+
+#### 20:46:17 NEW RULE for Qwen4: gave up does not count as a failure
+
+#### 20:47:13 SHORTER for Qwen4: the 45 cases once, 4 speed levels at 1280, checks and pointing, then stop
+qwen4-35b-a3b: ready after 196 s
+
+#### 20:49:18 Probe of qwen4-35b-a3b
+Thu Dec 24 20:49:18 UTC 2026
+sent        StrictVllm wrote 'yes a1' complete=True -> ('a1: yes', 'goal: unsure') 
+sent        VllmModel  wrote 'yes click "Send"' complete=True -> ('a1: unsure', 'goal: unsure') 
+it_worked   StrictVllm wrote 'yes a1' complete=True -> ('a1: yes', 'goal: unsure') 
+it_worked   VllmModel  wrote 'yes the whole request is finished: "make this a bar chart please"' complete=True -> ('a1: unsure', 'goal: unsure') 
+one_of_two  StrictVllm wrote 'yes a1\nno a2 "the \'Right\' button is not selected"' complete=True -> ('a1: yes', 'a2: no', 'goal: unsure') 
+one_of_two  VllmModel  wrote 'yes Blue\nno Right "the legend is still set to hide"' complete=True -> ('a1: unsure', 'a2: unsure', 'goal: unsure') 
+already_so  StrictVllm wrote 'yes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequestisr\nyes thewholequest' complete=False -> ('goal: unsure',) 
+already_so  VllmModel  wrote 'yes the whole request is finished: "make this a bar chart please"' complete=True -> ('goal: unsure',) 
+Thu Dec 24 20:49:27 UTC 2026
+  asks for thousandths-strict
+  45 cases, look 0
+
+#### 20:51:40 Look 0 of qwen4-35b-a3b: 8 of 45 right, 24 gave up, 13 really wrong
+  1-reuse-1280
+  4-reuse-1280
+  8-reuse-1280
+  2-reuse-1280
+  45 cases, look 1
+
+#### 20:58:11 STOPPED EARLY qwen4-35b-a3b: all that was still wanted is measured
+
+#### 20:58:11 Measure voxtral-mini-realtime
+voxtral-mini-realtime: ready after 108 s
+  45 clips, 1 at once
+  10 clips, 2 at once
+  12 clips, 4 at once
+  24 clips, 8 at once
+voxtral-mini-realtime: done
+
+#### 21:05:46 MEASURED voxtral-mini-realtime
+
+#### 21:05:46 Measure nemotron-3.5-asr
+nemotron-3.5-asr: ready after 51 s
+  45 clips, 1 at once
+  10 clips, 2 at once
+  12 clips, 4 at once
+  24 clips, 8 at once
+nemotron-3.5-asr: done
+
+#### 21:11:50 MEASURED nemotron-3.5-asr
+
+#### 21:11:50 DONE. Copy the results, then delete the machine
