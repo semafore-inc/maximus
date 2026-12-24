@@ -138,7 +138,7 @@ impl Observed {
         if self.incomplete {
             return Some("not_fully_read");
         }
-        if !is_known(&self.at) || (is_drag && !self.to.as_ref().is_some_and(is_known)) {
+        if !is_known(&self.at) || (is_drag && !self.to.as_ref().is_some_and(|to| to.found && is_known(to))) {
             return Some("element_unknown");
         }
         self.too_much_context.then_some("too_much_to_review")

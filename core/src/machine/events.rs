@@ -122,6 +122,7 @@ impl Core {
         // Without a connection, the text waits and is sent on the next one.
         self.asks.typed(self.now);
         self.send_typed(text);
+        self.take_back_a_yes();
     }
 
     fn escape(&mut self) {
@@ -243,7 +244,7 @@ impl Core {
         }
     }
 
-    /// Whoever speaks after a yes may be taking it back, so the action asks again once they are silent.
+    /// Whoever speaks or types after a yes may be taking it back, so the action asks again.
     fn take_back_a_yes(&mut self) {
         if let Some(item) = self.queue.front_mut() {
             item.approved = None;

@@ -108,7 +108,15 @@ fn both_ends_of_a_drag_are_part_of_the_yes() {
         let effects = acting(drag.clone()).seen("a", "Legend", end(element));
         assert_eq!(results(&effects), [ended("a", "refused", "bad_element")]);
     }
-    for to in [Value::Null, json!({"found":false,"element":""})] {
+    // Nobody can agree to an end that was not read, whatever else is said about it.
+    let named = json!({"found":"true","element":"bin","label":"Trash","role":"dock item","secure":false,"app":"Dock"});
+    for to in [
+        Value::Null,
+        json!({"found":false,"element":""}),
+        json!({"found":false,"element":"process 7"}),
+        json!({"element":"process 7"}),
+        named,
+    ] {
         let effects = acting(drag.clone()).seen("a", "Legend", json!({"role":"image","to":to}));
         assert_eq!(results(&effects), [ended("a", "refused", "element_unknown")]);
     }

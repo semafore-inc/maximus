@@ -1,0 +1,116 @@
+{
+ "name": "typing_after_a_yes_asks_again",
+ "why": "The person typed something before the action ran. It may take the yes back, so the core asks again.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "please help"
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": true,
+    "label": "Send",
+    "role": "button",
+    "secure": false,
+    "app": "Mail",
+    "element": "el-a1"
+   },
+   "expect": [
+    "approval_show"
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "approval",
+    "approval": "$approval",
+    "digest": "$digest",
+    "yes": true
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "typed",
+    "text": "no, do not send it"
+   }
+  },
+  {
+   "at": 50,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": true,
+    "label": "Send",
+    "role": "button",
+    "secure": false,
+    "app": "Mail",
+    "element": "el-a1"
+   },
+   "expect": [
+    "approval_show"
+   ],
+   "never": [
+    "perform"
+   ]
+  }
+ ]
+}

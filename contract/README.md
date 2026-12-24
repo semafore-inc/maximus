@@ -267,17 +267,18 @@ clock that `at` uses. The app keeps `resume` in memory and never shows it to any
    match `digest`. If they changed, it asks again with the new details.
 5. Once an action has been asked about, it runs only after a yes. If its control turns into one that would not need a
    question, the action ends as `stale`.
-6. If the person starts speaking after a yes and before the action runs, the yes no longer counts. The core asks again
-   when they stop.
+6. If the person starts speaking or types to Maximus after a yes and before the action runs, the yes no longer counts.
+   The core asks again, and after speech only when they stop.
 7. `element` tells two controls apart that look the same, such as two "Delete" buttons in a list that was sorted again.
-   It is part of what the person approved. If it changes while the question shows or after the yes, the core asks again.
+   It is part of what the person approved. If it changes while the question shows or after the yes, the core asks again,
+   or turns the action down as below.
    - It is opaque text of at most 64 characters. It stays the same only while it is the same control in the same process.
      If no control has the keyboard focus, it stands for the frontmost process. For `open_app` it stands for the app that
      would open.
    - Every `target_checked` needs it, and so does `to`. It may be empty only if `found` is false. If it is missing,
      longer, not text, or empty for a control that was found, the action is `refused` with the reason `bad_element`.
    - An empty one can never be approved. An action that needs a yes is then `refused` with the reason `element_unknown`,
-     and left to the person. The same goes for a drag without `to`.
+     and left to the person. The same goes for a drag whose `to` is missing or was not `found`.
    - The core never shows it in an approval and never sends it to the server.
    - The core may check an action more than once without asking. The last `target_checked` before `perform` counts.
 8. If the app could not read the window to its end, it sends `incomplete` true. The core then never asks for a yes,

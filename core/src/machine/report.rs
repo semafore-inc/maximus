@@ -10,7 +10,7 @@ use crate::effect::{self, BarState};
 const RESTART: &str = "Restart Maximus to carry on";
 
 /// Shown when the server lost the request together with the connection.
-const ASK_AGAIN: &str = "The connection was lost. Please ask again";
+const ASK_AGAIN: &str = "That did not get through. Please ask again";
 
 impl Ending {
     fn status(self) -> &'static str {

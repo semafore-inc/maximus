@@ -152,5 +152,5 @@ fn every_shared_fixture_holds() {
             count += 1;
         }
     }
-    assert!(count >= 74, "only {count} fixtures were found");
+    assert!(count >= 75, "only {count} fixtures were found");
 }
