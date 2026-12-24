@@ -24,6 +24,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public private(set) var transcript = ""
     public private(set) var reply = ""
     public private(set) var approval: Approval?
+    /// The card replaced one for the same step, because what it describes changed.
+    public private(set) var approvalChanged = false
+    /// False for a moment after a card appears, so a press meant for what was there before is not taken as a yes to it.
+    public private(set) var canSayYes = false
     public private(set) var drawings: [Drawing] = []
     public private(set) var cursor: OwnCursor?
     public private(set) var microphone = MicrophoneState.off
@@ -56,6 +60,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// The check behind the question on the screen.
     @ObservationIgnored private var asked: TargetCheck?
     @ObservationIgnored private var watching = 0
+    /// The step the last question was about, and what it said. A core may give every card a new name.
+    @ObservationIgnored private var lastQuestion: (step: String?, digest: String)?
+    @ObservationIgnored private var settling = 0
+    public static let settleMs: UInt64 = 700
     /// Goes up whenever everything is let go, so checks and results from before are ignored.
     @ObservationIgnored private var round = 0
 
@@ -124,7 +132,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// Only the approval card calls this, for the person's own press.
     public func answer(_ approval: Approval, yes: Bool) {
-        guard self.approval == approval else { return }
+        guard self.approval == approval, canSayYes || !yes else { return }
         note(yes ? "You said yes: \(approval.summary)" : "You said no: \(approval.summary)")
         tell(.approval(id: approval.id, digest: approval.digest, yes: yes))
     }
@@ -133,8 +141,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public func personUsed(_ source: InputSource) { tell(.userInput(source)) }
 
     public func setMicrophone(on: Bool) {
-        guard on != (microphone == .on) else { return }
+        // Resting counts as on: it would come back by itself after the password field.
+        guard on != (microphone == .on || microphone == .resting) else { return }
         microphone = on ? (atPassword ? .resting : .on) : .off
+        problem = nil
         if microphone == .on { mic.start() } else { rest() }
     }
 
@@ -158,6 +168,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         guard focused != atPassword else { return }
         atPassword = focused
         if focused {
+            // Typing that is under way must not go on into it.
+            input.releaseAll()
             if isCapturing { screen.stop() }
             if microphone == .on {
                 microphone = .resting
@@ -175,6 +187,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public func remove(drawing id: String) { drawings.removeAll { $0.id == id } }
     public func clearDrawings() { drawings = [] }
     public func clearReply() { reply = "" }
+    public func clearProblem() { problem = nil }
     public func clearMemory() { tell(.clearMemory) }
 
     public func apply(_ settings: AppSettings) {
@@ -312,7 +325,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             drawings.removeAll { ids?.contains($0.id) ?? true }
         case .releaseAll: letGo()
         case .approvalShow(let approval):
-            self.approval = approval
+            show(approval)
             watchQuestion()
         case .approvalHide(let id): if approval?.id == id { approval = nil }
         case .bar(let state, let text): show(state, text)
@@ -321,6 +334,19 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .send(let track, let payload): link.send(track: track, payload: payload)
         case .epoch(let number): epoch = number
         case .wake(let at): clock.at(at) { [weak self] in self?.tell(.tick) }
+        }
+    }
+
+    private func show(_ next: Approval) {
+        guard next != approval else { return }
+        approvalChanged = lastQuestion.map { $0.step == asked?.id && $0.digest != next.digest } ?? false
+        lastQuestion = (asked?.id, next.digest)
+        approval = next
+        canSayYes = false
+        settling += 1
+        let turn = settling
+        clock.at(clock.nowMs + Self.settleMs) { [weak self] in
+            if let self, settling == turn { canSayYes = true }
         }
     }
 

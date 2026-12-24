@@ -11,6 +11,6 @@ do {
 let app = NSApplication.shared
 let delegate = AppDelegate(options: options)
 app.delegate = delegate
-// A demo run stays out of the Dock and never takes the keyboard from the app the person is in.
-app.setActivationPolicy(options.isDemoRun ? .accessory : .regular)
+// macOS never makes a prohibited app the active one, so a demo run cannot take the keyboard from the person's app.
+app.setActivationPolicy(options.isDemoRun ? .prohibited : .regular)
 app.run()

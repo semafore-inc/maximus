@@ -23,7 +23,10 @@ public final class OwnPanel: NSPanel {
         contentView = host
     }
 
-    public override var canBecomeKey: Bool { !ignoresMouseEvents }
+    /// A demo run only shows itself. The person may be typing in another app at that moment.
+    public var neverTakesKeyboard = false
+
+    public override var canBecomeKey: Bool { !ignoresMouseEvents && !neverTakesKeyboard }
 
     public override func sendEvent(_ event: NSEvent) {
         guard Self.accepts(event) else { return }
@@ -37,6 +40,8 @@ public final class OwnPanel: NSPanel {
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard Self.accepts(event) else { return true }
+        // A key that is still held down was meant for whatever was there before.
+        if event.type == .keyDown, event.isARepeat { return true }
         let held = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if held == .command, event.charactersIgnoringModifiers == "d", let onVoiceSwitch {
             onVoiceSwitch()
@@ -53,6 +58,12 @@ public final class OwnPanel: NSPanel {
     public override func cancelOperation(_ sender: Any?) {}
 }
 
+/// The practice window during a demo run. It can be watched, but it never takes the keyboard.
+public final class WatchOnlyWindow: NSWindow {
+    public override var canBecomeKey: Bool { false }
+    public override var canBecomeMain: Bool { false }
+}
+
 /// Puts the bar at the top of the screen, lets it be dragged, and settles it in the nearest of its three places.
 @MainActor public final class BarWindow {
     public let panel: OwnPanel
@@ -64,6 +75,8 @@ public final class OwnPanel: NSPanel {
         self.model = model
         panel = OwnPanel(content: BarRoot(model: model))
         panel.title = "Maximus"
+        // Above the drawings, so nothing the server draws can cover a question.
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         panel.isMovableByWindowBackground = true
         panel.onVoiceSwitch = { [weak model] in model?.switchVoiceAndTyping() }
         panel.onMove = { [weak self, weak model] step in
@@ -76,12 +89,11 @@ public final class OwnPanel: NSPanel {
                 MainActor.assumeIsolated { self?.settle() }
             },
             centre.addObserver(forName: NSWindow.willMoveNotification, object: panel, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.dragged = true }
+                MainActor.assumeIsolated { self?.beganDrag() }
             },
-            NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
-                MainActor.assumeIsolated { self?.dropped() }
-                return event
-            } as Any,
+            centre.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+            ) { [weak self] _ in MainActor.assumeIsolated { self?.settle() } },
         ]
     }
 
@@ -97,6 +109,20 @@ public final class OwnPanel: NSPanel {
     public func fit() {
         guard let size = panel.contentView?.fittingSize, size.width > 0 else { return }
         panel.setContentSize(size)
+    }
+
+    /// macOS does not tell an app when a window drag ends, so this looks for the button to come up.
+    private func beganDrag() {
+        guard !dragged else { return }
+        dragged = true
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+                self?.dropped()
+            }
+            if NSEvent.pressedMouseButtons & 1 == 0 { timer.invalidate() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     private func dropped() {
@@ -139,18 +165,36 @@ struct OverlayRoot: View {
     private let panel: OwnPanel
     private let model: AppModel
     private var buttons: [String: OwnPanel] = [:]
+    private var observer: Any?
+    private var placedFor = TextSize.standard
 
     public init(model: AppModel) {
         self.model = model
         panel = OwnPanel(content: OverlayRoot(model: model).ignoresSafeArea(), fitsContent: false)
         panel.ignoresMouseEvents = true
         panel.setAccessibilityElement(false)
+        observer = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.placeAgain() } }
         watch()
+    }
+
+    private func placeAgain() {
+        buttons.values.forEach { $0.orderOut(nil) }
+        buttons = [:]
+        update(drawings: model.live == nil ? nil : model.session.drawings)
     }
 
     private func watch() {
         withObservationTracking {
-            update(drawings: model.live == nil ? nil : model.session.drawings)
+            let size = model.settings.textSize
+            let drawings = model.live == nil ? nil : model.session.drawings
+            if size != placedFor {
+                placedFor = size
+                placeAgain()
+            } else {
+                update(drawings: drawings)
+            }
         } onChange: { [weak self] in
             Task { @MainActor in self?.watch() }
         }

@@ -26,7 +26,7 @@ import MaximusKit
         case .accessibility:
             // The constant is a global variable, which Swift 6 does not let us read here. This is its value.
             AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-        case .microphone: AVCaptureDevice.requestAccess(for: .audio) { _ in }
+        case .microphone: AVCaptureDevice.requestAccess(for: .audio) { @Sendable _ in }
         }
     }
 

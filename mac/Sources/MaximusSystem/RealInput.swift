@@ -23,6 +23,7 @@ extension OwnEvents {
     private static func single(_ step: InputStep, _ source: CGEventSource?) -> CGEvent? {
         let event: CGEvent?
         switch step {
+        case .move(let point): event = mouse(.mouseMoved, .left, point, 0, source)
         case .press(let button, let point, let clicks):
             event = mouse(button == .left ? .leftMouseDown : .rightMouseDown, button, point, clicks, source)
         case .release(let button, let point, let clicks):
@@ -80,6 +81,7 @@ public final class RealEvents: EventPosting, @unchecked Sendable {
 @MainActor public final class RealInput: InputPerforming {
     private let runner: InputRunner
     private let reader: AccessibilityReader
+    private var round = 0
     private let displays: @MainActor (Int) -> CGRect?
 
     public init(permit: RealInputPermit, reader: AccessibilityReader, displays: @escaping @MainActor (Int) -> CGRect?) {
@@ -88,7 +90,10 @@ public final class RealEvents: EventPosting, @unchecked Sendable {
         self.displays = displays
     }
 
-    public func releaseAll() { runner.cut() }
+    public func releaseAll() {
+        round += 1
+        runner.cut()
+    }
 
     public func perform(_ action: Action, expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void) {
         if action.kind == .openApp { return open(action.app ?? "", reply: reply) }
@@ -97,7 +102,7 @@ public final class RealEvents: EventPosting, @unchecked Sendable {
         guard action.kind == .key || expecting?.at.found == true else { return reply(.failed("not checked")) }
         let steps: [InputStep]
         do {
-            steps = try InputPlan.steps(for: action, on: display)
+            steps = try InputPlan.steps(for: action, on: display, keys: KeyLayout.current())
         } catch {
             return reply(.failed("this step is not possible: \(error)"))
         }
@@ -105,14 +110,18 @@ public final class RealEvents: EventPosting, @unchecked Sendable {
         let end = action.kind == .drag ? action.end.map { DisplaySpace.point($0, on: display) } : nil
         let types = action.kind == .type || action.kind == .key
         let pointer = types ? nil : CGEvent(source: nil)?.location
+        let focus = Focus()
         runner.run(
             steps,
             if: { [reader] in
-                if types, IsSecureEventInputEnabled() { return false }
+                // Someone may be typing a password, which also hides their keys from Maximus.
+                guard !IsSecureEventInputEnabled() else { return false }
+                if types { focus.remember() }
                 let now = reader.readNow(start, end: end, withContext: false)
                 guard !now.at.own else { return false }
                 return expecting.map { now.isSameControl(as: $0) } ?? true
             },
+            while: { !IsSecureEventInputEnabled() && focus.isTheSame() },
             done: { result in
                 // The click moved the person's pointer, so it is put back where they left it.
                 if let pointer, result == .finished { CGWarpMouseCursorPosition(pointer) }
@@ -128,16 +137,30 @@ public final class RealEvents: EventPosting, @unchecked Sendable {
 
     private func open(_ name: String, reply: @escaping @MainActor (Outcome) -> Void) {
         guard let url = InstalledApps.find(name) else { return reply(.failed("no app with that name")) }
-        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+        let started = round
+        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { @Sendable [weak self] _, error in
             let outcome: Outcome = error.map { .failed($0.localizedDescription) } ?? .done
-            Task { @MainActor in reply(outcome) }
+            // macOS cannot take an opening app back, but after Stop it does not count as done.
+            Task { @MainActor in reply(self?.round == started ? outcome : .cut(partial: true)) }
         }
     }
 }
 
 extension ControlReading {
     /// The approval's words are the core's to compare. Here only the control itself has to be the same.
-    func isSameControl(as other: ControlReading) -> Bool { at == other.at && to == other.to }
+    func isSameControl(as other: ControlReading) -> Bool {
+        at == other.at && to == other.to && window == other.window && value == other.value
+    }
+}
+
+/// The field that had the keyboard when typing began. Only used on the input queue.
+private final class Focus: @unchecked Sendable {
+    private var element: AXUIElement?
+    func remember() { element = Element.focused()?.ax }
+    func isTheSame() -> Bool {
+        guard let element, let now = Element.focused()?.ax else { return element == nil }
+        return CFEqual(element, now)
+    }
 }
 
 /// Finds an app by its name, in the usual folders only. A name is never treated as a path.

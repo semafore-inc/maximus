@@ -28,7 +28,7 @@ extension EnvironmentValues {
     }
 }
 
-/// Text that follows both the system's text size for this app and the one in Maximus's settings.
+/// Text in the size chosen in Maximus's settings.
 private struct Sized: ViewModifier {
     @Environment(\.textScale) private var scale
     let size: CGFloat

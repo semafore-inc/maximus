@@ -23,11 +23,19 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
 
     /// Asks the other app and waits for its answer, so never call it on the main thread.
     nonisolated public func readNow(_ start: CGPoint?, end: CGPoint?, withContext: Bool = true) -> ControlReading {
-        guard AXIsProcessTrusted(), let element = start.map(Element.at) ?? Element.focused() else { return .nothing }
+        guard AXIsProcessTrusted() else { return .nothing }
+        let element: Element?
+        do {
+            element = try start.map(Element.at) ?? Element.focusedNow()
+        } catch {
+            return .nothing
+        }
+        // The app answered, and nothing has the keyboard. That is known, unlike an app that did not answer.
+        guard let element else { return start == nil ? ControlReading(at: Place(found: false)) : .nothing }
         let control = element.control
         let window = control.window
         return ControlReading(
-            at: control.place, to: end.map { Element.at($0)?.control.place ?? Place(found: false) },
+            at: control.place, to: end.map { Element.at($0)?.control.place ?? Place(found: false, secure: nil) },
             window: window?.string(kAXTitleAttribute), value: control.openText,
             // Return in a message can send it, so for the focused control the message counts too.
             context: withContext && (start == nil || control.isPressable) ? window.map(WindowReader.context) ?? [] : [])
@@ -74,10 +82,27 @@ struct Element {
         return found.map(Element.init)
     }
 
-    static func focused() -> Element? {
+    static func focused() -> Element? { try? focusedNow() }
+
+    static func focusedNow() throws -> Element? {
         let everything = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(everything, 0.4)
-        return Element(ax: everything).element(kAXFocusedUIElementAttribute)
+        guard let value = try Element(ax: everything).read(kAXFocusedUIElementAttribute),
+            CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return nil }
+        return Element(ax: value as! AXUIElement)
+    }
+
+    struct NoAnswer: Error {}
+
+    /// Nothing means that the control has no such thing. An app that did not answer is an error instead.
+    func read(_ name: String) throws -> CFTypeRef? {
+        var value: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(ax, name as CFString, &value) {
+        case .success: return value
+        case .noValue, .attributeUnsupported: return nil
+        default: throw NoAnswer()
+        }
     }
 
     func value(_ name: String) -> CFTypeRef? {
@@ -125,23 +150,37 @@ struct Element {
         return string(kAXValueAttribute).map(WindowReader.shortened)
     }
 
+    /// Nothing when the app did not answer, which the core treats as a yes.
+    private func hidesText(_ isText: Bool) -> Bool? {
+        guard !role.isEmpty, let kind = try? read(kAXSubroleAttribute) as? String? else { return nil }
+        return kind == "AXSecureTextField" || (isText && IsSecureEventInputEnabled())
+    }
+
     var place: Place {
         var pid: pid_t = 0
-        guard AXUIElementGetPid(ax, &pid) == .success else { return Place(found: false) }
+        guard AXUIElementGetPid(ax, &pid) == .success else { return Place(found: false, secure: nil) }
         let app = NSRunningApplication(processIdentifier: pid)
         let isText = role.contains("Text") || role == "AXComboBox"
         return Place(
             found: true, label: label, role: Roles.words(role: role, subrole: subrole),
-            secure: subrole == "AXSecureTextField" || (isText && IsSecureEventInputEnabled()),
+            secure: hidesText(isText),
             app: app?.localizedName ?? "", bundle: app?.bundleIdentifier,
             own: pid == ProcessInfo.processInfo.processIdentifier)
     }
 }
 
-/// Reads what an approval should say: the filled-in fields of the window the control is in.
+/// Reads what an approval should say: the filled-in fields, addresses and file names of the window the control is in.
 enum WindowReader {
-    /// A limit on time as well as size, because some windows hold thousands of controls.
+    /// Every list says this, because some apps show a recipient or an amount in a way that cannot be told apart.
+    static let reminder = Detail("Also check", "The window itself. Maximus lists fields, addresses and file names, and can miss others")
+
     static func context(_ window: Element) -> [Detail] {
+        guard let found = try? fields(window), !found.isEmpty else { return [] }
+        return found + [reminder]
+    }
+
+    /// A limit on time as well as size, because some windows hold thousands of controls.
+    private static func fields(_ window: Element) throws -> [Detail] {
         let deadline = Date().addingTimeInterval(0.8)
         var waiting = [window]
         var place = 0
@@ -149,18 +188,23 @@ enum WindowReader {
         var length = 0
         while place < waiting.count {
             // Half a message must not look like all of it. Without any, the core says that it could not be read.
-            guard place < 4000, Date() < deadline else { return [] }
+            guard place < 4000, Date() < deadline else { throw Element.NoAnswer() }
             let next = waiting[place]
             place += 1
-            if let detail = detail(next) {
+            if let detail = try detail(next) {
                 found.append(detail)
                 length += detail.value.count
                 // Already more than the core lets anyone approve, so it refuses.
                 if length > longest { return found }
             }
-            waiting += next.children
+            waiting += (try next.read(kAXChildrenAttribute) as? [AXUIElement] ?? []).map(Element.init)
         }
         return found
+    }
+
+    /// Many mail apps show each recipient as a small label of its own.
+    static func isAddress(_ text: String) -> Bool {
+        text.count < 200 && text.range(of: #"[^\s@<]+@[^\s@>]+\.[A-Za-z]{2,}"#, options: .regularExpression) != nil
     }
 
     /// An attachment is only a name on the screen, such as `chart.pdf` under its picture.
@@ -168,14 +212,15 @@ enum WindowReader {
         text.count < 200 && text.range(of: #"^[^/\n]*[^/\n.]\.[A-Za-z][A-Za-z0-9]{1,4}$"#, options: .regularExpression) != nil
     }
 
-    private static func detail(_ element: Element) -> Detail? {
-        let role = element.role
+    private static func detail(_ element: Element) throws -> Detail? {
+        let role = try element.read(kAXRoleAttribute) as? String ?? ""
         if Roles.parts.contains(role) || Roles.pressable.contains(role) {
             let name = element.label
-            return isFileName(name) ? Detail("File named here", name) : nil
+            return isFileName(name) ? Detail("File named here", name) : isAddress(name) ? Detail("Address here", name) : nil
         }
         guard ["AXTextField", "AXTextArea", "AXComboBox"].contains(role), element.subrole != "AXSecureTextField",
-            let value = element.string(kAXValueAttribute)
+            let value = try element.read(kAXValueAttribute) as? String,
+            !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return nil }
         let label = element.label
         return Detail(label.isEmpty || label == value ? "Text" : label, shortened(value))

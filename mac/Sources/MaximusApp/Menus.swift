@@ -40,7 +40,9 @@ import MaximusUI
                     item("Switch between voice and typing", #selector(AppDelegate.switchVoice), "d", target),
                     item("Review", #selector(AppDelegate.review), "r", target),
                     item("Resume", #selector(AppDelegate.resume), "u", target),
-                    item("Stop", #selector(AppDelegate.stopTask), ".", target),
+                    item("Stop", #selector(AppDelegate.stopTask), ".", target), .separator(),
+                    item("Try to connect again", #selector(AppDelegate.retry), "t", target),
+                    item("Clear the drawings", #selector(AppDelegate.clearDrawings), "e", target),
                 ]),
             menu(
                 "Window",
@@ -53,7 +55,7 @@ import MaximusUI
     }
 }
 
-/// The menu bar item. It always says whether the microphone is on, also while the bar is minimised.
+/// The menu bar item. While the bar is minimised, it says whether the microphone is on and where the screen goes.
 @MainActor final class StatusItem {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let model: AppModel
@@ -77,8 +79,9 @@ import MaximusUI
 
     private func follow() {
         withObservationTracking {
-            let words = "\(model.session.words.state), \(model.session.microphone.words.lowercased())"
-            item.button?.image = NSImage(systemSymbolName: model.session.words.icon, accessibilityDescription: nil)
+            let session = model.session
+            let words = "\(session.words.state), \(session.microphone.words.lowercased()), \(session.looking.words)"
+            item.button?.image = NSImage(systemSymbolName: session.words.icon, accessibilityDescription: nil)
             item.button?.imagePosition = .imageLeading
             item.button?.title = model.isMinimised ? words : ""
             item.button?.setAccessibilityLabel("Maximus. \(words)")

@@ -21,9 +21,11 @@ public final class InputRunner: @unchecked Sendable {
 
     public init(events: any EventPosting) { self.events = events }
 
-    /// `isStillRight` is asked just before the first step, off the main thread. `done` gets false if it was cut off.
+    /// `isStillRight` is asked just before the first step, off the main thread. `mayGoOn` is asked before every later
+    /// one that presses or types, because the focus can move to another field half way through a sentence.
     public func run(
         _ steps: [InputStep], if isStillRight: @escaping @Sendable () -> Bool,
+        while mayGoOn: @escaping @Sendable () -> Bool = { true },
         done: @escaping @Sendable (InputRunner.End) -> Void
     ) {
         let started = lock.withLock { round }
@@ -33,7 +35,13 @@ public final class InputRunner: @unchecked Sendable {
             for step in steps {
                 if case .wait(let ms) = step {
                     usleep(UInt32(ms) * 1000)
-                } else if send(step, started) {
+                    continue
+                }
+                if sent > 0, step.needsFocus, !mayGoOn() {
+                    if lock.withLock({ round == started }) { cut() }
+                    return done(.cut(partial: true))
+                }
+                if send(step, started) {
                     sent += 1
                 } else {
                     return done(.cut(partial: sent > 0))
@@ -66,9 +74,19 @@ public final class InputRunner: @unchecked Sendable {
             case .release(let button, _, _): heldButtons[button] = nil
             case .keyDown(let key, _): heldKeys.append(key)
             case .keyUp(let key, _): heldKeys.removeAll { $0 == key }
-            case .text, .scroll, .wait: break
+            case .text, .scroll, .wait, .move: break
             }
             return true
+        }
+    }
+}
+
+extension InputStep {
+    /// Goes to whatever has the keyboard.
+    var needsFocus: Bool {
+        switch self {
+        case .text, .keyDown: true
+        default: false
         }
     }
 }

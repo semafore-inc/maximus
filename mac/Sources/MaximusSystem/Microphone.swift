@@ -7,6 +7,7 @@ import MaximusKit
     public var onSamples: (([Float]) -> Void)?
     public var onFailure: ((String) -> Void)?
     private var engine: AVAudioEngine?
+    private var change: (any NSObjectProtocol)?
 
     public init() {}
 
@@ -22,24 +23,47 @@ import MaximusKit
             onFailure?("No microphone was found")
             return
         }
-        engine.inputNode.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
-            let samples = converter.convert(buffer)
-            guard !samples.isEmpty else { return }
-            Task { @MainActor in
+        engine.inputNode.installTap(
+            onBus: 0, bufferSize: 2048, format: format,
+            block: Self.tap(converter) { [weak self, weak engine] samples in
                 // A block may arrive just after the person muted.
-                if self?.engine != nil { self?.onSamples?(samples) }
-            }
-        }
+                if let self, let engine, self.engine === engine { onSamples?(samples) }
+            })
         do {
             try engine.start()
             self.engine = engine
+            follow(engine)
         } catch {
             engine.inputNode.removeTap(onBus: 0)
             onFailure?("The microphone did not start: \(error.localizedDescription)")
         }
     }
 
+    /// Runs on the audio thread, so it must not belong to the main actor: Swift would end the app there.
+    nonisolated static func tap(
+        _ converter: SampleConverter, deliver: @escaping @MainActor @Sendable ([Float]) -> Void
+    ) -> AVAudioNodeTapBlock {
+        { @Sendable buffer, _ in
+            let samples = converter.convert(buffer)
+            guard !samples.isEmpty else { return }
+            Task { @MainActor in deliver(samples) }
+        }
+    }
+
+    /// The engine stops by itself when a headset comes or goes. The bar would still say that it is on.
+    private func follow(_ engine: AVAudioEngine) {
+        change = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) {
+            [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.stop()
+                self?.start()
+            }
+        }
+    }
+
     public func stop() {
+        change.map(NotificationCenter.default.removeObserver)
+        change = nil
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil

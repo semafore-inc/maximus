@@ -53,9 +53,10 @@ Nothing here happens by itself, and no automated test covers it. Pictures and so
    - **Name the control under my pointer:** put the pointer over a button in another app and wait three seconds. Check its name.
    - **Circle the control under my pointer:** the drawing appears around the control. Click through it, then remove it with its X.
    - **Press the control under my pointer:** start with something harmless, such as a tab. A button the core does not know must ask first.
-5. Check that you can always stop it: press Stop, press Escape twice, and move the mouse while it works.
-6. Focus a password field. The bar must say that it is neither looking nor listening.
-7. Turn the setting off again when you are done. You can take the permissions back in System Settings, under Privacy &
+5. Drag the bar to each top corner. It should settle there when you let go.
+6. Check that you can always stop it: press Stop, press Escape twice, and move the mouse while it works.
+7. Focus a password field. The bar must say that it is neither looking nor listening.
+8. Turn the setting off again when you are done. You can take the permissions back in System Settings, under Privacy &
    Security.
 
 Also worth checking by hand: Control+Space next to your keyboard language shortcut, VoiceOver, and using everything
@@ -66,6 +67,14 @@ without a mouse.
 - Only the main display is seen and used.
 - There is no server, so asking for something in the real mode gets one fixed answer.
 - Where it runs, model speed, keep focus and custom instructions are saved but do nothing yet.
+- An approval lists the fields, addresses and file names in the window, and says that it can miss others. Some apps show
+  a recipient or an amount in a way that Maximus cannot tell apart from other words. If any part of the window could
+  not be read, the list is left out and the approval says so.
+- A shortcut is only pressed if one key on your keyboard layout gives that letter.
+- Text size is chosen in Settings. It does not follow the text size in System Settings.
+- Escape twice in another app is only noticed with the Accessibility permission. Stop in the bar always works.
+- Scrolling, dragging, typing and shortcuts in real apps cannot be tried by hand yet, because "Try each part" has no
+  button for them. They have only been tested without sending anything.
 - One unit of scrolling is one thousandth of the display. The contract does not say what a unit is.
 - macOS ties permissions to one exact build, so it may ask again after a rebuild.
 - The practice story is written for the stand-in. With the Rust core it asks more often, and the script does not wait

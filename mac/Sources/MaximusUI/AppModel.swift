@@ -137,7 +137,9 @@ import Observation
         switch button {
         case .talk, .mute: session.toggleMicrophone()
         case .settings: onOpenSettings()
-        case .review: reviewRequests += 1
+        case .review:
+            isMinimised = false
+            reviewRequests += 1
         case .resume: session.resume()
         case .retry: retry()
         case .stop: session.stop()
@@ -168,7 +170,9 @@ import Observation
     /// Command and D.
     public func switchVoiceAndTyping() {
         session.toggleMicrophone()
-        if session.microphone != .on { fieldRequests += 1 }
+        guard session.microphone != .on else { return }
+        isMinimised = false
+        fieldRequests += 1
     }
 
     public func escape() {

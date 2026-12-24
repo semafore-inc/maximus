@@ -22,20 +22,29 @@ public struct BarView: View {
                 statusRow
                 if let approval = session.approval {
                     Divider()
-                    ApprovalCard(approval: approval, focusRequests: model.reviewRequests) { session.answer(approval, yes: $0) }
+                    ApprovalCard(
+                        approval: approval, changed: session.approvalChanged, canSayYes: session.canSayYes,
+                        // Someone writing to Maximus may press Command and Return to send it. That is not a yes.
+                        keysAnswer: model.fieldText.isEmpty, focusRequests: model.reviewRequests
+                    ) { session.answer(approval, yes: $0) }
                         .id(approval.digest)
                 }
             }
             .panelShape()
             .compositingGroup()
             .shadow(color: .black.opacity(0.22), radius: 7, y: 3)
-            if !session.reply.isEmpty, session.approval == nil { replyRow }
+            if let problem = session.problem { noteRow(problem, icon: "exclamationmark.triangle", remove: session.clearProblem) }
+            if !session.reply.isEmpty, session.approval == nil { noteRow(session.reply, icon: nil, remove: session.clearReply) }
             if !session.drawings.isEmpty { drawingsRow }
         }
         .frame(width: 400 * scale)
         .padding(10)
         .onChange(of: model.fieldRequests) { isTyping = true }
         .onChange(of: words.state) { _, state in announce(state == "Working" ? state : "\(state). \(words.headline)") }
+        .onChange(of: session.approval) { old, new in
+            if let new, old != nil || session.approvalChanged { announce("This changed. \(new.summary)") }
+        }
+        .onChange(of: session.problem) { _, problem in announce(problem ?? "") }
         .onChange(of: session.reply) { _, reply in announce(reply) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Maximus")
@@ -143,11 +152,12 @@ public struct BarView: View {
 
     private var isLooking: Bool { if case .yes = session.looking { true } else { false } }
 
-    private var replyRow: some View {
+    private func noteRow(_ text: String, icon: String?, remove: @escaping () -> Void) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(session.reply).sized(13).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
-            Button { session.clearReply() } label: { Image(systemName: "xmark").sized(9, .bold).foregroundStyle(.white) }
-                .buttonStyle(.plain).accessibilityLabel("Remove this answer")
+            if let icon { Image(systemName: icon).sized(12).foregroundStyle(.white).accessibilityLabel("Problem") }
+            Text(text).sized(13).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
+            Button { remove() } label: { Image(systemName: "xmark").sized(9, .bold).foregroundStyle(.white) }
+                .buttonStyle(.plain).accessibilityLabel("Remove this message")
         }
         .padding(.horizontal, 11).padding(.vertical, 6)
         .background(Look.ink, in: .rect(cornerRadius: 9))
@@ -183,13 +193,24 @@ struct TightLabel: LabelStyle {
 /// core refuses its own windows, the input layer checks again, and the window drops events with Maximus's mark.
 public struct ApprovalCard: View {
     let approval: Approval
-    var focusRequests = 0
+    let changed: Bool
+    let canSayYes: Bool
+    let keysAnswer: Bool
+    let focusRequests: Int
     let answer: (Bool) -> Void
+    /// A long message has to be seen to its end before a yes counts.
+    @State private var sawEnd = false
     @FocusState private var onNo: Bool
     @Environment(\.textScale) private var scale
 
-    public init(approval: Approval, focusRequests: Int = 0, answer: @escaping (Bool) -> Void) {
+    public init(
+        approval: Approval, changed: Bool = false, canSayYes: Bool = true, keysAnswer: Bool = true, focusRequests: Int = 0,
+        answer: @escaping (Bool) -> Void
+    ) {
         self.approval = approval
+        self.changed = changed
+        self.canSayYes = canSayYes
+        self.keysAnswer = keysAnswer
         self.focusRequests = focusRequests
         self.answer = answer
     }
@@ -198,6 +219,37 @@ public struct ApprovalCard: View {
         VStack(alignment: .leading, spacing: 9) {
             Text(approval.summary).sized(14, .semibold).fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
+            if changed {
+                Label("This changed. Please read it again.", systemImage: "exclamationmark.arrow.circlepath")
+                    .sized(12, .semibold).labelStyle(TightLabel())
+            }
+            details
+            HStack(spacing: 8) {
+                Button("No, don't") { answer(false) }
+                    .buttonStyle(PillButton(kind: .dark)).focused($onNo)
+                    .keyboardShortcut(keysAnswer ? KeyboardShortcut(.delete, modifiers: .command) : nil)
+                    .help("Command and Delete")
+                Button("Yes, go ahead") { answer(true) }.buttonStyle(PillButton())
+                    .keyboardShortcut(keysAnswer ? KeyboardShortcut(.return, modifiers: .command) : nil)
+                    .help("Command and Return")
+                    .disabled(!canSayYes || !sawEnd).opacity(canSayYes && sawEnd ? 1 : 0.5)
+                Spacer(minLength: 0)
+            }
+            Label(
+                keysAnswer ? "No time limit. Yes is ⌘ Return, no is ⌘ Delete." : "No time limit. The keys work once the field above is empty.",
+                systemImage: "clock"
+            )
+            .sized(11).foregroundStyle(Look.quiet).labelStyle(TightLabel())
+        }
+        .padding(11)
+        .onChange(of: focusRequests) { onNo = true }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Maximus asks: \(approval.summary)")
+    }
+
+    private var details: some View {
+        let height = 220 * scale
+        return ScrollViewReader { scroller in
             ScrollView {
                 Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 4) {
                     ForEach(Array(approval.details.enumerated()), id: \.offset) { _, detail in
@@ -210,23 +262,23 @@ public struct ApprovalCard: View {
                     }
                 }
                 .sized(12)
+                Color.clear.frame(height: 1).id("end")
+                    .background(GeometryReader { Color.clear.preference(key: EndKey.self, value: $0.frame(in: .named("details")).maxY) })
             }
-            .frame(maxHeight: 220 * scale).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                Button("No, don't") { answer(false) }
-                    .buttonStyle(PillButton(kind: .dark)).focused($onNo)
-                    .keyboardShortcut(.delete, modifiers: .command).help("Command and Delete")
-                Button("Yes, go ahead") { answer(true) }.buttonStyle(PillButton())
-                    .keyboardShortcut(.return, modifiers: .command).help("Command and Return")
-                Spacer(minLength: 0)
+            .coordinateSpace(name: "details")
+            .frame(maxHeight: height).fixedSize(horizontal: false, vertical: true)
+            .onPreferenceChange(EndKey.self) { end in
+                MainActor.assumeIsolated { if end > 0, end <= height + 4 { sawEnd = true } }
             }
-            Label("No time limit. Yes is ⌘ Return, no is ⌘ Delete.", systemImage: "clock")
-                .sized(11).foregroundStyle(Look.quiet).labelStyle(TightLabel())
+            if !sawEnd {
+                Button { scroller.scrollTo("end", anchor: .bottom) } label: { Label("There is more. Go to the end", systemImage: "arrow.down") }
+                    .buttonStyle(PillButton()).keyboardShortcut(.downArrow, modifiers: .command).help("Command and Down")
+            }
         }
-        .padding(11)
-        .onAppear { onNo = true }
-        .onChange(of: focusRequests) { onNo = true }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Maximus asks: \(approval.summary)")
     }
+}
+
+private struct EndKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }

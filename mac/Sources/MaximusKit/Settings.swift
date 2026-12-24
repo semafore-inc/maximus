@@ -140,9 +140,14 @@ public struct AppSettings: Codable, Sendable, Equatable {
 @MainActor public final class SavedSettings: SettingsStoring {
     private let defaults: UserDefaults
     private let key = "settings"
-    public init(_ defaults: UserDefaults = .standard) { self.defaults = defaults }
+    private let isOverridden: Bool
+    /// Only what was saved counts. A launch argument such as `-settings` must not be able to turn anything on.
+    public init(_ defaults: UserDefaults = .standard, launchArguments: [String: Any]? = nil) {
+        self.defaults = defaults
+        isOverridden = (launchArguments ?? defaults.volatileDomain(forName: UserDefaults.argumentDomain))[key] != nil
+    }
     public func load() -> AppSettings {
-        guard let data = defaults.data(forKey: key) else { return AppSettings() }
+        guard !isOverridden, let data = defaults.data(forKey: key) else { return AppSettings() }
         return (try? JSONDecoder().decode(AppSettings.self, from: data)) ?? AppSettings()
     }
     public func save(_ settings: AppSettings) {

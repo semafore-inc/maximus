@@ -45,6 +45,14 @@ import Testing
         #expect(!panel.canBecomeKey)
     }
 
+    @Test func aDemoRunNeverTakesTheKeyboard() {
+        let panel = OwnPanel(content: Text("Demo"))
+        panel.neverTakesKeyboard = true
+        #expect(!panel.canBecomeKey)
+        let window = WatchOnlyWindow(contentViewController: NSHostingController(rootView: Text("Practice")))
+        #expect(!window.canBecomeKey && !window.canBecomeMain)
+    }
+
     @Test func minimisingKeepsTheTaskGoing() throws {
         let model = model()
         model.demo?.server.play(try #require(Story.chapters.first))

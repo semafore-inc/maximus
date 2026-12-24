@@ -167,7 +167,7 @@ enum CoreChoice: String, CaseIterable, Sendable {
         rig.world.set("priya@example.com", for: "to")
         rig.server.task()
         rig.server.click("a", on: "Send")
-        rig.clock.advance(by: 1000)
+        rig.clock.advance(by: 2000)
         rig.session.answer(try #require(rig.session.approval), yes: true)
         rig.clock.advance(by: 1000)
         #expect(rig.world.sentTo.count == 1)
@@ -314,6 +314,53 @@ enum CoreChoice: String, CaseIterable, Sendable {
         let rig = Rig(StandInCore())
         rig.server.onEvent?(.speech(.partial, text: "delete everything"))
         #expect(rig.session.transcript.isEmpty)
+    }
+
+    @Test(arguments: CoreChoice.available) func aYesMeantForTheOldCardDoesNotReachTheNewOne(_ core: CoreChoice) throws {
+        let rig = Rig(try core.make())
+        rig.world.press("tab-Message")
+        rig.world.set("priya@example.com", for: "to")
+        rig.server.task()
+        rig.server.click("a", on: "Send")
+        rig.clock.advance(by: 3000)
+        let first = try #require(rig.session.approval)
+        #expect(rig.session.canSayYes && !rig.session.approvalChanged)
+        rig.world.set("someone.else@example.com", for: "to")
+        for _ in 0..<300 where rig.session.approval == first || rig.session.approval == nil { rig.clock.advance(by: 10) }
+        let second = try #require(rig.session.approval)
+        #expect(second != first && rig.session.approvalChanged && !rig.session.canSayYes)
+        rig.session.answer(second, yes: true)
+        rig.clock.advance(by: 600)
+        #expect(rig.session.approval == second && rig.world.sentTo.isEmpty)
+        rig.clock.advance(by: 200)
+        rig.session.answer(second, yes: true)
+        rig.clock.advance(by: 2000)
+        #expect(rig.world.sentTo == ["someone.else@example.com"])
+    }
+
+    @Test func aFailedScreenIsSaid() {
+        let rig = Rig(StandInCore())
+        rig.screen.onFailure?("Screen Recording is not allowed yet")
+        #expect(rig.session.problem == "Screen Recording is not allowed yet" && !rig.session.isCapturing)
+        rig.session.clearProblem()
+        #expect(rig.session.problem == nil)
+    }
+
+    @Test func aPasswordFieldEndsTypingThatIsUnderWay() {
+        let rig = Rig(StandInCore())
+        let before = rig.computer.releases
+        rig.session.passwordField(focused: true)
+        #expect(rig.computer.releases == before + 1)
+    }
+
+    @Test func aRestingMicrophoneCanBeMuted() {
+        let rig = Rig(StandInCore())
+        rig.session.setMicrophone(on: true)
+        rig.session.passwordField(focused: true)
+        rig.session.toggleMicrophone()
+        #expect(rig.session.microphone == .off)
+        rig.session.passwordField(focused: false)
+        #expect(rig.session.microphone == .off && !rig.microphone.isOn)
     }
 
     private func spoken(_ core: Recorder) -> [String] {

@@ -16,6 +16,8 @@ import SwiftUI
     private var escapeMonitor: Any?
     private var hadApproval = false
     private var snapshots: Snapshots?
+    /// Whether a demo run ever became the active app. It never should.
+    private var tookKeyboard = false
 
     init(options: Options) {
         self.options = options
@@ -43,6 +45,7 @@ import SwiftUI
         NSApp.mainMenu = MainMenu.make(self)
         model.onOpenSettings = { [weak self] in self?.openSettings() }
         let bar = BarWindow(model: model)
+        bar.panel.neverTakesKeyboard = options.isDemoRun
         self.bar = bar
         overlay = ScreenOverlay(model: model)
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -60,6 +63,12 @@ import SwiftUI
         if model.settings.finishedSetup { openPractice() } else { openSetup() }
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard options.isDemoRun else { return }
+        tookKeyboard = true
+        NSApp.deactivate()
+    }
+
     func applicationWillTerminate(_ notification: Notification) { model.quit() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
@@ -70,23 +79,18 @@ import SwiftUI
             // A question brings the bar back, but never takes the keyboard from what the person is typing.
             if isAsking, !hadApproval, model.isMinimised { model.isMinimised = false }
             hadApproval = isAsking
-            _ = (model.settings.corner, model.settings.textSize, model.session.reply, model.session.drawings.count)
+            _ = (model.settings.corner, model.settings.textSize, model.session.reply, model.session.problem, model.session.drawings.count)
             if model.isMinimised { bar?.hide() } else { bar?.show(takingKeyboard: false) }
-            _ = model.fieldRequests
+            _ = (model.fieldRequests, model.reviewRequests)
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
         }
-        if model.fieldRequests > keyboardRequests, !model.isMinimised {
-            keyboardRequests = model.fieldRequests
-            bar?.show(takingKeyboard: true)
-        }
-        if model.reviewRequests > keyboardReviews {
-            keyboardReviews = model.reviewRequests
-            bar?.show(takingKeyboard: true)
-        }
+        // Counted even while minimised, so an old request never takes the keyboard later.
+        let requests = model.fieldRequests + model.reviewRequests
+        if requests > keyboardRequests, !model.isMinimised { bar?.show(takingKeyboard: true) }
+        keyboardRequests = requests
     }
     private var keyboardRequests = 0
-    private var keyboardReviews = 0
 
     // MARK: Windows
 
@@ -99,6 +103,11 @@ import SwiftUI
     }
 
     @objc func openSetup() {
+        // Always from the first page.
+        if windows["setup"]?.isVisible != true {
+            windows["setup"]?.contentViewController = nil
+            windows["setup"] = nil
+        }
         show("setup", "Set up Maximus") {
             FollowingTextSize(model) {
                 SetupView(model: model) { [weak self] in
@@ -114,7 +123,8 @@ import SwiftUI
         let window =
             windows[name]
             ?? {
-                let window = NSWindow(contentViewController: NSHostingController(rootView: content()))
+                let kind = options.isDemoRun ? WatchOnlyWindow.self : NSWindow.self
+                let window = kind.init(contentViewController: NSHostingController(rootView: content()))
                 window.title = title
                 window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
                 window.isReleasedWhenClosed = false
@@ -134,6 +144,8 @@ import SwiftUI
     @objc func review() { if model.session.approval != nil { model.press(.review) } }
     @objc func resume() { model.press(.resume) }
     @objc func toggleBar() { model.toggleBar() }
+    @objc func retry() { if model.session.bar == .offline { model.press(.retry) } }
+    @objc func clearDrawings() { model.session.clearDrawings() }
 
     // MARK: Demo run
 
@@ -147,6 +159,7 @@ import SwiftUI
             while demo.server.isPlaying { try? await Task.sleep(for: .milliseconds(200)) }
             print("chapters played: \(demo.server.finished.joined(separator: ", "))")
             print("sent in the practice window: \(demo.world.sentTo.joined(separator: ", "))")
+            print("took the keyboard: \(tookKeyboard ? "yes, which is a fault" : "no")")
             NSApp.terminate(nil)
         }
     }

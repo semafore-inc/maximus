@@ -27,6 +27,9 @@ struct Privacy: Sendable, Equatable {
     private var receiver: Receiver?
     private var privacy = Privacy(leftOut: [])
     private var wanted = false
+    /// Goes up with every start and stop, so nothing from an older stream counts.
+    private var turn = 0
+    private var heldBack = 0
     private var isRefreshing = false
     /// Keeps counting up, also after a reconnection, as the contract asks.
     private var number = 0
@@ -39,12 +42,16 @@ struct Privacy: Sendable, Equatable {
     public func start() {
         guard !wanted else { return }
         wanted = true
+        turn += 1
         sinceFull = 0
-        Task { await open() }
+        heldBack = 0
+        let mine = turn
+        Task { await open(mine) }
     }
 
     public func stop() {
         wanted = false
+        turn += 1
         let old = stream
         stream = nil
         receiver = nil
@@ -52,11 +59,11 @@ struct Privacy: Sendable, Equatable {
         Task { try? await old?.stopCapture() }
     }
 
-    private func open() async {
-        guard Self.isAllowed else { return fail("Screen Recording is not allowed yet") }
+    private func open(_ mine: Int) async {
+        guard Self.isAllowed else { return fail("Screen Recording is not allowed yet", mine) }
         do {
             let (filter, privacy, size) = try await makeFilter()
-            guard wanted, stream == nil else { return }
+            guard turn == mine, stream == nil else { return }
             let settings = SCStreamConfiguration()
             let scale = min(1, 1600 / max(size.width, size.height))
             settings.width = Int(size.width * scale)
@@ -65,17 +72,17 @@ struct Privacy: Sendable, Equatable {
             settings.queueDepth = 3
             settings.showsCursor = false
             settings.capturesAudio = false
-            let receiver = Receiver { [weak self] image, changed in self?.received(image, changed) }
-                failed: { [weak self] reason in self?.fail(reason) }
+            let receiver = Receiver { [weak self] image, changed in self?.received(image, changed, mine) }
+                failed: { [weak self] reason in self?.fail(reason, mine) }
             let stream = SCStream(filter: filter, configuration: settings, delegate: receiver)
             try stream.addStreamOutput(receiver, type: .screen, sampleHandlerQueue: receiver.queue)
             self.stream = stream
             self.receiver = receiver
             self.privacy = privacy
             try await stream.startCapture()
-            if !wanted { try? await stream.stopCapture() }
+            if self.stream !== stream { try? await stream.stopCapture() }
         } catch {
-            fail("The screen could not be read: \(error.localizedDescription)")
+            fail("The screen could not be read: \(error.localizedDescription)", mine)
         }
     }
 
@@ -93,12 +100,18 @@ struct Privacy: Sendable, Equatable {
         )
     }
 
-    private func received(_ image: CGImage, _ changed: [CGRect]) {
-        guard wanted else { return }
+    private func received(_ image: CGImage, _ changed: [CGRect], _ mine: Int) {
+        guard turn == mine else { return }
         let running = NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0.bundleIdentifier) }
         guard privacy.allows(running: running, hidden: hidden(), own: ProcessInfo.processInfo.processIdentifier) else {
+            heldBack += 1
+            // About five seconds. Better to say so than to look at nothing without a word.
+            guard heldBack < 50 else {
+                return fail("An app you hid could not be left out of the picture, so nothing is sent. Quit that app and try again", mine)
+            }
             return refresh()
         }
+        heldBack = 0
         number += 1
         // A full picture now and then, so that a lost one does no lasting harm.
         let isFull = sinceFull == 0
@@ -119,8 +132,8 @@ struct Privacy: Sendable, Equatable {
         }
     }
 
-    private func fail(_ reason: String) {
-        guard wanted else { return }
+    private func fail(_ reason: String, _ mine: Int) {
+        guard turn == mine else { return }
         stop()
         onFailure?(reason)
     }

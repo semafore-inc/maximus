@@ -54,18 +54,21 @@ import MaximusRustCore
 }
 
 enum HiddenApps {
-    /// Whether the window under a point belongs to a hidden app.
+    /// Whether any window at a point belongs to a hidden app. Not only the first one: the Dock and other tools keep a
+    /// clear window over the whole screen.
     @MainActor static func cover(_ point: CGPoint, hidden: Set<String>) -> Bool {
         guard !hidden.isEmpty else { return false }
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        let own = ProcessInfo.processInfo.processIdentifier
-        for window in list {
-            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t, pid != own,
+        return cover(point, list) { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier.map(hidden.contains) ?? false }
+    }
+
+    static func cover(_ point: CGPoint, _ windows: [[String: Any]], isHidden: (pid_t) -> Bool) -> Bool {
+        windows.contains { window in
+            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t,
                 let bounds = window[kCGWindowBounds as String] as? NSDictionary,
                 let frame = CGRect(dictionaryRepresentation: bounds), frame.contains(point)
-            else { continue }
-            return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier.map(hidden.contains) ?? false
+            else { return false }
+            return isHidden(pid)
         }
-        return false
     }
 }

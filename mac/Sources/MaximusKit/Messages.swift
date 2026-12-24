@@ -180,7 +180,8 @@ public struct ControlReading: Sendable, Hashable {
         self.context = context
     }
 
-    public static let nothing = ControlReading(at: Place(found: false))
+    /// Nothing could be read, so nothing is known about it either.
+    public static let nothing = ControlReading(at: Place(found: false, secure: nil))
 
     var json: [String: JSONValue?] {
         at.fields.merging([

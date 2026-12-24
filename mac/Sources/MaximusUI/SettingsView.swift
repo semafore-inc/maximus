@@ -27,7 +27,7 @@ public struct SettingsView: View {
                     Text("Top right").tag(BarCorner.right)
                 }
                 Picker("Text size", selection: binding(\.textSize)) {
-                    Text("Same as the system").tag(TextSize.standard)
+                    Text("Standard").tag(TextSize.standard)
                     Text("Large").tag(TextSize.large)
                     Text("Larger").tag(TextSize.larger)
                 }

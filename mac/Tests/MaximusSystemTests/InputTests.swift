@@ -1,3 +1,5 @@
+@preconcurrency import AVFoundation
+import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 import MaximusKit
@@ -162,4 +164,74 @@ struct WindowReaderTests {
         #expect(WindowReader.shortened("Hello") == "Hello")
         #expect(WindowReader.shortened(String(repeating: "a", count: 300_000)).count > 200_000)
     }
+}
+
+struct ReviewTests {
+    /// The audio thread is not the main thread, and Swift ends the app when main-actor code runs there.
+    @Test func soundIsTakenOffTheMainThread() async throws {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let converter = try #require(SampleConverter(from: format))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800))
+        buffer.frameLength = 4800
+        nonisolated(unsafe) let sound = buffer
+        let count = await withCheckedContinuation { finished in
+            let block = Microphone.tap(converter) { finished.resume(returning: $0.count) }
+            nonisolated(unsafe) let tap = block
+            DispatchQueue.global().async { tap(sound, AVAudioTime(sampleTime: 0, atRate: 48_000)) }
+        }
+        #expect(count > 1000)
+    }
+
+    @Test func aShortcutPressesTheKeyThatGivesThatLetter() throws {
+        // On a French keyboard, A and Q change places.
+        let french = KeyLayout(plain: ["a": 12, "q": 0])
+        #expect(try InputPlan.chord(["cmd", "a"], on: french).first == .keyDown(12, .maskCommand))
+        #expect(throws: InputPlanError.unknownKey("1")) { try InputPlan.chord(["cmd", "1"], on: french) }
+        let changing = KeyLayout(plain: ["x": 11], withCommand: ["x": 7])
+        #expect(try InputPlan.chord(["cmd", "x"], on: changing).first == .keyDown(7, .maskCommand))
+        #expect(try InputPlan.chord(["x"], on: changing).first == .keyDown(11, []))
+    }
+
+    @Test func maximusNeverPressesItsOwnShortcut() {
+        for keys in [["ctrl", "space"], ["option", "space"], ["shift", "alt", "space"]] {
+            #expect(throws: InputPlanError.self) { try InputPlan.chord(keys) }
+        }
+        #expect(throws: Never.self) { try InputPlan.chord(["space"]) }
+    }
+
+    @Test @MainActor func realLayoutsAreRead() throws {
+        let filter = [kTISPropertyInputSourceID as String: "com.apple.keylayout.French"] as CFDictionary
+        let list = TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource]
+        // Every Mac has it, whether or not it is turned on. This only reads its description.
+        let layout = KeyLayout(try #require(list?.first))
+        #expect(layout.code(for: "a", command: true) == 12)
+        #expect(layout.code(for: "q", command: false) == 0)
+    }
+
+    @Test func typingEndsWhenTheFocusMoves() async {
+        let events = RecordedEvents()
+        let runner = InputRunner(events: events)
+        let steps = (0..<10).map { InputStep.text("\($0)") }
+        let end = await withCheckedContinuation { finished in
+            runner.run(steps, if: { true }, while: { events.steps.count < 3 }, done: { finished.resume(returning: $0) })
+        }
+        #expect(end == .cut(partial: true))
+        #expect(events.steps == [.text("0"), .text("1"), .text("2")])
+    }
+
+    @Test func aClearWindowOnTopDoesNotUncoverAHiddenApp() {
+        func window(_ pid: pid_t, _ frame: CGRect) -> [String: Any] {
+            [kCGWindowOwnerPID as String: pid, kCGWindowBounds as String: frame.dictionaryRepresentation]
+        }
+        let windows = [window(1, CGRect(x: 0, y: 0, width: 1000, height: 1000)), window(2, CGRect(x: 100, y: 100, width: 50, height: 50))]
+        #expect(HiddenApps.cover(CGPoint(x: 120, y: 120), windows) { $0 == 2 })
+        #expect(!HiddenApps.cover(CGPoint(x: 500, y: 500), windows) { $0 == 2 })
+    }
+
+    @Test func addressesAreFoundWhereverTheyAreShown() {
+        #expect(WindowReader.isAddress("priya@example.com") && WindowReader.isAddress("Priya <priya@example.com>"))
+        #expect(!WindowReader.isAddress("Meet @ noon") && !WindowReader.isAddress("Send"))
+    }
+
+    @Test func whatCouldNotBeReadIsNotCalledSafe() { #expect(ControlReading.nothing.at.secure == nil) }
 }

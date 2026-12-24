@@ -6,6 +6,7 @@ public enum MouseButton: Sendable, Hashable { case left, right }
 
 /// One small thing to do to the mouse or keyboard.
 public enum InputStep: Sendable, Equatable {
+    case move(CGPoint)
     case press(MouseButton, CGPoint, clicks: Int)
     case release(MouseButton, CGPoint, clicks: Int)
     case drag(CGPoint)
@@ -24,7 +25,7 @@ public enum InputPlanError: Error, Equatable {
 
 /// Turns an action into steps. Pure, so that it can be tested without touching the computer.
 public enum InputPlan {
-    public static func steps(for action: Action, on display: CGRect) throws -> [InputStep] {
+    static func steps(for action: Action, on display: CGRect, keys: KeyLayout = .ansi) throws -> [InputStep] {
         func place(_ point: ScreenPoint?) throws -> CGPoint {
             guard let point else { throw InputPlanError.notInput(action.kind.rawValue) }
             return DisplaySpace.point(point, on: display)
@@ -36,13 +37,15 @@ public enum InputPlan {
         case .drag: return drag(from: try place(action.point), to: try place(action.end))
         case .scroll:
             // Like x and y, dx and dy are thousandths of the display. Positive dy moves down the page.
+            // macOS scrolls what is under the pointer, so it goes there first.
             return [
+                .move(try place(action.point)), .wait(milliseconds: 20),
                 .scroll(
                     at: try place(action.point), dx: action.scroll.x / 1000 * display.width,
                     dy: action.scroll.y / 1000 * display.height)
             ]
         case .type: return typing(action.text ?? "")
-        case .key: return try chord(action.keys)
+        case .key: return try chord(action.keys, on: keys)
         default: throw InputPlanError.notInput(action.kind.rawValue)
         }
     }
@@ -82,19 +85,20 @@ public enum InputPlan {
         }
     }
 
-    static func chord(_ names: [String]) throws -> [InputStep] {
-        var flags: CGEventFlags = []
+    static func chord(_ names: [String], on layout: KeyLayout = .ansi) throws -> [InputStep] {
         var codes: [CGKeyCode] = []
-        for name in names.map({ $0.lowercased() }) {
-            if let flag = KeyNames.modifiers[name] {
-                flags.insert(flag)
-            } else if let code = KeyNames.codes[name] {
+        let names = names.map { $0.lowercased() }
+        let flags = CGEventFlags(names.compactMap { KeyNames.modifiers[$0] })
+        for name in names where KeyNames.modifiers[name] == nil {
+            if let code = KeyNames.codes[name] ?? layout.code(for: name, command: flags.contains(.maskCommand)) {
                 codes.append(code)
             } else {
                 throw InputPlanError.unknownKey(name)
             }
         }
         guard codes.count == 1 else { throw InputPlanError.unknownKey(names.joined(separator: "+")) }
+        // Maximus must not open or minimise itself.
+        guard codes[0] != 49 || !KeyNames.ownShortcuts.contains(flags) else { throw InputPlanError.notInput("own shortcut") }
         return [.keyDown(codes[0], flags), .wait(milliseconds: 15), .keyUp(codes[0], flags)]
     }
 }
@@ -114,18 +118,16 @@ public enum DisplaySpace {
     }
 }
 
-/// Key positions on an ANSI keyboard, by the names in the contract.
+/// Keys that sit in the same place on every keyboard, by the names in the contract.
 enum KeyNames {
+    /// The same combinations as `Shortcut.choices`.
+    static let ownShortcuts: [CGEventFlags] = [.maskControl, .maskAlternate, [.maskShift, .maskAlternate]]
     static let modifiers: [String: CGEventFlags] = [
         "cmd": .maskCommand, "command": .maskCommand, "ctrl": .maskControl, "control": .maskControl,
         "alt": .maskAlternate, "option": .maskAlternate, "shift": .maskShift, "fn": .maskSecondaryFn,
     ]
     static let codes: [String: CGKeyCode] = [
-        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13,
-        "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25,
-        "7": 26, "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "return": 36,
-        "enter": 36, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46,
-        ".": 47, "tab": 48, "space": 49, "`": 50, "delete": 51, "backspace": 51, "escape": 53, "esc": 53, "f1": 122,
+        "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51, "escape": 53, "esc": 53, "f1": 122,
         "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103,
         "f12": 111, "home": 115, "page_up": 116, "pageup": 116, "forward_delete": 117, "end": 119, "page_down": 121,
         "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126,

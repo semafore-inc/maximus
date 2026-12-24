@@ -56,6 +56,17 @@ struct WordsTests {
         #expect(old.actionSpeed == .balanced)
     }
 
+    @Test @MainActor func aLaunchArgumentTurnsNothingOn() throws {
+        let name = "maximus-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        var on = AppSettings()
+        on.useThisComputer = true
+        SavedSettings(defaults).save(on)
+        #expect(SavedSettings(defaults).load().useThisComputer)
+        #expect(!SavedSettings(defaults, launchArguments: ["settings": Data()]).load().useThisComputer)
+    }
+
     @Test func actionsAreCheckedWhenTheyArrive() throws {
         let base: [String: JSONValue] = ["epoch": 1, "task": "t", "rev": 1, "id": "a", "frame": 1]
         func action(_ fields: [String: JSONValue]) throws -> Action { try Action(.object(base.merging(fields) { $1 })) }
