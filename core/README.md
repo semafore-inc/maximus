@@ -36,6 +36,7 @@ core/scripts/test-c.sh
 | `tests/safety.rs` | What each kind of control, key and typed text counts as |
 | `tests/scenarios.rs` | Queue, speech, approvals, takeover, Stop and connection |
 | `tests/requests.rs` | When a request opens and closes, and what happens to its work |
+| `tests/noise.rs` | Speech that the server ignores, and what it must leave alone |
 | `tests/properties.rs` | The rules hold for random and hostile events, judged by a separate check |
 | `tests/roadmap.rs` | No input after Stop in 1,000 trials. Nothing consequential repeated across 200 disconnects |
 | `tests/c_interface.c` | The header, the library and unreadable input, from C |
