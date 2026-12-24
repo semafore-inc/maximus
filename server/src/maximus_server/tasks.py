@@ -25,6 +25,7 @@ class Task:
     began: int | None = None  #: The number under which the device first heard of it.
     named: bool = False  #: Whether the model gave the title.
     utterances: tuple[str, ...] = ()
+    noes: tuple[str, ...] = ()  #: Left out as side talk, but they hold a "don't".
     failed_checks: int = 0
     setbacks: int = 0  #: Steps in a row that the device could not carry out.
     misses: int = 0  #: Steps in a row that ran but changed nothing.

@@ -45,6 +45,12 @@ class Announcer:
         heard = (self._transcript.get(name) for name in self.task.utterances)
         return ". ".join(u.text for u in heard if u is not None and not u.aside)
 
+    def _limits(self) -> str:
+        """As ``_request``, with every "don't" that the model took for side talk. It may not erase one."""
+        if self.task is None:
+            return ""
+        return ". ".join(self._transcript.texts({*self.task.utterances, *self.task.noes}))
+
     def _announce(self, publish: Publish | None = None, state: m.TaskState | None = None) -> None:
         if self.task is None:
             return

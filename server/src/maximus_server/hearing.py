@@ -7,12 +7,17 @@ The model has the last word on meaning: it can still answer ``ignore`` or ``chan
 from __future__ import annotations
 
 import re
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from enum import Enum
 
 from .messages import Word, WordUpdate
-from .rules import RISKY_VERBS, has_negation, plain
+from .rules import RISKY_VERBS, has_negation, limits, may_limit, plain
+
+#: How many utterances one request can have. A "don't" must not be forgotten while the work goes on.
+KEEP = 200
 
 
 class Relation(Enum):
@@ -58,6 +63,8 @@ _GIVE_UP: frozenset[tuple[str, ...]] = frozenset(
     {("never", "mind"), ("nevermind",), ("forget", "it"), ("forget", "that"), ("cancel", "that")}
     | {("cancel", "it"), ("stop",), ("stop", "it"), ("stop", "that"), ("cancel",)}
 )
+#: Around the words above, these change nothing: "please stop", "okay, cancel that now".
+_POLITE = frozenset({"please", "ok", "okay", "now", "maximus", "hey", "just", "thanks", "um", "uh", "oh"})
 #: "with no border" and "there is no rush" are not corrections.
 _NO_BEFORE = frozenset(
     {"with", "has", "have", "is", "are", "there's", "there", "or", "means", "say", "says", "yes"}
@@ -150,19 +157,28 @@ _GREETING = re.compile(
     r"(?:,| can | could | are | do | did | is |$)"
 )
 _ASIDE = re.compile(
-    r"\b(?:i'm on a call|on the phone|i'll call you|call you back|talk to you later|be right there|"
-    r"one sec|give me a (?:sec|second|minute)|i'll be there)\b"
+    r"\b(?:i'm on a call|on the phone|(?:i'll )?call you(?: back)?|talk to you later|be right there|"
+    r"i'll be there)\b"
 )
 _NOT_NAMES = frozenset({"Maximus", "There", "Please", "Can", "Could", "Open", "Now", "So", "Let", "The"})
 
 
 def _is_aside(text: str) -> bool:
-    if "maximus" in text.lower():
-        return False
+    if "maximus" in text.lower() or may_limit(text):
+        return False  # "Sam, wait": only the model can tell who was meant
     greeting = _GREETING.match(text.strip())
     if greeting and greeting.group(1) not in _NOT_NAMES:
         return True
     return _ASIDE.search(plain(text)) is not None
+
+
+def _gives_up(tokens: tuple[str, ...]) -> bool:
+    return tuple(word for word in tokens if word not in _POLITE) in _GIVE_UP
+
+
+def _limits_more(old: str, new: str) -> bool:
+    """Whether words that may stop or limit the work were added."""
+    return bool(Counter(limits(new)) - Counter(limits(old)))
 
 
 def _cue_at(tokens: tuple[str, ...], start: int) -> tuple[int, int] | None:
@@ -276,6 +292,11 @@ class Transcript:
         """One utterance."""
         return self._utterances.get(utterance)
 
+    def texts(self, names: Iterable[str]) -> list[str]:
+        """What was said in these utterances, in the order in which they began."""
+        wanted = set(names)
+        return [said.text for name, said in self._utterances.items() if name in wanted]
+
     def mark_aside(self, utterance: str) -> None:
         """Notes that an utterance was not meant for us."""
         if found := self._utterances.get(utterance):
@@ -293,14 +314,14 @@ class Transcript:
             return Judgement(Relation.SAME, False)
         relation, handled = self._relate(old, tokens, update, active, typed)
         self._utterances = {
-            **dict(list(self._utterances.items())[-20:]),
+            **dict(list(self._utterances.items())[-KEEP:]),
             update.utterance: Utterance(
                 update.utterance,
                 update.text,
                 tokens,
                 update.final,
                 handled,
-                relation is Relation.ASIDE or (old is not None and old.aside),
+                relation is Relation.ASIDE,
                 typed,
                 update.words,
                 relation is Relation.CHANGED or (old is not None and old.corrected),
@@ -319,14 +340,15 @@ class Transcript:
         typed: bool,
     ) -> tuple[Relation, int]:
         handled = old.handled if old else 0
-        if not typed and ((old and old.aside) or _is_aside(update.text)):
+        was_aside = old is not None and old.aside and not _limits_more(old.text, update.text)
+        if not typed and (was_aside or _is_aside(update.text)):
             return Relation.ASIDE, handled
         if old is None and not active:
             return Relation.NEW, len(tokens)
         if old and old.tokens == tokens and not update.final:
             return Relation.SAME, handled
         tail = tokens[handled:]
-        if tail in _GIVE_UP:
+        if _gives_up(tail):
             return (Relation.ABANDONED if update.final else Relation.HOLD), handled
         was, now = with_digits(old.tokens if old else ()), with_digits(tokens)
         if old and not _grew(was, now):

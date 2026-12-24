@@ -1,7 +1,8 @@
 import pytest
 
 from maximus_server.messages import Action, Target
-from maximus_server.rules import forbidden, needs_finished_speech, negated_verbs
+from maximus_server.refusals import forbidden, negated_verbs
+from maximus_server.rules import needs_finished_speech
 
 
 def click(label):

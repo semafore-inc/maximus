@@ -15,7 +15,7 @@ python3 -m venv .venv
 .venv/bin/maximus-server --demo
 ```
 
-The server then waits at `ws://127.0.0.1:8765/agent`. With `--demo`, a stand-in points at the middle of the screen and
+The server then waits at `ws://127.0.0.1:8765/agent`, which only this computer can reach. With `--demo`, a stand-in points at the middle of the screen and
 shows what it heard. It never clicks or types.
 
 To test another part of Maximus against this server, choose the answers yourself. This needs no GPU either:
@@ -45,6 +45,9 @@ from maximus_server.speech import LiveSpeech
 agent = build_agent(model, speech=LiveSpeech(my_transcriber))  # any sf.models.StreamingTranscriber
 ```
 
+**CI does not test live speech yet,** because it runs with 0.1.1: the tests for it are skipped there, and each run says
+so. Once a newer semafore is out, CI fails until it is used.
+
 With 0.1.1, `FinishedSpeech` gives the text of a sentence once the person has stopped speaking. Nothing starts early then.
 
 Sound can stop in the middle of a sentence, for example when the connection is lost. What comes after the gap is read
@@ -69,14 +72,16 @@ results ------------------------- -+                                            
 | Part | Its job |
 |---|---|
 | [`app.py`](src/maximus_server/app.py) | Connects sessions to [semafore-sdk](https://github.com/semafore-inc/semafore-sdk) and continues them after a lost connection |
+| [`door.py`](src/maximus_server/door.py) | Lets in only those who know the token |
 | [`session.py`](src/maximus_server/session.py), [`work.py`](src/maximus_server/work.py), [`state.py`](src/maximus_server/state.py) | The live loop, and what it remembers |
+| [`proof.py`](src/maximus_server/proof.py) | What a result means, when to check, and how a request ends |
 | [`hearing.py`](src/maximus_server/hearing.py) | Tells more detail from a correction, giving up and side conversation |
 | [`seeing.py`](src/maximus_server/seeing.py) | Matches "this one" to the picture and the pointer at the moment the word was spoken |
 | [`asks.py`](src/maximus_server/asks.py), [`announcer.py`](src/maximus_server/announcer.py) | Answer every numbered request in time |
 | [`briefing.py`](src/maximus_server/briefing.py), [`conversation.py`](src/maximus_server/conversation.py) | Tell the model only what is new, and never change what it was told |
 | [`lines.py`](src/maximus_server/lines.py) | Reads the model's answer. See [LINE_FORMAT.md](LINE_FORMAT.md) |
-| [`gate.py`](src/maximus_server/gate.py), [`rules.py`](src/maximus_server/rules.py) | Hold back or block a proposal, such as closing a window after "don't close it" |
-| [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after |
+| [`gate.py`](src/maximus_server/gate.py), [`rules.py`](src/maximus_server/rules.py), [`refusals.py`](src/maximus_server/refusals.py) | Hold back or block a proposal, such as closing a window after "don't close it" |
+| [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after, or looks at it once when no step ran |
 | [`shorten.py`](src/maximus_server/shorten.py) | Prepares a shorter conversation in a quiet moment |
 | [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, and a scripted model |
 | [`speech.py`](src/maximus_server/speech.py), [`joining.py`](src/maximus_server/joining.py) | The interface for speech to text, and one sentence made from its pieces |
@@ -88,12 +93,22 @@ Messages between the server and the device follow the [contract](../contract/REA
 ### Choices worth knowing
 
 - **Fast rules first, then the model.** Simple rules see every partial word, so "no, a bar chart" stops old work at once.
-  The model has the last word on meaning: it can still answer `ignore` or `change`.
+  The model has the last word on meaning, but not on a "don't": see the next two points.
+- **Words that may stop or limit the work hold every step.** "Wait", "please stop", "only the first one" or "don't" hold
+  what is being written and what is waiting, from the first partial word on. Only the model that has read them, or what
+  the person says next, lets it go on. No timer does, and no list of side-talk phrases. The word list may only add
+  caution.
+- **Only the person takes back a "no".** After a refusal on the device, or a "don't", the model cannot propose that step
+  again, whatever it answers. The person has to say yes or name the step again.
+- **Half a sentence never becomes a whole one.** If the end does not come, the server asks for it again. If the words so
+  far may have meant "stop", the work waits until the person speaks.
 - **Some steps wait for the end of the sentence,** such as sending, closing or deleting, and everything that presses
   Return or Space.
 - **A step is never repeated on a guess.** If it may have run, the server looks at a newer picture first.
 - **`done` needs proof.** It is said only after the person has finished, and only when a picture taken after the last
-  step shows it. If the check cannot confirm it, the server says so.
+  step shows it. If no step ran, the check looks at the screen as it is now and at what the person was told. If a step of
+  that answer was not sent, its `done` does not count. If the check cannot confirm it, or does not answer, the request
+  ends as `failed`.
 - **Nobody waits for ever.** A finished request gets an answer within seconds, even if the model is slow or unsure. While
   a request is open, the server says every 15 seconds that it is still there.
 
@@ -122,7 +137,8 @@ it is sent.
 .venv/bin/pytest -n 4 --cov
 ```
 
-The tests in `tests/test_live_speech.py` that need a newer semafore are skipped without it, and say so.
+The tests in `tests/test_live_speech.py` that need a newer semafore are skipped with 0.1.1, and say so. With any other
+release they fail instead.
 
 Most tests run on a clock that jumps ahead, so they are quick and give the same result every time. The ones in
 `tests/test_end_to_end.py` use the real runtime over a real connection.

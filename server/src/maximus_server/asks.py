@@ -164,6 +164,18 @@ class Asks:
         """An utterance was not meant for us."""
         self._judge(utterance, ours=False)
 
+    def reconsider(self, utterance: str) -> None:
+        """What looked like side talk may be for us after all. Not if the device was told otherwise."""
+        self._put(
+            {
+                n: replace(ask, ours=None)
+                for n, ask in self._numbers.items()
+                if ask.utterance == utterance and n not in self._ignored
+            }
+        )
+        if self._unnumbered is not None and self._unnumbered.utterance == utterance:
+            self._unnumbered = replace(self._unnumbered, ours=None)
+
     def accept(self, utterances: Iterable[str]) -> None:
         """The work is about these utterances too."""
         for utterance in utterances:

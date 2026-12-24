@@ -102,6 +102,14 @@ class OneSpeech:
         """Whether this utterance is the speech that is still open."""
         return self._open is not None and self._open.name == name
 
+    def adopt(self, name: str, part: Part) -> None:
+        """Speech that needed no joining so far was cut off. What is said next belongs to it."""
+        self._open = _Speech(name, part.source, part.number, text=part.text, cut=True)
+
+    def is_from(self, source: str) -> bool:
+        """Whether the open speech came from there."""
+        return self._open is not None and self._open.source == source
+
     def take(self, part: Part, now: float) -> Joined | None:
         """The whole speech with this part, or ``None`` if the part changes nothing."""
         if (part.source, part.number) in self._closed:

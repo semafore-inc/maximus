@@ -54,15 +54,33 @@ class Checker:
                 "\n".join(f"{name}: {what}" for name, what in items.items()),
             )
         )
-        lines = LineAssembler()
+        return await self._answers(talk, verdicts)
+
+    async def look(self, now: Frame, goal: str, told: tuple[str, ...]) -> dict[str, Verdict]:
+        """A verdict for ``goal`` when no step ran, from the screen and what the person was told or shown."""
+        talk = (
+            Conversation()
+            .add("system", CHECK_PROMPT)
+            .add(
+                "user",
+                "now:",
+                Picture(now.number, now.media_type, now.data),
+                "No step was carried out on the computer.",
+                *(f"The person was shown: {quoted(text)}" for text in told),
+                f"{GOAL}: the whole request is finished: {quoted(goal)}",
+            )
+        )
+        return await self._answers(talk, {GOAL: UNSURE})
+
+    async def _answers(self, talk: Conversation, verdicts: dict[str, Verdict]) -> dict[str, Verdict]:
+        lines, found = LineAssembler(), dict(verdicts)
         async with aclosing(self._model.stream(talk, max_tokens=self._max_tokens)) as stream:
             async for piece in stream:
                 ready = lines.finish(complete=piece.complete) if isinstance(piece, End) else lines.feed(piece)
-                for line in ready:
-                    found = _read(line)
-                    if found and verdicts.get(found[0]) == UNSURE:
-                        verdicts[found[0]] = found[1]
-        return verdicts
+                for verdict in filter(None, map(_read, ready)):
+                    if found.get(verdict[0]) == UNSURE:
+                        found[verdict[0]] = verdict[1]
+        return found
 
 
 def _read(line: str) -> tuple[str, Verdict] | None:

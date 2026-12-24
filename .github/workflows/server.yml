@@ -37,7 +37,23 @@ jobs:
       - run: pip install --no-deps -e .
       - run: ruff check . && ruff format --check .
       - run: mypy
-      - run: pytest -n 4 --cov
+      - run: pytest -n 4 --cov -rs
+      # The released semafore has no live speech, so its tests are skipped. Nobody may miss that, and once a newer
+      # release is out, this fails until the lock files name it.
+      - name: Say whether live speech was tested
+        run: |
+          if python -c "import sys; from maximus_server import newer; sys.exit(not newer.HAS_LIVE_SPEECH)"; then
+            echo "Live speech was tested." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          used=$(python -c "from importlib.metadata import version; print(version('semafore'))")
+          newest=$(pip index versions semafore 2>/dev/null | sed -n '1s/.*(\(.*\)).*/\1/p' || true)
+          if [ -n "$newest" ] && [ "$newest" != "$used" ]; then
+            echo "::error::semafore $newest is out, and live speech is still untested with $used. Raise the lock files."
+            exit 1
+          fi
+          echo "::warning::LIVE SPEECH IS NOT TESTED: semafore $used does not have it, and its tests were skipped."
+          echo "**Live speech is not tested:** semafore $used does not have it." >> "$GITHUB_STEP_SUMMARY"
       - name: Compare the fake models
         run: |
           for fake in good slow careless; do
@@ -54,7 +70,21 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build -t maximus-server .
+      - name: It does not start without a token
+        run: |
+          code=0; docker run --rm maximus-server --demo || code=$?
+          test "$code" = 2
       - name: Start it with a read-only disk
         run: |
-          docker run -d --name server --read-only --cap-drop ALL -p 127.0.0.1:8765:8765 maximus-server --demo
+          token=$(openssl rand -hex 32)
+          docker run -d --name server --read-only --cap-drop ALL -p 127.0.0.1:8765:8765 \
+            -e MAXIMUS_TOKEN="$token" maximus-server --demo
           curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8765/health
+          open() {
+            curl -s -o /dev/null -w "%{http_code}" --max-time 3 --http1.1 -H "Connection: Upgrade" \
+              -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" \
+              -H "Sec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==" "$@" http://127.0.0.1:8765/agent || true
+          }
+          test "$(open)" = 401
+          test "$(open -H "Authorization: Bearer $token")" = 101
+          if docker logs server 2>&1 | grep -F "$token"; then exit 1; fi

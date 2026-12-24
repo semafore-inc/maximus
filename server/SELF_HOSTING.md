@@ -4,10 +4,29 @@ Maximus needs two programs. The **live server** in this directory is small and n
 in a model server such as [vLLM](https://docs.vllm.ai) and does.
 
 > The action model has not been chosen yet. [bench/README.md](bench/README.md) names the three candidates and what they
-> need. Nothing on this page has run with a real model yet. The live server, its container and the password were tested.
+> need. Nothing on this page has run with a real model yet.
 
-**The live server has no password of its own.** Anyone who can reach its port can use your GPU. Keep it on your own
-machine, or put it behind the door described below.
+## Who may connect
+
+Whoever can connect can use your GPU. So the server has a simple rule:
+
+- On `127.0.0.1`, the default, it starts without a token. Only programs on this computer can reach it.
+- **On any other address it does not start without a token.** The container always listens to the network, so it always
+  needs one. Set `MAXIMUS_TOKEN` to at least 24 random characters:
+
+  ```bash
+  openssl rand -hex 32
+  ```
+
+- If something else already checks who connects, such as your platform's sign-in, `MAXIMUS_ALLOW_EVERYONE=yes` turns the
+  rule off. Then everybody who gets as far as the server can use it.
+
+Each connection must carry the header `Authorization: Bearer <token>`. The server reads the token from the environment
+only, never prints it, and compares it in a time that says nothing about it. `GET /health` answers without a token and
+says only that the server runs.
+
+A token does not hide anything on the way. **Over a network, use encryption too:** the SSH tunnel or the door below. With
+plain `ws://`, others on the network can read the token and the pictures of your screen.
 
 ## On your own computer
 
@@ -22,9 +41,12 @@ maximus-server
 It listens on `ws://127.0.0.1:8765/agent`. Other computers cannot reach that, but everything on this one can:
 
 - **Web pages in your browser can connect too.** semafore 0.1.1 does not check which page asks. Such a page cannot see
-  your screen or click anything, because only the Maximus app can. It can use your model. Stop the server when you do
-  not need it.
-- On a computer that you share, so can every other person who is signed in. Use the door below there.
+  your screen or click anything, because only the Maximus app can. It can use your model.
+- On a computer that you share, so can every other person who is signed in.
+
+`MAXIMUS_TOKEN` works here as well, and keeps both out of port 8765. It does not close everything: behind it, semafore
+still listens on a random port of `127.0.0.1` that other programs on this computer could find. Stop the server when you do
+not need it.
 
 ## On a GPU machine, just for you
 
@@ -40,7 +62,8 @@ shared computers holds here too, on both ends.
 ## On a GPU machine, with an address of its own
 
 [`compose.yaml`](compose.yaml) starts three containers: the live server, the action model, and a door
-([Caddy](https://caddyserver.com)) that adds encryption and a password. Only the door can be reached from outside.
+([Caddy](https://caddyserver.com)) that adds encryption. Only the door can be reached from outside. The door and the live
+server both check the token.
 
 You need Docker, the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html),
 and a name such as `maximus.example.com` that points to the machine. Ports 80 and 443 must be reachable.
@@ -49,12 +72,12 @@ and a name such as `maximus.example.com` that points to the machine. Ports 80 an
 
    ```
    MAXIMUS_ADDRESS=maximus.example.com
-   MAXIMUS_TOKEN=<a long random password>
+   MAXIMUS_TOKEN=<your token>
    MAXIMUS_MODEL=Qwen/Qwen4-35B-A3B
    MAXIMUS_MODEL_REVISION=c93e56b88723044caa5fb44d752795e41f7a0cc8
    ```
 
-   This makes a good password:
+   This makes a good token:
 
    ```bash
    openssl rand -hex 32
@@ -66,14 +89,14 @@ and a name such as `maximus.example.com` that points to the machine. Ports 80 an
    docker compose --profile model up -d
    ```
 
-3. Check that the door is closed without the password. This must print `401`:
+3. Check that the door is closed without the token. This must print `401`:
 
    ```bash
    curl -s -o /dev/null -w "%{http_code}\n" https://maximus.example.com/health
    ```
 
 The address for the app is `wss://maximus.example.com/agent`. Each connection must carry the header
-`Authorization: Bearer <password>`.
+`Authorization: Bearer <token>`.
 
 `--trust-remote-code` lets the model's repository run its own code in the model's container. The Qwen4 models need it.
 The revision pins that code, so read it once and it cannot change afterwards. Without a revision the model does not
@@ -95,8 +118,8 @@ the requests hold pictures of your screen.
 ## On a container platform
 
 The image is an ordinary web service. It listens on `PORT` (8765 unless set), answers `GET /health` with `200`, runs as
-an ordinary user and writes nothing to disk. The platform must support WebSockets that stay open for hours, and it must
-check who connects. A lost connection can only continue on the same copy of the server, so run one copy, or send each
+an ordinary user and writes nothing to disk. It needs `MAXIMUS_TOKEN`, best from the platform's secret store. The
+platform must support WebSockets that stay open for hours, and must add encryption (`wss://`). A lost connection can only continue on the same copy of the server, so run one copy, or send each
 person to the same one every time.
 
 ```bash
@@ -112,6 +135,8 @@ docker build -t maximus-server .
 | `MAXIMUS_MODEL_KEY` | The key for that server, if it has one |
 | `MAXIMUS_CHECK_MODEL` | Another model for the check after each step. Without it, the action model checks |
 | `MAXIMUS_CHECK_MODEL_URL`, `MAXIMUS_CHECK_MODEL_KEY` | Where that model is |
+| `MAXIMUS_TOKEN` | What each connection must bring. Required on every address but `127.0.0.1` |
+| `MAXIMUS_ALLOW_EVERYONE` | `yes` lets everybody in without a token. For servers behind another sign-in only |
 | `SEMAFORE_HOST` | The address to listen on. `127.0.0.1` unless set, `0.0.0.0` in the container |
 | `PORT` | The port. 8765 unless set |
 

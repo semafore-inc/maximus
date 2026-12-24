@@ -40,6 +40,8 @@ class Turn:
     dropped: int = 0
     ignored: bool = False
     ended: str | None = None
+    reply: str = ""  # the text of the last line
+    complete: bool = False
 
 
 class State(Announcer):
@@ -89,6 +91,11 @@ class State(Announcer):
         self._failure: str | None = None  # said once the person has finished speaking
         self._alone = 0  # questions to the model since the person last said something
         self._errors = 0
+        self._check_timer: asyncio.TimerHandle | None = None
+        self._silent_checks = 0  # in a row
+        self._said: tuple[str, ...] = ()  # replies shown for this request
+        #: A sentence that may have said "stop" was cut off. Only the person's next words let the work go on.
+        self._must_hear = False
         self._change_told = False
         self._last_end: str | None = "wait"
 

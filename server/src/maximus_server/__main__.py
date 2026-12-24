@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import contextlib
 import logging
 import os
 import sys
 
 import semafore as sf
 
+from . import door
 from .app import build_agent
 from .demo import demo_model
 from .models.vllm import VllmModel
-from .settings import BadSettings, Settings
+from .settings import BadSettings, Door, Settings
+
+PORT = 8765
 
 
 def agent_from(settings: Settings) -> sf.Agent:
@@ -34,12 +39,27 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     try:
+        host = args.host or os.environ.get("SEMAFORE_HOST", "").strip() or "127.0.0.1"
+        port = args.port if args.port is not None else _port(os.environ.get("PORT", ""))
+        entry = Door.from_env(os.environ)
+        door.check(host, entry)
         agent = build_agent(demo_model()) if args.demo else agent_from(Settings.from_env(os.environ))
     except BadSettings as bad:
         print(f"maximus-server: {bad}", file=sys.stderr)
         return 2
-    sf.run(agent, host=args.host, port=args.port)
+    if entry.allow_everyone and not door.is_only_here(host):
+        logging.getLogger("maximus").warning("everybody who can reach this server can use it")
+    with contextlib.suppress(KeyboardInterrupt):
+        asyncio.run(door.serve(agent, host, port, entry))
     return 0
+
+
+def _port(text: str) -> int:
+    if not text.strip():
+        return PORT
+    if not text.strip().isdigit():
+        raise BadSettings("PORT must be a number")
+    return int(text)
 
 
 if __name__ == "__main__":

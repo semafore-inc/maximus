@@ -9,18 +9,17 @@ from dataclasses import replace
 
 from . import messages as m
 from .announcer import short_title
-from .checker import GOAL, UNSURE, Verdict
 from .conversation import Conversation
 from .gate import NO_PICTURE
 from .hearing import must_finish
 from .lines import BadLine, Line, LineAssembler, parse_line
 from .models import End, ModelError
-from .prompt import quoted
-from .rules import has_negation, needs_finished_speech
+from .proof import Prover
+from .rules import has_negation, may_limit, needs_finished_speech
 from .runtime import Publish
 from .seeing import Frame
 from .shorten import shorter
-from .state import State, Turn
+from .state import Turn
 from .tasks import Step, describe, same_step
 
 log = logging.getLogger("maximus.session")
@@ -28,7 +27,7 @@ log = logging.getLogger("maximus.session")
 DECIDE = "The person has finished speaking. Go on, or answer ask or done."
 
 
-class Worker(State):
+class Worker(Prover):
     """State and work of one session. :class:`~maximus_server.session.LiveSession` adds the inputs."""
 
     def _change(self, title: str, *, kind: str = "changed") -> None:
@@ -39,7 +38,6 @@ class Worker(State):
         self.task = replace(task, rev=task.rev + 1, title=short_title(title), failed_checks=0, misses=0)
         self._finishing = self._was_done = None
         self._gate.queue = []
-        self._gate.refused = []
         self.log.add(kind, task.id, self.task.rev, text=title)
         self._briefing.note("The request changed. Steps that had not run are dropped.")
         self._change_told = True
@@ -98,10 +96,8 @@ class Worker(State):
     def _delay(self) -> float | None:
         """Seconds until the model should be asked: 0 for now, ``None`` for when something happens."""
         now = self._now()
-        if self.task is None or self._paused:
+        if self.task is None or self._paused or self._must_hear:
             return None
-        if self._gate.held_until is not None:
-            return max(0.001, self._gate.held_until - now)
         if self._look_after is not None:
             return max(0.001, self._look_until - now)
         words = self._briefing.has_words(self._transcript, self.task.utterances)
@@ -210,9 +206,11 @@ class Worker(State):
 
     def _close_turn(self) -> None:
         """Keeps what the model really got across, so that the conversation stays true."""
-        if self._turn is not None and self._turn.lines:
-            self.conversation = self.conversation.add("assistant", "\n".join(self._turn.lines))
-        self._turn = None
+        turn, self._turn = self._turn, None
+        if turn is not None and turn.lines:
+            self.conversation = self.conversation.add("assistant", "\n".join(turn.lines))
+        if turn is not None and turn.reread and not turn.complete:
+            self._drop_queue()  # nobody has said that these steps still hold after the newer words
 
     def _drop(self, turn: Turn, reason: str, count: int = 1) -> None:
         if count:
@@ -222,8 +220,12 @@ class Worker(State):
 
     def _after(self, turn: Turn) -> None:
         """Decides what an answer leads to once it is complete."""
+        turn.complete = True
         self._close_turn()
         self._change_told = False
+        broken = turn.ended == "done" and bool(turn.blocked or turn.late or turn.dropped)
+        if turn.ended == "done" and not broken:
+            self._take_done(m.Reply(turn.reply))
         nothing = turn.ended is None and not (
             turn.inputs or turn.shown or turn.blocked or turn.dropped or turn.ignored or turn.late
         )
@@ -237,9 +239,11 @@ class Worker(State):
         self._last_end = "wait" if nothing else turn.ended
         if turn.dropped:
             self._briefing.note(f"{turn.dropped} line(s) were not in the format and were dropped.")
-        if turn.inputs or turn.shown or turn.ended not in (None, "wait"):
+        if (turn.inputs or turn.shown or turn.ended not in (None, "wait")) and not broken:
             self._errors = 0
-        if turn.ended == "wait" or nothing:
+        if broken:
+            self._refuse_done(turn)
+        elif turn.ended == "wait" or nothing:
             self._must_decide()
         elif turn.ended is None:
             self._after_open_end(turn)
@@ -263,9 +267,33 @@ class Worker(State):
         self._gate.queue = [q for q in self._gate.queue if not any(q[0] is action for action in dropped)]
         for action in dropped:
             self._briefing.note(f"not sent, because more was said: {describe(action)}.")
-        if dropped and self._finishing is not None:
-            self._finishing = None  # it counted on them
+        if dropped:
+            self._not_done()
+
+    def _not_done(self) -> None:
+        """A step was left out, so an end that counted on it no longer holds."""
+        if self._finishing is not None or self._was_done is not None:
+            self._finishing = self._was_done = None
             self._go_on = True
+
+    def _take_done(self, reply: m.Reply) -> None:
+        """The model says that it is finished. That still has to be checked."""
+        if self.task is None:
+            return
+        # Words that came while the model was writing are not done yet. It reads them next.
+        if self._briefing.has_new_text(self._transcript, self.task.utterances):
+            self._was_done = reply  # unless they turn out to be for someone else
+        else:
+            self._finishing = reply
+
+    def _refuse_done(self, turn: Turn) -> None:
+        """A step of this answer was not sent, so its ``done`` cannot be true."""
+        self.counters["done_refused"] += 1
+        self._briefing.note("not finished: not every step of that answer was sent.")
+        if turn.blocked or turn.dropped:
+            self._try_again()
+        else:
+            self._go_on = True  # newer words came in between
 
     def _must_decide(self) -> None:
         """The model waits. Once the person has finished, that must not go on for ever."""
@@ -343,6 +371,7 @@ class Worker(State):
             return
         if line.verb == "say":
             turn.shown += 1
+            self._said = (*self._said, text)[-20:]
             self._say(m.Reply(text), publish)
         elif line.verb == "title" or (
             # The change is already known, or there is nothing yet that it could change.
@@ -352,7 +381,7 @@ class Worker(State):
             if self.task.announced:
                 self._announce(publish)
         else:
-            turn.ended = line.verb
+            turn.ended, turn.reply = line.verb, text
             self._end_turn(line.verb, text, publish)
 
     def _end_turn(self, verb: str, text: str, publish: Publish) -> None:
@@ -364,12 +393,6 @@ class Worker(State):
         elif verb == "ask":
             self._announce(publish, state="asking")
             self._say(m.Reply(text), publish)
-        elif verb == "done":
-            # Words that came while the model was writing are not done yet. It reads them next.
-            if not self._briefing.has_new_text(self._transcript, self.task.utterances):
-                self._finishing = m.Reply(text)
-            else:
-                self._was_done = m.Reply(text)  # unless they turn out to be for someone else
         elif verb == "fail":
             self._give_up(text, publish)
         elif verb == "change":
@@ -398,19 +421,26 @@ class Worker(State):
             self._speaking = None
         self._asks.leave_out(utterance)
         if self.task is not None:
-            if utterance in self.task.utterances and self._last_end == "wait":
-                self._go_on = True  # the model may have waited only for the rest of these words
             rest = tuple(u for u in self.task.utterances if u != utterance)
-            self.task = replace(self.task, utterances=rest)
+            noes = self.task.noes
+            if utterance in self.task.utterances and has_negation(self._transcript.text(utterance)):
+                noes = (*noes, utterance)  # the model may be wrong about who "don't" was for
+            self.task = replace(self.task, utterances=rest, noes=noes)
             if not rest:
                 self._dismiss()
                 self._end_task("left_out")
             else:
-                self._finishing, self._was_done = self._finishing or self._was_done, None
+                self._go_on_without(self._finishing or self._was_done)
         self._answer_asks()
         self._release()
         self._settle()
         self._maybe_check()
+
+    def _go_on_without(self, done: m.Reply | None) -> None:
+        """Earlier work goes on after side talk: to its end, or from where the model stopped to listen."""
+        self._finishing, self._was_done = done, None
+        if done is None and self._last_end != "ask":
+            self._go_on = True
 
     def _propose(self, action: m.Action, turn: Turn, publish: Publish) -> None:
         blocked = self.counters["blocked"]
@@ -426,7 +456,7 @@ class Worker(State):
         """Sends an action, keeps it for later, or blocks it."""
         if self.task is None:
             return
-        objection = self._gate.objection(action, turn.frame, self._request())
+        objection = self._gate.objection(action, turn.frame, self._limits())
         frame = turn.frame or NO_PICTURE
         if objection is not None:
             self._block(action, *objection)
@@ -451,12 +481,14 @@ class Worker(State):
             return False
         unread = self._briefing.unread(self._transcript, self.task.utterances)
         risky = self._speaking is None and needs_finished_speech(action)
-        return bool(unread) and (risky or has_negation(unread))
+        return bool(unread) and (risky or may_limit(unread))
 
     def _drop_queue(self) -> None:
-        for action, _ in self._gate.queue:
+        dropped, self._gate.queue = self._gate.queue, []
+        for action, _ in dropped:
             self._briefing.note(f"not sent, because more was said: {describe(action)}.")
-        self._gate.queue = []
+        if dropped:
+            self._not_done()
 
     def _block(self, action: m.Action, reason: str, why: str) -> None:
         self.counters["blocked"] += 1
@@ -464,13 +496,10 @@ class Worker(State):
         self._briefing.note(f"not done: {describe(action)}: {why}.")
 
     def _release(self) -> None:
-        """Sends steps that waited for the end of a sentence or of a "no...", if they still hold."""
-        now = self._now()
-        if self._gate.held_until is not None and now >= self._gate.held_until - 0.002:
-            self._gate.held_until = None
-        if self._look_after is not None and now >= self._look_until - 0.002:
+        """Sends steps that waited for the end of a sentence, if they still hold."""
+        if self._look_after is not None and self._now() >= self._look_until - 0.002:
             self._stop_looking()
-        if self._gate.held_until is not None or not self._gate.queue or self.task is None:
+        if self._must_hear or not self._gate.queue or self.task is None:
             return
         if self._turn is not None and self._turn.reread:
             return  # the model is reading newer words, and may drop them
@@ -480,9 +509,10 @@ class Worker(State):
             return
         while (waiting := self._gate.take(speaking=self._unfinished)) is not None:
             action, frame = waiting
-            objection = self._gate.objection(action, frame, self._request())
+            objection = self._gate.objection(action, frame, self._limits())
             if objection is not None:
                 self._block(action, *objection)
+                self._not_done()
             else:
                 self._send(action, frame, self.runtime.publish)
 
@@ -510,212 +540,6 @@ class Worker(State):
             self._briefing.note(f"{step.short} is {describe(action)}")
         publish(m.ACTION, message)
         self._pin()
-
-    # ---- results and checks ------------------------------------------------------------------
-
-    def _look_again(self) -> None:
-        self._look_after = self.frames.arrivals
-        self._look_until = self._now() + self.options.look
-
-    def _stop_looking(self) -> None:
-        """No newer picture came. Steps that may have run stay blocked until one does."""
-        self._look_after = None
-        for step in self._mine():
-            if step.status == "unknown" and step.verdict is None and not self._shows(step):
-                self.steps = {**self.steps, step.id: replace(step, overdue=True)}
-                self._briefing.note(f"no newer picture shows whether {step.short} ran. Do not repeat it")
-        self._go_on = self.task is not None
-        self._maybe_check()
-
-    def _note_result(self, step: Step) -> None:
-        note = f"{step.short} {step.status}"
-        if step.status == "unknown":
-            self._gate.doubtful = {**self._gate.doubtful, step.id: step.action}
-            self._look_again()
-            note += ": it may have run. Do not repeat it before you have looked"
-        elif step.status in ("denied", "refused"):
-            self._gate.refused = [*self._gate.refused, step.action]
-            who = "the person said no" if step.status == "denied" else "it is not allowed here"
-            note += f": {who}. Do not try it again"
-        elif step.status == "stale":
-            note += ": the screen had changed. Look at the newest picture"
-        if step.status != "done":
-            self._finishing = self._was_done = None
-        self._briefing.note(note)
-
-    def _next_check(self) -> tuple[list[Step], bool, float] | None:
-        """The steps to check, whether to check the whole request, and how long to wait first."""
-        if self.task is None or self._paused:
-            return None
-        mine = [s for s in self._mine() if not s.action.draws and s.verdict is None]
-        doubtful = self._doubtful()
-        if doubtful:
-            return (doubtful, False, 0.0) if all(self._shows(s) for s in doubtful) else None
-        if any(self._runs(s) for s in mine):
-            goal = False
-        else:
-            goal = self._finishing is not None and self._speaking is None and not self._gate.queue
-        done = [s for s in mine if s.status == "done"]
-        if not goal and not (done and self.options.check_each_step):
-            return None
-        now = self._now()
-        wait = max((s.ended + self.options.proof - now for s in self._not_shown()), default=0.0)
-        return done, goal, max(0.0, wait if goal else self._until_seen(now))
-
-    def _maybe_check(self) -> None:
-        if not self._checking and self._next_check() is not None:
-            self._checking = True
-            self.runtime.start_check(self._turns)
-
-    async def check(self, turn: int, publish: Publish) -> None:
-        """Compares before and after for every step that has ended, and for the whole request."""
-        try:
-            while turn == self._turns and (todo := self._next_check()) is not None:
-                if todo[2] > 0:
-                    await asyncio.sleep(min(todo[2], 0.05))
-                    continue
-                await self._check_now(turn, todo[0], todo[1], publish)
-        finally:
-            if turn == self._turns:
-                self._checking = False
-
-    async def _check_now(self, turn: int, steps: list[Step], goal: bool, publish: Publish) -> None:
-        task, after = self.task, self.frames.latest
-        if task is None:
-            return
-        inputs = [s for s in self._mine() if not s.action.draws]
-        first = inputs[0].frame if goal and inputs else (steps[0].frame if steps else 0)
-        before = self.frames.get(first)
-        verdicts = {s.short: UNSURE for s in steps} | ({GOAL: UNSURE} if goal else {})
-        finishing = self._finishing
-        what = {s.short: describe(s.action) for s in steps if s.status == "unknown" or self._shows(s)}
-        # A picture from before the last step cannot prove that the request is finished.
-        proof = goal and not self._not_shown()
-        if before is not None and after is not None and (what or proof):
-            try:
-                verdicts |= await self._checker.check(before, after, what, self._request() if proof else None)
-            except ModelError as error:
-                self.counters["check_errors"] += 1
-                log.warning("check: %s", error)
-        self.counters["checks"] += 1
-        if turn != self._turns or self.task is None or self.task.id != task.id:
-            return
-        for step in steps:
-            self._judge_step(step, verdicts[step.short])
-        if goal and finishing is self._finishing and finishing is not None:
-            self._judge_goal(verdicts[GOAL], finishing, publish)
-        self._pin()
-        self._poke()
-
-    def _judge_step(self, step: Step, verdict: Verdict) -> None:
-        now = self.steps.get(step.id)
-        if now is None or now.status != step.status:
-            return
-        self.steps = {**self.steps, step.id: replace(now, verdict=verdict.answer)}
-        self.log.add("checked", step.task, step.rev, step=step.short, answer=verdict.answer)
-        because = f": {quoted(verdict.reason)}" if verdict.reason else ""
-        if step.status == "unknown":
-            if verdict.answer == "unsure":
-                self._briefing.note(f"check: cannot tell whether {step.short} ran. Do not repeat it")
-            else:
-                self._gate.doubtful = {k: v for k, v in self._gate.doubtful.items() if k != step.id}
-                ran = "ran" if verdict.answer == "yes" else "did not run"
-                self._briefing.note(f"check: {step.short} {ran}{because}")
-            self._go_on = True
-        elif verdict.answer == "no":
-            self._finishing = self._was_done = None
-            self._go_on = True
-            self._briefing.note(f"check: {step.short} did not work{because}")
-            self._count_miss()
-        elif verdict.answer == "yes" and self.task is not None:
-            self.task = replace(self.task, misses=0)
-
-    def _count_miss(self) -> None:
-        if self.task is None:
-            return
-        self.task = replace(self.task, misses=self.task.misses + 1)
-        if self.task.misses >= self.options.max_setbacks:
-            self._give_up("It did not work. Please have a look.", self.runtime.publish)
-
-    def _doubt_done(self) -> None:
-        """More was said. It may be for somebody else, and then the request is finished after all."""
-        self._finishing, self._was_done = None, self._finishing or self._was_done
-
-    def _judge_goal(self, verdict: Verdict, reply: m.Reply, publish: Publish) -> None:
-        if self.task is None:
-            return
-        if verdict.answer == "yes":
-            self._complete(reply, publish)
-            return
-        self.task = replace(self.task, failed_checks=self.task.failed_checks + 1)
-        self._finishing = None
-        if self.task.failed_checks >= self.options.max_failed_checks:
-            self._give_up("I could not confirm that it worked. Please have a look.", publish)
-            return
-        because = f": {quoted(verdict.reason)}" if verdict.reason else ""
-        state = "not finished" if verdict.answer == "no" else "the pictures do not show that it is finished"
-        self._briefing.note(f"check: {state}{because}")
-        self._go_on = True
-
-    def _settle(self) -> None:
-        """Ends the request once the person has finished and nothing is left to do or to check."""
-        if self._failure is not None and self._speaking is None:
-            self._give_up(self._failure, self.runtime.publish)
-        if self._finishing is None or self._speaking is not None or self.task is None:
-            return
-        if any(not s.action.draws for s in self._mine()) or self._gate.queue:
-            self._maybe_check()
-        elif not self._briefing.has_new_text(self._transcript, self.task.utterances):
-            self._complete(self._finishing, self.runtime.publish)
-
-    def _complete(self, reply: m.Reply, publish: Publish) -> None:
-        self._say(reply, publish)
-        self._announce(publish, state="done")
-        self._end_task("done")
-
-    def _give_up(self, text: str, publish: Publish) -> None:
-        """Fails, unless the person has just said something that the model has not read yet."""
-        task = self.task
-        if task is not None and self._briefing.has_new_text(self._transcript, task.utterances):
-            self.task = replace(task, failed_checks=0, setbacks=0, misses=0)
-            self._errors = 0
-            self._failure = None
-            return
-        self._fail(text, publish)
-
-    def _fail(self, text: str, publish: Publish) -> None:
-        if self._speaking is not None:
-            # What the person is still saying may change everything, and nothing is closed before its end.
-            self._failure = text
-            self._go_on = False
-            self._last_end = "wait"
-            return
-        self._say(m.Reply(text), publish)
-        self._announce(publish, state="failed")
-        self._end_task("failed")
-
-    def _end_task(self, how: str) -> None:
-        if self.task is not None:
-            self.log.add(how, self.task.id, self.task.rev)
-        self._set_repeat_timer(None)  # not the other one: newer speech may still need its answer
-        self.task = None
-        self._gate.clear()
-        self._go_on = False
-        self._start_clean()
-        self._seen_before = self.frames.arrivals
-        self.frames.keep_for_check(set())
-        self._wake.set()
-        self._maybe_tidy()
-
-    def _start_clean(self) -> None:
-        """Nothing of a request that is over may count for the next one."""
-        self._finishing = self._was_done = None
-        self._failure = None
-        self._alone = self._blind = 0
-        self._change_told = self._nudged = False
-        self._nudge_at = None
-        self._errors = 0
-        self._briefing.forget_words()
 
     # ---- shorter conversation ----------------------------------------------------------------
 

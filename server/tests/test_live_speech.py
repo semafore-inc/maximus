@@ -1,9 +1,11 @@
 """Live speech from the microphone, on the real runtime. Real sound, and a scripted recogniser.
 
-Most of this needs a newer semafore than 0.1.1, and is skipped without it.
+Most of this needs a newer semafore than 0.1.1. It is skipped with that release only: with any other one, live
+speech that is missing is a failure.
 """
 
 import asyncio
+from importlib.metadata import version
 from types import SimpleNamespace
 
 import pytest
@@ -18,10 +20,16 @@ from maximus_server.demo import demo_model
 from maximus_server.models.scripted import ScriptedModel
 from maximus_server.speech import LiveSpeech, state_of
 
+KNOWN_WITHOUT = "0.1.1"
 needs_live = pytest.mark.skipif(
-    not newer.HAS_LIVE_SPEECH, reason="live speech needs a newer semafore than the released 0.1.1"
+    not newer.HAS_LIVE_SPEECH and version("semafore") == KNOWN_WITHOUT,
+    reason="LIVE SPEECH IS NOT TESTED: it needs a newer semafore than the released 0.1.1",
 )
 PACKET_MS = 20
+
+
+def test_only_the_first_release_may_lack_live_speech():
+    assert newer.HAS_LIVE_SPEECH or version("semafore") == KNOWN_WITHOUT
 
 
 @pytest.mark.skipif(newer.HAS_LIVE_SPEECH, reason="only for a semafore without live speech")
@@ -230,7 +238,10 @@ def test_ordered_delivery_needs_no_guard_of_ours():
     assert seen == {"a": list(range(0, 1_000, 2)), "b": list(range(1, 1_000, 2))}
 
 
-@pytest.mark.skipif(not newer.HAS_LIMITS, reason="picture limits need a newer semafore than 0.1.1")
+@pytest.mark.skipif(
+    not newer.HAS_LIMITS and version("semafore") == KNOWN_WITHOUT,
+    reason="picture limits need a newer semafore than 0.1.1",
+)
 def test_a_device_may_send_its_screen_more_often():
     async def main(url):
         async with device(url) as d:

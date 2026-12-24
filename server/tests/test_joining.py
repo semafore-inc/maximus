@@ -170,7 +170,7 @@ def test_typing_during_a_gap_works_and_keeps_the_gap():
 
     s = play(scene, [OPEN + "done"], then=DELETE + "done")
     assert len(s.actions) == 1
-    assert "do not delete the files" in s.heard_by_model(-1)
+    assert any("do not delete the files" in talk.messages[-1].text for talk in s.model.asked)
 
 
 def test_work_from_typed_text_is_not_dropped_with_an_old_gap():
@@ -478,7 +478,7 @@ def test_a_command_after_cut_side_talk_is_heard():
         asked(s, 2)
         s.session.spoken(part(2, "open notes", "final"))
 
-    s = play(scene, [OPEN + "done"])
+    s = play(scene, then=lambda talk: OPEN + "done" if "open notes" in talk.messages[-1].text else "wait")
     assert [a["kind"] for a in s.actions] == ["open_app"]
     assert tasks(s)[-1] == ("done", 2)
 

@@ -11,7 +11,7 @@ import re
 from .messages import Action
 
 #: Verb -> words on a control that carry it out.
-_CONTROL_WORDS: dict[str, frozenset[str]] = {
+CONTROL_WORDS: dict[str, frozenset[str]] = {
     "close": frozenset({"close"}),
     "quit": frozenset({"quit", "exit"}),
     "delete": frozenset({"delete", "trash", "remove", "erase", "discard"}),
@@ -27,8 +27,11 @@ _CONTROL_WORDS: dict[str, frozenset[str]] = {
     "install": frozenset({"install"}),
     "print": frozenset({"print"}),
 }
+CONTROL_WORDS |= dict.fromkeys(("trash", "erase", "discard"), CONTROL_WORDS["delete"])
+CONTROL_WORDS |= dict.fromkeys(("purchase", "order"), CONTROL_WORDS["buy"])
+CONTROL_WORDS |= {"exit": CONTROL_WORDS["quit"]}
 
-_KEYS: dict[tuple[str, ...], str] = {
+KEYS: dict[tuple[str, ...], str] = {
     ("cmd", "w"): "close",
     ("ctrl", "w"): "close",
     ("cmd", "q"): "quit",
@@ -93,15 +96,6 @@ _FILLERS = frozenset(
         "it",
     )
 )
-_NEGATION = re.compile(
-    _NO_WORDS + r"\b"
-    r"(?: (?:ever|even|you|just|actually|go and))*(?: ([a-z]+))?"
-)
-_CORRECTION = re.compile(r"\b(?:no|wait|actually|sorry|scratch that|i mean)\b")
-_IRREGULAR = {"closing": "close", "deleting": "delete", "removing": "remove", "saving": "save"} | {
-    "sharing": "share", "erasing": "erase", "purchasing": "purchase", "quitting": "quit",
-    "submitting": "submit",
-}  # fmt: skip
 
 
 def plain(text: str) -> str:
@@ -110,20 +104,31 @@ def plain(text: str) -> str:
     return " ".join(re.sub(r"[^\w' ]+", " ", text).split())
 
 
-def _base(verb: str) -> str:
-    if verb in _IRREGULAR:
-        return _IRREGULAR[verb]
-    return verb[:-3] if verb.endswith("ing") and len(verb) > 5 else verb
-
-
-def negated_verbs(text: str) -> set[str]:
-    """The verbs the person said not to do, such as ``close`` in "don't close that"."""
-    return {_base(m.group(1)) for m in _NEGATION.finditer(plain(text)) if m.group(1)}
-
-
 def has_negation(text: str) -> bool:
     """Whether the words hold a "don't" of any kind."""
-    return _NEGATION.search(plain(text)) is not None
+    return _NO.search(plain(text)) is not None
+
+
+#: Words that may stop, limit or change the work. The list may be too long, but not too short: all it does is
+#: make steps wait until the model has read the words.
+_LIMITS = re.compile(
+    r"\b(?:\w+n't|dont|no|not|nope|nah|never|cannot|without|avoid|none|nothing|neither|nor|"
+    r"stop\w*|wait|hold|hang|pause|cancel\w*|abort|halt|quit|enough|whoa|woah|freeze|undo|revert|"
+    r"forget|nevermind|scratch|leave|skip|ignore|careful|slow|slowly|"
+    r"only|just|except|unless|until|till|before|instead|rather|but|not yet|later|"
+    r"actually|sorry|oops|wrong|mean|meant|mistake|"
+    r"one (?:sec|second|moment|minute)|a (?:sec|second|moment|minute))\b"
+)
+
+
+def limits(text: str) -> tuple[str, ...]:
+    """The words in ``text`` that may stop, limit or change the work."""
+    return tuple(_LIMITS.findall(plain(text)))
+
+
+def may_limit(text: str) -> bool:
+    """Whether steps have to wait until the model has read these words."""
+    return bool(limits(text))
 
 
 def open_negation(text: str) -> str:
@@ -138,37 +143,11 @@ def open_negation(text: str) -> str:
     return no.group(0)
 
 
-def _does(action: Action) -> set[str]:
-    """The verbs in our list that an action would carry out, as far as its label or keys tell."""
-    if action.draws or action.kind in ("scroll", "open_app"):
-        return set()
-    if action.keys is not None:
-        verb = _KEYS.get(action.keys)
-        return {verb} if verb else set()
-    if action.target is None or action.kind == "type":
-        return set()
-    words = set(plain(action.target.label).split())
-    return {verb for verb, controls in _CONTROL_WORDS.items() if words & controls} | (words & RISKY_VERBS)
-
-
-def forbidden(action: Action, request: str) -> bool:
-    """Whether the request says not to do this, and says nowhere that it should be done."""
-    blocked = negated_verbs(request)
-    if not blocked:
-        return False
-    said = plain(request)
-    last = max(m.start() for m in _NEGATION.finditer(said))
-    # "Close it. No, don't close it": what came before the correction no longer counts.
-    since = max((m.end() for m in _CORRECTION.finditer(said, 0, last)), default=0)
-    wanted = {_base(w) for w in _NEGATION.sub(" ", said[since:]).split()}
-    return bool(_does(action) & (blocked - wanted))
-
-
 def needs_finished_speech(action: Action) -> bool:
     """Whether an action is of a kind that must not start from half a sentence."""
     if action.keys is not None:
         # Return and space press whatever has the focus, which may be "Send".
-        return action.keys[-1] in ("enter", "space") or _KEYS.get(action.keys) in RISKY_VERBS
+        return action.keys[-1] in ("enter", "space") or KEYS.get(action.keys) in RISKY_VERBS
     if action.kind == "type" and re.search(r"[\r\n]", action.text or ""):
         return True  # in many fields a new line sends the text
     if action.target is None or action.draws or action.kind in ("scroll", "type"):

@@ -10,6 +10,33 @@ class BadSettings(ValueError):
     """A setting is missing or wrong."""
 
 
+#: Shorter ones can be guessed. ``openssl rand -hex 32`` gives 64 characters.
+TOKEN_CHARS = 24
+
+
+@dataclass(frozen=True)
+class Door:
+    """Who may connect."""
+
+    token: str | None = field(default=None, repr=False)
+    allow_everyone: bool = False
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str]) -> Door:
+        """Reads ``MAXIMUS_TOKEN`` and ``MAXIMUS_ALLOW_EVERYONE``."""
+        token = env.get("MAXIMUS_TOKEN", "").strip() or None
+        everyone = env.get("MAXIMUS_ALLOW_EVERYONE", "").strip().lower()
+        if token is not None and (len(token) < TOKEN_CHARS or not (token.isascii() and token.isprintable())):
+            raise BadSettings(
+                f"MAXIMUS_TOKEN needs {TOKEN_CHARS} plain characters or more: openssl rand -hex 32"
+            )
+        if everyone not in ("", "yes"):
+            raise BadSettings("MAXIMUS_ALLOW_EVERYONE can only be yes, or not set")
+        if token is not None and everyone:
+            raise BadSettings("set MAXIMUS_TOKEN or MAXIMUS_ALLOW_EVERYONE, not both")
+        return cls(token, bool(everyone))
+
+
 @dataclass(frozen=True)
 class Settings:
     """Where the models are."""

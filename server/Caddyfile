@@ -1,4 +1,4 @@
-# Adds what the runtime does not have by itself: encryption, and a password for the connection.
+# Adds encryption, and refuses strangers before they reach the live server. That checks the same token again.
 {$MAXIMUS_ADDRESS} {
 	@allowed header Authorization "Bearer {$MAXIMUS_TOKEN}"
 	handle @allowed {

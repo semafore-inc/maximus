@@ -1,6 +1,7 @@
 # The live server. It needs no GPU: the model runs in its own server. See SELF_HOSTING.md.
 FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
 
+# It listens to the network, so it does not start without MAXIMUS_TOKEN. SELF_HOSTING.md explains it.
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/app/src \
     SEMAFORE_HOST=0.0.0.0 PORT=8765
 

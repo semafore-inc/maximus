@@ -7,15 +7,17 @@ the model comparison connect it to a script. Every method runs on one event loop
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import replace
+from types import MappingProxyType
 
 from . import messages as m
 from .announcer import short_title
 from .conversation import Conversation
-from .hearing import Judgement, Relation
+from .hearing import KEEP, Judgement, Relation
 from .joining import Part
 from .prompt import ACTION_PROMPT
-from .rules import has_negation
+from .rules import may_limit
 from .runtime import Runtime
 from .seeing import Frame
 from .tasks import Task
@@ -30,17 +32,43 @@ class LiveSession(Worker):
     _resumed: float = -1.0  # when the person last let us go on
     _stopped: bool = False  # until the device numbers a new request
     _silence_timer: asyncio.TimerHandle | None = None
+    #: Numbers for the device's utterances that were joined to speech that was cut off.
+    _joined: Mapping[str, int] = MappingProxyType({})
+    _joined_count: int = 0
+    _words_before: tuple[m.Word, ...] = ()
 
     # ---- what the device sends ---------------------------------------------------------------
 
     def heard(self, update: m.WordUpdate) -> None:
-        """Speech, finished or not."""
-        self._take_words(update, typed=False)
+        """Speech that the device recognised, finished or not."""
+        speech = self._speech
+        if not (speech.cut or speech.is_from(m.WORDS_TRACK)):
+            if update.utterance not in self._joined:
+                self._take_words(update, typed=False)
+            return
+        # Something was cut off. Words after that are read together with it, as from the microphone.
+        cut = self._transcript.get(speech.name or "")
+        joined = speech.take(self._as_part(update), self._now())
+        if joined is None:
+            return
+        if joined.goes_on:
+            self._asks.goes_on(joined.update.utterance, self._now())
+            self._words_before = cut.words if cut is not None else ()
+        words = (*self._words_before, *update.words)
+        self._take_words(replace(joined.update, words=words, epoch=update.epoch), typed=False)
+
+    def _as_part(self, update: m.WordUpdate) -> Part:
+        number = self._joined.get(update.utterance)
+        if number is None:
+            self._joined_count += 1
+            number = self._joined_count
+            self._joined = {**dict(list(self._joined.items())[-20:]), update.utterance: number}
+        return Part(m.WORDS_TRACK, number, update.text, "final" if update.final else "live")
 
     def spoken(self, part: Part) -> None:
         """Speech from the microphone. Parts of one sentence are only ever judged together."""
         cut = self._transcript.get(self._speech.name or "")
-        if self._speech.cut and not self._speech.lost and cut and cut.aside and not has_negation(cut.text):
+        if self._speech.cut and not self._speech.lost and cut and cut.aside and not may_limit(cut.text):
             self._speech.close()  # what follows talk with somebody else may well be for us
         joined = self._speech.take(part, self._now())
         if joined is None:
@@ -268,7 +296,8 @@ class LiveSession(Worker):
             self._ask_to_repeat()
         elif self._speaking == name and said is not None:
             self.counters["speech_lost"] += 1
-            self._take_words(m.WordUpdate(name, said.text, True, said.words), typed=False)
+            self._speech.adopt(name, self._as_part(m.WordUpdate(name, said.text, False)))
+            self._ask_to_repeat()
 
     def _ask_to_repeat(self) -> None:
         """The end of a sentence is missing. It may have said the opposite, so nothing is taken from it.
@@ -288,14 +317,13 @@ class LiveSession(Worker):
         self._say(m.Reply(UNHEARD), self.runtime.publish)
 
     def _forget_cut(self) -> None:
-        """Nobody said it again. Earlier work goes on without those words.
+        """Nobody said it again. Earlier work goes on without those words, unless they may have meant "stop".
 
         Without earlier work, the device closes the request by itself when it hears no more from us. We may
         not end it, because it was never heard to its end.
         """
         name = self._speech.name
-        if self._gate.queue:
-            self._finishing = None  # the model said it was done with a step that is now left out
+        unsafe = self._speech.lost or may_limit(self._speech.text)
         self._leave_cut_words()
         if self._speaking == name:
             self._speaking = None
@@ -303,6 +331,9 @@ class LiveSession(Worker):
             return
         if not self.task.utterances:
             self._drop_request()
+            return
+        if unsafe:
+            self._must_hear = True  # the question stays on the screen
             return
         if self.task.state == "asking":
             self._announce(state="working")
@@ -341,6 +372,11 @@ class LiveSession(Worker):
         self._last_words = self._now()
         if judged.relation is not Relation.ASIDE:
             self._nudge_at, self._nudged = None, False
+            self._must_hear = False
+            if before is not None and before.aside:
+                self._asks.reconsider(update.utterance)
+            if update.final:
+                self._gate.heard(update.utterance, update.text)
         if not typed:
             self._asks.words(update.utterance, self._last_words)
         ended = update.final and self._speaking == update.utterance
@@ -365,16 +401,11 @@ class LiveSession(Worker):
         if relation is Relation.ASIDE:
             self._leave_out(update.utterance)
             return
-        if relation is Relation.HOLD:
-            self._gate.held_until = self._now() + self.options.hold
-            self._doubt_done()
-            return
         if relation is Relation.ABANDONED:
             self._abandon()
             return
         if relation is Relation.SAME and not update.final:
             return
-        self._gate.held_until = None
         self._ready = self._ready - {update.utterance} | ({update.utterance} if judged.ready else set())
         if self.task is None:
             if self._transcript.get(update.utterance) is None or relation is Relation.SAME:
@@ -382,7 +413,7 @@ class LiveSession(Worker):
             self._open_task(update)
             return
         if update.utterance not in self.task.utterances:
-            self.task = replace(self.task, utterances=(*self.task.utterances, update.utterance)[-20:])
+            self.task = replace(self.task, utterances=(*self.task.utterances, update.utterance)[-KEEP:])
         if relation is Relation.CHANGED:
             self._asks.accept((update.utterance,))
             self._change(update.text)
