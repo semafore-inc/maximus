@@ -74,7 +74,7 @@ impl Why {
             Self::Paused => "Paused. Your screen is not being sent",
             Self::Unavailable => "The screen is locked or asleep, so it is not being sent",
             Self::Offline => "No connection. Your screen is not being sent",
-            Self::NotReady => "Waiting for the server. Your screen is not being sent",
+            Self::NotReady => "Getting ready. Your screen is not being sent",
             Self::Unsupported => "This server has no live view. It sees your screen only while it works on a request",
             Self::Silent => "The server does not answer, so the live view is off. Ask for something to start it",
         }

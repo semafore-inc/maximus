@@ -54,12 +54,13 @@ turned down then.
 
 **Silence** is the time since the server last gave a sign of life. It counts while `capture` is on for a request, or
 would be without a pause or a locked screen, and while a reachable server leaves open only words that do not show the
-screen, see below. It starts at zero when `typed` or `resume` turns `capture` on, or would if the live view had not.
-Spoken words do not start it again, because a noise can sound like speech. A sign of life is a `maximus.task` or
-`maximus.action` for an unsettled `ask`, or a `maximus.say` with the current `epoch` while the time counts. A new
-connection is none: the time stops while there is no connection, and then goes on from where it was. Nothing the person
-does is one either, and nothing else pauses the time, not even an approval or a takeover. While a request is open, the
-server therefore repeats its `maximus.task` at least every 20 seconds, and sends it soon after a new connection.
+screen, see below. It starts at zero when `typed` or `resume` turns `capture` on, or would if it were not on for the
+live view, or off for a pause or a locked screen. Spoken words do not start it again, because a noise can sound like
+speech. A sign of life is a `maximus.task` or `maximus.action` for an unsettled `ask`, or a `maximus.say` with the
+current `epoch` while the time counts. A new connection is none: the time stops while there is no connection, and then
+goes on from where it was. Nothing the person does is one either, and nothing else pauses the time, not even an
+approval or a takeover. While a request is open, the server therefore repeats its `maximus.task` at least every 20
+seconds, and sends it soon after a new connection.
 
 **After such a silence, spoken words alone do not show the screen.** Once a request has closed after a silence of
 `request_idle_ms` or more, the server counts as unreachable. It counts as reachable again with any `maximus.task` or
@@ -363,7 +364,7 @@ void maximus_core_free(maximus_core *core);
 | `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs |
 | `approval_hide` | `approval` |
 | `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused`, `offline` or `failed`, and `text` |
-| `capture` | `on`. With `on` true also `view`: `live` or `request`, and what to show while it is on: `text`, and `to` if the app named the place. With `view` `live` also `rate`. Optional `why`, only if the person chose `live` and it does not run: `offline`, `not_ready`, `unsupported`, `paused`, `unavailable` or `silent`. With `on` false, `text` then says why nothing is sent. The effect comes again when any of these changes, also with the same `on` |
+| `capture` | `on`. With `on` true also `view`: `live` or `request`, and what to show while it is on: `text`, and `to` if the app named the place. With `view` `live` also `rate`. Optional `why`, only if the person chose `live` and it does not run: `offline`, `not_ready`, `unsupported`, `paused`, `unavailable` or `silent`. With `on` false, `text` then says why nothing is sent. `not_ready` lasts until the server sent `maximus.ready` and the app sent both fields of `screen`. The effect comes again when any of these changes, also with the same `on` |
 | `send` | `track`, `payload` |
 | `wake` | `at_ms` |
 | `epoch` | `epoch`. Sent when the core starts and whenever the number changes |
