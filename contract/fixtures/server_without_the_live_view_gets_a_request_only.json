@@ -1,0 +1,114 @@
+{
+ "name": "server_without_the_live_view_gets_a_request_only",
+ "why": "An older server would take the pictures for work, so everything stays as without it.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "view": "live"
+    }
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "screen",
+    "paused": false,
+    "available": true
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true,
+    "to": "maximus.example.com"
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true
+    }
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false,
+     "why": "unsupported"
+    }
+   ],
+   "never": [
+    {
+     "effect": "capture",
+     "on": true
+    },
+    {
+     "effect": "send",
+     "track": "maximus.view",
+     "payload": {
+      "view": "live"
+     }
+    },
+    {
+     "effect": "send",
+     "track": "maximus.view",
+     "payload": {
+      "view": "off"
+     }
+    }
+   ]
+  },
+  {
+   "at": 1000,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "request",
+     "why": "unsupported"
+    }
+   ],
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.view",
+     "payload": {
+      "view": "request"
+     }
+    }
+   ]
+  },
+  {
+   "at": 1100,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "done",
+     "title": "Chart"
+    }
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  }
+ ]
+}

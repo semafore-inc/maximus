@@ -1,0 +1,151 @@
+{
+ "name": "live_view_alone_starts_nothing",
+ "why": "Pictures are no request. Only the person can start work.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "view": "live"
+    }
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "screen",
+    "paused": false,
+    "available": true
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true,
+    "to": "maximus.example.com"
+   },
+   "never": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "live": true
+    }
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.view",
+     "payload": {
+      "view": "live"
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "live",
+     "to": "maximus.example.com",
+     "rate": 10
+    }
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "frame",
+    "frame": 1,
+    "display": 1
+   }
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   },
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 1,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Bar",
+      "role": "button"
+     }
+    }
+   },
+   "never": [
+    "check_target",
+    "perform"
+   ],
+   "results": {
+    "a1": "stale"
+   }
+  },
+  {
+   "at": 50,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 0,
+     "id": "a2",
+     "frame": 1,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Bar",
+      "role": "button"
+     }
+    }
+   },
+   "never": [
+    "check_target",
+    "perform"
+   ],
+   "results": {
+    "a2": "stale"
+   }
+  }
+ ]
+}
