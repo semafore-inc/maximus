@@ -45,6 +45,7 @@ class CaseResult:
     dropped: int  #: Lines that were not in the format.
     lines: int  #: Lines that were.
     before_the_end: bool  #: Whether a step started before the last word.
+    unasked: int  #: Steps sent when no request was open. The device refuses them.
     prompt_tokens: int
     cached_tokens: int
     output_tokens: int
@@ -148,6 +149,7 @@ def _judge(
         dropped=count["dropped"],
         lines=count["lines"],
         before_the_end=started is not None and started < last_word,
+        unasked=device.unasked,
         prompt_tokens=count["prompt_tokens"],
         cached_tokens=count["cached_tokens"],
         output_tokens=count["output_tokens"],

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 from maximus_server import messages as m
@@ -15,7 +17,7 @@ from maximus_server.testing.speech import Timed, speak
 from .cases import Case, clean
 from .world import State, draw, perform
 
-START_MS = 300  #: The first word, after the first picture.
+START_MS = 300  #: The first word.
 BETWEEN_MS = 1200  #: Silence between two sentences.
 ACT_S = 0.06  #: How long the computer takes to carry out a step.
 SHOW_S = 0.12  #: How long the screen takes to change and be sent.
@@ -39,6 +41,7 @@ class Script:
 
     updates: tuple[Timed, ...]
     points: tuple[tuple[int, int, int], ...]  #: When, x, y.
+    starts: tuple[int, ...]  #: When each sentence starts.
     cue: int | None  #: When the word that makes the request clear is heard.
     correction: int | None
 
@@ -48,10 +51,12 @@ def script(case: Case) -> Script:
     updates: list[Timed] = []
     points: list[tuple[int, int, int]] = [(0, *REST)]
     marks: dict[str, int] = {}
+    starts: list[int] = []
     start = START_MS
     places = {i.label: i.center for i in case.app.view(case.start)}
     pointing = {word: places[label] for word, label in case.pointing}
     for number, sentence in enumerate(case.speech):
+        starts.append(start)
         said = speak(clean(sentence), start=start, utterance=f"u{number + 1}")
         tokens = [t for t in sentence.split() if t != "|"]
         for index, token in enumerate(tokens):
@@ -63,7 +68,7 @@ def script(case: Case) -> Script:
                 points += [(began - 40, *pointing[plain(clean(token))]), (began + 500, *REST)]
         updates += said
         start = said[-1].at + BETWEEN_MS
-    return Script(tuple(updates), tuple(points), marks.get("^"), marks.get("~"))
+    return Script(tuple(updates), tuple(points), tuple(starts), marks.get("^"), marks.get("~"))
 
 
 @dataclass
@@ -78,7 +83,10 @@ class Device:
     drawings: list[m.Action] = field(default_factory=list)
     states: list[str] = field(default_factory=list)
     first: dict[int, float] = field(default_factory=dict)  #: The first step of each ``rev``.
+    unasked: int = 0  #: Steps sent while no request was open.
     _rev: int = 1
+    _ask: int = 0
+    _open: bool = False
     _zero: float = 0.0
 
     def __post_init__(self) -> None:
@@ -90,22 +98,35 @@ class Device:
         return (asyncio.get_running_loop().time() - self._zero) * 1000
 
     async def play(self) -> None:
-        """Shows the screen, then speaks and points."""
+        """Speaks and points."""
         plan = script(self.case)
-        events = [(u.at, 1, u) for u in plan.updates] + [(p[0], 0, p) for p in plan.points]
-        self._show()
-        for at, _, event in sorted(events, key=lambda e: e[:2]):
+        events: list[tuple[int, int, Callable[[], None]]] = [
+            *((at, 0, self._speak_up) for at in plan.starts),
+            *((p[0], 1, partial(self._point, *p)) for p in plan.points),
+            *((u.at, 2, partial(self._live().heard, u.update)) for u in plan.updates),
+        ]
+        for at, _, happen in sorted(events, key=lambda e: e[:2]):
             await asyncio.sleep(max(0.0, at - self.now()) / 1000)
-            if isinstance(event, Timed):
-                self._live().heard(event.update)
-            else:
-                self._live().pointer(m.Pointer(1, *(event[0], 1, event[1], event[2])))
+            happen()
+
+    def _speak_up(self) -> None:
+        """New speech opens a request, and the screen is sent only while one is open."""
+        self._ask += 1
+        self._live().control(m.Control(1, "asked", self._ask))
+        if not self._open:
+            self._open = True
+            self._show()
+
+    def _point(self, at: int, x: int, y: int) -> None:
+        self._live().pointer(m.Pointer(1, at, 1, x, y))
 
     def on_event(self, topic: str, data: dict[str, Any]) -> None:
         """What the session sends."""
         if topic == m.TASK:
             self._rev = data["rev"]
             self.states.append(data["state"])
+            if data["state"] in ("done", "failed", "ignored") and data.get("ask") == self._ask:
+                self._open = False
         elif topic == m.ACTION:
             self._start(data)
 
@@ -113,7 +134,10 @@ class Device:
         action, rev, at = _action(data), data["rev"], self.now()
         self.first.setdefault(rev, at)
         loop = asyncio.get_running_loop()
-        if action.draws:
+        if not self._open:
+            self.unasked += 1
+            loop.call_soon(self._answer, data["id"], "stale")
+        elif action.draws:
             self.drawings.append(action)
             loop.call_soon(self._answer, data["id"], "done")
         else:
@@ -130,9 +154,11 @@ class Device:
         asyncio.get_running_loop().call_later(SHOW_S, self._show)
 
     def _answer(self, name: str, status: str) -> None:
-        self._live().result(m.Result(1, name, status, max(self.frames)))
+        self._live().result(m.Result(1, name, status, max(self.frames, default=None)))
 
     def _show(self) -> None:
+        if not self._open:
+            return
         number = len(self.frames) + 1
         self.frames[number] = self.state
         picture = draw(self.case.app, self.state)

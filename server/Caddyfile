@@ -1,0 +1,10 @@
+# Adds what the runtime does not have by itself: encryption, and a password for the connection.
+{$MAXIMUS_ADDRESS} {
+	@allowed header Authorization "Bearer {$MAXIMUS_TOKEN}"
+	handle @allowed {
+		reverse_proxy maximus:8765
+	}
+	handle {
+		respond 401
+	}
+}

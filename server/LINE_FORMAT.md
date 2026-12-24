@@ -1,0 +1,112 @@
+# The line format
+
+The action model writes plain lines. One line is one step. The server sends each step to the device as soon as its line
+ends, so the first click can happen while the model is still writing the rest.
+
+[`lines.py`](src/maximus_server/lines.py) reads the format, and [`prompt.py`](src/maximus_server/prompt.py) explains it
+to the model. Both must change together with this page.
+
+## Why not JSON or tool calls
+
+- A click takes one short line instead of a nested object, so it arrives sooner.
+- A line is complete when it ends. Nobody has to guess whether half an object is usable.
+- It works with any model that can follow a short example. It needs no tool parser.
+
+## Rules
+
+1. Words are separated by spaces or tabs. A line ends with a newline, or when the model ends its answer by itself.
+2. Texts and labels are JSON strings in double quotes. A newline inside a text is written `\n`.
+3. Places run from 0 to 1000 across the picture, from the top left corner. They are whole numbers.
+4. **A line is exactly right or it is dropped.** The server never repairs a line, fills in a missing part or guesses.
+   It counts dropped lines by reason and tells the model how many there were.
+5. A line that was cut off, because the answer was stopped or reached its limit, is dropped.
+
+## Steps
+
+| Line | Contract action |
+|---|---|
+| `click X Y ROLE "LABEL"` | `click` |
+| `double X Y ROLE "LABEL"` | `double_click` |
+| `right X Y ROLE "LABEL"` | `right_click` |
+| `drag X Y X2 Y2 ROLE "LABEL"` | `drag`. The role and label are those of the control at the start |
+| `scroll X Y DX DY` | `scroll`. Positive `DY` moves down the page, positive `DX` moves right. -1000 to 1000, not both 0 |
+| `type ROLE "LABEL" "TEXT"` | `type`, into the field with that label |
+| `key cmd+shift+s` | `key`. Any of `cmd`, `ctrl`, `alt`, `shift`, `fn`, then one key |
+| `open "APP"` | `open_app` |
+| `point X Y "TEXT"` | `point`. Also `highlight` and `circle`. A size may follow the place: `X Y W H`. The text is optional |
+| `arrow X Y X2 Y2 "TEXT"` | `arrow`. The text is optional |
+| `note "TEXT"` or `note X Y "TEXT"` | `note` |
+| `clear` or `clear a12 a13` | `clear`, everything or these drawings |
+
+- `ROLE` is one lowercase word, such as `button`, `field`, `link` or `row`.
+- `LABEL` is the control's visible name, at most 200 characters. The device compares it with the real control and
+  refuses the step when they differ.
+- A key is one lowercase character, or one of `enter`, `tab`, `space`, `esc`, `delete`, `backspace`, `up`, `down`,
+  `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `plus`, `f1` to `f12`.
+
+## Other lines
+
+| Line | Meaning | Ends the answer |
+|---|---|---|
+| `wait` | The request is not clear yet | Yes |
+| `ignore` | The newest words were not for Maximus | No. Unfinished work may follow |
+| `say "TEXT"` | A short reply on the screen | No |
+| `title "TEXT"` | A few words for the bar | No |
+| `ask "TEXT"` | A question that must be answered first | Yes |
+| `change "TEXT"` | The person changed the request. `TEXT` is the new one. The server raises `rev` | Yes |
+| `done` or `done "TEXT"` | Everything asked for is finished. The server checks this before it says so | Yes |
+| `fail "TEXT"` | It cannot be done | Yes |
+
+## Reasons for dropping a line
+
+| Reason | Example |
+|---|---|
+| `unknown_verb` | `Sure, I will click it` |
+| `wrong_fields` | `click 5 5 "Bar"` |
+| `bad_number` | `click 5.5 5 button "Bar"` |
+| `out_of_range` | `click 5 1200 button "Bar"` |
+| `bad_text` | `click 5 5 button Bar` |
+| `bad_key` | `key command+s` |
+| `too_long` | A text that would not fit into one message |
+| `cut_off` | `click 5 5 but` at the end of a stopped answer |
+
+A line in the right format can still be held or blocked, for example because the person said "don't close it". That is
+not a dropped line. The model is told why.
+
+## What the model reads
+
+Each message to the model holds only what is new. Nothing that was sent before is changed, so the model server can reuse
+its work. What a person said is always a JSON string, so it cannot look like another line.
+
+```
+heard (still speaking): "make this a"
+heard more (still speaking): "bar chart"
+heard instead (finished): "make this a pie chart"
+heard (finished): nothing more
+typed: "use blue"
+"this" was said while the person pointed at 390 417 in picture 3
+a1 is click "Bar"
+a1 done
+check: a1 did not work: "the table is still there"
+not done: click "Close": the person said not to.
+The request changed. Steps that had not run are dropped.
+picture 4:
+```
+
+The picture itself follows its line. `a1` is the short name of a step. The device sees a longer one that is never used
+again.
+
+## The check
+
+A second question goes to the check model, or to the same model, apart from the conversation above. It holds a picture
+from before, one from after, and a list of items. The answer has one line for each:
+
+```
+yes a1
+no a2 "the legend is still on the left"
+unsure goal
+```
+
+`goal` is the whole request. Anything that is not clearly `yes` or `no` counts as `unsure`. A request is reported as
+done only after `yes goal`. When both pictures are identical, the model is not asked and the answer is `unsure`.
+Requests that only show something need no check.
