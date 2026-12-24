@@ -26,6 +26,7 @@ class Turn:
     frame: Frame | None
     had_steps_to_go: bool
     lines: list[str]
+    read: tuple[str, ...] = ()  # the utterances that the model has read
     queued: tuple[m.Action, ...] = ()  # steps of earlier answers that still wait
     reread: bool = False  # newer words came since, so each of those steps must be named again
     again: tuple[m.Action, ...] = ()  # those that were

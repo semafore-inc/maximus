@@ -50,14 +50,16 @@ class Announcer:
             return
         if not self.task.announced and not self.task.named and state != "ignored":
             self.task = replace(self.task, title=short_title(self._request()))
-        self.task = replace(self.task, announced=True, state=state or self.task.state)
+        began = self.task.began if self.task.announced else self._asks.current
+        self.task = replace(self.task, announced=True, began=began, state=state or self.task.state)
         self._news = self._now()
         self._send_task(self.task, publish or self.runtime.publish)
 
     def _send_task(self, task: Task, publish: Publish) -> None:
         closes = task.state in CLOSING
-        ask = self._asks.heard if closes else self._asks.current
+        ask = self._asks.closing if closes else self._asks.current
         publish(m.TASK, m.task_message(self.epoch, task.id, task.rev, task.state, task.title, ask))
+        self._asks.sent(ask)
         self._ended = (task, self._reply, self._now()) if closes else None
         self._reply = None if closes else self._reply
         if task.state != "listening":  # which the device does not take for an answer
@@ -93,6 +95,30 @@ class Announcer:
             publish(m.SAY, m.say_message(self.epoch, self.task.id, reply))
             self._reply = reply
 
+    def _dismiss(self, *, at_once: bool = False) -> None:
+        """Ends the request on the device because nobody wants it, without showing anything.
+
+        ``ignored`` answers only its own number. Work that began under an earlier one goes on, so that
+        needs ``failed``.
+        """
+        if self.task is None or not self.task.announced:
+            return  # the device does not know of it, and only needs an answer to its numbers
+        began = self.task.began
+        alone = self._asks.is_newest(began)
+        if alone and not at_once and began is not None and not self._asks.is_over(began):
+            return  # it is ignored once the person has finished
+        self.task = replace(self.task, title="")
+        self._announce(state="ignored" if alone else "failed")
+        if alone and began is not None:
+            self._asks.ignored(began)
+
+    def _not_for_us(self, *numbers: int) -> None:
+        """Answers speech that was not for us. It gets a task of its own, so that it cannot end another."""
+        for number in numbers:
+            message = m.task_message(self.epoch, self._ids.task(), 1, "ignored", "", number)
+            self.runtime.publish(m.TASK, message)
+            self._asks.ignored(number)
+
     def _repeat_end(self) -> None:
         """Says again how the last request ended. The device ignores it if it has heard it before."""
         if self._ended is None:
@@ -107,13 +133,15 @@ class Announcer:
         """Answers what was heard to its end, or sets a time by which to do so."""
         now = self._now()
         self._asks.expire(now - self.options.no_words)
+        self._not_for_us(*self._asks.not_ours)
         if self._asks.due:
             if self.task is None:
-                self._send_task(Task(self._ids.task(), "", now, state="ignored"), self.runtime.publish)
-            elif self.task.announced:
+                self._not_for_us(self._asks.heard or 0)
+            elif self.task.announced and not self._asks.undecided:
                 self._answer()
             else:
-                # The model may still find that this was not for us, so the words are not shown yet.
+                # The model may still find that this was not for us. Then the words are not shown, and
+                # earlier work does not move to their number.
                 # More speech must not put the answer off.
                 self._answer_by = self._answer_by or now + self.options.answer
                 self._set_answer_timer(self._answer_by - now)
@@ -123,6 +151,8 @@ class Announcer:
         self._set_answer_timer(None if silent is None else silent + self.options.no_words - now + 0.01)
 
     def _answer(self) -> None:
+        if self.task is not None:
+            self._asks.accept(self.task.utterances)
         listening = self.task is not None and self.task.state == "listening"
         self._announce(state="working" if listening else None)
 

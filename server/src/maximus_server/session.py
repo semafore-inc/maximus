@@ -174,9 +174,7 @@ class LiveSession(Worker):
 
     def forget(self) -> None:
         """Forgets the conversation, the pictures and the log, and ends the request."""
-        if self.task is not None and self.task.announced:
-            self.task = replace(self.task, title="")
-            self._announce(state="ignored")
+        self._dismiss(at_once=True)
         self._drop_request()
         self._ended = self._reply = None
         self._paused = False
@@ -207,6 +205,7 @@ class LiveSession(Worker):
             self._announce()
         elif self.task is None:
             self._repeat_end()
+        self._asks.ignored_again()
         self._answer_asks()
         self._listen_until(self.options.patience)
         self._poke()
@@ -254,8 +253,7 @@ class LiveSession(Worker):
         if judged.relation is not Relation.ASIDE:
             self._nudge_at, self._nudged = None, False
         if not typed:
-            ours = judged.relation is not Relation.ASIDE
-            self._asks.words(update.utterance, self._last_words, ours=ours)
+            self._asks.words(update.utterance, self._last_words)
         ended = update.final and self._speaking == update.utterance
         if update.final:
             self._speaking = None if ended else self._speaking
@@ -297,6 +295,7 @@ class LiveSession(Worker):
         if update.utterance not in self.task.utterances:
             self.task = replace(self.task, utterances=(*self.task.utterances, update.utterance)[-20:])
         if relation is Relation.CHANGED:
+            self._asks.accept((update.utterance,))
             self._change(update.text)
         elif relation is not Relation.SAME:
             self._doubt_done()
@@ -308,6 +307,7 @@ class LiveSession(Worker):
         self.task = Task(
             self._ids.task(), short_title(update.text), self._now(), utterances=(update.utterance,)
         )
+        self._asks.accept((update.utterance,))
         self._finishing = None
         self._go_on = False
         self.steps = {}
@@ -319,9 +319,8 @@ class LiveSession(Worker):
         if self.task is None:
             return
         self.log.add("abandoned", self.task.id, self.task.rev)
-        self.task = replace(self.task, rev=self.task.rev + 1, state="ignored", title="")
-        if self.task.announced:
-            self._announce()
+        self.task = replace(self.task, rev=self.task.rev + 1)
+        self._dismiss()
         self._drop_request()
         self._briefing.note("The person gave up the earlier request.")
 

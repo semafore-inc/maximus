@@ -385,10 +385,13 @@ def test_words_for_someone_else_do_not_move_the_work_to_their_number():
     asks = Asks()
     asks.complete(1)
     asks.opened(2, 0.0)
-    asks.words("u2", 0.1, ours=False)
-    assert asks.current == 1
+    asks.words("u2", 0.1)
+    assert asks.current == 1  # it is not clear yet who they are for
     asks.finished("u2")
-    assert (asks.current, asks.heard) == (2, 2)
+    assert (asks.current, asks.heard, asks.undecided) == (1, 2, True)
+    asks.leave_out("u2")
+    asks.accept(["u2"])  # too late
+    assert (asks.current, asks.heard, asks.not_ours) == (1, 1, (2,))
 
 
 def test_after_stop_no_old_number_is_used():
@@ -626,7 +629,7 @@ def test_side_talk_after_the_work_does_not_keep_the_request_open():
         await s.say("yes mum I will be home by nine", utterance="u2")
 
     s = play(scene, [BAR + "done", "ignore"], seconds=8)
-    assert closed(s) == [("done", 2)]
+    assert closed(s) == [("ignored", 2), ("done", 1)]
 
 
 def test_a_message_that_is_handled_after_the_connection_closed_breaks_nothing():
