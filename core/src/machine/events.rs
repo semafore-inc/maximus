@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::asks::Asks;
 use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DISPLAYS, MAX_PAST_TASKS};
-use super::{MAX_WAITING, READY, Stage, Task, TaskState};
+use super::{MAX_WAITING, Pointer, READY, Stage, Task, TaskState};
 use crate::action::{self, Action, Kind};
 use crate::effect;
 use crate::observed::Observed;
@@ -13,7 +13,7 @@ use crate::text::shortened;
 const MAX_TITLE: usize = 200;
 const MAX_REPLY: usize = 2_000;
 
-const EVENTS: [&str; 18] = [
+const EVENTS: [&str; 19] = [
     "stop",
     "escape",
     "user_input",
@@ -29,6 +29,7 @@ const EVENTS: [&str; 18] = [
     "frame",
     "settings",
     "typed",
+    "pointer",
     "clear_memory",
     "ready",
     "tick",
@@ -68,6 +69,7 @@ impl Core {
                 self.settings = self.settings.changed_by(event.get("settings").unwrap_or(&Value::Null));
             }
             "typed" => self.typed(event.get("text").and_then(Value::as_str).unwrap_or_default()),
+            "pointer" => self.pointer = pointer(event, self.now),
             "clear_memory" => self.control("clear_memory"),
             "ready" => self.ready(message),
             "tick" => self.wake_at = None,
@@ -98,11 +100,8 @@ impl Core {
 
     /// Something new was asked for, so the server may propose steps. The request that was open before stays open.
     fn before_asking(&mut self) {
-        if self.asks.is_open() {
-            // The server gets its usual time to answer, but noise must not hide that it went silent.
-            let latest = self.settings.request_idle_ms.saturating_sub(self.settings.request_wait_ms);
-            self.silent_ms = self.silent_ms.min(latest);
-        } else {
+        // Nothing the person does hides that the server went silent.
+        if !self.asks.is_open() {
             self.silent_ms = 0;
         }
         self.ask_again = false;
@@ -118,7 +117,7 @@ impl Core {
         }
         self.before_asking();
         // Without a connection, the text waits and is sent on the next one.
-        self.asks.ask(self.now, self.settings.request_wait_ms, true);
+        self.asks.typed(self.now);
         self.send_typed(text);
     }
 
@@ -141,10 +140,10 @@ impl Core {
 
     fn resume(&mut self) {
         self.before_asking();
-        self.asks.ask(self.now, self.settings.request_wait_ms, self.online);
+        self.asks.resumed(self.now, self.online);
         self.last_input = None;
         self.end_takeover();
-        self.send_asked();
+        self.send_asked(self.asks.newest());
     }
 
     fn answer(&mut self, event: &Value) {
@@ -171,11 +170,10 @@ impl Core {
 
     fn connection(&mut self, event: &Value) {
         let up = event.get("up") == Some(&Value::Bool(true));
-        // The computer may have slept, so that no tick could say how long the server was silent.
-        let silent = self.is_silent_too_long();
         if self.online {
-            // Nor could one say that a request got no answer in time. A new connection must not bring it back.
-            self.asks.settle_unanswered(self.now);
+            // The computer may have slept, so that no tick could say what ran out of time. A new connection must not
+            // bring it back.
+            self.settle_overdue();
         }
         // A second connection without news of a loss means that the first one was lost.
         if self.online && (!up || self.linked) {
@@ -189,9 +187,6 @@ impl Core {
             self.online = true;
             self.linked = true;
             self.say_hello(event.get("resume").and_then(Value::as_str));
-        }
-        if silent {
-            self.asks.settle_all();
         }
         // Only now, so that how the work ended goes to the new connection, and after the hello.
         self.drop_settled("server_silent");
@@ -207,12 +202,13 @@ impl Core {
 
     /// A server that kept nothing cannot continue the old task.
     fn ready(&mut self, message: &Value) {
-        if message.get("resumed") == Some(&Value::Bool(true)) {
+        if !self.online || message.get("resumed") == Some(&Value::Bool(true)) {
             return;
         }
         if let Some(task) = self.task.take() {
             self.leave_behind(task.name);
         }
+        self.heard = None;
         self.reply.clear();
         self.drop_work("not_resumed");
         self.settle_lost("not_resumed", |asks, _, _| asks.settle_not_carried());
@@ -232,13 +228,13 @@ impl Core {
         match state {
             "started" => {
                 self.before_asking();
-                self.asks.start_speaking(self.now, self.settings.request_wait_ms, self.online);
-                self.send_asked();
+                self.asks.start_speaking(self.now, self.online);
+                self.send_asked(self.asks.newest());
                 self.take_back_a_yes();
             }
             // `partial` says nothing new: the speech either started before, or it is over.
             "ended" => {
-                self.asks.stop_speaking(self.now, self.settings.request_wait_ms);
+                self.asks.stop_speaking(self.now);
                 self.drop_settled("task_finished");
             }
             _ => {}
@@ -288,7 +284,13 @@ impl Core {
             return;
         };
         let is_known = ["listening", "working", "asking", "done", "failed", "ignored"].contains(&state);
-        if !is_known || !self.is_current(message) || !self.is_wanted(Some(ask)) {
+        if !is_known || !self.is_current(message) {
+            return;
+        }
+        if !self.is_wanted(Some(ask)) {
+            if matches!(state, "done" | "failed") {
+                self.withdraw(&name, rev, ask);
+            }
             return;
         }
         // A server that only listens has not answered yet.
@@ -300,18 +302,25 @@ impl Core {
             "done" | "failed" => self.finish_task(&name, rev, ask),
             _ => {
                 let title = shortened(message.get("title").and_then(Value::as_str).unwrap_or_default(), MAX_TITLE);
-                let state = if state == "listening" { TaskState::Listening } else { TaskState::Working };
-                self.report_task(Task { name, rev, ask, state, title });
+                if state == "listening" {
+                    self.heard = Some((ask, title));
+                } else {
+                    self.report_task(Task { name, rev, ask, state: TaskState::Working, title });
+                }
             }
         }
         self.drop_settled("task_finished");
     }
 
     fn report_task(&mut self, task: Task) {
-        // Old news of another task does not replace the one that came after it.
-        let is_late = self.task.as_ref().is_some_and(|t| t.name != task.name && task.ask < t.ask);
+        // Old news of another task does not replace the one that came after it, while that one is still wanted.
+        let is_late = self
+            .task
+            .as_ref()
+            .is_some_and(|t| t.name != task.name && task.ask < t.ask && self.asks.is_unsettled(Some(t.ask)));
         if !is_late && self.accepts_task(&task.name, task.rev) {
             self.task = Some(task);
+            self.heard = None;
         }
     }
 
@@ -323,6 +332,20 @@ impl Core {
             }
             self.task.iter_mut().for_each(|t| t.rev = rev);
         }
+        self.finish_up_to(ask);
+    }
+
+    /// The end of the current task takes permission away even if its own request was settled before. It cannot give any,
+    /// so it changes nothing else.
+    fn withdraw(&mut self, name: &str, rev: u64, ask: u64) {
+        let is_current = self.task.as_ref().is_some_and(|t| t.name == name && rev >= t.rev);
+        if is_current && self.asks.was_made(ask) {
+            self.finish_up_to(ask);
+            self.drop_settled("task_finished");
+        }
+    }
+
+    fn finish_up_to(&mut self, ask: u64) {
         if let Some(task) = self.task.as_mut().filter(|t| t.ask <= ask) {
             task.state = TaskState::Finished;
         }
@@ -520,6 +543,15 @@ impl Core {
         let reason = shortened(event.get("reason").and_then(Value::as_str).unwrap_or_default(), MAX_TITLE);
         self.finish_running(running, ending, &reason);
     }
+}
+
+/// Nothing, if the app did not say where, or said something that is not a place on a display.
+fn pointer(event: &Value, at: u64) -> Option<Pointer> {
+    let part = |name: &str| {
+        let value = event.get(name)?;
+        value.as_f64().filter(|v| (0.0..=1000.0).contains(v)).map(|_| value.clone())
+    };
+    Some(Pointer { at, display: event.get("display")?.as_u64()?, x: part("x")?, y: part("y")? })
 }
 
 /// Enough of a hash to tell names apart, at a fixed size however long they are.

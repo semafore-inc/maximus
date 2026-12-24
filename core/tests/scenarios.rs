@@ -268,11 +268,14 @@ fn a_yes_does_not_carry_over_to_an_ordinary_control() {
 fn time_alone_never_approves() {
     let mut app = App::working();
     asking(&mut app);
-    for step in 1..200u64 {
-        let effects = app.at(step * 3_600_000, json!({"event":"tick"}));
-        assert!(effects.is_empty(), "{effects:?}");
+    // For as long as the server says that it is there.
+    for _ in 1..1_000 {
+        app.now += 20_000;
+        let effects = app.task(1, 1, "working");
+        assert!(effects.iter().all(|e| e["effect"] == "wake"), "{effects:?}");
     }
-    app.at(u64::MAX, json!({"event":"tick"}));
+    let effects = app.at(u64::MAX, json!({"event":"tick"}));
+    assert!(has(&effects, "approval_hide") && !has(&effects, "check_target"));
 }
 
 #[test]

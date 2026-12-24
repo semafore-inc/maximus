@@ -163,7 +163,7 @@ fn settled_is_final() {
     task_for(&mut app, "x", 1, json!(2), "ignored");
     let heard = app.now;
     // None of this is news, or a sign that the server is there.
-    for (n, state) in ["working", "asking", "done", "listening", "ignored"].into_iter().enumerate() {
+    for (n, state) in ["working", "asking", "listening", "ignored"].into_iter().enumerate() {
         app.now = heard + 10_000 * (n as u64 + 1);
         let effects = task_for(&mut app, "t", 2, json!(2), state);
         assert!(effects.iter().all(|e| e["effect"] == "wake"), "{state}");
@@ -188,11 +188,10 @@ fn each_request_waits_for_its_own_answer() {
     // An action answers as well, for its own number and the ones before.
     let mut app = App::new();
     app.typed("one");
-    app.task(1, 1, "listening");
+    app.task(1, 1, "working");
     app.typed("two");
     app.act("a", json!({}));
     assert!(!has(&tick(&mut app, 30_000), "capture"));
-    app.task(1, 1, "listening");
     assert!(results(&app.act("b", json!({"ask":1}))).is_empty());
 }
 
@@ -220,8 +219,7 @@ fn a_new_connection_does_not_bring_back_what_ran_out_of_time() {
     app.typed("one");
     app.task(1, 1, "working");
     app.typed("two");
-    app.send(json!({"event":"user_input","source":"mouse"}));
-    app.now += 3_600_000;
+    app.now += 30_000;
     app.send(json!({"event":"connection","up":false}));
     app.send(up);
     app.send(json!({"event":"frame","frame":1,"display":1}));
@@ -260,4 +258,163 @@ fn words_that_are_lost_with_the_server_do_not_keep_the_screen_on() {
     app.send(json!({"event":"connection","up":false}));
     assert!(!has(&app.at(3_600_000, json!({"event":"connection","up":true})), "capture"));
     assert!(!has(&app.send(json!({"event":"speech","state":"ended"})), "capture"));
+}
+
+#[test]
+fn a_late_withdrawal_still_takes_the_question_away() {
+    for (state, rev) in [("failed", 2), ("done", 1)] {
+        let mut app = App::working();
+        let shown = asking(&mut app);
+        noise(&mut app);
+        app.task(1, 1, "listening");
+        app.now += 10_500;
+        task_for(&mut app, "t", 1, json!(1), "working");
+        // Its own number ran out of time. It is still the end of what came before.
+        let effects = task_for(&mut app, "t", rev, json!(2), state);
+        assert!(has(&effects, "approval_hide") && screen_goes_off(&effects), "{state}");
+        assert_eq!(results(&effects), [ended("a", "cancelled", "task_finished")]);
+        assert!(app.answer(&shown, true).is_empty());
+        assert!(!has(&app.seen("a", "Send", json!({"app":"Mail"})), "perform"));
+    }
+}
+
+#[test]
+fn a_late_withdrawal_only_takes_away() {
+    let waiting = || {
+        let mut app = App::working();
+        app.typed("two");
+        app.typed("three");
+        app.act("a", json!({"ask":1}));
+        app.act("b", json!({"ask":3}));
+        task_for(&mut app, "x", 1, json!(2), "ignored");
+        app
+    };
+    // Not from another task, an older version, another epoch or for a number that was never given.
+    for bad in [json!({"task":"x"}), json!({"rev":0}), json!({"epoch":2}), json!({"ask":4}), json!({"v":2})] {
+        let mut app = waiting();
+        let good = json!({"v":1,"epoch":1,"task":"t","rev":1,"ask":2,"state":"failed"});
+        let effects = app.send(json!({"event":"task","message":common::merged(good, &bad)}));
+        assert!(effects.is_empty(), "{bad}: {effects:?}");
+    }
+    // The step for the newer request goes on, under the version it was planned for.
+    let mut app = waiting();
+    let heard = app.now;
+    let effects = task_for(&mut app, "t", 5, json!(2), "failed");
+    assert_eq!(results(&effects), [ended("a", "cancelled", "task_finished")]);
+    assert_eq!(find(&effects, "check_target").unwrap()["id"], "b");
+    assert!(results(&app.act("c", json!({}))).is_empty());
+    // It is no sign of life.
+    let mut app = waiting();
+    app.now = heard + 30_000;
+    task_for(&mut app, "t", 1, json!(2), "failed");
+    assert!(screen_goes_off(&tick(&mut app, heard + 60_000)));
+}
+
+#[test]
+fn a_wanted_task_is_not_late_because_of_noise() {
+    let mut app = App::working();
+    app.typed("two");
+    noise(&mut app);
+    task_for(&mut app, "t", 1, json!(3), "listening");
+    task_for(&mut app, "x", 1, json!(3), "ignored");
+    task_for(&mut app, "t2", 1, json!(2), "working");
+    assert!(has(&app.act("a", json!({"task":"t2","ask":2})), "check_target"));
+
+    // The same if the noise was taken for work first.
+    let mut app = App::working();
+    app.typed("two");
+    noise(&mut app);
+    task_for(&mut app, "t", 1, json!(3), "working");
+    task_for(&mut app, "x", 1, json!(3), "ignored");
+    task_for(&mut app, "t2", 1, json!(2), "working");
+    assert!(has(&app.act("a", json!({"task":"t2","ask":2})), "check_target"));
+
+    // Old news of another task is still late while the newer work is wanted.
+    let mut app = App::working();
+    app.typed("two");
+    task_for(&mut app, "t2", 1, json!(2), "working");
+    task_for(&mut app, "t3", 1, json!(1), "working");
+    assert!(has(&app.act("a", json!({"task":"t2","ask":2})), "check_target"));
+}
+
+#[test]
+fn listening_changes_only_the_bar() {
+    let state = |effects: &[Value]| find(effects, "bar").map(|b| b["state"].as_str().unwrap().to_owned());
+    let mut app = App::working();
+    noise(&mut app);
+    assert_eq!(state(&app.task(1, 1, "listening")).as_deref(), Some("listening"));
+    assert_eq!(state(&task_for(&mut app, "x", 1, json!(2), "ignored")).as_deref(), Some("working"));
+    // The task still works, so the person's own input is a takeover.
+    let effects = app.send(json!({"event":"user_input","source":"mouse"}));
+    assert_eq!(common::controls(&effects), [("takeover".into(), 1)]);
+
+    // Neither a new name nor a higher version gets anywhere.
+    let mut app = App::working();
+    noise(&mut app);
+    task_for(&mut app, "t2", 1, json!(2), "listening");
+    task_for(&mut app, "t", 2, json!(2), "listening");
+    assert!(results(&app.act("a", json!({}))).is_empty());
+    assert_eq!(results(&app.act("b", json!({"task":"t2"}))), [ended("b", "stale", "unknown_task")]);
+}
+
+#[test]
+fn a_number_that_was_lost_with_the_connection_is_sent_again() {
+    let asked = |effects: &[Value]| -> Vec<u64> {
+        let all = effects.iter().filter(|e| e["payload"]["event"] == "asked");
+        all.map(|e| e["payload"]["ask"].as_u64().unwrap()).collect()
+    };
+    let down = json!({"event":"connection","up":false});
+    let up = json!({"event":"connection","up":true});
+    let mut app = App::new();
+    app.typed("one");
+    noise(&mut app);
+    noise(&mut app);
+    app.event("resume");
+    task_for(&mut app, "x", 1, json!(2), "ignored");
+    app.send(down.clone());
+    app.send(json!({"event":"speech","state":"started"}));
+    let effects = app.send(up.clone());
+    // Typed text has its number with it, and 2 is settled. Each other one comes once, in order, after the hello.
+    assert_eq!(asked(&effects), [3, 4, 5]);
+    let at = |wanted: &str| effects.iter().position(|e| e["track"] == wanted).unwrap();
+    assert!(at("maximus.hello") < at("maximus.control"));
+    // The server then has its usual time to answer.
+    assert!(!has(&effects, "capture") || find(&effects, "capture").unwrap()["on"] == true);
+    app.event("stop");
+    app.send(down);
+    assert!(asked(&app.send(up)).is_empty());
+}
+
+#[test]
+fn the_server_learns_where_the_pointer_already_was() {
+    let told =
+        |effects: &[Value]| effects.iter().find(|e| e["track"] == "maximus.pointer").map(|e| e["payload"].clone());
+    let rest = json!({"event":"pointer","display":1,"x":512,"y":340.5});
+    let mut app = App::new();
+    app.now = 1_000;
+    assert!(app.send(rest.clone()).iter().all(|e| e["effect"] == "epoch" || e["effect"] == "bar"));
+    app.now = 9_000;
+    let effects = app.send(json!({"event":"speech","state":"started"}));
+    assert_eq!(told(&effects).unwrap(), json!({"v":1,"epoch":1,"at":1_001,"display":1,"x":512,"y":340.5}));
+    // While the screen is sent, the app tells the server itself.
+    assert!(told(&app.send(json!({"event":"pointer","display":1,"x":600,"y":340}))).is_none());
+    assert!(told(&app.typed("more")).is_none());
+    // A new connection may lead to a server that does not know it.
+    assert!(told(&app.send(json!({"event":"connection","up":false}))).is_none());
+    assert_eq!(told(&app.send(json!({"event":"connection","up":true}))).unwrap()["x"], 600);
+
+    // A place that must not be known, or cannot be read, is forgotten.
+    for hidden in [
+        json!({"event":"pointer","display":1}),
+        json!({"event":"pointer","display":1,"x":5}),
+        json!({"event":"pointer","x":5,"y":5}),
+        json!({"event":"pointer","display":1,"x":-1,"y":5}),
+        json!({"event":"pointer","display":1,"x":5,"y":1000.5}),
+        json!({"event":"pointer","display":1,"x":"5","y":5}),
+    ] {
+        let mut app = App::new();
+        app.send(rest.clone());
+        app.send(hidden.clone());
+        assert!(told(&app.typed("this one")).is_none(), "{hidden}");
+    }
 }

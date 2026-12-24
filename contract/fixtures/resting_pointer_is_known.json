@@ -1,0 +1,89 @@
+{
+ "name": "resting_pointer_is_known",
+ "why": "The pointer rested on something before the person said \"this one\". The server learns where and since when.",
+ "steps": [
+  {
+   "at": 1000,
+   "in": {
+    "event": "pointer",
+    "display": 1,
+    "x": 512,
+    "y": 340
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.pointer"
+    }
+   ]
+  },
+  {
+   "at": 9000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    },
+    {
+     "effect": "send",
+     "track": "maximus.pointer",
+     "payload": {
+      "epoch": 1,
+      "at": 1000,
+      "display": 1,
+      "x": 512,
+      "y": 340
+     }
+    }
+   ]
+  },
+  {
+   "at": 9100,
+   "in": {
+    "event": "pointer",
+    "display": 1
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.pointer"
+    }
+   ]
+  },
+  {
+   "at": 9200,
+   "in": {
+    "event": "stop"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 9300,
+   "in": {
+    "event": "typed",
+    "text": "this one"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ],
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.pointer"
+    }
+   ]
+  }
+ ]
+}

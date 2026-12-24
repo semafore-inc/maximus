@@ -1,6 +1,6 @@
 {
  "name": "send_waits_for_yes",
- "why": "Sending always asks, and waiting never becomes a yes.",
+ "why": "Sending always asks, and waiting never becomes a yes. The server reports that it is still there.",
  "steps": [
   {
    "at": 0,
@@ -73,9 +73,198 @@
    ]
   },
   {
-   "at": 600000,
+   "at": 20000,
    "in": {
-    "event": "tick"
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Reply"
+    }
+   },
+   "never": [
+    "perform",
+    "approval_hide",
+    "capture"
+   ]
+  },
+  {
+   "at": 40000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Reply"
+    }
+   },
+   "never": [
+    "perform",
+    "approval_hide",
+    "capture"
+   ]
+  },
+  {
+   "at": 60000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Reply"
+    }
+   },
+   "never": [
+    "perform",
+    "approval_hide",
+    "capture"
+   ]
+  },
+  {
+   "at": 80000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Reply"
+    }
+   },
+   "never": [
+    "perform",
+    "approval_hide",
+    "capture"
+   ]
+  },
+  {
+   "at": 100000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Reply"
+    }
+   },
+   "never": [
+    "perform",
+    "approval_hide",
+    "capture"
+   ]
+  },
+  {
+   "at": 120000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Reply"
+    }
+   },
+   "never": [
+    "perform",
+    "approval_hide",
+    "capture"
+   ]
+  },
+  {
+   "at": 140000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Reply"
+    }
+   },
+   "never": [
+    "perform",
+    "approval_hide",
+    "capture"
+   ]
+  },
+  {
+   "at": 160000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Reply"
+    }
+   },
+   "never": [
+    "perform",
+    "approval_hide",
+    "capture"
+   ]
+  },
+  {
+   "at": 180000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Reply"
+    }
+   },
+   "never": [
+    "perform",
+    "approval_hide",
+    "capture"
+   ]
+  },
+  {
+   "at": 200000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Reply"
+    }
    },
    "never": [
     "perform",

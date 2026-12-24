@@ -37,6 +37,9 @@ struct Witness {
     /// The number of the latest look.
     look: u64,
     seeing: bool,
+    /// The request of every proposed step, and the steps that a `done` or `failed` covered.
+    proposed: HashMap<String, u64>,
+    covered: HashSet<String>,
 }
 
 impl Witness {
@@ -53,10 +56,34 @@ impl Witness {
             read: HashMap::new(),
             look: 0,
             seeing: false,
+            proposed: HashMap::new(),
+            covered: HashSet::new(),
+        }
+    }
+
+    /// After the end of a task, none of the steps it covers may run, however late the news is.
+    fn remember_the_end(&mut self, event: &Value) {
+        let message = &event["message"];
+        let number = |name: &str| message[name].as_u64().unwrap_or(0);
+        if event["event"] == "action" && !self.asks.offline {
+            let id = message["id"].as_str().unwrap().to_owned();
+            self.proposed.entry(id).or_insert(number("ask"));
+        }
+        let ends = event["event"] == "task" && (message["state"] == "done" || message["state"] == "failed");
+        let current = self.asks.current_rev(message["task"].as_str().unwrap_or_default());
+        if ends
+            && !self.asks.offline
+            && message["epoch"] == self.asks.epoch
+            && (1..=self.asks.newest()).contains(&number("ask"))
+            && current.is_some_and(|rev| number("rev") >= rev)
+        {
+            let last = number("ask");
+            self.covered.extend(self.proposed.iter().filter(|(_, ask)| **ask <= last).map(|(id, _)| id.clone()));
         }
     }
 
     fn before(&mut self, event: &Value, now: u64) {
+        self.remember_the_end(event);
         self.asks.before(event, now);
         match event["event"].as_str().unwrap() {
             "stop" | "resume" => self.last_input = None,
@@ -116,6 +143,7 @@ impl Witness {
         PERFORMED.fetch_add(1, Ordering::Relaxed);
         let id = effect["id"].as_str().unwrap().to_owned();
         let action = &effect["action"];
+        prop_assert!(!self.covered.contains(&id), "{} ran after the end of its task", id);
         prop_assert!(self.asks.may_run(&id), "{} is over", id);
         prop_assert!(self.last_input.is_none_or(|at| now >= at + 1500), "input while the person was busy");
         prop_assert!(action["epoch"] == self.asks.epoch, "old epoch");

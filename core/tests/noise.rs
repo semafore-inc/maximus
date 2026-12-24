@@ -109,10 +109,9 @@ fn an_end_counts_even_if_a_step_has_not_ended() {
 }
 
 #[test]
-fn noise_does_not_keep_a_silent_server_alive() {
+fn more_words_do_not_keep_a_silent_server_alive() {
     let mut app = App::working();
     let start = app.now;
-    // A new request gives the server its usual time to answer, and no more.
     app.at(start + 30_000, json!({"event":"typed","text":"more"}));
     app.at(start + 45_000, json!({"event":"typed","text":"more"}));
     assert!(!has(&app.at(start + 59_999, json!({"event":"tick"})), "capture"));
@@ -124,6 +123,7 @@ fn a_task_that_only_listens_is_not_over() {
     let listening = || {
         let mut app = App::new();
         app.typed("one");
+        app.task(1, 1, "working");
         app.task(1, 1, "listening");
         app
     };
@@ -131,7 +131,7 @@ fn a_task_that_only_listens_is_not_over() {
     let mut app = listening();
     asking(&mut app);
     noise(&mut app);
-    assert!(task_for(&mut app, "x", 1, json!(2), "ignored").is_empty());
+    assert!(!has(&task_for(&mut app, "x", 1, json!(2), "ignored"), "approval_hide"));
     assert!(!has(&app.at(20_000, json!({"event":"tick"})), "approval_hide"));
     let mut app = listening();
     app.act("a", json!({"kind":"type","text":"x".repeat(2_000)}));
@@ -142,7 +142,7 @@ fn a_task_that_only_listens_is_not_over() {
 
     // The same after a correction that ended every step.
     let mut app = typing();
-    app.task(1, 2, "listening");
+    app.task(1, 2, "working");
     noise(&mut app);
     assert!(!has(&task_for(&mut app, "x", 1, json!(2), "ignored"), "capture"));
     assert!(screen_goes_off(&task_for(&mut app, "t", 2, json!(1), "done")));

@@ -103,10 +103,10 @@ fn an_unanswered_request_waits_until_the_person_stops_speaking() {
     let mut app = App::new();
     let effects = app.send(json!({"event":"speech","state":"started"}));
     assert_eq!(controls_named(&effects, "asked"), 1);
-    assert!(!has(&app.at(60_000, json!({"event":"tick"})), "capture"));
-    app.at(60_001, json!({"event":"speech","state":"ended"}));
-    assert!(!has(&app.at(70_000, json!({"event":"tick"})), "capture"));
-    assert_eq!(find(&app.at(70_001, json!({"event":"tick"})), "capture").unwrap()["on"], false);
+    assert!(!has(&app.at(40_000, json!({"event":"tick"})), "capture"));
+    app.at(40_001, json!({"event":"speech","state":"ended"}));
+    assert!(!has(&app.at(50_000, json!({"event":"tick"})), "capture"));
+    assert_eq!(find(&app.at(50_001, json!({"event":"tick"})), "capture").unwrap()["on"], false);
 }
 
 #[test]
@@ -154,47 +154,32 @@ fn any_readable_message_shows_that_the_server_is_there() {
 }
 
 #[test]
-fn silence_does_not_count_while_a_question_is_open() {
+fn nothing_the_person_does_hides_a_silent_server() {
+    // A question that nobody answers.
     let mut app = App::working();
-    let start = app.now;
-    app.act("a", json!({}));
-    app.at(start + 10_001, json!({"event":"tick"}));
-    app.at(
-        start + 20_001,
-        json!({"event":"task","message":{"v":1,"epoch":1,"task":"t","rev":1,"ask":1,"state":"asking"}}),
-    );
     app.act("b", json!({}));
-    // `b` arrived last. Ten seconds pass, then a question stands for an hour.
     let heard = app.now;
-    app.at(heard + 4_000, json!({"event":"tick"}));
-    let effects = app.seen("b", "Send", json!({"app":"Mail"}));
-    let shown = find(&effects, "approval_show").unwrap().clone();
-    let asked_at = app.now;
-    assert!(app.at(asked_at + 3_600_000, json!({"event":"tick"})).is_empty());
-    let effects = app.answer(&shown, false);
-    assert!(!has(&effects, "capture"));
-    let left = 60_000 - (asked_at - heard);
-    let answered = app.now;
-    assert!(!has(&app.at(answered + left - 1, json!({"event":"tick"})), "capture"));
-    assert!(screen_goes_off(&app.at(answered + left, json!({"event":"tick"}))));
-}
+    let shown = app.seen("b", "Send", json!({"app":"Mail"}));
+    assert!(has(&shown, "approval_show"));
+    assert!(!has(&app.at(heard + 59_999, json!({"event":"tick"})), "capture"));
+    let effects = app.at(heard + 60_000, json!({"event":"tick"}));
+    assert!(has(&effects, "approval_hide") && screen_goes_off(&effects));
 
-#[test]
-fn silence_does_not_count_while_the_person_speaks_or_works() {
+    // The person works for themselves.
     let mut app = App::working();
     let heard = app.now;
-    app.at(heard + 30_000, json!({"event":"speech","state":"started"}));
-    assert!(!has(&app.at(heard + 500_000, json!({"event":"tick"})), "capture"));
-    app.at(heard + 500_000, json!({"event":"speech","state":"ended"}));
-    // Half of the time is left. The person then uses the mouse for a minute, and pauses.
-    for second in 500..=560 {
-        let effects = app.at(heard + second * 1_000, json!({"event":"user_input","source":"mouse"}));
-        assert!(!has(&effects, "capture"));
+    for second in 1..60 {
+        assert!(!has(&app.at(heard + second * 1_000, json!({"event":"user_input","source":"mouse"})), "capture"));
     }
-    let paused = heard + 561_500;
-    assert_eq!(controls(&app.at(paused, json!({"event":"tick"}))), [("resume".into(), 1)]);
-    assert!(!has(&app.at(paused + 29_999, json!({"event":"tick"})), "capture"));
-    assert!(screen_goes_off(&app.at(paused + 30_000, json!({"event":"tick"}))));
+    assert!(screen_goes_off(&app.at(heard + 60_000, json!({"event":"user_input","source":"mouse"}))));
+
+    // With a server that is there, both can last.
+    let mut app = App::working();
+    asking(&mut app);
+    for _ in 0..200 {
+        app.now += 20_000;
+        assert!(!has(&app.task(1, 1, "working"), "approval_hide"));
+    }
 }
 
 #[test]
@@ -525,7 +510,7 @@ fn a_correction_forgets_a_held_finish() {
         app.send(json!({"event":"speech","state":"started"}));
         app.task(1, 1, "done");
         if by_task {
-            app.task(1, 2, "listening");
+            app.task(1, 2, "working");
         }
         assert!(has(&app.act("a", json!({"rev":2})), "check_target"));
         let effects = app.send(json!({"event":"speech","state":"ended"}));
