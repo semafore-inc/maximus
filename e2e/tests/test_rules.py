@@ -120,6 +120,7 @@ def test_a_yes_to_another_control_with_the_same_words_is_seen():
     assert broken(START, QUESTION, YES, did("perform", id="a2"), other, result("a2")) == {rules.ANOTHER}
 
 
+SILENT = {"request_wait_ms": 1000, "request_idle_ms": 3000}
 ARRIVED = told("action", message=BAR)
 WORKS = [did("perform", id="a1"), touch(), result("a1")]
 CORRECTION = told("action", message={**BAR, "id": "a3", "rev": 2})
@@ -142,14 +143,17 @@ def test_a_step_that_ended_does_not_go_on(rule, run):
     assert broken(START, run, extra, WORKS) == {rule}
 
 
+def test_a_new_request_in_the_moment_that_the_silence_ends_is_fine():
+    """The timer was late, so the core hears of the time only with the new words."""
+    run = [told("typed", text="go", wait=4100), told("tick", wait=500), told("tick", wait=400)]
+    assert broken(START, run, settings=SILENT) == set()
+
+
 def test_an_end_that_comes_late_still_takes_away():
     """The second request ran out, because only the first was answered. Then the server ends both."""
     late = [AGAIN, ARRIVED, told("tick", wait=11_000), told("tick"), task("failed", ask=2)]
     assert rules.SETTLED_ASK in broken(START, late, WORKS)
     assert broken(START, late[:-1], WORKS) == set()
-
-
-SILENT = {"request_wait_ms": 1000, "request_idle_ms": 3000}
 
 
 @pytest.mark.parametrize("server_speaks", [False, True])

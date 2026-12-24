@@ -106,8 +106,9 @@ class Asks:
         """New speech, typed words or Resume. ``dark`` says that the core has turned the screen off."""
         if spoken and self.spoken is not None:
             self.stop_speaking(at)
-        if not self.open or (dark and self.up):
-            self.silent = 0.0  # it opens now, perhaps a few milliseconds after it ran out
+        # When it ran out just now, the core closes it and opens the next one in one go. The screen then stays on.
+        if not self.open or (dark and self.up) or self.silent >= self.bound:
+            self.silent = 0.0
         self.last += 1
         self.unsettled[self.last] = _Ask(None if spoken else at + self._wait(), at, self.up or typed)
         if spoken:

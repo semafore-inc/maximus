@@ -240,6 +240,22 @@ def test_never_mind_right_after_the_request_closes_it(run):
     assert run(story, settings={"request_wait_ms": 2000}).mac.state["type"] == "Table"
 
 
+@pytest.mark.xfail(
+    raises=TimeoutError,
+    reason="server: it reports the work on the second request under the number of `never mind`, which is being said "
+    "already. Then it answers `never mind` with `ignored`, and the second request never gets an end. The screen stays "
+    "on until `request_idle_ms`, a minute",
+)
+def test_never_mind_while_the_step_runs_closes_the_request_before_it(run):
+    async def story(s):
+        for words in ("turn it red", "open the meeting notes", "never mind"):
+            await s.person.say(words, word_ms=120)
+            await asyncio.sleep(0.05)
+        await s.finished(12)
+
+    run(story, "quick")
+
+
 def test_resume_while_speaking_does_not_leave_the_screen_on(run):
     """The person speaks for longer than ``request_wait_ms`` and presses Resume at the start."""
 

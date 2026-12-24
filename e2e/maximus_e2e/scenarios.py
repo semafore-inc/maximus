@@ -43,6 +43,19 @@ class Outcome:
 STOPPED_EARLY = "words of a sentence that Stop had ended before its first word"
 
 
+WRONG_NUMBER = "work under the number of a never mind that is then ignored"
+
+
+def _known_hang(trace: Trace) -> str:
+    """Which known fault explains that the request never closed. Empty if none does."""
+    news = [e.data["message"] for e in trace.events("task")]
+    if not news or news[-1].get("state") != "ignored":
+        return ""
+    last = news[-1]["ask"]
+    worked = any(m.get("ask") == last and m.get("state") == "working" for m in news)
+    return WRONG_NUMBER if worked and last - 1 not in {m.get("ask") for m in news} else ""
+
+
 def _known_break(error: RuleBroken, trace: Trace) -> str:
     """Which known fault explains the broken rule. Empty if none does."""
     if error.rules != {HALF}:
@@ -75,7 +88,8 @@ async def _one(server: Server, what: chance.Script) -> Outcome:
         return Outcome(what.number, what.server, str(error), known=known)
     except Exception as error:
         notes = " ".join(getattr(error, "__notes__", []))
-        return Outcome(what.number, what.server, f"{type(error).__name__}: {error} {notes}")
+        known = _known_hang(here.trace) if isinstance(error, TimeoutError) and here is not None else ""
+        return Outcome(what.number, what.server, f"{type(error).__name__}: {error} {notes}", known=known)
     trace = here.trace
     counts = (len(trace.of("touch")), len(trace.events("performed")), len(trace.effects("approval_show")))
     return Outcome(what.number, what.server, "", *counts, len(trace.of("picture")))
