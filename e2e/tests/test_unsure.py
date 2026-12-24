@@ -330,9 +330,9 @@ def test_the_screen_goes_off_when_nobody_says_it_again():
 
 STILL_COUNTS = pytest.mark.xfail(
     raises=AssertionError,
-    reason="server, or the contract: when Stop comes after the person began to speak and before the first word arrived, "
-    "the server cannot tell that the words belong to the stopped sentence. It gives them the number of the next request. "
-    "The contract does not say which `epoch` the words of such a sentence carry, or that they are not sent",
+    reason="server, or the contract: when Stop comes after the person began to speak and before the first word "
+    "arrived, the server cannot tell that the words belong to the stopped sentence. It gives them the number of the "
+    "next request. The contract does not say which `epoch` such words carry, or that they are not sent",
 )
 
 
