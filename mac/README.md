@@ -98,6 +98,10 @@ Nothing here happens by itself, and no automated test covers it. Pictures and so
    - **Name the control under my pointer:** put the pointer over a button in another app and wait three seconds. Check its name.
      Then try a browser's address bar, which should be called part of the browser itself, and a text field on a web page,
      which should not.
+   - **Read the window in front:** click in a window of another app within three seconds. It reads that window as for an approval, and says how
+     many parts there were, how long it took and whether it was read to its end. It presses nothing and shows nothing of what it read.
+     Please try Mail, with the message list and with a new message, Finder with a large folder, and a browser with a long page. "Not read to
+     its end" means that Maximus would leave steps there to you.
    - **Circle the control under my pointer:** the drawing appears around the control. Click through it, then remove it with its X.
    - **Press the control under my pointer:** start with something harmless, such as a tab. A button the core does not know must ask first.
    - **Type into a scratch document:** open TextEdit with a new, empty document. Press the button, then click in the document
@@ -121,16 +125,18 @@ without a mouse.
 - Only the main display is seen and used.
 - There is no server, so asking for something in the real mode gets one fixed answer.
 - Where it runs, model speed, keep focus and custom instructions are saved but do nothing yet.
-- An approval lists the window's fields, choices, addresses and file names, and all text of web pages and dialogs. It says that it can
-  miss others: in other windows, plain text is not listed, and an app may not tell macOS about everything it shows. A text that is too
-  long for the card is cut, and the card says at the top how much is missing. It also gets a code made from the whole text, so any change asks again.
+- An approval lists the window's selected rows, fields, choices and all its text, as far as the app tells macOS about them. It says that it
+  can miss others: a colour or a picture without a name, for example, is not noticed. A text that is too long for the card is cut, and the card says at the top how much is missing. It also gets a code made
+  from the whole text, so any change asks again.
 - If a window cannot be read to its end, Maximus asks nothing: a step that needs a yes is left to you, and the bar says why. That happens when
   an app does not answer, when reading takes longer than two seconds, as on a very large page, and while a password is being typed.
 - For a drag, only the window where it starts is read. Of the place where it ends, the card shows the control and the app.
 - A control without a window, such as an icon in the Dock or on the desktop, still asks. The card then says that what it would affect could
   not be read. For a menu, the card shows the window that the app has in front, and says that the menu may be about something else.
-- For a button in a row of a table or a list, the card also shows the words of that row, because an app can use the same button again for
-  another row.
+- An app can use the same button again for another item. The card therefore begins with the words of the row that a button is in, or of the
+  nearest group that has words. If neither is there, find the name further down on the card. A change of any word in the window asks again.
+- A tick box or radio button that does not tell its state is listed as "State not told". Look at it in the window yourself.
+- If a step changes after each of three yeses, it is left to you as well.
 - If a window changes at every look for ten looks in a row, such as a page with a running clock or an app that builds its controls anew all
   the time, nobody could read and answer the card. Maximus then leaves the step to you and says so.
 - After a password, Maximus looks and listens again once the app in front answers that no password field has the keyboard. With an app that
@@ -150,7 +156,6 @@ without a mouse.
 - Escape twice in another app is only noticed with the Accessibility permission. Stop in the bar always works.
 - Scrolling, dragging and shortcuts in real apps cannot be tried by hand yet, because "Try each part" has no
   button for them. They have only been tested without sending anything.
-- One unit of scrolling is one thousandth of the display. The contract does not say what a unit is.
 - macOS ties permissions to one exact build, so it may ask again after a rebuild.
 - One action can type at most 20,000 characters. The core refuses more.
 
@@ -163,3 +168,9 @@ without a mouse.
 | `Sources/MaximusSystem` | Real screen, microphone, Accessibility and input |
 | `Sources/MaximusDemo` | The practice world, the story and the scripted server |
 | `Sources/MaximusUI`, `MaximusApp` | The windows, and the app itself |
+
+## For a real server
+
+A type that conforms to `ServerLink` takes the place of `TryOutLink` in `Live.swift`. It must also do what `TryOutLink` does with
+`session.onPassword`: set it, and drop there the last picture and any sound that was not sent yet. The session calls it at the
+moment a password field gets the keyboard.

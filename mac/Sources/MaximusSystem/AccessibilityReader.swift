@@ -124,6 +124,26 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
         return Self.reading(of: element, isFocus: true, use: use, isHidden: hidden.contains, frontWindow: finder.frontWindow)
     }
 
+    /// Reads the window in front as for an approval, and tells only how that went. Nothing in it is pressed or kept.
+    @MainActor public func checkWindow(reply: @escaping @MainActor (WindowCheck) -> Void) {
+        let version = hidden.version
+        queue.async { [self] in
+            let check = checkWindowNow()
+            Task { @MainActor in reply(version == hidden.version ? check : .hidden) }
+        }
+    }
+
+    nonisolated func checkWindowNow() -> WindowCheck {
+        guard finder.isAllowed(), let app = finder.focusedApp(), !app.isMaximus else { return .nothing }
+        guard !hidden.contains(app) else { return .hidden }
+        guard let window = try? finder.frontWindow(app.process) else { return .nothing }
+        guard !isHidden(window) else { return .hidden }
+        let control = (try? finder.focused())?.control
+        let start = ContinuousClock.now
+        let look = WindowReader.look(window, control: control, isHidden: hidden.contains)
+        return .read(app: app.name, WindowLook(parts: look.parts, seconds: (ContinuousClock.now - start) / .seconds(1), end: look.end))
+    }
+
     /// The field that has the keyboard, for a check that it keeps it. An error if it is in a hidden app.
     nonisolated func focusIdentity() throws -> ControlIdentity? {
         let app = finder.focusedApp()
@@ -247,6 +267,9 @@ extension Owner {
 }
 
 struct NoAnswer: Error {}
+/// There was not enough time to read everything.
+struct TooLong: Error {}
+struct TooMuch: Error {}
 
 struct RealNode: AccessibleNode {
     let ax: AXUIElement
@@ -260,7 +283,7 @@ struct RealNode: AccessibleNode {
         }
     }
 
-    private static func readable(_ value: CFTypeRef?) -> Any? {
+    static func readable(_ value: CFTypeRef?) -> Any? {
         guard let value else { return nil }
         if CFGetTypeID(value) == AXUIElementGetTypeID() { return Element(value as! AXUIElement) }
         // Swift lets any list pass for a list of controls, so each entry is looked at.
@@ -283,8 +306,54 @@ struct RealNode: AccessibleNode {
     var isSecureInputOn: Bool { IsSecureEventInputEnabled() }
 }
 
+extension RealNode {
+    /// Many things in one question, because every question to another app takes time.
+    func asked(_ names: [String]) -> any AccessibleNode {
+        var values: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(ax, names as CFArray, [], &values) == .success, let values = values as? [AnyObject]
+        else { return self }
+        return KnownNode(node: self, known: KnownNode.answers(names, values))
+    }
+}
+
+/// A control with some answers that are already there. Everything else is asked when it is needed.
+struct KnownNode: AccessibleNode {
+    let node: any AccessibleNode
+    let known: [String: Result<Any?, NoAnswer>]
+
+    /// Never what the control holds, because this is asked before it is known whether it is a password field.
+    static let names = [
+        kAXRoleAttribute, kAXSubroleAttribute, kAXChildrenAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXTitleUIElementAttribute,
+        kAXPlaceholderValueAttribute, kAXHelpAttribute, kAXSelectedAttribute,
+    ]
+
+    /// In place of an answer there can be an error, which means the same as for a single question.
+    static func answers(_ names: [String], _ values: [AnyObject]) -> [String: Result<Any?, NoAnswer>] {
+        guard names.count == values.count else { return [:] }
+        var known: [String: Result<Any?, NoAnswer>] = [:]
+        for (name, value) in zip(names, values) where !(value is NSNull) {
+            var error = AXError.success
+            if CFGetTypeID(value) == AXValueGetTypeID(), AXValueGetType(value as! AXValue) == .axError {
+                AXValueGetValue(value as! AXValue, .axError, &error)
+                known[name] = [.noValue, .attributeUnsupported].contains(error) ? .success(nil) : .failure(NoAnswer())
+            } else {
+                known[name] = .success(RealNode.readable(value))
+            }
+        }
+        return known
+    }
+
+    func read(_ name: String) throws -> Any? { try known[name].map { try $0.get() } ?? node.read(name) }
+    var owner: Owner? { node.owner }
+    var isSecureInputOn: Bool { node.isSecureInputOn }
+    var id: AnyHashable { node.id }
+}
+
 struct Element {
     let node: any AccessibleNode
+
+    /// The same control, with what is needed of every part of a window.
+    var asked: Element { (node as? RealNode).map { Element($0.asked(KnownNode.names)) } ?? self }
 
     init(_ node: any AccessibleNode) { self.node = node }
     init(_ ax: AXUIElement) { node = RealNode(ax: ax) }
@@ -339,7 +408,7 @@ struct Element {
             guard let element = next, let role = try element.read(kAXRoleAttribute) as? String, role != "AXWindow" else { return nil }
             let above = try element.read(kAXParentAttribute) as? Element
             if role == "AXRow" { return element }
-            if !Self.menus.contains(role), let holder = try above?.read(kAXRoleAttribute) as? String, ["AXTable", "AXOutline", "AXList", "AXGrid"].contains(holder) {
+            if !Self.menus.contains(role), let holder = try above?.read(kAXRoleAttribute) as? String, ItemWords.lists.contains(holder) {
                 return element
             }
             next = above

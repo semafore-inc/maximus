@@ -18,6 +18,8 @@ import Observation
     @ObservationIgnored private let reader: any TargetReading
     @ObservationIgnored private let clock: any SessionClock
     @ObservationIgnored private let pointer: @MainActor () -> ScreenPoint?
+    public typealias WindowChecking = @MainActor (@escaping @MainActor (WindowCheck) -> Void) -> Void
+    @ObservationIgnored private let checkWindow: WindowChecking
     @ObservationIgnored private var epoch = 0
     @ObservationIgnored private var task = ""
     @ObservationIgnored private var ask = 0
@@ -28,7 +30,11 @@ import Observation
     @ObservationIgnored private var peak: Float = 0
     @ObservationIgnored private var lastFrame = 0
 
-    public init(reader: any TargetReading, clock: any SessionClock, pointer: @escaping @MainActor () -> ScreenPoint?) {
+    public init(
+        reader: any TargetReading, clock: any SessionClock, checkWindow: @escaping WindowChecking = { $0(.nothing) },
+        pointer: @escaping @MainActor () -> ScreenPoint?
+    ) {
+        self.checkWindow = checkWindow
         self.reader = reader
         self.clock = clock
         self.pointer = pointer
@@ -52,6 +58,9 @@ import Observation
         case .read, .circle, .press:
             outcome = "Put the pointer over a control in another app..."
             after(3000) { $0.aim(step) }
+        case .window:
+            outcome = "Click in a window of another app..."
+            after(3000) { $0.readWindow() }
         case .type:
             outcome = "Click in an empty document in another app..."
             after(3000) { $0.aim(step) }
@@ -75,6 +84,19 @@ import Observation
         after(5000) { link in
             link.session?.setMicrophone(on: false)
             link.end("\(link.samples) samples, loudest \(Int(link.peak * 100))%. About 80000 is right for 5 seconds.")
+        }
+    }
+
+    private func readWindow() {
+        outcome = "Reading the window..."
+        let started = task
+        checkWindow { [weak self] check in
+            guard let self, isBusy, task == started else { return }
+            switch check {
+            case .nothing: end("No window of another app could be read. Is Accessibility allowed?")
+            case .hidden: end("You hid that app, so Maximus stays out of it.")
+            case .read(let app, let look): end("\(app): \(look.words). Nothing in it was pressed.")
+            }
         }
     }
 

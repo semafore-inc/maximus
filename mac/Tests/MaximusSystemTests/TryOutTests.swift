@@ -66,6 +66,23 @@ import Testing
         #expect(world.chart == .line && computer.performed.isEmpty, "a second press while busy is ignored")
     }
 
+    @Test func readingAWindowSaysHowItWent() {
+        let whole = WindowLook(parts: 812, seconds: 0.416, end: .whole)
+        let cases: [(WindowCheck, String)] = [
+            (.read(app: "Mail", whole), "Mail: 812 parts in 0.42 seconds, read to its end. Nothing"),
+            (.read(app: "Mail", WindowLook(parts: 700, seconds: 2, end: .tooLong)),
+             "Mail: 700 parts in 2.00 seconds, not read to its end, because it takes too long. Nothing"),
+            (.nothing, "No window of another app"), (.hidden, "You hid that app"),
+        ]
+        for (check, expected) in cases {
+            let link = TryOutLink(reader: computer, clock: clock, checkWindow: { $0(check) }) { nil }
+            link.send(track: "maximus.typed", payload: ["text": .string(TryOutStep.window.words)])
+            #expect(link.isBusy && link.outcome.contains("another app"))
+            clock.advance(by: 3100)
+            #expect(link.outcome.hasPrefix(expected) && !link.isBusy, "\(link.outcome)")
+        }
+    }
+
     @Test func pressingGoesThroughTheCore() {
         press(.press)
         clock.advance(by: 6000)

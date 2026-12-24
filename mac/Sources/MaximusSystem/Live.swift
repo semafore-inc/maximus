@@ -29,7 +29,7 @@ public enum LiveError: Error, Equatable { case notTurnedOn }
         let hidden = HiddenApps(Set(settings.hiddenApps))
         let finder = ControlFinder.real(isOwnKeyboard: { keyboard.isHeld })
         let reader = AccessibilityReader(hidden: hidden, finder: finder, displays: display)
-        let link = TryOutLink(reader: reader, clock: clock) {
+        let link = TryOutLink(reader: reader, clock: clock, checkWindow: { reader.checkWindow(reply: $0) }) {
             guard let point = CGEvent(source: nil)?.location, let area = display(1), area.contains(point) else { return nil }
             return DisplaySpace.point(point, in: area)
         }

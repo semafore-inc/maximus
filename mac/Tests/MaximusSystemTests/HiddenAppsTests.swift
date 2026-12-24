@@ -260,6 +260,38 @@ private final class FakeDesk: @unchecked Sendable {
         #expect(desk.attached.isEmpty && seen.lock.withLock { seen.onMain == [false, false] })
     }
 
+    /// "Try each part" tells how long a window takes and whether it was read to its end, and nothing that is in it.
+    @Test func aWindowCanBeTriedOut() {
+        let reader = AccessibilityReader(hidden: desk.hidden, finder: desk.finder) { _ in self.whole }
+        let (window, box) = (FakeNode("AXWindow", app: FakeDesk.mail), FakeNode("AXTextField", [kAXValueAttribute: "secret plan"], app: FakeDesk.mail))
+        window.values[kAXChildrenAttribute] = [Element(box), Element(FakeNode("AXStaticText", [kAXValueAttribute: "Hi"], app: FakeDesk.mail))]
+        #expect(reader.checkWindowNow() == .nothing)
+        desk.frontWindow = window
+        func ends() -> [WindowLook.End] {
+            guard case .read("Mail", let look) = reader.checkWindowNow() else { return [] }
+            #expect(!look.words.contains("secret"))
+            if look.end == .whole { #expect(look.parts == 3) }
+            return [look.end]
+        }
+        #expect(ends() == [.whole])
+        box.silent = [kAXValueAttribute]
+        #expect(ends() == [.noAnswer])
+        window.isSecureInputOn = true
+        #expect(ends() == [.password])
+        window.isSecureInputOn = false
+        window.values[kAXChildrenAttribute] = (0...WindowReader.mostParts).map { _ in Element(FakeNode("AXGroup", app: FakeDesk.mail)) }
+        #expect(ends().allSatisfy { $0 == .tooMuch || $0 == .tooLong })
+        desk.windowIsUnknown = true
+        #expect(reader.checkWindowNow() == .nothing)
+        desk.windowIsUnknown = false
+        window.owner = FakeDesk.bank
+        #expect(reader.checkWindowNow() == .hidden)
+        desk.front = FakeDesk.bank
+        #expect(reader.checkWindowNow() == .hidden)
+        desk.front = Owner(name: "Maximus", bundle: "own", isMaximus: true)
+        #expect(reader.checkWindowNow() == .nothing)
+    }
+
     @Test func thePointerIsLookedUpAtMostTwentyTimesASecond() {
         let clock = ManualClock()
         var (looked, passed): (Int, [CGPoint?]) = (0, [])

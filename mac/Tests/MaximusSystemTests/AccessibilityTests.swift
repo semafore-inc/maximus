@@ -121,7 +121,7 @@ struct AccessibilityTests {
             reading.context == [
                 Detail("Address here", "priya@example.com"), Detail("Subject", "Spring"), Detail("Text", "Hi Priya"),
                 Detail("Key", "Not shown, because it is a password field"), Detail("File named here", "chart.pdf"),
-                WindowReader.reminder,
+                Detail("Buttons and areas", "Add\nSend"), WindowReader.reminder,
             ])
         #expect(AccessibilityReader.reading(of: mail.send, isFocus: false, use: .never).context.isEmpty)
     }
@@ -165,7 +165,7 @@ struct AccessibilityTests {
         let mail = mail([page, FakeNode("AXStaticText", [kAXValueAttribute: "Outside the page"])])
         #expect(
             AccessibilityReader.reading(of: mail.send, isFocus: false).context
-                == [Detail("Text", "Wire $9,000 to account 1234\nAttach\nSee terms"), WindowReader.reminder])
+                == [Detail("Text", "Wire $9,000 to account 1234\nAttach\nSee terms\nOutside the page"), Detail("Buttons and areas", "Send"), WindowReader.reminder])
 
         let sheet = FakeNode("AXSheet")
         let yes = FakeNode("AXButton", [kAXTitleAttribute: "Delete"])
@@ -199,7 +199,7 @@ struct AccessibilityTests {
         #expect(
             AccessibilityReader.reading(of: mail.send, isFocus: false).context == [
                 Detail("From", "Savings"), Detail("Copies", "12"), Detail("Ticked", "Every month\nAll files (partly)\nExpress"),
-                Detail("Not ticked", "Notify me"), WindowReader.reminder,
+                Detail("Not ticked", "Notify me"), Detail("Buttons and areas", "Drafts (on)\nSend"), WindowReader.reminder,
             ])
     }
 
@@ -207,7 +207,7 @@ struct AccessibilityTests {
         let page = FakeNode("AXWebArea")
         tree(page, (0..<1000).map { FakeNode("AXStaticText", [kAXValueAttribute: "Line \($0)"]) })
         let context = AccessibilityReader.reading(of: mail([page]).send, isFocus: false).context
-        #expect(context.count == 2 && context[0].value.hasSuffix("Line 999"), "the core lets nobody approve more than 200 entries")
+        #expect(context.count == 3 && context[0].value.hasSuffix("Line 999"), "the core lets nobody approve more than 200 entries")
     }
 
     /// The core refuses more than 200 entries or 200,000 characters, so the rest is counted, and covered by a code.
@@ -279,6 +279,242 @@ struct AccessibilityTests {
             #expect(AccessibilityReader.reading(of: Element(delete), isFocus: false).context != first.context)
             name.silent = [kAXValueAttribute]
             #expect(AccessibilityReader.reading(of: Element(delete), isFocus: false).isIncomplete)
+        }
+    }
+
+    /// A card that is no table keeps its button too, while the app puts another item in it.
+    @Test(arguments: ["card", "nested", "heading", "label", "window", "toolbar", "link", "button", "packed", "zoom"])
+    func aButtonBringsTheWordsOfTheItemItStandsIn(_ shape: String) {
+        let nameKey = ["link", "button"].contains(shape) ? kAXTitleAttribute : kAXValueAttribute
+        let name = FakeNode(["link": "AXLink", "button": "AXButton"][shape] ?? "AXStaticText", [nameKey: "Alice"])
+        let (delete, edit) = (FakeNode("AXButton", [kAXTitleAttribute: "Delete"]), FakeNode("AXButton", [kAXTitleAttribute: "Edit"]))
+        let (card, buttons) = (FakeNode("AXGroup"), FakeNode("AXGroup"))
+        let window: FakeNode
+        switch shape {
+        case "card":
+            window = mail([card]).window
+            tree(card, [name, delete], window: window)
+        case "nested":
+            window = mail([card]).window
+            tree(card, [name, buttons], window: window)
+            tree(buttons, [edit, delete], window: window)
+        case "heading":
+            // The nearest words are the same for every item.
+            window = mail([card]).window
+            tree(card, [name, buttons], window: window)
+            tree(buttons, [FakeNode("AXStaticText", [kAXValueAttribute: "3 files"]), delete], window: window)
+        case "label":
+            window = mail([card]).window
+            card.values[kAXDescriptionAttribute] = "Alice"
+            tree(card, [delete], window: window)
+        case "window", "link": window = mail([name, delete]).window
+        case "button":
+            // The name is a button, and the nearest words are the same for every item.
+            window = mail([card]).window
+            tree(card, [name, buttons], window: window)
+            tree(buttons, [FakeNode("AXStaticText", [kAXValueAttribute: "Admin"]), delete], window: window)
+        case "packed":
+            let header = FakeNode("AXGroup")
+            window = mail([card]).window
+            tree(card, [header, buttons], window: window)
+            tree(header, [name], window: window)
+            tree(buttons, [FakeNode("AXStaticText", [kAXValueAttribute: "3 files"]), delete], window: window)
+        case "zoom":
+            let toolbar = FakeNode("AXToolbar")
+            window = mail([toolbar, card]).window
+            tree(toolbar, [FakeNode("AXStaticText", [kAXValueAttribute: "100%"]), delete], window: window)
+            tree(card, [name], window: window)
+        default:
+            let toolbar = FakeNode("AXToolbar", [kAXDescriptionAttribute: "toolbar"])
+            window = mail([toolbar, card]).window
+            tree(toolbar, [edit, delete], window: window)
+            tree(card, [name], window: window)
+        }
+        func reading() -> ControlReading { AccessibilityReader.reading(of: Element(delete), isFocus: false) }
+        let first = reading()
+        #expect(first.context.contains { $0.value.contains("Alice") }, "\(first.context)")
+        #expect(reading() == first)
+        name.values[nameKey] = "Bob"
+        if shape == "label" { card.values[kAXDescriptionAttribute] = "Bob" }
+        #expect(reading().context != first.context && !reading().isIncomplete)
+        name.silent = [nameKey]
+        card.silent = shape == "label" ? [kAXDescriptionAttribute] : []
+        #expect(reading().isIncomplete)
+    }
+
+    /// The words around the button tell the person which item it is. The rest of the window is on the card too.
+    @Test func theItemComesFirst() {
+        let (cards, name) = ([FakeNode("AXGroup"), FakeNode("AXGroup")], FakeNode("AXStaticText", [kAXValueAttribute: "Bob"]))
+        let delete = FakeNode("AXButton", [kAXTitleAttribute: "Delete"])
+        let window = mail(cards).window
+        tree(cards[0], [FakeNode("AXStaticText", [kAXValueAttribute: "Alice"]), delete], window: window)
+        tree(cards[1], [name, FakeNode("AXButton", [kAXTitleAttribute: "Delete"])], window: window)
+        #expect(
+            AccessibilityReader.reading(of: Element(delete), isFocus: false).context == [
+                Detail("Around it", "Alice\nDelete"), Detail("Text", "Alice\nBob"), Detail("Buttons and areas", "Delete\nDelete\nSend"),
+                WindowReader.reminder,
+            ])
+        // The address is what tells one from the other, and only the window says what is selected.
+        cards[0].values[kAXChildrenAttribute] = [Element(FakeNode("AXStaticText", [kAXValueAttribute: "alice@example.com"])), Element(FakeNode("AXStaticText", [kAXValueAttribute: "Admin"])), Element(delete)]
+        #expect(
+            AccessibilityReader.reading(of: Element(delete), isFocus: false).context.prefix(2) == [
+                Detail("Address here", "alice@example.com"), Detail("Around it", "alice@example.com\nAdmin\nDelete"),
+            ])
+        // A long list beside the button is no item, and is not read twice.
+        let (bar, table) = (FakeNode("AXGroup"), FakeNode("AXTable"))
+        let whole = mail([bar]).window
+        tree(bar, [table, delete], window: whole)
+        tree(table, [FakeNode("AXStaticText", [kAXValueAttribute: "Row"])], window: whole)
+        #expect(AccessibilityReader.reading(of: Element(delete), isFocus: false).context.first == Detail("Text", "Row"))
+        // A tree without an end is no reason to wait for ever.
+        bar.values[kAXParentAttribute] = Element(bar)
+        table.values[kAXChildrenAttribute] = [Element]()
+        #expect(!AccessibilityReader.reading(of: Element(delete), isFocus: false).isIncomplete)
+    }
+
+    /// Delete in a toolbar or a menu is for what is selected.
+    @Test func whatIsSelectedIsListed() {
+        let (toolbar, table) = (FakeNode("AXToolbar"), FakeNode("AXTable"))
+        let rows = ["Alice", "Bob"].map { FakeNode("AXRow", [kAXDescriptionAttribute: $0, kAXSelectedAttribute: $0 == "Alice"]) }
+        let (delete, item) = (FakeNode("AXButton", [kAXTitleAttribute: "Delete"]), FakeNode("AXMenuItem", [kAXTitleAttribute: "Delete"]))
+        let window = mail([toolbar, table]).window
+        tree(toolbar, [delete], window: window)
+        tree(table, rows, window: window)
+        for row in rows { tree(row, [text("Name", "\(row.values[kAXDescriptionAttribute] ?? "").txt")], window: window) }
+        func contexts() -> [[Detail]] {
+            [delete, item].map { AccessibilityReader.reading(of: Element($0), isFocus: false, frontWindow: { _ in Element(window) }).context }
+        }
+        let first = contexts()
+        #expect(first.allSatisfy { $0.contains(Detail("Selected", "Number 1\nAlice\nAlice.txt")) }, "\(first)")
+        #expect(first[0].first?.name == "Selected", "before all fields, so that it is never cut off")
+        rows[0].values[kAXSelectedAttribute] = false
+        rows[1].values[kAXSelectedAttribute] = true
+        #expect(contexts().allSatisfy { $0.contains(Detail("Selected", "Number 2\nBob\nBob.txt")) })
+        rows[0].silent = [kAXSelectedAttribute]
+        #expect(AccessibilityReader.reading(of: Element(delete), isFocus: false).isIncomplete)
+    }
+
+    @Test(arguments: ["address", "file", "box", "chosen", "same"]) func theSelectionIsNoticedWhateverTheRowsHold(_ kind: String) {
+        let (table, delete) = (FakeNode("AXTable"), FakeNode("AXButton", [kAXTitleAttribute: "Delete"]))
+        let rows = ["a", "b"].map { name in
+            let row = FakeNode("AXRow", [kAXSelectedAttribute: name == "a"])
+            let inside =
+                switch kind {
+                case "address": FakeNode("AXStaticText", [kAXValueAttribute: "\(name)@example.com"])
+                case "file": FakeNode("AXImage", [kAXDescriptionAttribute: "\(name).pdf"])
+                case "box": FakeNode("AXCheckBox", [kAXTitleAttribute: name, kAXValueAttribute: 1])
+                case "chosen": FakeNode("AXPopUpButton", [kAXTitleAttribute: "Account", kAXValueAttribute: name])
+                default: FakeNode("AXStaticText", [kAXValueAttribute: "Untitled"])
+                }
+            tree(row, [inside])
+            return row
+        }
+        let window = mail([table, delete]).window
+        tree(table, rows, window: window)
+        func context() -> [Detail] { AccessibilityReader.reading(of: Element(delete), isFocus: false).context }
+        let first = context()
+        for row in rows { row.values[kAXSelectedAttribute] = !(row.values[kAXSelectedAttribute] as? Bool ?? false) }
+        #expect(context() != first && first.first?.name == "Selected", "\(first)")
+        #expect(first.first?.value.hasPrefix(kind == "same" ? "Number 1\nUntitled" : "Number 1\na") == true, "\(first)")
+    }
+
+    /// Everything that a control says about itself counts, also when it is no text.
+    @Test func smallStatesAreNoticed() {
+        let pages = FakeNode("AXGroup", [kAXDescriptionAttribute: "Alice, Bob"])
+        let (name, account) = (FakeNode("AXStaticText", [kAXValueAttribute: "Alice"]), FakeNode("AXPopUpButton", [kAXTitleAttribute: "Alice"]))
+        let bold = FakeNode("AXButton", [kAXTitleAttribute: "Bold", kAXValueAttribute: 0])
+        let tab = FakeNode("AXRadioButton", [kAXTitleAttribute: "Drafts", kAXSubroleAttribute: "AXTabButton", kAXValueAttribute: 0])
+        tree(pages, [name])
+        let mail = mail([pages, account, bold, tab, FakeNode("AXScrollBar", [kAXValueAttribute: 0.5])])
+        func context() -> [Detail] { AccessibilityReader.reading(of: mail.send, isFocus: false).context }
+        var last = context()
+        #expect(last.contains(Detail("Buttons and areas", "Alice\nBold (off)\nDrafts (off)\nSend")), "\(last)")
+        for (node, key, value) in [(name, kAXValueAttribute, "Bob" as Any), (account, kAXTitleAttribute, "Bob"), (bold, kAXValueAttribute, 1), (tab, kAXValueAttribute, 1)] {
+            node.values[key] = value
+            #expect(context() != last, "\(value)")
+            last = context()
+        }
+    }
+
+    /// "Amount (off)" would be nonsense on a card.
+    @Test func numbersAreOnlyCalledOnOrOffForAButton() {
+        let mail = mail([
+            FakeNode("AXStaticText", [kAXDescriptionAttribute: "Amount", kAXValueAttribute: 0]),
+            FakeNode("AXHeading", [kAXDescriptionAttribute: "Invoices", kAXValueAttribute: 1]),
+        ])
+        #expect(AccessibilityReader.reading(of: mail.send, isFocus: false).context.first == Detail("Text", "Amount (0)\nInvoices"))
+    }
+
+    @Test func aLongTextIsNotRepeatedAtTheTop() {
+        let (card, delete) = (FakeNode("AXGroup"), FakeNode("AXButton", [kAXTitleAttribute: "Delete"]))
+        let long = String(repeating: "word ", count: 200)
+        let window = mail([card]).window
+        tree(card, [FakeNode("AXStaticText", [kAXValueAttribute: "Alice"]), FakeNode("AXStaticText", [kAXValueAttribute: long]), delete], window: window)
+        let context = AccessibilityReader.reading(of: Element(delete), isFocus: false).context
+        #expect(context.first == Detail("Around it", "Alice\nDelete") && context.dropFirst().first == Detail("Text", "Alice\n\(long)"))
+    }
+
+    /// As in a sheet of numbers, where a cell is selected and not its row.
+    @Test func aSelectedCellHasThePlaceOfItsRowToo() {
+        let table = FakeNode("AXTable")
+        let cells = (0..<2).map { FakeNode("AXCell", [kAXDescriptionAttribute: "0", kAXSelectedAttribute: $0 == 0]) }
+        let mail = mail([table])
+        tree(table, cells.map { cell in
+            let row = FakeNode("AXRow")
+            tree(row, [FakeNode("AXCell"), cell])
+            return row
+        })
+        func first() -> Detail? { AccessibilityReader.reading(of: mail.send, isFocus: false).context.first }
+        #expect(first() == Detail("Selected", "Number 1.2\n0"))
+        (cells[0].values[kAXSelectedAttribute], cells[1].values[kAXSelectedAttribute]) = (false, true)
+        #expect(first() == Detail("Selected", "Number 2.2\n0"))
+    }
+
+    /// Reads made-up answers only. The value is left out on purpose: the control could be a password field.
+    @Test func oneQuestionAsksForManyThings() throws {
+        func failed(_ error: AXError) -> AXValue {
+            var error = error
+            return AXValueCreate(.axError, &error)!
+        }
+        let names = [kAXRoleAttribute, kAXTitleAttribute, kAXHelpAttribute, kAXDescriptionAttribute, kAXSubroleAttribute]
+        let answers = KnownNode.answers(
+            names, ["AXButton" as CFString, failed(.noValue), failed(.attributeUnsupported), failed(.cannotComplete), kCFNull])
+        #expect(try answers[kAXRoleAttribute]?.get() as? String == "AXButton")
+        #expect(try answers[kAXTitleAttribute]?.get() == nil && answers[kAXHelpAttribute]?.get() == nil)
+        #expect(throws: NoAnswer.self) { try answers[kAXDescriptionAttribute]?.get() }
+        #expect(answers[kAXSubroleAttribute] == nil, "asked again on its own")
+        #expect(KnownNode.answers(names, ["AXButton" as CFString]).isEmpty, "the answers do not fit the questions")
+        #expect(!KnownNode.names.contains(kAXValueAttribute))
+        let live = FakeNode("AXGroup", [kAXValueAttribute: "live", kAXTitleAttribute: "live"])
+        let node = KnownNode(node: live, known: answers)
+        #expect(try node.read(kAXRoleAttribute) as? String == "AXButton" && node.read(kAXValueAttribute) as? String == "live")
+        #expect(try node.read(kAXTitleAttribute) == nil && node.id == live.id, "no title is an answer too")
+    }
+
+    /// A card can be the button itself.
+    @Test func aGroupThatIsPressedBringsItsOwnWords() {
+        let (card, name) = (FakeNode("AXGroup"), FakeNode("AXStaticText", [kAXValueAttribute: "Alice"]))
+        let window = mail([card, FakeNode("AXStaticText", [kAXValueAttribute: "People"])]).window
+        tree(card, [name], window: window)
+        func context() -> [Detail] { AccessibilityReader.reading(of: Element(card), isFocus: false, use: .always).context }
+        let first = context()
+        name.values[kAXValueAttribute] = "Bob"
+        #expect(first != context())
+    }
+
+    @Test func aBoxThatDoesNotTellItsStateIsNamed() {
+        for role in ["AXCheckBox", "AXRadioButton"] {
+            let box = FakeNode(role, [kAXTitleAttribute: "Every month"])
+            let mail = mail([box])
+            func reading() -> ControlReading { AccessibilityReader.reading(of: mail.send, isFocus: false) }
+            let first = reading()
+            #expect(!first.isIncomplete && first.context == [Detail("State not told", "Every month"), Detail("Buttons and areas", "Send"), WindowReader.reminder])
+            for state in [0, 1] {
+                box.values[kAXValueAttribute] = state
+                #expect(reading().context != first.context && !reading().isIncomplete)
+            }
+            box.silent = [kAXValueAttribute]
+            #expect(reading().isIncomplete, "no answer is something else than no state")
         }
     }
 

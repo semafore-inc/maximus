@@ -71,6 +71,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// How many times in a row the control or its window had changed.
     @ObservationIgnored private var changesInARow = 0
     static let mostChanges = 10
+    /// The person said yes to this card, and how often a changed one followed for the same step.
+    @ObservationIgnored private var agreed: (step: String?, digest: String)?
+    @ObservationIgnored private var lostYeses = 0
+    static let mostYeses = 3
     /// The step that the person has to do, because Maximus cannot say what a yes would be for.
     @ObservationIgnored private var leftToPerson: String?
     /// The step whose window has to be read in any case.
@@ -154,6 +158,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public func answer(_ approval: Approval, yes: Bool) {
         guard self.approval == approval, canSayYes || !yes else { return }
         note(yes ? "You said yes: \(approval.summary)" : "You said no: \(approval.summary)")
+        if yes { agreed = (asked?.id, approval.digest) }
         tell(.approval(id: approval.id, digest: approval.digest, yes: yes))
     }
 
@@ -382,7 +387,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             drawings.removeAll { ids?.contains($0.id) ?? true }
         case .releaseAll: letGo()
         case .approvalShow(let approval):
-            guard wasWindowRead() else { return }
+            guard wasWindowRead(), !asksForEver(approval) else { return }
             show(approval)
             watchQuestion()
         case .approvalHide(let id): if approval?.id == id { approval = nil }
@@ -480,8 +485,24 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         return false
     }
 
+    /// If what a step would do changes after every yes, no yes will ever count. The core is told, which ends the step.
+    private func asksForEver(_ next: Approval) -> Bool {
+        guard let asked, let reading = readings[asked.id] else { return false }
+        if lastQuestion?.step != asked.id { lostYeses = 0 }
+        if let agreed, agreed.step == asked.id, agreed.digest != next.digest { lostYeses += 1 }
+        agreed = nil
+        guard lostYeses >= Self.mostYeses else { return false }
+        lostYeses = 0
+        leftToPerson = asked.id
+        tellRead(asked, reading)
+        return true
+    }
+
     /// Says why the core turned a step down that only the person can do now.
     private func explain(_ result: JSONValue) {
+        if result["reason"]?.string == "already_denied" {
+            return note("Not asked again, because you said no to it. If you do want it, ask again")
+        }
         guard result["status"]?.string == "refused", let id = result["id"]?.string else { return }
         let why: String? =
             switch result["reason"]?.string {

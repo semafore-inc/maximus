@@ -788,6 +788,111 @@ final class BrokenCore: Core {
         #expect(server.statuses("a").count == 1 && server.statuses("a") != ["done"] && computer.performed.isEmpty)
     }
 
+    @Test func aNoHoldsUntilTheNextRequest() throws {
+        let reader = PartReader([Detail("Subject", "Spring")])
+        let (server, clock) = (HostileServer(), ManualClock())
+        let session = Session(
+            core: RustCore(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: reader,
+            input: PracticeComputer(world: PracticeWorld(), clock: clock), link: server, clock: clock, destination: "test")
+        session.connect()
+        session.submit("Please start")
+        server.task()
+        func act(_ id: String) {
+            server.act(id, ["kind": "click", "x": 1, "y": 1, "target": ["label": "Send", "role": "button"]])
+            clock.advance(by: 2700)
+        }
+        act("a")
+        session.answer(try #require(session.approval), yes: false)
+        clock.advance(by: 100)
+        // The app drew the button anew, which makes no other step of it.
+        reader.control += 1
+        act("b")
+        #expect(session.approval == nil && server.statuses("b") == ["denied"])
+        #expect(session.log.contains { $0.contains("you said no") && $0.contains("ask again") })
+        reader.context = [Detail("Subject", "Summer")]
+        act("c")
+        #expect(session.approval != nil, "that is another step")
+    }
+
+    /// Whoever says yes and then speaks gets the same question again. That is no reason to give the step up.
+    @Test func aYesThatIsTakenBackDoesNotCount() throws {
+        let (server, clock) = (HostileServer(), ManualClock())
+        let microphone = FakeMicrophone()
+        let session = Session(
+            core: RustCore(), screen: FakeScreen(), microphone: microphone, targets: PartReader([Detail("Subject", "Spring")]),
+            input: PracticeComputer(world: PracticeWorld(), clock: clock), link: server, clock: clock, destination: "test")
+        session.connect()
+        session.setMicrophone(on: true)
+        session.submit("Please start")
+        server.task()
+        server.act("a", ["kind": "click", "x": 1, "y": 1, "target": ["label": "Send", "role": "button"]])
+        clock.advance(by: 2700)
+        for _ in 0...Session.mostYeses {
+            session.answer(try #require(session.approval), yes: true)
+            microphone.hear()
+            server.onEvent?(.speech(.started, text: ""))
+            clock.advance(by: 100)
+            server.onEvent?(.speech(.ended, text: ""))
+            clock.advance(by: 2700)
+        }
+        #expect(session.approval != nil && session.problem == nil && server.statuses("a").isEmpty)
+    }
+
+    /// The control changes only after a yes, or the person answers before the next look. Then no look counts it.
+    @Test func noStepAsksForEver() throws {
+        let reader = PartReader([Detail("Subject", "Spring")])
+        let (server, clock) = (HostileServer(), ManualClock())
+        let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+        let session = Session(
+            core: RustCore(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: reader, input: computer, link: server,
+            clock: clock, destination: "test")
+        session.connect()
+        session.submit("Please start")
+        server.task()
+        func act(_ id: String) { server.act(id, ["kind": "click", "x": 1, "y": 1, "target": ["label": "Send", "role": "button"]]) }
+        func sayYesUntilItStops() -> Int {
+            var answers = 0
+            while answers < 20, let card = session.approval {
+                clock.advance(by: 2700)
+                #expect(session.approval == card, "it stands still while the person reads")
+                reader.control += 1
+                session.answer(card, yes: true)
+                answers += 1
+                clock.advance(by: 700)
+            }
+            return answers
+        }
+        act("a")
+        clock.advance(by: 900)
+        #expect(sayYesUntilItStops() == Session.mostYeses)
+        #expect(session.problem?.contains("left to you") == true && computer.performed.isEmpty)
+        #expect(server.statuses("a").count == 1 && server.statuses("a") != ["done"])
+        // Another step begins anew, also after one that was nearly given up.
+        act("n")
+        clock.advance(by: 2700)
+        for _ in 1..<Session.mostYeses {
+            let card = try #require(session.approval)
+            reader.control += 1
+            session.answer(card, yes: true)
+            clock.advance(by: 2700)
+        }
+        session.answer(try #require(session.approval), yes: false)
+        clock.advance(by: 100)
+        reader.context = [Detail("Subject", "Summer")]
+        act("b")
+        clock.advance(by: 2700)
+        let first = try #require(session.approval)
+        reader.control += 1
+        session.answer(first, yes: true)
+        clock.advance(by: 2700)
+        let second = try #require(session.approval)
+        #expect(second != first)
+        session.answer(second, yes: true)
+        clock.advance(by: 3000)
+        // The yes counted. The practice computer then found no such control in its own window.
+        #expect(server.statuses("b") == ["failed"] && session.approval == nil)
+    }
+
     /// The microphone may stay on, so that the person can speak again, but nothing is sent until they do.
     @Test(arguments: ["button", "escape", "typed"]) func noSoundIsSentAfterAStopUntilNewSpeech(_ how: String) {
         let rig = Rig()
