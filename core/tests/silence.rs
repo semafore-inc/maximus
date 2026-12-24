@@ -40,10 +40,10 @@ fn speech_that_never_ends_does_not_keep_the_screen_on() {
     let start = app.now;
     assert!(!has(&tick(&mut app, start + BOUND - 1), "capture"));
     assert!(screen_goes_off(&tick(&mut app, start + BOUND)));
-    // The words are lost. Only new ones open a request again.
+    // The words are lost. New ones do not show the screen before the server answers them.
     assert!(!has(&app.send(json!({"event":"speech","state":"ended"})), "capture"));
-    let effects = app.send(json!({"event":"speech","state":"started"}));
-    assert_eq!(find(&effects, "capture").unwrap()["on"], true);
+    assert!(!has(&app.send(json!({"event":"speech","state":"started"})), "capture"));
+    assert!(screen_goes_on(&app.task(1, 1, "listening")));
 
     // A server that listens keeps it open.
     let mut app = App::new();
@@ -104,6 +104,8 @@ fn done_by_the_person() -> impl Strategy<Value = Value> {
         1 => Just(json!({"event":"resume"})),
         2 => Just(json!({"event":"user_input","source":"mouse"})),
         1 => Just(json!({"event":"frame","frame":1,"display":1})),
+        1 => Just(json!({"event":"stop"})),
+        2 => any::<bool>().prop_map(|up| json!({"event":"connection","up":up})),
         2 => Just(json!({"event":"tick"})),
     ]
 }
@@ -111,9 +113,10 @@ fn done_by_the_person() -> impl Strategy<Value = Value> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 1000, failure_persistence: None, ..ProptestConfig::default() })]
 
+    /// However long it goes on: all the time that the screen was on counts, not only the last stretch.
     #[test]
     fn a_dead_server_never_gets_the_screen_for_longer_than_the_limit(
-        moves in prop::collection::vec((done_by_the_person(), 0..12_000u64), 1..60),
+        moves in prop::collection::vec((done_by_the_person(), 0..12_000u64), 1..150),
         last_word in prop::sample::select(vec!["working", "asking", "listening"]),
         question in any::<bool>(),
     ) {
@@ -122,38 +125,213 @@ proptest! {
             common::asking(&mut app);
         }
         app.task(1, 1, last_word);
-        // When the screen went on, or the server was heard last.
-        let mut since = Some(app.now);
+        // How long the screen was on since the server was heard, or since something was done on purpose.
+        let mut screen = Screen { on: true, since: app.now, total: 0 };
         for (event, wait) in moves {
             // The app wakes the core when a limit is reached, as it asked for.
             let next = app.now + wait;
             for at in (app.now..next).step_by(500) {
-                follow(&tick(&mut app, at), at, &mut since);
-                prop_assert!(since.is_none_or(|start| at < start + BOUND + 500), "still on after {:?}", since);
+                screen.follow(&tick(&mut app, at), at);
+                prop_assert!(screen.total <= BOUND + 500, "on for {}", screen.total);
             }
             // A limit that is reached now ends the old request before the event opens a new one.
-            follow(&tick(&mut app, next), next, &mut since);
-            let effects = app.at(next, event);
-            follow(&effects, next, &mut since);
+            screen.follow(&tick(&mut app, next), next);
+            let on_purpose = event["event"] == "typed" || event["event"] == "resume";
+            if on_purpose && !screen.on {
+                screen.total = 0;
+            }
+            screen.follow(&app.at(next, event), next);
+            prop_assert!(screen.total <= BOUND + 500, "on for {}", screen.total);
         }
     }
 }
 
-fn follow(effects: &[Value], now: u64, since: &mut Option<u64>) {
-    for screen in effects.iter().filter(|e| e["effect"] == "capture") {
-        *since = (screen["on"] == true).then_some(now);
+struct Screen {
+    on: bool,
+    since: u64,
+    total: u64,
+}
+
+impl Screen {
+    fn follow(&mut self, effects: &[Value], now: u64) {
+        self.total += if self.on { now - self.since } else { 0 };
+        self.since = now;
+        self.on = effects.iter().rfind(|e| e["effect"] == "capture").map_or(self.on, |screen| screen["on"] == true);
+    }
+}
+
+fn screen_goes_on(effects: &[Value]) -> bool {
+    find(effects, "capture").is_some_and(|c| c["on"] == true)
+}
+
+fn says(effects: &[Value], text: &str) -> bool {
+    find(effects, "bar").is_some_and(|bar| bar["text"] == text)
+}
+
+const GONE: &str = "Maximus cannot reach its server";
+
+/// The server answered once, and then never again. The request is closed.
+fn dead() -> App {
+    let mut app = App::working();
+    let heard = app.now;
+    let effects = tick(&mut app, heard + 60_000);
+    assert!(screen_goes_off(&effects) && says(&effects, "Maximus cannot reach its server. Please ask again"));
+    app
+}
+
+#[test]
+fn noise_after_a_silence_does_not_show_the_screen() {
+    let mut app = dead();
+    for n in 0..200 {
+        let effects = app.send(json!({"event":"speech","state":"started"}));
+        assert_eq!(common::controls(&effects), [("asked".into(), 1)], "the words still go to the server");
+        assert!(n > 0 || says(&effects, GONE));
+        assert!(!has(&effects, "capture"));
+        app.now += 700;
+        assert!(!has(&app.send(json!({"event":"speech","state":"ended"})), "capture"));
+        app.now += [3_000, 4_000, 11_000, 61_000][n % 4];
+        assert!(!has(&app.event("tick"), "capture"));
+    }
+    // Not even speech without an end.
+    app.send(json!({"event":"speech","state":"started"}));
+    app.now += 500_000;
+    assert!(!has(&app.event("tick"), "capture"));
+}
+
+#[test]
+fn spoken_words_have_their_own_time_after_a_silence() {
+    let mut app = dead();
+    noise(&mut app);
+    let said = app.now;
+    tick(&mut app, said + 9_998);
+    assert!(screen_goes_on(&app.task(1, 1, "working")), "the answer came in time");
+    let mut app = dead();
+    noise(&mut app);
+    let said = app.now;
+    tick(&mut app, said + 10_000);
+    assert!(!has(&app.task(1, 1, "working"), "capture"), "it is settled");
+}
+
+#[test]
+fn short_noises_do_not_add_up_to_more_than_the_limit() {
+    // Each one gets no answer, and the request closes before the next one.
+    let (mut app, mut on) = (App::new(), 0);
+    for _ in 0..100 {
+        let shown = screen_goes_on(&app.send(json!({"event":"speech","state":"started"})));
+        app.send(json!({"event":"speech","state":"ended"}));
+        app.now += 10_000;
+        app.event("tick");
+        app.now += 1_000;
+        on += u64::from(shown) * 10_000;
+    }
+    assert!((BOUND - 10_000..=BOUND).contains(&on), "on for {on}");
+}
+
+#[test]
+fn only_an_answer_to_newer_words_brings_the_screen_back() {
+    // Each of these proves that somebody is there to answer.
+    for state in ["listening", "working", "asking"] {
+        let mut app = dead();
+        app.send(json!({"event":"speech","state":"started"}));
+        let effects = app.task(1, 1, state);
+        assert!(screen_goes_on(&effects) && !says(&effects, GONE), "{state}");
+        // It has the usual time again.
+        let heard = app.now;
+        assert!(!has(&tick(&mut app, heard + BOUND - 1), "capture"));
+        assert!(screen_goes_off(&tick(&mut app, heard + BOUND)));
+    }
+    let mut app = dead();
+    app.send(json!({"event":"speech","state":"started"}));
+    assert!(screen_goes_on(&app.act("a", json!({}))));
+    // `ignored` ends these words, and shows the screen for the next ones.
+    let mut app = dead();
+    noise(&mut app);
+    assert!(!has(&app.task(1, 1, "ignored"), "capture"));
+    assert!(screen_goes_on(&app.send(json!({"event":"speech","state":"started"}))));
+
+    // None of these does.
+    let say = json!({"event":"say","message":{"v":1,"epoch":1,"task":"t","text":"Hello"}});
+    let old = json!({"event":"task","message":{"v":1,"epoch":1,"task":"t","rev":1,"ask":1,"state":"working"}});
+    let end = json!({"event":"task","message":{"v":1,"epoch":1,"task":"t","rev":1,"ask":1,"state":"done"}});
+    let ready = |resumed: bool| json!({"event":"ready","message":{"v":1,"epoch":1,"resumed":resumed}});
+    let down = json!({"event":"connection","up":false});
+    let up = json!({"event":"connection","up":true});
+    for events in [vec![say], vec![old], vec![end], vec![down, up.clone(), ready(true)], vec![up, ready(false)]] {
+        for after in [false, true] {
+            let mut app = dead();
+            if after {
+                app.send(json!({"event":"speech","state":"started"}));
+            }
+            for event in &events {
+                assert!(!has(&app.send(event.clone()), "capture"), "{event}");
+            }
+            assert!(!has(&app.send(json!({"event":"speech","state":"started"})), "capture"), "{events:?}");
+        }
     }
 }
 
 #[test]
-fn noise_after_the_limit_opens_a_new_request_with_its_own_limit() {
-    let mut app = App::working();
-    let heard = app.now;
-    assert!(screen_goes_off(&tick(&mut app, heard + 60_000)));
-    noise(&mut app);
+fn stop_does_not_give_a_silent_server_more_time() {
+    // Silent for so long that it is over, but the words were still being said.
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.now += 65_000;
+    assert!(screen_goes_off(&app.event("stop")));
+    assert!(!has(&app.send(json!({"event":"speech","state":"started"})), "capture"));
+    // Not yet that long.
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
     let start = app.now;
-    assert!(!has(&tick(&mut app, start + 9_999), "capture"));
-    assert!(screen_goes_off(&tick(&mut app, start + 10_000)));
+    app.at(start + 50_000, json!({"event":"stop"}));
+    let effects = app.send(json!({"event":"speech","state":"started"}));
+    assert!(screen_goes_on(&effects));
+    assert!(screen_goes_off(&tick(&mut app, start + BOUND + 1)));
+}
+
+#[test]
+fn what_is_done_on_purpose_shows_the_screen_with_its_own_limit() {
+    for event in [json!({"event":"typed","text":"hello?"}), json!({"event":"resume"})] {
+        // Also while the person is speaking.
+        for speaking in [false, true] {
+            let mut app = dead();
+            if speaking {
+                app.send(json!({"event":"speech","state":"started"}));
+            }
+            assert!(screen_goes_on(&app.send(event.clone())));
+            let start = app.now;
+            assert!(!has(&tick(&mut app, start + 9_999), "capture"));
+            // Nobody answered. The words that are still being said do not keep the screen on.
+            let effects = tick(&mut app, start + 10_000);
+            assert!(screen_goes_off(&effects));
+            assert!(!has(&app.send(json!({"event":"speech","state":"started"})), "capture"));
+        }
+        // More of it does not start the time again while the screen is on.
+        let mut app = dead();
+        app.send(event.clone());
+        let start = app.now;
+        for n in 1..8 {
+            assert!(!has(&app.at(start + n * 9_000, event.clone()), "capture"));
+        }
+        assert!(screen_goes_off(&tick(&mut app, start + BOUND)));
+    }
+}
+
+#[test]
+fn an_answer_to_typed_text_ends_the_silence_for_speech_too() {
+    let mut app = dead();
+    app.typed("hello?");
+    app.task(1, 1, "working");
+    app.task(1, 1, "done");
+    assert!(screen_goes_on(&app.send(json!({"event":"speech","state":"started"}))));
+}
+
+#[test]
+fn text_that_waited_for_a_connection_shows_the_screen() {
+    let mut app = dead();
+    app.send(json!({"event":"connection","up":false}));
+    app.typed("hello?");
+    app.now += 20_000;
+    assert!(screen_goes_on(&app.send(json!({"event":"connection","up":true}))));
 }
 
 #[test]
@@ -206,4 +384,71 @@ fn the_person_is_told_when_their_words_got_no_answer() {
     noise(&mut app);
     let effects = app.wait();
     assert!(screen_goes_off(&effects) && !told(&effects));
+}
+
+#[test]
+fn text_typed_without_a_connection_has_its_own_time() {
+    // The server had been silent for nearly the whole limit when the connection was lost.
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.now += 65_000;
+    app.send(json!({"event":"connection","up":false}));
+    app.typed("hello?");
+    assert!(screen_goes_on(&app.send(json!({"event":"connection","up":true}))));
+    let start = app.now;
+    assert!(!has(&tick(&mut app, start + 9_999), "capture"));
+    // Words that are only spoken without one get what was left.
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.now += 65_000;
+    app.send(json!({"event":"connection","up":false}));
+    app.send(json!({"event":"speech","state":"started"}));
+    app.send(json!({"event":"connection","up":true}));
+    let start = app.now;
+    assert!(screen_goes_off(&tick(&mut app, start + 5_000)));
+}
+
+#[test]
+fn a_longer_limit_does_not_bring_an_unreachable_server_back() {
+    let mut app = dead();
+    app.send(json!({"event":"settings","settings":{"request_idle_ms":120_000}}));
+    assert!(!has(&app.send(json!({"event":"speech","state":"started"})), "capture"));
+}
+
+#[test]
+fn words_that_go_on_after_ignored_end_like_a_silence() {
+    // There is nothing left that the server could answer, and it is not asked for the screen without an end.
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.task(1, 1, "ignored");
+    app.now += 61_000;
+    assert!(screen_goes_off(&app.send(json!({"event":"speech","state":"ended"}))));
+    assert!(!has(&app.send(json!({"event":"speech","state":"started"})), "capture"));
+    assert!(screen_goes_on(&app.task(1, 1, "listening")));
+}
+
+#[test]
+fn every_text_has_its_own_time_while_the_person_speaks_on() {
+    let mut app = dead();
+    app.send(json!({"event":"speech","state":"started"}));
+    for n in 0..10 {
+        assert!(screen_goes_on(&app.typed("hello?")), "{n}");
+        let start = app.now;
+        assert!(!has(&tick(&mut app, start + 9_999), "capture"), "{n}");
+        assert!(screen_goes_off(&tick(&mut app, start + 10_000)), "{n}");
+    }
+}
+
+#[test]
+fn a_say_without_the_screen_is_no_sign_of_life() {
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    let start = app.now;
+    app.at(start + 40_000, json!({"event":"speech","state":"ended"}));
+    assert!(screen_goes_off(&tick(&mut app, start + 50_000)));
+    app.send(json!({"event":"say","message":{"v":1,"epoch":1,"task":"t","text":"Hello"}}));
+    assert!(screen_goes_on(&app.send(json!({"event":"speech","state":"started"}))));
+    let start = app.now;
+    assert!(!has(&tick(&mut app, start + 19_999), "capture"));
+    assert!(screen_goes_off(&tick(&mut app, start + 20_000)));
 }

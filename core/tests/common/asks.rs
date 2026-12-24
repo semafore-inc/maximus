@@ -25,6 +25,8 @@ struct Ask {
     connection: u64,
     /// The newest `ask` whose end spared it.
     spared_by: u64,
+    /// Typed, or from `resume`.
+    on_purpose: bool,
 }
 
 #[rustfmt::skip]
@@ -59,8 +61,13 @@ pub struct Asks {
     connection: u64,
     came_up: u64,
     lost: u64,
-    /// The start of the silence.
-    heard: u64,
+    /// How long the server was silent while the screen was sent, and the time of the last event.
+    silence: u64,
+    clock: u64,
+    /// A request closed after a silence that was too long, and no newer one was answered since.
+    unreachable: bool,
+    /// The newest `ask` that the last event answered.
+    pub answered: u64,
     task: Option<Task>,
     replaced: HashSet<String>,
     /// The `ask` of a `done` for words that are still being spoken.
@@ -84,7 +91,10 @@ impl Asks {
     pub fn new() -> Self { Self { epoch: 1, ..Self::default() } }
     pub fn newest(&self) -> u64 { self.asks.len() as u64 }
     pub fn is_open(&self) -> bool { self.speaking.is_some() || self.asks.iter().any(|a| !a.settled) }
-    pub fn wants_screen(&self) -> bool { self.is_open() && !self.offline }
+    pub fn wants_screen(&self) -> bool { self.shows_screen() && !self.offline }
+    fn shows_screen(&self) -> bool {
+        self.is_open() && (!self.unreachable || self.asks.iter().any(|a| a.on_purpose && !a.settled))
+    }
     pub fn may_run(&self, id: &str) -> bool { self.steps.get(id).is_some_and(|step| self.lives(step)) }
     fn lives(&self, s: &Step) -> bool { !s.ended && !s.over && s.epoch == self.epoch && self.unsettled(s.ask) }
     fn get(&self, ask: u64) -> Option<&Ask> { self.asks.get(usize::try_from(ask.checked_sub(1)?).ok()?) }
@@ -109,14 +119,19 @@ impl Asks {
 impl Asks {
     pub fn before(&mut self, event: &Value, now: u64) {
         self.proposal = None;
+        self.answered = 0;
+        if self.wants_screen() {
+            self.silence += now.saturating_sub(self.clock);
+        }
+        self.clock = now;
         self.run_out(now);
         let message = &event["message"];
         // With another epoch or without a connection a message changes nothing. A `ready` may lack its epoch.
         let current = !self.offline && message["epoch"] == self.epoch;
         match text(event, "event") {
-            "task" if current => self.on_task(message, now),
-            "action" => self.on_action(message, current, now),
-            "say" if current => self.heard = now,
+            "task" if current => self.on_task(message),
+            "action" => self.on_action(message, current),
+            "say" if current && self.wants_screen() => self.silence = 0,
             "typed" => self.raise(now, true, true),
             "resume" => self.raise(now, false, true),
             "speech" if event["state"] == "started" => {
@@ -148,7 +163,7 @@ impl Asks {
         if self.offline || !self.is_open() {
             return;
         }
-        let (silence, came_up) = (now.saturating_sub(self.heard), self.came_up);
+        let (silence, came_up) = (self.silence, self.came_up);
         if silence >= REQUEST_IDLE_MS + REQUEST_WAIT_MS {
             return self.settle_and_hush(|_, _| true);
         }
@@ -157,12 +172,16 @@ impl Asks {
     }
 
     fn raise(&mut self, now: u64, typed: bool, finished: bool) {
-        if !self.is_open() {
-            self.heard = now;
+        // Only speech is still being said when it is raised.
+        let on_purpose = finished;
+        self.unreachable |= !self.is_open() && self.silence >= REQUEST_IDLE_MS;
+        if self.unreachable && !self.shows_screen() || on_purpose && !self.wants_screen() {
+            self.silence = 0;
         }
         self.asks.push(Ask {
             begun: now,
             finished: finished.then_some(now),
+            on_purpose,
             // The next connection carries text in full. For anything else it only hears that it was asked.
             connection: self.connection + u64::from(self.offline && typed),
             ..Ask::default()
@@ -201,16 +220,15 @@ impl Asks {
             self.asks.iter_mut().for_each(|a| a.connection = 1);
         }
         self.connection += 1;
-        // The silence stops without a connection, and goes on from there.
-        let missed = if self.offline { now.saturating_sub(self.heard.max(self.lost)) } else { 0 };
-        (self.offline, self.came_up, self.heard) = (false, now, self.heard.saturating_add(missed));
+        (self.offline, self.came_up) = (false, now);
     }
 
     /// A message for an unsettled `ask` is a sign of life. Says whether it is one.
-    fn hear(&mut self, ask: u64, answers: bool, now: u64) -> bool {
+    fn hear(&mut self, ask: u64, answers: bool) -> bool {
         let counts = self.unsettled(ask);
         if counts {
-            self.heard = now;
+            (self.silence, self.unreachable) = (0, false);
+            self.answered = if answers { ask } else { 0 };
             self.asks.iter_mut().zip(1..).filter(|(_, n)| answers && *n <= ask).for_each(|(a, _)| a.answered = true);
         }
         counts
@@ -225,12 +243,12 @@ impl Asks {
         }
     }
 
-    fn on_task(&mut self, message: &Value, now: u64) {
+    fn on_task(&mut self, message: &Value) {
         let (name, state) = (text(message, "task"), text(message, "state"));
         let ask = message["ask"].as_u64().unwrap_or(0);
         let known = ["listening", "working", "asking", "done", "failed", "ignored"].contains(&state);
         let Some(rev) = message["rev"].as_u64().filter(|_| known) else { return };
-        let counts = self.hear(ask, !["listening", "ignored"].contains(&state), now);
+        let counts = self.hear(ask, !["listening", "ignored"].contains(&state));
         let current = self.current_rev(name);
         // The current task may still take away what is older than an `ask` that is already settled.
         let late = current.is_some() && self.get(ask).is_some_and(|a| a.settled);
@@ -282,7 +300,7 @@ impl Asks {
         self.task = Some(Task { name: name.into(), rev, ask });
     }
 
-    fn on_action(&mut self, message: &Value, current: bool, now: u64) {
+    fn on_action(&mut self, message: &Value, current: bool) {
         let (id, name) = (text(message, "id").to_owned(), text(message, "task").to_owned());
         let (ask, rev) = (message["ask"].as_u64().unwrap_or(0), message["rev"].as_u64());
         let readable = rev.is_some() && KINDS.split(' ').any(|kind| message["kind"] == kind);
@@ -291,7 +309,7 @@ impl Asks {
         let refused = match self.current_rev(&name) {
             _ if !readable => Some("it cannot be read"),
             _ if !current => Some("it has another epoch or came without a connection"),
-            _ if !self.hear(ask, true, now) => Some("its ask is settled or was never sent"),
+            _ if !self.hear(ask, true) => Some("its ask is settled or was never sent"),
             None => Some("it does not name the current task"),
             newest if rev < newest => Some("its rev is old"),
             // A higher `rev` would mean that the work goes on after all.
