@@ -36,6 +36,16 @@ class MacOptions:
     #: Until a change on the desktop is in a picture, in seconds.
     show: float = 0.06
     start: State = field(default_factory=lambda: dict(desktop.START))
+    # Two things that neither the contract nor the Mac app asks for. Without them the server can wait for ever, see
+    # tests/test_faults.py. They are on elsewhere so that these known faults do not hide others.
+    #: Send the picture again after this many seconds without a change. None never does, like the Mac app.
+    repeat_picture: float | None = 0.8
+    #: After ``maximus.hello``, keep everything back until ``maximus.ready``.
+    wait_for_ready: bool = True
+
+
+#: Exactly what the contract asks for and what the Mac app does.
+AS_THE_APP: dict[str, Any] = {"repeat_picture": None, "wait_for_ready": False}
 
 
 class Mac:
@@ -57,6 +67,7 @@ class Mac:
         self.pictures = 0
         self.resumed: bool | None = None
         self._resume: str | None = None
+        self._held: list[tuple[str, dict[str, Any]]] | None = None  # until the server is ready
         self._zero = time.monotonic()
         self._waiting: deque[dict[str, Any]] = deque()
         self._handling = False
@@ -65,6 +76,7 @@ class Mac:
         self._last_reading: dict[str, Any] = {}
         self._next_picture = 0.0
         self._picture_timer: asyncio.TimerHandle | None = None
+        self._repeat_timer: asyncio.TimerHandle | None = None
         self._timers: set[asyncio.TimerHandle] = set()
         self._closed = False
 
@@ -184,11 +196,21 @@ class Mac:
         self.capturing = on
         if on:
             self._show_soon(0.0)
-        elif self._picture_timer is not None:
-            self._picture_timer.cancel()
-            self._picture_timer = None
+        else:
+            self._cancel_pictures()
+
+    def _cancel_pictures(self) -> None:
+        for timer in (self._picture_timer, self._repeat_timer):
+            if timer is not None:
+                timer.cancel()
+        self._picture_timer = self._repeat_timer = None
 
     def _show_soon(self, delay: float) -> None:
+        if self._held is not None:
+            return  # asked for again once the server is ready
+        if self._repeat_timer is not None:
+            self._repeat_timer.cancel()
+            self._repeat_timer = None
         if self._picture_timer is None and self.capturing and not self._closed:
             wait = max(delay, (self._next_picture - self.now()) / 1000)
             self._picture_timer = asyncio.get_running_loop().call_later(wait, self._show)
@@ -204,6 +226,9 @@ class Mac:
             self.pictures += 1
             self.trace.add(now, "picture", {"frame": self.pictures})
             self.tell({"event": "frame", "frame": self.pictures, "display": 1})
+        again = self.options.repeat_picture
+        if again is not None and self._picture_timer is None and self.capturing:
+            self._repeat_timer = asyncio.get_running_loop().call_later(again, self._show_soon, 0.0)
 
     # ---- the connection ----------------------------------------------------------------------------
 
@@ -213,10 +238,14 @@ class Mac:
         self._next_picture = 0.0
         self.resumed = None
         self.trace.add(self.now(), "link", {"up": True})
+        if self.options.wait_for_ready:
+            self._held = []
         resume = {} if self._resume is None else {"resume": self._resume}
         self.tell({"event": "connection", "up": True, **resume})
 
     def _lost(self) -> None:
+        self._held = None
+        self._cancel_pictures()
         self.trace.add(self.now(), "link", {"up": False})
         self.tell({"event": "connection", "up": False})
 
@@ -228,12 +257,25 @@ class Mac:
             data = dict(data)
             self._resume = data.pop("resume", None)
             self.resumed = data.get("resumed") is True
+            self._let_through()
         names = {"task": "task", "action": "action", "say": "say", "ready": "ready"}
         if name := names.get(topic.removeprefix("maximus.")):
             self.tell({"event": name, "message": data})
 
+    def _let_through(self) -> None:
+        held, self._held = self._held, None
+        if held is None:
+            return
+        for track, payload in held:
+            self.send(track, payload)
+        if self.capturing:
+            self._show_soon(0.0)
+
     def send(self, track: str, payload: dict[str, Any]) -> None:
         """Sends a message to the server."""
+        if self._held is not None and track != "maximus.hello" and self.link.up:
+            self._held.append((track, payload))
+            return
         left = self.link.send(track, payload)
         shown = {k: v for k, v in payload.items() if k != "resume"}
         self.trace.add(self.now(), "sent", {"track": track, "payload": shown, "left": left})
@@ -248,8 +290,7 @@ class Mac:
         self._closed = True
         for timer in self._timers:
             timer.cancel()
-        if self._picture_timer is not None:
-            self._picture_timer.cancel()
+        self._cancel_pictures()
         self.link.close()
         self.hands.release_all()
         self.core.close()

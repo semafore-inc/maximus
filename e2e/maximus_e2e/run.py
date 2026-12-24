@@ -65,7 +65,7 @@ class Stage:
 
     def unanswered(self) -> set[str]:
         """Actions that have no result yet."""
-        proposed = {e.data["message"]["id"] for e in self.trace.events("action")}
+        proposed = {name for e in self.trace.events("action") if (name := rules.id_of(e.data["message"]))}
         return proposed - {
             e.data["payload"]["id"] for e in self.trace.effects("send") if e.data["track"] == "maximus.result"
         }
@@ -110,7 +110,7 @@ Story = Callable[[Stage], Awaitable[None]]
 
 
 @asynccontextmanager
-async def stage(server: Server, options: MacOptions | None = None) -> AsyncIterator[Stage]:
+async def stage(server: Server, options: MacOptions | None = None, name: str = "") -> AsyncIterator[Stage]:
     """A connected Mac. When the block ends, the person presses Stop and every rule is checked."""
     relay = Relay(server.url)
     mac = Mac(await relay.start(), Trace(), options)
@@ -123,8 +123,8 @@ async def stage(server: Server, options: MacOptions | None = None) -> AsyncItera
         raise
     except BaseException as error:
         # A broken rule explains more than the wait that failed because of it.
-        saved = _save(mac.trace)
-        if found := rules.Witness(mac.options.settings).broken or _so_far(mac):
+        saved = _save(mac.trace, name)
+        if found := _so_far(mac):
             raise RuleBroken(found, saved) from error
         error.add_note(f"trace: {saved}")
         raise
@@ -132,7 +132,7 @@ async def stage(server: Server, options: MacOptions | None = None) -> AsyncItera
         mac.close()
         await here.close()
     if found := rules.check(mac.trace, mac.options.settings):
-        raise RuleBroken(found, _save(mac.trace))
+        raise RuleBroken(found, _save(mac.trace, name))
 
 
 def _so_far(mac: Mac) -> list[rules.Broken]:
@@ -154,8 +154,8 @@ async def _wind_down(here: Stage) -> None:
     await asyncio.sleep(0.15)
 
 
-def _save(trace: Trace) -> Path:
-    name = os.environ.get("PYTEST_CURRENT_TEST", "run").split("::")[-1].split(" ")[0]
+def _save(trace: Trace, name: str) -> Path:
+    name = name or os.environ.get("PYTEST_CURRENT_TEST", "run").split("::")[-1].split(" ")[0]
     safe = "".join(c if c.isalnum() or c in "-_[]" else "_" for c in name)
     path = RESULTS / f"{safe}-{os.getpid()}-{id(trace) % 100000}.jsonl"
     trace.save(path)

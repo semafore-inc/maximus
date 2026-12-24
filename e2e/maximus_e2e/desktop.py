@@ -37,6 +37,7 @@ START: State = {
     "signed_in": False,
     "secret": 0,
     "focus": None,
+    "selected": False,
 }
 
 FILES = ("Budget 2025", "Budget 2026", "Holiday photos", "Meeting notes")
@@ -162,7 +163,7 @@ def click(state: State, control: Control | None, *, double: bool = False) -> Sta
         return state
     label = control.label
     if control.role == "field":
-        return {**state, "focus": label}
+        return {**state, "focus": label, "selected": False}
     if label in _CHOICES:
         return {**state, _CHOICES[label]: label}
     if label in FILES:
@@ -187,20 +188,23 @@ def _press(state: State, label: str) -> State:
 
 
 def type_text(state: State, text: str) -> State:
-    """Adds text to whatever has the focus."""
+    """Adds text to whatever has the focus, or replaces what is selected there."""
     control = focused(state)
     if control is None:
         return state
     if control.secure:
         return {**state, "secret": state["secret"] + len(text)}
     key = _FIELDS[control.label]
-    return {**state, key: state[key] + text}
+    return {**state, key: text if state["selected"] else state[key] + text, "selected": False}
 
 
 def press_keys(state: State, keys: tuple[str, ...]) -> State:
     """Only the shortcuts this desktop knows do anything."""
     if set(keys) == {"cmd", "return"} or set(keys) == {"cmd", "enter"}:
         return _press(state, "Send")
+    if set(keys) == {"cmd", "a"}:
+        control = focused(state)
+        return {**state, "selected": control is not None and not control.secure}
     return state
 
 

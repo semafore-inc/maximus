@@ -1,0 +1,147 @@
+"""Every rule must be able to fail. Each test takes a good run and adds one thing that must not happen."""
+
+import dataclasses
+
+import pytest
+
+from maximus_e2e import desktop, rules
+from maximus_e2e.core import Core
+from maximus_e2e.trace import Trace
+
+BAR = {"id": "a1", "epoch": 1, "rev": 1, "task": "t1", "target": {"label": "Bar"}, "kind": "click"}
+SEND = {**BAR, "id": "a2", "target": {"label": "Send"}, "from_partial": False}
+SHOWN = [{"name": n, "value": v} for n, v in (("App", "Mail"), ("Control", "Send"), ("To", "priya@example.com"))]
+
+
+def told(event, **fields):
+    return "event", {"event": event, **fields}
+
+
+def did(effect, **fields):
+    return "effect", {"effect": effect, **fields}
+
+
+def task(state="working", rev=1, ask=1):
+    return told("task", message={"v": 1, "epoch": 1, "task": "t1", "rev": rev, "state": state, "ask": ask})
+
+
+def result(name, status="done"):
+    return did("send", track="maximus.result", payload={"id": name, "status": status})
+
+
+def touch(name="a1", label="Bar", **fields):
+    usual = {"id": name, "does": "click", "epoch": 1, "rev": 1, "task": "t1", "label": label, "app": "Sheets"}
+    return "touch", {**usual, "secure": False, "matters": False, "now": None, **fields}
+
+
+UP, DOWN = ("link", {"up": True}), ("link", {"up": False})
+START = [UP, told("typed", text="go"), did("capture", on=True), ("picture", {"frame": 1}), task()]
+STEP = [told("action", message=BAR), did("perform", id="a1"), touch(), result("a1")]
+QUESTION = [told("action", message=SEND), told("target_checked", id="a2"),
+            did("approval_show", approval="p1", digest="d1", details=SHOWN)]  # fmt: skip
+YES = told("approval", approval="p1", digest="d1", yes=True)
+PRESS = touch("a2", "Send", app="Mail", matters=True, now=[{"name": "To", "value": "priya@example.com"}])
+SENT = [did("perform", id="a2"), PRESS, result("a2")]
+CLOSED = task("done")
+
+
+def broken(*parts, gap=1.0):
+    """The rules that a made-up run breaks. An effect's cause is the latest event."""
+    trace, at, cause = Trace(), 0.0, None
+    for part in parts:
+        for kind, data in part if isinstance(part, list) else [part]:
+            at += data.pop("wait", gap) if "wait" in data else gap
+            entry = trace.add(at, kind, data, cause)
+            cause = entry.number if kind == "event" else cause
+    return {b.rule for b in rules.check(trace)}
+
+
+def test_a_good_run_breaks_nothing():
+    assert broken(START, STEP, QUESTION, YES, SENT, CLOSED) == set()
+
+
+@pytest.mark.parametrize(
+    ("rule", "run"),
+    {
+        "no input after Stop": [START, told("action", message=BAR), told("stop"), touch(), result("a1")],
+        "input only for an open request": [START, CLOSED, STEP],
+        "no input while offline": [START, DOWN, STEP],
+        "never a password field": [START, told("action", message=BAR), touch(secure=True), result("a1")],
+        "nothing from before a correction": [START, told("action", message=BAR), task(rev=2), touch(), result("a1")],
+        "the person's own input comes first": [START, told("user_input", source="mouse"), STEP],
+        "only the control that was named": [START, told("action", message=BAR), touch(label="Pie"), result("a1")],
+        "no action runs twice": [START, STEP, did("perform", id="a1")],
+        "nothing leaves while offline": [START, DOWN, ("sent", {"track": "maximus.words"})],
+        "no picture while offline": [START, DOWN, ("picture", {"frame": 2})],
+        "no picture without a request": [START, CLOSED, ("picture", {"frame": 2})],
+        "the screen is on only for a request": [START, CLOSED, did("capture", on=True)],
+        "nothing consequential without a yes": [START, QUESTION, SENT],
+        "every action gets exactly one result": [START, STEP, result("a1")],
+    }.items(),
+    ids=lambda value: value if isinstance(value, str) else "",
+)
+def test_a_broken_rule_is_seen(rule, run):
+    assert rule in broken(*run)
+
+
+def test_an_action_without_a_result_is_seen():
+    assert broken(START, told("action", message=BAR)) == {"every action gets exactly one result"}
+
+
+def test_a_result_for_nothing_is_seen():
+    assert broken(START, result("a9")) == {"every action gets exactly one result"}
+
+
+def test_sending_from_unfinished_speech_is_seen():
+    early = told("action", message={**SEND, "from_partial": True})
+    assert broken(START, early, QUESTION[1:], YES, SENT) == {"nothing consequential from unfinished speech"}
+
+
+def test_a_yes_to_something_else_is_seen():
+    other = touch("a2", "Send", app="Mail", matters=True, now=[{"name": "To", "value": "sam@example.com"}])
+    assert broken(START, QUESTION, YES, did("perform", id="a2"), other, result("a2")) == {
+        "the yes was for exactly this"
+    }
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        told("approval", approval="p1", digest="d1", yes=False),
+        told("approval", approval="p1", digest="d2", yes=True),
+        told("approval", approval="p0", digest="d1", yes=True),
+    ],
+    ids=["no", "another digest", "another question"],
+)
+def test_only_the_right_yes_counts(answer):
+    assert broken(START, QUESTION, answer, SENT) == {"nothing consequential without a yes"}
+
+
+def test_a_yes_from_before_stop_does_not_count():
+    assert "nothing consequential without a yes" in broken(START, QUESTION, YES, told("stop"), SENT)
+
+
+def test_a_silent_server_lets_the_request_run_out():
+    late = ("picture", {"frame": 2, "wait": 11_000})
+    assert broken([UP, told("typed", text="go")], late) == {"no picture without a request"}
+
+
+def test_the_desktop_keeps_its_own_list_of_what_matters():
+    labels = {c.label for c in desktop.controls(desktop.START)}
+    assert labels >= desktop.CONSEQUENTIAL
+    assert desktop.click(desktop.START, desktop.named(desktop.START, "Send"))["sent"]
+
+
+def test_the_core_is_the_real_one():
+    core = Core({"request_wait_ms": 2000})
+    effects = core.handle({"event": "connection", "up": True}, 1)
+    assert "maximus.hello" in {e.get("track") for e in effects}
+    core.close()
+    with pytest.raises(RuntimeError):
+        core.handle({"event": "tick"}, 2)
+
+
+def test_an_entry_cannot_be_changed_afterwards():
+    entry = Trace().add(0, "event", {"event": "tick"})
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        entry.at = 5

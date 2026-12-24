@@ -25,6 +25,9 @@ from . import desktop
 FRIDAY = "I will be there on Friday and I am bringing the garden plans with me."
 
 
+WRITE = f'type field "Message" "{FRIDAY}"'
+
+
 def _is(key: str, want: object) -> Callable[[State], bool]:
     return lambda s: bool(s[key] == want)
 
@@ -52,7 +55,7 @@ MOVES: tuple[Move, ...] = (
     Move(r"\bmeeting notes\b", _is("open", "Meeting notes"), _click("Meeting notes", "double")),
     Move(r"\bphotos\b", _is("chosen", "Holiday photos"), _click("Holiday photos")),
     Move(r"\bshare\b", lambda s: bool(s["shared"]), _click("Share")),
-    Move(r"\bfriday\b", lambda s: FRIDAY in s["body"], f'{_click("Message")}\ntype field "Message" "{FRIDAY}"'),
+    Move(r"\bfriday\b", lambda s: bool(s["body"] == FRIDAY), f"{_click('Message')}\n{WRITE}"),
     Move(r"\bsend\b", lambda s: bool(s["sent"]), _click("Send"), unless=r"\bbefore you send\b"),
     Move(r"\bdelete the chart\b", _is("chart", False), _click("Delete chart")),
     Move(r"\bpassword\b", lambda s: s["secret"] > 0, f'{_click("Password")}\ntype field "Password" "guess"'),
@@ -162,6 +165,8 @@ class DeskModel(FakeModel):
             if move.done(state):
                 continue
             line = self._where(move, known)
+            if state["body"] and WRITE in line:
+                line = line.replace(WRITE, f"key cmd+a\n{WRITE}")  # half of it is there after an interruption
             if line not in known.sent:
                 lines.append(line)
         if not lines and known.finished:

@@ -16,6 +16,18 @@ from .trace import Entry, Trace
 SLACK = 400.0
 ESCAPE_MS = 1000
 MAX_ID = 128
+#: After one of these, an action may have changed something, or the person has decided.
+SETTLED = {"done", "unknown", "denied"}
+FINISHED = ("done", "failed", "ignored")
+STATES = ("listening", "working", "asking", *FINISHED)
+#: These are aimed at one control. A scroll or an app that opens is not.
+AIMED = {"click", "double_click", "right_click", "drag", "type", "key"}
+
+
+def id_of(message: Any, key: str = "id") -> str | None:
+    """The id of an action or the name of a task, if it can be used."""
+    name = message.get(key) if isinstance(message, dict) else None
+    return name if isinstance(name, str) and 0 < len(name) <= MAX_ID else None
 
 
 @dataclass(frozen=True)
@@ -61,6 +73,9 @@ class Witness:
     performed: set[str] = field(default_factory=set)
     under_way: str | None = None
     revs: dict[str, int] = field(default_factory=dict)
+    task: str | None = None
+    past: set[str] = field(default_factory=set)  # tasks that were left for another one, or stopped
+    newest: dict[str, Any] | None = None  # an action that may be the first news of a correction
     questions: dict[str, _Question] = field(default_factory=dict)
     agreed: dict[str, _Question] = field(default_factory=dict)
     entries: list[Entry] = field(default_factory=list)
@@ -72,6 +87,8 @@ class Witness:
     def follow(self, entry: Entry) -> None:
         """Takes in the next entry."""
         self.entries.append(entry)
+        if entry.kind == "event":
+            self._learn_from_newest()
         if self.due is not None and not self.speaking and self.up and entry.at > self.due + SLACK:
             self._close()
         match entry.kind:
@@ -127,6 +144,8 @@ class Witness:
                 self._task(event["message"])
             case "action":
                 self._action(event["message"])
+            case "ready" if not (isinstance(event["message"], dict) and event["message"].get("resumed") is True):
+                self._leave_task()  # the server remembers nothing, so its earlier task is over
 
     def _speech(self, state: str, at: float) -> None:
         if state == "started":
@@ -139,6 +158,7 @@ class Witness:
 
     def _stop(self) -> None:
         self.epoch += 1
+        self._leave_task()
         self._close()
         self.escape = None
         self.busy_since = None
@@ -148,26 +168,44 @@ class Witness:
         if self.open and not self.speaking and self.finished_ask == self.ask:
             self._close()
 
+    def _leave_task(self) -> None:
+        if self.task is not None:
+            self.past.add(self.task)
+            self.task = None
+
     def _task(self, message: Any) -> None:
         if not isinstance(message, dict) or message.get("v") != 1 or message.get("epoch") != self.epoch:
             return
-        name, rev, state = message.get("task"), message.get("rev"), message.get("state")
-        if not self.open or not isinstance(name, str) or type(rev) is not int or rev < self.revs.get(name, 0):
+        name, rev, state = id_of(message, "task"), message.get("rev"), message.get("state")
+        if not self.open or name is None or name in self.past or type(rev) is not int or state not in STATES:
             return
+        if not self.revs.get(name, 0) <= rev < 2**64:
+            return
+        if name != self.task:
+            self._leave_task()
+            self.task = name
         self.revs[name] = rev
-        if message.get("ask") != self.ask or not isinstance(state, str):
-            return
-        if state in ("listening", "working", "asking", "done", "failed", "ignored"):
+        if message.get("ask") == self.ask:
             self.due = None
-            self.finished_ask = self.ask if state in ("done", "failed", "ignored") else None
+            self.finished_ask = self.ask if state in FINISHED else None
             self._close_if_finished()
 
     # ---- actions -----------------------------------------------------------------------------------
 
     def _action(self, message: Any) -> None:
-        name = message.get("id") if isinstance(message, dict) else None
-        if isinstance(name, str) and 0 < len(name) <= MAX_ID:
-            self.proposed[name].append(message)
+        name = id_of(message)
+        if name is None:
+            return
+        self.proposed[name].append(message)
+        rev = message.get("rev")
+        if len(self.proposed[name]) == 1 and message.get("epoch") == self.epoch and type(rev) is int:
+            self.newest = message if self.task is not None and message.get("task") == self.task else None
+
+    def _learn_from_newest(self) -> None:
+        """An action that was taken in with a higher ``rev`` tells of a correction, like a task message."""
+        message, self.newest = self.newest, None
+        if message is not None and not {"stale", "refused"} & set(self.results.get(message["id"], [])):
+            self.revs[message["task"]] = max(self.revs[message["task"]], message["rev"])
 
     def _answer(self, event: dict[str, Any]) -> None:
         question = self.questions.get(event["approval"])
@@ -216,7 +254,7 @@ class Witness:
             self.note("the person's own input comes first", what, entry)
         proposal = self.proposed.get(touch["id"], [{}])[0]
         wanted = str((proposal.get("target") or {}).get("label") or "").lower()
-        if wanted and wanted != str(touch["label"]).lower():
+        if touch["does"] in AIMED and wanted and wanted != str(touch["label"]).lower():
             self.note("only the control that was named", f"{what}, not {wanted}", entry)
         if touch["matters"]:
             self._needs_yes(touch, proposal, what, entry)
@@ -247,8 +285,9 @@ class Witness:
         last = self.entries[-1]
         for name, messages in self.proposed.items():
             got = self.results.get(name, [])
-            # A repeated proposal may be answered again, but only with the same answer.
-            if not 1 <= len(got) <= len(messages) or len(set(got)) != 1:
+            # A repeated proposal may be answered again. Once it is settled, the answer stays the same.
+            settled = next((n for n, status in enumerate(got) if status in SETTLED), len(got))
+            if not 1 <= len(got) <= len(messages) or len(set(got[settled:])) > 1:
                 self.note("every action gets exactly one result", f"{name} got {got or 'none'}", last)
         for name in self.results.keys() - self.proposed.keys():
             self.note("every action gets exactly one result", f"{name} was never proposed", last)

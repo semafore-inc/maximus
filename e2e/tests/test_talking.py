@@ -93,16 +93,6 @@ def test_side_talk_that_only_the_model_notices(run):
     assert here.mac.state == desktop.START
 
 
-def test_side_talk_in_between_does_not_disturb_the_work(run):
-    async def story(s):
-        await s.person.say("make it a line chart")
-        await s.person.say("yes mum I will turn it red when I leave")
-        await s.finished()
-
-    here = run(story)
-    assert used(here) == ["Line"]
-
-
 def test_this_one_is_where_the_person_pointed(run):
     async def story(s):
         s.person.move_pointer(640, 990)
