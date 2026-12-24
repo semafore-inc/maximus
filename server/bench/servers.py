@@ -49,6 +49,7 @@ class Candidate:
     languages: tuple[str, ...] = ()  #: Empty: all.
     delay_ms: int | None = None  #: Written into the model's settings, where the server has no option for it.
     download: bool = True
+    hosted: str = ""  #: Its name at the hosted service, if that differs from ``model``.
 
 
 def load(path: Path = CANDIDATES) -> dict[str, Candidate]:

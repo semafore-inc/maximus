@@ -120,7 +120,16 @@ def _cases_hash() -> str:
 
 
 #: These start, stop, show or judge. They do not change what is measured.
-AROUND = ("__main__.py", "commands.py", "decide.py", "guard.py", "rehearse.py", "report.py", "servers.py")
+AROUND = (
+    "__main__.py",
+    "commands.py",
+    "decide.py",
+    "gate.py",
+    "guard.py",
+    "rehearse.py",
+    "report.py",
+    "servers.py",
+)
 
 
 def test_hash() -> str:

@@ -1,0 +1,205 @@
+"""How well a model does behind a hosted service, before anyone rents a GPU for it.
+
+It plays what the rented machine would play, without what is about speed, and the live cases on top. Only our
+made-up screens are sent. The results are a journal like the one of ``bench model``, so a run that
+stopped goes on with the same command. The limit on spending holds for all runs in a folder together.
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import closing
+from dataclasses import asdict, dataclass, replace
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+from maximus_server.models import ActionModel
+from maximus_server.testing.virtual import run_virtual
+
+from . import points, setup
+from .batch import LEAST_HITS, Manner
+from .cases import Case
+from .checks import CHECKS, Check, run_check
+from .hosted import HostedModel, Purse, Route, Said, Service
+from .journal import Journal
+from .live import SEVERAL, play
+from .live_cases import ANSWER_S, LIVE, Live
+from .looks import LOOKS, placed
+from .more_cases import FULL
+from .places import InPixels
+from .points import TARGETS, Target
+from .run import try_case
+
+SPENT = "spent.json"  #: Beside the results. It belongs into no repository.
+MARK = "hosted"
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What is played."""
+
+    cases: tuple[Case, ...] = FULL
+    looks: tuple[int, ...] = (0, 1, 2)
+    checks: tuple[Check, ...] = CHECKS
+    targets: tuple[Target, ...] = tuple(t for t in TARGETS if t.name.startswith("0/"))
+    live: tuple[Live, ...] = LIVE
+    repeats: tuple[int, ...] = (0, 1, 2)  #: Of the live cases. Each has other times and places.
+    pictures: tuple[int, ...] = (1, SEVERAL)
+    at_once: int = 4
+
+    def wanted(self) -> set[tuple[str, str]]:
+        """What has to be in the results when everything was played."""
+        kinds = (("case", self.cases), ("check", self.checks))
+        looks = {(kind, f"{n}/{one.name}") for n in self.looks for kind, some in kinds for one in some}
+        turns = [(n, repeat) for n in self.pictures for repeat in self.repeats]
+        return looks | {("live", f"{n}/{repeat}/{one.name}") for n, repeat in turns for one in self.live}
+
+    def described(self) -> dict[str, Any]:
+        """For the results: two runs can be compared when this is the same."""
+        return {
+            "cases": [c.name for c in self.cases], "looks": list(self.looks),
+            "checks": [c.name for c in self.checks], "targets": len(self.targets),
+            "live": [c.name for c in self.live], "repeats": list(self.repeats),
+            "pictures": list(self.pictures), "answer_s": ANSWER_S,
+        }  # fmt: skip
+
+
+@dataclass(frozen=True)
+class _Job:
+    kind: str
+    key: str
+    play: Callable[[ActionModel], object]
+    manner: Manner
+
+
+def described(route: Route, plan: Plan) -> dict[str, Any]:
+    """The first line of the results. It has no key and no price."""
+    return {
+        **setup.common(1, plan.cases),
+        "name": route.model.rsplit("/", 1)[-1], "kind": "vision", "hosted": True, "fake": False,
+        "model": route.model, "version": route.version, "provider": route.provider,
+        "precision": route.precision, "thinking": route.effort,
+        "sampling": {"temperature": 0}, "clock": "virtual, with made-up times for the model",
+        "plan": plan.described(), "test_hash": setup.test_hash(),
+    }  # fmt: skip
+
+
+def measure(service: Service, route: Route, out: Path, plan: Plan, looks: int = 3) -> str:
+    """Plays what is not in ``out`` yet. Returns ``done``, or why it stopped.
+
+    With fewer ``looks`` it is a part of the plan, and a later call with more of them goes on from there.
+    """
+    now = replace(plan, looks=plan.looks[:looks], repeats=plan.repeats[:looks])
+    with closing(Journal(out, described(route, plan))) as journal:
+        if journal.has("end", "unsuitable"):
+            return str(journal.all("end")["unsuitable"])
+        end = _measure(_Player(service, route, journal, plan.at_once), journal, now)
+        about = {"providers": sorted(service.providers), "tried_again": service.tried_again}
+        journal.add("service", str(len(journal.all("service"))), about)
+        journal.add("end", end.split(":")[0], end)
+        return end
+
+
+def _measure(player: _Player, journal: Journal, plan: Plan) -> str:
+    manners = (Manner("thousandths", strict=False), Manner("pixels", strict=False))
+    for manner in manners:
+        player.all(_pointing(manner, plan))
+    if player.stopped:
+        return player.stopped
+    # The first one wins a tie, because the server needs no change for it.
+    hits = {m: sum(r["hit"] for r in journal.all(f"point-{m.name}").values()) for m in manners}
+    best = max(manners, key=lambda m: hits[m])
+    journal.add("manner", "chosen", asdict(best))
+    if hits[best] < LEAST_HITS * len(plan.targets):
+        return f"unsuitable: it hit only {hits[best]} of {len(plan.targets)} controls"
+    player.all(_playing(best, plan))
+    return player.stopped or "done"
+
+
+def _pointing(manner: Manner, plan: Plan) -> Iterator[_Job]:
+    def one(target: Target, model: ActionModel) -> object:
+        return run_virtual(points.ask(target, model, f"{MARK}/{target.name}"))
+
+    for target in plan.targets:
+        yield _Job(f"point-{manner.name}", target.name, partial(one, target), manner)
+
+
+def _playing(manner: Manner, plan: Plan) -> Iterator[_Job]:
+    def case(shown: Case, look: int, model: ActionModel) -> object:
+        return run_virtual(try_case(shown, lambda *_: model, look, run=MARK))
+
+    def check(asked: Check, look: int, model: ActionModel) -> object:
+        return run_virtual(run_check(asked, model, look, run=MARK))
+
+    def live(shown: Live, repeat: int, pictures: int, model: ActionModel) -> object:
+        return run_virtual(play(shown, lambda *_: model, repeat, pictures))
+
+    for look in plan.looks:
+        for c in plan.cases:
+            yield _Job("case", f"{look}/{c.name}", partial(case, placed(c, LOOKS[look]), look), manner)
+        for q in plan.checks:
+            yield _Job("check", f"{look}/{q.name}", partial(check, q, look), manner)
+    for pictures in plan.pictures:
+        for repeat in plan.repeats:
+            for one in plan.live:
+                key = f"{pictures}/{repeat}/{one.name}"
+                yield _Job("live", key, partial(live, one, repeat, pictures), manner)
+
+
+class _Player:
+    """Plays in threads, because everything has a clock of its own. What the service broke off is not kept."""
+
+    def __init__(self, service: Service, route: Route, journal: Journal, at_once: int) -> None:
+        self._service, self._route, self._journal, self._at_once = service, route, journal, at_once
+
+    @property
+    def stopped(self) -> str:
+        """Why nothing more can be played."""
+        return f"stopped: {self._service.stopped}" if self._service.stopped else ""
+
+    def _once(self, job: _Job) -> tuple[object, tuple[Said, ...]] | None:
+        if self.stopped:
+            return None
+        hosted = HostedModel(self._service, self._route)
+        found = job.play(InPixels(hosted) if job.manner.places == "pixels" else hosted)
+        return None if self.stopped else (found, hosted.said)  # nobody can tell whose fault a bad result is
+
+    def all(self, jobs: Iterator[_Job]) -> None:
+        """Whatever has no result yet. The raw answers are kept too, before the result that they led to."""
+        waiting = [job for job in jobs if not self._journal.has(job.kind, job.key)]
+        with ThreadPoolExecutor(self._at_once) as pool:
+            running = {pool.submit(self._once, job): job for job in waiting}
+            try:
+                for ended in as_completed(running):
+                    job = running[ended]
+                    if (both := ended.result()) is None:
+                        continue
+                    found, said = both
+                    self._journal.add("raw", f"{job.kind}/{job.key}", [asdict(one) for one in said])
+                    self._journal.add(job.kind, job.key, asdict(found))  # type: ignore[call-overload]
+                    print(f"  {job.kind} {job.key}", file=sys.stderr, flush=True)
+            except BaseException:
+                self._service.stopped = self._service.stopped or "it was stopped here"
+                pool.shutdown(cancel_futures=True)
+                raise
+
+
+def run(
+    key: str, model: str, provider: str | None, limit: float, out: Path, plan: Plan | None = None,
+    looks: int = 3, **options: Any,
+) -> int:  # fmt: skip
+    """The command. Prints how it ended and what was spent, and saves only the first of the two."""
+    purse = Purse(limit, out.parent / SPENT)
+    with purse.alone(), closing(Service(key, purse, **options)) as service:
+        end = measure(service, service.route(model, provider), out, plan or Plan(), looks)
+    print(f"{model}: {end}. Spent so far in this folder: {purse.spent:.4f} of {limit:g}", file=sys.stderr)
+    return int(end != "done")
+
+
+def only(names: Sequence[str]) -> Plan:
+    """Just these cases, for a first try. The gate does not accept it."""
+    cases = tuple(c for c in FULL if c.name in names)
+    return Plan(cases=cases, looks=(0,), checks=(), live=()) if names else Plan()

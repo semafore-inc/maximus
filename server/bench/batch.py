@@ -24,7 +24,7 @@ from .cases import Case
 from .checks import CHECKS, Check
 from .guard import Guard
 from .journal import Journal
-from .load import LEVELS, Level, prepare, run_level
+from .load import FEED, LEVELS, Level, prepare, run_level
 from .looks import LOOKS, placed
 from .more_cases import FULL
 from .places import InPixels
@@ -103,6 +103,12 @@ def quick() -> Plan:
         turns=1,
         minutes=5,
     )
+
+
+def feed_only() -> Plan:
+    """Only the speed with a live screen, for a model whose quality is known from a hosted service."""
+    # The few targets show in which numbers it gives places, and that it runs as it should.
+    return Plan(cases=(), looks=(0,), targets=TARGETS[::3], checks=(), levels=FEED, minutes=20)
 
 
 # ---- keeping results -------------------------------------------------------------------------------
@@ -213,7 +219,8 @@ class Vision:
         """Not kept: the first requests load code paths and fill the cache with the server's prompt."""
         for n in range(4):
             await points.ask(self._plan.targets[0], self._model, f"{self._run}/warm/{n}")
-        await try_case(self._plan.cases[0], lambda *_: self._model, run=f"{self._run}/warm")
+        for case in self._plan.cases[:1]:
+            await try_case(case, lambda *_: self._model, run=f"{self._run}/warm")
 
     async def _find_manner(self) -> None:
         known = self._journal.all("manner").get("chosen")

@@ -48,11 +48,13 @@ class Level:
     width: int = WIDTH
     height: int = HEIGHT
     seconds: float = 45.0
+    rate: int = 0  #: Pictures a second from a live screen. 0: a new one comes a while after each answer.
 
     @property
     def name(self) -> str:
         """For the results."""
-        return f"{self.sessions}-{'reuse' if self.reuse else 'anew'}-{self.width}"
+        how = f"feed{self.rate}" if self.rate else "reuse" if self.reuse else "anew"
+        return f"{self.sessions}-{how}-{self.width}"
 
 
 #: In the order of what matters most, in case the time runs out.
@@ -68,6 +70,9 @@ LEVELS = (
     Level(1, width=1920, height=1200),
     Level(1, width=2560, height=1600),
 )
+
+#: A live screen that always changes. The model gets the newest picture as soon as it has answered.
+FEED = tuple(Level(n, seconds=30, rate=rate) for rate in (5, 10) for n in (1, 4))
 
 
 @dataclass(frozen=True)
@@ -89,6 +94,8 @@ class LevelResult:
     prompt_tokens: int
     cached_share: float | None
     output_tokens: int
+    rate: int = 0
+    passed_over: int = 0  #: Pictures of a feed that came and went while the model was busy.
 
 
 @dataclass(frozen=True)
@@ -106,6 +113,10 @@ class Talk:
             shown = _pictures(question)
             labels = self.controls.get(shown[-1].number, ()) if shown else ()
             yield _with_order(question, chosen.choice(labels)) if labels else question
+
+    def feed(self, seed: int) -> Iterator[Conversation]:
+        """Only the questions that bring a new picture."""
+        return (q for q in self.orders(seed) if _pictures(Conversation(q.messages[-1:])))
 
     def questions(self) -> Iterator[Conversation]:
         """The conversation as it was each time that the model was asked."""
@@ -218,6 +229,7 @@ class _Notes:
     cached: int = 0
     output: int = 0
     counted: bool = False
+    passed_over: int = 0
 
 
 async def run_level(
@@ -244,11 +256,13 @@ async def run_level(
     async def session(number: int, beside: asyncio.TaskGroup) -> None:
         rest = random.Random(number)
         await asyncio.sleep(pause * rest.random())  # people do not start together
+        feed = _Feed(level.rate or 1)
         for turn in itertools.count():
             ready = talks[number]
             again = f"{run}/{level.name}/{number}/{turn}"
             talk = ready[turn] if turn < len(ready) else await asyncio.to_thread(ready[0].marked, again)
-            for question in talk.orders(1000 * number + turn):
+            seed = 1000 * number + turn
+            for question in talk.feed(seed) if level.rate else talk.orders(seed):
                 if notes.asked >= questions or loop.time() >= end:
                     return
                 notes.asked += 1
@@ -257,6 +271,10 @@ async def run_level(
                     if level.reuse
                     else unlike_any_other(question, f"{run}/{level.name}/{notes.asked}")
                 )
+                if level.rate:
+                    await _ask(model, asked, notes, end + grace)
+                    notes.passed_over += await feed.next()
+                    continue
                 beside.create_task(_check(model, question, notes, end + grace))
                 await _ask(model, asked, notes, end + grace)
                 await asyncio.sleep(pause * rest.uniform(0.5, 1.5))
@@ -280,6 +298,8 @@ async def run_level(
         prompt_tokens=notes.prompt,
         cached_share=round(notes.cached / notes.prompt, 4) if notes.counted and notes.prompt else None,
         output_tokens=notes.output,
+        rate=level.rate,
+        passed_over=notes.passed_over,
     )
 
 
@@ -293,9 +313,30 @@ def prepare(level: Level, run: str) -> list[list[Talk]]:
     found = []
     for n in range(level.sessions):
         talk = record(n, look)
-        rounds = 1 + int(level.seconds / (LEAST_S * sum(1 for _ in talk.questions())))
+        asked = sum(1 for _ in (talk.feed(0) if level.rate else talk.questions()))
+        rounds = 1 + int(level.seconds * (level.rate or 1 / LEAST_S) / asked)
         found.append([talk.marked(f"{run}/{level.name}/{n}/{turn}") for turn in range(rounds)])
     return found
+
+
+class _Feed:
+    """Pictures that come at a fixed pace. The model gets the newest, and the others pass."""
+
+    def __init__(self, rate: int) -> None:
+        self._every = 1 / rate
+        self._began = asyncio.get_running_loop().time()
+        self._shown = 0
+
+    async def next(self) -> int:
+        """Waits until there is a picture that was not asked about. Returns how many passed unseen."""
+        now = asyncio.get_running_loop().time()
+        newest = int((now - self._began) / self._every + 1e-6)
+        if newest <= self._shown:
+            newest = self._shown + 1
+            await asyncio.sleep(max(0.0, self._began + newest * self._every - now))
+        passed = newest - self._shown - 1
+        self._shown = newest
+        return passed
 
 
 async def _ask(model: ActionModel, question: Conversation, notes: _Notes, until: float) -> None:

@@ -103,9 +103,11 @@ class Measured:
 Records = Mapping[str, Mapping[str, Any]]
 
 
-def measured(path: Path) -> Measured:
-    """Reads one results file and counts."""
+def measured(path: Path, *, hosted: bool = False) -> Measured:
+    """Reads one results file and counts. Those of a hosted service say nothing about speed."""
     setup, found = read(path)
+    if setup.get("hosted") and not hosted:
+        raise ValueError(f"{path.name} comes from a hosted service. See 'python -m bench gate'")
     records: dict[str, dict[str, Any]] = {}
     for (kind, key), record in found.items():
         records.setdefault(kind, {})[key] = record

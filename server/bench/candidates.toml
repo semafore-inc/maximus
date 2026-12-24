@@ -97,6 +97,7 @@ env = { VLLM_USE_RUST_FRONTEND = "0", VLLM_ENGINE_READY_TIMEOUT_S = "3600" }
 name = "qwen4-35b-a3b"
 kind = "vision"
 model = "Qwen/Qwen4-35B-A3B-FP8"
+hosted = "qwen/qwen4-35b-a3b"
 revision = "96ea0a8503cae69ab63ba4710bce595e50d2998e"
 precision = "FP8"
 gpu_gb = 48

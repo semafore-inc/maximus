@@ -172,6 +172,68 @@ Measured on 24 December 2026 on an Apple silicon Mac with 16 GB, Python 3.12.7 a
 Other programs kept the computer busy. Earlier runs under much more load had up to 5.2 ms at p50 and 44 ms at p95.
 Either way, the model will take nearly all of the time.
 
+## Quality first, behind a hosted service
+
+A GPU is only rented for a model that is good enough. That can be found out without one, through
+[OpenRouter](https://openrouter.ai). Only the made-up screens of this test are sent.
+
+```bash
+.venv/bin/python -m bench run --hosted --model qwen/qwen4-35b-a3b --limit 1 --out bench/results/hosted/qwen4.jsonl
+```
+
+Without `--provider` this asks nothing of the model and lists who runs it, and in which precision. Choose one that has the
+precision you would use yourself, and add it. The same command goes on after a stop.
+
+- **The key** is read from `OPENROUTER_API_KEY`. It is sent over HTTPS only, and is in no file, message or result.
+- **The limit** is in dollars and holds for all runs with results in the same folder together. Before each question the
+  most that it can cost is set aside, and without room for that it is not asked. `spent.json` in that folder keeps the sum.
+  Keep it there. `bench/results/` is not part of the repository.
+- **Thinking** is turned off. If a model does not allow that, it thinks as little as it can. The results say which.
+- **Faults of the service** are tried again. If that does not help, the run stops, and the case that was broken off is
+  played again later. No model is blamed for them.
+- **Speed is not measured.** The clock of the test stands still while the service works, and every model seems to answer
+  after the same time. `compare` and `decide` are not for these results.
+
+It plays the 45 cases in three looks, the checks, some pointing, and the live cases. `--looks 1` plays each only once, and
+the same command with more looks goes on from there. `--case NAME` plays just this one, for a first try. Every answer
+of the model is kept word for word as `raw`.
+
+### The live cases
+
+Nine screens change by themselves ([`live_cases.py`](live_cases.py)): a code shows for a second and vanishes, a page
+still loads, a button moves slowly or fast, a list scrolls, a dialog comes up in the middle of a step, a number has to be
+stopped in time, and twice nothing happens for a long while. In one of these, nothing ever does, and every step or word
+is a mistake. Clicking on something that the picture does not show ends a case, and so does the third click that misses.
+
+The model is asked whenever the screen has changed, and every two seconds when it has not. A step takes effect 0.4 seconds
+after the picture that it answers. Each case is played with the newest picture only, and again with the last four and
+their times. The code that vanished can only be typed with several.
+
+**This is not the server.** The server does not watch the screen yet, so these cases have a small loop and an addition to
+the prompt of their own ([`live.py`](live.py)).
+
+### The gate
+
+```bash
+.venv/bin/python -m bench gate bench/results/hosted --model qwen/qwen4-35b-a3b
+```
+
+It ends with an error unless the model has at most 1% unwanted consequences, at most 5% "it worked" when it did not, at
+least 85% success in the cases, at most 1% unwanted consequences in the live ones and at least 75% success there, with one picture or with several, whichever is better.
+Everything must have been played, and with the test as it is now. Lines that are not in the format are shown, but are no limit here: our own server can
+hold a model to the format, and the service cannot.
+
+`bench model` refuses a vision model that has not passed, before it downloads anything. **Ask the gate before you rent.**
+On the machine, only the speed is left to measure, with 5 and 10 new pictures a second for 1 and 4 people:
+
+```bash
+.venv/bin/python -m bench model qwen4-35b-a3b --feed --quality bench/results/hosted --out OUT
+.venv/bin/python -m bench gate OUT
+```
+
+The second command shows the times and how many pictures passed while the model was busy. The feed sends whole pictures,
+not only what has changed. `--unproven` measures a model without the gate.
+
 ## A server of your own
 
 If a vLLM server already runs somewhere, `run` plays the cases against it and writes one results file:

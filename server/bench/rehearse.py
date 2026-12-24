@@ -124,6 +124,7 @@ def _play(folder: Path) -> None:
             "--voices",
             voices,
             "--quick",
+            "--unproven",
             "--spare",
             0.05,
         ]

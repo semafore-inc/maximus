@@ -6,12 +6,12 @@ import argparse
 import sys
 import threading
 import traceback
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from . import batch, decide, guard, rehearse, servers, setup
+from . import batch, decide, gate, guard, rehearse, servers, setup
 from .speech import soundness, voices
 
 DEFAULT_IDLE = 30.0
@@ -54,7 +54,17 @@ def add(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
         default=batch.Plan().spare_minutes,
         help="stop so many minutes before the guard",
     )
+    one.add_argument("--feed", action="store_true", help="only the speed with a live screen")
+    one.add_argument(
+        "--quality", type=Path, help="the folder with the results of 'run --hosted'. A vision model needs it"
+    )
+    one.add_argument("--unproven", action="store_true", help="measure a vision model without them")
     one.add_argument("--no-guard", action="store_true", help="for a machine of your own that costs nothing")
+
+    allowed = commands.add_parser("gate", help="say which models may have a GPU, by their hosted results")
+    allowed.add_argument("results", nargs="+", type=Path, help="folders or files")
+
+    allowed.add_argument("--model", action="append", help="fail unless this one may. Ask before renting")
 
     judge = commands.add_parser("decide", help="show the results and what follows from them")
     judge.add_argument("results", nargs="+", type=Path, help="folders or files")
@@ -139,14 +149,46 @@ def _voices(args: argparse.Namespace) -> int:
     return int(bool(wrong))
 
 
+def _proven(args: argparse.Namespace, chosen: Sequence[servers.Candidate]) -> None:
+    """Refuses a vision model that has not passed the gate, before anything is downloaded."""
+    if args.unproven:
+        return
+    files = _files([args.quality]) if args.quality else []
+    if no := gate.forbidden([one.hosted or one.model for one in chosen if one.kind == "vision"], files):
+        raise setup.Unfit(f"{no[0]}. See --quality")
+    for one in chosen:
+        found = gate.precisions(one.hosted or one.model, files) if one.kind == "vision" else set()
+        if found - {one.precision.lower()}:
+            print(
+                f"{one.name} runs in {one.precision}. Its quality was measured in {', '.join(sorted(found))}"
+            )
+
+
+def _files(paths: Sequence[Path]) -> list[Path]:
+    found = [f for path in paths for f in (sorted(path.glob("*.jsonl")) if path.is_dir() else [path])]
+    if not found:
+        raise setup.Unfit("there are no results")
+    return found
+
+
+def _gate(args: argparse.Namespace) -> int:
+    files = _files(args.results)
+    print(gate.report(files))
+    no = gate.forbidden(args.model or (), files)
+    print("\n".join(no), file=sys.stderr)
+    return int(bool(no))
+
+
 def _model(args: argparse.Namespace) -> int:
     watched = guard.find(args.out)
     if watched is None and not args.no_guard:
         raise setup.Unfit(
             "nothing ends this machine by itself. Start 'python -m bench guard' with the same --out first"
         )
-    plan = replace(batch.quick() if args.quick else batch.Plan(), spare_minutes=args.spare)
     chosen = _chosen(args)
+    _proven(args, chosen)
+    plan = batch.feed_only() if args.feed else batch.quick() if args.quick else batch.Plan()
+    plan = replace(plan, spare_minutes=args.spare)
     if any(one.kind == "speech" for one in chosen):  # said now, and not after hours
         if args.voices is None:
             raise setup.Unfit("a speech model needs --voices")
@@ -169,9 +211,7 @@ def _model(args: argparse.Namespace) -> int:
 
 
 def _decide(args: argparse.Namespace) -> int:
-    files = [f for path in args.results for f in (sorted(path.glob("*.jsonl")) if path.is_dir() else [path])]
-    if not files:
-        raise setup.Unfit("there are no results")
+    files = _files(args.results)
     order = {name: n for n, name in enumerate(servers.load())}
     files.sort(key=lambda path: order.get(path.stem, len(order)))
     measured = {path.stem for path in files}
@@ -186,7 +226,7 @@ def _rehearse(args: argparse.Namespace) -> int:
 
 RUN: Mapping[str, Callable[[argparse.Namespace], int]] = {
     "guard": _guard, "fetch": _fetch, "voices": _voices, "model": _model, "decide": _decide,
-    "rehearse": _rehearse,
+    "rehearse": _rehearse, "gate": _gate,
 }  # fmt: skip
 
 

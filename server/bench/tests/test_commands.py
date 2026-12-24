@@ -42,7 +42,7 @@ def test_all_models_run_in_their_order_and_one_failure_does_not_stop_the_others(
     monkeypatch.setattr(servers, "fetch", fetch)
     monkeypatch.setattr(batch, "measure", measure)
     monkeypatch.setattr(commands, "_unsound", lambda _: [])
-    assert main(["model", "all", "--out", str(tmp_path), "--voices", "v"]) == 1
+    assert main(["model", "all", "--out", str(tmp_path), "--voices", "v", "--unproven"]) == 1
     assert asked == [n for n in servers.load() if n != "qwen4-35b-a3b"]
     assert "qwen4-35b-a3b: server error: no weights" in capsys.readouterr().out
 
@@ -56,14 +56,14 @@ def test_an_accident_with_one_model_costs_only_that_one(tmp_path, monkeypatch, w
 
     monkeypatch.setattr(servers, "fetch", lambda *_: "w")
     monkeypatch.setattr(batch, "measure", measure)
-    assert main(["model", "holo-3.1-4b", "qwen4-35b-a3b", "--out", str(tmp_path)]) == 1
+    assert main(["model", "holo-3.1-4b", "qwen4-35b-a3b", "--unproven", "--out", str(tmp_path)]) == 1
     assert asked == ["holo-3.1-4b", "qwen4-35b-a3b"]
     assert "holo-3.1-4b: error: TimeoutExpired" in capsys.readouterr().out
 
 
 def test_missing_voices_are_noticed_before_the_first_model(tmp_path, monkeypatch, watched, capsys):
     monkeypatch.setattr(servers, "fetch", lambda *_: pytest.fail("too late"))
-    assert main(["model", "all", "--out", str(tmp_path)]) == 2
+    assert main(["model", "all", "--unproven", "--out", str(tmp_path)]) == 2
     assert "--voices" in capsys.readouterr().err
     assert main(["model", "all", "--out", str(tmp_path), "--voices", str(tmp_path / "no")]) == 2
 
@@ -159,3 +159,20 @@ def test_a_rehearsal_that_fails_says_so(monkeypatch, capsys):
     monkeypatch.setattr(rehearse, "_play", bad)
     assert main(["rehearse"]) == 1
     assert "FAILED the guard slept" in capsys.readouterr().err
+
+
+def test_a_vision_model_needs_good_results_from_a_hosted_service_first(
+    tmp_path, monkeypatch, watched, capsys
+):
+    monkeypatch.setattr(servers, "fetch", lambda *_: pytest.fail("something was downloaded"))
+    assert main(["model", "qwen4-35b-a3b", "--out", str(tmp_path)]) == 2
+    assert "may not have a GPU yet" in capsys.readouterr().err
+    (tmp_path / "q").mkdir()
+    assert main(["model", "qwen4-35b-a3b", "--out", str(tmp_path), "--quality", str(tmp_path / "q")]) == 2
+    assert "there are no results" in capsys.readouterr().err
+
+
+def test_the_feed_is_measured_without_any_case():
+    plan = batch.feed_only()
+    assert plan.cases == ()
+    assert {level.rate for level in plan.levels} == {5, 10}

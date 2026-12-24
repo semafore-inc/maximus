@@ -1,5 +1,9 @@
 # The run on a rented GPU
 
+**This was the first comparison.** Since then, a vision model needs good results from a hosted service before
+`bench model` measures it. Add `--quality FOLDER`, or `--unproven` to go without, after the minutes of `run.sh`. For the
+speed alone, add `--feed` too. See [README.md](README.md#the-gate).
+
 > **Not done yet.** It costs money, so somebody has to decide to start it. What it costs is not written here, because
 > prices change. All times are estimates until the first run.
 

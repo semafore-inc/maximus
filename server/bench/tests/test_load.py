@@ -6,9 +6,11 @@ import re
 import pytest
 
 from bench import load
-from maximus_server.conversation import Picture
+from bench.load import Level, run_level
+from maximus_server.conversation import Conversation, Picture
 from maximus_server.models import End, ModelError
 from maximus_server.prompt import CHECK_PROMPT
+from maximus_server.testing.virtual import run_virtual
 
 
 @pytest.fixture(scope="module")
@@ -174,10 +176,14 @@ def test_a_new_picture_also_starts_a_check():
 
 
 def test_a_level_ends_in_time():
+    level = load.Level(1)
+    talks = load.prepare(level, "t")  # not timed: it takes as long as the computer needs
+
     async def measure():
-        level = load.Level(1)
         began = asyncio.get_running_loop().time()
-        found = await load.run_level(Timed(), level, seconds=0.2, questions=10**6, pause=0.0, run="t")
+        found = await load.run_level(
+            Timed(), level, seconds=0.2, questions=10**6, pause=0.0, run="t", talks=talks
+        )
         return found, asyncio.get_running_loop().time() - began
 
     found, took = asyncio.run(measure())
@@ -205,3 +211,26 @@ def test_the_levels_are_the_ones_that_were_asked_for():
     names = [level.name for level in load.LEVELS]
     assert len(set(names)) == len(names)
     assert all(re.fullmatch(r"[a-z0-9-]+", name) for name in names)
+
+
+@pytest.mark.parametrize(("rate", "wait_s", "over"), [(5, 0.05, 0), (10, 0.25, 1.5)])
+def test_a_feed_brings_pictures_at_its_own_pace(talk, rate, wait_s, over):
+    class Slow:
+        name = "slow"
+        asked = ()
+
+        async def stream(self, conversation, *, max_tokens):
+            self.asked = (*self.asked, conversation)
+            await asyncio.sleep(wait_s)
+            yield 'click 1 2 button "Bar"\n'
+            yield End(True, 10, 0, 1)
+
+    model = Slow()
+    level = Level(1, seconds=3, rate=rate)
+    result = run_virtual(run_level(model, level, talks=[[talk] * 9]))
+    assert level.name == f"1-feed{rate}-1280"
+    assert all(pictures(Conversation(q.messages[-1:])) for q in model.asked)
+    assert all(result.with_picture)
+    assert result.check_ms == ()
+    assert abs(result.passed_over - over * result.questions) <= 2
+    assert result.questions in ((14, 15) if rate == 5 else (11, 12))

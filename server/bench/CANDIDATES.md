@@ -9,7 +9,45 @@ programs. **None of these numbers is ours.** Each one says where it comes from:
 
 [`candidates.toml`](candidates.toml) holds the exact versions and commands.
 
-## Models that see and act
+## Now: models for a live screen
+
+Maximus is to watch the screen all the time. So these four come first, and a model gets a GPU only after it was good
+enough behind a hosted service ([how](README.md#quality-first-behind-a-hosted-service)). None of them has been
+measured by us yet.
+
+| | [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) | [Muse-Glimmer-1.5-30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B) | [DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) | [Inkling-2-Small](https://huggingface.co/thinkingmachines/Inkling-2-Small) |
+|---|---|---|---|---|
+| Why it is here | The fastest of the four | Takes video, and the best maker's result of its size | The best result with a live screen | Between the others in speed |
+| Commit | `c93e56b8` | `4bc2b405` | `1589ebaa` | `885d78bf` |
+| Licence, also for business | Apache-2.0, yes | Apache-2.0, yes, with a policy for its use | MIT, yes | Apache-2.0, yes |
+| Size | 35B, 3B active | 30B, all active | a large mixture of experts | 594B, 17B active (other) |
+| Weights | 113.6 GB, or 60.2 GB in FP8 | 59.6 GB | 510.3 GB | 393.5 GB |
+| Fits on one H200 | yes | yes | no | no |
+| Thinking behind the hosted service | can be turned off | always, at least `low` | can be turned off | always, at least `minimal` |
+| Whole tasks, OSWorld-50, live (FlashCUA) | 75.8% | 71.6%, version 1.0 | 87.6%, thinking `low` | not published |
+| One turn, live (FlashCUA) | about 100 ms, 1 B300 | about 200 ms, 1 B300, version 1.0 | 134.9 ms, 4 B300 | 169.8 ms, 2 B300 |
+| Whole tasks, OSWorld 2.1, thinking very hard (maker of Muse) | 17.2 | 32.1 | not published | not published |
+| Pointing, ScreenSpot-Pro (maker of Muse) | 70.0 | 72.6 | not published | not published |
+
+**Where the live numbers come from.** [FlashCUA](https://cmu-l3.github.io/blog/2026/flashcua/) sends a fast row of
+pictures, and only the parts that have changed. Its authors measured Skydive at up to 88.3% in the same 50 tasks. Their
+times need 4-bit weights and guessing ahead, which our test does not use, so ours will be longer. They
+measured version 1.0 of Muse Glimmer and not 1.5. They also say that they would not yet use such untrained models for
+real work.
+
+**Models made for listening and watching at once are not there yet.** On the live test of
+[MiniSkydive](https://arxiv.org/abs/2612.35593), with 1,000 points at most, Qwen3-Omni-30B got 45.8 and MiniCPM-o 4.5 got
+12.3. MiniSkydive itself, which puts DeepSeek-V4.1-Flash behind separate parts for hearing and seeing, got 453.0.
+
+**To watch:** [MiniCPM-o 5.5](https://github.com/OpenBMB/MiniCPM-o), 35B with 3B active, listens, watches and acts at the
+same time. On 24 December 2026 only its service was open, and its weights were announced as "coming soon".
+
+**Out:** Holo-3.1-4B. In our own run on 24 December 2026 it got 11 of 135 cases right. When it checked its steps, it
+left out whether the whole request was done, with and without being held to the format.
+
+## The first comparison: models that see and act
+
+This table was made before that run, for one picture at a time.
 
 | | [Holo-3.1-4B](https://huggingface.co/Hcompany/Holo-3.1-4B) | [Qwen4-35B-A3B-FP8](https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8) | [Holo4-35B-A3B-FP8](https://huggingface.co/Hcompany/Holo4-35B-A3B-FP8) | [Agent-Venus-35BA3B](https://huggingface.co/inclusionAI/Agent-Venus-35BA3B) |
 |---|---|---|---|---|
@@ -47,7 +85,7 @@ nightly image of 24 December 2026, and only the model differs.
 | duvo-eye-2 | Only points. **First reserve** if Holo4 points badly |
 | UI-Venus-1.5-30B | Older. Reserve if reuse does not work with the others |
 | Agent-Venus-125B, Qwen3.8-Flash-Next | Too large for one GPU |
-| Qwen3.8-27B, Muse Glimmer 1.5 | All of their weights work on every word, so they are slower |
+| Qwen3.8-27B | All of its weights work on every word, so it is slower |
 | Qwen3.5 and 3.6 | Replaced by Qwen4 and by models built on them |
 | Fara1.5 | Browser and English only, and it thinks first |
 | Gemma 4, GUI-Owl-1.5, MAI-UI, GTA1, Skydive-Reflex | Older or weaker at pointing, or not made for whole tasks |
