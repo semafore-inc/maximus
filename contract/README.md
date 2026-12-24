@@ -180,7 +180,7 @@ void maximus_core_free(maximus_core *core);
 | `release_all` | none. Let go of every key and button, and abandon the action being carried out, including the rest of a long `type`. Then report `performed` with `ok` false |
 | `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs |
 | `approval_hide` | `approval` |
-| `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused` or `offline`, and `text` |
+| `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused`, `offline` or `failed`, and `text` |
 | `capture` | `on` |
 | `send` | `track`, `payload` |
 | `wake` | `at_ms` |
@@ -197,8 +197,15 @@ For `open_app`, the app answers `check_target` with `found`, and with the real `
 The core judges that, not the name the server used. An app that is not found ends as `failed` with the reason
 `app_not_found`. One without a `bundle` asks.
 
-If the core ever fails inside, it answers that event and every later one with `release_all` and `capture` off, and
-nothing else. The app then hides any approval that is still showing, and starts a new core.
+If the core ever fails inside, it answers that event and every later one with `release_all`, `capture` off and this, in
+that order, and nothing else:
+
+```json
+{"effect": "bar", "state": "failed", "text": "Maximus must be restarted"}
+```
+
+Only a failed core uses the state `failed`. The app then hides approvals and drawings, and offers a restart with a new
+core and a new connection. A new core remembers no action names, so nothing from the old connection may reach it.
 
 The app sends `maximus.pointer`, `maximus.screen` and `maximus.words` directly, marked with the number from the latest
 `epoch` effect. The app keeps `resume` in memory and never shows it to anything but the core.

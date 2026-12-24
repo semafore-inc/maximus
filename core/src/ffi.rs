@@ -10,8 +10,13 @@ use crate::machine::Core;
 /// Longest event the core reads. It has room for the most text an approval may hold. Pictures never pass through it.
 const MAX_EVENT_BYTES: usize = 4 << 20;
 const NOTHING: &CStr = c"[]";
-/// All that a failed core still says: let go of the keys and the mouse, and stop sending the screen.
-const LET_GO: &CStr = c"[{\"effect\":\"release_all\"},{\"effect\":\"capture\",\"on\":false}]";
+/// All that a failed core still says: let go of the keys and the mouse, stop sending the screen, and start again.
+const FAILED: &CStr = c"[{\"effect\":\"release_all\"},{\"effect\":\"capture\",\"on\":false},\
+{\"effect\":\"bar\",\"state\":\"failed\",\"text\":\"Maximus must be restarted\"}]";
+
+/// Makes the core fail inside. It exists in test builds only.
+#[cfg(test)]
+const BREAKS: &CStr = c"{\"event\":\"break\"}";
 
 /// A core as C sees it. `None` once it has failed.
 #[allow(non_camel_case_types)]
@@ -58,6 +63,7 @@ pub unsafe extern "C" fn maximus_core_handle(
     // SAFETY: passed on from the caller.
     let event = unsafe { read(event_json) };
     let answer = match (holder, event) {
+        (Some(maximus_core(None)), _) => FAILED.to_owned(),
         (None, _) | (_, None) => NOTHING.to_owned(),
         (Some(holder), Some(event)) => handle(holder, event, now_ms),
     };
@@ -66,14 +72,18 @@ pub unsafe extern "C" fn maximus_core_handle(
 
 fn handle(holder: &mut maximus_core, event: &str, now_ms: u64) -> CString {
     let Some(core) = holder.0.as_mut() else {
-        return LET_GO.to_owned();
+        return FAILED.to_owned();
     };
-    let answer = catch_unwind(AssertUnwindSafe(|| CString::new(core.handle(event, now_ms)).ok()));
+    let answer = catch_unwind(AssertUnwindSafe(|| {
+        #[cfg(test)]
+        assert!(event.as_bytes() != BREAKS.to_bytes(), "a failure on purpose");
+        CString::new(core.handle(event, now_ms)).ok()
+    }));
     match answer {
         Ok(Some(effects)) => effects,
         Ok(None) | Err(_) => {
             holder.0 = None;
-            LET_GO.to_owned()
+            FAILED.to_owned()
         }
     }
 }
@@ -106,12 +116,40 @@ pub unsafe extern "C" fn maximus_core_free(core: *mut maximus_core) {
 mod tests {
     use super::*;
 
+    const ANSWER: &str = concat!(
+        r#"[{"effect":"release_all"},{"effect":"capture","on":false},"#,
+        r#"{"effect":"bar","state":"failed","text":"Maximus must be restarted"}]"#
+    );
+
+    /// One call through the C interface.
+    fn call(core: *mut maximus_core, event: &CStr) -> String {
+        // SAFETY: a live core and a valid string. The answer is copied, then freed once.
+        unsafe {
+            let answer = maximus_core_handle(core, event.as_ptr(), 1);
+            let text = CStr::from_ptr(answer).to_str().unwrap().to_owned();
+            maximus_string_free(answer);
+            text
+        }
+    }
+
     #[test]
-    fn a_failed_core_only_lets_go() {
-        let mut holder = maximus_core(None);
-        for event in [r#"{"event":"action"}"#, r#"{"event":"resume"}"#, "nonsense"] {
-            let answer = handle(&mut holder, event, 1).into_string().unwrap();
-            assert_eq!(answer, r#"[{"effect":"release_all"},{"effect":"capture","on":false}]"#);
+    fn a_core_that_fails_says_so_and_allows_nothing_more() {
+        let typed = c"{\"event\":\"typed\",\"text\":\"please\"}";
+        // SAFETY: null settings are allowed, and each core is freed once.
+        let (core, next) = unsafe { (maximus_core_new(std::ptr::null()), maximus_core_new(std::ptr::null())) };
+        assert!(call(core, typed).contains("maximus.typed"));
+        assert_eq!(call(core, BREAKS), ANSWER, "the event during which it failed");
+        let too_long = CString::new(" ".repeat(MAX_EVENT_BYTES + 1)).unwrap();
+        for event in [typed, c"{\"event\":\"stop\"}", c"{\"event\":\"tick\"}", c"nonsense", c"\xff", &too_long] {
+            assert_eq!(call(core, event), ANSWER, "{:.40?}", event);
+        }
+        // A new one starts fresh, and a normal end never looks like a failure.
+        assert!(call(next, typed).contains("maximus.typed"));
+        assert!(!call(next, c"{\"event\":\"stop\"}").contains("failed"));
+        // SAFETY: both came from `maximus_core_new`.
+        unsafe {
+            maximus_core_free(core);
+            maximus_core_free(next);
         }
     }
 }

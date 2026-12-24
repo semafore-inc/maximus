@@ -5,8 +5,8 @@
  *
  * Threads: a core has no locks. Use each one from a single thread or a serial queue.
  * Failure: no call throws, exits or returns null. If a core ever fails inside, it answers that event and every later
- * one with [{"effect":"release_all"},{"effect":"capture","on":false}] and allows nothing more. Hide any approval that is
- * still showing, and create a new core to carry on.
+ * one with release_all, capture off, and a bar whose state is "failed", and allows nothing more. Only a failed core uses
+ * that state. Hide approvals and drawings, and offer a restart with a new core and a new connection.
  */
 #ifndef MAXIMUS_CORE_H
 #define MAXIMUS_CORE_H
