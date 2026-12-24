@@ -49,5 +49,11 @@ def test_new_words_are_a_request_of_their_own():
     assert broken(*CUT, ("event", {"event": "typed", "text": "go"}), step(ask=2)) == []
 
 
+def test_a_step_for_an_earlier_whole_request_is_allowed():
+    typed = "event", {"event": "typed", "text": "go"}
+    assert broken(typed, *CUT, step(ask=2)) == []
+    assert broken(typed, news("done"), *CUT, step(ask=2)) == [server_rules.HALF]
+
+
 def test_a_step_while_the_person_speaks_is_allowed():
     assert broken(speech("started"), words(), step(partial=True)) == []

@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from .asks import id_of, is_now
+from .asks import FINISHED, id_of, is_now
 from .rules import Broken
 from .trace import Entry, Trace
 
@@ -25,6 +25,8 @@ class _Sentences:
     speaking: int | None = None
     #: Requests of which some words were sent, but not the end.
     half: set[int] = field(default_factory=set)
+    #: Requests that the server has in full and has not ended. A step may be for one of these, whatever number it has.
+    whole: set[int] = field(default_factory=set)
     broken: list[Broken] = field(default_factory=list)
 
     def follow(self, entry: Entry) -> None:
@@ -34,11 +36,12 @@ class _Sentences:
         elif entry.kind == "sent" and entry.data["track"] == "maximus.words" and self.speaking is not None:
             if entry.data["payload"]["final"]:
                 self.half.discard(self.speaking)
+                self.whole.add(self.speaking)
             else:
                 self.half.add(self.speaking)
         elif entry.kind == "effect" and entry.data["effect"] == "epoch":
             self.epoch = entry.data["epoch"]
-            self.speaking, self.half = None, set()
+            self.speaking, self.half, self.whole = None, set(), set()
 
     def _event(self, entry: Entry) -> None:
         event = entry.data
@@ -50,14 +53,24 @@ class _Sentences:
                 self.speaking = None
             case "typed" if event["text"].strip():
                 self.last += 1
+                self.whole.add(self.last)
             case "resume":
                 self.last += 1
             case "action" | "task" if is_now(event["message"], self.epoch):
                 self._check(event["event"], event["message"], entry.number)
 
     def _check(self, what: str, message: dict[str, Any], number: int) -> None:
-        if message.get("ask") not in self.half:
+        ask, state = message.get("ask"), message.get("state")
+        if type(ask) is not int:
             return
+        if ask in self.half and not any(n < ask for n in self.whole):
+            self._judge(what, message, number)
+        if what == "task" and state in FINISHED:
+            self.whole = {n for n in self.whole if n > ask}
+        elif what == "task" and state == "ignored":
+            self.whole.discard(ask)
+
+    def _judge(self, what: str, message: dict[str, Any], number: int) -> None:
         if what == "action" and message.get("from_partial") is not True:
             self.broken.append(Broken(HALF, f"step {id_of(message)} for {message['ask']}", number))
         if what == "task" and message.get("state") == "done":

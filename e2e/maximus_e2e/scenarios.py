@@ -49,11 +49,10 @@ WRONG_NUMBER = "work under the number of a never mind that is then ignored"
 def _known_hang(trace: Trace) -> str:
     """Which known fault explains that the request never closed. Empty if none does."""
     news = [e.data["message"] for e in trace.events("task")]
-    if not news or news[-1].get("state") != "ignored":
-        return ""
-    last = news[-1]["ask"]
-    worked = any(m.get("ask") == last and m.get("state") == "working" for m in news)
-    return WRONG_NUMBER if worked and last - 1 not in {m.get("ask") for m in news} else ""
+    worked = {m.get("ask") for m in news if m.get("state") == "working"}
+    ignored = {m["ask"] for m in news if m.get("state") == "ignored"}
+    named = {m.get("ask") for m in news}
+    return WRONG_NUMBER if any(ask - 1 not in named for ask in worked & ignored) else ""
 
 
 def _known_break(error: RuleBroken, trace: Trace) -> str:
