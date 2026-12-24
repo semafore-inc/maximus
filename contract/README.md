@@ -19,10 +19,21 @@ fixtures in the same change. Ignore unknown fields. Refuse unknown action kinds.
 2. Every action carries `epoch`, `task`, `rev` and `frame`. The core drops an action whose `epoch` or `rev` is old.
 3. Stop raises `epoch` on the device at once, without waiting for the server.
 4. The core runs one action `id` at most once, including after a reconnection.
-5. Only the person can start work. A request opens when new speech starts, or with `typed` or `resume`. It closes with
-   Stop, or when the task is `done` or `failed` and the person is not speaking. While no request is open, the core
-   ignores tasks and actions from the server, whatever their `epoch`. Speech that was already under way at Stop does
-   not open one.
+5. Only the person can start work. While no request is open, the core runs nothing from the server, whatever its
+   `epoch`. It answers such actions with `stale`.
+
+### When a request is open
+
+- It opens when new speech starts, or with `typed` or `resume`. Speech that was already under way at Stop does not open
+  one.
+- Each opening raises a number, `ask`, that the core sends to the server. The server repeats in `maximus.task` the newest
+  `ask` it has fully heard and taken into account. A late message about older work therefore cannot close a newer
+  request.
+- It closes with Stop. It also closes when a task is `done`, `failed` or `ignored`, its `ask` is the newest one, and the
+  person is not speaking.
+- It closes if the server has sent no `maximus.task` for the newest `ask` within `request_wait_ms`, counted from when the
+  person finished speaking or typing. The screen is not left on because of a noise or a silent server.
+- When it closes, the core sends `capture` off.
 
 ## Server to device
 
@@ -31,10 +42,12 @@ Sent as semafore-sdk app events.
 `maximus.task`: what is being worked on. The server raises `rev` when the request changes, not when it gains detail.
 
 ```json
-{"v": 1, "epoch": 3, "task": "t1", "rev": 2, "state": "working", "title": "Changing the chart to bars"}
+{"v": 1, "epoch": 3, "task": "t1", "rev": 2, "ask": 5, "state": "working", "title": "Changing the chart to bars"}
 ```
 
-`state` is one of `listening`, `working`, `asking`, `done`, `failed`. `done` is sent only after the result was checked.
+`state` is one of `listening`, `working`, `asking`, `done`, `failed`, `ignored`. `done` is sent only after the result was
+checked. `ignored` means the speech was not meant for Maximus; nothing is shown. Without `ask`, a message never closes a
+request.
 
 `maximus.action`: one proposed step.
 
@@ -74,7 +87,8 @@ Sent as JSON observations. The track name is in the first column.
 |---|---|---|
 | `maximus.result` | `{"v":1,"epoch":3,"id":"a17","status":"done","frame":483}` | An action ended |
 | `maximus.control` | `{"v":1,"epoch":4,"event":"stop"}` | Stop, `takeover`, `resume`, `clear_memory` |
-| `maximus.typed` | `{"v":1,"epoch":3,"text":"use blue"}` | The person typed to Maximus |
+| `maximus.control` | `{"v":1,"epoch":4,"event":"asked","ask":6}` | New speech or `resume` opened a request |
+| `maximus.typed` | `{"v":1,"epoch":3,"ask":5,"text":"use blue"}` | The person typed to Maximus |
 
 Result `status` is one of `done`, `denied`, `refused`, `stale`, `cancelled`, `failed`, `unknown`. `unknown` means it may have
 run: look at the screen before trying again.
@@ -182,6 +196,7 @@ These are starting points to adjust in testing. Named ones are sent to the core 
 |---|---|---|
 | Carry on after the person stops using the mouse or keyboard | `resume_after_ms` | 1500 |
 | Wait before an edit that came from unfinished speech | `edit_wait_ms` | 400 |
+| Close a request that gets no answer | `request_wait_ms` | 10000 |
 | Approval | | The button only, not voice |
 | Send the screen | | Only while there is a request |
 | Where it runs | | Nothing chosen in advance |

@@ -1,0 +1,70 @@
+{
+ "name": "unanswered_request_closes",
+ "why": "A silent server does not leave the screen on.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   },
+   "expect": [
+    "send"
+   ]
+  },
+  {
+   "at": 10001,
+   "in": {
+    "event": "tick"
+   },
+   "expect": [
+    "capture"
+   ]
+  },
+  {
+   "at": 10010,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   },
+   "never": [
+    "check_target",
+    "perform"
+   ]
+  },
+  {
+   "at": 10020,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Legend",
+      "role": "button"
+     }
+    }
+   },
+   "never": [
+    "check_target",
+    "perform"
+   ]
+  }
+ ]
+}
