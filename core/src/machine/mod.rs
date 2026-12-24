@@ -53,7 +53,7 @@ enum Stage {
     /// Not due yet, or its target is not read yet.
     Waiting { until: u64, for_silence: bool },
     /// The app is reading the target. The answer is thrown away when `void`, because the person moved something.
-    Checking { until: u64, void: bool, number: u64 },
+    Checking { until: u64, void: bool },
     /// The person is being asked.
     Asking { approval: Approval },
 }
@@ -101,9 +101,11 @@ pub struct Core {
 
     /// Every accepted action name, with how it ended.
     names: BTreeMap<[u8; 16], Option<Ending>>,
+    name_limit: usize,
     queue: VecDeque<Item>,
     running: Option<Running>,
     approvals: u64,
+    /// Counts the looks at a control. Only an answer with the newest number counts.
     checks: u64,
     /// Consequential actions that may or may not have happened.
     uncertain: VecDeque<String>,
@@ -114,6 +116,8 @@ pub struct Core {
     /// The request closes then, unless the server answers it first.
     answer_due: Option<u64>,
     finished_ask: Option<u64>,
+    /// How long the server has said nothing while a request was open and nothing kept it waiting.
+    silent_ms: u64,
     last_input: Option<u64>,
     takeover_sent: bool,
     last_escape: Option<u64>,
@@ -158,6 +162,7 @@ impl Core {
             frames: BTreeMap::new(),
             looked_again: None,
             names: BTreeMap::new(),
+            name_limit: MAX_NAMES,
             queue: VecDeque::new(),
             running: None,
             approvals: 0,
@@ -167,6 +172,7 @@ impl Core {
             ask: 0,
             answer_due: None,
             finished_ask: None,
+            silent_ms: 0,
             last_input: None,
             takeover_sent: false,
             last_escape: None,
@@ -179,13 +185,25 @@ impl Core {
         }
     }
 
+    /// The same core with a smaller memory for action names, so that a test can fill it.
+    #[must_use]
+    pub fn with_name_limit(mut self, limit: usize) -> Self {
+        self.name_limit = limit.min(MAX_NAMES);
+        self
+    }
+
     /// Applies one event and returns the effects as a JSON array. An event that cannot be read changes nothing.
     pub fn handle(&mut self, event_json: &str, now_ms: u64) -> String {
         let Ok(event) = serde_json::from_str::<Value>(event_json) else {
             return "[]".to_owned();
         };
         // A clock that jumps back must not make a wait look finished or an old Escape look new.
-        self.now = self.now.max(now_ms);
+        let now = self.now.max(now_ms);
+        // Until this event, everything was as the last one left it.
+        if self.silence_counts() {
+            self.silent_ms = self.silent_ms.saturating_add(now.saturating_sub(self.now));
+        }
+        self.now = now;
         if self.apply(&event) {
             if self.told_epoch.is_none() {
                 self.out.insert(0, effect::epoch(self.epoch));

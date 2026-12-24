@@ -9,8 +9,19 @@
     "text": "use blue"
    },
    "expect": [
-    "send",
-    "capture"
+    {
+     "effect": "send",
+     "track": "maximus.typed",
+     "payload": {
+      "epoch": 1,
+      "ask": 1,
+      "text": "use blue"
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true
+    }
    ],
    "never": [
     "perform",

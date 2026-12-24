@@ -45,7 +45,10 @@
     }
    },
    "expect": [
-    "check_target"
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
    ]
   },
   {
@@ -60,13 +63,24 @@
      "state": "working",
      "title": "Bar chart"
     }
-   }
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a1",
+      "status": "cancelled"
+     }
+    }
+   ]
   },
   {
    "at": 30,
    "in": {
     "event": "target_checked",
     "id": "a1",
+    "check": "$check",
     "found": true,
     "label": "Pie",
     "role": "button",

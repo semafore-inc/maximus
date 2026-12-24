@@ -6,6 +6,9 @@ use super::events::short_hash;
 use super::{Core, Ending, MAX_UNSENT, Stage, TaskState};
 use crate::effect::{self, BarState};
 
+/// Shown when no more actions can be accepted. Names are never forgotten, so only a new core helps.
+const RESTART: &str = "Restart Maximus to carry on";
+
 impl Ending {
     fn status(self) -> &'static str {
         match self {
@@ -86,6 +89,7 @@ impl Core {
         if self.answer_due.is_some() {
             self.wait_for_answer();
         }
+        self.silent_ms = 0;
         self.out.extend(std::mem::take(&mut self.unsent));
     }
 
@@ -122,14 +126,18 @@ impl Core {
         if !self.online {
             return (BarState::Offline, "Connection lost. Nothing is running".to_owned());
         }
-        if let Some(Stage::Asking { approval }) = self.queue.front().map(|item| &item.stage) {
+        if let Some(approval) = self.question() {
             return (BarState::Review, approval.summary.clone());
         }
         if self.last_input.is_some() && self.has_work() {
             return (BarState::Paused, "You took over".to_owned());
         }
         let title = self.task.as_ref().filter(|t| t.state != TaskState::Finished).map_or("", |t| t.title.as_str());
-        let text = if self.reply.is_empty() { title } else { &self.reply };
+        let text = match (self.names_used_up(), self.reply.is_empty()) {
+            (true, _) => RESTART,
+            (false, true) => title,
+            (false, false) => &self.reply,
+        };
         let listening =
             (self.asked && self.speaking) || self.task.as_ref().is_some_and(|t| t.state == TaskState::Listening);
         let state = match (self.has_work(), listening) {
@@ -151,8 +159,14 @@ impl Core {
             Stage::Asking { .. } => None,
         });
         let carries_on = self.last_input.map(|last| last.saturating_add(self.settings.resume_after_ms));
-        let due =
-            [first, carries_on, self.answer_due.filter(|_| !self.speaking), self.running.as_ref().map(|r| r.until)];
+        let left = self.settings.request_idle_ms.saturating_sub(self.silent_ms);
+        let due = [
+            first,
+            carries_on,
+            self.answer_due.filter(|_| !self.speaking),
+            self.silence_counts().then(|| self.now.saturating_add(left)),
+            self.running.as_ref().map(|r| r.until),
+        ];
         let Some(next) = due.into_iter().flatten().filter(|at| *at > self.now).min() else { return };
         // An earlier wake-up is already on its way, and what is left is asked for then.
         if self.wake_at.is_none_or(|at| at <= self.now || next < at) {

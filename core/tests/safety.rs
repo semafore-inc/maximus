@@ -15,7 +15,8 @@ fn decision(action: Value, seen: Value) -> String {
     }
     let mut effects = core.handle(&json!({"event":"action","message":message}).to_string(), 1);
     if effects.contains("check_target") {
-        let mut event = json!({"event":"target_checked","id":"a","found":true,"secure":false,"app":"Numbers"});
+        let mut event =
+            json!({"event":"target_checked","id":"a","check":1,"found":true,"secure":false,"app":"Numbers"});
         for (k, v) in seen.as_object().unwrap() {
             event[k] = v.clone();
         }

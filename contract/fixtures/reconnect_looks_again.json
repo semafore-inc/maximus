@@ -53,7 +53,10 @@
     }
    },
    "expect": [
-    "check_target"
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
    ]
   },
   {
@@ -61,6 +64,7 @@
    "in": {
     "event": "target_checked",
     "id": "a1",
+    "check": "$check",
     "found": true,
     "label": "Bar",
     "role": "button",
@@ -68,7 +72,15 @@
     "app": "Numbers"
    },
    "expect": [
-    "perform"
+    {
+     "effect": "perform",
+     "id": "a1",
+     "action": {
+      "kind": "click",
+      "x": 500,
+      "y": 300
+     }
+    }
    ]
   },
   {
@@ -79,7 +91,10 @@
    },
    "expect": [
     "release_all",
-    "capture"
+    {
+     "effect": "capture",
+     "on": false
+    }
    ],
    "never": [
     "send"
@@ -103,7 +118,28 @@
     "up": true
    },
    "expect": [
-    "send"
+    {
+     "effect": "send",
+     "track": "maximus.hello",
+     "payload": {
+      "epoch": 1,
+      "waiting": [
+       "a1"
+      ]
+     }
+    },
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a1",
+      "status": "unknown"
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true
+    }
    ],
    "never": [
     "perform",
@@ -201,7 +237,10 @@
     }
    },
    "expect": [
-    "check_target"
+    {
+     "effect": "check_target",
+     "id": "a3"
+    }
    ]
   }
  ]

@@ -36,7 +36,23 @@
     "event": "stop"
    },
    "expect": [
-    "release_all"
+    "release_all",
+    {
+     "effect": "epoch",
+     "epoch": 2
+    },
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "epoch": 2,
+      "event": "stop"
+     }
+    },
+    {
+     "effect": "capture",
+     "on": false
+    }
    ]
   },
   {
@@ -132,7 +148,22 @@
    "in": {
     "event": "speech",
     "state": "started"
-   }
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "epoch": 2,
+      "event": "asked",
+      "ask": 3
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
   },
   {
    "at": 90,
@@ -170,7 +201,10 @@
     }
    },
    "expect": [
-    "check_target"
+    {
+     "effect": "check_target",
+     "id": "a3"
+    }
    ]
   }
  ]

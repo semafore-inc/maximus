@@ -29,7 +29,18 @@
    "in": {
     "event": "typed",
     "text": "also move the legend"
-   }
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.typed",
+     "payload": {
+      "epoch": 1,
+      "ask": 2,
+      "text": "also move the legend"
+     }
+    }
+   ]
   },
   {
    "at": 30,
@@ -59,7 +70,10 @@
      "state": "done",
      "title": "Chart"
     }
-   }
+   },
+   "never": [
+    "capture"
+   ]
   },
   {
    "at": 50,
@@ -98,7 +112,10 @@
     }
    },
    "expect": [
-    "check_target"
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
    ]
   }
  ]

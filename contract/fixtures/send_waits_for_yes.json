@@ -18,6 +18,7 @@
      "epoch": 1,
      "task": "t1",
      "rev": 1,
+     "ask": 1,
      "state": "working",
      "title": "Reply"
     }
@@ -45,7 +46,10 @@
     }
    },
    "expect": [
-    "check_target"
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
    ]
   },
   {
@@ -53,6 +57,7 @@
    "in": {
     "event": "target_checked",
     "id": "a1",
+    "check": "$check",
     "found": true,
     "label": "Send",
     "role": "button",
@@ -72,7 +77,9 @@
     "event": "tick"
    },
    "never": [
-    "perform"
+    "perform",
+    "approval_hide",
+    "capture"
    ]
   }
  ]

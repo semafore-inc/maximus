@@ -46,7 +46,10 @@
     }
    },
    "expect": [
-    "check_target"
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
    ]
   },
   {
@@ -54,6 +57,7 @@
    "in": {
     "event": "target_checked",
     "id": "a1",
+    "check": "$check",
     "found": true,
     "label": "Send",
     "role": "button",
@@ -61,7 +65,15 @@
     "app": "Mail"
    },
    "expect": [
-    "send"
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a1",
+      "status": "stale",
+      "reason": "unfinished_speech"
+     }
+    }
    ],
    "never": [
     "perform",

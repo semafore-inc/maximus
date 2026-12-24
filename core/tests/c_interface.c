@@ -21,7 +21,7 @@ int main(void) {
                        "\"state\":\"working\",\"title\":\"Chart\"}}";
     const char *action = "{\"event\":\"action\",\"message\":{\"v\":1,\"epoch\":1,\"task\":\"t\",\"rev\":1,\"id\":\"a\","
                          "\"frame\":1,\"display\":1,\"kind\":\"click\",\"x\":5,\"y\":5,\"target\":{\"label\":\"Bar\"}}}";
-    const char *seen = "{\"event\":\"target_checked\",\"id\":\"a\",\"found\":true,\"label\":\"Bar\","
+    const char *seen = "{\"event\":\"target_checked\",\"id\":\"a\",\"check\":1,\"found\":true,\"label\":\"Bar\","
                        "\"role\":\"button\",\"secure\":false,\"app\":\"Numbers\"}";
 
     maximus_core *core = maximus_core_new("{\"edit_wait_ms\":300}");

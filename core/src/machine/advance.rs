@@ -26,6 +26,9 @@ impl Core {
             self.close_request("request_unanswered");
         }
         self.follow_the_person();
+        if self.silence_counts() && self.silent_ms >= self.settings.request_idle_ms {
+            self.close_request("server_silent");
+        }
         while self.step() {}
     }
 
@@ -38,6 +41,20 @@ impl Core {
         } else if !self.takeover_sent && self.has_work() {
             self.takeover_sent = true;
             self.control("takeover");
+        }
+    }
+
+    /// A request is open and the server has no reason to be silent.
+    pub(super) fn silence_counts(&self) -> bool {
+        let kept_waiting = self.speaking || self.takeover_sent || self.question().is_some();
+        self.online && self.asked && !kept_waiting
+    }
+
+    /// The approval on the screen.
+    pub(super) fn question(&self) -> Option<&Approval> {
+        match &self.queue.front()?.stage {
+            Stage::Asking { approval } => Some(approval),
+            _ => None,
         }
     }
 
@@ -67,7 +84,7 @@ impl Core {
                 self.checks = self.checks.saturating_add(1);
                 let number = self.checks;
                 self.out.extend(self.queue.front().map(|item| effect::check_target(&item.action, number)));
-                self.set_stage(Stage::Checking { until, void: false, number });
+                self.set_stage(Stage::Checking { until, void: false });
             }
         }
         true

@@ -33,6 +33,10 @@ fixtures in the same change. Ignore unknown fields. Refuse unknown action kinds.
   person is not speaking.
 - It closes if the server has sent no `maximus.task` for the newest `ask` within `request_wait_ms`, counted from when the
   person finished speaking or typing. The screen is not left on because of a noise or a silent server.
+- It closes when the server has been silent for `request_idle_ms`. Any `maximus.task`, `maximus.action` or `maximus.say`
+  that can be read and carries the current `epoch` ends the silence, and so does a new connection. Time does not count
+  while an approval is showing, the person is speaking, or the person has taken over.
+- While a request is open, the server therefore repeats its `maximus.task` at least every 20 seconds.
 - When it closes, the core sends `capture` off.
 
 ## Server to device
@@ -141,7 +145,7 @@ void maximus_core_free(maximus_core *core);
 | Event | Fields |
 |---|---|
 | `task`, `action`, `say` | `message`: the server message above |
-| `target_checked` | `id`, `found`, and `label`, `role`, `secure`, `app` as read from the real control. Optional `context`: what the action would affect, as `[{"name": "To", "value": "priya@example.com"}]` |
+| `target_checked` | `id`, `check`: the number from the latest `check_target`, `found`, and `label`, `role`, `secure`, `app` as read from the real control. Optional `context`: what the action would affect, as `[{"name": "To", "value": "priya@example.com"}]` |
 | `performed` | `id`, `ok`, optional `reason`. Optional `partial`: true if some of it was already carried out. The result is then `unknown` |
 | `frame` | `frame`, `display` |
 | `user_input` | `source`: `mouse` or `key`. Never sent for the app's own input |
@@ -157,7 +161,7 @@ void maximus_core_free(maximus_core *core);
 
 | Effect | Fields |
 |---|---|
-| `check_target` | `id`, `display`, `x`, `y`, `target`. Read the control under the point |
+| `check_target` | `id`, `check`, `display`, `x`, `y`, `target`. Read the control under the point. `check` counts the looks |
 | `perform` | `id`, `action`. Carry it out now |
 | `draw`, `clear` | `action`, or `ids` |
 | `release_all` | none. Let go of every key and button, and abandon the action being carried out, including the rest of a long `type`. Then report `performed` with `ok` false |
@@ -172,6 +176,9 @@ void maximus_core_free(maximus_core *core);
 The core answers `typed` with `send` on `maximus.typed` and `capture` on. It answers `clear_memory` with `send` on
 `maximus.control`. When a connection comes up it answers with `send` on `maximus.hello`, because only the core knows what
 is unfinished. The app never writes these messages itself.
+
+The core ignores a `target_checked` without `check`, or with an older number. The look then ends after five seconds, and
+the action is `failed` with the reason `target_not_read`.
 
 The app sends `maximus.pointer`, `maximus.screen` and `maximus.words` directly, marked with the number from the latest
 `epoch` effect. The app keeps `resume` in memory and never shows it to anything but the core.
@@ -189,7 +196,19 @@ The app sends `maximus.pointer`, `maximus.screen` and `maximus.words` directly, 
 
 Each step gives the event `in` at time `at`, the effects to `expect`, in order, and the ones that must `never` appear.
 Other effects are allowed. An optional `results` maps an action `id` to the `status` that must be sent for it.
-`$approval` and `$digest` stand for the values in the latest `approval_show`.
+
+An entry in `expect` or `never` is the name of an effect, or an object such as:
+
+```json
+{"effect": "send", "track": "maximus.control", "payload": {"event": "asked", "ask": 2}}
+```
+
+- An object matches when every field it gives is equal, at any depth. The effect may have more fields. A list must be
+  equal in length and order. Numbers are compared by value.
+- In `expect`, always write `send`, `capture` and `perform` as objects. The name alone would let the wrong one pass.
+
+In `in`, `$approval` and `$digest` stand for the values in the latest `approval_show`, and `$check` for the number in
+the latest `check_target`.
 
 ### Optional fields
 
@@ -200,21 +219,21 @@ Other effects are allowed. An optional `results` maps an action `id` to the `sta
 | | `window` | The window's title |
 | | `value` | What the control holds now. An address bar needs it, or Return there asks |
 | | `to` | For a drag: `found`, `label`, `role`, `secure`, `app`, `bundle` and `own` of the control at the end |
-| | `check` | The number from `check_target`. The core then ignores an answer to an earlier look, so always send it |
-| `check_target` | `check` | Counts the looks. Send it back in `target_checked` |
-| | `x2`, `y2` | For a drag: where it ends. Read that control into `to` |
+| `check_target` | `x2`, `y2` | For a drag: where it ends. Read that control into `to` |
 
 - `check_target` has no `x` and `y` for `type` and `key`. Read the control that has the keyboard focus.
 - `role` is the control's fixed role, such as `AXButton` or `button`. Never send a description that a web page can write,
   such as `AXRoleDescription`.
 - A control that was found without `secure` counts as secure.
 - Show every entry of `details` in an approval. If anything it was based on changes while it is showing, send
-  `target_checked` again and the core replaces it.
+  `target_checked` again, with the number of the latest look, and the core replaces it.
 - `context` may hold 200 entries, and together with `value` 200,000 characters. With more, a consequential action is
   `refused`, because nobody could review it. An event longer than 4 MiB is ignored, so leave out a `value` that long.
 - Only steps already waiting are `cancelled` when an earlier one does not end as `done`. A step that arrives later is
   judged by itself, so the server should send no more steps of a plan that failed.
 - `epoch` starts at 1 for every new core.
+- A core remembers 200,000 action names and never forgets one. After that it answers every new action with `refused` and
+  the reason `too_many_actions`, and the text of `bar` says that Maximus must be restarted. Show it in every `state`.
 - After a reconnection, an action must be based on a `frame` reported since then.
 - After `maximus.hello`, the core also sends how the `waiting` actions ended, where it knows.
 
@@ -227,6 +246,7 @@ These are starting points to adjust in testing. Named ones are sent to the core 
 | Carry on after the person stops using the mouse or keyboard | `resume_after_ms` | 1500 |
 | Wait before an edit that came from unfinished speech | `edit_wait_ms` | 400 |
 | Close a request that gets no answer | `request_wait_ms` | 10000 |
+| Close a request when the server goes silent | `request_idle_ms` | 60000 |
 | Approval | | The button only, not voice |
 | Send the screen | | Only while there is a request |
 | Where it runs | | Nothing chosen in advance |
