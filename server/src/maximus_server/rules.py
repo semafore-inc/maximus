@@ -7,6 +7,7 @@ person safe are on the device, not here.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from .messages import Action
 
@@ -99,10 +100,25 @@ _FILLERS = frozenset(
 )
 
 
+_APOSTROPHES = str.maketrans(dict.fromkeys("’‘ʼ´`′＇", "'") | dict.fromkeys("\u200c\u200d\ufe0e\ufe0f\u20e3"))
+
+
+def _stays(letter: str) -> bool:
+    return letter.isalnum() or letter in "_' " or unicodedata.category(letter)[0] == "M"
+
+
+_NO_LETTER = re.compile(r"(?:(?<=\s)|^)[^\w\s']+")  # a mark needs a letter. Emoji are written with some, too
+
+
 def plain(text: str) -> str:
-    """Lower case, with one kind of apostrophe and without other punctuation."""
-    text = text.lower().replace("’", "'")
-    return " ".join(re.sub(r"[^\w' ]+", " ", text).split())
+    """Lower case, with one kind of apostrophe and without other punctuation.
+
+    Marks above and below letters stay: Hindi, Thai and Arabic write vowels with them.
+    """
+    if text.isascii():
+        return " ".join(re.sub(r"[^\w' ]+", " ", text.lower().replace("`", "'")).split())
+    text = unicodedata.normalize("NFC", text.lower()).translate(_APOSTROPHES)
+    return " ".join(_NO_LETTER.sub("", "".join(c if _stays(c) else " " for c in text)).split())
 
 
 def has_negation(text: str) -> bool:
@@ -143,7 +159,9 @@ def may_limit(text: str) -> bool:
 
 #: What follows these is what the person does not want.
 _UNWANTED = re.compile(
-    _NO_WORDS + r"\b|\b(?:nobody|no one|avoid|refrain|cease)\b|(?<!\bthe )(?<!\ba )\b(?:stop|quit \w+ing)\b"
+    _NO_WORDS
+    + r"\b|\b(?:\w+n't|cannot|nobody|no one|avoid|refrain|cease)\b"
+    + r"|(?<!\bthe )(?<!\ba )\b(?:stop|quit \w+ing)\b"
 )
 
 

@@ -130,8 +130,8 @@ async def late_end(s, text, *, wait):
 
 def test_the_late_end_of_a_sentence_does_not_ask_for_it_again():
     s = play(lambda s: late_end(s, "delete the old draft", wait=5), [DELETE + "done"], seconds=30)
-    assert s.labels == ["Delete"]
-    assert s.states[-1][0] == "done"
+    assert s.labels == []  # "old draft" was a sentence of its own, and names no such thing
+    assert s.states[-1][0] == "failed"
 
 
 def test_the_late_end_of_a_sentence_can_still_stop_the_work():
@@ -536,4 +536,5 @@ def test_speech_that_a_lost_connection_cut_goes_on_in_the_next_words():
 
     s = play(scene, then=DELETE + "done", seconds=8)
     assert s.labels == []
-    assert "do not delete the files" in told(s)
+    assert s.said == ["I did not hear all of that. Please say it again."]
+    assert "delete the files" not in told(s)

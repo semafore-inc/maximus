@@ -9,7 +9,7 @@ from stage import play
 
 import maximus_server
 from maximus_server import messages as m
-from maximus_server.joining import Part
+from maximus_server.joining import REACT_S, Part
 
 CLICK = 'click 5 5 button "General"\nwait'
 CUT = "open the settings and click general"
@@ -35,6 +35,13 @@ async def lose_the_words(s, name):
 
 async def fall_silent(s, name):
     await asyncio.sleep(12.1)
+
+
+async def until_asked(s):
+    """Until the person was asked to say it again, and their next words can be the answer."""
+    while not s.session._speech.was_asked():  # noqa: ASYNC110
+        await asyncio.sleep(0.25)
+    await asyncio.sleep(REACT_S)
 
 
 CUTS = [lose_connection, lose_the_words, fall_silent]
@@ -184,7 +191,7 @@ def test_words_that_the_model_ignores_release_nothing():
     async def scene(s):
         await s.say("sort the list", final=False, gap=0.05)
         await break_off(s)
-        await asyncio.sleep(5)
+        await until_asked(s)
         await s.say("the blue one is nice", utterance="u2")
 
     s = play(
@@ -388,6 +395,7 @@ def test_a_sound_or_a_greeting_releases_nothing_yet(sound):
     async def scene(s):
         await s.say("make it a bar chart", final=False, gap=0.05)
         await break_off(s)
+        await until_asked(s)
         await s.say(sound, utterance="u2", final=False)
         assert s.session._way_out.held
         await s.say(f"{sound} open the settings", utterance="u2")

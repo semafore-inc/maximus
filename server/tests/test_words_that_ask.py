@@ -2,16 +2,17 @@
 
 import asyncio
 import random
+import unicodedata
 
 import pytest
 from stage import play
-from test_lost_ends import CLICK, CUT, break_off, fall_silent, lose_connection, lose_the_words
+from test_lost_ends import CLICK, CUT, break_off, fall_silent, lose_connection, lose_the_words, until_asked
 from test_noise_after_a_cut import held_after
 
 from maximus_server import messages as m
 from maximus_server.asking import adds_nothing, asks_for_something
 from maximus_server.joining import Part
-from maximus_server.rules import may_limit
+from maximus_server.rules import may_limit, plain
 
 CUTS = [lose_connection, lose_the_words, fall_silent]
 
@@ -36,6 +37,8 @@ NOTHING = [
     "Don't press anything.", "Do not send it.", "No, don't delete!", "Please don't touch anything.", "Never open that file.",
     "Don't change anything.", "Wait, don't close!", "Stop clicking the button!", "Quit doing that.", "Nobody press save",
     "Thank you all for coming today.", "ha ha ha", "blorp blorp blorp", "Blorp. Zrak. Mop.", "S. K. T.", "2", "uh-huh", "(laughs) yes",
+    "You can't send that.", "Don‘t press anything.", "Donʼt press anything.", "Don´t press anything.", "Don`t press anything.",
+    "I didn't ask you to open that.", "You cannot send that.",
 ]  # fmt: skip
 ASKS = [
     "click general", "open the settings", "close", "Undo.", "save", "Yes, open the settings.",
@@ -43,8 +46,20 @@ ASKS = [
     "เปิดการตั้งค่า", "설정을 열어 줘", "открой настройки", "go ahead and click general now", "make it blue",
     "Go back.", "Go home.", "Please go to Safari.", "Go to youtube.com.", "Zoom in.", "Quit Safari.", "Thanks now show my inbox",
     "Don't save it, just close it.", "make it blue but don't send it", "Click the stop button.",
-    "the blue button", "Ähm, Einstellungen öffnen bitte.",
+    "मेनू खोलो", "सेटिंग खोलो", "เปิดเมนู", "افتح القائمة", "फ़ाइल सहेजें", "the blue button", "Ähm, Einstellungen öffnen bitte.",
 ]  # fmt: skip
+
+
+@pytest.mark.parametrize("text", ["मेनू खोलो", "เปิดเมนู", "ปิดหน้าต่างนี้", "مُدَرِّس", "חָתוּל", "é ö ñ", "한국어", "が"])
+def test_marks_of_a_letter_stay_with_it(text):
+    assert plain(f"  {text}!") == plain(text)
+    assert len(plain(text).split()) == len(text.split())
+    assert plain(text) == unicodedata.normalize("NFC", text)
+    assert plain(unicodedata.normalize("NFD", text)) == plain(text)
+
+
+def test_every_apostrophe_is_the_same():
+    assert {plain(f"Don{mark}t") for mark in "'’‘ʼ´`′＇"} == {"don't"}
 
 
 @pytest.mark.parametrize("text", [*NOTHING, *made_up_words(60)])
@@ -166,6 +181,7 @@ def test_what_is_no_listed_noise_is_asked_about_under_its_own_number(texts, cut)
         await asyncio.sleep(1)
         s.asked = [d for _, topic, d in s.events[s.before :] if topic == m.TASK and d["ask"] == 2]
         s.told = [d for _, topic, d in s.events[s.before :] if topic == m.SAY]
+        await until_asked(s)
         await s.say("open the settings please", utterance="u3")
 
     s = play(scene, [], then=CLICK, first=0.2, seconds=5)
@@ -180,7 +196,7 @@ def test_a_request_lets_the_work_go_on(text, cut):
     async def scene(s):
         await s.say(CUT, final=False, gap=0.05)
         await cut(s, "u1")
-        await asyncio.sleep(1)
+        await until_asked(s)
         s.before = len(s.actions)
         await s.say(text, utterance="u2")
 
@@ -298,3 +314,9 @@ def test_earlier_work_is_still_known_then(cut):
     known = " ".join(message.text for message in s.model.asked[-1].messages)
     assert "purple" not in known
     assert all(words in known for words in ("sort the list", "make the title blue", "Sort"))
+
+
+@pytest.mark.parametrize("text", ["\u2764\ufe0f", "\U0001f44d\U0001f3fd", "\u0301", " \u0e31 "])
+def test_a_mark_without_a_letter_is_no_word(text):
+    assert plain(text) == ""
+    assert plain(f"ok {text} 1\ufe0f\u20e3") == "ok 1"

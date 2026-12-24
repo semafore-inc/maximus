@@ -435,7 +435,7 @@ class Transcript:
         if old and old.tokens == tokens and not update.final:
             return Relation.SAME, handled
         tail = tokens[handled:]
-        if _gives_up(tail):
+        if _gives_up(tail) or _gives_up(tokens):
             return (Relation.ABANDONED if update.final else Relation.HOLD), handled
         was, now = with_digits(old.tokens if old else ()), with_digits(tokens)
         if old and not _grew(was, now):

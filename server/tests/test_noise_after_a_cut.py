@@ -12,6 +12,7 @@ from test_lost_ends import (
     fall_silent,
     lose_connection,
     lose_the_words,
+    until_asked,
 )
 
 from maximus_server import messages as m
@@ -209,6 +210,7 @@ def test_a_noise_uses_up_its_own_number(texts, cut):
         await cut(s, "u1")
         await asyncio.sleep(0.5)
         await s.say(*texts, utterance="u2", final=len(texts) > 1)
+        await until_asked(s)
         await s.say("open the settings", utterance="u3")
 
     s = play(scene, [], then=CLICK, first=0.2, seconds=35)
@@ -227,7 +229,7 @@ def test_words_that_begin_with_a_sound_keep_their_number(track):
         hear(1, CUT, "live")
         await asyncio.sleep(0.02)
         await break_off(s)
-        await asyncio.sleep(4)
+        await until_asked(s)
         s.session.control(m.Control(1, "asked", 2))
         hear(2, "um", "live")
         await asyncio.sleep(0.3)
@@ -275,7 +277,7 @@ def test_they_do_once_they_are_finished_with_the_same_words(name, cut):
     async def scene(s):
         await s.say(CUT, final=False, gap=0.05)
         await cut(s, "u1")
-        await asyncio.sleep(1)
+        await until_asked(s)
         s.before = len(s.actions)
         await s.say("close the window", utterance=name, final=False, gap=1)
         assert len(s.actions) == s.before
@@ -397,16 +399,21 @@ def test_words_that_are_taken_back_late_release_nothing(later, wait, track):
 @pytest.mark.parametrize(
     ("known", "now"), [("and do", "and don't"), ("and s", "and stop"), ("and can", "and cancel")]
 )
-def test_a_word_that_grows_into_a_warning_is_passed_on(known, now):
+def test_a_word_that_grows_into_a_warning_holds_until_the_next_words(known, now):
     async def scene(s):
         await s.say(f"print the report {known}", final=False, gap=0.05)
         await lose_connection(s, "u1")
         await s.say(f"print the report {now}", final=False, gap=0.5)
         assert s.session._way_out.held
+        await until_asked(s)
+        assert s.session._way_out.held
+        s.before = len(s.model.asked)
         await s.say("um carry on and print it", utterance="u2")
 
     s = play(scene, seconds=3)
-    assert now in " ".join(message.text for message in s.model.asked[-1].messages)
+    given = " ".join(message.text for call in s.model.asked[s.before :] for message in call.messages[1:])
+    assert "carry on" in given
+    assert "report" not in given
 
 
 @pytest.mark.parametrize("wait", [9, 14, 25])
@@ -569,7 +576,8 @@ def test_a_sentence_that_fell_silent_while_we_asked_holds_too(words):
         await s.say(CUT, final=False, gap=0.05)
         await lose_connection(s, "u1")
         await asyncio.sleep(1)
-        s.type("carry on with that")
+        s.ask += 1
+        s.session.typed(m.Typed(1, "carry on with that", s.ask))
         await asyncio.sleep(4)
         await s.say(words, utterance="u2", final=False)
         await asyncio.sleep(12.5)
@@ -612,4 +620,7 @@ def test_a_sentence_that_overlaps_the_answer_can_be_cut_too(cut):
         s.before = len(s.actions)
 
     s = play(scene, [], then=CLICK, first=0.1, seconds=30)
-    assert len(s.actions) == s.before
+    if cut is fall_silent:  # a whole sentence was said since, so that one counts
+        assert not any("sort the list" in message.text for message in s.model.asked[-1].messages)
+    else:
+        assert len(s.actions) == s.before

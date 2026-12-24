@@ -76,7 +76,7 @@ _UNSPACED = re.compile(
     "ขอบคุณ|ครับ|ค่ะ|คะ|สวัสดี|โอเค|ใช่"
 )
 #: How much one letter says, in quarters of a request.
-_SAYS = {"CJK": 1.0, "HIRAGANA": 0.5, "KATAKANA": 0.5, "THAI": 0.4, "LAO": 0.4, "KHMER": 0.4, "MYANMAR": 0.4}
+_SAYS = {"CJK": 1.0, "HIRAGANA": 0.5, "KATAKANA": 0.5, "THAI": 0.5, "LAO": 0.5, "KHMER": 0.5, "MYANMAR": 0.5}
 _ENOUGH = 4.0
 #: Scripts whose shortest words say little: "S", "on", "ну".
 _LETTERS = ("LATIN", "CYRILLIC", "GREEK")
@@ -89,7 +89,7 @@ def _script(letter: str) -> str:
 def _weight(text: str) -> float:
     """How much writing without spaces says. A letter that is only repeated, as in a laugh, counts once."""
     rest = re.sub(r"(.)\1+", r"\1", _UNSPACED.sub(" ", text))
-    letters = (letter for letter in rest if unicodedata.category(letter) == "Lo")
+    letters = (letter for letter in rest if unicodedata.category(letter) in ("Lo", "Mn", "Mc"))
     return sum(_SAYS.get(_script(letter), 0.0) for letter in letters)
 
 

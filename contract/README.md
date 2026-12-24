@@ -123,6 +123,9 @@ on. It then counts as unreachable too, until it answers the next words.
 - A server that never got the end of an `ask`, such as words that were cut off with the connection, may answer it only
   with `asking`, `failed` or `ignored`, and proposes no steps for it. The core cannot always know this, so it is a rule
   for the server.
+- What the person says after such a cut is a request of its own, under its own `ask`. The server carries out nothing from
+  the words that were cut off, also not together with the new ones. It may ask once more if the new words come so soon that
+  they may be the rest of the cut sentence.
 - The app may end a connection itself, for example to take back a picture at Stop. It tells the core with `connection`
   at once, before any other event. It then sends again, on the next connection, what the core sent in the last seconds
   as `maximus.result`, and as `maximus.control` with `stop` or `clear_memory`: right after `maximus.hello`, before

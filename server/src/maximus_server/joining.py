@@ -1,7 +1,10 @@
 """Makes one sentence of speech that reaches us in pieces.
 
-A microphone can go quiet in the middle of a sentence: a lost connection, a muted track. What follows must
-never be taken for a sentence of its own, because "do not", a gap, "delete the files" is one request.
+A microphone can go quiet in the middle of a sentence: a lost connection, a muted track. What follows soon
+must never be taken for a sentence of its own, because "do not", a gap, "delete the files" is one request.
+Unless the recogniser vouches for all of it, nobody knows what was said in between. Then nothing is done
+with either piece, and the person is asked to say it again. What they say after that is a sentence of its
+own, without a word of the one that was cut off.
 """
 
 from __future__ import annotations
@@ -9,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from .hearing import count_words, what_follows
+from .hearing import count_words, gives_up, what_follows
 from .messages import WordUpdate
 from .noises import meaning
 from .rules import limits, open_negation, plain
@@ -20,6 +23,9 @@ from .rules import limits, open_negation, plain
 PartState = Literal["live", "final", "gap", "lost", "over"]
 #: Words that come sooner than this after we asked may be the rest of the sentence. Then we ask once more.
 REACT_S = 3.0
+#: Unless they begin with all that we know of that sentence, and that is at least this many words. Then
+#: somebody says it again, and that is no rest of it.
+REPEATED_WORDS = 3
 
 
 @dataclass(frozen=True)
@@ -49,12 +55,14 @@ class _Speech:
     before: str = ""  # what earlier parts said
     text: str = ""
     cut: bool = False  # the newest part ended, but the speech did not
+    unsure: bool = False  # it is not known whether more was said. After a ``gap`` alone, nothing was
     lost: bool = False
     lost_in: int | None = None  # the newest part with a missing piece
     asked: float | None = None  # when the person was asked to say it again
     ended: bool = False  # so did the request it belonged to. Only this part itself can still go on
     carried: bool = False  # it began in a request that is over, and nothing was said since
     earlier: tuple[_Merged, ...] = ()  # the parts before this one
+    began_asked: bool = False  # the newest part began after the person was asked
 
 
 @dataclass(frozen=True)
@@ -88,11 +96,19 @@ class OneSpeech:
         self._merged: tuple[_Merged, ...] = ()  # the last ones
         self._skip: dict[tuple[str, int], int] = {}  # words of a part that belong to an earlier sentence
         self._no = ""  # a "do not" that was cut off long ago. It belongs to whatever is said next
+        self._given: tuple[str, str] = ("", "")  # the speech that got it, and those words
+        self._last_time = False  # it was given once before
 
     @property
     def cut(self) -> bool:
         """Whether speech was cut off and has neither gone on nor ended."""
         return self._open is not None and self._open.cut
+
+    @property
+    def waits(self) -> bool:
+        """Whether a sentence was cut off and nobody knows its end, also while new words are being said."""
+        speech = self._open
+        return speech is not None and not speech.ended and (speech.cut or speech.lost or speech.unsure)
 
     @property
     def lost(self) -> bool:
@@ -116,16 +132,40 @@ class OneSpeech:
         """
         if self._open is not None:
             first = self._open.asked if self._open.asked is not None else now
-            self._open = replace(self._open, cut=True, asked=first)
+            self._open = replace(self._open, cut=True, unsure=True, asked=first)
 
     def was_asked(self) -> bool:
         """Whether the person was asked to say it again."""
         return self._open is not None and self._open.asked is not None
 
+    @property
+    def keeps_no(self) -> bool:
+        """Whether a "do not" of a sentence that was given up belongs to the next words."""
+        return bool(self._no)
+
     def answered(self, now: float) -> bool:
         """Whether words from now on can be the answer to that."""
         asked = self._open.asked if self._open is not None else None
         return asked is not None and now >= asked + REACT_S
+
+    def says_again(self, part: Part | None, text: str) -> bool:
+        """Whether the person was asked, and now says the cut sentence once more, from its first word."""
+        speech = self._open
+        if speech is None or not speech.unsure or speech.asked is None or self._no:
+            return False
+        if part is None or not self._is_open(part):
+            return self.waits and _repeats(speech.text, text)
+        return speech.began_asked and _repeats(speech.before, text)
+
+    def leave_out(self, part: Part | None) -> None:
+        """Takes this part, which is the newest, out of the speech that was cut off before it."""
+        speech = self._open
+        if speech is None or part is None or not self._is_open(part) or not speech.earlier:
+            return
+        (source, number), earlier = speech.earlier[-1].part, speech.earlier[:-1]
+        self._open = replace(
+            speech, source=source, number=number, before="", text=speech.before, cut=True, earlier=earlier
+        )
 
     def holds(self, name: str | None) -> bool:
         """Whether this utterance is the speech that is still open."""
@@ -133,7 +173,7 @@ class OneSpeech:
 
     def adopt(self, name: str, part: Part) -> None:
         """Speech that needed no joining so far was cut off. What is said next belongs to it."""
-        self._open = _Speech(name, part.source, part.number, text=part.text, cut=True)
+        self._open = _Speech(name, part.source, part.number, text=part.text, cut=True, unsure=True)
 
     def goes_on_in(self, part: Part) -> bool:
         """Whether this is the part that was heard last, and not something new."""
@@ -172,7 +212,7 @@ class OneSpeech:
             return None  # a noise. It must neither finish what was cut off nor use up a "do not"
         if self._is_open(part) and self._open is not None and part.state == "final" and silent:
             # It ends with nothing, but there were words. They may have said "wait", so the end is missing.
-            self._open = replace(self._open, cut=True)
+            self._open = replace(self._open, cut=True, unsure=True)
             return Joined(WordUpdate(self._open.name, self._open.text, False))
         if self._is_open(part) and self._open is not None and silent:
             if part.state == "live":
@@ -183,7 +223,8 @@ class OneSpeech:
         if part.state == "lost" and part.number != speech.lost_in:
             # Another piece is missing. An earlier question was not about that.
             speech = replace(speech, asked=None, lost_in=part.number)
-        lost = speech.lost or part.state == "lost"
+        stops = part.state == "final" and gives_up(part.text)  # that needs nothing from before it
+        lost = part.state == "lost" or (speech.lost and not stops)
         final = part.state == "final" and not lost
         self._open = replace(speech, text=text, lost=lost, cut=part.state != "live")
         if final:
@@ -232,14 +273,18 @@ class OneSpeech:
         speech = self._open
         if speech is None:
             self._count += 1
-            before, self._no = self._no, ""
-            return _Speech(f"speech-{self._count}", part.source, part.number, before=before), False
+            name, before, self._no = f"speech-{self._count}", self._no, ""
+            self._given = ("", "") if self._last_time else (name, before)
+            self._last_time = False
+            return _Speech(name, part.source, part.number, before=before), False
         if self._is_open(part):
             return speech, False
-        lost, asked = (False, None) if self.answered(now) else (speech.lost, speech.asked)
+        lost, asked = speech.lost or (speech.unsure and not speech.carried), speech.asked
+        if speech.carried and self.answered(now):
+            lost, asked = False, None
         earlier = (*speech.earlier, _left_behind(speech))
         speech = replace(speech, source=part.source, number=part.number, before=speech.text, carried=False)
-        speech = replace(speech, earlier=earlier)
+        speech = replace(speech, earlier=earlier, began_asked=asked is not None)
         return replace(speech, lost=lost, asked=asked), True
 
     def _over(self, part: Part) -> Joined | None:
@@ -261,7 +306,7 @@ class OneSpeech:
         if self._open is not None and self._open.ended:
             self.close()
         elif self._open is not None:
-            self._open = replace(self._open, cut=True)
+            self._open = replace(self._open, cut=True, unsure=True)
 
     def outlive(self) -> None:
         """The request ends here. Of cut speech, only what could turn the next words around goes on.
@@ -294,6 +339,16 @@ class OneSpeech:
         self.close(over=True)
         self._no = left
 
+    def not_for_us(self, name: str) -> None:
+        """This was talk with somebody else. A "do not" that it was given belongs to the words after it.
+
+        Only once: the model may put a request aside because of those very words.
+        """
+        given, left = self._given
+        if left and name == given:
+            self._no, self._given = self._no or left, ("", "")
+            self._last_time = True
+
     def close(self, *, over: bool = False) -> None:
         """Nothing more belongs to this speech. ``over`` if its last part has ended too."""
         if self._open is not None:
@@ -321,5 +376,18 @@ def _blank(text: str) -> str:
     return " ".join([*["x"] * (count_words(text.split()) - len(left)), *left])
 
 
+def _repeats(known: str, text: str) -> bool:
+    """Whether ``text`` begins with every word that is known. The last one may have been cut off itself."""
+    was, words = plain(known).split(), plain(text).split()
+    if len(was) < REPEATED_WORDS or len(words) < len(was) or open_negation(known):
+        return False
+    return words[: len(was) - 1] == was[:-1] and words[len(was) - 1].startswith(was[-1])
+
+
 def _join(before: str, after: str) -> str:
     return " ".join(f"{before} {after}".split())
+
+
+def alone_if_it_stops(whole: WordUpdate, new: str) -> WordUpdate:
+    """ "Never mind" after a cut is about all of it, whatever the words before the cut were."""
+    return replace(whole, text=new) if whole.final and gives_up(new) else whole
