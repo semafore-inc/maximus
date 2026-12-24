@@ -37,6 +37,7 @@ core/scripts/test-c.sh
 | `tests/scenarios.rs` | Queue, speech, approvals, takeover, Stop and connection |
 | `tests/requests.rs` | When a request opens and closes, and what happens to its work |
 | `tests/settled.rs` | Which `ask` is settled when, and that settled is final |
+| `tests/element.rs` | A yes is for one control, and never for a window that was not read to its end |
 | `tests/silence.rs` | How long the screen may be sent to a server that says nothing |
 | `tests/noise.rs` | Speech that the server ignores, and what it must leave alone |
 | `tests/properties.rs` | The rules hold for random and hostile events, judged by a separate model that was written from the contract alone |

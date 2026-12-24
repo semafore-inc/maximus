@@ -115,6 +115,9 @@ impl Core {
     /// Applies the safety rules to the first action, now that its real control is known.
     pub(super) fn decide(&mut self, seen: Observed) {
         let Some(item) = self.queue.front_mut() else { return };
+        if seen.has_bad_element() {
+            return self.finish_first(Ending::Refused, "bad_element");
+        }
         let level = match judge(&item.action, &seen) {
             Verdict::Refuse(reason) => return self.finish_first(Ending::Refused, reason),
             Verdict::Stale(reason) => return self.finish_first(Ending::Stale, reason),
@@ -146,10 +149,10 @@ impl Core {
     }
 
     fn ask(&mut self, seen: &Observed) {
-        if seen.too_much_context {
-            return self.finish_first(Ending::Refused, "too_much_to_review");
-        }
         let Some(item) = self.queue.front_mut() else { return };
+        if let Some(reason) = seen.reason_not_to_ask(matches!(item.action.kind, Kind::Drag { .. })) {
+            return self.finish_first(Ending::Refused, reason);
+        }
         self.approvals = self.approvals.saturating_add(1);
         let approval = Approval::new(self.approvals, &item.action, seen);
         let may_repeat = self.uncertain.contains(&approval::likeness(&item.action, seen));

@@ -196,11 +196,11 @@ void maximus_core_free(maximus_core *core);
 | Event | Fields |
 |---|---|
 | `task`, `action`, `say` | `message`: the server message above |
-| `target_checked` | `id`, `check`: the number from the latest `check_target`, `found`, and `label`, `role`, `secure`, `app` as read from the real control. Optional `context`: what the action would affect, as `[{"name": "To", "value": "priya@example.com"}]` |
+| `target_checked` | `id`, `check`: the number from the latest `check_target`, `found`, `element` (see [Approvals](#approvals)), and `label`, `role`, `secure`, `app` as read from the real control. Optional `context`: what the action would affect, as `[{"name": "To", "value": "priya@example.com"}]` |
 | `performed` | `id`, `ok`, optional `reason`. Optional `partial`: true if some of it was already carried out. The result is then `unknown` |
 | `frame` | `frame`, `display` |
 | `user_input` | `source`: `mouse` or `key`. Never sent for the app's own input |
-| `speech` | `state`: `started`, `partial` or `ended`. Always send `started` first. A `partial` alone changes nothing, so one that arrives late does no harm |
+| `speech` | `state`: `started`, `partial` or `ended`. Always send `started` first. A `partial` alone changes nothing, so one that arrives late does no harm. After `stop`, speech counts as new only after a full second of quiet, so the app sends no `started` before that |
 | `typed` | `text`: what the person typed to Maximus. Starts or steers a request, as speech does. It is not a takeover |
 | `pointer` | Optional. `display`, `x`, `y`: where the person's own pointer is, also while `capture` is off. Send it when the pointer moves, at most 20 times a second, and when it comes to rest. Leave out `x` and `y` when the place must not be known, such as over a hidden app. The core then forgets the last one |
 | `clear_memory` | none. The person asked Maximus to forget |
@@ -265,6 +265,20 @@ clock that `at` uses. The app keeps `resume` in memory and never shows it to any
    question, the action ends as `stale`.
 6. If the person starts speaking after a yes and before the action runs, the yes no longer counts. The core asks again
    when they stop.
+7. `element` tells two controls apart that look the same, such as two "Delete" buttons in a list that was sorted again.
+   It is part of what the person approved. If it changes while the question shows or after the yes, the core asks again.
+   - It is opaque text of at most 64 characters. It stays the same only while it is the same control in the same process.
+     If no control has the keyboard focus, it stands for the frontmost process. For `open_app` it stands for the app that
+     would open.
+   - Every `target_checked` needs it, and so does `to`. It may be empty only if `found` is false. If it is missing,
+     longer, not text, or empty for a control that was found, the action is `refused` with the reason `bad_element`.
+   - An empty one can never be approved. An action that needs a yes is then `refused` with the reason `element_unknown`,
+     and left to the person. The same goes for a drag without `to`.
+   - The core never shows it in an approval and never sends it to the server.
+   - The core may check an action more than once without asking. The last `target_checked` before `perform` counts.
+8. If the app could not read the window to its end, it sends `incomplete` true. The core then never asks for a yes,
+   because nobody could see all of what it means. An action that needs one is `refused` with the reason
+   `not_fully_read`, and left to the person. An action that needs no yes still runs.
 
 ### Fixtures
 
@@ -290,10 +304,11 @@ the latest `check_target`.
 |---|---|---|
 | `target_checked` | `bundle` | The app's bundle identifier. App names change with the language, so send it when known |
 | | `own` | True when the control belongs to Maximus |
+| | `incomplete` | True when the app could not read the window to its end. An action that needs a yes is then left to the person |
 | | `window` | The window's title |
 | | `browser_ui` | True only when the control is part of the browser itself, outside the page's content. Without it, Return in an address bar asks, because a page can name its own field "Address bar" |
 | | `value` | What the control holds now. An address bar needs it, or Return there asks |
-| | `to` | For a drag: `found`, `label`, `role`, `secure`, `app`, `bundle` and `own` of the control at the end |
+| | `to` | For a drag: `found`, `element`, `label`, `role`, `secure`, `app`, `bundle` and `own` of the control at the end |
 | `check_target` | `x2`, `y2` | For a drag: where it ends. Read that control into `to` |
 
 - `check_target` has no `x` and `y` for `type` and `key`. Read the control that has the keyboard focus.

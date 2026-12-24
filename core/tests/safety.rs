@@ -18,8 +18,7 @@ fn decision(action: Value, seen: Value) -> String {
     }
     let mut effects = core.handle(&json!({"event":"action","message":message}).to_string(), 1);
     if effects.contains("check_target") {
-        let mut event =
-            json!({"event":"target_checked","id":"a","check":1,"found":true,"secure":false,"app":"Numbers"});
+        let mut event = json!({"event":"target_checked","id":"a","check":1,"found":true,"element":"one","secure":false,"app":"Numbers"});
         for (k, v) in seen.as_object().unwrap() {
             event[k] = v.clone();
         }
@@ -280,17 +279,17 @@ fn a_drag_is_judged_at_both_ends() {
             json!({"label":"Legend","role":"image","to":to}),
         )
     };
-    let place =
-        |label: &str, role: &str, app: &str| json!({"found":true,"secure":false,"label":label,"role":role,"app":app});
+    let place = |label: &str, role: &str, app: &str| json!({"found":true,"element":"end","secure":false,"label":label,"role":role,"app":app});
     assert_eq!(drag(place("Chart", "canvas", "Numbers")), "run");
     let rows = [
-        ("end not read", drag(Value::Null)),
         ("trash", drag(place("Trash", "dock item", "Dock"))),
         ("another app", drag(place("Chart", "canvas", "Slack"))),
         ("shared folder", drag(place("Shared", "row", "Numbers"))),
     ];
     check(&rows, "ask");
     assert_eq!(drag(place("Chart", "canvas", "Maximus")), "refused");
+    // Nobody can agree to an end that was not read.
+    assert_eq!(drag(Value::Null), "refused");
 }
 
 #[test]
@@ -304,14 +303,15 @@ fn a_drag_is_no_way_around_the_button_rule() {
     let drag = |x2: u64, from: Value, to: Value| {
         decision(json!({"kind":"drag","x":1,"y":1,"x2":x2,"y2":1,"target":{}}), merged(from, json!({"to":to})))
     };
-    let button = |label: &str| json!({"found":true,"secure":false,"label":label,"role":"button","app":"Safari"});
+    let button =
+        |label: &str| json!({"found":true,"element":"end","secure":false,"label":label,"role":"button","app":"Safari"});
     let mut rows = Vec::new();
     for label in ["Get", "Place it", "Choose", "", "Frobnicate"] {
         rows.push((label, drag(1, button(label), button(label))));
         rows.push((label, drag(900, button(label), button(label))));
     }
     // Pressing and letting go in one place is a click, whatever is there.
-    let text = json!({"found":true,"secure":false,"label":"Legend","role":"web area","app":"Safari"});
+    let text = json!({"found":true,"element":"end","secure":false,"label":"Legend","role":"web area","app":"Safari"});
     rows.push(("on a page", drag(2, text.clone(), text.clone())));
     rows.push(("a short way on a page", drag(12, text.clone(), text)));
     check(&rows, "ask");

@@ -96,7 +96,8 @@
     "label": "Bar",
     "role": "button",
     "secure": false,
-    "app": "Numbers"
+    "app": "Numbers",
+    "element": "el-a1"
    },
    "never": [
     "perform"

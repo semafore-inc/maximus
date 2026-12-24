@@ -1,0 +1,68 @@
+{
+ "name": "rest_of_a_sentence_after_stop_is_not_new",
+ "why": "Stop came in the middle of a sentence. The app says that new speech started only after a full second of quiet.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   }
+  },
+  {
+   "at": 500,
+   "in": {
+    "event": "stop"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 600,
+   "in": {
+    "event": "speech",
+    "state": "partial"
+   },
+   "never": [
+    "capture",
+    "send"
+   ]
+  },
+  {
+   "at": 1500,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "never": [
+    "capture",
+    "send"
+   ]
+  },
+  {
+   "at": 2500,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "event": "asked",
+      "ask": 2
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  }
+ ]
+}

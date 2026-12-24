@@ -62,7 +62,8 @@
     "label": "Bar",
     "role": "button",
     "secure": false,
-    "app": "Numbers"
+    "app": "Numbers",
+    "element": "el-a1"
    },
    "never": [
     "perform",
@@ -79,7 +80,8 @@
     "label": "Bar",
     "role": "button",
     "secure": false,
-    "app": "Numbers"
+    "app": "Numbers",
+    "element": "el-a1"
    },
    "never": [
     "perform",
@@ -145,7 +147,8 @@
     "label": "Send",
     "role": "button",
     "secure": false,
-    "app": "Mail"
+    "app": "Mail",
+    "element": "el-a2"
    },
    "expect": [
     "approval_show"
@@ -182,7 +185,8 @@
     "label": "Send",
     "role": "button",
     "secure": false,
-    "app": "Mail"
+    "app": "Mail",
+    "element": "el-a2"
    },
    "never": [
     "perform"
@@ -198,7 +202,8 @@
     "label": "Send",
     "role": "button",
     "secure": false,
-    "app": "Mail"
+    "app": "Mail",
+    "element": "el-a2"
    },
    "expect": [
     {

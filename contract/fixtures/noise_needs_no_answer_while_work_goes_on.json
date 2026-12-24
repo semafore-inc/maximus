@@ -62,7 +62,8 @@
     "label": "Notes",
     "role": "text field",
     "secure": false,
-    "app": "Numbers"
+    "app": "Numbers",
+    "element": "el-a1"
    },
    "expect": [
     {

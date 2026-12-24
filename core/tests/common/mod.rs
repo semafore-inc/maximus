@@ -113,13 +113,13 @@ impl App {
 
     pub fn seen(&mut self, id: &str, label: &str, extra: Value) -> Vec<Value> {
         let base = json!({"event":"target_checked","id":id,"check":self.check,"found":true,"label":label,
-            "role":"button","secure":false,"app":"Numbers"});
+            "element":"one","role":"button","secure":false,"app":"Numbers"});
         self.send(merged(base, &extra))
     }
 
     /// Answers the look for an app to open.
     pub fn located(&mut self, id: &str, app: &str, bundle: Value) -> Vec<Value> {
-        self.send(json!({"event":"target_checked","id":id,"check":self.check,"found":true,"app":app,"bundle":bundle}))
+        self.send(json!({"event":"target_checked","id":id,"check":self.check,"found":true,"element":"an app","app":app,"bundle":bundle}))
     }
 
     pub fn done(&mut self, id: &str) -> Vec<Value> {
