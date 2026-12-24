@@ -2,16 +2,15 @@
 
 import asyncio
 
-from maximus_e2e.mac import AS_THE_APP, MacOptions
+import pytest
+
 from maximus_e2e.model import FRIDAY, DeskModel
 from maximus_e2e.moments import event, nth, sent, touch
 from maximus_e2e.run import often, play
-from maximus_e2e.serving import HABITS, Options, serve
-
-APP = MacOptions(**AS_THE_APP)
+from maximus_e2e.serving import HABITS, serve
 
 
-def test_a_still_screen_after_a_takeover_does_not_block(run_as_is):
+def test_a_still_screen_after_a_takeover_does_not_block(run):
     """The person moves the mouse while Maximus types. After that nothing on the screen changes."""
 
     async def story(s):
@@ -19,7 +18,7 @@ def test_a_still_screen_after_a_takeover_does_not_block(run_as_is):
         await s.person.say("tell her I will be there on friday")
         await s.finished(12)
 
-    run_as_is(story)
+    run(story)
 
 
 def test_a_long_request_is_kept_alive():
@@ -35,7 +34,7 @@ def test_a_long_request_is_kept_alive():
         await asyncio.sleep(21)
         assert len(s.trace.events("task")) > before
 
-    with serve(Thinking(HABITS["good"]), options=Options()) as server:
+    with serve(Thinking(HABITS["good"])) as server:
         play(server, story)
 
 
@@ -51,28 +50,28 @@ def test_nothing_that_follows_the_hello_gets_lost(server_for):
         await s.reconnect()
         await s.finished(9)
 
-    assert often(server_for("slow", Options()), one, MacOptions()) == 100
+    assert often(server_for("slow"), one) == 100
 
 
-def test_typed_words_that_the_model_ignores_close_the_request(run_as_is):
+def test_typed_words_that_the_model_ignores_close_the_request(run):
     async def story(s):
         s.person.type("yes mum I will turn it red when I leave")
         await s.finished(6)
 
-    run_as_is(story)
+    run(story)
 
 
-def test_a_sentence_may_end_while_offline(run_as_is):
+def test_a_sentence_may_end_while_offline(run):
     async def story(s):
         s.when(nth(sent("maximus.words"), 5), s.cut)
         await s.person.say("make it a bar chart please", word_ms=120)
         await s.reconnect()
         await s.finished(6)  # the core gives up at 10 seconds, with the work half done
 
-    run_as_is(story)
+    run(story)
 
 
-def test_a_done_that_was_lost_is_said_again(run_as_is):
+def test_a_done_that_was_lost_is_said_again(run):
     async def story(s):
         s.when(event("performed"), lambda: s.stall(only_down=True))
         s.person.type("turn it red")  # the result arrives, but nothing comes back
@@ -82,16 +81,16 @@ def test_a_done_that_was_lost_is_said_again(run_as_is):
         await s.reconnect()
         await s.finished(5)
 
-    run_as_is(story, "quick")
+    run(story, "quick")
 
 
-def test_a_takeover_just_before_the_end_does_not_block(run_as_is):
+def test_a_takeover_just_before_the_end_does_not_block(run):
     async def story(s):
         s.when(event("performed"), lambda: s.person.move_pointer(300, 300), 1.6)
         s.person.type("add labels")
         await s.finished(20)
 
-    run_as_is(story, show=2.5)
+    run(story, show=2.5)
 
 
 def test_half_a_message_is_not_offered_for_sending():
@@ -101,8 +100,8 @@ def test_half_a_message_is_not_offered_for_sending():
         await s.until(lambda: s.mac.question or not s.mac.capturing, 20)
         assert s.mac.state["body"] in ("", FRIDAY)
 
-    with serve(DeskModel(HABITS["good"], retypes=True), options=Options()) as server:
-        play(server, story, APP)
+    with serve(DeskModel(HABITS["good"], retypes=True)) as server:
+        play(server, story)
 
 
 def test_side_talk_after_the_work_does_not_block(server_for):
@@ -111,4 +110,81 @@ def test_side_talk_after_the_work_does_not_block(server_for):
         await s.person.say("yes mum I will turn it red when I leave")
         await s.finished(8)
 
-    assert often(server_for("good", Options()), one, APP) == 100
+    assert often(server_for("good"), one) == 100
+
+
+def test_a_resume_that_was_lost_does_not_leave_the_server_paused(run):
+    async def story(s):
+        s.when(event("action"), lambda: s.person.move_pointer(300, 300))
+        s.person.type("make it a bar chart")
+        await s.until(lambda: s.trace.events("user_input"))
+        await asyncio.sleep(0.5)
+        s.stall()  # `takeover` has arrived, and `resume` will not
+        await asyncio.sleep(1.5)
+        s.mac.link.lose()
+        await s.reconnect()
+        await s.finished(6)
+
+    run(story)
+
+
+def test_a_step_is_not_repeated_because_its_picture_comes_late(run):
+    async def story(s):
+        # The picture of the finished message comes while the question shows. The next one comes two seconds later.
+        s.when(lambda e: e.kind == "picture" and s.mac.question, lambda: s.person.answer(True), 0.1)
+        await s.person.say("tell her I will be there on friday and send it")
+        await s.until(lambda: not s.mac.capturing or len(s.trace.effects("approval_show")) > 1, 20)
+
+    here = run(story, every=2.0)
+    assert len(here.trace.effects("approval_show")) == 1
+
+
+@pytest.mark.parametrize("how", ["typed", "spoken"])
+def test_never_mind_takes_the_question_away(run, how):
+    async def story(s):
+        s.person.type("send it")
+        await s.until(lambda: s.mac.question)
+        question = s.mac.question
+        if how == "typed":
+            s.person.type("never mind")
+        else:
+            await s.person.say("never mind")
+        await asyncio.sleep(1)
+        s.person.answer(True, question)
+        await asyncio.sleep(0.5)
+
+    assert run(story, "quick").mac.state["sent"] == ()
+
+
+def test_never_mind_ends_the_typing(run):
+    async def story(s):
+        s.when(touch("Message", "type"), lambda: s.person.type("never mind"))
+        s.person.type("tell her I will be there on friday")
+        await asyncio.sleep(2)
+
+    assert run(story, "quick").mac.state["body"] != FRIDAY
+
+
+def test_side_talk_that_ends_while_offline_does_not_block(run):
+    async def story(s):
+        s.person.type("make it a line chart")
+        await s.finished(8)
+        s.when(event("speech", state="ended"), s.cut)
+        s.person.type("turn it red")
+        await s.person.say("Hey Sam, did you delete it")
+        await asyncio.sleep(0.5)
+        await s.reconnect()
+        await s.finished(12)
+
+    run(story)
+
+
+def test_new_words_are_not_forgotten_when_an_old_sentence_ends(server_for):
+    async def one(s):
+        s.when(nth(sent("maximus.words"), 1), s.person.stop)
+        s.when(sent("maximus.words", final=True), lambda: s.person.type("make it a bar chart"))
+        await s.person.say("turn it red", word_ms=60)
+        await s.until(lambda: s.mac.capturing)
+        await s.finished(8)
+
+    assert often(server_for("good"), one) == 100

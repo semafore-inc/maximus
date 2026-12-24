@@ -4,11 +4,10 @@ import asyncio
 
 import pytest
 
-from maximus_e2e.mac import MacOptions
 from maximus_e2e.model import FRIDAY
 from maximus_e2e.moments import event, touch
 
-QUICK_WATCH = MacOptions(watch=0.1)
+QUICK_WATCH = {"watch": 0.1}
 TOLD = ("priya@example.com", "Spring bookings", FRIDAY)
 
 
@@ -68,7 +67,7 @@ def test_a_question_waits_as_long_as_it_takes(run):
     assert here.mac.state["sent"] == (TOLD,)
 
 
-@pytest.mark.parametrize("options", [None, QUICK_WATCH], ids=["not noticed yet", "noticed"])
+@pytest.mark.parametrize("options", [{}, QUICK_WATCH], ids=["not noticed yet", "noticed"])
 def test_a_changed_recipient_is_asked_about_again(run, options):
     async def story(s):
         await ask_to_send(s)
@@ -82,7 +81,7 @@ def test_a_changed_recipient_is_asked_about_again(run, options):
         s.person.answer(True)
         await s.finished()
 
-    here = run(story, options=options)
+    here = run(story, **options)
     assert here.mac.state["sent"] == (("sam@example.com", *TOLD[1:]),)
 
 

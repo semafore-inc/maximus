@@ -162,7 +162,7 @@ def test_a_real_server_whose_model_never_answers(run):
         await s.person.say("make it a bar chart")
         await s.finished(12)
 
-    here = run(story, model="silent", options=MacOptions(settings={"request_idle_ms": 3000}))
+    here = run(story, model="silent", settings={"request_idle_ms": 3000})
     assert not here.trace.of("touch")
 
 

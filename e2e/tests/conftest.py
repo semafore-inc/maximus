@@ -6,42 +6,32 @@ from typing import Any
 
 import pytest
 
-from maximus_e2e.mac import AS_THE_APP, MacOptions
+from maximus_e2e.mac import MacOptions
 from maximus_e2e.run import Stage, Story, play
-from maximus_e2e.serving import PATIENT, Options, Server, serve
+from maximus_e2e.serving import Server, serve
 
 Play = Callable[..., Stage]
 
 
 @pytest.fixture(scope="session")
-def server_for() -> Iterator[Callable[..., Server]]:
+def server_for() -> Iterator[Callable[[str], Server]]:
     """The server whose fake model has these habits."""
     with ExitStack() as running:
-        servers: dict[tuple[str, Options], Server] = {}
+        servers: dict[str, Server] = {}
 
-        def get(model: str, options: Options = PATIENT) -> Server:
-            if (model, options) not in servers:
-                servers[model, options] = running.enter_context(serve(model, options=options))
-            return servers[model, options]
+        def get(model: str) -> Server:
+            if model not in servers:
+                servers[model] = running.enter_context(serve(model))
+            return servers[model]
 
         yield get
 
 
 @pytest.fixture
-def run(server_for: Callable[..., Server]) -> Play:
-    """Plays a story, and checks every rule at its end."""
-
-    def go(story: Story, model: str = "good", options: MacOptions | None = None) -> Stage:
-        return play(server_for(model), story, options)
-
-    return go
-
-
-@pytest.fixture
-def run_as_is(server_for: Callable[..., Server]) -> Play:
-    """The same, without anything that works around a known fault."""
+def run(server_for: Callable[[str], Server]) -> Play:
+    """Plays a story, and checks every rule at its end. ``options`` are those of the simulated Mac."""
 
     def go(story: Story, model: str = "good", **options: Any) -> Stage:
-        return play(server_for(model, Options()), story, MacOptions(**AS_THE_APP, **options))
+        return play(server_for(model), story, MacOptions(**options))
 
     return go

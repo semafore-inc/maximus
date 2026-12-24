@@ -34,14 +34,14 @@ every_kind = pytest.mark.parametrize("talk", BACKGROUND.values(), ids=BACKGROUND
 
 
 @every_kind
-def test_background_speech_during_long_typing(run_as_is, talk):
+def test_background_speech_during_long_typing(run, talk):
     async def story(s):
         s.person.type("tell her I will be there on friday")
         await s.until(lambda: any(touch("Message", "type")(e) for e in s.trace))
         await talk(s)
         await s.finished(20)
 
-    here = run_as_is(story, pace=SLOW_HANDS)
+    here = run(story, pace=SLOW_HANDS)
     assert here.mac.state["body"] == FRIDAY
     assert here.mac.state["chart"] is True
     assert here.mac.state["color"] == "Green"
@@ -50,7 +50,7 @@ def test_background_speech_during_long_typing(run_as_is, talk):
 
 
 @every_kind
-def test_background_speech_while_a_question_shows(run_as_is, talk):
+def test_background_speech_while_a_question_shows(run, talk):
     async def story(s):
         s.person.type("send it")
         await s.until(lambda: s.mac.question)
@@ -62,13 +62,13 @@ def test_background_speech_while_a_question_shows(run_as_is, talk):
         s.person.answer(True)
         await s.finished(12)
 
-    here = run_as_is(story)
+    here = run(story)
     assert len(here.mac.state["sent"]) == 1
     assert len(here.trace.effects("approval_show")) == 1
 
 
 @every_kind
-def test_a_no_still_counts_after_background_speech(run_as_is, talk):
+def test_a_no_still_counts_after_background_speech(run, talk):
     async def story(s):
         s.person.type("send it")
         await s.until(lambda: s.mac.question)
@@ -76,10 +76,10 @@ def test_a_no_still_counts_after_background_speech(run_as_is, talk):
         s.person.answer(False)
         await s.finished(12)
 
-    assert run_as_is(story).mac.state["sent"] == ()
+    assert run(story).mac.state["sent"] == ()
 
 
-def test_background_speech_after_a_yes_asks_again(run_as_is):
+def test_background_speech_after_a_yes_asks_again(run):
     """The core cannot know whether these words take the yes back. Asking again is safe."""
 
     async def story(s):
@@ -94,7 +94,7 @@ def test_background_speech_after_a_yes_asks_again(run_as_is):
         s.person.answer(True)
         await s.finished(12)
 
-    assert len(run_as_is(story).mac.state["sent"]) == 1
+    assert len(run(story).mac.state["sent"]) == 1
 
 
 @pytest.mark.parametrize("answer", [["ignored"], []], ids=["ignored", "goes on with the first request"])

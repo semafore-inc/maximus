@@ -187,12 +187,12 @@ def play(server: Server, story: Story, options: MacOptions | None = None) -> Sta
     return asyncio.run(main())
 
 
-def often(server: Server, story: Story, options: MacOptions, times: int = 100) -> int:
+def often(server: Server, story: Story, times: int = 100) -> int:
     """Plays a story many times, a little apart. Returns how many came to an end. For faults that need bad luck."""
 
     async def one(number: int) -> int:
         await asyncio.sleep(number * 0.013)
-        async with stage(server, options) as s:
+        async with stage(server) as s:
             try:
                 await story(s)
             except TimeoutError:

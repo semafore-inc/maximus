@@ -38,14 +38,6 @@ class MacOptions:
     #: The least time between two pictures, in seconds. The server's own limit counts as well.
     every: float = 0.0
     start: State = field(default_factory=lambda: dict(desktop.START))
-    #: After a reconnection, say the last words again. Neither the contract nor the Mac app asks for this. Without it
-    #: the server may never hear that a sentence ended, see tests/test_faults.py. It is on elsewhere so that this
-    #: known fault does not hide others.
-    repeat_words: bool = False
-
-
-#: Exactly what the contract asks for and what the Mac app does.
-AS_THE_APP: dict[str, Any] = {"repeat_words": False}
 
 
 class Mac:
@@ -67,8 +59,6 @@ class Mac:
         self.pictures = 0
         self.resumed: bool | None = None
         self._resume: str | None = None
-        self._last_words: dict[str, tuple[float, dict[str, Any]]] = {}  # by utterance, with the time
-        self._lost_at = 0.0
         self._zero = time.monotonic()
         self._waiting: deque[dict[str, Any]] = deque()
         self._handling = False
@@ -235,7 +225,6 @@ class Mac:
         self.tell({"event": "connection", "up": True, **resume})
 
     def _lost(self) -> None:
-        self._lost_at = self.now()
         self._cancel_pictures()
         self.trace.add(self.now(), "link", {"up": False})
         self.tell({"event": "connection", "up": False})
@@ -248,16 +237,9 @@ class Mac:
             data = dict(data)
             self._resume = data.pop("resume", None)
             self.resumed = data.get("resumed") is True
-            if self.options.repeat_words and self.resumed:
-                self._say_again()
         names = {"task": "task", "action": "action", "say": "say", "ready": "ready"}
         if name := names.get(topic.removeprefix("maximus.")):
             self.tell({"event": name, "message": data})
-
-    def _say_again(self) -> None:
-        for at, words in self._last_words.values():
-            if at > self._lost_at - 5000 and words["epoch"] == self.epoch:
-                self.send("maximus.words", words)
 
     def send(self, track: str, payload: dict[str, Any]) -> None:
         """Sends a message to the server."""
@@ -268,8 +250,6 @@ class Mac:
     def send_own(self, track: str, **fields: Any) -> None:
         """Sends one of the few messages that the app writes itself. They are not kept while offline."""
         payload = {"v": 1, "epoch": self.epoch, **fields}
-        if track == "maximus.words":
-            self._last_words[fields["utterance"]] = (self.now(), payload)
         if self.link.up:
             self.send(track, payload)
 

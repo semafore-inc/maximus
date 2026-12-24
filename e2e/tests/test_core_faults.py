@@ -221,7 +221,7 @@ def test_a_late_piece_of_speech_after_stop_changes_nothing():
     go(done, story)
 
 
-def test_the_screen_stays_off_after_a_long_time_without_a_connection(run_as_is):
+def test_the_screen_stays_off_after_a_long_time_without_a_connection(run):
     """The real server still knows the request. The person has long gone on with something else."""
 
     async def story(s):
@@ -233,6 +233,6 @@ def test_the_screen_stays_off_after_a_long_time_without_a_connection(run_as_is):
         await asyncio.sleep(1.5)
         assert not s.mac.capturing
 
-    here = run_as_is(story, settings=QUICKLY_BORED.settings)
+    here = run(story, settings=QUICKLY_BORED.settings)
     lost = next(e.number for e in here.trace.of("link") if not e.data["up"])
     assert not [e for e in here.trace.effects("capture") if e.data["on"] and e.number > lost]
