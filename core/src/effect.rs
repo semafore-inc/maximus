@@ -76,7 +76,7 @@ impl Why {
             Self::Offline => "No connection. Your screen is not being sent",
             Self::NotReady => "Waiting for the server. Your screen is not being sent",
             Self::Unsupported => "This server has no live view. It sees your screen only while it works on a request",
-            Self::Silent => "The server went silent, so the live view stopped. Ask for something to start it again",
+            Self::Silent => "The server does not answer, so the live view is off. Ask for something to start it",
         }
     }
 }

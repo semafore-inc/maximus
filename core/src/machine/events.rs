@@ -202,7 +202,6 @@ impl Core {
             // bring it back.
             self.settle_overdue();
             self.expire_live_view();
-            self.note_silence();
         }
         // A second connection without news of a loss means that the first one was lost.
         if self.online && (!up || self.linked) {
@@ -223,7 +222,7 @@ impl Core {
     }
 
     /// Settles what was lost with the connection. If nothing is left, the person has to ask again.
-    pub(super) fn settle_lost(&mut self, reason: &str, settle: impl Fn(&mut Asks, u64, u64)) {
+    fn settle_lost(&mut self, reason: &str, settle: impl Fn(&mut Asks, u64, u64)) {
         let was_open = self.asks.is_open();
         settle(&mut self.asks, self.now, self.settings.request_idle_ms);
         self.drop_settled(reason);

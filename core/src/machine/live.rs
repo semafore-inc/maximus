@@ -18,10 +18,10 @@ const MAX_PLACE: usize = 200;
 
 #[derive(Debug, Default)]
 pub(super) struct Live {
-    /// The person paused every picture.
-    paused: bool,
-    /// The screen is locked or asleep.
-    away: bool,
+    /// The person paused every picture. Not set until the app said so or not.
+    paused: Option<bool>,
+    /// The screen is locked or asleep. Not set until the app said so or not.
+    away: Option<bool>,
     /// The server on this connection knows the live view. Not set until it said so or not.
     known: Option<bool>,
     /// The most pictures a second that it wants.
@@ -40,7 +40,7 @@ pub(super) struct Live {
 impl Live {
     /// No picture may leave the computer, not even for a request.
     pub(super) fn is_blocked(&self) -> bool {
-        self.paused || self.away
+        self.paused == Some(true) || self.away == Some(true)
     }
 
     pub(super) fn is_known(&self) -> bool {
@@ -77,7 +77,7 @@ impl Live {
 
     pub(super) fn meet(&mut self, ready: &Value) {
         self.known = Some(ready.get("live") == Some(&Value::Bool(true)));
-        self.server_rate = rate(ready);
+        self.server_rate = rate(ready).or(self.server_rate);
     }
 
     pub(super) fn report(&mut self, frame: u64, now: u64) {
@@ -112,9 +112,11 @@ impl Live {
     /// Why the live view does not run, although the person chose it.
     fn why_not(&self, online: bool) -> Option<Why> {
         match self.known {
-            _ if self.paused => Some(Why::Paused),
-            _ if self.away => Some(Why::Unavailable),
+            _ if self.paused == Some(true) => Some(Why::Paused),
+            _ if self.away == Some(true) => Some(Why::Unavailable),
             _ if !online => Some(Why::Offline),
+            // A new core does not know whether the screen is locked, or whether the person paused before.
+            _ if self.paused.is_none() || self.away.is_none() => Some(Why::NotReady),
             None => Some(Why::NotReady),
             Some(false) => Some(Why::Unsupported),
             Some(true) => self.lapsed.then_some(Why::Silent),
@@ -173,14 +175,14 @@ impl Core {
 
     /// The person paused, or the screen is locked, asleep or back. What cannot be understood counts as away.
     pub(super) fn screen(&mut self, event: &Value) {
-        let paused = event.get("paused").map_or(self.live.paused, |paused| paused != &Value::Bool(false));
-        let away = event.get("available").map_or(self.live.away, |available| available != &Value::Bool(true));
-        let goes_away = (paused && !self.live.paused) || (away && !self.live.away);
-        self.live.paused = paused;
-        self.live.away = away;
-        if goes_away {
+        let before = [self.live.paused, self.live.away];
+        self.live.paused = event.get("paused").map(|paused| paused != &Value::Bool(false)).or(self.live.paused);
+        self.live.away = event.get("available").map(|available| available != &Value::Bool(true)).or(self.live.away);
+        let after = [self.live.paused, self.live.away];
+        if before.iter().zip(after).any(|(before, after)| after == Some(true) && *before != after) {
             // Nobody can see what a step does now, and what was asked before is not picked up again later.
-            self.settle_lost("screen_off", |asks, _, _| asks.settle_all());
+            self.asks.settle_all();
+            self.drop_settled("screen_off");
             self.live.forget_pictures();
             self.look_again();
         }

@@ -52,14 +52,14 @@ turned down then.
 | The person pauses, or the screen is locked or goes to sleep, see `screen` | Every `ask` |
 | `maximus.ready` with `resumed` false, whatever its `epoch` | Every `ask`, except one that the new connection carried in full: typed while there was no connection, or begun after it came up |
 
-**Silence** is the time since the server last gave a sign of life. It counts while `capture` is on for a request, and
-while a reachable server leaves open only words that do not show the screen, see below. It starts at zero when `typed`
-or `resume` turns `capture` on, or would if the live view had not. Spoken words do not start it again, because a noise
-can sound like speech. A sign of life is a `maximus.task` or `maximus.action` for an unsettled `ask`, or a
-`maximus.say` with the current `epoch` while the time counts. A new connection is none: the time stops while there is
-no connection, and then goes on from where it was. Nothing the person does is one either, and nothing else pauses the
-time, not even an approval or a takeover. While a request is open, the server therefore repeats its `maximus.task` at
-least every 20 seconds, and sends it soon after a new connection.
+**Silence** is the time since the server last gave a sign of life. It counts while `capture` is on for a request, or
+would be without a pause or a locked screen, and while a reachable server leaves open only words that do not show the
+screen, see below. It starts at zero when `typed` or `resume` turns `capture` on, or would if the live view had not.
+Spoken words do not start it again, because a noise can sound like speech. A sign of life is a `maximus.task` or
+`maximus.action` for an unsettled `ask`, or a `maximus.say` with the current `epoch` while the time counts. A new
+connection is none: the time stops while there is no connection, and then goes on from where it was. Nothing the person
+does is one either, and nothing else pauses the time, not even an approval or a takeover. While a request is open, the
+server therefore repeats its `maximus.task` at least every 20 seconds, and sends it soon after a new connection.
 
 **After such a silence, spoken words alone do not show the screen.** Once a request has closed after a silence of
 `request_idle_ms` or more, the server counts as unreachable. It counts as reachable again with any `maximus.task` or
@@ -93,6 +93,11 @@ as unreachable too, until it answers the next words.
 The person chooses in `settings` what the server may see. `view` is `request`, as above, or `live`: pictures are also
 sent before, between and during requests, and while a step is carried out. Nothing from the server can choose it.
 
+The core takes a missing `view` as `request`, so that an app that does not know the live view never sends more than it
+says. The app gives `view` when it makes the core. In a new installation its choice is `live`, but it gives `live` only
+after the person has finished the setup, which shows this choice in plain words. Somebody who used Maximus before there
+was a live view is asked once, and stays with `request` until they choose.
+
 **The live view alone starts nothing.** It opens no request and raises no `ask`. While no request is open, the core
 runs nothing from the server, as always, and the server sends nothing because of a picture except `maximus.seen`. Every
 rule about `ask`, `rev`, `epoch`, `frame`, approvals and takeover stays as it is.
@@ -103,9 +108,10 @@ rule about `ask`, `rev`, `epoch`, `frame`, approvals and takeover stays as it is
 - The connection is up, and on this connection the server sent `maximus.ready` with `live` true. A server that does not
   know the live view leaves it out, and an app that does not know it never sends `view`. Either way everything stays as
   without it.
-- The person has not paused, and the screen is not locked or asleep, see `screen` below. These also stop the pictures
-  for a request, and settle every `ask`. An `ask` made meanwhile is sent and can be answered, but shows no picture
-  until both are over. After that, an action must be based on a `frame` reported since then.
+- The person has not paused, and the screen is not locked or asleep. The app has said both with `screen` since the core
+  was made, because a new core cannot know them. These also stop the pictures for a request, and settle every `ask`. An
+  `ask` made meanwhile is sent and can be answered, but shows no picture until both are over. After that, an action
+  must be based on a `frame` reported since then.
 - It did not stop for a silence, or the server has answered since.
 
 **Silence between requests.** The server has nothing to report then, so it confirms the pictures instead. It sends
@@ -115,8 +121,8 @@ behind for `live_wait_ms`.
 
 - The number of the newest picture that the core knows of sets this time to zero, however often it comes. The number of
   an older one sets it to the age of the first picture after it, if that is less. A number that is higher than the
-  newest, or not higher than an older one that was confirmed before, changes nothing. Neither does a message with
-  another `epoch`.
+  newest, or not higher than an older one that was confirmed before, changes nothing. Neither does the number of a
+  picture from before a pause, a locked screen or a lost connection, or a message with another `epoch`.
 - The time counts while the live view runs. It stops when that stops, and then goes on from where it was. So neither a
   new connection, nor a pause, nor choosing `view` again gives a silent server more.
 - `maximus.seen` is no sign of life for a request, and `maximus.task` confirms no picture. During a request, both times
@@ -138,8 +144,9 @@ no picture while it cannot show it. Hidden apps and the windows of Maximus are l
 request. The app may always send less than `capture` allows, for example at a password field.
 
 **Pictures a second.** `rate` in `capture` is the most that the app sends in the live view. It is the lower one of the
-person's `live_rate` and the `rate` that the server last gave in `maximus.ready` or `maximus.seen`. So each side can
-only ask for fewer. How a picture is encoded, whole, as changed areas or as video, is not part of these rules.
+person's `live_rate` and the `rate` that the server last gave on this connection, in `maximus.ready` or `maximus.seen`.
+So each side can only ask for fewer. How a picture is encoded, whole, as changed areas or as video, is not part of
+these rules.
 
 **Nothing is stored.** The server may keep the pictures of the last 10 seconds, in memory only, to see what changed,
 such as a message that vanished. It never writes a picture, or what it read in one, to a disk or a log. It deletes what
@@ -181,11 +188,11 @@ and at the end of the session. It throws away a picture that arrives after that 
 
 - Until the first `connection` event, the core takes the connection as up. If there is none yet, the app says so first.
   If the first event is `up`, nothing was lost before it, and that connection carries what was asked before in full.
-- When Stop, silence, a connection or `maximus.ready` settles words that are still being spoken, or finds them settled
-  already, they no longer count as speech. The person has to start again.
-- Text that is settled before it could be sent is never sent. `bar` says that the person must ask again if a connection,
-  `maximus.ready` or a silent server settles the last `ask`, and if typed text got no answer in time and nothing else is
-  open.
+- When Stop, silence, a pause, a locked screen, a connection or `maximus.ready` settles words that are still being
+  spoken, or finds them settled already, they no longer count as speech. The person has to start again.
+- Text that is settled before it could be sent is never sent. `bar` says that the person must ask again if a
+  connection, `maximus.ready` or a silent server settles the last `ask`, and if typed text got no answer in time and
+  nothing else is open. It does not say so after Stop, a pause or a locked screen.
 - After `maximus.hello`, the core sends `asked` again for every unsettled `ask` that was spoken or came from `resume`.
   The server ignores a number it already has. Text that was lost on its way is not sent again.
 - `asked` has an optional `from`: `speech` or `resume`, the same each time it is sent. After `resume`, no words follow,
@@ -334,7 +341,7 @@ void maximus_core_free(maximus_core *core);
 | `performed` | `id`, `ok`, optional `reason`. Optional `partial`: true if some of it was already carried out. The result is then `unknown`. Optional `frame`: the number of the last picture that was taken before the step's input ended, for the `maximus.result`. The core never passes on a higher number than the newest one from a `frame` event |
 | `frame` | `frame`, `display` |
 | `seen` | `message`: the `maximus.seen` message |
-| `screen` | Optional `paused`: whether the person paused the pictures. Optional `available`: false while the screen is locked or asleep. Send it before the computer sleeps. One that is left out stays as it was. `paused` counts as true unless it is false, and `available` as false unless it is true |
+| `screen` | Optional `paused`: whether the person paused the pictures. Optional `available`: false while the screen is locked or asleep. Send both before the first `connection` of every core, also of one that replaces a failed core, and keep a pause when the app starts again. Send `available` false before the computer sleeps. One that is left out stays as it was. `paused` counts as true unless it is false, and `available` as false unless it is true |
 | `user_input` | `source`: `mouse` or `key`. Never sent for the app's own input |
 | `speech` | `state`: `started`, `partial` or `ended`. Always send `started` first. A `partial` alone changes nothing, so one that arrives late does no harm. After `stop`, speech counts as new only after a full second of quiet, so the app sends no `started` before that |
 | `typed` | `text`: what the person typed to Maximus. Starts or steers a request, as speech does. It is not a takeover |
@@ -356,7 +363,7 @@ void maximus_core_free(maximus_core *core);
 | `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs |
 | `approval_hide` | `approval` |
 | `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused`, `offline` or `failed`, and `text` |
-| `capture` | `on`. With `on` true also `view`: `live` or `request`, and what to show while it is on: `text`, and `to` if the app named the place. With `view` `live` also `rate`. Optional `why`, only if the person chose `live` and it does not run: `offline`, `not_ready`, `unsupported`, `paused`, `unavailable` or `silent`, with a `text` that says so. The effect comes again when any of these changes, also with the same `on` |
+| `capture` | `on`. With `on` true also `view`: `live` or `request`, and what to show while it is on: `text`, and `to` if the app named the place. With `view` `live` also `rate`. Optional `why`, only if the person chose `live` and it does not run: `offline`, `not_ready`, `unsupported`, `paused`, `unavailable` or `silent`. With `on` false, `text` then says why nothing is sent. The effect comes again when any of these changes, also with the same `on` |
 | `send` | `track`, `payload` |
 | `wake` | `at_ms` |
 | `epoch` | `epoch`. Sent when the core starts and whenever the number changes |
@@ -385,9 +392,10 @@ Only a failed core uses the state `failed`. The app then hides approvals and dra
 core and a new connection. A new core remembers no action names, so nothing from the old connection may reach it.
 
 The app sends `maximus.pointer`, `maximus.screen` and `maximus.words` directly, marked with the number from the latest
-`epoch` effect. The core sends one `maximus.pointer` itself each time `capture` goes on, with the last place the app told
-it and `at` from that moment, so that "this one" works for a pointer that was already at rest. `now_ms` is therefore the
-clock that `at` uses. The app keeps `resume` in memory and never shows it to anything but the core.
+`epoch` effect. The core sends one `maximus.pointer` itself each time `capture` goes on, with the last place the app
+told it and `at` from that moment, so that "this one" works for a pointer that was already at rest. `now_ms` is
+therefore the clock that `at` uses. It has to go on while the computer sleeps, or everything that should run out waits
+as well. The app keeps `resume` in memory and never shows it to anything but the core.
 
 ### Approvals
 
@@ -485,7 +493,7 @@ These are starting points to adjust in testing. Named ones are sent to the core 
 | Close a request that gets no answer | `request_wait_ms` | 10000 |
 | Close a request when the server goes silent | `request_idle_ms` | 60000 |
 | Approval | | The button only, not voice |
-| Send the screen: `request`, or `live` for the live view | `view` | `request` |
+| Send the screen: `request`, or `live` for the live view | `view` | `request` in the core. The app gives `live` after the setup of a new installation |
 | The most pictures a second in the live view, 1 to 30 | `live_rate` | 10 |
-| Stop the live view when the server confirms no picture | `live_wait_ms` | 15000 |
+| Stop the live view when the server confirms no picture, at least 10000 | `live_wait_ms` | 15000 |
 | Where it runs | | Nothing chosen in advance |

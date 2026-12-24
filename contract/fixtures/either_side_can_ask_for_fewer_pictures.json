@@ -9,6 +9,14 @@
   {
    "at": 0,
    "in": {
+    "event": "screen",
+    "paused": false,
+    "available": true
+   }
+  },
+  {
+   "at": 0,
+   "in": {
     "event": "connection",
     "up": true,
     "to": "maximus.example.com"

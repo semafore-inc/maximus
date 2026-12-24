@@ -21,6 +21,7 @@ fn ready(app: &mut App) -> Vec<Value> {
 fn live() -> App {
     let mut app = App::new();
     app.core = Core::new(r#"{"view":"live"}"#);
+    app.send(json!({"event":"screen","paused":false,"available":true}));
     app.send(json!({"event":"connection","up":true,"to":"example.com"}));
     assert!(is_live(&ready(&mut app)));
     app
@@ -160,6 +161,7 @@ fn during_a_request_both_times_count() {
     let effects = tick(&mut app, start + WAIT);
     let told = find(&effects, "capture").unwrap();
     assert_eq!((&told["on"], &told["view"]), (&json!(true), &json!("request")), "the request goes on");
+    assert!(!has(&effects, "bar"), "it still has its time to answer the request");
     // It is there, so it can have the live view again with its next word.
     assert!(is_live(&app.task(1, 1, "working")));
     app.now += WAIT;
@@ -174,6 +176,7 @@ fn during_a_request_both_times_count() {
 fn a_step_that_counts_brings_it_back_and_another_does_not() {
     let mut app = App::new();
     app.core = Core::new(r#"{"view":"live"}"#);
+    app.send(json!({"event":"screen","paused":false,"available":true}));
     app.typed("please");
     app.task(1, 1, "working");
     app.send(json!({"event":"connection","up":true}));
@@ -300,6 +303,109 @@ fn a_flood_of_pictures_does_no_harm() {
     }
     app.at(start + 14_000, json!({"event":"seen","message":{"v":1,"epoch":1,"frame":5}}));
     stops_at(&mut app, start + WAIT);
+}
+
+/// Until the app has said both, the screen could be locked, or paused since the last time.
+#[test]
+fn a_new_core_waits_to_hear_about_the_screen() {
+    for first in ["paused", "available"] {
+        let mut app = App::new();
+        app.core = Core::new(r#"{"view":"live"}"#);
+        app.send(json!({"event":"connection","up":true}));
+        assert!(!is_live(&ready(&mut app)));
+        let (second, value) = if first == "paused" { ("available", true) } else { ("paused", false) };
+        assert!(!is_live(&screen(&mut app, first, json!(!value))));
+        assert!(is_live(&screen(&mut app, second, json!(value))));
+    }
+}
+
+#[test]
+fn a_server_that_confirms_in_time_keeps_the_shortest_wait() {
+    let mut app = live();
+    app.send(json!({"event":"settings","settings":{"live_wait_ms":1}}));
+    for number in 1..50 {
+        frame(&mut app, number);
+        app.now += 5_000;
+        assert!(!has(&seen(&mut app, number), "capture"));
+    }
+}
+
+/// Its number says nothing about what the server gets now.
+#[test]
+fn a_picture_from_before_a_pause_confirms_nothing() {
+    let mut app = live();
+    let start = app.now;
+    frame(&mut app, 1);
+    app.now = start + 9_999;
+    screen(&mut app, "paused", json!(true));
+    screen(&mut app, "paused", json!(false));
+    let again = app.now;
+    seen(&mut app, 1);
+    stops_at(&mut app, again + WAIT - 10_000);
+}
+
+#[test]
+fn a_number_that_was_not_reported_changes_nothing() {
+    let mut app = live();
+    frame(&mut app, 1);
+    seen(&mut app, 9);
+    app.now += 8_000;
+    frame(&mut app, 2);
+    let second = app.now;
+    app.now += 1_000;
+    seen(&mut app, 1);
+    stops_at(&mut app, second + WAIT);
+}
+
+#[test]
+fn what_the_server_wants_holds_for_its_connection() {
+    let rate = |effects: &[Value]| find(effects, "capture").map(|c| c["rate"].clone());
+    let mut app = live();
+    let wish = json!({"event":"seen","message":{"v":1,"epoch":1,"rate":3}});
+    assert_eq!(rate(&app.send(wish)), Some(json!(3)));
+    // The same server says hello again, without a new wish. It is told about the pictures again.
+    let effects = ready(&mut app);
+    assert!(!has(&effects, "capture"));
+    assert!(effects.iter().any(|e| e["track"] == "maximus.view" && e["payload"]["view"] == "live"));
+    app.send(json!({"event":"connection","up":true}));
+    assert_eq!(rate(&ready(&mut app)), Some(json!(10)));
+}
+
+/// The computer slept, so no tick came in time.
+#[test]
+fn a_late_connection_does_not_hide_the_silence() {
+    let mut app = live();
+    app.now += WAIT;
+    app.send(json!({"event":"connection","up":true}));
+    // The server is known to be away before it says anything new.
+    assert!(!has(&app.send(json!({"event":"speech","state":"started"})), "capture"));
+}
+
+/// The pictures were on already, but not for this.
+#[test]
+fn typed_text_gets_its_full_time_during_the_live_view() {
+    let mut app = live();
+    frame(&mut app, 1);
+    for _ in 0..5 {
+        noise(&mut app);
+        app.now += 10_500;
+        assert!(!has(&seen(&mut app, 1), "capture"));
+    }
+    app.typed("please");
+    app.now += 10_500;
+    // Together that would be a silence of a minute.
+    assert!(!has(&seen(&mut app, 1), "capture"));
+}
+
+/// It was the person who ended it, so nothing went wrong.
+#[test]
+fn a_pause_does_not_say_that_something_failed() {
+    let mut app = live();
+    app.typed("please");
+    app.task(1, 1, "working");
+    let effects = screen(&mut app, "paused", json!(true));
+    let bar = find(&effects, "bar").unwrap();
+    assert_eq!((&bar["state"], &bar["text"]), (&json!("idle"), &json!("")));
 }
 
 fn from_a_dead_server() -> impl Strategy<Value = Value> {

@@ -23,7 +23,8 @@ pub struct Settings {
     pub view: View,
     /// The most pictures a second while it is.
     pub live_rate: u64,
-    /// How long the live view goes on when the server does not confirm what it saw.
+    /// How long the live view goes on when the server does not confirm what it saw. It does so every 5 seconds, and one
+    /// that comes late must not stop it.
     pub live_wait_ms: u64,
 }
 
@@ -54,7 +55,7 @@ impl Settings {
             request_idle_ms: number("request_idle_ms").map_or(self.request_idle_ms, |v| v.clamp(1_000, 600_000)),
             view: given.get("view").map_or(self.view, |v| if v == "live" { View::Live } else { View::Request }),
             live_rate: number("live_rate").map_or(self.live_rate, |v| v.clamp(1, MAX_RATE)),
-            live_wait_ms: number("live_wait_ms").map_or(self.live_wait_ms, |v| v.clamp(5_000, 60_000)),
+            live_wait_ms: number("live_wait_ms").map_or(self.live_wait_ms, |v| v.clamp(10_000, 60_000)),
         }
     }
 }
@@ -75,7 +76,7 @@ mod tests {
         assert_eq!(base.changed_by(&json!({"request_idle_ms": 0})).request_idle_ms, 1_000);
         assert_eq!(base.changed_by(&json!({"live_rate": 0})).live_rate, 1);
         assert_eq!(base.changed_by(&json!({"live_rate": 1000})).live_rate, 30);
-        assert_eq!(base.changed_by(&json!({"live_wait_ms": 0})).live_wait_ms, 5_000);
+        assert_eq!(base.changed_by(&json!({"live_wait_ms": 0})).live_wait_ms, 10_000);
         assert_eq!(base.changed_by(&json!({"live_wait_ms": u64::MAX})).live_wait_ms, 60_000);
     }
 

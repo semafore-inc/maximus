@@ -11,6 +11,8 @@ pub struct Live {
     wait_ms: u64,
     paused: bool,
     unavailable: bool,
+    /// The app said both of these at least once.
+    told: [bool; 2],
     offline: bool,
     /// What the server said on this connection, once it said anything.
     known: Option<bool>,
@@ -31,6 +33,7 @@ impl Default for Live {
             wait_ms: 15_000,
             paused: false,
             unavailable: false,
+            told: [false; 2],
             offline: false,
             known: None,
             server_rate: MOST,
@@ -58,7 +61,7 @@ impl Live {
             (self.paused, "paused"),
             (self.unavailable, "unavailable"),
             (self.offline, "offline"),
-            (self.known.is_none(), "not_ready"),
+            (self.known.is_none() || self.told != [true; 2], "not_ready"),
             (self.known == Some(false), "unsupported"),
             (self.stopped, "silent"),
         ];
@@ -95,17 +98,19 @@ impl Live {
 
     pub fn on_ready(&mut self, message: &Value) {
         self.known = Some(message["live"] == true);
-        self.server_rate = message["rate"].as_u64().unwrap_or(MOST).clamp(1, MOST);
+        if let Some(rate) = message["rate"].as_u64() {
+            self.server_rate = rate.clamp(1, MOST);
+        }
     }
 
     pub fn on_lost(&mut self) {
-        (self.offline, self.known) = (true, None);
+        (self.offline, self.known, self.server_rate) = (true, None, MOST);
         self.pictures.clear();
         self.confirmed = None;
     }
 
     pub fn on_up(&mut self) {
-        (self.offline, self.known) = (false, None);
+        (self.offline, self.known, self.server_rate) = (false, None, MOST);
     }
 
     /// True if the person paused or the screen went away just now.
@@ -113,9 +118,11 @@ impl Live {
         let before = (self.paused, self.unavailable);
         if let Some(paused) = event.get("paused") {
             self.paused = paused != false;
+            self.told[0] = true;
         }
         if let Some(available) = event.get("available") {
             self.unavailable = available != true;
+            self.told[1] = true;
         }
         let gone = self.paused && !before.0 || self.unavailable && !before.1;
         if gone {

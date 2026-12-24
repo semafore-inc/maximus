@@ -431,7 +431,7 @@ proptest! {
     ) {
         let (mut app, mut witness, mut open, mut looked) = (App::new(), Witness::new(), Value::Null, Value::Null);
         // In half of them, the person chose the live view.
-        for start in [json!({"event":"connection","up":true}), json!({"event":"settings","settings":{"view":if live { "live" } else { "request" }}}),
+        for start in [json!({"event":"screen","paused":false,"available":true}), json!({"event":"connection","up":true}), json!({"event":"settings","settings":{"view":if live { "live" } else { "request" }}}),
             json!({"event":"ready","message":{"v":1,"resumed":true,"live":true}})] {
             witness.before(&start, 0);
             let effects = app.at(0, start.clone());

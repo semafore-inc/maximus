@@ -1,0 +1,83 @@
+{
+ "name": "live_view_waits_for_news_of_the_screen",
+ "why": "A new core cannot know that the screen is locked, or that the person paused before.",
+ "settings": {
+  "view": "live"
+ },
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true,
+    "to": "maximus.example.com"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false,
+     "why": "not_ready"
+    }
+   ],
+   "never": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "live": true
+    }
+   },
+   "never": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "screen",
+    "paused": true,
+    "available": true
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false,
+     "why": "paused"
+    }
+   ],
+   "never": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 5000,
+   "in": {
+    "event": "screen",
+    "paused": false
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "live"
+    }
+   ]
+  }
+ ]
+}
