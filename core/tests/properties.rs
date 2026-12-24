@@ -86,7 +86,8 @@ impl Witness {
             && current.is_some_and(|rev| number("rev") >= rev)
         {
             let last = number("ask");
-            self.covered.extend(self.proposed.iter().filter(|(_, ask)| **ask <= last).map(|(id, _)| id.clone()));
+            let covers = |ask: u64| ask <= last && !self.asks.is_spared(ask, last);
+            self.covered.extend(self.proposed.iter().filter(|(_, ask)| covers(**ask)).map(|(id, _)| id.clone()));
         }
     }
 
@@ -132,7 +133,13 @@ impl Witness {
             self.denied.extend(self.shown.get(event["approval"].as_str().unwrap()).cloned());
         } else if result["reason"] == "already_denied" {
             DENIED.fetch_add(1, Ordering::Relaxed);
-            prop_assert!(result["status"] == "denied" && !self.denied.is_empty(), "nobody said no to {}", result);
+            // It has to be about this control in this app. The model does not know what else would be shown.
+            let named = |shown: &Value, name: &str| match event[name].as_str() {
+                Some("") | None => true,
+                Some(words) => shown[0].as_str().unwrap().contains(words),
+            };
+            let same = |shown: &Value| named(shown, "label") && named(shown, "app");
+            prop_assert!(result["status"] == "denied" && self.denied.iter().any(same), "nobody said no to {}", result);
         }
         Ok(())
     }

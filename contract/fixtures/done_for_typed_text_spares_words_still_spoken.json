@@ -1,6 +1,6 @@
 {
  "name": "done_for_typed_text_spares_words_still_spoken",
- "why": "The person types while they speak. The end of the typed request does not swallow the rest of the sentence.",
+ "why": "The person types while they speak. The end of the typed request, even if it is told twice, does not swallow the rest of the sentence.",
  "steps": [
   {
    "at": 0,
@@ -54,6 +54,24 @@
    "in": {
     "event": "speech",
     "state": "ended"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 3500,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 2,
+     "state": "done",
+     "title": "Chart"
+    }
    },
    "never": [
     "capture"

@@ -71,7 +71,7 @@ enum Stage {
     /// The app is reading the target. The answer is thrown away when `void`, because the person moved something.
     Checking { until: u64, void: bool },
     /// The person is being asked.
-    Asking { approval: Approval },
+    Asking,
 }
 
 const READY: Stage = Stage::Waiting { until: 0, for_silence: false };
@@ -83,8 +83,15 @@ struct Item {
     stage: Stage,
     /// The digest the person said yes to. It is used up by the next check, whatever that finds.
     approved: Option<String>,
-    /// The person was asked about it. From then on it runs only with a yes.
-    asked_about: bool,
+    /// The last question about it. Once there is one, it runs only with a yes.
+    asked: Option<Approval>,
+}
+
+impl Item {
+    /// The approval on the screen, if there is one.
+    fn question(&self) -> Option<&Approval> {
+        self.asked.as_ref().filter(|_| matches!(self.stage, Stage::Asking))
+    }
 }
 
 #[derive(Clone, Debug)]

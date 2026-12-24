@@ -179,7 +179,7 @@ impl Core {
     fn schedule(&mut self) {
         let first = self.queue.front().and_then(|item| match &item.stage {
             Stage::Waiting { until, .. } | Stage::Checking { until, .. } => Some(*until),
-            Stage::Asking { .. } => None,
+            Stage::Asking => None,
         });
         let carries_on = self.last_input.map(|last| last.saturating_add(self.settings.resume_after_ms));
         let limit = if self.is_silent() { self.longest_silence() } else { self.settings.request_idle_ms };

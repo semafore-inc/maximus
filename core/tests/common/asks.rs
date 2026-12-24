@@ -23,6 +23,8 @@ struct Ask {
     finished: Option<u64>,
     /// The connection that carried it in full, or the last one before it.
     connection: u64,
+    /// The newest `ask` whose end spared it.
+    spared_by: u64,
 }
 
 #[rustfmt::skip]
@@ -89,6 +91,8 @@ impl Asks {
     fn unsettled(&self, ask: u64) -> bool { self.get(ask).is_some_and(|a| !a.settled) }
     /// The `rev` of the current task, if this is its name.
     pub fn current_rev(&self, name: &str) -> Option<u64> { self.task.as_ref().filter(|t| t.name == name).map(|t| t.rev) }
+    /// News of the end of `last` left this `ask` alone before, so it does so again.
+    pub fn is_spared(&self, ask: u64, last: u64) -> bool { ask < last && self.get(ask).is_some_and(|a| a.spared_by >= last) }
     fn end_steps(&mut self, last: u64) { self.steps.values_mut().filter(|s| s.ask <= last).for_each(|s| s.ended = true) }
     fn settle(&mut self, which: impl Fn(u64, &Ask) -> bool) {
         self.asks.iter_mut().zip(1..).for_each(|(a, number)| a.settled = a.settled || which(number, a));
@@ -237,14 +241,21 @@ impl Asks {
             "done" | "failed" if counts || late => {
                 let higher = if counts { rev } else { 0 };
                 self.raise_rev(name, higher);
-                self.end_steps(ask);
+                let spared: Vec<u64> = (1..ask).filter(|n| self.is_spared(*n, ask)).collect();
+                self.steps
+                    .values_mut()
+                    .filter(|s| s.ask <= ask && !spared.contains(&s.ask))
+                    .for_each(|s| s.ended = true);
                 if self.speaking == Some(ask) {
                     self.held = Some(ask);
                 } else {
                     // Earlier words that are still being spoken are spared, and need an answer of their own.
-                    self.settle(|n, a| n == ask || n < ask && a.finished.is_some());
-                    let earlier = self.asks.iter_mut().zip(1..).filter(|(_, n)| *n < ask);
-                    earlier.filter(|(a, _)| a.finished.is_none()).for_each(|(a, _)| a.answered = false);
+                    for (a, _) in self.asks.iter_mut().zip(1..).filter(|(a, n)| *n < ask && a.spared_by < ask) {
+                        if !a.settled && a.finished.is_none() {
+                            (a.answered, a.spared_by) = (false, ask);
+                        }
+                    }
+                    self.settle(|n, a| n <= ask && !(n < ask && a.spared_by >= ask));
                 }
             }
             _ => {}

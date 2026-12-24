@@ -145,3 +145,32 @@ fn only_the_last_64_are_remembered() {
     deny(&mut app, 63);
     assert!(has(&again(&mut app, "c", json!({}), &json!({})), "approval_show"));
 }
+
+#[test]
+fn a_no_holds_when_the_same_step_needs_no_question_any_more() {
+    // What was shown does not say what sort of control it is, and the page can change that.
+    let mut app = App::working();
+    app.act("a", json!({}));
+    let shown = find(&app.seen("a", "Bold", json!({"role":"group thing"})), "approval_show").unwrap().clone();
+    app.answer(&shown, false);
+    app.act("b", json!({}));
+    assert!(is_denied(&app.seen("b", "Bold", json!({"role":"button"})), "b"));
+}
+
+#[test]
+fn a_no_counts_although_the_page_was_drawn_again() {
+    let mut app = App::working();
+    let shown = asking(&mut app);
+    // The question goes away to look again, at the moment the person says no.
+    assert!(has(&app.seen("a", "Send", json!({"app":"Mail","element":"two"})), "approval_hide"));
+    assert_eq!(results(&app.answer(&shown, false)), [ended("a", "denied", "person_said_no")]);
+    assert!(is_denied(&again(&mut app, "b", json!({}), &json!({"element":"two"})), "b"));
+
+    // A yes at that moment is for the old control, and an older question than the last one counts for nothing.
+    let mut app = App::working();
+    let first = asking(&mut app);
+    app.seen("a", "Send", json!({"app":"Mail","element":"two"}));
+    assert!(app.answer(&first, true).is_empty());
+    assert!(has(&app.seen("a", "Send", json!({"app":"Mail","element":"two"})), "approval_show"));
+    assert!(app.answer(&first, false).is_empty());
+}

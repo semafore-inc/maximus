@@ -552,3 +552,34 @@ fn a_finish_that_waits_survives_the_end_of_a_newer_request() {
     assert!(!screen_goes_off(&task_for(&mut app, "t", 1, json!(2), "done")));
     assert!(screen_goes_off(&app.send(json!({"event":"speech","state":"ended"}))));
 }
+
+#[test]
+fn spared_words_are_not_settled_by_the_same_news_again() {
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.task(1, 1, "working");
+    app.typed("use blue");
+    task_for(&mut app, "t", 1, json!(2), "done");
+    app.act("a", json!({"ask":1,"clause_clear":true}));
+    // Again while they speak, and again after that.
+    assert!(results(&task_for(&mut app, "t", 1, json!(2), "done")).is_empty());
+    app.send(json!({"event":"speech","state":"ended"}));
+    let effects = task_for(&mut app, "t", 1, json!(2), "failed");
+    assert!(results(&effects).is_empty() && !screen_goes_off(&effects));
+    // The end of a newer request covers them, now that they are finished.
+    app.typed("never mind");
+    let effects = task_for(&mut app, "t", 1, json!(3), "done");
+    assert_eq!(results(&effects), [ended("a", "cancelled", "task_finished")]);
+    assert!(screen_goes_off(&effects));
+}
+
+#[test]
+fn an_older_end_does_not_take_the_answer_of_newer_words() {
+    let mut app = App::working();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.task(1, 1, "working");
+    task_for(&mut app, "t", 1, json!(1), "done");
+    app.send(json!({"event":"speech","state":"ended"}));
+    app.now += 20_000;
+    assert!(!screen_goes_off(&app.event("tick")));
+}

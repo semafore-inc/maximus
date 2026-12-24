@@ -13,7 +13,6 @@ pub(crate) struct Approval {
     pub name: String,
     pub digest: String,
     pub summary: String,
-    /// Stands for all that the person sees, without the warning that it may repeat something.
     pub shown: String,
 }
 
@@ -24,6 +23,11 @@ pub(crate) fn digest(action: &Action, seen: &Observed) -> String {
 
 fn hashed(content: &Value) -> String {
     Sha256::digest(content.to_string().as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Stands for all that the person would see, without the warning that it may repeat something.
+pub(crate) fn shown(action: &Action, seen: &Observed) -> String {
+    hashed(&json!([summary(action, seen), details(action, seen, false)]))
 }
 
 /// What an attempt would do, apart from its name and position. Used to notice a second attempt at the same thing.
@@ -109,9 +113,12 @@ fn details(action: &Action, seen: &Observed, may_repeat: bool) -> Vec<Value> {
 
 impl Approval {
     pub(crate) fn new(number: u64, action: &Action, seen: &Observed) -> Self {
-        let summary = summary(action, seen);
-        let shown = hashed(&json!([summary, details(action, seen, false)]));
-        Self { name: format!("ap{number}"), digest: digest(action, seen), summary, shown }
+        Self {
+            name: format!("ap{number}"),
+            digest: digest(action, seen),
+            summary: summary(action, seen),
+            shown: shown(action, seen),
+        }
     }
 
     pub(crate) fn show(&self, action: &Action, seen: &Observed, may_repeat: bool) -> Value {

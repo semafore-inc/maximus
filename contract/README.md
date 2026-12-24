@@ -80,7 +80,9 @@ speech never ends.
   new steps at once. So does `working` or `asking` that names a task that was not the current one.
 - If the person is still speaking the words of an earlier `ask`, as when they type while they speak, it spares those
   words. That `ask` stays unsettled and counts as not answered, so it gets its own answer or runs out of time once the
-  person has finished it. New steps may be proposed for it.
+  person has finished it. New steps may be proposed for it, unless a `done` or `failed` of its own already waits. The
+  same news again, or news of an older `ask`, does not settle a spared `ask` and ends none of its new steps. Only the
+  end of its own `ask`, or of one newer than the one that spared it, does.
 - With an older `rev` of the current task, it settles nothing and ends no step.
 - For the current task, with this `epoch` and a `rev` that is not older, it counts even if its own `ask` is already
   settled: it settles the earlier ones and ends their steps, as above. A late "never mind" therefore still takes a
@@ -297,9 +299,11 @@ clock that `at` uses. The app keeps `resume` in memory and never shows it to any
    `not_fully_read`, and left to the person. An action that needs no yes still runs.
 9. A no covers the same step under a new `id`. The core then does not ask, and the action ends as `denied` with the
    reason `already_denied`, until the person makes a new `ask`. It is the same step if everything the approval showed is
-   equal: `summary` and every entry of `details`. What was not shown makes no difference, such as `id`, `rev`, `frame`,
-   the exact point, or `element`, so a page that is drawn again does not ask again and again. The core remembers the
-   last 64 of these, and none after the request closes.
+   equal: `summary` and every entry of `details`, except a warning that it may already have happened. What was not shown
+   makes no difference, such as `id`, `rev`, `frame`, the exact point, `role` or `element`, so a page that is drawn again
+   does not ask again and again. It is denied even if it would no longer need a question. A no also counts if the
+   question went away at that moment to look at the control again. The core remembers the last 64 of these, and none
+   after the request closes.
 
 ### Fixtures
 

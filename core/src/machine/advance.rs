@@ -83,10 +83,7 @@ impl Core {
 
     /// The approval on the screen.
     pub(super) fn question(&self) -> Option<&Approval> {
-        match &self.queue.front()?.stage {
-            Stage::Asking { approval } => Some(approval),
-            _ => None,
-        }
+        self.queue.front()?.question()
     }
 
     pub(super) fn has_steps(&self) -> bool {
@@ -128,11 +125,15 @@ impl Core {
             Verdict::Fail(reason) => return self.finish_first(Ending::Failed, reason),
             Verdict::Level(level) => level,
         };
+        // The person said no to just this. That it needs no question any more does not make it a yes.
+        if !self.denied.is_empty() && self.denied.contains(&approval::shown(&item.action, &seen)) {
+            return self.finish_first(Ending::Denied, "already_denied");
+        }
         let from_partial = item.action.from_partial;
         if item.approved.take().is_some_and(|approved| approved == approval::digest(&item.action, &seen)) {
             return self.start(&seen, level);
         }
-        if item.asked_about && level != Level::Consequential {
+        if item.asked.is_some() && level != Level::Consequential {
             // The person was shown something else, and did not agree to this.
             return self.finish_first(Ending::Stale, "target_changed");
         }
@@ -157,16 +158,12 @@ impl Core {
         if let Some(reason) = seen.reason_not_to_ask(matches!(item.action.kind, Kind::Drag { .. })) {
             return self.finish_first(Ending::Refused, reason);
         }
-        let number = self.approvals.saturating_add(1);
-        let approval = Approval::new(number, &item.action, seen);
-        if self.denied.contains(&approval.shown) {
-            return self.finish_first(Ending::Denied, "already_denied");
-        }
-        self.approvals = number;
+        self.approvals = self.approvals.saturating_add(1);
+        let approval = Approval::new(self.approvals, &item.action, seen);
         let may_repeat = self.uncertain.contains(&approval::likeness(&item.action, seen));
         self.out.push(approval.show(&item.action, seen, may_repeat));
-        item.asked_about = true;
-        item.stage = Stage::Asking { approval };
+        item.asked = Some(approval);
+        item.stage = Stage::Asking;
     }
 
     /// The only place that lets an action reach the computer.
@@ -209,7 +206,7 @@ impl Core {
     /// Ends the first action without running it.
     pub(super) fn finish_first(&mut self, ending: Ending, reason: &str) {
         let Some(item) = self.queue.pop_front() else { return };
-        if let Stage::Asking { approval } = &item.stage {
+        if let Some(approval) = item.question() {
             self.out.push(effect::approval_hide(&approval.name));
         }
         self.settle(&item.action.id, ending, reason);
@@ -270,7 +267,7 @@ impl Core {
         self.queue = rest;
         let over: VecDeque<Item> = over;
         for item in over {
-            if let Stage::Asking { approval } = &item.stage {
+            if let Some(approval) = item.question() {
                 self.out.push(effect::approval_hide(&approval.name));
             }
             self.settle(&item.action.id, Ending::Cancelled, reason);
