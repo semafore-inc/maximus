@@ -117,8 +117,8 @@ def follow(talk):
     return "wait"
 
 
-def serve(answers=(), *, then=follow, checks=(), first=0.03):
-    model = ScriptedModel(answers, then=then, first=first, per_piece=0.002, piece_chars=8)
+def serve(answers=(), *, then=follow, checks=(), first=0.03, piece_chars=8):
+    model = ScriptedModel(answers, then=then, first=first, per_piece=0.002, piece_chars=piece_chars)
     checker = ScriptedModel(checks, then=YES, first=0.02)
     return serve_in_thread(build_agent(model, check_model=checker, options=Options())), model
 
@@ -329,7 +329,7 @@ def test_the_demo_shows_what_it_heard():
 
 def test_events_fit_the_runtime():
     big = 'type field "Body" ' + json.dumps("é" * 1900)
-    server, _ = serve([big + "\ndone"])
+    server, _ = serve([big + "\ndone"], piece_chars=500)  # in real time, small pieces take seconds
 
     async def scene(url):
         async with device(url) as d:
