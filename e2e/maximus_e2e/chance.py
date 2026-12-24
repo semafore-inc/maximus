@@ -25,7 +25,7 @@ SAYINGS = (
 )  # fmt: skip
 #: How words for somebody else begin.
 SIDE = "Hey Sam"
-#: Typed words are always for Maximus. A model that ignores them meets a known fault, see tests/test_faults.py.
+#: Typed words are always for Maximus. So nobody types words that are for somebody else.
 TYPED = tuple(s for s in SAYINGS if not s.startswith(SIDE))
 #: Which servers, and how often. The slow one takes the longest, so it comes less often.
 SERVERS = {"good": 40, "quick": 22, "careless": 20, "hostile": 12, "slow": 3, "silent": 3}

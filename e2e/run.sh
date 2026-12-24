@@ -11,6 +11,8 @@ step() { printf '\n== %s\n' "$1"; }
 
 step "Prepare"
 [ -x .venv/bin/python ] || "${PYTHON:-python3}" -m venv .venv
+# An environment that was made by uv has no pip.
+.venv/bin/python -m pip --version >/dev/null 2>&1 || .venv/bin/python -m ensurepip >/dev/null
 # The same versions as the server's own tests, checked by hash.
 .venv/bin/python -m pip install --quiet --disable-pip-version-check --require-hashes -r ../server/requirements-dev.lock
 ./build-core.sh
