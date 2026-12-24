@@ -147,11 +147,8 @@ impl Asks {
         if silence >= REQUEST_IDLE_MS + REQUEST_WAIT_MS {
             return self.settle_and_hush(|_, _| true);
         }
-        let waited = |since: u64| now.saturating_sub(since) >= REQUEST_WAIT_MS;
-        self.settle(|_, a| {
-            let too_long = |at: u64| !a.answered && waited(at.max(came_up)) || silence >= REQUEST_IDLE_MS && waited(at);
-            a.finished.is_some_and(too_long)
-        });
+        let waited = |since: u64| now.saturating_sub(since.max(came_up)) >= REQUEST_WAIT_MS;
+        self.settle(|_, a| a.finished.is_some_and(waited) && (!a.answered || silence >= REQUEST_IDLE_MS));
     }
 
     fn raise(&mut self, now: u64, typed: bool, finished: bool) {
@@ -199,7 +196,9 @@ impl Asks {
             self.asks.iter_mut().for_each(|a| a.connection = 1);
         }
         self.connection += 1;
-        (self.offline, self.came_up, self.heard) = (false, now, now);
+        // The silence stops without a connection, and goes on from there.
+        let missed = if self.offline { now.saturating_sub(self.heard.max(self.lost)) } else { 0 };
+        (self.offline, self.came_up, self.heard) = (false, now, self.heard.saturating_add(missed));
     }
 
     /// A message for an unsettled `ask` is a sign of life. Says whether it is one.

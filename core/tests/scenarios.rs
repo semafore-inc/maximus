@@ -756,3 +756,16 @@ fn only_a_text_of_the_agreed_length_is_typed() {
         assert_eq!(results(&effects), ends, "{length}");
     }
 }
+
+#[test]
+fn words_typed_after_a_yes_take_it_back() {
+    let mut app = App::working();
+    let shown = asking(&mut app);
+    assert!(has(&app.answer(&shown, true), "check_target"));
+    app.typed("no, do not send it");
+    let effects = app.seen("a", "Send", json!({"app":"Mail"}));
+    assert!(!has(&effects, "perform"));
+    let again = find(&effects, "approval_show").unwrap().clone();
+    assert!(has(&app.answer(&again, true), "check_target"));
+    assert!(has(&app.seen("a", "Send", json!({"app":"Mail"})), "perform"));
+}

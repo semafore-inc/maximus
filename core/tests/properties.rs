@@ -91,6 +91,7 @@ impl Witness {
         match event["event"].as_str().unwrap() {
             "stop" | "resume" => self.last_input = None,
             "speech" if event["state"] == "started" => self.agreed.clear(),
+            "typed" => self.agreed.clear(),
             "connection" => self.frame = 0,
             "frame" if !self.asks.offline => self.frame = self.frame.max(event["frame"].as_u64().unwrap()),
             "user_input" => self.last_input = Some(now),

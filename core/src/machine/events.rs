@@ -70,7 +70,10 @@ impl Core {
             }
             "typed" => self.typed(event.get("text").and_then(Value::as_str).unwrap_or_default()),
             "pointer" => self.pointer = pointer(event, self.now),
-            "clear_memory" => self.control("clear_memory"),
+            "clear_memory" => {
+                self.pointer = None;
+                self.control("clear_memory");
+            }
             "ready" => self.ready(message),
             "tick" => self.wake_at = None,
             _ => {}
@@ -119,6 +122,7 @@ impl Core {
         // Without a connection, the text waits and is sent on the next one.
         self.asks.typed(self.now);
         self.send_typed(text);
+        self.take_back_a_yes();
     }
 
     fn escape(&mut self) {
@@ -208,7 +212,6 @@ impl Core {
         if let Some(task) = self.task.take() {
             self.leave_behind(task.name);
         }
-        self.heard = None;
         self.reply.clear();
         self.drop_work("not_resumed");
         self.settle_lost("not_resumed", |asks, _, _| asks.settle_not_carried());
@@ -241,7 +244,7 @@ impl Core {
         }
     }
 
-    /// Whoever speaks after a yes may be taking it back, so the action asks again once they are silent.
+    /// Whoever speaks or types after a yes may be taking it back, so the action asks again.
     fn take_back_a_yes(&mut self) {
         if let Some(item) = self.queue.front_mut() {
             item.approved = None;
