@@ -7,6 +7,7 @@ import pytest
 from stage import play
 
 from maximus_server import messages as m
+from maximus_server.app import _SdkRuntime
 from maximus_server.asks import Asks
 from maximus_server.hearing import Relation, Transcript, with_digits
 from maximus_server.lines import parse_line
@@ -626,3 +627,19 @@ def test_side_talk_after_the_work_does_not_keep_the_request_open():
 
     s = play(scene, [BAR + "done", "ignore"], seconds=8)
     assert closed(s) == [("done", 2)]
+
+
+def test_a_message_that_is_handled_after_the_connection_closed_breaks_nothing():
+    class Gone:
+        def commit(self, *_, **__):
+            raise RuntimeError("the session has ended")
+
+        publish = spawn = commit
+
+    runtime = _SdkRuntime(Gone(), {"work": None, "check": None, "tidy": None})
+    runtime.publish(m.TASK, {})
+    runtime.replace_intent({})
+    runtime.start_work(1)
+    runtime.start_check(1)
+    runtime.start_tidy()
+    assert runtime.lost == 5
