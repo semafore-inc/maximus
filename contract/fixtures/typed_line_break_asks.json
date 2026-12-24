@@ -44,7 +44,10 @@
     }
    },
    "expect": [
-    "check_target"
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
    ]
   },
   {
@@ -52,6 +55,7 @@
    "in": {
     "event": "target_checked",
     "id": "a1",
+    "check": "$check",
     "found": true,
     "label": "Message",
     "role": "text area",

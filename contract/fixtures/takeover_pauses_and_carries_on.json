@@ -45,7 +45,10 @@
     }
    },
    "expect": [
-    "check_target"
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
    ]
   },
   {
@@ -55,8 +58,18 @@
     "source": "mouse"
    },
    "expect": [
-    "send",
-    "wake"
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "epoch": 1,
+      "event": "takeover"
+     }
+    },
+    {
+     "effect": "wake",
+     "at_ms": 1515
+    }
    ]
   },
   {
@@ -64,6 +77,7 @@
    "in": {
     "event": "target_checked",
     "id": "a1",
+    "check": "$check",
     "found": true,
     "label": "Bar",
     "role": "button",
@@ -90,8 +104,18 @@
     "event": "tick"
    },
    "expect": [
-    "send",
-    "check_target"
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "epoch": 1,
+      "event": "resume"
+     }
+    },
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
    ],
    "never": [
     "perform"
@@ -102,6 +126,7 @@
    "in": {
     "event": "target_checked",
     "id": "a1",
+    "check": "$check",
     "found": true,
     "label": "Bar",
     "role": "button",
@@ -109,7 +134,15 @@
     "app": "Numbers"
    },
    "expect": [
-    "perform"
+    {
+     "effect": "perform",
+     "id": "a1",
+     "action": {
+      "kind": "click",
+      "x": 500,
+      "y": 300
+     }
+    }
    ]
   }
  ]

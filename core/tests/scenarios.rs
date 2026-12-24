@@ -4,6 +4,7 @@
 mod common;
 
 use common::{App, controls, find, has, names, results};
+use maximus_core::Core;
 use serde_json::{Value, json};
 
 fn ended(id: &str, status: &str, reason: &str) -> (String, String, String) {
@@ -493,7 +494,9 @@ fn an_answer_to_an_older_look_does_not_count() {
     let effects = app.answer(&shown, true);
     let second = find(&effects, "check_target").unwrap()["check"].clone();
     assert_ne!(first, second);
-    assert!(app.seen("a", "Send", json!({"app":"Mail","check":first})).is_empty());
+    for old in [first, json!(0), Value::Null, json!("2"), json!(2.5)] {
+        assert!(app.seen("a", "Send", json!({"app":"Mail","check":old})).is_empty(), "{old}");
+    }
     assert!(has(&app.seen("a", "Send", json!({"app":"Mail","check":second})), "perform"));
 }
 
@@ -682,6 +685,175 @@ fn an_unanswered_request_waits_until_the_person_stops_speaking() {
     app.at(60_001, json!({"event":"speech","state":"ended"}));
     assert!(!has(&app.at(70_000, json!({"event":"tick"})), "capture"));
     assert_eq!(find(&app.at(70_001, json!({"event":"tick"})), "capture").unwrap()["on"], false);
+}
+
+#[test]
+fn a_look_that_is_only_answered_without_its_number_times_out() {
+    let mut app = App::working();
+    app.act("a", json!({}));
+    let start = app.now;
+    assert!(app.seen("a", "Bar", json!({"check":null})).is_empty());
+    let effects = app.at(start + 5_000, json!({"event":"tick"}));
+    assert_eq!(results(&effects), [ended("a", "failed", "target_not_read")]);
+}
+
+#[test]
+fn a_change_while_asking_needs_the_number_of_the_latest_look() {
+    let mut app = App::working();
+    asking(&mut app);
+    let changed = |check: Value| json!({"app":"Mail","window":"Other","check":check});
+    assert!(app.seen("a", "Send", changed(json!(0))).is_empty());
+    assert!(app.seen("a", "Send", changed(Value::Null)).is_empty());
+    assert!(has(&app.seen("a", "Send", changed(json!(app.check))), "approval_hide"));
+}
+
+fn screen_goes_off(effects: &[Value]) -> bool {
+    find(effects, "capture").is_some_and(|c| c["on"] == false)
+}
+
+#[test]
+fn a_server_that_goes_silent_loses_the_request() {
+    let mut app = App::working();
+    app.act("a", json!({}));
+    app.seen("a", "Bar", json!({}));
+    app.done("a");
+    let heard = app.now - 2;
+    assert!(!has(&app.at(heard + 59_999, json!({"event":"tick"})), "capture"));
+    assert!(screen_goes_off(&app.at(heard + 60_000, json!({"event":"tick"}))));
+    assert_eq!(results(&app.act("b", json!({}))), [ended("b", "stale", "no_request")]);
+}
+
+#[test]
+fn any_readable_message_shows_that_the_server_is_there() {
+    let task = json!({"v":1,"epoch":1,"task":"t","rev":1,"state":"working"});
+    let say = json!({"v":1,"epoch":1,"task":"t","text":"Still looking"});
+    let draw = json!({"v":1,"epoch":1,"task":"t","rev":1,"id":"d","frame":1,"display":1,"kind":"clear"});
+    for (name, good) in [("task", task), ("say", say), ("action", draw)] {
+        let news = |change: Value| json!({"event":name,"message":common::merged(good.clone(), &change)});
+        let mut app = App::working();
+        let start = app.now;
+        app.at(start + 50_000, news(json!({})));
+        assert!(!has(&app.at(start + 109_999, json!({"event":"tick"})), "capture"), "{name}");
+        assert!(screen_goes_off(&app.at(start + 110_000, json!({"event":"tick"}))), "{name}");
+
+        for bad in [json!({"epoch":2}), json!({"epoch":0}), json!({"v":2}), json!({"task":7})] {
+            let mut app = App::working();
+            let start = app.now;
+            app.at(start + 50_000, news(bad.clone()));
+            assert!(screen_goes_off(&app.at(start + 60_000, json!({"event":"tick"}))), "{name} {bad}");
+        }
+    }
+}
+
+#[test]
+fn silence_does_not_count_while_a_question_is_open() {
+    let mut app = App::working();
+    let start = app.now;
+    app.act("a", json!({}));
+    app.at(start + 10_001, json!({"event":"tick"}));
+    app.at(start + 20_001, json!({"event":"task","message":{"v":1,"epoch":1,"task":"t","rev":1,"state":"asking"}}));
+    app.act("b", json!({}));
+    // `b` arrived last. Ten seconds pass, then a question stands for an hour.
+    let heard = app.now;
+    app.at(heard + 4_000, json!({"event":"tick"}));
+    let effects = app.seen("b", "Send", json!({"app":"Mail"}));
+    let shown = find(&effects, "approval_show").unwrap().clone();
+    let asked_at = app.now;
+    assert!(app.at(asked_at + 3_600_000, json!({"event":"tick"})).is_empty());
+    let effects = app.answer(&shown, false);
+    assert!(!has(&effects, "capture"));
+    let left = 60_000 - (asked_at - heard);
+    let answered = app.now;
+    assert!(!has(&app.at(answered + left - 1, json!({"event":"tick"})), "capture"));
+    assert!(screen_goes_off(&app.at(answered + left, json!({"event":"tick"}))));
+}
+
+#[test]
+fn silence_does_not_count_while_the_person_speaks_or_works() {
+    let mut app = App::working();
+    let heard = app.now;
+    app.at(heard + 30_000, json!({"event":"speech","state":"partial"}));
+    assert!(!has(&app.at(heard + 500_000, json!({"event":"tick"})), "capture"));
+    app.at(heard + 500_000, json!({"event":"speech","state":"ended"}));
+    // Half of the time is left. The person then uses the mouse for a minute, and pauses.
+    for second in 500..=560 {
+        let effects = app.at(heard + second * 1_000, json!({"event":"user_input","source":"mouse"}));
+        assert!(!has(&effects, "capture"));
+    }
+    let paused = heard + 561_500;
+    assert_eq!(controls(&app.at(paused, json!({"event":"tick"}))), [("resume".into(), 1)]);
+    assert!(!has(&app.at(paused + 29_999, json!({"event":"tick"})), "capture"));
+    assert!(screen_goes_off(&app.at(paused + 30_000, json!({"event":"tick"}))));
+}
+
+#[test]
+fn a_new_request_and_a_new_connection_start_the_silence_again() {
+    for event in
+        [json!({"event":"typed","text":"more"}), json!({"event":"resume"}), json!({"event":"connection","up":true})]
+    {
+        let mut app = App::working();
+        let start = app.now;
+        app.at(start + 50_000, event.clone());
+        app.task(1, 1, "working");
+        assert!(!has(&app.at(start + 100_000, json!({"event":"tick"})), "capture"), "{event}");
+    }
+}
+
+#[test]
+fn the_wait_for_a_silent_server_can_be_set() {
+    let mut app = App::working();
+    app.send(json!({"event":"settings","settings":{"request_idle_ms":25_000}}));
+    let start = app.now;
+    assert!(screen_goes_off(&app.at(start + 25_000, json!({"event":"tick"}))));
+}
+
+#[test]
+fn the_core_asks_to_be_woken_when_the_silence_is_too_long() {
+    let mut app = App::working();
+    let start = app.now;
+    assert!(screen_goes_off(&app.wait()));
+    assert_eq!(app.now, start + 60_000);
+}
+
+#[test]
+fn used_up_names_refuse_new_work_and_say_so() {
+    let mut app = App::new();
+    app.core = Core::new("{}").with_name_limit(2);
+    app.typed("please");
+    app.task(1, 1, "working");
+    app.act("a", json!({}));
+    let effects = app.act("d", json!({"kind":"note","text":"n"}));
+    assert_eq!(find(&effects, "bar").unwrap()["text"], "Restart Maximus to carry on");
+
+    // What was accepted before still runs, once. Nothing new does, and no name is forgotten.
+    assert!(has(&app.seen("a", "Bar", json!({})), "perform"));
+    app.done("a");
+    for id in ["b", "c"] {
+        for extra in [json!({}), json!({"kind":"note","text":"n"}), json!({"kind":"open_app","app":"Notes"})] {
+            let effects = app.act(id, extra);
+            assert_eq!(results(&effects), [ended(id, "refused", "too_many_actions")]);
+            assert!(!has(&effects, "check_target") && !has(&effects, "perform") && !has(&effects, "draw"));
+        }
+    }
+    assert_eq!(results(&app.act("a", json!({}))), [ended("a", "done", "already_ended")]);
+
+    // Neither a reply nor Stop hides it, but a question and a lost connection come first.
+    let say = json!({"event":"say","message":{"v":1,"epoch":1,"task":"t","text":"All good"}});
+    assert!(!has(&app.send(say), "bar"));
+    assert_eq!(find(&app.event("stop"), "bar").unwrap()["text"], "Restart Maximus to carry on");
+    assert_eq!(find(&app.send(json!({"event":"connection","up":false})), "bar").unwrap()["state"], "offline");
+}
+
+#[test]
+fn a_question_is_still_readable_when_the_names_are_used_up() {
+    let mut app = App::new();
+    app.core = Core::new("{}").with_name_limit(1);
+    app.typed("please");
+    app.task(1, 1, "working");
+    let shown = asking(&mut app);
+    let effects = app.answer(&shown, false);
+    assert_eq!(shown["summary"], "Click “Send” in Mail?");
+    assert_eq!(find(&effects, "bar").unwrap()["text"], "Restart Maximus to carry on");
 }
 
 fn controls_named(effects: &[Value], name: &str) -> usize {

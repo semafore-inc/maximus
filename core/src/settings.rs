@@ -11,11 +11,14 @@ pub struct Settings {
     pub edit_wait_ms: u64,
     /// How long a request stays open without any answer from the server.
     pub request_wait_ms: u64,
+    /// How long an open request may go without any news from the server. Time in which the server has to wait for the
+    /// person does not count.
+    pub request_idle_ms: u64,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { resume_after_ms: 1500, edit_wait_ms: 400, request_wait_ms: 10_000 }
+        Self { resume_after_ms: 1500, edit_wait_ms: 400, request_wait_ms: 10_000, request_idle_ms: 60_000 }
     }
 }
 
@@ -28,6 +31,7 @@ impl Settings {
             resume_after_ms: number("resume_after_ms").map_or(self.resume_after_ms, |v| v.clamp(250, 60_000)),
             edit_wait_ms: number("edit_wait_ms").map_or(self.edit_wait_ms, |v| v.clamp(100, 10_000)),
             request_wait_ms: number("request_wait_ms").map_or(self.request_wait_ms, |v| v.clamp(1_000, 60_000)),
+            request_idle_ms: number("request_idle_ms").map_or(self.request_idle_ms, |v| v.clamp(1_000, 600_000)),
         }
     }
 }
@@ -44,5 +48,7 @@ mod tests {
         assert_eq!(base.changed_by(&json!(null)), base);
         assert_eq!(base.changed_by(&json!({"resume_after_ms": 0})).resume_after_ms, 250);
         assert_eq!(base.changed_by(&json!({"edit_wait_ms": u64::MAX})).edit_wait_ms, 10_000);
+        assert_eq!(base.changed_by(&json!({"request_idle_ms": u64::MAX})).request_idle_ms, 600_000);
+        assert_eq!(base.changed_by(&json!({"request_idle_ms": 0})).request_idle_ms, 1_000);
     }
 }

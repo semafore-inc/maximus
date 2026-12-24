@@ -9,7 +9,14 @@
     "up": true
    },
    "expect": [
-    "send"
+    {
+     "effect": "send",
+     "track": "maximus.hello",
+     "payload": {
+      "epoch": 1,
+      "waiting": []
+     }
+    }
    ],
    "never": [
     "perform"

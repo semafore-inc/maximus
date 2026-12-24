@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DISPLAYS, MAX_NAMES, MAX_PAST_TASKS};
+use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DISPLAYS, MAX_PAST_TASKS};
 use super::{MAX_WAITING, READY, Stage, Task, TaskState};
 use crate::action::{self, Action, Kind};
 use crate::effect;
@@ -70,6 +70,7 @@ impl Core {
     fn open_request(&mut self) {
         self.asked = true;
         self.ask = self.ask.saturating_add(1);
+        self.silent_ms = 0;
         self.wait_for_answer();
     }
 
@@ -243,6 +244,7 @@ impl Core {
         else {
             return;
         };
+        self.silent_ms = 0;
         let title = shortened(message.get("title").and_then(Value::as_str).unwrap_or_default(), MAX_TITLE);
         if !self.accepts_task(&name, rev) {
             return;
@@ -295,18 +297,24 @@ impl Core {
     }
 
     fn say_message(&mut self, message: &Value) {
-        let task = message.get("task").and_then(Value::as_str);
-        let same_task = self.task.as_ref().map(|t| t.name.as_str()) == task;
-        if let Some(text) =
-            message.get("text").and_then(Value::as_str).filter(|_| same_task && self.is_current(message))
-        {
-            self.reply = shortened(text, MAX_REPLY);
+        let text = |name: &str| message.get(name).and_then(Value::as_str);
+        let (Some(task), Some(reply)) = (text("task"), text("text")) else { return };
+        if !self.is_current(message) {
+            return;
+        }
+        self.silent_ms = 0;
+        if self.task.as_ref().is_some_and(|t| t.name == task) {
+            self.reply = shortened(reply, MAX_REPLY);
         }
     }
 
     fn action_message(&mut self, message: &Value) {
         if !self.online {
             return;
+        }
+        let parsed = Action::parse(message);
+        if parsed.as_ref().is_ok_and(|action| action.epoch == self.epoch) {
+            self.silent_ms = 0;
         }
         if let Some(known) =
             action::name(message.get("id")).and_then(|id| Some((self.names.get(&short_hash(&id))?, id)))
@@ -317,7 +325,7 @@ impl Core {
             }
             return;
         }
-        let action = match Action::parse(message) {
+        let action = match parsed {
             Ok(action) => action,
             Err(bad) => {
                 if let Some(id) = bad.id {
@@ -366,8 +374,12 @@ impl Core {
         }
     }
 
+    pub(super) fn names_used_up(&self) -> bool {
+        self.names.len() >= self.name_limit
+    }
+
     fn accept(&mut self, action: Action) {
-        if self.names.len() >= MAX_NAMES {
+        if self.names_used_up() {
             // Forgetting a name would make it usable again. A new core starts with an empty memory.
             self.send_result(&action.id, Ending::Refused, "too_many_actions");
             return;
@@ -390,12 +402,13 @@ impl Core {
     fn target_checked(&mut self, event: &Value) {
         let id = event.get("id").and_then(Value::as_str);
         let Some(item) = self.queue.front_mut().filter(|item| Some(item.action.id.as_str()) == id) else { return };
+        // Without the number of the latest look, this could be an old answer. The look then ends by itself.
+        if event.get("check").and_then(Value::as_u64) != Some(self.checks) {
+            return;
+        }
         let seen = Observed::parse(event);
-        let number = event.get("check").filter(|v| !v.is_null());
         match &item.stage {
             Stage::Waiting { .. } => {}
-            // An answer that says which look it belongs to must belong to the latest one.
-            Stage::Checking { number: latest, .. } if number.is_some_and(|n| n.as_u64() != Some(*latest)) => {}
             Stage::Checking { void: true, .. } => item.stage = READY,
             Stage::Checking { .. } => self.decide(seen),
             Stage::Asking { approval } => {

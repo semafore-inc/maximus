@@ -47,7 +47,10 @@
     }
    },
    "expect": [
-    "check_target"
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
    ]
   },
   {
@@ -55,6 +58,7 @@
    "in": {
     "event": "target_checked",
     "id": "a1",
+    "check": "$check",
     "found": true,
     "label": "Bar",
     "role": "button",
@@ -62,7 +66,14 @@
     "app": "Maximus"
    },
    "expect": [
-    "send"
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a1",
+      "status": "refused"
+     }
+    }
    ],
    "never": [
     "perform",

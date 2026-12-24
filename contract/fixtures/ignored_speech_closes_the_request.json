@@ -7,7 +7,22 @@
    "in": {
     "event": "speech",
     "state": "started"
-   }
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "epoch": 1,
+      "event": "asked",
+      "ask": 1
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
   },
   {
    "at": 900,
@@ -31,7 +46,10 @@
     }
    },
    "expect": [
-    "capture"
+    {
+     "effect": "capture",
+     "on": false
+    }
    ]
   },
   {

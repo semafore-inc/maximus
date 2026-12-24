@@ -49,7 +49,14 @@
     }
    },
    "expect": [
-    "perform"
+    {
+     "effect": "perform",
+     "id": "a1",
+     "action": {
+      "kind": "open_app",
+      "app": "Numbers"
+     }
+    }
    ]
   }
  ]

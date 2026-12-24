@@ -9,6 +9,8 @@ pub struct App {
     pub now: u64,
     /// The newest request, as a server that keeps up would know it.
     pub ask: u64,
+    /// The number of the latest `check_target`.
+    pub check: u64,
 }
 
 pub fn names(effects: &[Value]) -> Vec<String> {
@@ -52,7 +54,7 @@ pub fn merged(base: Value, extra: &Value) -> Value {
 
 impl App {
     pub fn new() -> Self {
-        Self { core: Core::new("{}"), now: 0, ask: 0 }
+        Self { core: Core::new("{}"), now: 0, ask: 0, check: 0 }
     }
 
     /// A core that is working on task `t`, version 1.
@@ -67,11 +69,25 @@ impl App {
         self.now = now;
         let effects: Vec<Value> = serde_json::from_str(&self.core.handle(&event.to_string(), now)).unwrap();
         self.ask = effects.iter().filter_map(|e| e["payload"]["ask"].as_u64()).max().unwrap_or(self.ask);
+        self.check = effects.iter().filter_map(|e| e["check"].as_u64()).max().unwrap_or(self.check);
         effects
     }
 
     pub fn send(&mut self, event: Value) -> Vec<Value> {
         self.at(self.now + 1, event)
+    }
+
+    /// Ticks whenever the core asked to be woken, until it asks for nothing more. Returns every effect.
+    pub fn wait(&mut self) -> Vec<Value> {
+        let mut all = self.event("tick");
+        let wake = |effects: &[Value]| effects.iter().filter_map(|e| e["at_ms"].as_u64()).min();
+        let mut next = wake(&all);
+        while let Some(at) = next {
+            let effects = self.at(at, json!({"event":"tick"}));
+            next = wake(&effects);
+            all.extend(effects);
+        }
+        all
     }
 
     pub fn event(&mut self, name: &str) -> Vec<Value> {
@@ -94,8 +110,8 @@ impl App {
     }
 
     pub fn seen(&mut self, id: &str, label: &str, extra: Value) -> Vec<Value> {
-        let base = json!({"event":"target_checked","id":id,"found":true,"label":label,"role":"button",
-            "secure":false,"app":"Numbers"});
+        let base = json!({"event":"target_checked","id":id,"check":self.check,"found":true,"label":label,
+            "role":"button","secure":false,"app":"Numbers"});
         self.send(merged(base, &extra))
     }
 

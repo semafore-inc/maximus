@@ -29,6 +29,9 @@ struct Witness {
     agreed: HashMap<String, String>,
     /// What the app last reported for each id.
     read: HashMap<String, Value>,
+    /// The number of the latest look.
+    look: u64,
+    seeing: bool,
 }
 
 impl Witness {
@@ -67,6 +70,11 @@ impl Witness {
             match effect["effect"].as_str().unwrap() {
                 "perform" => self.check_perform(effect, event, now)?,
                 "release_all" => self.under_way = None,
+                "check_target" => {
+                    let look = effect["check"].as_u64().unwrap();
+                    prop_assert!(look > self.look);
+                    self.look = look;
+                }
                 "approval_show" => {
                     let text = |name: &str| effect[name].as_str().unwrap().to_owned();
                     let id = event["id"].as_str().unwrap().to_owned();
@@ -82,7 +90,10 @@ impl Witness {
                         self.epoch = epoch;
                     }
                 }
-                "capture" if effect["on"] == true => prop_assert!(!self.offline && self.open),
+                "capture" => {
+                    self.seeing = effect["on"] == true;
+                    prop_assert!(!self.seeing || (!self.offline && self.open));
+                }
                 _ => {}
             }
         }
@@ -104,6 +115,7 @@ impl Witness {
         }
         prop_assert!(event["event"] == "target_checked" && event["id"] == *id, "not checked just before");
         let read = &self.read[&id];
+        prop_assert_eq!(&event["check"], self.look, "not the latest look");
         prop_assert_eq!(&read["secure"], false);
         prop_assert!(read["app"] != "Maximus" && read["app"] != "System Settings");
         let label = read["label"].as_str().unwrap_or_default();
@@ -149,8 +161,9 @@ fn checked() -> impl Strategy<Value = Value> {
     let role = prop::sample::select(vec!["button", "link", "text field", "text area", "menu item"]);
     let app = prop::sample::select(vec!["Numbers", "Mail", "Slack", "Maximus", "System Settings"]);
     let secure = prop_oneof![8 => Just(json!(false)), 1 => Just(json!(true)), 1 => Just(Value::Null)];
-    (id(), label, role, app, secure, prop::bool::weighted(0.9)).prop_map(|(id, label, role, app, secure, found)| {
-        json!({"event":"target_checked","id":id,"found":found,"label":label,"role":role,"app":app,"secure":secure})
+    let check = prop_oneof![4 => (0..6u64).prop_map(Value::from), 1 => Just(Value::Null)];
+    (id(), label, role, app, secure, prop::bool::weighted(0.9), check).prop_map(|(id, label, role, app, secure, found, check)| {
+        json!({"event":"target_checked","id":id,"check":check,"found":found,"label":label,"role":role,"app":app,"secure":secure})
     })
 }
 
@@ -205,7 +218,7 @@ fn to_event(a_move: Move, open: &Value, epoch: u64) -> Option<Value> {
         }
         (Move::Event(event), _) => Some(event),
         (Move::Reply { label, .. }, Some("check_target")) => Some(json!({"event":"target_checked","id":open["id"],
-            "found":true,"label":label,"role":"button","app":"Mail","secure":false})),
+            "check":open["check"],"found":true,"label":label,"role":"button","app":"Mail","secure":false})),
         (Move::Reply { ok, .. }, Some("perform")) => Some(json!({"event":"performed","id":open["id"],"ok":ok})),
         (Move::Answer(yes), Some("approval_show")) => {
             Some(json!({"event":"approval","approval":open["approval"],"digest":open["digest"],"yes":yes}))
@@ -239,6 +252,22 @@ proptest! {
                 open = newest.clone();
             }
         }
+        // The person lets go and the server says nothing more. The screen must not stay on.
+        let mut last = vec![json!({"event":"speech","state":"ended"})];
+        if open["effect"] == "approval_show" {
+            last.push(json!({"event":"approval","approval":open["approval"],"digest":open["digest"],"yes":false}));
+        }
+        for event in last {
+            let effects = app.send(event.clone());
+            witness.before(&event, app.now);
+            witness.after(&event, &effects, app.now)?;
+        }
+        let start = app.now;
+        if let Some(screen) = app.wait().iter().rfind(|e| e["effect"] == "capture") {
+            witness.seeing = screen["on"] == true;
+        }
+        prop_assert!(!witness.seeing, "the screen stayed on");
+        prop_assert!(app.now <= start + 600_000, "the screen stayed on too long");
     }
 
     #[test]
@@ -323,6 +352,7 @@ fn field() -> impl Strategy<Value = String> {
         "reason",
         "settings",
         "resume_after_ms",
+        "check",
     ])
     .prop_map(str::to_owned)
 }

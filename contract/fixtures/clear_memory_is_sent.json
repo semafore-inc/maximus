@@ -8,7 +8,14 @@
     "event": "clear_memory"
    },
    "expect": [
-    "send"
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "epoch": 1,
+      "event": "clear_memory"
+     }
+    }
    ],
    "never": [
     "perform"

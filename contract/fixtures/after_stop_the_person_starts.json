@@ -30,7 +30,22 @@
    },
    "expect": [
     "release_all",
-    "send"
+    {
+     "effect": "epoch",
+     "epoch": 2
+    },
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "epoch": 2,
+      "event": "stop"
+     }
+    },
+    {
+     "effect": "capture",
+     "on": false
+    }
    ]
   },
   {
@@ -86,7 +101,19 @@
     "state": "started"
    },
    "expect": [
-    "capture"
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "epoch": 2,
+      "event": "asked",
+      "ask": 2
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true
+    }
    ]
   },
   {
@@ -125,7 +152,10 @@
     }
    },
    "expect": [
-    "check_target"
+    {
+     "effect": "check_target",
+     "id": "a2"
+    }
    ]
   }
  ]
