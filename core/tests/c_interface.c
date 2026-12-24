@@ -25,6 +25,7 @@ int main(void) {
                        "\"role\":\"button\",\"secure\":false,\"app\":\"Numbers\"}";
 
     maximus_core *core = maximus_core_new("{\"edit_wait_ms\":300}");
+    expect(core, "{\"event\":\"typed\",\"text\":\"please\"}", 0, "maximus.typed", "perform");
     expect(core, task, 0, "\"working\"", NULL);
     expect(core, action, 1, "check_target", "perform");
     expect(core, seen, 2, "perform", NULL);
@@ -36,7 +37,7 @@ int main(void) {
     maximus_core_free(core);
 
     core = maximus_core_new(NULL);
-    expect(core, task, 0, "\"working\"", NULL);
+    expect(core, task, 0, "\"epoch\"", "\"working\"");
     maximus_core_free(core);
     maximus_core_free(NULL);
     maximus_string_free(NULL);
