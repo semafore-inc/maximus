@@ -1,3 +1,4 @@
+import dataclasses
 import json
 from pathlib import Path
 
@@ -25,17 +26,11 @@ def test_every_action_in_the_shared_fixtures_can_be_written_by_us():
             message = step["in"].get("message", {})
             if step["in"]["event"] != "action":
                 continue
-            action = m.Action(
-                message["kind"],
-                x=message.get("x"),
-                y=message.get("y"),
-                text=message.get("text"),
-                keys=tuple(message["keys"]) if "keys" in message else None,
-                app=message.get("app"),
-                dx=message.get("dx"),
-                dy=message.get("dy"),
-                target=m.Target(**message["target"]) if "target" in message else None,
-            )
+            fields = {f.name for f in dataclasses.fields(m.Action)}
+            given = {k: tuple(v) if isinstance(v, list) else v for k, v in message.items() if k in fields}
+            if "target" in given:
+                given["target"] = m.Target(**given["target"])
+            action = m.Action(**given)
             ours = m.action_message(
                 message["epoch"], message["task"], message["rev"], message["id"],
                 message["frame"], message["display"], action, from_partial=False, ask=message.get("ask"),
