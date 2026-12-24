@@ -129,6 +129,7 @@ class LiveSession(Worker):
             self._look_again()
             self._briefing.note("The person used the computer themselves and gave it back. Look again.")
             self._go_on = self.task is not None
+            self._maybe_check()  # a picture may have come while the person was busy
             self._poke()
         else:
             self.forget()

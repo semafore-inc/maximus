@@ -500,10 +500,11 @@ class Worker(State):
         """No newer picture came. Steps that may have run stay blocked until one does."""
         self._look_after = None
         for step in self._mine():
-            if step.status == "unknown" and step.verdict is None:
+            if step.status == "unknown" and step.verdict is None and not self._shows(step):
                 self.steps = {**self.steps, step.id: replace(step, overdue=True)}
                 self._briefing.note(f"no newer picture shows whether {step.short} ran. Do not repeat it")
         self._go_on = self.task is not None
+        self._maybe_check()
 
     def _note_result(self, step: Step) -> None:
         note = f"{step.short} {step.status}"

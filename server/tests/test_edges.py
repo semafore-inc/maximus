@@ -24,6 +24,10 @@ def typed(stage, text, ask, epoch=1):
     stage.session.typed(m.Typed(epoch, text, ask))
 
 
+def asked(stage, ask, epoch=1):
+    stage.session.control(m.Control(epoch, "asked", ask))
+
+
 def closed(stage):
     return [
         (t["state"], t.get("ask")) for t in stage.of(m.TASK) if t["state"] in ("done", "failed", "ignored")
@@ -195,6 +199,22 @@ def test_a_step_that_could_not_be_checked_is_checked_with_the_next_picture():
     s = play(scene, [BAR, BLUE, BAR + "done"], checks=["no a1"], obey=False)
     assert s.labels == ["Bar", "Blue", "Bar"]
     assert "check: a1 did not run" in s.heard_by_model(2)
+
+
+def test_a_picture_from_during_the_takeover_is_looked_at_afterwards():
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+        await asyncio.sleep(0.3)
+        s.session.control(m.Control(1, "takeover"))
+        s.finish(s.actions[0]["id"], "unknown")
+        await asyncio.sleep(1)
+        s.session.control(m.Control(1, "resume"))
+        asked(s, 2)
+        await asyncio.sleep(3.5)  # no newer picture: the screen stands still
+        assert "check: a1 ran" in s.heard_by_model(1)
+
+    s = play(scene, [BAR, "done"], obey=False)
+    assert closed(s) == [("done", 2)]
 
 
 def test_a_running_step_that_a_change_stopped_is_looked_at_first():
