@@ -162,8 +162,12 @@ fn a_no_counts_although_the_page_was_drawn_again() {
     let mut app = App::working();
     let shown = asking(&mut app);
     // The question goes away to look again, at the moment the person says no.
-    assert!(has(&app.seen("a", "Send", json!({"app":"Mail","element":"two"})), "approval_hide"));
-    assert_eq!(results(&app.answer(&shown, false)), [ended("a", "denied", "person_said_no")]);
+    let effects = app.seen("a", "Send", json!({"app":"Mail","element":"two"}));
+    assert!(has(&effects, "approval_hide"));
+    assert_eq!(find(&effects, "bar").unwrap()["state"], "working");
+    let effects = app.answer(&shown, false);
+    assert_eq!(results(&effects), [ended("a", "denied", "person_said_no")]);
+    assert!(!has(&effects, "approval_hide"), "it is hidden already");
     assert!(is_denied(&again(&mut app, "b", json!({}), &json!({"element":"two"})), "b"));
 
     // A yes at that moment is for the old control, and an older question than the last one counts for nothing.

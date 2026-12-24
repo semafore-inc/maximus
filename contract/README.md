@@ -300,10 +300,10 @@ clock that `at` uses. The app keeps `resume` in memory and never shows it to any
 9. A no covers the same step under a new `id`. The core then does not ask, and the action ends as `denied` with the
    reason `already_denied`, until the person makes a new `ask`. It is the same step if everything the approval showed is
    equal: `summary` and every entry of `details`, except a warning that it may already have happened. What was not shown
-   makes no difference, such as `id`, `rev`, `frame`, the exact point, `role` or `element`, so a page that is drawn again
-   does not ask again and again. It is denied even if it would no longer need a question. A no also counts if the
-   question went away at that moment to look at the control again. The core remembers the last 64 of these, and none
-   after the request closes.
+   makes no difference, such as `id`, `rev`, `frame`, the exact point, `role`, `browser_ui` or `element`, so a page that
+   is drawn again does not ask again and again. It is denied even if it would no longer need a question. A no also counts
+   if the question just went away and the core is looking at the control again. The core remembers the last 64 of these,
+   and none after the request closes.
 
 ### Fixtures
 

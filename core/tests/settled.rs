@@ -583,3 +583,30 @@ fn an_older_end_does_not_take_the_answer_of_newer_words() {
     app.now += 20_000;
     assert!(!screen_goes_off(&app.event("tick")));
 }
+
+#[test]
+fn the_task_of_spared_words_goes_on_when_the_same_news_comes_again() {
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.typed("use blue");
+    task_for(&mut app, "t", 1, json!(2), "done");
+    app.send(json!({"event":"speech","state":"ended"}));
+    task_for(&mut app, "t", 1, json!(1), "working");
+    assert!(!has(&task_for(&mut app, "t", 1, json!(2), "done"), "bar"));
+    // There is still work that the person can take over.
+    let effects = app.send(json!({"event":"user_input","source":"mouse"}));
+    assert_eq!(common::controls(&effects), [("takeover".into(), 1)]);
+}
+
+#[test]
+fn the_same_news_does_not_take_the_answer_of_spared_words() {
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.typed("use blue");
+    task_for(&mut app, "t", 1, json!(2), "done");
+    task_for(&mut app, "t", 1, json!(1), "working");
+    task_for(&mut app, "t", 1, json!(2), "done");
+    app.send(json!({"event":"speech","state":"ended"}));
+    app.now += 20_000;
+    assert!(!screen_goes_off(&app.event("tick")));
+}

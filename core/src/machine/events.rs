@@ -356,7 +356,7 @@ impl Core {
     }
 
     fn finish_up_to(&mut self, ask: u64) {
-        if let Some(task) = self.task.as_mut().filter(|t| t.ask <= ask) {
+        if let Some(task) = self.task.as_mut().filter(|t| self.asks.is_covered(Some(t.ask), ask)) {
             task.state = TaskState::Finished;
         }
         // Also those of words that are spared now, because the person is still saying them.
