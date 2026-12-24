@@ -24,13 +24,14 @@ CREATE TABLE IF NOT EXISTS devices (
     id TEXT PRIMARY KEY, person TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE, key TEXT NOT NULL,
     created REAL NOT NULL, expires REAL NOT NULL, used REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (
-    id TEXT PRIMARY KEY, device TEXT NOT NULL, person TEXT NOT NULL, begun REAL NOT NULL);
+    id TEXT PRIMARY KEY, device TEXT NOT NULL, person TEXT NOT NULL, begun REAL NOT NULL,
+    counted REAL NOT NULL, seen REAL, gone REAL);
 CREATE TABLE IF NOT EXISTS grants (device TEXT NOT NULL, person TEXT NOT NULL, given REAL NOT NULL,
     claimed INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS proofs (id TEXT PRIMARY KEY, until REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS proofs_until ON proofs (until);
 CREATE TABLE IF NOT EXISTS usage (
-    person TEXT NOT NULL, day INTEGER NOT NULL, seconds REAL NOT NULL, PRIMARY KEY (person, day));
+    person TEXT NOT NULL, day INTEGER NOT NULL, connected REAL NOT NULL, open REAL NOT NULL, PRIMARY KEY (person, day));
 """
 DAY = 86400
 #: A grant opens a session within a minute. Then the app has a little time to say which.
@@ -59,6 +60,17 @@ class Session:
     person: str
     begun: float
     welcome: bool
+    counted: float  #: Seconds of it that count as time with an open request so far.
+    seen: float | None  #: When it was first found open.
+    gone: float | None  #: When it was found to be over.
+
+
+@dataclass(frozen=True)
+class Used:
+    """Seconds of one day."""
+
+    connected: float = 0.0
+    open: float = 0.0  #: With an open request.
 
 
 class Store:
@@ -218,8 +230,11 @@ class Store:
 
     # Sessions
 
-    def begin(self, session: str, device: Device, now: float) -> bool:
-        """Notes whose session this is. ``False`` if it is somebody else's, or if the device had no grant for it."""
+    def begin(self, session: str, device: Device, now: float, *, counted: float) -> bool:
+        """Notes whose session this is. ``counted`` seconds of it were counted with its grant.
+
+        ``False`` if it is somebody else's, or if the device had no grant for it.
+        """
         with self._db:
             self._db.execute("BEGIN IMMEDIATE")
             owner = self._db.execute("SELECT device FROM sessions WHERE id = ?", (session,)).fetchone()
@@ -232,35 +247,51 @@ class Store:
             )
             if taken.rowcount != 1:
                 return False
-            self._db.execute("INSERT INTO sessions VALUES (?, ?, ?, ?)", (session, device.id, device.person, now))
+            self._db.execute(
+                "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, NULL, NULL)",
+                (session, device.id, device.person, now, counted),
+            )
         return True
 
     def sessions(self, now: float) -> dict[str, Session]:
         """All sessions that we know of, by name."""
         rows = self._db.execute(
-            "SELECT s.id, s.device, s.person, s.begun, d.id IS NOT NULL AND d.expires > ? FROM sessions s"
+            "SELECT s.id, s.device, s.person, s.begun, d.id IS NOT NULL AND d.expires > ?,"
+            " s.counted, s.seen, s.gone FROM sessions s"
             " LEFT JOIN devices d ON d.id = s.device ORDER BY s.begun, s.rowid",
             (now,),
         )
-        return {row[0]: Session(row[0], row[1], row[2], row[3], bool(row[4])) for row in rows}
+        return {row[0]: Session(row[0], row[1], row[2], row[3], bool(row[4]), row[5], row[6], row[7]) for row in rows}
 
     def ended(self, names: set[str]) -> None:
         """Forgets sessions."""
         self._db.executemany("DELETE FROM sessions WHERE id = ?", [(name,) for name in names])
 
-    def used(self, person: str, now: float) -> float:
-        """Seconds of sessions today, in UTC."""
-        found = self._db.execute(
-            "SELECT seconds FROM usage WHERE person = ? AND day = ?", (person, int(now // DAY))
-        ).fetchone()
-        return float(found[0]) if found else 0.0
+    def saw(self, session: str, now: float, *, live: bool) -> None:
+        """Notes that a session was found open, or that it is over."""
+        change = "seen = coalesce(seen, ?)" if live else "gone = coalesce(gone, ?)"
+        self._db.execute(f"UPDATE sessions SET {change} WHERE id = ?", (now, session))  # noqa: S608 - our own words
 
-    def add_use(self, person: str, seconds: float, now: float) -> None:
-        """Counts time."""
+    def count_open(self, session: Session, seconds: float, now: float) -> None:
+        """Sets how much of a session counts as time with an open request. It can also become less."""
+        with self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            self._db.execute("UPDATE sessions SET counted = ? WHERE id = ?", (seconds, session.id))
+            self.add_use(session.person, now, open=seconds - session.counted)
+
+    def used(self, person: str, now: float) -> Used:
+        """What a person has used today, in UTC."""
+        found = self._db.execute(
+            "SELECT connected, open FROM usage WHERE person = ? AND day = ?", (person, int(now // DAY))
+        ).fetchone()
+        return Used(*found) if found else Used()
+
+    def add_use(self, person: str, now: float, *, connected: float = 0.0, open: float = 0.0) -> None:
+        """Counts time. No day becomes less than nothing."""
         self._db.execute(
-            "INSERT INTO usage VALUES (?, ?, ?)"
-            " ON CONFLICT (person, day) DO UPDATE SET seconds = seconds + excluded.seconds",
-            (person, int(now // DAY), seconds),
+            "INSERT INTO usage VALUES (?1, ?2, max(0, ?3), max(0, ?4)) ON CONFLICT (person, day)"
+            " DO UPDATE SET connected = max(0, connected + ?3), open = max(0, open + ?4)",
+            (person, int(now // DAY), connected, open),
         )
 
     def tidy(self, now: float) -> None:

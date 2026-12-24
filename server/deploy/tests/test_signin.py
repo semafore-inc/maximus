@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from maximus_signin.errors import Unreachable
 from maximus_signin.keeper import Limits
-from maximus_signin.platforms import Grant
+from maximus_signin.platforms import Grant, Seen
 from maximus_signin.provider import Provider
 from maximus_signin.service import Service, allowed
 from maximus_signin.store import Store
@@ -28,6 +28,7 @@ class Platform:
     """Sessions that exist only as names."""
 
     def __init__(self, names_known=False):
+        self.reports = {}
         self.open, self.ended, self.count, self.names_known, self.broken = [], [], 0, names_known, False
 
     async def grant(self, seconds):
@@ -35,10 +36,10 @@ class Platform:
         name = f"session-{self.count:016d}"
         return Grant("wss://gateway/x", f"grant-{self.count}", 0, name if self.names_known else None)
 
-    async def live(self):
+    async def look(self):
         if self.broken:
             raise Unreachable("broken")
-        return set(self.open)
+        return Seen(frozenset(self.open), self.reports)
 
     async def end(self, session):
         if self.broken:

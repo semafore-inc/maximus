@@ -35,11 +35,11 @@ def test_semafore(run, key_files):
             server.url = grant.url
             async with device(server, None, Authorization=f"Bearer {grant.token}") as d:
                 await d.ready()
-                (name,) = await platform.live()
+                (name,) = (await platform.look()).live
                 await platform.end(name)
                 await d.reader  # the connection is closed
             await platform.end(name)  # it is over already
-            assert await platform.live() == set()
+            assert (await platform.look()).live == set()
             (key_files / "mint").write_text("a wrong key")
             with pytest.raises(Unreachable, match="403"):
                 await platform.grant(900)
@@ -58,16 +58,18 @@ def test_semafore_reads_all_pages_and_only_this_app(run, key_files):
     }
 
     def answer(request):
+        if request.url.path.endswith("/logs"):
+            return httpx.Response(503)  # no reports. The list of sessions still counts
         assert request.url.params["app"] == APP
         return httpx.Response(200, json={"ok": True, "data": pages[request.url.params.get("cursor")]})
 
     def make(respond):
         return Semafore("https://api", "wss://gw", ORG, APP, key_files, httpx.MockTransport(respond))
 
-    assert run(make(answer).live()) == {"a", "b"}
+    assert run(make(answer).look()).live == {"a", "b"}
     for wrong in ({"sessions": [{}]}, {"sessions": [], "next": "for ever"}, {}):
         with pytest.raises(Unreachable):
-            run(make(lambda _, wrong=wrong: httpx.Response(200, json={"data": wrong})).live())
+            run(make(lambda _, wrong=wrong: httpx.Response(200, json={"data": wrong})).look())
     with pytest.raises(ValueError, match="not valid"):
         Semafore("https://api", "wss://gw", "../x", APP, key_files)
 
@@ -81,18 +83,18 @@ def test_a_server_of_your_own(run, keys):
             grant = await platform.grant(900)
             async with device(server, None, Authorization=f"Bearer {grant.token}") as d:
                 await d.ready()
-                assert await platform.live() == {grant.session}
+                assert (await platform.look()).live == {grant.session}
                 await platform.end(grant.session)
                 await d.reader
-            assert await platform.live() == set()
+            assert (await platform.look()).live == set()
             await platform.end("unknown-0123456789")
             await platform.close()
         with pytest.raises(Unreachable):
-            await OwnServer(server.url, private).live()
+            await OwnServer(server.url, private).look()
         with pytest.raises(Unreachable):
             await OwnServer(
                 "ws://x/agent", private, transport=httpx.MockTransport(lambda _: httpx.Response(401))
-            ).live()
+            ).look()
 
     run(scene())
 

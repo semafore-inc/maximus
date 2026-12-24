@@ -7,8 +7,9 @@ import pytest
 from test_signin import IDP, SOMEONE, URL, A, World, refused
 
 from maximus_signin.errors import Unreachable
+from maximus_signin.platforms import Seen
 from maximus_signin.provider import Person
-from maximus_signin.store import Store
+from maximus_signin.store import Store, Used
 from rehearsal.mac import Mac
 
 
@@ -53,11 +54,11 @@ def test_the_time_of_a_session_is_counted_once(run, tmp_path):
         mac = await world.signed_in()
         await world.opened(mac, A)
         person = world.store.device(mac.key.device).person
-        assert world.store.used(person, world.now) == 40
+        assert world.store.used(person, world.now).open == 40
         for _ in range(10):
             world.now += 10
             await world.keeper.look()
-        assert world.store.used(person, world.now) == pytest.approx(100)
+        assert world.store.used(person, world.now).open == pytest.approx(100)
 
     run(scene())
 
@@ -107,7 +108,7 @@ def test_a_grant_that_the_platform_did_not_give_costs_nothing(run, tmp_path):
                 await mac.ask("POST", "/v1/connect")
         world.platform.grant = give
         await mac.ask("POST", "/v1/connect")
-        assert world.store.used(world.store.device(mac.key.device).person, world.now) == 40
+        assert world.store.used(world.store.device(mac.key.device).person, world.now) == Used(40, 40)
 
     run(scene())
 
@@ -117,13 +118,13 @@ def test_the_watch_goes_on_after_any_error(run, tmp_path):
         world = World(tmp_path, look=0.01)
         calls = []
 
-        async def live():
+        async def look():
             calls.append(1)
             if len(calls) == 1:
                 raise RuntimeError("something else")
-            return set()
+            return Seen(frozenset())
 
-        world.platform.live = live
+        world.platform.look = look
         watching = asyncio.create_task(world.keeper.run())
         await asyncio.sleep(0.1)
         assert not watching.done()

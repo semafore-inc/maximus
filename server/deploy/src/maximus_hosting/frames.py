@@ -10,6 +10,7 @@ import struct
 GOING_AWAY = 1001
 POLICY = 1008
 BROKEN = 1011
+AGAIN = 1013
 
 
 class Frames:

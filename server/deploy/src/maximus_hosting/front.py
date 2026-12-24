@@ -13,6 +13,8 @@ from maximus_server.guests import Guests
 
 from . import heads
 from .entry import Entry, GrantEntry, Guest, Refused
+from .frames import AGAIN
+from .meter import Meter
 from .relay import NotOpened, Relay
 from .shared import Places
 
@@ -68,18 +70,31 @@ async def _close(writer: asyncio.StreamWriter) -> None:
 class _Open:
     relay: Relay
     name: str | None
+    inside: str  #: Its name at the runtime: a long random one, which nobody else can know.
 
 
 class Front:
     """Answers every connection from outside."""
 
-    def __init__(self, entry: Entry, places: Places, guests: Guests, *, port: int, idle: float | None = None) -> None:
+    def __init__(
+        self,
+        entry: Entry,
+        places: Places,
+        guests: Guests,
+        meter: Meter,
+        *,
+        port: int,
+        idle: float | None = None,
+        rest: float = 1800,
+    ) -> None:
         self.serving = False  #: Whether the model answers and new sessions are welcome.
         self._entry = entry
         self._places = places
         self._guests = guests
         self._port = port
         self._idle = idle
+        self._meter = meter
+        self._rest = rest
         self._strangers: tuple[asyncio.StreamWriter, ...] = ()  # the oldest first
         self._open: frozenset[_Open] = frozenset()
         self._empty = asyncio.Event()
@@ -94,6 +109,20 @@ class Front:
         """Closes every session, each between two of its messages."""
         for one in self._open:
             one.relay.end(code, reason)
+
+    def make_room(self) -> None:
+        """Ends the connection that has done nothing for the longest time, if every place is taken.
+
+        So one place is always free for somebody who comes, unless everybody here has worked lately. The app connects
+        again when it can, and waits if there is no place.
+        """
+        if len(self._open) < self._places.total or any(one.relay.ending for one in self._open):
+            return
+        wanted = self._meter.quietest(self._rest)
+        for one in self._open:
+            if one.inside == wanted:
+                log.info("ended a connection that did nothing, because every place is taken")
+                one.relay.end(AGAIN, "making_room")
 
     async def empty(self) -> None:
         """Returns once no session is open."""
@@ -155,7 +184,7 @@ class Front:
         entry.control(head)
         names = {one.name: one for one in self._open if one.name is not None}
         if head.method == "GET" and head.target == "/control/sessions":
-            return reply(200, {"sessions": sorted(names)})
+            return reply(200, {"sessions": sorted(names), **self._meter.report()})
         wanted = _END.fullmatch(head.target) if head.method == "POST" else None
         if wanted is None or (found := names.get(wanted[1])) is None:
             return reply(404)
@@ -171,32 +200,30 @@ class Front:
         if not self.serving or not self._places.free:
             log.info("no place: %d of %d are taken", self._places.taken, self._places.total)
             return reply(429, wait=2)  # a gateway tries another copy of the server once
-        one = _Open(Relay(reader, writer, idle=self._idle), guest.session)
+        one = _Open(Relay(reader, writer, idle=self._idle), guest.session, self._guests.invite())
+        self._meter.begin(one.inside, one.name)
         self._places.taken += 1
         self._open = self._open | {one}
         self._empty.clear()
         try:
-            await self._carry(one.relay, guest, head)
+            await self._carry(one, guest, head)
         finally:
+            self._meter.end(one.inside)
+            self._guests.left(one.inside)
             self._places.taken -= 1
             self._open = self._open - {one}
             if not self._open:
                 self._empty.set()
         return None
 
-    async def _carry(self, relay: Relay, guest: Guest, head: heads.Head) -> None:
-        # Inside, a session has another name than outside: a long random one, which nobody else can know.
-        name = self._guests.invite()
-
+    async def _carry(self, one: _Open, guest: Guest, head: heads.Head) -> None:
         def found(given: str) -> None:
-            if given != name:
+            if given != one.inside:
                 log.error("this version of semafore does not let the front name a session, so nobody is served")
                 raise ConnectionError("the session has another name")
 
         try:
-            request = heads.passed_on(head, SESSION_PATH, name)
-            await relay.run(request, self._port, found, seconds=guest.seconds)
+            request = heads.passed_on(head, SESSION_PATH, one.inside)
+            await one.relay.run(request, self._port, found, seconds=guest.seconds)
         except NotOpened:
             raise Refused(502, "the runtime opened no session") from None
-        finally:
-            self._guests.left(name)

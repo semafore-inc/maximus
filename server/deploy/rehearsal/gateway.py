@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 from maximus_hosting import heads
 
-KEYS = {"mint": "key-to-mint", "list": "key-to-list", "end": "key-to-end"}
+KEYS = {"mint": "key-to-mint", "list": "key-to-list", "end": "key-to-end", "logs": "key-to-logs"}
 ORG, APP = "org-1", "maximus"
 _END = re.compile(rf"/v1/orgs/{ORG}/apps/{APP}/sessions/([a-z0-9]+)/end")
 _CHUNK = 64 * 1024
@@ -30,6 +30,7 @@ class Copy:
     port: int
     revision: int
     sessions: set[str] = field(default_factory=set)
+    said: Callable[[], str] = str  #: The end of its output.
 
 
 class Gateway:
@@ -66,7 +67,7 @@ class Gateway:
                 await writer.drain()
         writer.close()
 
-    def _control(self, head: heads.Head, body: bytes) -> tuple[int, dict[str, object]]:
+    def _control(self, head: heads.Head, body: bytes) -> tuple[int, object]:
         def may(key: str) -> bool:
             return head.bearer == KEYS[key]
 
@@ -77,6 +78,8 @@ class Gateway:
         if head.method == "GET" and head.path == f"/v1/orgs/{ORG}/sessions" and may("list"):
             rows = [{"id": name, "app": APP, "state": "connected"} for name in self.live]
             return 200, {"sessions": rows, "next": None}
+        if head.method == "GET" and head.path == f"/v1/orgs/{ORG}/apps/{APP}/logs" and may("logs"):
+            return 200, [{"replica_id": str(n), "tail": copy.said()} for n, copy in enumerate(self.copies)]
         if head.method == "POST" and (wanted := _END.fullmatch(head.path)) and may("end"):
             if (cut := self.live.get(wanted[1])) is None:
                 return 404, {}

@@ -24,6 +24,7 @@ from .config import DEMO, Hosting
 from .engines import Engine, EngineGone
 from .entry import Entry, GrantEntry, SemaforeEntry, TokenEntry
 from .front import HEAD_BYTES, Front
+from .meter import Meter
 from .shared import Places, SaltedVllm, SharedModel
 from .stopping import Grace, stop
 
@@ -75,8 +76,12 @@ async def run(
     agent = build_agent(model, speech=speech_from(hosting.speech, engines))
     try:
         async with _live(agent) as (inside, serving):
-            front = Front(entry_for(hosting), places, agent.guests, port=inside, idle=hosting.idle)
+            entry = entry_for(hosting)
+            meter = Meter(getattr(agent, "is_open", None))
+            front = Front(entry, places, agent.guests, meter, port=inside, idle=hosting.idle, rest=hosting.rest)
             outside = await asyncio.start_server(front.answer, hosting.host, hosting.port, limit=HEAD_BYTES)
+            # Behind a gateway nobody can ask us, so the report goes to the output.
+            metering = asyncio.create_task(meter.run(front.make_room, tell=entry.behind_gateway))
             grace = Grace(1.0)  # when a part has failed, there is nothing to wait for
             try:
                 if await _until(stopped, serving, _start(engines, model, hosting.ready)):
@@ -84,10 +89,13 @@ async def run(
                     log.info("ready for %d sessions", hosting.places)
                     if ready is not None:
                         ready(outside.sockets[0].getsockname()[1])
-                    await _until(stopped, serving, _watch(engines))
+                    await _until(stopped, serving, _watch(engines, metering))
                 grace = Grace(hosting.stop)
             finally:
                 await stop(front, model, grace)
+                metering.cancel()
+                if entry.behind_gateway:
+                    meter.tell()
                 outside.close()
     finally:
         await asyncio.gather(*(engine.stop(0.4) for engine in engines.values()))
@@ -130,11 +138,16 @@ async def _start(engines: Mapping[str, Engine], model: ActionModel, seconds: flo
             raise EngineGone(f"the model does not answer: {error}") from None
 
 
-async def _watch(engines: Mapping[str, Engine]) -> None:
+async def _watch(engines: Mapping[str, Engine], metering: asyncio.Task[None]) -> None:
     async with asyncio.TaskGroup() as together:
         for engine in engines.values():
             together.create_task(engine.watch())
-        together.create_task(asyncio.Event().wait())
+        together.create_task(_forever(metering))
+
+
+async def _forever(task: asyncio.Task[None]) -> None:
+    await asyncio.wait((task,))
+    raise RuntimeError("the clock for open requests has stopped")
 
 
 @asynccontextmanager

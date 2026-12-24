@@ -27,7 +27,8 @@ be a way around the limits. A blocked person stays blocked.
 - **The engine is not trusted to be silent.** After its start, only its numbers and the kinds of its errors are passed
   on, never a line as a whole. It learns no secret and sends no reports about its use.
 - **A crash leaves nothing.** Core dumps are off for the server and the engine.
-- **No list of requests.** Neither the front nor the sign-in service logs who asked for what.
+- **No list of requests.** Neither the front nor the sign-in service logs who asked for what. The server
+  reports only for how many seconds of each session a request was open, under the name of the session.
 
 ## How it is tested
 
@@ -39,6 +40,7 @@ second test proves that the search finds such data. [`test_engines.py`](tests/te
 
 ## What this does not cover
 
-- What Semafore itself keeps: names and times of sessions, for billing, and the output of the container.
+- What Semafore itself keeps: names and times of sessions, for billing, and the output of the container. That
+  output has the seconds with an open request for each session, and nothing about what was asked.
 - Whoever runs the machine can read its memory. Those who do not want that can host the server themselves.
 - A real engine was not part of the test. Its output goes through the same filter.

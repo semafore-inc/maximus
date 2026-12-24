@@ -204,7 +204,8 @@ def test_grants_and_control(run, keys):
             grant = sign(aud=SESSION_AUDIENCE, jti=NAME, seconds=60)
             reader, _writer = await raw_session(server, "chosen-by-the-client", Authorization=f"Bearer {grant}")
             assert await server.knock(Authorization=f"Bearer {grant}") == 401
-            assert json.loads((await control("GET", "/control/sessions", "a"))[2]) == {"sessions": [NAME]}
+            listed = json.loads((await control("GET", "/control/sessions", "a"))[2])
+            assert listed["sessions"] == [NAME] == list(listed["open"])
             assert (await control("POST", "/control/sessions/unknown-0123456789/end", "b"))[0] == 404
             assert (await control("POST", f"/control/sessions/{NAME}/end", "c"))[0] == 204
             assert last_frame(await reader.read()) == (1000, "ended_by_operator")

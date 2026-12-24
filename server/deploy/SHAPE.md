@@ -38,6 +38,34 @@ The front answers a new session with 429 before it opens. Semafore's gateway the
 one more if `--most` allows it. Otherwise the app gets 503 with `Retry-After` and tries again. Nobody who is in a
 session notices.
 
+**Who does nothing makes room.** When every place is taken, the connection that has had no open request for the longest
+time is ended, if that is at least half an hour (`MAXIMUS_REST_MINUTES`). So one place stays free for the next person,
+unless everybody has worked lately. The app gets code 1013 with `making_room`, and connects again when there is room.
+This needs a live server that says when a request is open. With one that cannot, nobody counts as doing nothing.
+
+## What a connection without work costs
+
+In the contract's live view, the screen is also sent while no request is open. **Everything here is calculated, nothing
+is measured.** The assumptions are 200 KB for a whole picture, 20 KB for a changed area, and that the server asks the
+model nothing about these pictures. A day is the 12 hours that one person may be connected.
+
+| For one connection, from the Mac to the server | At once | An hour | A day |
+|---|---|---|---|
+| A still screen: no picture, and `maximus.seen` every 5 seconds the other way, about 250 bytes with all headers | 0.4 kbit/s | 0.2 MB | 2 MB |
+| Small changes: 1 area a second | 160 kbit/s | 72 MB | 0.9 GB |
+| Constant changes, such as a film: 10 areas a second | 1.6 Mbit/s | 720 MB | 8.6 GB |
+| The same with whole pictures: 4 a second, the most that the server takes today | 6.4 Mbit/s | 2.9 GB | 35 GB |
+
+- **A place.** Each connection takes one, whether it works or not. With 8 places, 8 people who only have Maximus open
+  fill a machine, and send it up to 51 Mbit/s in the worst row.
+- **Memory.** Pictures of the last 10 seconds are 8 MB for each connection in the last row, and at most 42 MB with
+  pictures of 1 MB, the largest that the server takes. For 8 people that is up to 336 MB.
+- **The GPU does no work for it, but it stays rented.** With `--warm 0`, a machine can only be given back when nobody is
+  connected. One person with the live view then keeps it for up to 12 hours a day, instead of the minutes of real work.
+  This is by far the largest cost of an idle connection.
+- **More places cost little**, as long as few people work at the same time: `MAXIMUS_SLOW_SECONDS` protects those who
+  do. How many are right has to be measured.
+
 ## A cold start
 
 The container starts vLLM, waits until the model is loaded, asks it one question, and only then says that it is healthy.

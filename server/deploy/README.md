@@ -64,7 +64,8 @@ docker compose up --build
 | `MAXIMUS_PLACES` | Sessions at once. Default: 8, a guess until it is measured |
 | `MAXIMUS_SLOW_SECONDS` | Nobody new gets in while answers take longer than this to begin. Default: 0.8 |
 | `MAXIMUS_STOP_SECONDS` | From the signal to stop until the end. Default: 4.5, because Semafore gives 5 |
-| `MAXIMUS_IDLE_SECONDS` | A silent session ends after this. Default: 600. On Semafore, `app.json` sets it |
+| `MAXIMUS_IDLE_SECONDS` | A session in which neither side says anything ends after this. Default: 600. On Semafore, `app.json` sets it |
+| `MAXIMUS_REST_MINUTES` | Who has had no open request for this long makes room when every place is taken. Default: 30 |
 | `MAXIMUS_GRANT_KEY`, `MAXIMUS_TOKEN` | For the entries `grants` and `token` |
 | `MAXIMUS_SPEECH` | `module:function` that returns a [`SpeechSource`](../src/maximus_server/speech.py). It gets the address and the key of the speech engine |
 | `MAXIMUS_SPEECH_ENGINE` | A program to run beside the server, as `{"command": ["program", "--port", "{port}"], "health": "/health"}`. Its key is in `VLLM_API_KEY` |

@@ -92,10 +92,17 @@ open a new one.
 
 - One session at once, where a new one ends the oldest (`MAXIMUS_LIMIT_SESSIONS`), and 5 devices
   (`MAXIMUS_LIMIT_DEVICES`).
-- 240 minutes a day in UTC (`MAXIMUS_LIMIT_MINUTES_A_DAY`). Each grant costs at least 40 seconds of them, because a
-  session can last that long before the service knows whose it is.
+- 240 minutes a day in UTC with an open request (`MAXIMUS_LIMIT_MINUTES_A_DAY`), and 720 minutes connected
+  (`MAXIMUS_LIMIT_CONNECTED_MINUTES_A_DAY`), with or without work. Both end in `daily_limit`.
+- Each grant costs at least 40 seconds of both, because a session can last that long before the service knows whose it
+  is. What was too much of the first is given back once the server reports about the session.
 - 12 grants a minute, and 3 at once that nobody has claimed yet. So after a failure the app should wait longer each
   time, up to a minute.
+
+**The server says how long requests were open, never the Mac.** A server of your own is asked. On Semafore the server
+cannot call anybody, so it writes a line with names of sessions and seconds to its output every 10 seconds, and the
+service reads that with a key of its own. Time that no report covers counts as open: when the output cannot be read,
+when a copy has crashed, or when the live server cannot tell. A late report corrects it.
 
 If the service cannot see the open sessions for a minute, it gives no grants, because no limit would hold then.
 
@@ -130,7 +137,7 @@ It allows 10 sign-ins a minute from one address, and 60 from all together. Behin
 | `OIDC_CLIENT_SECRET_FILE` | Only if the provider insists on a secret. It stays in the service |
 | `MAXIMUS_SIGNIN_PLATFORM` | `semafore` or `own` |
 | `SEMAFORE_API`, `SEMAFORE_GATEWAY`, `SEMAFORE_ORG`, `SEMAFORE_APP` | For `semafore`: the two addresses, the organization and the app |
-| `SEMAFORE_KEYS` | For `semafore`: a folder with three keys, in the files `mint` (`sessions:mint`), `list` (`apps:read`) and `end` (`sessions:end`), each for this app only |
+| `SEMAFORE_KEYS` | For `semafore`: a folder with four keys, in the files `mint` (`sessions:mint`), `list` (`apps:read`), `end` (`sessions:end`) and `logs` (`logs:read`), each for this app only. Without `logs`, all connected time counts as open |
 | `MAXIMUS_SERVER_URL`, `MAXIMUS_GRANT_PRIVATE_FILE` | For `own`: the address of the server, and the private key whose public half is its `MAXIMUS_GRANT_KEY` |
 
 **The keys for Semafore expire after 30 days at most.** The service reads the files at each use, so put new keys there

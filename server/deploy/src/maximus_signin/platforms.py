@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import secrets
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -14,9 +15,14 @@ import httpx
 import jwt
 
 from .errors import Unreachable
+from .reports import Report, from_answer, from_output
+
+log = logging.getLogger("maximus.signin")
 
 _NAME = re.compile(r"[A-Za-z0-9_-]{16,128}")
 _PAGES = 100
+#: How long after the last session its report may still arrive.
+LAST_WORDS = 120.0
 
 
 @dataclass(frozen=True)
@@ -29,6 +35,14 @@ class Grant:
     session: str | None  #: The name of the session, where it is known before it opens.
 
 
+@dataclass(frozen=True)
+class Seen:
+    """The open sessions, and what the server says about them and about those that were open a moment ago."""
+
+    live: frozenset[str]
+    reports: Mapping[str, Report] = field(default_factory=dict)
+
+
 class Platform(Protocol):
     """What the service needs from the place where sessions run."""
 
@@ -36,8 +50,8 @@ class Platform(Protocol):
         """A grant for a session of at most this long."""
         ...
 
-    async def live(self) -> set[str]:
-        """The names of all open sessions of this app."""
+    async def look(self) -> Seen:
+        """All open sessions of this app. A report that cannot be had is left out."""
         ...
 
     async def end(self, session: str) -> None:
@@ -52,7 +66,7 @@ class Platform(Protocol):
 class Semafore:
     """The public interface of a Semafore control plane.
 
-    It takes three service keys, each for one app and one task, so that none can do more than it must. They are
+    It takes four service keys, each for one app and one task, so that none can do more than it must. They are
     read from files at every use. So a key can be replaced while the service runs, which is needed before it expires.
     """
 
@@ -66,7 +80,22 @@ class Semafore:
         self._app = app
         self._url = f"{gateway.rstrip('/')}/v1/apps/{app}/sessions"
         self._keys = keys
+        self._last_open = float("-inf")
         self._http = httpx.AsyncClient(transport=transport, timeout=10, trust_env=False)
+
+    async def look(self) -> Seen:
+        """See :class:`Platform`. The server cannot call us, so its reports are read from its output."""
+        live = await self._live()
+        now = time.monotonic()
+        self._last_open = now if live else self._last_open
+        if now - self._last_open > LAST_WORDS:
+            return Seen(live)
+        try:
+            copies = await self._ask("GET", f"{self._org}/apps/{self._app}/logs", "logs")
+        except Unreachable as error:
+            log.warning("no report of open requests, so all time counts as that: %s", error)
+            return Seen(live)
+        return Seen(live, from_output(copies))
 
     async def grant(self, seconds: int) -> Grant:
         """See :class:`Platform`."""
@@ -74,11 +103,10 @@ class Semafore:
         data = await self._ask("POST", path, "mint", json={"max_duration_s": seconds})
         try:
             return Grant(self._url, str(data["token"]), str(data["expires_at"]), None)
-        except KeyError:
+        except (KeyError, TypeError):
             raise Unreachable("the platform sent no grant") from None
 
-    async def live(self) -> set[str]:
-        """See :class:`Platform`."""
+    async def _live(self) -> frozenset[str]:
         names: set[str] = set()
         cursor: str | None = None
         for _ in range(_PAGES):
@@ -87,11 +115,11 @@ class Semafore:
             try:
                 # Asked for again here, because the ones that nobody claims are ended.
                 names |= {str(row["id"]) for row in page["sessions"] if row["app"] == self._app}
-            except (KeyError, TypeError):
+                cursor = page.get("next")
+            except (KeyError, TypeError, AttributeError):
                 raise Unreachable("the platform sent an unknown list") from None
-            cursor = page.get("next")
             if not cursor:
-                return names
+                return frozenset(names)
         raise Unreachable("the platform's list has no end")
 
     async def end(self, session: str) -> None:
@@ -104,9 +132,7 @@ class Semafore:
         """See :class:`Platform`."""
         await self._http.aclose()
 
-    async def _ask(
-        self, method: str, url: str, key: str, *, missing_is_fine: bool = False, **options: Any
-    ) -> dict[str, Any]:
+    async def _ask(self, method: str, url: str, key: str, *, missing_is_fine: bool = False, **options: Any) -> Any:
         try:
             secret = (self._keys / key).read_text("ascii").strip()
         except (OSError, ValueError):
@@ -120,8 +146,7 @@ class Semafore:
             return {}
         if not answer.is_success or not isinstance(found, dict):
             raise Unreachable(f"the platform answered {answer.status_code} to {key}")
-        data = found.get("data", found)
-        return data if isinstance(data, dict) else {}
+        return found.get("data", found)
 
 
 class OwnServer:
@@ -152,11 +177,13 @@ class OwnServer:
         token = self._sign("maximus-session", jti=name, seconds=seconds)
         return Grant(self._url, token, int(self._clock()) + 60, name)
 
-    async def live(self) -> set[str]:
+    async def look(self) -> Seen:
         """See :class:`Platform`."""
+        asked = self._clock()
         answer = await self._ask("GET", "/control/sessions")
         try:
-            return {str(name) for name in answer.json()["sessions"]}
+            found = answer.json()
+            return Seen(frozenset(str(name) for name in found["sessions"]), from_answer(found, asked))
         except (ValueError, KeyError, TypeError):
             raise Unreachable("the server sent an unknown list") from None
 

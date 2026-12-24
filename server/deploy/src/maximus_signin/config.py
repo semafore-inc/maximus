@@ -55,6 +55,7 @@ def _limits(env: Mapping[str, str]) -> Limits:
         devices=int(number("MAXIMUS_LIMIT_DEVICES", least.devices, 1, 50)),
         days=number("MAXIMUS_LIMIT_DAYS", least.days, 1, 365),
         minutes_a_day=number("MAXIMUS_LIMIT_MINUTES_A_DAY", least.minutes_a_day, 1, 1440),
+        connected_minutes_a_day=number("MAXIMUS_LIMIT_CONNECTED_MINUTES_A_DAY", least.connected_minutes_a_day, 1, 1440),
         seconds=int(number("MAXIMUS_LIMIT_SESSION_SECONDS", least.seconds, 60, 86400)),
     )
 

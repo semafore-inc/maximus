@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from collections.abc import AsyncGenerator, Callable
 
 from maximus_server.guests import answer_of
@@ -37,10 +38,16 @@ class Relay:
         self._idle = idle
         self._frames = Frames()
         self._opened = False
+        self._spoke = float("-inf")  # when the runtime last said something
         self._refused = False
         self._open = asyncio.Event()  # the same as _opened, for those who wait for it
         self._goodbye: tuple[int, str] | None = None
         self._closed = asyncio.Event()
+
+    @property
+    def ending(self) -> bool:
+        """Whether it was told to end."""
+        return self._goodbye is not None
 
     def end(self, code: int, reason: str) -> None:
         """Closes the session between two messages, now or as soon as the current one is through."""
@@ -98,6 +105,8 @@ class Relay:
                     async with asyncio.timeout(self._idle):
                         data = await self._reader.read(_CHUNK)
                 except TimeoutError:
+                    if self._idle is not None and time.monotonic() - self._spoke < self._idle:
+                        continue  # the server has something to say, such as that it still sees the same screen
                     self.end(POLICY, "idle_timeout")
                     await self._closed.wait()
                     return
@@ -147,6 +156,7 @@ class Relay:
 
     def _send(self, data: bytes) -> None:
         """Without a pause in between, so that a goodbye never lands inside a message."""
+        self._spoke = time.monotonic()
         if self._closed.is_set():
             return
         if self._goodbye is None:

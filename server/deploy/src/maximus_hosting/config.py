@@ -33,6 +33,7 @@ class Hosting:
     slow: float = 0.8  #: No new session while answers take longer than this to begin.
     stop: float = 4.5  #: Semafore ends a container 5 s after it asked it to stop.
     idle: float | None = 600.0
+    rest: float = 1800.0  #: Who has done nothing for this long makes room, once every place is taken.
     ready: float = 1700.0  #: How long the models may take to load.
     engines: tuple[Command, ...] = ()
     speech: str | None = None
@@ -67,6 +68,7 @@ class Hosting:
             stop=_number(env, "MAXIMUS_STOP_SECONDS", cls.stop, 1, 600),
             # Behind a gateway, the gateway watches this.
             idle=None if entry == "semafore" else _number(env, "MAXIMUS_IDLE_SECONDS", 600, 5, 86400),
+            rest=_number(env, "MAXIMUS_REST_MINUTES", cls.rest / 60, 1, 1440) * 60,
             ready=_number(env, "MAXIMUS_READY_SECONDS", cls.ready, 1, 7200),
             engines=_engines(env, model),
             speech=env.get("MAXIMUS_SPEECH", "").strip() or None,

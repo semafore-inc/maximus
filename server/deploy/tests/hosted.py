@@ -8,6 +8,7 @@ from pathlib import Path
 
 from semafore.client import connect_agent
 
+from maximus_hosting import server
 from maximus_hosting.config import Hosting
 from maximus_hosting.engines import Command
 from maximus_hosting.server import run
@@ -25,9 +26,19 @@ def engine(*options):
 
 
 @asynccontextmanager
-async def hosted(**settings):
+async def hosted(*, is_open=None, **settings):
     """Serves until the scene is over. Gives an object with ``url``, ``http(...)``, ``stop()`` and ``task``."""
     given = {"entry": "semafore", "model": "demo", "host": "127.0.0.1", "port": 0, "stop": 4.5, **settings}
+    # A live server that can tell when a request is open.
+    build = server.build_agent
+    if is_open is not None:
+
+        def telling(*args, **options):
+            agent = build(*args, **options)
+            agent.is_open = is_open
+            return agent
+
+        server.build_agent = telling
     stopped = asyncio.Event()
     port = asyncio.get_running_loop().create_future()
     task = asyncio.create_task(run(Hosting(**given), {"PATH": "/usr/bin"}, stopped, ready=port.set_result))
@@ -39,6 +50,7 @@ async def hosted(**settings):
     finally:
         stopped.set()
         await asyncio.gather(task, return_exceptions=True)
+        server.build_agent = build
 
 
 class Server:

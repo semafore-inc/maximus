@@ -95,7 +95,7 @@ class Day:
         """A new copy, which gets sessions only once it is ready."""
         copy = await self.copies.start(MAXIMUS_PLACES=str(PLACES), **settings)
         await copy.ready()
-        self.gateway.copies.append(Copy(copy.port, revision))
+        self.gateway.copies.append(Copy(copy.port, revision, said=lambda: copy.said.decode()[-32_000:]))
         return copy
 
     @contextlib.asynccontextmanager
