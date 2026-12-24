@@ -8,6 +8,7 @@ from maximus_server.runtime import Options
 from maximus_e2e.hands import Pace
 from maximus_e2e.hostile import task
 from maximus_e2e.mac import MacOptions
+from maximus_e2e.model import FRIDAY
 from maximus_e2e.moments import event, nth, sent
 from maximus_e2e.odd_models import SaysDone, Shortcuts
 from maximus_e2e.run import RuleBroken, play
@@ -309,6 +310,25 @@ def test_a_picture_from_just_before_the_result_can_prove_the_step(run):
     here = run(story, "thoughtful", show=0.0, pace=Pace(tell=0.08))
     assert len(here.mac.state["sent"]) == 1
     assert states(here)[-1] == "done"
+
+
+@pytest.mark.xfail(
+    raises=AssertionError,
+    reason="server: a picture from the middle of the typing shows a part of the text. The result names it as one from "
+    "before the end. Without new words the server waits for a newer picture. With new words it asks the model at once, "
+    "on the old one, and the model types the rest a second time",
+)
+def test_new_words_right_after_the_typing_do_not_repeat_its_end(run):
+    """The typing lasts longer than the time between two pictures, so one of them shows a part of the text."""
+
+    async def story(s):
+        s.mac.on_question = lambda _: s.mac.after(0.1, lambda: s.person.answer(True))
+        s.when(nth(sent("maximus.result"), 2), lambda: s.person.type("and send it"))
+        s.person.type("tell her I will be there on friday")
+        await s.finished(20)
+
+    here = run(story, show=0.0, every=1.01, pace=Pace(piece=0.3))
+    assert [text for _, _, text in here.mac.state["sent"]] == [FRIDAY]
 
 
 WHILE_DOWN = pytest.mark.xfail(
