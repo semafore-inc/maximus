@@ -155,3 +155,55 @@ fn noise_after_the_limit_opens_a_new_request_with_its_own_limit() {
     assert!(!has(&tick(&mut app, start + 9_999), "capture"));
     assert!(screen_goes_off(&tick(&mut app, start + 10_000)));
 }
+
+#[test]
+fn a_connection_that_comes_and_goes_does_not_keep_the_screen_on() {
+    for typed in [true, false] {
+        let mut app = App::new();
+        app.send(json!({"event":"connection","up":true}));
+        if typed {
+            app.typed("please");
+        } else {
+            app.send(json!({"event":"speech","state":"started"}));
+        }
+        let (mut on, mut told) = (0, false);
+        for _ in 0..60 {
+            for second in 1..=8 {
+                let effects = app.at(app.now + 1_000, json!({"event":"tick"}));
+                told |=
+                    effects.iter().any(|e| e["effect"] == "bar" && e["text"].as_str().unwrap().contains("ask again"));
+                on += u64::from(!told);
+                assert!(on <= 72, "on for {on} seconds, {second}");
+            }
+            app.send(json!({"event":"connection","up":false}));
+            app.at(app.now + 1_000, json!({"event":"connection","up":true}));
+        }
+        assert!(told, "the person was not told");
+    }
+}
+
+#[test]
+fn the_person_is_told_when_their_words_got_no_answer() {
+    let told = |effects: &[Value]| {
+        find(effects, "bar")
+            .is_some_and(|bar| bar["state"] == "idle" && bar["text"].as_str().unwrap().contains("ask again"))
+    };
+    // Typed, and the server never answered.
+    let mut app = App::new();
+    app.typed("please");
+    assert!(told(&app.wait()));
+    assert!(!told(&app.typed("again")));
+
+    // The server went silent long before, so the new words had only a second.
+    let mut app = App::working();
+    let heard = app.now;
+    app.at(heard + 59_000, json!({"event":"speech","state":"started"}));
+    app.at(heard + 69_000, json!({"event":"typed","text":"real"}));
+    assert!(told(&tick(&mut app, heard + 70_000)));
+
+    // A noise that nobody answered is not worth a word.
+    let mut app = App::new();
+    noise(&mut app);
+    let effects = app.wait();
+    assert!(screen_goes_off(&effects) && !told(&effects));
+}

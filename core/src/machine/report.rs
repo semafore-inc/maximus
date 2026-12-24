@@ -98,7 +98,6 @@ impl Core {
         }
         self.send("maximus.hello", payload);
         self.asks.wait_again(self.now);
-        self.silent_ms = 0;
         // A request that was settled before it could be sent is not sent any more.
         let is_wanted = |ask: &Value| self.asks.is_unsettled(ask.as_u64());
         self.unsent.retain(|effect| effect.pointer("/payload/ask").is_none_or(is_wanted));
@@ -154,11 +153,12 @@ impl Core {
         // What the server hears changes the bar only, and only as long as the person wants an answer to it.
         let heard = self.heard.as_ref().filter(|(ask, _)| self.asks.is_unsettled(Some(*ask)));
         let task = self.task.as_ref().filter(|t| t.state != TaskState::Finished).map_or("", |t| t.title.as_str());
-        let title = heard.map(|(_, title)| title.as_str()).filter(|title| !title.is_empty()).unwrap_or(task);
+        let title = heard.map(|(_, title)| title.as_str()).filter(|title| !title.is_empty());
         let text = match () {
             () if self.names_used_up() => RESTART,
             () if self.ask_again => ASK_AGAIN,
-            () if self.reply.is_empty() => title,
+            () if title.is_some() => title.unwrap_or_default(),
+            () if self.reply.is_empty() => task,
             () => &self.reply,
         };
         let state = match () {

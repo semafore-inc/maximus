@@ -43,19 +43,21 @@ turned down then.
 | What happens | What it settles |
 |---|---|
 | `ignored` | Only its own `ask`, whatever `task` and `rev` it names. Noise therefore stops nothing, because earlier steps carry an older `ask` |
-| `done` or `failed` | Its `ask` and every earlier one, whatever `task` it names. Steps with a newer `ask` go on, unless it raises `rev` |
+| `done` or `failed` | Its `ask` and every earlier one, whatever `task` it names. Steps with a newer `ask` go on, unless `rev` goes up |
 | No answer within `request_wait_ms` | That `ask`. The time counts from when the person finished saying or typing it, and starts again with a new connection. An action, or any `state` except `listening`, answers its own `ask` and every earlier one |
-| Silence for `request_idle_ms` | Every `ask` that the person finished at least `request_wait_ms` ago, answered or not. The others follow when they reach that age |
+| Silence for `request_idle_ms` | Every `ask` that has had its `request_wait_ms`, counted as above, answered or not. The others follow when they have |
 | Silence for `request_idle_ms` and `request_wait_ms` together, or Stop | Every `ask` |
 | A connection that comes up again | Every `ask` that waited longer than `request_idle_ms` without one. Text typed meanwhile has its own time |
 | `maximus.ready` with `resumed` false, whatever its `epoch` | Every `ask`, except one that the new connection carried in full: typed while there was no connection, or begun after it came up |
 
 **Silence** is the time since the server last gave a sign of life, while the request is open and the connection is up.
 It starts at zero when the request opens. A sign of life is a `maximus.task` or `maximus.action` for an unsettled `ask`,
-a `maximus.say` with the current `epoch`, or a new connection. Nothing the person does is one, and nothing pauses the
-time, not even an approval or a takeover. While a request is open, the server therefore repeats its `maximus.task` at
-least every 20 seconds. If it says nothing, `capture` goes off after at most `request_idle_ms` and `request_wait_ms`
-together, 70 seconds, whatever noise there is and even if speech never ends.
+or a `maximus.say` with the current `epoch`. A new connection is none: the time stops while there is no connection, and
+then goes on from where it was. Nothing the person does is one either, and nothing else pauses the time, not even an
+approval or a takeover. While a request is open, the server therefore repeats its `maximus.task` at least every 20
+seconds, and sends it soon after a new connection. If it says nothing, `capture` is on for at most `request_idle_ms` and
+`request_wait_ms` together, 70 seconds, whatever noise there is, however often the connection is lost, and even if
+speech never ends.
 
 **The current task** is the one that `working` or `asking` last named, with its `rev` and `ask`.
 
@@ -78,7 +80,7 @@ together, 70 seconds, whatever noise there is and even if speech never ends.
 - With an older `rev` of the current task, it settles nothing.
 - For the current task, with this `epoch` and a `rev` that is not older, it counts even if its own `ask` is already
   settled: every earlier `ask` is settled, and their steps end. A late "never mind" therefore still takes a question
-  away. This is no sign of life, and it does not change `rev`.
+  away. This is no sign of life. It does not change `rev` either, so steps with a newer `ask` go on.
 
 **Lost and unsent:**
 
@@ -86,8 +88,9 @@ together, 70 seconds, whatever noise there is and even if speech never ends.
   If the first event is `up`, nothing was lost before it, and that connection carries what was asked before in full.
 - When Stop, silence, a connection or `maximus.ready` settles words that are still being spoken, or finds them settled
   already, they no longer count as speech. The person has to start again.
-- Text that is settled before it could be sent is never sent. If a connection or `maximus.ready` settles the last `ask`,
-  `bar` says that the person must ask again.
+- Text that is settled before it could be sent is never sent. `bar` says that the person must ask again if a connection,
+  `maximus.ready` or a silent server settles the last `ask`, and if typed text got no answer in time and nothing else is
+  open.
 - After `maximus.hello`, the core sends `asked` again for every unsettled `ask` that was spoken or came from `resume`.
   The server ignores a number it already has. Text that was lost on its way is not sent again.
 
@@ -148,7 +151,8 @@ Sent as JSON observations. The track name is in the first column.
 
 Result `status` is one of `done`, `denied`, `refused`, `stale`, `cancelled`, `failed`, `unknown`. `unknown` means it may have
 run: look at the screen before trying again. An optional `reason` says why, such as `old_rev`, `target_changed` or
-`unfinished_speech`. When one step does not end as `done`, the steps waiting behind it are `cancelled`.
+`unfinished_speech`. When one step was tried or turned down and does not end as `done`, the steps waiting behind it are
+`cancelled`. A step that ends only because its `ask` was settled takes no other step with it.
 
 Pictures and the microphone use semafore-sdk's own media tracks, named `screen` and `mic`.
 
@@ -202,8 +206,8 @@ void maximus_core_free(maximus_core *core);
 | `user_input` | `source`: `mouse` or `key`. Never sent for the app's own input |
 | `speech` | `state`: `started`, `partial` or `ended`. Always send `started` first. A `partial` alone changes nothing, so one that arrives late does no harm. After `stop`, speech counts as new only after a full second of quiet, so the app sends no `started` before that |
 | `typed` | `text`: what the person typed to Maximus. Starts or steers a request, as speech does. It is not a takeover |
-| `pointer` | Optional. `display`, `x`, `y`: where the person's own pointer is, also while `capture` is off. Send it when the pointer moves, at most 20 times a second, and when it comes to rest. Leave out `x` and `y` when the place must not be known, such as over a hidden app. The core then forgets the last one |
-| `clear_memory` | none. The person asked Maximus to forget |
+| `pointer` | Optional. `display`, `x`, `y`: where the person's own pointer is, also while `capture` is off. Send it when the pointer moves, at most 20 times a second, and when it comes to rest. Leave out `x` and `y` when the place must not be known, such as over a hidden app. The core then forgets the last one. Send that too when a hidden app comes to be under a pointer that does not move |
+| `clear_memory` | none. The person asked Maximus to forget. The core also forgets where the pointer was |
 | `stop`, `resume`, `escape` | none |
 | `approval` | `approval`, `digest`, `yes`. Only from the app's own button |
 | `connection` | `up`. Optional `resume`: the value from the last `maximus.ready` |

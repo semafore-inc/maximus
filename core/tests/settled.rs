@@ -348,6 +348,15 @@ fn listening_changes_only_the_bar() {
     let effects = app.send(json!({"event":"user_input","source":"mouse"}));
     assert_eq!(common::controls(&effects), [("takeover".into(), 1)]);
 
+    // Its title is shown, even after an earlier answer, and the answer comes back.
+    let text = |effects: &[Value]| find(effects, "bar").map(|b| b["text"].as_str().unwrap().to_owned());
+    let mut app = App::working();
+    app.send(json!({"event":"say","message":{"v":1,"epoch":1,"task":"t","text":"An answer."}}));
+    noise(&mut app);
+    let heard = json!({"v":1,"epoch":1,"task":"t","rev":1,"ask":2,"state":"listening","title":"One moment"});
+    assert_eq!(text(&app.send(json!({"event":"task","message":heard}))).as_deref(), Some("One moment"));
+    assert_eq!(text(&task_for(&mut app, "x", 1, json!(2), "ignored")).as_deref(), Some("An answer."));
+
     // Neither a new name nor a higher version gets anywhere.
     let mut app = App::working();
     noise(&mut app);
@@ -402,6 +411,12 @@ fn the_server_learns_where_the_pointer_already_was() {
     // A new connection may lead to a server that does not know it.
     assert!(told(&app.send(json!({"event":"connection","up":false}))).is_none());
     assert_eq!(told(&app.send(json!({"event":"connection","up":true}))).unwrap()["x"], 600);
+
+    // The person asked to forget.
+    let mut app = App::new();
+    app.send(rest.clone());
+    app.event("clear_memory");
+    assert!(told(&app.typed("this one")).is_none());
 
     // A place that must not be known, or cannot be read, is forgotten.
     for hidden in [

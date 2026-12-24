@@ -71,6 +71,10 @@ impl Asks {
         self.unsettled.iter().filter(|(_, ask)| !ask.typed).map(|(number, _)| *number)
     }
 
+    pub(super) fn has_typed(&self) -> bool {
+        self.unsettled.values().any(|ask| ask.typed)
+    }
+
     fn add(&mut self, ask: Ask) {
         self.newest = self.newest.saturating_add(1);
         self.unsettled.insert(self.newest, ask);

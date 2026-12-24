@@ -70,7 +70,10 @@ impl Core {
             }
             "typed" => self.typed(event.get("text").and_then(Value::as_str).unwrap_or_default()),
             "pointer" => self.pointer = pointer(event, self.now),
-            "clear_memory" => self.control("clear_memory"),
+            "clear_memory" => {
+                self.pointer = None;
+                self.control("clear_memory");
+            }
             "ready" => self.ready(message),
             "tick" => self.wake_at = None,
             _ => {}

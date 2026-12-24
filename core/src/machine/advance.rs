@@ -53,11 +53,15 @@ impl Core {
 
     /// Settles whatever the server should have reacted to by now.
     pub(super) fn settle_overdue(&mut self) {
+        let was_open = self.asks.is_open();
+        // A noise often gets no answer either, but whoever typed is waiting for one.
+        let is_missed = self.is_silent() || self.asks.has_typed();
         if self.silent_ms >= self.longest_silence() {
             self.asks.settle_all();
         } else {
             self.asks.settle_overdue(self.now, self.settings.request_wait_ms, self.is_silent());
         }
+        self.ask_again |= was_open && is_missed && !self.asks.is_open();
     }
 
     /// Notices that the person paused, or that they took over while there is work.

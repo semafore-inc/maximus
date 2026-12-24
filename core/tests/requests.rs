@@ -183,12 +183,14 @@ fn nothing_the_person_does_hides_a_silent_server() {
 }
 
 #[test]
-fn a_new_request_and_a_new_connection_start_the_silence_again() {
+fn neither_a_new_connection_nor_a_new_request_ends_the_silence() {
+    // The time without a connection does not count. After that, the server has what was left, and time to answer.
     let mut app = App::working();
     let start = app.now;
+    app.at(start + 20_000, json!({"event":"connection","up":false}));
     app.at(start + 50_000, json!({"event":"connection","up":true}));
-    assert!(!has(&app.at(start + 109_999, json!({"event":"tick"})), "capture"));
-    assert!(screen_goes_off(&app.at(start + 110_000, json!({"event":"tick"}))));
+    assert!(!has(&app.at(start + 89_999, json!({"event":"tick"})), "capture"));
+    assert!(screen_goes_off(&app.at(start + 90_000, json!({"event":"tick"}))));
 
     let mut app = App::working();
     let start = app.now;
