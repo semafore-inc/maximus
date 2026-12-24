@@ -1,0 +1,111 @@
+# The hosted server
+
+Runs the live server for several people, with the model on the same machine. The same image runs on
+the Semafore platform and on a GPU machine of your own. **Nothing has been deployed yet, and no model was
+measured on a GPU.** For yourself alone, [SELF_HOSTING.md](../SELF_HOSTING.md) is simpler.
+
+| Read | For |
+|---|---|
+| [SHAPE.md](SHAPE.md) | Why everything is in one container, and what happens on a cold start, a deployment and a full machine |
+| [SIGN_IN.md](SIGN_IN.md) | From "a person signs in" to "the session is open", with every request |
+| [PRIVACY.md](PRIVACY.md) | Where pictures, sound and words go, and how that is tested |
+
+## Try it
+
+```bash
+server/deploy/rehearse.sh
+```
+
+This needs Python 3.12 or newer, and no GPU, account or internet after the first time. It takes about a minute. The
+identity provider, the platform and the model are made up. The server, the sign-in service and all connections are
+real. With `--docker`, the server runs in its container.
+
+## Deploy it on Semafore
+
+```bash
+python3 server/deploy/release.py                     # puts the app together and checks it. Sends nothing
+python3 server/deploy/release.py --deploy-and-pay    # deploys it, and rents a GPU while it runs
+```
+
+The deployment waits until a copy is ready. With `--warm 1`, the default, that copy and its GPU stay until you delete
+the app or deploy again with `--warm 0`. After that, a GPU is rented only from the first session until a while after the
+last, and the first person waits for a cold start. `--model` takes another file of `models/`, and `--places` sets how
+many sessions share the GPU. `sema-app app delete` ends everything.
+
+It needs a `sema-app` that knows `load`, `startup` and `observe` in `app.json`, and models above 32 GiB. Version 0.1.3
+does not.
+
+People can connect once the [sign-in service](SIGN_IN.md#running-the-service) runs too. It cannot run on Semafore.
+
+## Host it yourself
+
+You need a machine with an NVIDIA GPU, Docker, two names that point to it, and an identity provider that speaks OpenID
+Connect.
+
+```bash
+cd server/deploy
+python3 models/fetch.py holo4-35b-fp8 /srv/maximus-model
+openssl genpkey -algorithm ed25519 -out grant.pem && openssl pkey -in grant.pem -pubout -out grant.pub
+sudo chown 65532 grant.pem && sudo chmod 400 grant.pem
+export MAXIMUS_WEIGHTS_FOLDER=/srv/maximus-model MAXIMUS_GRANT_PRIVATE_FILE=./grant.pem
+export MAXIMUS_GRANT_KEY="$(cat grant.pub)"
+export MAXIMUS_SERVER_NAME=maximus.example.com MAXIMUS_SIGNIN_NAME=sign-in.example.com
+export MAXIMUS_SIGNIN_ALLOW=@example.com OIDC_ISSUER=https://id.example.com OIDC_CLIENT_ID=maximus
+docker compose up --build
+```
+
+## Settings of the server
+
+| Setting | Meaning |
+|---|---|
+| `MAXIMUS_ENTRY` | Who may open a session: `semafore` (behind its gateway), `grants` (from our sign-in service) or `token` (one person) |
+| `MAXIMUS_HOSTED_MODEL` | A file of `models/`, or `demo` for none |
+| `MAXIMUS_WEIGHTS` | The folder with the files of the model |
+| `MAXIMUS_PLACES` | Sessions at once. Default: 8, a guess until it is measured |
+| `MAXIMUS_SLOW_SECONDS` | Nobody new gets in while answers take longer than this to begin. Default: 0.8 |
+| `MAXIMUS_STOP_SECONDS` | From the signal to stop until the end. Default: 4.5, because Semafore gives 5 |
+| `MAXIMUS_IDLE_SECONDS` | A silent session ends after this. Default: 600. On Semafore, `app.json` sets it |
+| `MAXIMUS_GRANT_KEY`, `MAXIMUS_TOKEN` | For the entries `grants` and `token` |
+| `MAXIMUS_SPEECH` | `module:function` that returns a [`SpeechSource`](../src/maximus_server/speech.py). It gets the address and the key of the speech engine |
+| `MAXIMUS_SPEECH_ENGINE` | A program to run beside the server, as `{"command": ["program", "--port", "{port}"], "health": "/health"}`. Its key is in `VLLM_API_KEY` |
+
+A new model is one command. It writes down the size and SHA-256 of each file:
+
+```bash
+python3 server/deploy/models/pin.py NAME OWNER/REPOSITORY FULL_COMMIT -- --max-model-len 65536
+```
+
+Each model names the image with vLLM that it needs. The usual one is made for CUDA 12.9 and runs with NVIDIA driver 575
+or newer. `qwen4-35b-fp8` needs an image for CUDA 13.2, and so a machine with driver 595. On your own machine, set
+`MAXIMUS_ENGINE` to that image.
+
+**There is no speech engine in the image yet**, because none was chosen and the published semafore 0.1.1 has no live
+speech. Until then the server hears only words that the app recognises itself.
+
+## Files
+
+| File | Its job |
+|---|---|
+| [`front.py`](src/maximus_hosting/front.py), [`relay.py`](src/maximus_hosting/relay.py) | The only port: health, load, control, and the sessions |
+| [`entry.py`](src/maximus_hosting/entry.py) | Who may open a session |
+| [`shared.py`](src/maximus_hosting/shared.py) | The model and the places that all sessions share |
+| [`engines.py`](src/maximus_hosting/engines.py) | Starts vLLM, watches it, and keeps back what it prints |
+| [`stopping.py`](src/maximus_hosting/stopping.py) | The orderly end |
+| [`src/maximus_signin/`](src/maximus_signin/) | The sign-in service |
+| [`rehearsal/`](rehearsal/) | The made-up surroundings |
+
+## Tests
+
+```bash
+cd server/deploy
+python3.12 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements-dev.lock
+.venv/bin/pytest -n 3 && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy
+```
+
+After a change of a `requirements*.in`, write the lock files again:
+
+```bash
+uv pip compile requirements.in -c ../requirements.lock --universal --generate-hashes --python-version 3.12 --no-header -o requirements.lock
+uv pip compile requirements-signin.in -c ../requirements.lock --universal --generate-hashes --python-version 3.12 --no-header -o requirements-signin.lock
+uv pip compile requirements-dev.in -c ../requirements-dev.lock -c requirements.lock -c requirements-signin.lock --universal --generate-hashes --python-version 3.12 --no-header -o requirements-dev.lock
+```

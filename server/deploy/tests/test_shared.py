@@ -1,0 +1,119 @@
+import asyncio
+
+import pytest
+
+from maximus_hosting.shared import Places, SaltedVllm, SharedModel
+from maximus_server.conversation import Conversation, Picture
+from maximus_server.models import End, ModelError
+from maximus_server.models.scripted import ScriptedModel
+
+
+class Clock:
+    now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+async def read(model, talk=Conversation().add("user", "hi")):  # noqa: B008
+    return [piece async for piece in model.stream(talk, max_tokens=10)]
+
+
+def test_answers_pass_through(run):
+    pieces = run(read(SharedModel(ScriptedModel(["click 1 2\n"]))))
+    assert "".join(p for p in pieces if isinstance(p, str)) == "click 1 2\n"
+    assert isinstance(pieces[-1], End)
+
+
+def test_a_stop_breaks_off_a_silent_model_at_once(run):
+    async def scene():
+        model = SharedModel(ScriptedModel(["never"], first=60))
+        reading = asyncio.create_task(read(model))
+        await asyncio.sleep(0.05)
+        assert model.quiet_for() == 0
+        model.stop()
+        with pytest.raises(ModelError, match="stopping"):
+            await reading
+        with pytest.raises(ModelError, match="stopping"):
+            await read(model)
+        with pytest.raises(ModelError, match="stopping"):
+            await model.warm(Conversation())
+
+    run(scene(), 2)
+
+
+def test_a_cancelled_request_counts_as_over(run):
+    async def scene():
+        model = SharedModel(ScriptedModel(["never"], first=60))
+        reading = asyncio.create_task(read(model))
+        await asyncio.sleep(0.02)
+        reading.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await reading
+        await asyncio.sleep(0.02)
+        assert model.quiet_for() > 0
+
+    run(scene(), 2)
+
+
+def slow_model(run, took, times=5):
+    clock = Clock()
+
+    class Slow:
+        name = "slow"
+
+        async def stream(self, _talk, *, max_tokens):
+            clock.now += took
+            yield "x"
+
+    model = SharedModel(Slow(), clock)
+    for _ in range(times):
+        run(read(model))
+    return model, clock
+
+
+def test_places_run_out(run):
+    model, _ = slow_model(run, 0.1)
+    places = Places(2, slow=1.0, model=model)
+    assert places.free
+    places.taken = 2
+    assert not places.free
+    assert places.report(serving=True) == {
+        "schema": "semafore_engine_load_v1",
+        "enabled": True,
+        "active_streams": 2,
+        "capacity_streams": 2,
+        "accepting": False,
+    }
+
+
+def test_a_slow_model_takes_nobody_new_until_it_is_quick_again(run):
+    model, clock = slow_model(run, 1.5)
+    places = Places(8, slow=1.0, model=model)
+    assert places.free  # nobody is here who could be kept waiting
+    places.taken = 2
+    assert not places.free
+    clock.now += 60
+    assert places.free
+    assert places.report(serving=False)["accepting"] is False
+
+
+def test_few_answers_say_nothing(run):
+    model, _ = slow_model(run, 9, times=4)
+    assert model.first_piece() is None
+
+
+def salt(model, talk):
+    return model._body(talk, 5, True)["cache_salt"]
+
+
+def test_two_people_never_share_what_the_model_server_remembers():
+    model = SaltedVllm("m", "http://127.0.0.1:1/v1")
+    start = Conversation().add("system", "same for all")
+    one = start.add("user", "typed: open", Picture(1, "image/png", b"one"))
+    two = start.add("user", "typed: open", Picture(1, "image/png", b"two"))
+    assert salt(model, one) == salt(model, one.add("assistant", "done").add("user", "more"))
+    assert salt(model, one) != salt(model, two)
+    assert salt(model, one) != salt(SaltedVllm("m", "http://127.0.0.1:1/v1"), one)
+    assert salt(model, start.add("user", "ab", "c")) != salt(model, start.add("user", "a", "bc"))
+    assert model._body(one, 5, True)["stream"] is True
