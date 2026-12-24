@@ -34,6 +34,7 @@ START: State = {
     "subject": "Spring bookings",
     "body": "",
     "sent": (),
+    "button": "Send",  # what the button under the message says
     "signed_in": False,
     "secret": 0,
     "focus": None,
@@ -112,7 +113,7 @@ def _mail(s: State) -> tuple[Item, ...]:
         field("To", 420, 45, "to", "AXTextField"),
         field("Subject", 510, 45, "subject", "AXTextField"),
         field("Message", 600, 200, "body", "AXTextArea"),
-        _button("Send", 40, 830, "Mail", "New message"),
+        _button(str(s["button"]), 40, 830, "Mail", "New message"),
         Item("outbox", "text", 200, 840, 400, 40, value=f"Sent: {len(s['sent'])}"),
     )
 

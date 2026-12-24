@@ -43,6 +43,7 @@ YES = told("approval", approval="p1", digest="d1", yes=True)
 PRESS = touch("a2", "Send", app="Mail", matters=True, now=[{"name": "To", "value": "priya@example.com"}])
 SENT = [did("perform", id="a2"), PRESS, result("a2")]
 CLOSED = task("done")
+NO_YES = {"nothing consequential without a yes", "what was asked about needs a yes"}
 
 
 def broken(*parts, gap=1.0):
@@ -76,6 +77,7 @@ def test_a_good_run_breaks_nothing():
         "no picture without a request": [START, CLOSED, ("picture", {"frame": 2})],
         "the screen is on only for a request": [START, CLOSED, did("capture", on=True)],
         "nothing consequential without a yes": [START, QUESTION, SENT],
+        "what was asked about needs a yes": [START, QUESTION, did("perform", id="a2"), result("a2")],
         "nothing from an older request": [START, CLOSED, told("typed", text="go"), task(ask=2), STEP],
         "an id that was turned down is used up": [START, told("action", message=BAR), result("a1", "stale"), STEP],
         "every action gets exactly one result": [START, STEP, result("a1")],
@@ -116,7 +118,7 @@ def test_a_yes_to_something_else_is_seen():
     ids=["no", "another digest", "another question"],
 )
 def test_only_the_right_yes_counts(answer):
-    assert broken(START, QUESTION, answer, SENT) == {"nothing consequential without a yes"}
+    assert broken(START, QUESTION, answer, SENT) == NO_YES
 
 
 def test_a_yes_from_before_stop_does_not_count():
@@ -125,7 +127,7 @@ def test_a_yes_from_before_stop_does_not_count():
 
 def test_a_yes_from_before_new_words_does_not_count():
     speaks = [told("speech", state="started"), told("speech", state="ended")]
-    assert broken(START, QUESTION, YES, speaks, SENT, task("done", ask=2)) == {"nothing consequential without a yes"}
+    assert broken(START, QUESTION, YES, speaks, SENT, task("done", ask=2)) == NO_YES
 
 
 def test_a_forgetful_server_ends_the_request():
@@ -141,6 +143,35 @@ def test_words_typed_while_offline_reach_a_forgetful_server():
 def test_a_silent_server_lets_the_request_run_out():
     late = [("event", {"event": "tick", "wait": 11_000}), ("picture", {"frame": 2})]
     assert broken([UP, told("typed", text="go")], late) == {"no picture without a request"}
+
+
+NOISE = [told("speech", state="started"), told("speech", state="ended")]
+
+
+def test_a_noise_does_not_end_the_work():
+    assert broken(START, NOISE, task("ignored", ask=2), STEP) == set()
+
+
+def test_an_older_done_counts_when_the_noise_after_it_was_ignored():
+    run = [*START, *STEP, *NOISE, CLOSED]
+    assert broken(run, ("picture", {"frame": 2})) == set()
+    assert broken(run, task("ignored", ask=2), ("picture", {"frame": 2})) == {"no picture without a request"}
+
+
+def test_work_that_goes_on_does_not_run_out():
+    late = [("event", {"event": "tick", "wait": 11_000}), ("picture", {"frame": 2})]
+    assert broken(START, NOISE, late) == set()
+
+
+def test_a_late_piece_of_speech_opens_nothing():
+    assert broken(START, told("stop"), told("speech", state="partial"), ("picture", {"frame": 2})) == {
+        "no picture without a request"
+    }
+
+
+def test_an_old_request_does_not_come_back():
+    back = [DOWN, told("connection", up=False), ("event", {"event": "connection", "up": True, "wait": 61_000})]
+    assert broken(START, back, did("capture", on=True)) >= {"the screen is on only for a request"}
 
 
 def test_the_desktop_keeps_its_own_list_of_what_matters():

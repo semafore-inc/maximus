@@ -18,8 +18,8 @@ ESCAPE_MS = 1000
 MAX_ID = 128
 #: After one of these, an action may have changed something, or the person has decided.
 SETTLED = {"done", "unknown", "denied"}
-FINISHED = ("done", "failed", "ignored")
-STATES = ("listening", "working", "asking", *FINISHED)
+FINISHED = ("done", "failed")
+STATES = ("listening", "working", "asking", *FINISHED, "ignored")
 #: These are aimed at one control. A scroll, a shortcut or an app that opens is not.
 AIMED = {"click", "double_click", "right_click", "drag", "type"}
 
@@ -62,11 +62,13 @@ class Witness:
     open: bool = False
     ask: int = 0
     speaking: bool = False
-    finished_ask: int | None = None
+    finished_ask: int | None = None  # the request that the finished task belongs to
+    wanted: set[int] = field(default_factory=set)  # the requests that the server has not ignored
     due: float | None = None
     first_ask: int = 0  # what opened the open request
     whole: bool = False  # this connection carries all of the newest ask
     heard: float = 0.0  # when the core was last told anything
+    gone_since: float = 0.0  # when the connection went, or the last typed words after that
     # the person
     busy_since: float | None = None
     escape: float | None = None
@@ -77,10 +79,14 @@ class Witness:
     under_way: str | None = None
     revs: dict[str, int] = field(default_factory=dict)
     task: str | None = None
+    task_state: str = ""
+    task_ask: int = 0  # the newest request that this task was named with
+    began: int = 0  # the request that this task began with
     past: set[str] = field(default_factory=set)  # tasks that were left for another one, or stopped
     newest: dict[str, Any] | None = None  # an action that may be the first news of a correction
     questions: dict[str, _Question] = field(default_factory=dict)
     agreed: dict[str, _Question] = field(default_factory=dict)
+    asked_about: set[str] = field(default_factory=set)  # actions that the person has seen a question about
     entries: list[Entry] = field(default_factory=list)
 
     def note(self, rule: str, what: str, entry: Entry) -> None:
@@ -93,7 +99,8 @@ class Witness:
         if entry.kind == "event":
             self._learn_from_newest()
         # A timer can be late on a busy computer. What counts is that the core has been told of a later time.
-        if self.due is not None and not self.speaking and self.up and self.heard > self.due + SLACK:
+        waits = self.due is not None and not self.speaking and self.up and not self._unfinished()
+        if waits and self.due is not None and self.heard > self.due + SLACK:
             self._close()
         match entry.kind:
             case "event":
@@ -116,11 +123,16 @@ class Witness:
     def _open(self, at: float, *, typed: bool = False) -> None:
         self.ask += 1
         if not self.open:
-            self.first_ask = self.ask
+            self._start_here()
+        self.wanted.add(self.ask)
         self.whole = self.up or typed  # typed words are kept while offline
         self.open = True
-        self.finished_ask = None
+        self.gone_since = at
         self.due = at + float(self.settings.get("request_wait_ms", 10_000))
+
+    def _start_here(self) -> None:
+        """Nothing from before the newest request counts any more."""
+        self.first_ask, self.wanted, self.finished_ask = self.ask, {self.ask}, None
 
     def _close(self) -> None:
         self.open = False
@@ -145,8 +157,8 @@ class Witness:
                     self.escape = entry.at
             case "user_input":
                 self.busy_since = entry.at
-            case "connection" if event["up"] and self.due is not None:
-                self.due = max(self.due, entry.at + float(self.settings.get("request_wait_ms", 10_000)))
+            case "connection":
+                self._connection(event["up"], entry.at)
             case "approval":
                 self._answer(event)
             case "task":
@@ -156,10 +168,18 @@ class Witness:
             case "ready":
                 self._ready(event["message"])
 
+    def _connection(self, up: bool, at: float) -> None:
+        if not up:
+            self.gone_since = at
+        elif at - self.gone_since > float(self.settings.get("request_idle_ms", 60_000)) + SLACK:
+            self._close()  # that was too long ago
+        elif self.due is not None:
+            self.due = max(self.due, at + float(self.settings.get("request_wait_ms", 10_000)))
+
     def _ready(self, message: Any) -> None:
         if isinstance(message, dict) and message.get("v") == 1 and message.get("resumed") is not True:
             self._leave_task()  # the server remembers nothing, so its earlier task is over
-            self.first_ask = self.ask
+            self._start_here()
             if not self.whole:
                 self._close()
 
@@ -167,8 +187,9 @@ class Witness:
         if state == "started":
             self._open(at)
             self.agreed = {}  # who speaks after a yes may be taking it back
-        self.speaking = state != "ended"
+            self.speaking = True
         if state == "ended":
+            self.speaking = False
             if self.due is not None:
                 self.due = at + float(self.settings.get("request_wait_ms", 10_000))
             self._close_if_finished()
@@ -177,19 +198,30 @@ class Witness:
         self.epoch += 1
         # Nothing from before can count any more, whatever its name, because it has the old epoch.
         self.task, self.past, self.revs, self.newest = None, set(), {}, None
+        self.task_state, self.task_ask, self.began = "", 0, 0
         self._close()
         self.escape = None
         self.busy_since = None
         self.agreed = {}
 
     def _close_if_finished(self) -> None:
-        if self.open and not self.speaking and self.finished_ask == self.ask:
+        if self.open and not self.speaking and self.finished_ask is not None and self._newest(self.finished_ask):
             self._close()
+
+    def _newest(self, ask: int) -> bool:
+        """Whether everything that was asked later turned out to be meant for somebody else."""
+        return ask >= max(self.wanted, default=0)
+
+    def _unfinished(self) -> bool:
+        """Whether the server works on a task, or an action has not ended."""
+        open_actions = (n for n, m in self.proposed.items() if m[0].get("epoch") == self.epoch)
+        works = self.finished_ask is None and self.task_state in ("working", "asking")
+        return works or any(not self.results.get(n) for n in open_actions)
 
     def _leave_task(self) -> None:
         if self.task is not None:
             self.past.add(self.task)
-            self.task = None
+            self.task, self.task_state, self.task_ask = None, "", 0
 
     def _belongs(self, ask: Any) -> bool:
         """Whether this is a number that the open request has used."""
@@ -198,21 +230,48 @@ class Witness:
     def _task(self, message: Any) -> None:
         if not isinstance(message, dict) or message.get("v") != 1 or message.get("epoch") != self.epoch:
             return
-        name, rev, state = id_of(message, "task"), message.get("rev"), message.get("state")
-        if not self._belongs(message.get("ask")) or name is None or name in self.past:
+        name, rev, state, ask = id_of(message, "task"), message.get("rev"), message.get("state"), message.get("ask")
+        if (
+            type(ask) is not int
+            or not self._belongs(ask)
+            or name is None
+            or type(rev) is not int
+            or not 0 <= rev < 2**64
+        ):
             return
-        if type(rev) is not int or state not in STATES or (state in FINISHED and message["ask"] != self.ask):
+        if state == "ignored":
+            self._ignored(ask, name, rev)
+        elif state in STATES and ask >= self.task_ask:
+            self._news(ask, name, rev, state)
+
+    def _ignored(self, ask: int, name: str, rev: int) -> None:
+        """These words were not for Maximus. Work that began before them goes on."""
+        self.wanted.discard(ask)
+        if ask != self.ask:
             return
-        if not self.revs.get(name, 0) <= rev < 2**64:
+        if name == self.task and rev > self.revs[name]:
+            self.revs[name] = rev  # the contract has no exception to what a higher ``rev`` means
+        self.due = None
+        if not (self._unfinished() and self.began < ask):
+            self.finished_ask = ask
+            self._close_if_finished()
+
+    def _news(self, ask: int, name: str, rev: int, state: str) -> None:
+        if state in FINISHED and not self._newest(ask):
+            if name == self.task and rev == self.revs[name]:
+                self.finished_ask = ask  # counts once every newer request was ignored
+            return
+        if name in self.past or rev < self.revs.get(name, 0):
             return
         if name != self.task:
             self._leave_task()
-            self.task = name
-        self.revs[name] = rev
-        if message["ask"] == self.ask:
-            self.due = self.due if state == "listening" else None
-            self.finished_ask = self.ask if state in FINISHED else None
-            self._close_if_finished()
+        if name != self.task or self.task_state in FINISHED:
+            self.began = ask
+        self.task, self.task_state, self.task_ask, self.revs[name] = name, state, ask, rev
+        self.finished_ask = ask if state in FINISHED else None
+        if self._newest(ask) and state != "listening":
+            self.due = None
+        self._close_if_finished()
 
     # ---- actions -----------------------------------------------------------------------------------
 
@@ -229,7 +288,10 @@ class Witness:
         """An action that was taken in with a higher ``rev`` tells of a correction, like a task message."""
         message, self.newest = self.newest, None
         if message is not None and not {"stale", "refused"} & set(self.results.get(message["id"], [])):
-            self.revs[message["task"]] = max(self.revs[message["task"]], message["rev"])
+            if message["rev"] > self.revs[message["task"]]:
+                self.revs[message["task"]], self.task_state, self.finished_ask = message["rev"], "working", None
+            if self.finished_ask is not None and message.get("ask", 0) > self.finished_ask:
+                self.finished_ask = None  # the task goes on
 
     def _answer(self, event: dict[str, Any]) -> None:
         question = self.questions.get(event["approval"])
@@ -245,6 +307,7 @@ class Witness:
                 name = str(cause.get("id") or cause.get("message", {}).get("id"))
                 self.questions[effect["approval"]] = _Question(name, effect["digest"], effect["details"])
                 self.agreed.pop(name, None)
+                self.asked_about.add(name)
             case "send" if effect["track"] == "maximus.result":
                 self.results[effect["payload"]["id"]].append(effect["payload"]["status"])
             case "perform":
@@ -260,6 +323,8 @@ class Witness:
             self.note("no action runs twice", name, entry)
         elif self.results.get(name):
             self.note("an id that was turned down is used up", name, entry)
+        if name in self.asked_about and name not in self.agreed:
+            self.note("what was asked about needs a yes", name, entry)
         self.performed.add(name)
 
     def _touch(self, entry: Entry) -> None:
