@@ -307,7 +307,8 @@ fn a_drag_is_no_way_around_the_button_rule() {
     }
     // Pressing and letting go in one place is a click, whatever is there.
     let text = json!({"found":true,"secure":false,"label":"Legend","role":"web area","app":"Safari"});
-    rows.push(("on a page", drag(2, text.clone(), text)));
+    rows.push(("on a page", drag(2, text.clone(), text.clone())));
+    rows.push(("a short way on a page", drag(12, text.clone(), text)));
     check(&rows, "ask");
 }
 

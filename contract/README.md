@@ -216,7 +216,6 @@ Other effects are allowed. An optional `results` maps an action `id` to the `sta
   judged by itself, so the server should send no more steps of a plan that failed.
 - `epoch` starts at 1 for every new core.
 - After a reconnection, an action must be based on a `frame` reported since then.
-- An action that arrives while no request is open never runs. It is answered with `stale`.
 - After `maximus.hello`, the core also sends how the `waiting` actions ended, where it knows.
 
 ## Defaults to try first

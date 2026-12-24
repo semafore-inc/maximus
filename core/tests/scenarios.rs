@@ -442,7 +442,9 @@ fn the_screen_is_sent_only_while_there_is_a_request() {
     app.send(json!({"event":"speech","state":"ended"}));
     let effects = app.at(app.now + 10_000, json!({"event":"tick"}));
     assert_eq!(find(&effects, "capture").unwrap()["on"], false);
-    assert_eq!(find(&app.task(1, 1, "working"), "capture").unwrap()["on"], true);
+    assert!(!has(&app.task(1, 1, "working"), "capture"), "the request had closed");
+    assert_eq!(find(&app.typed("please"), "capture").unwrap()["on"], true);
+    app.task(1, 1, "working");
     app.send(json!({"event":"connection","up":true}));
     assert_eq!(find(&app.task(1, 1, "done"), "capture").unwrap()["on"], false);
     assert!(!has(&app.task(1, 1, "working"), "capture"), "late news must not turn it on again");
@@ -514,7 +516,7 @@ fn typing_opens_a_request_and_clearing_memory_does_not() {
     assert_eq!(results(&app.act("a", json!({}))), [ended("a", "stale", "no_request")]);
     assert!(!has(&app.typed("  "), "send"));
     let effects = app.typed("use blue");
-    let payload = json!({"v":1,"epoch":1,"text":"use blue"});
+    let payload = json!({"v":1,"epoch":1,"ask":1,"text":"use blue"});
     assert_eq!(find(&effects, "send").unwrap(), &json!({"effect":"send","track":"maximus.typed","payload":payload}));
     assert_eq!(find(&effects, "capture").unwrap()["on"], true);
 }
@@ -523,15 +525,18 @@ fn typing_opens_a_request_and_clearing_memory_does_not() {
 fn a_finished_task_closes_the_request_unless_the_person_is_speaking() {
     let mut app = App::working();
     app.task(1, 1, "done");
-    app.send(json!({"event":"task","message":{"v":1,"epoch":1,"task":"t2","rev":1,"state":"working"}}));
+    app.send(json!({"event":"task","message":{"v":1,"epoch":1,"task":"t2","rev":1,"ask":app.ask,"state":"working"}}));
     assert_eq!(results(&app.act("a", json!({"task":"t2"}))), [ended("a", "stale", "no_request")]);
 
     let mut app = App::working();
     app.send(json!({"event":"speech","state":"started"}));
+    // Sent before the server heard the new words, so it repeats the older number.
+    app.ask = 1;
     app.task(1, 1, "done");
     app.send(json!({"event":"speech","state":"ended"}));
     app.task(1, 1, "done");
-    app.send(json!({"event":"task","message":{"v":1,"epoch":1,"task":"t2","rev":1,"state":"working"}}));
+    app.ask = 2;
+    app.send(json!({"event":"task","message":{"v":1,"epoch":1,"task":"t2","rev":1,"ask":app.ask,"state":"working"}}));
     assert!(has(&app.act("a", json!({"task":"t2"})), "check_target"), "the new words were a new request");
 }
 
@@ -654,4 +659,31 @@ fn a_takeover_ends_for_the_server_when_the_connection_drops() {
     app.send(json!({"event":"connection","up":false}));
     let effects = app.at(app.now + 10_000, json!({"event":"connection","up":true}));
     assert_eq!(controls(&effects), [("resume".into(), 1)]);
+}
+
+#[test]
+fn a_changed_recipient_is_noticed_beside_an_unreadable_entry() {
+    let context =
+        |who: &str| json!({"app":"Mail","context":[{"name":"To","value":who},{"name":"Attachment","value":null}]});
+    let mut app = App::working();
+    app.act("a", json!({}));
+    let effects = app.seen("a", "Send", context("ana"));
+    let shown = find(&effects, "approval_show").unwrap().clone();
+    app.answer(&shown, true);
+    assert!(!has(&app.seen("a", "Send", context("eve")), "perform"));
+}
+
+#[test]
+fn an_unanswered_request_waits_until_the_person_stops_speaking() {
+    let mut app = App::new();
+    let effects = app.send(json!({"event":"speech","state":"started"}));
+    assert_eq!(controls_named(&effects, "asked"), 1);
+    assert!(!has(&app.at(60_000, json!({"event":"tick"})), "capture"));
+    app.at(60_001, json!({"event":"speech","state":"ended"}));
+    assert!(!has(&app.at(70_000, json!({"event":"tick"})), "capture"));
+    assert_eq!(find(&app.at(70_001, json!({"event":"tick"})), "capture").unwrap()["on"], false);
+}
+
+fn controls_named(effects: &[Value], name: &str) -> usize {
+    controls(effects).iter().filter(|(event, _)| event == name).count()
 }

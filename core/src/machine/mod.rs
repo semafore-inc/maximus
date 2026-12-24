@@ -19,7 +19,7 @@ use crate::settings::Settings;
 
 /// Waiting input actions. More than this means the server is not looking at what it does.
 const MAX_WAITING: usize = 64;
-/// Action names remembered for "at most once". When they are used up, the core stops, which makes them all old.
+/// Action names remembered for "at most once". When they are used up, new actions are refused.
 const MAX_NAMES: usize = 200_000;
 const MAX_DISPLAYS: usize = 64;
 const MAX_PAST_TASKS: usize = 256;
@@ -32,8 +32,6 @@ const CHECK_LIMIT_MS: u64 = 5_000;
 /// How long the app may take to carry out an action, plus some time for every character typed.
 const PERFORM_LIMIT_MS: u64 = 30_000;
 const PERFORM_LIMIT_PER_CHAR_MS: u64 = 50;
-/// How long the screen is still sent after the person asked, when no task came of it.
-const LOOK_AFTER_ASKING_MS: u64 = 10_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TaskState {
@@ -111,7 +109,11 @@ pub struct Core {
     uncertain: VecDeque<String>,
 
     speaking: bool,
-    look_until: Option<u64>,
+    /// Counts the times the person asked. The server repeats the newest one it has heard.
+    ask: u64,
+    /// The request closes then, unless the server answers it first.
+    answer_due: Option<u64>,
+    finished_ask: Option<u64>,
     last_input: Option<u64>,
     takeover_sent: bool,
     last_escape: Option<u64>,
@@ -162,7 +164,9 @@ impl Core {
             checks: 0,
             uncertain: VecDeque::new(),
             speaking: false,
-            look_until: None,
+            ask: 0,
+            answer_due: None,
+            finished_ask: None,
             last_input: None,
             takeover_sent: false,
             last_escape: None,

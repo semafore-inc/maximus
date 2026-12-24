@@ -48,7 +48,7 @@ const WARNING_ANYWHERE: &str = "
 ";
 
 /// Warn only as phrases.
-const WARNING_PHRASES: [&str; 14] = [
+const WARNING_PHRASES: [&str; 15] = [
     "dont save",
     "do not save",
     "turn off",
@@ -63,6 +63,7 @@ const WARNING_PHRASES: [&str; 14] = [
     "opt in",
     "one click",
     "place bid",
+    "top up",
 ];
 
 /// Say nothing about what happens next when they are the whole label.

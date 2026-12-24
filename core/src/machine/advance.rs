@@ -22,6 +22,9 @@ impl Core {
         if !self.online {
             return;
         }
+        if !self.speaking && self.answer_due.is_some_and(|due| due <= self.now) {
+            self.close_request("request_unanswered");
+        }
         self.follow_the_person();
         while self.step() {}
     }

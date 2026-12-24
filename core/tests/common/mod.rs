@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 pub struct App {
     pub core: Core,
     pub now: u64,
+    /// The newest request, as a server that keeps up would know it.
+    pub ask: u64,
 }
 
 pub fn names(effects: &[Value]) -> Vec<String> {
@@ -50,7 +52,7 @@ pub fn merged(base: Value, extra: &Value) -> Value {
 
 impl App {
     pub fn new() -> Self {
-        Self { core: Core::new("{}"), now: 0 }
+        Self { core: Core::new("{}"), now: 0, ask: 0 }
     }
 
     /// A core that is working on task `t`, version 1.
@@ -63,7 +65,9 @@ impl App {
 
     pub fn at(&mut self, now: u64, event: Value) -> Vec<Value> {
         self.now = now;
-        serde_json::from_str(&self.core.handle(&event.to_string(), now)).unwrap()
+        let effects: Vec<Value> = serde_json::from_str(&self.core.handle(&event.to_string(), now)).unwrap();
+        self.ask = effects.iter().filter_map(|e| e["payload"]["ask"].as_u64()).max().unwrap_or(self.ask);
+        effects
     }
 
     pub fn send(&mut self, event: Value) -> Vec<Value> {
@@ -80,7 +84,7 @@ impl App {
 
     pub fn task(&mut self, epoch: u64, rev: u64, state: &str) -> Vec<Value> {
         self.send(json!({"event":"task","message":
-            {"v":1,"epoch":epoch,"task":"t","rev":rev,"state":state,"title":"Chart"}}))
+            {"v":1,"epoch":epoch,"task":"t","rev":rev,"ask":self.ask,"state":state,"title":"Chart"}}))
     }
 
     pub fn act(&mut self, id: &str, extra: Value) -> Vec<Value> {

@@ -64,7 +64,11 @@ impl Core {
     }
 
     pub(super) fn send_typed(&mut self, text: &str) {
-        self.send("maximus.typed", json!({"v": 1, "epoch": self.epoch, "text": text}));
+        self.send("maximus.typed", json!({"v": 1, "epoch": self.epoch, "ask": self.ask, "text": text}));
+    }
+
+    pub(super) fn send_asked(&mut self) {
+        self.send("maximus.control", json!({"v": 1, "epoch": self.epoch, "event": "asked", "ask": self.ask}));
     }
 
     /// Introduces the core on a new connection, then sends what could not be sent before.
@@ -79,6 +83,9 @@ impl Core {
             fields.insert("resume".to_owned(), json!(resume));
         }
         self.send("maximus.hello", payload);
+        if self.answer_due.is_some() {
+            self.wait_for_answer();
+        }
         self.out.extend(std::mem::take(&mut self.unsent));
     }
 
@@ -135,9 +142,7 @@ impl Core {
 
     /// The screen is sent only while there is a request.
     fn wants_pictures(&self) -> bool {
-        let task = self.task.as_ref().is_some_and(|t| t.state != TaskState::Finished);
-        let just_spoke = self.look_until.is_some_and(|until| self.now < until);
-        self.online && self.asked && (task || self.speaking || just_spoke)
+        self.online && self.asked
     }
 
     fn schedule(&mut self) {
@@ -146,7 +151,8 @@ impl Core {
             Stage::Asking { .. } => None,
         });
         let carries_on = self.last_input.map(|last| last.saturating_add(self.settings.resume_after_ms));
-        let due = [first, carries_on, self.look_until, self.running.as_ref().map(|r| r.until)];
+        let due =
+            [first, carries_on, self.answer_due.filter(|_| !self.speaking), self.running.as_ref().map(|r| r.until)];
         let Some(next) = due.into_iter().flatten().filter(|at| *at > self.now).min() else { return };
         // An earlier wake-up is already on its way, and what is left is asked for then.
         if self.wake_at.is_none_or(|at| at <= self.now || next < at) {

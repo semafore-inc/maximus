@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, LOOK_AFTER_ASKING_MS, MAX_DISPLAYS, MAX_NAMES, MAX_PAST_TASKS};
+use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DISPLAYS, MAX_NAMES, MAX_PAST_TASKS};
 use super::{MAX_WAITING, READY, Stage, Task, TaskState};
 use crate::action::{self, Action, Kind};
 use crate::effect;
@@ -61,7 +61,7 @@ impl Core {
         self.last_input = None;
         self.takeover_sent = false;
         self.last_escape = None;
-        self.look_until = None;
+        self.answer_due = None;
         self.tell_epoch();
         self.control("stop");
     }
@@ -69,7 +69,29 @@ impl Core {
     /// The person asked for something, so the server may propose steps.
     fn open_request(&mut self) {
         self.asked = true;
-        self.look_until = Some(self.now.saturating_add(LOOK_AFTER_ASKING_MS));
+        self.ask = self.ask.saturating_add(1);
+        self.wait_for_answer();
+    }
+
+    /// The screen is not left on for a server that says nothing.
+    pub(super) fn wait_for_answer(&mut self) {
+        self.answer_due = Some(self.now.saturating_add(self.settings.request_wait_ms));
+    }
+
+    pub(super) fn close_request(&mut self, reason: &str) {
+        self.asked = false;
+        self.answer_due = None;
+        if let Some(task) = &mut self.task {
+            task.state = TaskState::Finished;
+        }
+        self.cancel_waiting(reason);
+    }
+
+    /// The server finished what the person last asked for, and the person is not saying more.
+    fn close_if_finished(&mut self) {
+        if self.asked && !self.speaking && self.finished_ask == Some(self.ask) {
+            self.close_request("task_finished");
+        }
     }
 
     fn typed(&mut self, text: &str) {
@@ -109,6 +131,7 @@ impl Core {
         self.open_request();
         self.last_input = None;
         self.end_takeover();
+        self.send_asked();
     }
 
     fn answer(&mut self, event: &Value) {
@@ -172,12 +195,16 @@ impl Core {
         match state {
             "started" => {
                 self.open_request();
+                self.send_asked();
                 self.speaking = true;
             }
             "partial" => self.speaking = true,
             "ended" => {
                 self.speaking = false;
-                self.look_until = Some(self.now.saturating_add(LOOK_AFTER_ASKING_MS));
+                if self.answer_due.is_some() {
+                    self.wait_for_answer();
+                }
+                self.close_if_finished();
             }
             _ => {}
         }
@@ -209,7 +236,7 @@ impl Core {
         let state = match message.get("state").and_then(Value::as_str) {
             Some("listening") => TaskState::Listening,
             Some("working" | "asking") => TaskState::Working,
-            Some("done" | "failed") => TaskState::Finished,
+            Some("done" | "failed" | "ignored") => TaskState::Finished,
             _ => return,
         };
         let (Some(name), Some(rev)) = (action::name(message.get("task")), message.get("rev").and_then(Value::as_u64))
@@ -220,14 +247,17 @@ impl Core {
         if !self.accepts_task(&name, rev) {
             return;
         }
-        if state == TaskState::Finished {
-            self.cancel_waiting("task_finished");
-            let news = self.task.as_ref().is_none_or(|t| t.name != name || t.state != TaskState::Finished);
-            if news && !self.speaking {
-                self.asked = false;
-            }
-        }
         self.task = Some(Task { name, rev, state, title });
+        let finished = state == TaskState::Finished;
+        if finished {
+            self.cancel_waiting("task_finished");
+        }
+        // Only news about the newest request can answer or close it.
+        if message.get("ask").and_then(Value::as_u64) == Some(self.ask) {
+            self.answer_due = None;
+            self.finished_ask = finished.then_some(self.ask);
+            self.close_if_finished();
+        }
     }
 
     /// Drops late news about an earlier request, and cancels waiting work when the request changed.
@@ -338,10 +368,8 @@ impl Core {
 
     fn accept(&mut self, action: Action) {
         if self.names.len() >= MAX_NAMES {
-            // Forgetting a name must not make it usable again, so everything proposed so far becomes old.
+            // Forgetting a name would make it usable again. A new core starts with an empty memory.
             self.send_result(&action.id, Ending::Refused, "too_many_actions");
-            self.stop();
-            self.names.clear();
             return;
         }
         if let Some(task) = self.task.as_mut().filter(|t| action.rev > t.rev) {

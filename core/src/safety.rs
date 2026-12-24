@@ -127,6 +127,9 @@ fn forbidden(place: &Place) -> Option<&'static str> {
     if apps::is_off_limits(place) {
         return Some("security_settings");
     }
+    if place.label.len() > LONGEST_LABEL {
+        return Some("label_too_long");
+    }
     // A control that was found but not said to be open counts as secure.
     if place.secure.unwrap_or(place.found) || place.role.contains("secure") {
         return Some("secure_field");
@@ -249,6 +252,10 @@ fn judge_scroll(place: &Place) -> Level {
 
 /// A drag this short is a click.
 const SMALLEST_DRAG: f64 = 4.0;
+/// On a page or canvas the thing under the pointer was not read, and a short drag there still counts as a click.
+const SMALLEST_DRAG_ON_A_SURFACE: f64 = 20.0;
+/// Real controls have shorter names. Judging a huge one would keep Stop waiting.
+const LONGEST_LABEL: usize = 8_000;
 
 fn judge_drag(start: Point, end: Point, seen: &Observed) -> Verdict {
     let Some(to) = seen.to.as_ref().filter(|to| to.found) else {
@@ -268,7 +275,9 @@ fn judge_drag(start: Point, end: Point, seen: &Observed) -> Verdict {
         return Verdict::Level(Consequential);
     }
     // Letting go on a button may press it, so a drag is never judged more lightly than a click there.
-    let is_click = (start.x - end.x).abs() < SMALLEST_DRAG && (start.y - end.y).abs() < SMALLEST_DRAG;
+    let on_a_surface = [from, to].iter().all(|p| role(p) == Role::Container);
+    let smallest = if on_a_surface { SMALLEST_DRAG_ON_A_SURFACE } else { SMALLEST_DRAG };
+    let is_click = (start.x - end.x).abs() < smallest && (start.y - end.y).abs() < smallest;
     let as_clicks = [from, to]
         .into_iter()
         .filter(|p| is_click || matches!(role(p), Role::Press | Role::Link | Role::Opener))
@@ -357,7 +366,8 @@ const LONGEST_PLAIN_ADDRESS: usize = 100;
 /// A search, or a short web address. Anything with another scheme, such as `javascript:`, could run code, and a query
 /// could send data or do something on the site.
 fn is_plain_address(value: &str) -> bool {
-    let value = value.trim().to_lowercase();
+    // Browsers read these as dots.
+    let value = value.trim().to_lowercase().replace(['。', '．', '｡'], ".");
     let rest = value.strip_prefix("https://").or(value.strip_prefix("http://")).unwrap_or(&value);
     let first_word = rest.split_whitespace().next().unwrap_or_default();
     if value.is_empty() || first_word.contains(':') || text::is_disguised(&value) {
@@ -366,7 +376,7 @@ fn is_plain_address(value: &str) -> bool {
     let is_address = rest.len() != value.len() || first_word.contains(['.', '/', '@', '\\']);
     let is_short = value.chars().count() <= LONGEST_PLAIN_ADDRESS;
     let is_bare = !rest.contains(|c: char| matches!(c, '?' | '#' | '@' | '&' | '=' | '%' | '\\') || c.is_whitespace());
-    !is_address || (is_short && is_bare)
+    is_short && (!is_address || is_bare)
 }
 
 fn is_arrow(chord: &Chord) -> bool {

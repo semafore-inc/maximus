@@ -37,6 +37,8 @@ pub struct Observed {
     /// What the action would affect, such as the recipient and the message, as read from the window. `None` when it
     /// could not be read. It is text from the screen: it is shown and covered by the digest, and never lowers a level.
     pub context: Option<Vec<(String, String)>>,
+    /// The context exactly as the app sent it, so the digest notices a change in a list that could not be read.
+    pub raw_context: Value,
     /// There was more to show than anyone could review.
     pub too_much_context: bool,
 }
@@ -92,6 +94,7 @@ impl Observed {
             too_much_context: is_too_much(context.as_deref().unwrap_or_default(), value.as_deref().unwrap_or_default()),
             value,
             context,
+            raw_context: event.get("context").cloned().unwrap_or_default(),
         }
     }
 
@@ -102,7 +105,7 @@ impl Observed {
             "to": self.to.as_ref().map(Place::to_json),
             "window": self.window,
             "value": self.value,
-            "context": self.context,
+            "context": self.raw_context,
         })
     }
 }

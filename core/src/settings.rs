@@ -9,11 +9,13 @@ pub struct Settings {
     pub resume_after_ms: u64,
     /// How long an edit from unfinished speech waits for a correction.
     pub edit_wait_ms: u64,
+    /// How long a request stays open without any answer from the server.
+    pub request_wait_ms: u64,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { resume_after_ms: 1500, edit_wait_ms: 400 }
+        Self { resume_after_ms: 1500, edit_wait_ms: 400, request_wait_ms: 10_000 }
     }
 }
 
@@ -25,6 +27,7 @@ impl Settings {
         Self {
             resume_after_ms: number("resume_after_ms").map_or(self.resume_after_ms, |v| v.clamp(250, 60_000)),
             edit_wait_ms: number("edit_wait_ms").map_or(self.edit_wait_ms, |v| v.clamp(100, 10_000)),
+            request_wait_ms: number("request_wait_ms").map_or(self.request_wait_ms, |v| v.clamp(1_000, 60_000)),
         }
     }
 }
