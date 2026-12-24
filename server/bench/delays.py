@@ -96,6 +96,8 @@ def _clicks(label: str) -> Callable[[dict[str, Any]], bool]:
 
 async def _connect(url: str) -> _Device:
     device = _Device(await connect_agent(url, required=("text.control", "app.events", "video.input")))
+    device.send(m.HELLO_TRACK)
+    await device.until(m.READY, lambda _: True)
     await device.look()
     return device
 
