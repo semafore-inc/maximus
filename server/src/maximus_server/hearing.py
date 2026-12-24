@@ -7,11 +7,11 @@ The model has the last word on meaning: it can still answer ``ignore`` or ``chan
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from enum import Enum
 
-from .messages import WordUpdate
+from .messages import Word, WordUpdate
 from .rules import RISKY_VERBS, has_negation, plain
 
 
@@ -36,12 +36,17 @@ class Judgement:
 
 
 @dataclass(frozen=True)
-class _Utterance:
+class Utterance:
+    """One utterance as heard so far."""
+
+    id: str
     text: str
     tokens: tuple[str, ...]
     final: bool
     handled: int  # correction words before this position have been dealt with
     aside: bool = False
+    typed: bool = False
+    words: tuple[Word, ...] = ()
 
 
 _CUES: tuple[tuple[str, ...], ...] = (
@@ -64,16 +69,84 @@ _NOT_A_CUE_BEFORE: dict[str, frozenset[str]] = {
 }
 
 _DANGLING = frozenset(
-    "a an the this's to into onto in on at of for from with without by as and or but then so if when "
-    "that's is are was be been it's i'm i'd i'll you can could would should will please my your our "
-    "their his her its more very not don't dont do never um uh er hmm like just also which what where "
-    "between than next until".split()
+    [
+        "a",
+        "an",
+        "the",
+        "this's",
+        "to",
+        "into",
+        "onto",
+        "in",
+        "on",
+        "at",
+        "of",
+        "for",
+        "from",
+        "with",
+        "without",
+        "by",
+        "as",
+        "and",
+        "or",
+        "but",
+        "then",
+        "so",
+        "if",
+        "when",
+        "that's",
+        "is",
+        "are",
+        "was",
+        "be",
+        "been",
+        "it's",
+        "i'm",
+        "i'd",
+        "i'll",
+        "you",
+        "can",
+        "could",
+        "would",
+        "should",
+        "will",
+        "please",
+        "my",
+        "your",
+        "our",
+        "their",
+        "his",
+        "her",
+        "its",
+        "more",
+        "very",
+        "not",
+        "don't",
+        "dont",
+        "do",
+        "never",
+        "um",
+        "uh",
+        "er",
+        "hmm",
+        "like",
+        "just",
+        "also",
+        "which",
+        "what",
+        "where",
+        "between",
+        "than",
+        "next",
+        "until",
+    ]
 )
 _BREAKS = frozenset({"and", "then", "but"})
 _SMALL = _DANGLING | _BREAKS | frozenset({"this", "that", "these", "those", "it", "here", "there", "me"})
 
 _GREETING = re.compile(
-    r"^(?i:hey|hi|hello|thanks|thank you|okay|ok|sorry),? +([A-Z][a-z]+)\b(?:,| can | could | are | do | did | is |$)"
+    r"^(?i:hey|hi|hello|thanks|thank you|okay|ok|sorry),? +([A-Z][a-z]+)\b"
+    r"(?:,| can | could | are | do | did | is |$)"
 )
 _ASIDE = re.compile(
     r"\b(?:i'm on a call|on the phone|i'll call you|call you back|talk to you later|be right there|"
@@ -153,28 +226,44 @@ class Transcript:
     """Everything heard, by utterance, and how each update relates to what came before."""
 
     def __init__(self) -> None:
-        self._utterances: dict[str, _Utterance] = {}
+        self._utterances: dict[str, Utterance] = {}
 
     def text(self, utterance: str) -> str:
         """The latest text of one utterance."""
         found = self._utterances.get(utterance)
         return found.text if found else ""
 
-    def forget(self) -> None:
-        """Drops everything heard."""
-        self._utterances.clear()
+    def get(self, utterance: str) -> Utterance | None:
+        """One utterance."""
+        return self._utterances.get(utterance)
 
-    def update(self, update: WordUpdate, *, active: bool) -> Judgement:
+    def mark_aside(self, utterance: str) -> None:
+        """Notes that an utterance was not meant for us."""
+        if found := self._utterances.get(utterance):
+            self._utterances = {**self._utterances, utterance: replace(found, aside=True)}
+
+    def close(self) -> None:
+        """Ends every utterance. What is still being said belongs to what was just stopped."""
+        self._utterances = {name: Utterance(name, "", (), True, 0, aside=True) for name in self._utterances}
+
+    def update(self, update: WordUpdate, *, active: bool, typed: bool = False) -> Judgement:
         """Takes in an update. ``active`` says whether there is a request that it may change."""
         tokens = tuple(plain(update.text).split())
         old = self._utterances.get(update.utterance)
         if not tokens or (old and old.final):
             return Judgement(Relation.SAME, False)
-        relation, handled = self._relate(old, tokens, update, active)
+        relation, handled = self._relate(old, tokens, update, active, typed)
         self._utterances = {
             **dict(list(self._utterances.items())[-20:]),
-            update.utterance: _Utterance(
-                update.text, tokens, update.final, handled, relation is Relation.ASIDE
+            update.utterance: Utterance(
+                update.utterance,
+                update.text,
+                tokens,
+                update.final,
+                handled,
+                relation is Relation.ASIDE or (old is not None and old.aside),
+                typed,
+                update.words,
             ),
         }
         quiet = relation in (Relation.HOLD, Relation.ASIDE, Relation.ABANDONED)
@@ -182,10 +271,15 @@ class Transcript:
         return Judgement(relation, ready)
 
     def _relate(
-        self, old: _Utterance | None, tokens: tuple[str, ...], update: WordUpdate, active: bool
+        self,
+        old: Utterance | None,
+        tokens: tuple[str, ...],
+        update: WordUpdate,
+        active: bool,
+        typed: bool,
     ) -> tuple[Relation, int]:
         handled = old.handled if old else 0
-        if _is_aside(update.text):
+        if not typed and ((old and old.aside) or _is_aside(update.text)):
             return Relation.ASIDE, handled
         if old is None and not active:
             return Relation.NEW, len(tokens)
@@ -208,7 +302,7 @@ class Transcript:
         return (Relation.SAME if old and old.tokens == tokens else Relation.MORE), handled
 
     @staticmethod
-    def _instead(old: _Utterance | None, tokens: tuple[str, ...], handled: int) -> bool:
+    def _instead(old: Utterance | None, tokens: tuple[str, ...], handled: int) -> bool:
         """ "Use bars instead" corrects an earlier request; "bars instead of lines" does not."""
         if "instead" not in tokens[handled:]:
             return False

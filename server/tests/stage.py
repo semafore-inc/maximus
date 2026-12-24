@@ -1,0 +1,91 @@
+"""A small stage for session tests: a scripted model, a device that answers, and a virtual clock."""
+
+import asyncio
+
+from maximus_server import messages as m
+from maximus_server.checker import Checker
+from maximus_server.models.scripted import ScriptedModel
+from maximus_server.runtime import Options
+from maximus_server.seeing import Frame
+from maximus_server.session import LiveSession
+from maximus_server.testing.direct import DirectRuntime
+from maximus_server.testing.virtual import run_virtual
+
+
+class Stage:
+    def __init__(self, answers=(), checks=(), *, obey=True, first=0.05, per_piece=0.005, options=None,
+                 then="wait", then_check="yes a1\nyes a2\nyes a3\nyes goal"):  # fmt: skip
+        self.model = ScriptedModel(answers, first=first, per_piece=per_piece, then=then)
+        self.check_model = ScriptedModel(checks, first=0.05, then=then_check)
+        self.events = []
+        self.obey = obey
+        self.runtime = DirectRuntime(self.on_event)
+        self.session = LiveSession(
+            self.model, self.runtime, checker=Checker(self.check_model), options=options or Options()
+        )
+        self.runtime.session = self.session
+        self.shown = 0
+
+    # -- the device
+    def on_event(self, topic, data):
+        self.events.append((asyncio.get_running_loop().time(), topic, data))
+        if topic == m.ACTION and self.obey and data["kind"] in m.INPUT_KINDS:
+            asyncio.get_running_loop().call_later(0.03, self.finish, data["id"])
+
+    def finish(self, action_id, status="done", picture=True):
+        self.session.result(m.Result(self.session.epoch, action_id, status, self.shown or None))
+        if picture:
+            self.show()
+
+    def show(self, data=None):
+        self.shown += 1
+        at = int(asyncio.get_running_loop().time() * 1000)
+        self.session.picture(Frame(self.shown, at, 1, "image/png", data or b"p%d" % self.shown))
+
+    # -- the person
+    async def say(self, *texts, utterance="u1", gap=0.2, final=True):
+        for i, text in enumerate(texts):
+            last = i == len(texts) - 1
+            self.session.heard(m.WordUpdate(utterance, text, final and last))
+            await asyncio.sleep(gap)
+
+    def type(self, text):
+        self.session.typed(m.Typed(self.session.epoch, text))
+
+    # -- what came out
+    def of(self, topic):
+        return [d for _, t, d in self.events if t == topic]
+
+    @property
+    def actions(self):
+        return self.of(m.ACTION)
+
+    @property
+    def labels(self):
+        return [a.get("target", {}).get("label") or a["kind"] for a in self.actions]
+
+    @property
+    def states(self):
+        return [(t["state"], t["rev"]) for t in self.of(m.TASK)]
+
+    @property
+    def said(self):
+        return [s["text"] for s in self.of(m.SAY)]
+
+    def heard_by_model(self, index=-1):
+        return self.model.asked[index].messages[-1].text
+
+
+def play(scene, *args, seconds=5.0, **kwargs):
+    """Runs ``scene(stage)`` and lets things settle; fails if any background work raised."""
+
+    async def main():
+        stage = Stage(*args, **kwargs)
+        stage.show()
+        await scene(stage)
+        await asyncio.sleep(seconds)
+        stage.runtime.close()
+        assert stage.runtime.failures == []
+        return stage
+
+    return run_virtual(main())

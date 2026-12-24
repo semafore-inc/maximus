@@ -140,7 +140,12 @@ def test_finished_speech_is_always_worth_a_look():
 
 @pytest.mark.parametrize(
     "text",
-    ["Hey Sam, can you grab lunch", "Hi Priya can we talk later", "sorry I'm on a call", "I'll call you back"],
+    [
+        "Hey Sam, can you grab lunch",
+        "Hi Priya can we talk later",
+        "sorry I'm on a call",
+        "I'll call you back",
+    ],
 )
 def test_side_conversation(text):
     assert Transcript().update(WordUpdate("u", text, True), active=True).relation is R.ASIDE

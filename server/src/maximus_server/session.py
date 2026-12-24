@@ -1,0 +1,234 @@
+"""One person's live session: what they say, show and do goes in, proposed steps come out.
+
+It knows nothing about the network. :mod:`maximus_server.app` connects it to semafore-sdk, and tests and
+the model comparison connect it to a script. Every method runs on one event loop.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+from . import messages as m
+from .conversation import Conversation
+from .hearing import Judgement, Relation
+from .prompt import ACTION_PROMPT
+from .runtime import Runtime
+from .seeing import Frame
+from .tasks import Task
+from .work import Worker, short_title
+
+
+class LiveSession(Worker):
+    """See the module text."""
+
+    # ---- what the device sends ---------------------------------------------------------------
+
+    def heard(self, update: m.WordUpdate) -> None:
+        """Speech, finished or not."""
+        self._take_words(update, typed=False)
+
+    def typed(self, typed: m.Typed) -> None:
+        """Text typed to Maximus. It counts as a finished sentence that is certainly for us."""
+        self.counters["typed"] += 1
+        name = f"typed-{self.counters['typed']}"
+        self._take_words(m.WordUpdate(name, typed.text, True, epoch=typed.epoch), typed=True)
+
+    def picture(self, frame: Frame) -> None:
+        """A new picture of the screen."""
+        display = self._displays.pop(frame.number, frame.display)
+        self.frames.add(replace(frame, display=display))
+        if self._look_after is not None and self.frames.arrivals > self._look_after:
+            self._look_after = None
+        self._maybe_check()
+        self._wake.set()
+
+    def screen_info(self, info: m.ScreenInfo) -> None:
+        """Which display the next picture shows."""
+        if info.epoch >= self.epoch:
+            self._displays = {**dict(list(self._displays.items())[-8:]), info.frame: info.display}
+
+    def pointer(self, point: m.Pointer) -> None:
+        """Where the person's own pointer is."""
+        if point.epoch >= self.epoch:
+            self._trail.add(point)
+
+    def result(self, result: m.Result) -> None:
+        """How an action ended."""
+        step = self.steps.get(result.id)
+        if result.epoch < self.epoch or step is None or step.status != "sent":
+            self.counters["result_ignored"] += 1
+            return
+        latest = self.frames.latest
+        seen_after = (
+            latest is not None and result.frame is not None and step.frame < latest.number >= result.frame
+        )
+        self.steps[step.id] = step.ends(
+            result.status, self.frames.arrivals, self._now(), seen_after=seen_after
+        )
+        self.log.add("result", step.task, step.rev, step=step.short, status=result.status)
+        if self.task is None or step.task != self.task.id:
+            return
+        if step.action.draws and result.status == "done":
+            return
+        if step.rev != self.task.rev and result.status in ("cancelled", "stale"):
+            return
+        self._note_result(self.steps[step.id])
+        self._go_on = True
+        self._maybe_check()
+        self._poke()
+
+    def control(self, control: m.Control) -> None:
+        """Stop, takeover, resume or clear_memory."""
+        if control.event == "stop":
+            if control.epoch >= self.epoch:
+                self.stop_acting(control.epoch)
+        elif control.epoch < self.epoch:
+            self.counters["control_ignored"] += 1
+        elif control.event == "takeover":
+            self._paused = True
+            self._gate.queue = []
+            self._replace_work("takeover")
+        elif control.event == "resume":
+            self._paused = False
+            self._look_again()
+            self._briefing.note("The person used the computer themselves and gave it back. Look again.")
+            self._go_on = self.task is not None
+            self._poke()
+        else:
+            self.forget()
+
+    def stop_acting(self, epoch: int) -> None:
+        """The person pressed Stop. The device has already dropped everything; so do we."""
+        self.epoch = max(self.epoch, epoch)
+        if self.task is not None:
+            self.log.add("stopped", self.task.id, self.task.rev)
+        self._drop_request()
+        self._paused = False
+        self._briefing.note("The person pressed Stop. The earlier request is over.")
+
+    def stop_talking(self) -> None:
+        """Ends spoken output only. The first version does not speak, so there is nothing to end."""
+        self.counters["stop_talking"] += 1
+
+    def forget(self) -> None:
+        """Forgets the conversation, the pictures and the log, and ends the request."""
+        self._drop_request()
+        self.log.clear()
+        self.frames.clear()
+        self._trail.clear()
+        self._briefing.forget()
+        self.conversation = Conversation().add("system", ACTION_PROMPT)
+
+    def reconnected(self, runtime: Runtime, hello: m.Hello) -> None:
+        """The device is back on a new connection. Anything not answered may or may not have run."""
+        self.runtime = runtime
+        self._working = self._checking = self._tidying = False
+        self._turns += 1
+        self._close_turn()
+        if hello.epoch > self.epoch:
+            self.stop_acting(hello.epoch)
+            return
+        for step in list(self.steps.values()):
+            if step.waiting or step.id in hello.waiting:
+                ended = step.ends("unknown", self.frames.arrivals, self._now(), seen_after=False)
+                self.steps[step.id] = replace(ended, verdict=None)
+                self._note_result(self.steps[step.id])
+        self._look_again()
+        self._briefing.note("The connection was lost and is back. Look at the newest picture first.")
+        self._go_on = self.task is not None
+        if self.task is not None and self.task.announced:
+            self._announce()
+        self._poke()
+
+    def disconnected(self) -> None:
+        """The connection is gone. Nothing runs until the device is back."""
+        self._turns += 1
+        self._close_turn()
+        self._working = self._checking = self._tidying = False
+        self._gate.queue = []
+
+    # ---- words -------------------------------------------------------------------------------
+
+    def _take_words(self, update: m.WordUpdate, *, typed: bool) -> None:
+        if update.epoch is not None:
+            if update.epoch < self.epoch:
+                self.counters["words_ignored"] += 1
+                return
+            if update.epoch > self.epoch:
+                self.stop_acting(update.epoch)
+        judged = self._transcript.update(update, active=self.task is not None, typed=typed)
+        self._last_words = self._now()
+        ended = update.final and self._speaking == update.utterance
+        if update.final:
+            self._speaking = None if ended else self._speaking
+        elif judged.relation is not Relation.ASIDE:
+            self._speaking = update.utterance
+        self._respond(judged, update)
+        self._release()
+        if update.final:
+            self._settle()
+            self._maybe_check()
+        self._poke()
+
+    def _respond(self, judged: Judgement, update: m.WordUpdate) -> None:
+        relation = judged.relation
+        self.counters[f"words_{relation.value}"] += 1
+        if relation is Relation.ASIDE:
+            self._leave_out(update.utterance)
+            return
+        if relation is Relation.HOLD:
+            self._gate.held_until = self._now() + self.options.hold
+            return
+        if relation is Relation.ABANDONED:
+            self._abandon()
+            return
+        if relation is Relation.SAME and not update.final:
+            return
+        self._gate.held_until = None
+        self._ready = judged.ready
+        if self.task is None:
+            if self._transcript.get(update.utterance) is None or relation is Relation.SAME:
+                return
+            self._open_task(update)
+            return
+        if update.utterance not in self.task.utterances:
+            self.task = replace(self.task, utterances=(*self.task.utterances, update.utterance))
+        if relation is Relation.CHANGED:
+            self._change(update.text)
+        elif relation is not Relation.SAME:
+            self._finishing = None
+        elif self._last_end != "wait" and self._turn is None:
+            # The model already dealt with these words. That they are now finished needs no answer.
+            self._briefing.know_finished(update.utterance)
+
+    def _open_task(self, update: m.WordUpdate) -> None:
+        self.task = Task(
+            self._ids.task(), short_title(update.text), self._now(), utterances=(update.utterance,)
+        )
+        self._finishing = None
+        self._go_on = False
+        self.steps = {}
+        self._last_end = "wait"
+        self.log.add("request", self.task.id, 1, text=update.text)
+        self._replace_work("request")
+
+    def _abandon(self) -> None:
+        if self.task is None:
+            return
+        self.log.add("abandoned", self.task.id, self.task.rev)
+        self.task = replace(self.task, rev=self.task.rev + 1, state="listening", title="")
+        if self.task.announced:
+            self._announce()
+        self._drop_request()
+        self._briefing.note("The person gave up the earlier request.")
+
+    def _drop_request(self) -> None:
+        self.task = None
+        self.steps = {}
+        self._gate.clear()
+        self._finishing = None
+        self._go_on = self._ready = False
+        self._speaking = None
+        self._transcript.close()
+        self.frames.keep_for_check(set())
+        self._replace_work("dropped")

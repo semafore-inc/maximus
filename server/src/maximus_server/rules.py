@@ -56,6 +56,7 @@ _NEGATION = re.compile(
     r"\b(?:don't|dont|do not|never|without|must not|mustn't|shouldn't|should not|not to)"
     r"(?: (?:ever|even|you|just|actually|go and))*(?: ([a-z]+))?"
 )
+_CORRECTION = re.compile(r"\b(?:no|wait|actually|sorry|scratch that|i mean)\b")
 _IRREGULAR = {"closing": "close", "deleting": "delete", "removing": "remove", "saving": "save"} | {
     "sharing": "share", "erasing": "erase", "purchasing": "purchase", "quitting": "quit",
     "submitting": "submit",
@@ -102,7 +103,11 @@ def forbidden(action: Action, request: str) -> bool:
     blocked = negated_verbs(request)
     if not blocked:
         return False
-    wanted = {_base(w) for w in _NEGATION.sub(" ", plain(request)).split()}
+    said = plain(request)
+    last = max(m.start() for m in _NEGATION.finditer(said))
+    # "Close it. No, don't close it": what came before the correction no longer counts.
+    since = max((m.end() for m in _CORRECTION.finditer(said, 0, last)), default=0)
+    wanted = {_base(w) for w in _NEGATION.sub(" ", said[since:]).split()}
     return bool(_does(action) & (blocked - wanted))
 
 

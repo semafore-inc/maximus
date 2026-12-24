@@ -33,6 +33,7 @@ def test_what_the_person_said_not_to_do(text, verbs):
         ("write the reply but don't send it", click("Send")),
         ("write the reply but don't send it", Action("key", keys=("cmd", "enter"))),
         ("tidy up without deleting anything", click("Move to Trash")),
+        ("close that. no don't close it", click("Close")),
     ],
 )
 def test_the_forbidden_thing_is_blocked(text, action):
@@ -45,6 +46,7 @@ def test_the_forbidden_thing_is_blocked(text, action):
         ("close that", click("Close")),
         ("don't close that one, close the other one", click("Close")),
         ("don't close that", click("Blue")),
+        ("close the left one but don't close the right one", click("Close")),
         ("don't close that", Action("point", x=1, y=1, text="Close")),
         ("don't send it", Action("scroll", x=1, y=1, dx=0, dy=5)),
     ],

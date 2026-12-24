@@ -19,7 +19,7 @@ from maximus_server.messages import Action, Target
         ("scroll 500 500 0 -300", Action("scroll", x=500, y=500, dx=0, dy=-300)),
         (
             'type field "Search" "it\'s \\"5\\"\\n"',
-            Action("type", text="it's \"5\"\n", target=Target("Search", "field")),
+            Action("type", text='it\'s "5"\n', target=Target("Search", "field")),
         ),
         ("key cmd+shift+s", Action("key", keys=("cmd", "shift", "s"))),
         ("key enter", Action("key", keys=("enter",))),
@@ -87,8 +87,8 @@ def test_other_lines(line, verb, text):
         ("key hyper+s", "bad_key"),
         ("clear a1 <b>", "bad_text"),
         ('wait "x"', "wrong_fields"),
-        ('ask', "wrong_fields"),
-        ('highlight 1 2 0 5', "out_of_range"),
+        ("ask", "wrong_fields"),
+        ("highlight 1 2 0 5", "out_of_range"),
         ('type field "A" "' + "x" * 5000 + '"', "too_long"),
         ('type field "A" "' + "\U0001f600" * 1100 + '"', "too_long"),
         ('say "\\ud800"', "bad_text"),
@@ -103,7 +103,7 @@ def test_bad_lines_are_refused_with_a_reason(line, reason):
 
 def test_a_line_is_ready_as_soon_as_it_ends():
     lines = LineAssembler()
-    assert lines.feed('click 1 2 but') == []
+    assert lines.feed("click 1 2 but") == []
     assert lines.feed('ton "A"\nkey') == ['click 1 2 button "A"']
     assert lines.feed(" enter\r\n\n  \nwait") == ["key enter"]
     assert lines.finish(complete=True) == ["wait"]

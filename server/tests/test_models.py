@@ -58,7 +58,9 @@ def test_vllm_streams_text_with_thinking_off():
     seen = {}
 
     def handler(request):
-        seen.update(json.loads(request.content), auth=request.headers.get("authorization"), url=str(request.url))
+        seen.update(
+            json.loads(request.content), auth=request.headers.get("authorization"), url=str(request.url)
+        )
         usage = {"prompt_tokens": 9, "completion_tokens": 3, "prompt_tokens_details": {"cached_tokens": 8}}
         body = sse(delta("wa"), delta("it"), delta("", "stop"), {"choices": [], "usage": usage}, "[DONE]")
         return httpx.Response(200, content=body)
@@ -80,7 +82,9 @@ def test_vllm_streams_text_with_thinking_off():
 
 def test_vllm_reports_a_cut_off_answer_and_thinking():
     def handler(request):
-        return httpx.Response(200, content=sse(delta(None, reasoning="hmm"), delta("cli", "length"), "[DONE]"))
+        return httpx.Response(
+            200, content=sse(delta(None, reasoning="hmm"), delta("cli", "length"), "[DONE]")
+        )
 
     text, end = asyncio.run(collect(client(handler).stream(TALK, max_tokens=5)))
     assert text == "cli"

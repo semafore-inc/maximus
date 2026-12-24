@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -32,7 +32,7 @@ class ActionModel(Protocol):
         """Which model it is, for logs and results."""
         ...
 
-    def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncIterator[str | End]:
+    def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """The answer as it is written, then one :class:`End`. Closing the iterator stops the model."""
         ...
 

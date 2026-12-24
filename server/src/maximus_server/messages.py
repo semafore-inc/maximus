@@ -28,9 +28,7 @@ SCREEN_TRACK = "screen"
 TaskState = Literal["listening", "working", "asking", "done", "failed"]
 
 DRAW_KINDS = frozenset({"point", "highlight", "circle", "arrow", "note", "clear"})
-INPUT_KINDS = frozenset(
-    {"click", "double_click", "right_click", "drag", "scroll", "type", "key", "open_app"}
-)
+INPUT_KINDS = frozenset({"click", "double_click", "right_click", "drag", "scroll", "type", "key", "open_app"})
 STATUSES = frozenset({"done", "denied", "refused", "stale", "cancelled", "failed", "unknown"})
 CONTROLS = frozenset({"stop", "takeover", "resume", "clear_memory"})
 
@@ -338,9 +336,7 @@ def parse_words(value: Any) -> WordUpdate:
             raise BadMessage("words holds something else")
         at = None if item.get("at") is None else _whole(item, "at")
         words.append(Word(_name(item, "w"), at))
-    return WordUpdate(
-        _name(body, "utterance"), _text(body), body.get("final") is True, tuple(words), epoch
-    )
+    return WordUpdate(_name(body, "utterance"), _text(body), body.get("final") is True, tuple(words), epoch)
 
 
 def parse_hello(value: Any) -> Hello:

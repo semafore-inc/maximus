@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from typing import Any
 
 import httpx
@@ -59,9 +59,7 @@ class VllmModel:
         }
         return {**body, "stream_options": {"include_usage": True}} if stream else body
 
-    async def stream(
-        self, conversation: Conversation, *, max_tokens: int
-    ) -> AsyncIterator[str | End]:
+    async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """See :class:`~maximus_server.models.ActionModel`."""
         body = self._body(conversation, max_tokens, True)
         reason: str | None = None

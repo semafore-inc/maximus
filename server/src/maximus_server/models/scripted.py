@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncGenerator, Callable, Iterable
 
 from ..conversation import Conversation
 from . import End, ModelError
@@ -33,9 +33,7 @@ class ScriptedModel:
         self.asked: list[Conversation] = []
         self.warmed: list[Conversation] = []
 
-    async def stream(
-        self, conversation: Conversation, *, max_tokens: int
-    ) -> AsyncIterator[str | End]:
+    async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """The next answer in the script."""
         self.asked.append(conversation)
         answer = self._answers.pop(0) if self._answers else self._then
