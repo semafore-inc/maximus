@@ -1,0 +1,43 @@
+import Foundation
+import MaximusKit
+import MaximusStandIn
+
+/// The practice window's whole computer: a made-up world, a scripted server and the stand-in core.
+@MainActor public final class Demo {
+    public let world = PracticeWorld()
+    public let computer: PracticeComputer
+    public let server: ScriptedServer
+    public let screen = FakeScreen()
+    public let microphone = FakeMicrophone()
+    public let session: Session
+    private let clock: any SessionClock
+
+    public init(clock: any SessionClock, answersForPerson: Bool = false, settings: AppSettings = AppSettings()) {
+        self.clock = clock
+        computer = PracticeComputer(world: world, clock: clock)
+        server = ScriptedServer(world: world, computer: computer, clock: clock)
+        server.answersForPerson = answersForPerson
+        session = Session(
+            core: StandInCore(settings: settings.core), screen: screen, microphone: microphone, targets: computer,
+            input: computer, link: server, clock: clock, destination: "nowhere (practice)", speed: .deliberate)
+        server.onPerson = { [weak self] in self?.play($0) }
+        server.isAsking = { [weak self] in self?.session.approval != nil }
+        session.connect()
+    }
+
+    private func play(_ move: PersonMove) {
+        switch move {
+        case .talk: session.setMicrophone(on: true)
+        case .takeOver: session.personUsed(.mouse)
+        case .stop: session.stop()
+        case .removeDrawing(let name): server.id(of: name).map(session.remove(drawing:))
+        case .sayYes: session.approval.map { session.answer($0, yes: true) }
+        }
+    }
+
+    /// A real press in the practice window. It is the person's input, so it also takes over.
+    public func personPressed(_ id: String) {
+        session.personUsed(.mouse)
+        world.press(id)
+    }
+}
