@@ -9,7 +9,8 @@ use crate::text;
 const MAX_ID: usize = 128;
 const MAX_TEXT: usize = 20_000;
 const MAX_LABEL: usize = 500;
-const MAX_SCROLL: f64 = 100_000.0;
+/// Thousandths of the display, so at most one display at a time.
+const MAX_SCROLL: f64 = 1000.0;
 const MAX_IDS: usize = 256;
 
 /// What the server says it is aiming at. It is a hint to compare with the real control, never a fact.

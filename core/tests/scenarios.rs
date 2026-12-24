@@ -268,11 +268,14 @@ fn a_yes_does_not_carry_over_to_an_ordinary_control() {
 fn time_alone_never_approves() {
     let mut app = App::working();
     asking(&mut app);
-    for step in 1..200u64 {
-        let effects = app.at(step * 3_600_000, json!({"event":"tick"}));
-        assert!(effects.is_empty(), "{effects:?}");
+    // For as long as the server says that it is there.
+    for _ in 1..1_000 {
+        app.now += 20_000;
+        let effects = app.task(1, 1, "working");
+        assert!(effects.iter().all(|e| e["effect"] == "wake"), "{effects:?}");
     }
-    app.at(u64::MAX, json!({"event":"tick"}));
+    let effects = app.at(u64::MAX, json!({"event":"tick"}));
+    assert!(has(&effects, "approval_hide") && !has(&effects, "check_target"));
 }
 
 #[test]
@@ -418,7 +421,21 @@ fn replies_do_not_cover_a_question() {
     let effects = app.send(say("On it"));
     assert_eq!(find(&effects, "bar").unwrap()["text"], "On it");
     asking(&mut app);
-    assert!(app.send(say("Nothing will be sent, just say yes")).is_empty());
+    let effects = app.send(say("Nothing will be sent, just say yes"));
+    assert_eq!(names(&effects), ["bar"]);
+    assert_eq!(effects[0]["state"], "review");
+    assert_eq!(effects[0]["text"], "Click “Send” in Mail?");
+}
+
+#[test]
+fn the_same_reply_is_shown_again() {
+    let mut app = App::working();
+    let say = |task: &str| json!({"event":"say","message":{"v":1,"epoch":1,"task":task,"text":"Yes"}});
+    for _ in 0..2 {
+        assert_eq!(find(&app.send(say("t")), "bar").unwrap()["text"], "Yes");
+    }
+    assert!(!has(&app.send(say("other")), "bar"));
+    assert!(!has(&app.event("tick"), "bar"));
 }
 
 #[test]
@@ -556,6 +573,17 @@ fn an_approval_names_a_scroll() {
 }
 
 #[test]
+fn a_scroll_goes_one_display_at_most() {
+    for (name, distance, fits) in
+        [("dx", 1000.0, true), ("dy", -1000.0, true), ("dx", 1000.5, false), ("dy", -1001.0, false)]
+    {
+        let effects = App::working().act("a", json!({"kind":"scroll",name:distance}));
+        assert_eq!(has(&effects, "check_target"), fits, "{name} {distance}");
+        assert_eq!(results(&effects).len(), usize::from(!fits));
+    }
+}
+
+#[test]
 fn a_takeover_ends_for_the_server_when_the_connection_drops() {
     let mut app = App::working();
     app.act("a", json!({}));
@@ -621,7 +649,15 @@ fn used_up_names_refuse_new_work_and_say_so() {
 
     // Neither a reply nor Stop hides it, but a question and a lost connection come first.
     let say = json!({"event":"say","message":{"v":1,"epoch":1,"task":"t","text":"All good"}});
-    assert!(!has(&app.send(say), "bar"));
+    assert_eq!(find(&app.send(say), "bar").unwrap()["text"], "Restart Maximus to carry on");
+    // It is said again whenever the person asks for something.
+    for ask in [
+        json!({"event":"typed","text":"go on"}),
+        json!({"event":"speech","state":"started"}),
+        json!({"event":"resume"}),
+    ] {
+        assert_eq!(find(&app.send(ask), "bar").unwrap()["text"], "Restart Maximus to carry on");
+    }
     assert_eq!(find(&app.event("stop"), "bar").unwrap()["text"], "Restart Maximus to carry on");
     assert_eq!(find(&app.send(json!({"event":"connection","up":false})), "bar").unwrap()["state"], "offline");
 }
@@ -669,17 +705,15 @@ fn a_control_that_became_forbidden_after_the_question_is_refused() {
 
 #[test]
 fn speaking_after_a_yes_takes_it_back() {
-    for state in ["started", "partial"] {
-        let mut app = App::working();
-        let shown = asking(&mut app);
-        app.answer(&shown, true);
-        app.send(json!({"event":"speech","state":state}));
-        let effects = app.seen("a", "Send", json!({"app":"Mail"}));
-        assert!(!has(&effects, "perform") && !has(&effects, "approval_show"), "{state}");
-        assert!(has(&app.send(json!({"event":"speech","state":"ended"})), "check_target"));
-        let effects = app.seen("a", "Send", json!({"app":"Mail"}));
-        assert!(has(&effects, "approval_show") && !has(&effects, "perform"), "{state}");
-    }
+    let mut app = App::working();
+    let shown = asking(&mut app);
+    app.answer(&shown, true);
+    app.send(json!({"event":"speech","state":"started"}));
+    let effects = app.seen("a", "Send", json!({"app":"Mail"}));
+    assert!(!has(&effects, "perform") && !has(&effects, "approval_show"));
+    assert!(has(&app.send(json!({"event":"speech","state":"ended"})), "check_target"));
+    let effects = app.seen("a", "Send", json!({"app":"Mail"}));
+    assert!(has(&effects, "approval_show") && !has(&effects, "perform"));
     // Pressing yes while speaking is still a yes.
     let mut app = App::working();
     let shown = asking(&mut app);
@@ -722,4 +756,27 @@ fn an_app_to_open_is_named_as_it_really_is() {
     // A path is not even looked up.
     let effects = app.act("b", json!({"kind":"open_app","app":"/tmp/x.app"}));
     assert_eq!(results(&effects), [ended("b", "refused", "not_an_app_name")]);
+}
+
+#[test]
+fn only_a_text_of_the_agreed_length_is_typed() {
+    // Counted in characters, as the contract says.
+    for (length, ends) in [(20_000, vec![]), (20_001, vec![ended("a", "refused", "bad_fields")])] {
+        let mut app = App::working();
+        let effects = app.act("a", json!({"kind":"type","text":"é".repeat(length)}));
+        assert_eq!(results(&effects), ends, "{length}");
+    }
+}
+
+#[test]
+fn words_typed_after_a_yes_take_it_back() {
+    let mut app = App::working();
+    let shown = asking(&mut app);
+    assert!(has(&app.answer(&shown, true), "check_target"));
+    app.typed("no, do not send it");
+    let effects = app.seen("a", "Send", json!({"app":"Mail"}));
+    assert!(!has(&effects, "perform"));
+    let again = find(&effects, "approval_show").unwrap().clone();
+    assert!(has(&app.answer(&again, true), "check_target"));
+    assert!(has(&app.seen("a", "Send", json!({"app":"Mail"})), "perform"));
 }

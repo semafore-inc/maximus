@@ -61,7 +61,8 @@
     "role": "text field",
     "secure": false,
     "app": "Safari",
-    "value": "example.org"
+    "value": "example.org",
+    "element": "el-a1"
    },
    "expect": [
     "approval_show"
@@ -126,8 +127,9 @@
     "role": "text field",
     "secure": false,
     "app": "Safari",
-    "value": "example.org",
-    "browser_ui": true
+    "value": "example.com",
+    "browser_ui": true,
+    "element": "el-a2"
    },
    "expect": [
     {

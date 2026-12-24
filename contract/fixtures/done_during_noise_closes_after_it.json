@@ -1,0 +1,84 @@
+{
+ "name": "done_during_noise_closes_after_it",
+ "why": "The work finished while someone else spoke. Once the server ignores that speech, nothing is left to do.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 1000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   }
+  },
+  {
+   "at": 1200,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "done",
+     "title": "Chart"
+    }
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 1500,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 2000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t2",
+     "rev": 1,
+     "ask": 2,
+     "state": "ignored",
+     "title": "Chart"
+    }
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,226 @@
+{
+ "name": "noise_does_not_stop_the_work",
+ "why": "Someone else speaks while Maximus types. The server ignores that speech, and the work goes on.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "type",
+     "text": "The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. The chart shows sales for each month. ",
+     "target": {
+      "label": "Notes",
+      "role": "text field"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": true,
+    "label": "Notes",
+    "role": "text field",
+    "secure": false,
+    "app": "Numbers",
+    "element": "el-a1"
+   },
+   "expect": [
+    {
+     "effect": "perform",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 1000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "never": [
+    "release_all",
+    "approval_hide",
+    "capture"
+   ]
+  },
+  {
+   "at": 1500,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "never": [
+    "release_all",
+    "approval_hide",
+    "capture"
+   ]
+  },
+  {
+   "at": 2000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t2",
+     "rev": 1,
+     "ask": 2,
+     "state": "ignored",
+     "title": "Chart"
+    }
+   },
+   "never": [
+    "release_all",
+    "approval_hide",
+    "capture"
+   ]
+  },
+  {
+   "at": 3000,
+   "in": {
+    "event": "performed",
+    "id": "a1",
+    "ok": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a1",
+      "status": "done"
+     }
+    }
+   ]
+  },
+  {
+   "at": 3010,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a2",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a2"
+    }
+   ]
+  },
+  {
+   "at": 3020,
+   "in": {
+    "event": "target_checked",
+    "id": "a2",
+    "check": "$check",
+    "found": true,
+    "label": "Bar",
+    "role": "button",
+    "secure": false,
+    "app": "Numbers",
+    "element": "el-a2"
+   },
+   "expect": [
+    {
+     "effect": "perform",
+     "id": "a2"
+    }
+   ]
+  },
+  {
+   "at": 3100,
+   "in": {
+    "event": "performed",
+    "id": "a2",
+    "ok": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a2",
+      "status": "done"
+     }
+    }
+   ]
+  },
+  {
+   "at": 3200,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "done",
+     "title": "Chart"
+    }
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  }
+ ]
+}

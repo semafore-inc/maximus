@@ -65,7 +65,8 @@
     "label": "Bar",
     "role": "button",
     "secure": false,
-    "app": "Maximus"
+    "app": "Maximus",
+    "element": "el-a1"
    },
    "expect": [
     {

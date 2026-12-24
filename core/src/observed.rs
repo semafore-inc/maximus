@@ -9,6 +9,9 @@ use crate::text;
 pub struct Place {
     /// There is a control there.
     pub found: bool,
+    /// Tells it apart from another control that looks the same. Empty when nothing was found that a yes could be for,
+    /// and `None` when the app broke the rules for it. Never shown or sent.
+    pub element: Option<String>,
     /// Its words.
     pub label: String,
     /// Its role, in plain lower-case words.
@@ -43,8 +46,11 @@ pub struct Observed {
     pub raw_context: Value,
     /// There was more to show than anyone could review.
     pub too_much_context: bool,
+    /// The app could not read the window to its end.
+    pub incomplete: bool,
 }
 
+const MAX_ELEMENT: usize = 64;
 const MAX_CONTEXT_ENTRIES: usize = 200;
 const MAX_CONTEXT_CHARS: usize = 200_000;
 
@@ -63,23 +69,29 @@ fn string(value: &Value, name: &str) -> Option<String> {
     value.get(name).and_then(Value::as_str).map(str::to_owned)
 }
 
+/// Anything but a clear "no", for a field that makes the rules stricter.
+fn may_be_true(value: &Value, name: &str) -> bool {
+    value.get(name).is_some_and(|v| v != &Value::Bool(false) && !v.is_null())
+}
+
 impl Place {
     fn parse(value: &Value) -> Self {
+        let found = value.get("found") == Some(&Value::Bool(true));
         Self {
-            found: value.get("found") == Some(&Value::Bool(true)),
+            found,
+            element: string(value, "element").filter(|e| e.chars().count() <= MAX_ELEMENT && !(found && e.is_empty())),
             label: string(value, "label").unwrap_or_default(),
             role: text::normal_role(&string(value, "role").unwrap_or_default()),
             secure: value.get("secure").and_then(Value::as_bool),
             app: string(value, "app").unwrap_or_default(),
             bundle: string(value, "bundle").filter(|b| !b.is_empty()),
-            // Anything but a clear "no" counts as our own.
-            own: value.get("own").is_some_and(|v| v != &Value::Bool(false) && !v.is_null()),
+            own: may_be_true(value, "own"),
         }
     }
 
     fn to_json(&self) -> Value {
         json!({
-            "found": self.found, "label": self.label, "role": self.role, "secure": self.secure,
+            "found": self.found, "element": self.element, "label": self.label, "role": self.role, "secure": self.secure,
             "app": self.app, "bundle": self.bundle, "own": self.own,
         })
     }
@@ -98,6 +110,7 @@ impl Observed {
             value,
             context,
             raw_context: event.get("context").cloned().unwrap_or_default(),
+            incomplete: may_be_true(event, "incomplete"),
         }
     }
 
@@ -110,6 +123,24 @@ impl Observed {
             "browser_ui": self.browser_ui,
             "value": self.value,
             "context": self.raw_context,
+            "incomplete": self.incomplete,
         })
+    }
+
+    /// The app must say which control it read, whatever the action is.
+    pub(crate) fn has_bad_element(&self) -> bool {
+        self.at.element.is_none() || self.to.as_ref().is_some_and(|to| to.element.is_none())
+    }
+
+    /// Why nobody could say yes to this, so that it is left to the person.
+    pub(crate) fn reason_not_to_ask(&self, is_drag: bool) -> Option<&'static str> {
+        let is_known = |place: &Place| place.element.as_ref().is_some_and(|e| !e.is_empty());
+        if self.incomplete {
+            return Some("not_fully_read");
+        }
+        if !is_known(&self.at) || (is_drag && !self.to.as_ref().is_some_and(|to| to.found && is_known(to))) {
+            return Some("element_unknown");
+        }
+        self.too_much_context.then_some("too_much_to_review")
     }
 }

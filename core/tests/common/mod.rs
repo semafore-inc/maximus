@@ -1,6 +1,8 @@
 //! A small driver that talks to the core the way the app does.
 #![allow(dead_code)]
 
+pub mod asks;
+
 use maximus_core::Core;
 use serde_json::{Value, json};
 
@@ -111,13 +113,13 @@ impl App {
 
     pub fn seen(&mut self, id: &str, label: &str, extra: Value) -> Vec<Value> {
         let base = json!({"event":"target_checked","id":id,"check":self.check,"found":true,"label":label,
-            "role":"button","secure":false,"app":"Numbers"});
+            "element":"one","role":"button","secure":false,"app":"Numbers"});
         self.send(merged(base, &extra))
     }
 
     /// Answers the look for an app to open.
     pub fn located(&mut self, id: &str, app: &str, bundle: Value) -> Vec<Value> {
-        self.send(json!({"event":"target_checked","id":id,"check":self.check,"found":true,"app":app,"bundle":bundle}))
+        self.send(json!({"event":"target_checked","id":id,"check":self.check,"found":true,"element":"an app","app":app,"bundle":bundle}))
     }
 
     pub fn done(&mut self, id: &str) -> Vec<Value> {
@@ -142,4 +144,22 @@ pub fn asking(app: &mut App) -> Value {
 
 pub fn screen_goes_off(effects: &[Value]) -> bool {
     find(effects, "capture").is_some_and(|c| c["on"] == false)
+}
+
+pub fn task_for(app: &mut App, name: &str, rev: u64, ask: Value, state: &str) -> Vec<Value> {
+    app.send(json!({"event":"task","message":{"v":1,"epoch":1,"task":name,"rev":rev,"ask":ask,"state":state}}))
+}
+
+/// A long text is being typed as `a`.
+pub fn typing() -> App {
+    let mut app = App::working();
+    app.act("a", json!({"kind":"type","text":"x".repeat(20_000)}));
+    assert!(has(&app.seen("a", "Title", json!({"role":"text field"})), "perform"));
+    app
+}
+
+/// Speech that was not meant for Maximus.
+pub fn noise(app: &mut App) {
+    app.send(json!({"event":"speech","state":"started"}));
+    app.send(json!({"event":"speech","state":"ended"}));
 }

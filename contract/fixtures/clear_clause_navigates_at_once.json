@@ -66,7 +66,8 @@
     "check": "$check",
     "found": true,
     "app": "Numbers",
-    "bundle": "com.apple.iWork.Numbers"
+    "bundle": "com.apple.iWork.Numbers",
+    "element": "app:a1"
    },
    "expect": [
     {

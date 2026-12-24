@@ -1,0 +1,189 @@
+{
+ "name": "noise_does_not_hide_a_silent_server",
+ "why": "The server says nothing more, and noise comes every nine seconds. The screen is not sent for longer than 70 seconds.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 9000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 9500,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 18000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 18500,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 27000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 27500,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 36000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 36500,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 45000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 45500,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 54000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 54500,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 63000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 63500,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 70009,
+   "in": {
+    "event": "tick"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 70010,
+   "in": {
+    "event": "tick"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  }
+ ]
+}
