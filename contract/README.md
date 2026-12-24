@@ -50,13 +50,14 @@ turned down then.
 | A connection that comes up again | Every `ask` that waited longer than `request_idle_ms` without one. Text typed meanwhile has its own time |
 | `maximus.ready` with `resumed` false, whatever its `epoch` | Every `ask`, except one that the new connection carried in full: typed while there was no connection, or begun after it came up |
 
-**Silence** is the time since the server last gave a sign of life. It counts only while `capture` is on, and it starts
-at zero when `typed` or `resume` turns `capture` on. Spoken words do not start it again, because a noise can sound like
-speech. A sign of life is a `maximus.task` or `maximus.action` for an unsettled `ask`, or a `maximus.say` with the
-current `epoch` while `capture` is on. A new connection is none: the time stops while there is no connection, and then
-goes on from where it was. Nothing the person does is one either, and nothing else pauses the time, not even an
-approval or a takeover. While a request is open, the server therefore repeats its `maximus.task` at least every 20
-seconds, and sends it soon after a new connection.
+**Silence** is the time since the server last gave a sign of life. It counts while `capture` is on, and while a
+reachable server leaves open only words that do not show the screen, see below. It starts at zero when `typed` or
+`resume` turns `capture` on. Spoken words do not start it again, because a noise can sound like speech. A sign of life
+is a `maximus.task` or `maximus.action` for an unsettled `ask`, or a `maximus.say` with the current `epoch` while the
+time counts. A new connection is none: the time stops while there is no connection, and then goes on from where it was.
+Nothing the person does is one either, and nothing else pauses the time, not even an approval or a takeover. While a
+request is open, the server therefore repeats its `maximus.task` at least every 20 seconds, and sends it soon after a
+new connection.
 
 **After such a silence, spoken words alone do not show the screen.** Once a request has closed after a silence of
 `request_idle_ms` or more, the server counts as unreachable. It counts as reachable again with any `maximus.task` or
@@ -66,7 +67,7 @@ connection, `maximus.ready` or a `maximus.say` is not enough.
 - A spoken `ask` that began while the server was unreachable is sent as always and opens a request, but does not turn
   `capture` on. Only `listening`, `working`, `asking` or a `maximus.action` that the core accepts does that, for this
   `ask` or a newer one that is unsettled. An action that is turned down, `ignored`, `done` and `failed` do not, even if
-  the person is still speaking. Until then its `request_wait_ms` runs as if it had no answer.
+  the person is still speaking.
 - Words that begin once the server is reachable again turn `capture` on as usual.
 - `typed` and `resume` turn `capture` on while their own `ask` is unsettled, because the person does them on purpose.
 - Until the server is reachable again, the `text` of `bar` says that Maximus cannot reach it. The `state` stays what it
@@ -195,8 +196,9 @@ run: look at the screen before trying again. An optional `reason` says why, such
 `cancelled`. A step that ends only because its `ask` was settled takes no other step with it.
 
 `frame` in a result is the number of the last picture that was taken before the step's input ended, if the app said it,
-and otherwise the newest one that the core knows. It is left out if the core knows none. Only a picture with a higher
-number can show what the step did.
+and otherwise the newest one that the core knows. A result that is sent a second time because the server repeated the
+action also names the newest. It is left out if the core knows none. Only a picture with a higher number can show what
+the step did.
 
 Pictures and the microphone use semafore-sdk's own media tracks, named `screen` and `mic`.
 

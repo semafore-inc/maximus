@@ -4,6 +4,7 @@
 mod common;
 
 use common::{App, find, has, noise, screen_goes_off, task_for};
+use maximus_core::Core;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -467,7 +468,7 @@ fn an_end_does_not_show_the_screen_for_words_that_began_before_it() {
         let effects = app.task(1, 1, state);
         assert!(!has(&effects, "capture"), "{state}");
         assert!(has(&effects, "bar") && !says(&effects, GONE), "the server is there: {state}");
-        app.now += 100_000;
+        app.now += 50_000;
         assert!(!has(&app.event("tick"), "capture"));
         assert!(!has(&app.send(json!({"event":"speech","state":"ended"})), "capture"));
         assert!(screen_goes_on(&speaks(&mut app)), "{state}");
@@ -508,23 +509,63 @@ fn words_beside_typed_text_do_not_keep_the_screen_on() {
     }
 }
 
+/// A server that is there, but leaves words open that do not show the screen, has as long as with the screen.
 #[test]
-fn words_that_do_not_show_the_screen_run_out_of_time_whatever_comes() {
-    // An older `rev` answers them, but does not end them.
-    let mut app = App::working();
-    task_for(&mut app, "t", 5, json!(1), "working");
-    let heard = app.now;
-    assert!(screen_goes_off(&tick(&mut app, heard + 60_000)));
-    noise(&mut app);
-    let said = app.now;
-    assert!(!has(&task_for(&mut app, "t", 1, json!(2), "done"), "capture"));
-    tick(&mut app, said + 10_000);
-    assert!(!has(&task_for(&mut app, "t", 5, json!(2), "working"), "capture"), "it is settled");
+fn words_that_do_not_show_the_screen_do_not_stay_open_for_ever() {
+    let say = json!({"event":"say","message":{"v":1,"epoch":1,"task":"t","text":"Hello"}});
+    let news = |state: &str, rev: u64| json!({"event":"task","message":{"v":1,"epoch":1,"task":"t","rev":rev,"ask":2,"state":state}});
+    let wrong = json!({"event":"action","message":{"v":1,"epoch":1,"task":"other","rev":3,"ask":2,"id":"wrong",
+        "frame":5,"display":1,"kind":"click","x":5,"y":5,"target":{}}});
+    // The words are ignored, finished, finished for an older version, or got a step that was turned down.
+    for event in [news("ignored", 3), news("done", 3), news("failed", 3), news("done", 1), wrong] {
+        for with_say in [false, true] {
+            let mut app = spoke_after_a_silence(Core::new("{}"));
+            // They are still being said.
+            speaks(&mut app);
+            let event = replaced_ask(&event, 3);
+            assert!(!has(&app.send(event.clone()), "capture"), "{event}");
+            let mut heard = app.now;
+            if with_say {
+                app.now += 40_000;
+                app.send(say.clone());
+                heard = app.now;
+            }
+            tick(&mut app, heard + BOUND - 1);
+            let effects = tick(&mut app, heard + BOUND);
+            assert!(says(&effects, "Maximus cannot reach its server. Please ask again"), "{event} {effects:?}");
+            // Much later, a step for them does nothing.
+            app.now += 3_600_000;
+            let effects = app.act("late", json!({"rev":4,"ask":3}));
+            assert_eq!(common::results(&effects)[0].1, "stale", "{event}");
+            assert!(!has(&effects, "capture") && !has(&effects, "check_target"));
+            assert!(!has(&speaks(&mut app), "capture"), "the server counts as unreachable");
+        }
+    }
+}
+
+fn replaced_ask(event: &Value, ask: u64) -> Value {
+    let mut event = event.clone();
+    event["message"]["ask"] = json!(ask);
+    event
+}
+
+#[test]
+fn typed_text_gets_its_own_time_after_words_that_did_not_show_the_screen() {
+    let mut app = dead();
+    speaks(&mut app);
+    app.task(1, 1, "ignored");
+    app.now += 50_000;
+    assert!(screen_goes_on(&app.typed("hello?")));
+    let start = app.now;
+    assert!(!has(&tick(&mut app, start + 9_999), "capture"));
+    // Nobody answered it. The words are still being said, but they do not keep the screen on.
+    assert!(screen_goes_off(&tick(&mut app, start + 10_000)));
 }
 
 /// Unreachable, with task `t` at version 3 and picture 5 from before the silence. The person has said something new.
-fn spoke_after_a_silence() -> App {
+fn spoke_after_a_silence(core: Core) -> App {
     let mut app = App::new();
+    app.core = core;
     app.typed("please");
     app.task(1, 3, "working");
     app.send(json!({"event":"frame","frame":5,"display":1}));
@@ -548,15 +589,16 @@ fn only_an_accepted_action_shows_the_screen_again() {
         json!({"ask":3}),
     ];
     for wrong in turned_down {
-        let mut app = spoke_after_a_silence();
-        let said = app.now;
+        let mut app = spoke_after_a_silence(Core::new("{}"));
         let extra = common::merged(json!({"rev":3}), &wrong);
         assert!(!has(&app.act("a", extra), "capture"), "{wrong}");
-        // It was no answer, so the words run out of time.
-        tick(&mut app, said + 10_000);
-        assert!(!has(&app.task(1, 3, "working"), "capture"), "{wrong}");
     }
-    let mut app = spoke_after_a_silence();
+    // Nothing is wrong with this one, but the core has no room for its name.
+    let mut app = spoke_after_a_silence(Core::new("{}").with_name_limit(1));
+    let effects = app.act("a", json!({"rev":3}));
+    assert_eq!(common::results(&effects)[0].2, "too_many_actions");
+    assert!(!has(&effects, "capture"));
+    let mut app = spoke_after_a_silence(Core::new("{}"));
     assert!(screen_goes_on(&app.act("a", json!({"rev":3}))));
     // It has the usual time from here.
     let heard = app.now;
@@ -566,7 +608,7 @@ fn only_an_accepted_action_shows_the_screen_again() {
 
 #[test]
 fn a_step_for_words_that_the_server_has_finished_does_not_show_the_screen() {
-    let mut app = spoke_after_a_silence();
+    let mut app = spoke_after_a_silence(Core::new("{}"));
     app.send(json!({"event":"speech","state":"started"}));
     app.task(1, 3, "done");
     assert!(!has(&app.act("a", json!({"rev":3})), "capture"), "the end waits for the person");

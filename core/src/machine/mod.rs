@@ -144,7 +144,7 @@ pub struct Core {
 
     /// The request was lost with the connection, and the person has to repeat it.
     ask_again: bool,
-    /// How long the server has said nothing while the screen was sent.
+    /// How long the server has said nothing while it should have.
     silent_ms: u64,
     /// It was silent for too long, and has not answered anything newer since.
     unreachable: bool,

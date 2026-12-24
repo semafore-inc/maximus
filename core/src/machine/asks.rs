@@ -142,11 +142,9 @@ impl Asks {
         }
     }
 
-    /// The server reacted to this one, and so to the ones before. Words that do not show the screen still run out of
-    /// time, because the silence does not count for them.
+    /// The server reacted to this one, and so to the ones before.
     pub(super) fn answer(&mut self, ask: u64) {
-        let seen = self.unsettled.range_mut(..=ask).filter(|(number, _)| !self.unseen.contains(number));
-        seen.for_each(|(_, ask)| ask.answered = true);
+        self.unsettled.range_mut(..=ask).for_each(|(_, ask)| ask.answered = true);
     }
 
     pub(super) fn settle(&mut self, ask: u64) {

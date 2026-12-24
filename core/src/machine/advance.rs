@@ -82,10 +82,10 @@ impl Core {
         self.asks.is_seen()
     }
 
-    /// A server that is there reports at least every 20 seconds, also while it waits for the person. Without the screen,
-    /// it has nothing to be silent about.
+    /// A server that is there reports at least every 20 seconds, also while it waits for the person. If it is known to be
+    /// away, and does not get the screen, it has nothing to be silent about.
     pub(super) fn silence_counts(&self) -> bool {
-        self.online && self.shows_screen()
+        self.online && self.asks.is_open() && (self.shows_screen() || !self.unreachable)
     }
 
     /// The approval on the screen.

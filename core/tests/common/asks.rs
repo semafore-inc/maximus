@@ -63,7 +63,7 @@ pub struct Asks {
     pub connection: u64,
     came_up: u64,
     lost: u64,
-    /// How long the server was silent while the screen was sent, and the time of the last event.
+    /// How long the server was silent while that counted, and the time of the last event.
     silence: u64,
     clock: u64,
     /// A request closed after a silence that was too long, and nothing came for a newer one since.
@@ -94,6 +94,8 @@ impl Asks {
     pub fn newest(&self) -> u64 { self.asks.len() as u64 }
     pub fn is_open(&self) -> bool { self.speaking.is_some() || self.asks.iter().any(|a| !a.settled) }
     pub fn wants_screen(&self) -> bool { self.shows_screen() && !self.offline }
+    /// Silence counts while the screen is sent, and while a reachable server leaves dark words open.
+    fn counts(&self) -> bool { self.is_open() && !self.offline && (self.shows_screen() || !self.unreachable) }
     fn shows_screen(&self) -> bool {
         self.asks.iter().zip(1..).any(|(a, n)| !a.dark && (!a.settled || self.speaking == Some(n)))
     }
@@ -122,7 +124,7 @@ impl Asks {
     pub fn before(&mut self, event: &Value, now: u64) {
         self.proposal = None;
         self.answered = 0;
-        if self.wants_screen() {
+        if self.counts() {
             self.silence += now.saturating_sub(self.clock);
         }
         self.clock = now;
@@ -133,7 +135,7 @@ impl Asks {
         match text(event, "event") {
             "task" if current => self.on_task(message),
             "action" => self.on_action(message, current),
-            "say" if current && self.wants_screen() => self.silence = 0,
+            "say" if current && self.counts() => self.silence = 0,
             "typed" => self.raise(now, true, true),
             "resume" => self.raise(now, false, true),
             "speech" if event["state"] == "started" => {
@@ -235,7 +237,7 @@ impl Asks {
             self.answered = if answers { ask } else { 0 };
             for (a, _) in self.asks.iter_mut().zip(1..).filter(|(_, n)| *n <= ask) {
                 a.dark &= !shows;
-                a.answered |= answers && !a.dark;
+                a.answered |= answers;
             }
         }
         counts
@@ -360,10 +362,8 @@ impl Asks {
             None if accepted => {
                 // Only now is it known that its `rev` counts. A higher one ends the steps before it.
                 self.raise_rev(&task, rev);
-                // It shows the screen for its `ask` and the ones before, and answers those only now.
-                for (a, _) in self.asks.iter_mut().zip(1..).filter(|(a, n)| a.dark && *n <= ask) {
-                    (a.dark, a.answered) = (false, true);
-                }
+                // It shows the screen for its `ask` and the ones before.
+                self.asks.iter_mut().zip(1..).filter(|(_, n)| *n <= ask).for_each(|(a, _)| a.dark = false);
                 self.steps.insert(id, Step { ask, epoch: self.epoch, ..Step::default() });
             }
             None if JUDGED.contains(&reason) => return Err(format!("{id} is allowed, but was turned down: {reason}")),

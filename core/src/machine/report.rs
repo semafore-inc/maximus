@@ -199,7 +199,7 @@ impl Core {
     }
 
     /// The screen is sent only while there is a request, and after a long silence only if it was made on purpose.
-    fn wants_pictures(&self) -> bool {
+    pub(super) fn wants_pictures(&self) -> bool {
         self.online && self.shows_screen()
     }
 

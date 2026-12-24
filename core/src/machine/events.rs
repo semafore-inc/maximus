@@ -111,7 +111,7 @@ impl Core {
         self.note_silence();
         // Words do not hide that the server went silent. They have no part in the silence if they show no screen.
         let shows_none = self.unreachable && !self.shows_screen();
-        if shows_none || (on_purpose && !self.silence_counts()) {
+        if shows_none || (on_purpose && !self.wants_pictures()) {
             self.silent_ms = 0;
         }
         self.ask_again = false;
@@ -532,9 +532,7 @@ impl Core {
         }
         self.names.insert(short_hash(&action.id), None);
         // Only a step that belongs to the work shows that the server took up what was said after a silence.
-        let ask = action.ask.unwrap_or_default();
-        self.asks.show(ask);
-        self.asks.answer(ask);
+        self.asks.show(action.ask.unwrap_or_default());
         if matches!(action.kind, Kind::Draw { .. } | Kind::Clear { .. }) {
             self.out.push(effect::overlay(&action));
             self.settle(&action.id, Ending::Done, "");
