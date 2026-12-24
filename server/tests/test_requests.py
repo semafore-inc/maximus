@@ -15,6 +15,7 @@ KEEP = Options()
 
 
 def asked(stage, number, epoch=1):
+    stage.ask = None  # this test sends the numbers itself
     stage.session.control(m.Control(epoch, "asked", number))
 
 
@@ -28,7 +29,7 @@ def tasks(stage):
 def test_a_number_counts_once_its_words_are_complete():
     asks = Asks()
     asks.opened(1, 0.0)
-    asks.began("u1", 0.3)
+    asks.words("u1", 0.3)
     assert (asks.heard, asks.due) == (None, False)
     asks.finished("u1")
     assert (asks.heard, asks.due) == (1, True)
@@ -39,18 +40,18 @@ def test_a_number_counts_once_its_words_are_complete():
 def test_the_next_speech_does_not_complete_with_the_last():
     asks = Asks()
     asks.opened(1, 0.0)
-    asks.began("u1", 0.3)
+    asks.words("u1", 0.3)
     asks.opened(2, 1.0)  # the person speaks again before the first words are final
     asks.finished("u1")
     assert asks.heard == 1
-    asks.began("u2", 1.4)
+    asks.words("u2", 1.4)
     asks.finished("u2")
     assert asks.heard == 2
 
 
 def test_words_that_overtake_their_number():
     asks = Asks()
-    asks.began("u1", 0.0)
+    asks.words("u1", 0.0)
     asks.opened(1, 0.01)
     asks.finished("u1")
     assert asks.heard == 1
@@ -68,13 +69,15 @@ def test_a_noise_has_no_words():
 # ---- in a session
 
 
-def test_done_repeats_the_number_and_partial_speech_does_not():
+def test_the_number_is_repeated_from_the_first_step_on():
     async def scene(s):
         asked(s, 1)
         await s.say("make it a bar", "make it a bar chart", "make it a bar chart please", gap=0.4)
 
     s = play(scene, [BAR, "wait"], then="done")
-    assert tasks(s)[0] == ("working", None)  # still speaking: the first request is not fully heard
+    assert tasks(s)[0] == ("working", 1)
+    assert s.actions[0]["ask"] == 1
+    assert s.actions[0]["from_partial"]
     assert tasks(s)[-1] == ("done", 1)
 
 
@@ -148,7 +151,7 @@ def test_a_slow_model_does_not_leave_the_request_unanswered():
     async def scene(s):
         s.session.typed(m.Typed(1, "make it a bar chart", 1))
         await asyncio.sleep(8)
-        assert tasks(s) == [("listening", 1)]
+        assert tasks(s) == [("working", 1)]  # "listening" would not count as an answer
 
     play(scene, [BAR], first=12)
 

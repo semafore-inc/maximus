@@ -101,8 +101,10 @@ class FakeModel:
     def _check(self, conversation: Conversation) -> str:
         before, after = (p for p in conversation.messages[1].parts if isinstance(p, Picture))
         items = [line.split(":")[0] for line in str(conversation.messages[1].parts[-1]).splitlines()]
-        moved = "yes" if self._frames[before.number] != self._frames[after.number] else "unsure"
-        goal = "yes goal" if self._case.goal(self._frames[after.number]) else 'no goal "something is missing"'
+        # Only what shows on the pictures counts, as for a real model.
+        moved = "yes" if before.data != after.data else "unsure"
+        reached = self._case.goal(self._frames[after.number])
+        goal = f"{moved} goal" if reached else 'no goal "something is missing"'
         return "\n".join(goal if item == "goal" else f"{moved} {item}" for item in items)
 
     def _spoil(self, text: str) -> str:

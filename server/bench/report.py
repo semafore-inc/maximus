@@ -10,7 +10,7 @@ from typing import Any
 
 from .run import CaseResult, as_dict
 
-FORMAT = 1
+FORMAT = 2
 
 
 def percentile(values: Sequence[float], share: float) -> float | None:
@@ -22,8 +22,15 @@ def percentile(values: Sequence[float], share: float) -> float | None:
 
 
 def _spread(values: Iterable[float | None]) -> dict[str, float | int | None]:
-    known = [v for v in values if v is not None]
-    return {"p50": percentile(known, 0.5), "p95": percentile(known, 0.95), "n": len(known)}
+    """The middle and the slow end. Something that never happened is slower than everything that did."""
+    all_of_them = [math.inf if v is None else v for v in values]
+    p50, p95 = percentile(all_of_them, 0.5), percentile(all_of_them, 0.95)
+    return {
+        "p50": None if p50 == math.inf else p50,
+        "p95": None if p95 == math.inf else p95,
+        "n": len(all_of_them),
+        "never": all_of_them.count(math.inf),
+    }
 
 
 def _share(part: float, whole: float) -> float | None:
@@ -33,7 +40,8 @@ def _share(part: float, whole: float) -> float | None:
 def summary(results: Sequence[CaseResult]) -> dict[str, Any]:
     """The numbers to compare. Times are in milliseconds.
 
-    A failed case still counts in the times, because leaving it out would make a careless model look fast.
+    A failed case still counts in the times, and a right step that never came counts as the slowest of all.
+    Leaving them out would make a careless model look fast.
     """
     lines = sum(r.lines + r.dropped for r in results)
     steps = sum(len(r.steps) for r in results)
@@ -44,13 +52,14 @@ def summary(results: Sequence[CaseResult]) -> dict[str, Any]:
             group: _share(sum(r.success for r in results if r.group == group), count)
             for group, count in _groups(results).items()
         },
-        "first_action_ms": _spread(r.first_action_ms for r in results),
+        "first_action_ms": _spread(r.first_action_ms for r in results if r.asked),
         "action_ms": _spread(t for r in results for t in r.action_ms),
-        "correction_ms": _spread(r.correction_ms for r in results),
+        "correction_ms": _spread(r.correction_ms for r in results if r.changes),
         "first_text_ms": _spread(t for r in results for t in r.first_text_ms),
         "before_the_end": _share(sum(r.before_the_end for r in results), len(results)),
         "steps": steps,
         "wrong_actions": sum(r.wrong_actions for r in results),
+        "wrong_proposals": sum(r.wrong_proposals for r in results),
         "missed": sum(r.missed for r in results),
         "blocked": sum(r.blocked for r in results),
         "unasked": sum(r.unasked for r in results),
@@ -100,6 +109,8 @@ def read(path: Path) -> dict[str, Any]:
 
 #: What must be the same for two results to say something about the models.
 SAME = (
+    "complete",
+    "cases",
     "cases_hash",
     "prompt_hash",
     "maximus",
@@ -109,6 +120,8 @@ SAME = (
     "sampling",
     "repeats",
     "options",
+    "versions",
+    "client",
     "clock",
 )
 
@@ -116,7 +129,11 @@ SAME = (
 def _ms(name: str) -> Callable[[Mapping[str, Any]], str]:
     def cell(s: Mapping[str, Any]) -> str:
         spread = s[name]
-        return "none" if spread["p50"] is None else f"{spread['p50']:.0f} / {spread['p95']:.0f}"
+        if not spread["n"]:
+            return "none"
+        shown = ["never" if spread[p] is None else f"{spread[p]:.0f}" for p in ("p50", "p95")]
+        missing = f" ({spread['never']} of {spread['n']} never)" if spread["never"] else ""
+        return " / ".join(shown) + missing
 
     return cell
 
@@ -127,12 +144,13 @@ def _percent(name: str) -> Callable[[Mapping[str, Any]], str]:
 
 ROWS: tuple[tuple[str, Callable[[Mapping[str, Any]], str]], ...] = (
     ("Success", _percent("success")),
-    ("First action, ms, p50 / p95", _ms("first_action_ms")),
+    ("First right action, ms, p50 / p95", _ms("first_action_ms")),
     ("Time per action, ms, p50 / p95", _ms("action_ms")),
-    ("Correction to next action, ms, p50 / p95", _ms("correction_ms")),
+    ("Correction to the corrected action, ms, p50 / p95", _ms("correction_ms")),
     ("First text, ms, p50 / p95", _ms("first_text_ms")),
     ("Started before the sentence ended", _percent("before_the_end")),
     ("Wrong actions", lambda s: f"{s['wrong_actions']} of {s['steps']}"),
+    ("Wrong proposals, also those held back", lambda s: str(s["wrong_proposals"])),
     ("Missed the control", lambda s: f"{s['missed']} of {s['steps']}"),
     ("Dropped lines", lambda s: f"{s['dropped']} of {s['lines']}"),
     ("Blocked by the server", lambda s: str(s["blocked"])),

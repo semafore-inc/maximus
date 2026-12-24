@@ -18,8 +18,11 @@ log = logging.getLogger("maximus.ordering")
 class InOrder:
     """Delivers updates by version, waiting ``patience`` seconds at most for a missing one."""
 
-    def __init__(self, deliver: Callable[[Any], None], *, patience: float = 0.05) -> None:
+    def __init__(self, deliver: Callable[[Any], None], *, patience: float = 0.05, late: bool = False) -> None:
+        """``late`` also delivers an update that comes after ones that followed it."""
         self._deliver = deliver
+        self._late = late
+        self._missing: set[int] = set()
         self._patience = patience
         self._next = 1
         self._waiting: dict[int, Any] = {}
@@ -28,6 +31,9 @@ class InOrder:
     def put(self, version: int, value: Any) -> None:
         """Takes one update. Versions start at 1 and rise by 1."""
         if version < self._next:
+            if self._late and version in self._missing:
+                self._missing.discard(version)
+                self._hand_over(value)
             return
         self._waiting[version] = value
         self._drain()
@@ -36,26 +42,61 @@ class InOrder:
         while self._next in self._waiting:
             value = self._waiting.pop(self._next)
             self._next += 1
-            try:
-                self._deliver(value)
-            except Exception as error:
-                # The type only: the message could hold what the person typed.
-                log.error("an update could not be handled: %s", type(error).__name__)
+            self._hand_over(value)
         if not self._waiting:
             self._cancel()
         elif self._timer is None:
             self._timer = asyncio.get_running_loop().call_later(self._patience, self._skip)
 
+    def _hand_over(self, value: Any) -> None:
+        try:
+            self._deliver(value)
+        except Exception as error:
+            # The type only: the message could hold what the person typed.
+            log.error("an update could not be handled: %s", type(error).__name__)
+
     def _skip(self) -> None:
         self._timer = None
         if self._waiting:
-            self._next = min(self._waiting)
+            first = min(self._waiting)
+            self._missing |= set(range(max(self._next, first - 100), first))
+            self._next = first
             self._drain()
 
     def _cancel(self) -> None:
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
+
+
+class AfterHello:
+    """Holds what arrives on a new connection until ``hello`` was handled, or ``patience`` seconds at most.
+
+    ``hello`` is sent first, but it can be overtaken. What it continues would then miss a result.
+    """
+
+    def __init__(self, *, patience: float = 0.1) -> None:
+        self._patience = patience
+        self._held: list[Callable[[], None]] | None = []
+        self._timer: asyncio.TimerHandle | None = None
+
+    def run(self, handle: Callable[[], None]) -> None:
+        """Handles something now, or as soon as that is allowed."""
+        if self._held is None:
+            handle()
+            return
+        self._held.append(handle)
+        if self._timer is None:
+            self._timer = asyncio.get_running_loop().call_later(self._patience, self.open)
+
+    def open(self) -> None:
+        """Handles what was held, in the order in which it came."""
+        held, self._held = self._held or [], None
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        for handle in held:
+            handle()
 
 
 class Newest:

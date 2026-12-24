@@ -19,7 +19,12 @@ export MAXIMUS_MODEL=Qwen/Qwen4-35B-A3B MAXIMUS_MODEL_URL=http://127.0.0.1:8000/
 maximus-server
 ```
 
-It listens on `ws://127.0.0.1:8765/agent`, which only programs on the same computer can reach.
+It listens on `ws://127.0.0.1:8765/agent`. Other computers cannot reach that, but everything on this one can:
+
+- **Web pages in your browser can connect too.** semafore 0.1.1 does not check which page asks. Such a page cannot see
+  your screen or click anything, because only the Maximus app can. It can use your model. Stop the server when you do
+  not need it.
+- On a computer that you share, so can every other person who is signed in. Use the door below there.
 
 ## On a GPU machine, just for you
 
@@ -29,7 +34,8 @@ Leave both programs on the machine's own address and use SSH as the door. Nothin
 ssh -N -L 8765:127.0.0.1:8765 you@your-gpu-machine
 ```
 
-The app then connects to `ws://127.0.0.1:8765/agent` on your computer.
+The app then connects to `ws://127.0.0.1:8765/agent` on your computer. What the section above says about web pages and
+shared computers holds here too, on both ends.
 
 ## On a GPU machine, with an address of its own
 
@@ -70,7 +76,8 @@ The address for the app is `wss://maximus.example.com/agent`. Each connection mu
 `Authorization: Bearer <password>`.
 
 `--trust-remote-code` lets the model's repository run its own code in the model's container. The Qwen4 models need it.
-The revision pins that code, so read it once and it cannot change afterwards.
+The revision pins that code, so read it once and it cannot change afterwards. Without a revision the model does not
+start.
 
 To stop everything and free the GPU:
 
@@ -113,6 +120,10 @@ docker build -t maximus-server .
 - The live server keeps everything in memory and writes only counts and reasons to its log.
 - vLLM does not log what it is asked unless you turn that on. Leave out `--enable-log-requests`: with it, and the
   `DEBUG` level, vLLM writes prompts to its log.
+- vLLM reports how it is used to its makers unless told not to. `compose.yaml` turns that off with
+  `VLLM_NO_USAGE_STATS=1` and `DO_NOT_TRACK=1`. Set both when you start vLLM yourself.
+- The live server ignores proxy settings such as `HTTPS_PROXY`, so that pictures of your screen go only to the address
+  you gave.
 - vLLM keeps recent prompts in GPU memory to answer faster. They are gone when it stops, not when you choose
   "clear memory". Share a model server only with people you trust.
 - The door writes no log of requests unless you add one.

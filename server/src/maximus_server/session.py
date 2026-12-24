@@ -64,7 +64,7 @@ class LiveSession(Worker):
     def result(self, result: m.Result) -> None:
         """How an action ended."""
         step = self.steps.get(result.id)
-        if result.epoch < self.epoch or step is None or step.status != "sent":
+        if result.epoch < self.epoch or step is None or not (step.status == "sent" or step.assumed):
             self.counters["result_ignored"] += 1
             return
         latest = self.frames.latest
@@ -73,6 +73,7 @@ class LiveSession(Worker):
         self.steps[step.id] = step.ends(
             result.status, self.frames.arrivals, self._now(), seen_after=seen_after
         )
+        self._gate.doubtful = {k: v for k, v in self._gate.doubtful.items() if k != step.id}
         self.log.add("result", step.task, step.rev, step=step.short, status=result.status)
         if self.task is None or step.task != self.task.id:
             return
@@ -82,7 +83,10 @@ class LiveSession(Worker):
             return
         self._note_result(self.steps[step.id])
         self._go_on = True
-        self._count_setback(result.status)
+        if step.rev == self.task.rev:
+            self._count_setback(result.status)
+        if result.status == "unknown" and self._turn is not None:
+            self._replace_work("step_unknown")  # this answer was planned without knowing that
         self._maybe_check()
         self._poke()
 
@@ -151,6 +155,7 @@ class LiveSession(Worker):
             self.log.add("stopped", self.task.id, self.task.rev)
         self._drop_request()
         self._asks.close()
+        self._stop_timers()
         self._paused = False
         self._briefing.note("The person pressed Stop. That request is over. Its last step may be half done.")
 
@@ -182,19 +187,21 @@ class LiveSession(Worker):
         for step in list(self.steps.values()):
             if step.waiting or step.id in hello.waiting:
                 ended = step.ends("unknown", self.frames.arrivals, self._now(), seen_after=False)
-                self.steps[step.id] = replace(ended, verdict=None)
+                self.steps[step.id] = replace(ended, assumed=True)
                 self._note_result(self.steps[step.id])
         self._look_again()
         self._briefing.note("The connection was lost and is back. Look at the newest picture first.")
         self._go_on = self.task is not None
         if self.task is not None and self.task.announced:
             self._announce()
+        self._answer_asks()
         self._poke()
 
     def disconnected(self) -> None:
         """The connection is gone. Nothing runs until the device is back."""
         self._turns += 1
         self._close_turn()
+        self._stop_timers()
         self._working = self._checking = self._tidying = False
         self._gate.queue = []
 
@@ -208,8 +215,11 @@ class LiveSession(Worker):
             self.adopt_epoch(update.epoch)
         judged = self._transcript.update(update, active=self.task is not None, typed=typed)
         self._last_words = self._now()
+        if judged.relation is not Relation.ASIDE:
+            self._nudge_at, self._nudged = None, False
         if not typed:
-            self._asks.began(update.utterance, self._last_words)
+            ours = judged.relation is not Relation.ASIDE
+            self._asks.words(update.utterance, self._last_words, ours=ours)
         ended = update.final and self._speaking == update.utterance
         if update.final:
             self._speaking = None if ended else self._speaking
@@ -248,7 +258,7 @@ class LiveSession(Worker):
             self._open_task(update)
             return
         if update.utterance not in self.task.utterances:
-            self.task = replace(self.task, utterances=(*self.task.utterances, update.utterance))
+            self.task = replace(self.task, utterances=(*self.task.utterances, update.utterance)[-20:])
         if relation is Relation.CHANGED:
             self._change(update.text)
         elif relation is not Relation.SAME:
@@ -279,10 +289,11 @@ class LiveSession(Worker):
         self._briefing.note("The person gave up the earlier request.")
 
     def _drop_request(self) -> None:
+        self._stop_timers()
         self.task = None
         self.steps = {}
         self._gate.clear()
-        self._finishing = None
+        self._start_clean()
         self._go_on = self._ready = False
         self._speaking = None
         self._transcript.close()

@@ -25,6 +25,8 @@ from .tasks import Step, describe, same_step
 
 log = logging.getLogger("maximus.session")
 
+DECIDE = "The person has finished speaking. Go on, or answer ask or done."
+
 
 @dataclass
 class _Turn:
@@ -77,6 +79,9 @@ class Worker(Announcer):
         self._go_on = False
         self._last_words = 0.0
         self._look_after: int | None = None
+        self._look_until = 0.0
+        self._nudge_at: float | None = None  # when to ask again about a request that is still unclear
+        self._nudged = False
         self._seen_before = 0  # pictures up to here are from before the request. The screen was off since
         self._gate = Gate()
         self._finishing: m.Reply | None = None
@@ -84,7 +89,7 @@ class Worker(Announcer):
         self._change_told = False
         self._last_end: str | None = "wait"
 
-    def _change(self, title: str) -> None:
+    def _change(self, title: str, *, kind: str = "changed") -> None:
         """A real change: the device drops what is waiting, and the model starts again from here."""
         task = self.task
         if task is None:
@@ -93,7 +98,7 @@ class Worker(Announcer):
         self._finishing = None
         self._gate.queue = []
         self._gate.refused = []
-        self.log.add("changed", task.id, self.task.rev, text=title)
+        self.log.add(kind, task.id, self.task.rev, text=title)
         self._briefing.note("The request changed. Steps that had not run are dropped.")
         self._change_told = True
         self._last_end = "wait"
@@ -156,7 +161,7 @@ class Worker(Announcer):
         if self._gate.held_until is not None:
             return max(0.001, self._gate.held_until - now)
         if self._look_after is not None:
-            return None
+            return max(0.001, self._look_until - now)
         words = self._briefing.has_words(self._transcript, self.task.utterances)
         due: list[float] = []
         if words and self._ready:
@@ -165,9 +170,11 @@ class Worker(Announcer):
             due.append(self._last_words + self.options.pause - now)
         if self._go_on and self._finishing is None and not self._undecided():
             due.append(self._until_seen(now))
+        if self._nudge_at is not None and self._speaking is None:
+            due.append(self._nudge_at - now)
         if not due:
             return None
-        delay = max(0.0, min(due))
+        delay = max(0.0, min(due), self._asks.wait_for_number(now))
         if self.frames.arrivals <= self._seen_before:
             delay = max(delay, self.task.started + self.options.first_picture - now)
         return delay
@@ -223,6 +230,13 @@ class Worker(Announcer):
             return
         if self.conversation.tokens > self.options.shorten_now:
             self.conversation = self._shorter()
+            self._briefing.restart(self.frames.latest)
+        if self._briefing.has_new_text(self._transcript, task.utterances):
+            self._finishing = None  # what was finished before did not include these words
+        if self._nudge_at is not None and self._now() >= self._nudge_at - 0.002:
+            self._nudged = True
+            self._briefing.note(DECIDE)
+        self._nudge_at = None
         parts = self._briefing.compose(self._transcript, task.utterances, self.frames, self._trail)
         self.conversation = self.conversation.add("user", *parts)
         current = _Turn(self.frames.latest, self._go_on, [], self._unseen())
@@ -279,19 +293,31 @@ class Worker(Announcer):
         """Decides what an answer leads to once it is complete."""
         self._close_turn()
         self._change_told = False
-        self._last_end = turn.ended
+        nothing = turn.ended is None and not (
+            turn.inputs or turn.shown or turn.blocked or turn.dropped or turn.ignored
+        )
+        self._last_end = "wait" if nothing else turn.ended
         if turn.dropped:
             self._briefing.note(f"{turn.dropped} line(s) were not in the format and were dropped.")
         if turn.inputs or turn.shown or turn.ended not in (None, "wait"):
             self._errors = 0
-        if turn.ended == "wait":
-            if self._mine() and self._speaking is None and not self._undecided() and not self._gate.queue:
-                self._briefing.note("The person has finished speaking. Go on, or answer ask or done.")
-                self._try_again()
+        if turn.ended == "wait" or nothing:
+            self._must_decide()
         elif turn.ended is None:
             self._after_open_end(turn)
         self._settle()
         self._maybe_tidy()
+
+    def _must_decide(self) -> None:
+        """The model waits. Once the person has finished, that must not go on for ever."""
+        if self.task is None or self._speaking is not None or self._undecided() or self._gate.queue:
+            return
+        if self._mine() or self._nudged:
+            self._briefing.note(DECIDE)
+            self._try_again()
+        else:
+            # More may follow: "make this a ..." and then, after a breath, "bar chart".
+            self._nudge_at = max(self._now(), self._last_words + self.options.patience)
 
     def _after_open_end(self, turn: _Turn) -> None:
         """The answer had no closing line, such as ``done``."""
@@ -310,7 +336,10 @@ class Worker(Announcer):
         if self._errors < self.options.max_model_errors:
             self._go_on = True
         else:
-            self._give_up("I could not work out the next step.", self.runtime.publish)
+            unclear = "I did not understand that. Please say it another way."
+            self._give_up(
+                "I could not work out the next step." if self._mine() else unclear, self.runtime.publish
+            )
 
     async def _model_failed(self, why: str, publish: Publish) -> None:
         self._close_turn()
@@ -365,18 +394,20 @@ class Worker(Announcer):
         if self.task is None:
             return
         if verb == "wait":
-            if not self.task.announced:
+            if not self.task.announced and self._speaking is not None:
                 self._announce(publish, state="listening")
         elif verb == "ask":
             self._announce(publish, state="asking")
             self._say(m.Reply(text), publish)
         elif verb == "done":
-            self._finishing = m.Reply(text)
+            # Words that came while the model was writing are not done yet. It reads them next.
+            if not self._briefing.has_new_text(self._transcript, self.task.utterances):
+                self._finishing = m.Reply(text)
         elif verb == "fail":
             self._give_up(text, publish)
         elif verb == "change":
             self.counters["model_changes"] += 1
-            self._change(text)
+            self._change(text, kind="restated")
             self._go_on = True
             self._poke()
 
@@ -406,6 +437,9 @@ class Worker(Announcer):
                     self._announce(state="ignored")
                 self._end_task("left_out")
         self._answer_asks()
+        self._release()
+        self._settle()
+        self._maybe_check()
 
     def _propose(self, action: m.Action, turn: _Turn, publish: Publish) -> None:
         blocked = self.counters["blocked"]
@@ -443,6 +477,8 @@ class Worker(Announcer):
         now = self._now()
         if self._gate.held_until is not None and now >= self._gate.held_until - 0.002:
             self._gate.held_until = None
+        if self._look_after is not None and now >= self._look_until - 0.002:
+            self._stop_looking()
         if self._gate.held_until is not None or not self._gate.queue or self.task is None:
             return
         if self._briefing.has_new_text(self._transcript, self.task.utterances):
@@ -471,7 +507,7 @@ class Worker(Announcer):
             action = replace(action, ids=tuple(known.get(i, i) for i in action.ids))
         message = m.action_message(
             self.epoch, self.task.id, self.task.rev, name, frame.number, frame.display, action,
-            from_partial=self._speaking is not None,
+            from_partial=self._speaking is not None, ask=self._asks.current,
         )  # fmt: skip
         self.steps = {**self.steps, name: step}
         self.counters["actions"] += 1
@@ -490,6 +526,16 @@ class Worker(Announcer):
 
     def _look_again(self) -> None:
         self._look_after = self.frames.arrivals
+        self._look_until = self._now() + self.options.look
+
+    def _stop_looking(self) -> None:
+        """No newer picture came. Steps that may have run stay blocked, but the request goes on."""
+        self._look_after = None
+        for step in self._mine():
+            if step.status == "unknown" and step.verdict is None:
+                self.steps = {**self.steps, step.id: replace(step, verdict="unsure")}
+                self._briefing.note(f"no newer picture shows whether {step.short} ran. Do not repeat it")
+        self._go_on = self.task is not None
 
     def _note_result(self, step: Step) -> None:
         note = f"{step.short} {step.status}"
@@ -522,7 +568,14 @@ class Worker(Announcer):
         done = [s for s in mine if s.status == "done"]
         if not goal and not (done and self.options.check_each_step):
             return None
-        return done, goal, max(0.0, self._until_seen(self._now()))
+        now = self._now()
+        wait = max((s.ended + self.options.proof - now for s in self._not_shown()), default=0.0)
+        return done, goal, max(0.0, wait if goal else self._until_seen(now))
+
+    def _not_shown(self) -> list[Step]:
+        """Steps that were carried out, and that no picture shows yet."""
+        mine = self._mine()
+        return [s for s in mine if s.status == "done" and not s.action.draws and not self._shows(s)]
 
     def _maybe_check(self) -> None:
         if not self._checking and self._next_check() is not None:
@@ -536,12 +589,12 @@ class Worker(Announcer):
                 if todo[2] > 0:
                     await asyncio.sleep(min(todo[2], 0.05))
                     continue
-                await self._check_now(todo[0], todo[1], publish)
+                await self._check_now(turn, todo[0], todo[1], publish)
         finally:
             if turn == self._turns:
                 self._checking = False
 
-    async def _check_now(self, steps: list[Step], goal: bool, publish: Publish) -> None:
+    async def _check_now(self, turn: int, steps: list[Step], goal: bool, publish: Publish) -> None:
         task, after = self.task, self.frames.latest
         if task is None:
             return
@@ -550,15 +603,17 @@ class Worker(Announcer):
         before = self.frames.get(first)
         verdicts = {s.short: UNSURE for s in steps} | ({GOAL: UNSURE} if goal else {})
         finishing = self._finishing
-        if before is not None and after is not None:
-            what = {s.short: describe(s.action) for s in steps}
+        what = {s.short: describe(s.action) for s in steps if s.status == "unknown" or self._shows(s)}
+        # A picture from before the last step cannot prove that the request is finished.
+        proof = goal and not self._not_shown()
+        if before is not None and after is not None and (what or proof):
             try:
-                verdicts |= await self._checker.check(before, after, what, self._request() if goal else None)
+                verdicts |= await self._checker.check(before, after, what, self._request() if proof else None)
             except ModelError as error:
                 self.counters["check_errors"] += 1
                 log.warning("check: %s", error)
         self.counters["checks"] += 1
-        if self.task is None or (self.task.id, self.task.rev) != (task.id, task.rev):
+        if turn != self._turns or self.task is None or self.task.id != task.id:
             return
         for step in steps:
             self._judge_step(step, verdicts[step.short])
@@ -634,15 +689,23 @@ class Worker(Announcer):
     def _end_task(self, how: str) -> None:
         if self.task is not None:
             self.log.add(how, self.task.id, self.task.rev)
+        self._stop_timers()
         self.task = None
-        self._finishing = None
         self._gate.clear()
         self._go_on = False
-        self._errors = 0
+        self._start_clean()
         self._seen_before = self.frames.arrivals
         self.frames.keep_for_check(set())
         self._wake.set()
         self._maybe_tidy()
+
+    def _start_clean(self) -> None:
+        """Nothing of a request that is over may count for the next one."""
+        self._finishing = None
+        self._change_told = self._nudged = False
+        self._nudge_at = None
+        self._errors = 0
+        self._briefing.forget_words()
 
     # ---- shorter conversation ----------------------------------------------------------------
 
@@ -656,7 +719,7 @@ class Worker(Announcer):
         try:
             while self._turn is not None or self._now() - self._last_words < self.options.idle:  # noqa: ASYNC110
                 await asyncio.sleep(self.options.idle / 3)  # quiet is a time, not an event
-            old = self.conversation
+            old, latest = self.conversation, self.frames.latest
             shorter = self._shorter()
             try:
                 await self._model.warm(shorter)
@@ -666,8 +729,7 @@ class Worker(Announcer):
             if self.conversation is old and self._turn is None:
                 self.conversation = shorter
                 self.counters["shortened"] += 1
-                latest = self.frames.latest
-                self._briefing.restart({latest.number} if latest else set())
+                self._briefing.restart(latest)
         finally:
             self._tidying = False
 

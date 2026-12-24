@@ -6,7 +6,7 @@ import hashlib
 import platform
 import re
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from importlib.metadata import version
 from pathlib import Path
@@ -19,7 +19,7 @@ from maximus_server.models.vllm import NO_THINKING
 from maximus_server.prompt import ACTION_PROMPT, CHECK_PROMPT
 from maximus_server.runtime import Options
 
-from .cases import CASES
+from .cases import CASES, Case
 from .world import draw
 
 HERE = Path(__file__).parent
@@ -30,9 +30,10 @@ class Unfit(ValueError):
     """The run would not be repeatable, or the server is not the one that was named."""
 
 
-def common(repeats: int) -> dict[str, Any]:
+def common(repeats: int, cases: Sequence[Case] = CASES) -> dict[str, Any]:
     """What applies to every run."""
     return {
+        "cases": [c.name for c in cases],
         "maximus": _commit(),
         "cases_hash": _cases_hash(),
         "prompt_hash": _hash((ACTION_PROMPT + CHECK_PROMPT).encode()),
@@ -48,10 +49,10 @@ def common(repeats: int) -> dict[str, Any]:
     }
 
 
-def fake(name: str, repeats: int) -> dict[str, Any]:
+def fake(name: str, repeats: int, cases: Sequence[Case] = CASES) -> dict[str, Any]:
     """A run against a fake model, on a clock that jumps ahead."""
     return {
-        **common(repeats),
+        **common(repeats, cases),
         "name": f"fake {name}",
         "fake": True,
         "model": f"fake-{name}",
@@ -59,7 +60,9 @@ def fake(name: str, repeats: int) -> dict[str, Any]:
     }
 
 
-def real(facts: Mapping[str, str], repeats: int, temperature: float) -> dict[str, Any]:
+def real(
+    facts: Mapping[str, str], repeats: int, temperature: float, cases: Sequence[Case] = CASES
+) -> dict[str, Any]:
     """A run against a model server. Refuses one that could not be repeated."""
     missing = [k for k in ("model", "revision", "precision", "hardware", "server") if not facts.get(k)]
     if missing:
@@ -67,7 +70,7 @@ def real(facts: Mapping[str, str], repeats: int, temperature: float) -> dict[str
     if not _REVISION.fullmatch(facts["revision"]):
         raise Unfit("revision must be the full 40-character commit of the model repository")
     return {
-        **common(repeats),
+        **common(repeats, cases),
         **facts,
         "name": facts["model"].rsplit("/", 1)[-1],
         "fake": False,
@@ -83,7 +86,7 @@ def ask_server(
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     root = urlunsplit((*urlsplit(base_url)[:2], "/version", "", ""))
     try:
-        with httpx.Client(headers=headers, timeout=10) as http:
+        with httpx.Client(headers=headers, timeout=10, trust_env=False) as http:
             listed = http.get(f"{base_url.rstrip('/')}/models").raise_for_status().json()
             found = http.get(root).raise_for_status().json()
         names = {entry["id"] for entry in listed["data"]}

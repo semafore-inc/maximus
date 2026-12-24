@@ -21,7 +21,7 @@ from semafore.provider import ChatProvider, ChatRequest, ToolCall
 from . import messages as m
 from .checker import Checker
 from .models import ActionModel
-from .ordering import InOrder, Newest
+from .ordering import AfterHello, InOrder, Newest
 from .runtime import Options
 from .seeing import Frame
 from .session import LiveSession
@@ -55,6 +55,7 @@ class _Connection:
     tracks: dict[str, InOrder] = field(default_factory=dict)
     newest: dict[str, Newest] = field(default_factory=dict)
     refused: int = 0
+    early: AfterHello = field(default_factory=AfterHello)
 
 
 @dataclass
@@ -222,12 +223,16 @@ def build_agent(
     async def on_message(ctx: sf.Context, change: sf.Change) -> None:
         connection = connections.get(ctx)
         track = change.key.removeprefix("obs.")
+        if track == m.HELLO_TRACK:
+            _safely(connection, lambda v: connections.hello(ctx, m.parse_hello(v)), change)
+            connection.early.open()
+            return
+        connection.early.run(partial(in_turn, connection, track, change))
+
+    def in_turn(connection: _Connection, track: str, change: sf.Change) -> None:
         if track == m.POINTER_TRACK:
             if connection.newest.setdefault(track, Newest()).is_new(change.version):
                 _safely(connection, partial(_point, connection.live), change)
-            return
-        if track == m.HELLO_TRACK:
-            _safely(connection, lambda v: connections.hello(ctx, m.parse_hello(v)), change)
             return
         if track == m.CONTROL_TRACK:
             _safely(connection, partial(_stop_now, connection.live), change)
@@ -236,7 +241,11 @@ def build_agent(
             if handle is None:
                 connection.refused += 1
                 return
-            connection.tracks[track] = InOrder(partial(_safely, connection, handle))
+            connection.tracks[track] = InOrder(
+                partial(_safely, connection, handle),
+                # Older words or controls are worth nothing once newer ones came.
+                late=track in (m.RESULT_TRACK, m.TYPED_TRACK),
+            )
         connection.tracks[track].put(change.version, change)
 
     @agent.on(f"obs.{m.SCREEN_TRACK}")
@@ -246,7 +255,8 @@ def build_agent(
         if image is None:
             return
         if connection.newest.setdefault(m.SCREEN_TRACK, Newest()).is_new(image.seq):
-            connection.live.picture(Frame(image.seq, image.captured_at_ms, 1, image.media_type, image.data))
+            frame = Frame(image.seq, image.captured_at_ms, 1, image.media_type, image.data)
+            connection.early.run(lambda: connection.live.picture(frame))
 
     def heard(ctx: sf.Context, update: m.WordUpdate) -> None:
         connections.get(ctx).live.heard(update)

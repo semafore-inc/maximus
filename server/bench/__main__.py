@@ -5,9 +5,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import secrets
+import signal
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from pathlib import Path
+from typing import Any
 
 from maximus_server.models.vllm import VllmModel
 from maximus_server.testing.virtual import run_virtual
@@ -52,27 +55,54 @@ def _run_fake(args: argparse.Namespace, cases: Sequence[Case]) -> dict[str, obje
         return FakeModel(case, frames, habits, seed)  # type: ignore[arg-type]
 
     results = run_virtual(run_all(cases, make, args.repeats, _tell))
-    return report.document(setup.fake(args.fake, args.repeats), results)
+    return report.document({**setup.fake(args.fake, args.repeats, cases), "complete": True}, results)
 
 
-async def _play_real(model: VllmModel, cases: Sequence[Case], repeats: int) -> list[CaseResult]:
+async def _play_real(
+    model: VllmModel, cases: Sequence[Case], repeats: int, tell: Callable[[CaseResult], None]
+) -> None:
     make: MakeModel = lambda *_: model  # noqa: E731
     try:
         # Not measured: the first requests also load code paths and fill the cache with the prompt.
-        await run_all(cases[:2], make, 1)
-        return await run_all(cases, make, repeats, _tell)
+        await run_all(cases[:2], make, 1, run=secrets.token_hex(8))
+        await run_all(cases, make, repeats, tell, run=secrets.token_hex(8))
     finally:
         await model.close()
+
+
+def _until_stopped(play: Coroutine[Any, Any, None]) -> bool:
+    """Runs to the end, or until Ctrl+C or a closed terminal. Whether it got to the end."""
+
+    def stop(*_: object) -> None:
+        raise KeyboardInterrupt
+
+    before = {number: signal.signal(number, stop) for number in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        asyncio.run(play)
+    except KeyboardInterrupt:
+        print("bench: stopped early. What was measured so far is kept", file=sys.stderr)
+        return False
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+    return True
 
 
 def _run_real(args: argparse.Namespace, cases: Sequence[Case]) -> dict[str, object]:
     key = os.environ.get(KEY)
     facts = {k: getattr(args, k) or "" for k in ("model", "revision", "precision", "hardware")}
-    setup.real({**facts, "server": "not asked yet"}, args.repeats, 0)  # before anything is sent
+    setup.real({**facts, "server": "not asked yet"}, args.repeats, 0, cases)  # before anything is sent
     server = setup.ask_server(args.url, args.model, key)
-    described = setup.real({**facts, "server": server}, args.repeats, 0)
+    described = setup.real({**facts, "server": server}, args.repeats, 0, cases)
     model = VllmModel(args.model, args.url, api_key=key, temperature=0)
-    return report.document(described, asyncio.run(_play_real(model, cases, args.repeats)))
+    results: list[CaseResult] = []
+
+    def keep(result: CaseResult) -> None:
+        results.append(result)
+        _tell(result)
+
+    complete = _until_stopped(_play_real(model, cases, args.repeats, keep))
+    return report.document({**described, "complete": complete}, results)
 
 
 def _delays(rounds: int) -> str:

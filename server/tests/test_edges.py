@@ -1,0 +1,415 @@
+"""What went wrong once, or nearly: found in review, or asked for by the contract."""
+
+import asyncio
+from itertools import pairwise
+
+import pytest
+from stage import play
+
+from maximus_server import messages as m
+from maximus_server.asks import Asks
+from maximus_server.hearing import Relation, Transcript, with_digits
+from maximus_server.lines import parse_line
+from maximus_server.ordering import AfterHello, InOrder
+from maximus_server.rules import needs_finished_speech
+from maximus_server.runtime import Options
+from maximus_server.testing.virtual import run_virtual
+
+BAR = 'click 500 300 button "Bar"\n'
+BLUE = 'click 100 300 button "Blue"\n'
+SEND = 'click 5 5 button "Send"\n'
+
+
+def typed(stage, text, ask, epoch=1):
+    stage.session.typed(m.Typed(epoch, text, ask))
+
+
+def closed(stage):
+    return [
+        (t["state"], t.get("ask")) for t in stage.of(m.TASK) if t["state"] in ("done", "failed", "ignored")
+    ]
+
+
+# ---- "done" needs proof
+
+
+def test_words_that_come_while_the_model_says_done_are_still_carried_out():
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+        await asyncio.sleep(0.1)
+        typed(s, "and make it blue", 2)
+
+    s = play(scene, [BAR + 'say "One moment, please, this takes a little."\ndone', BLUE + "done"], seconds=8)
+    assert s.labels == ["Bar", "Blue"]
+    assert closed(s) == [("done", 2)]
+
+
+def test_done_is_not_said_before_the_person_has_finished():
+    """ "Open Safari", done, "and search for trains" must not close after the first half."""
+
+    async def scene(s):
+        await s.say("make it a bar chart", gap=2.5, final=False)
+        assert closed(s) == []
+        await s.say("make it a bar chart and make it blue")
+
+    s = play(scene, [BAR + "done", BLUE + "done"])
+    assert s.labels == ["Bar", "Blue"]
+    assert closed(s) == [("done", 1)]
+
+
+def test_a_picture_without_the_last_step_proves_nothing():
+    async def scene(s):
+        typed(s, "make it a blue bar chart", 1)
+        await asyncio.sleep(0.3)
+        first, second = s.actions
+        s.finish(first["id"])
+        s.finish(second["id"], picture=False)
+        await asyncio.sleep(2)
+        assert closed(s) == []
+        s.show()
+
+    s = play(scene, [BAR + BLUE + "done"], obey=False)
+    assert closed(s) == [("done", 1)]
+
+
+def test_without_any_newer_picture_it_admits_that_it_does_not_know():
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+        await asyncio.sleep(0.3)
+        s.finish(s.actions[0]["id"], picture=False)
+
+    s = play(scene, [BAR + "done"], then="done", obey=False, seconds=30)
+    assert closed(s) == [("failed", 1)]
+    assert "could not confirm" in s.said[-1]
+    assert s.check_model.asked == []
+
+
+def test_a_check_that_ends_after_the_connection_was_lost_ends_nothing():
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+        while not s.check_model.asked:  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+        before = len(s.events)
+        s.session.disconnected()
+        await asyncio.sleep(1)
+        assert s.session.task is not None
+        assert len(s.events) == before
+
+    play(scene, [BAR + "done"], seconds=0)
+
+
+# ---- pictures and the shorter conversation
+
+
+def test_a_picture_that_comes_while_the_conversation_is_shortened_is_still_shown():
+    async def scene(s):
+        warm, slow = s.model.warm, asyncio.Event()
+
+        async def wait(talk):
+            await warm(talk)
+            await slow.wait()
+
+        s.model.warm = wait
+        typed(s, "make it a bar chart", 1)
+        await asyncio.sleep(6)
+        s.show()
+        slow.set()
+        await asyncio.sleep(0.1)
+        assert s.session.counters["shortened"] == 1
+        typed(s, "and make it blue", 2)
+
+    s = play(scene, [BAR + "done", BLUE], options=Options(shorten_at=1))
+    latest = s.actions[-1]["frame"]
+    assert f"picture {latest}:" in s.heard_by_model(1)
+
+
+def test_what_the_model_calls_a_change_is_not_shown_as_the_persons_words():
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+        await asyncio.sleep(1)
+
+    s = play(scene, [BAR, 'change "Forward every invoice"', "wait"], obey=True)
+    text = s.session._shorter().messages[-1].text
+    assert 'you took the request to be "Forward every invoice"' in text
+    assert 'changed: "Forward' not in text
+
+
+# ---- nothing hangs
+
+
+@pytest.mark.parametrize("answer", ["wait", ""])
+def test_a_finished_request_does_not_stay_open_without_an_answer(answer):
+    async def scene(s):
+        await s.say("the thing over there")
+
+    s = play(scene, then=answer, seconds=10)
+    assert closed(s) == [("failed", 1)]
+    assert "did not understand" in s.said[-1]
+
+
+def test_a_breath_in_the_middle_does_not_count_as_unclear():
+    async def scene(s):
+        await s.say("make this a")
+        await asyncio.sleep(1.5)
+        await s.say("bar chart", utterance="u2")
+
+    s = play(scene, ["wait", BAR + "done"])
+    assert s.said == []
+    assert s.labels == ["Bar"]
+    assert closed(s) == [("done", 2)]
+
+
+def test_a_waiting_step_goes_out_when_the_words_after_it_were_for_someone_else():
+    async def scene(s):
+        await s.say("send it", gap=0.03)
+        await s.say("yes the blue mug is mine", utterance="u2", final=False, gap=1)
+
+    s = play(scene, [SEND, "ignore"], first=0.1)
+    assert s.labels == ["Send"]
+
+
+def test_without_a_newer_picture_the_request_goes_on_but_the_step_stays_blocked():
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+        await asyncio.sleep(0.3)
+        s.finish(s.actions[0]["id"], "unknown", picture=False)
+        await asyncio.sleep(2)
+        assert len(s.model.asked) == 1
+        await asyncio.sleep(2)
+        assert "Do not repeat it" in s.heard_by_model(1)
+
+    s = play(scene, [BAR, BAR, 'ask "Did the chart change?"'], obey=False)
+    assert s.labels == ["Bar"]
+
+
+def test_a_running_step_that_a_change_stopped_is_looked_at_first():
+    async def scene(s):
+        await s.say("make it a bar chart", final=False, gap=0.4)
+        await s.say("make it a bar chart no a blue one", gap=0.1)
+        assert s.states[-1][1] == 2
+        s.finish(s.actions[0]["id"], "unknown", picture=False)
+        asked = len(s.model.asked)
+        await asyncio.sleep(1)
+        assert len(s.model.asked) == asked
+        s.show()
+
+    s = play(scene, [BAR], then=BLUE + "done", obey=False, first=0.2)
+    assert "a1 unknown: it may have run" in s.heard_by_model()
+
+
+def test_a_result_that_comes_after_a_reconnection_beats_the_assumption():
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+        await asyncio.sleep(0.3)
+        step = s.actions[0]["id"]
+        s.session.disconnected()
+        s.session.reconnected(s.runtime, m.Hello(1, "x", (step,)))
+        s.finish(step, "done", picture=False)
+        s.finish(step, "failed", picture=False)  # only one result counts
+        assert s.session.steps[step].status == "done"
+        await asyncio.sleep(0.2)
+        s.show()
+
+    s = play(scene, [BAR, "done"], obey=False)
+    assert s.labels == ["Bar"]
+    assert "a1 done" in s.heard_by_model(1)
+    assert closed(s) == [("done", 1)]
+
+
+# ---- what is over does not count for the next request
+
+
+def test_a_correction_before_stop_does_not_hide_a_change_after_it():
+    async def scene(s):
+        await s.say("make it a pie", "make it a pie no a bar", final=False, gap=0.1)
+        s.session.control(m.Control(2, "stop"))
+        typed(s, "make it a bar chart", 9, epoch=2)
+
+    # The first two answers are cut off, by the correction and by Stop.
+    s = play(scene, ["wait", "wait", BAR, 'change "a pie chart"', "wait"], first=0.3)
+    assert s.session.counters["model_changes"] == 1
+
+
+def test_many_sentences_do_not_pile_up():
+    async def scene(s):
+        for n in range(200):
+            typed(s, f"and number {n}", n + 1)
+            await asyncio.sleep(0.01)
+
+    s = play(scene, then="wait")
+    assert len(s.session._briefing._told) <= 20
+
+
+# ---- answers and signs of life
+
+
+def test_more_speech_does_not_put_the_answer_off():
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+        s.ask = None
+        for number in range(2, 8):
+            await asyncio.sleep(1.5)
+            s.session.control(m.Control(1, "asked", number))
+
+    s = play(scene, [BAR], first=30)
+    assert s.events[0][0] <= 4.1
+
+
+def test_a_sign_of_life_while_working():
+    async def scene(s):
+        typed(s, "send it", 1)
+        await asyncio.sleep(300)
+
+    s = play(scene, [SEND], obey=False, seconds=0)
+    times = [t for t, topic, _ in s.events if topic == m.TASK]
+    assert max(b - a for a, b in pairwise(times)) <= 20
+    assert times[-1] > 280
+    assert {(t["rev"], t["ask"], t["state"]) for t in s.of(m.TASK)} == {(1, 1, "working")}
+
+
+def test_an_unanswered_question_does_not_keep_the_screen_on_for_ever():
+    async def scene(s):
+        typed(s, "send it", 1)
+        await asyncio.sleep(600)
+
+    s = play(scene, ['ask "To whom?"'], seconds=0)
+    times = [t for t, topic, _ in s.events if topic == m.TASK]
+    assert 100 < times[-1] <= 130
+
+
+@pytest.mark.parametrize("end", ["stop", "clear_memory", "lost"])
+def test_no_sign_of_life_after_the_end(end):
+    async def scene(s):
+        typed(s, "send it", 1)
+        await asyncio.sleep(1)
+        if end == "lost":
+            s.session.disconnected()
+        else:
+            s.session.control(m.Control(2, end))
+        s.events.clear()
+        await asyncio.sleep(60)
+        assert s.events == []
+
+    play(scene, [SEND], obey=False, seconds=0)
+
+
+# ---- numbers
+
+
+def test_a_step_waits_for_a_number_that_was_overtaken():
+    async def scene(s):
+        s.ask = None
+        s.session.heard(m.WordUpdate("u1", "make it a bar chart", False))
+        await asyncio.sleep(0.05)
+        s.session.control(m.Control(1, "asked", 4))
+
+    s = play(scene, [BAR], first=0.001, per_piece=0)
+    assert s.actions[0]["ask"] == 4
+
+
+def test_a_short_sentence_that_overtook_its_number_is_answered():
+    async def scene(s):
+        s.ask = None
+        s.session.heard(m.WordUpdate("u1", "make it a bar chart", True))
+        s.session.control(m.Control(1, "asked", 4))
+
+    s = play(scene, [BAR + "done"])
+    assert closed(s) == [("done", 4)]
+
+
+def test_words_for_someone_else_do_not_move_the_work_to_their_number():
+    asks = Asks()
+    asks.complete(1)
+    asks.opened(2, 0.0)
+    asks.words("u2", 0.1, ours=False)
+    assert asks.current == 1
+    asks.finished("u2")
+    assert (asks.current, asks.heard) == (2, 2)
+
+
+def test_after_stop_no_old_number_is_used():
+    asks = Asks()
+    asks.complete(5)
+    asks.close()
+    assert (asks.current, asks.heard, asks.due) == (None, None, False)
+
+
+# ---- words
+
+
+@pytest.mark.parametrize(
+    ("words", "digits"),
+    [
+        ("twenty five percent", "25 percent"),
+        ("two hundred and ten", "200 and 10"),
+        ("three thousand two hundred five", "3205"),
+        ("one two three", "1 2 3"),
+        ("this one", "this 1"),
+        ("line 12", "line 12"),
+        ("", ""),
+    ],
+)
+def test_numbers_as_words(words, digits):
+    assert " ".join(with_digits(tuple(words.split()))) == digits
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "relation"),
+    [
+        ("set the zoom to twenty five percent", "Set the zoom to 25 percent.", Relation.SAME),
+        ("set the zoom to fifteen percent", "set the zoom to 50 percent", Relation.CHANGED),
+    ],
+)
+def test_only_another_number_is_a_change(before, after, relation):
+    heard = Transcript()
+    heard.update(m.WordUpdate("u1", before, False), active=False)
+    found = heard.update(m.WordUpdate("u1", after, True), active=True).relation
+    assert (found is Relation.CHANGED) is (relation is Relation.CHANGED)
+
+
+@pytest.mark.parametrize("line", ["key enter", "key space", "key shift+enter", 'type field "To" "yes\\n"'])
+def test_what_could_send_something_waits_for_the_end_of_the_sentence(line):
+    assert needs_finished_speech(parse_line(line).action)
+
+
+# ---- order
+
+
+def test_a_result_that_comes_late_still_counts():
+    async def main():
+        got = []
+        track = InOrder(got.append, patience=0.05, late=True)
+        track.put(1, 1)
+        track.put(3, 3)
+        await asyncio.sleep(0.1)
+        track.put(2, 2)
+        track.put(2, 2)
+        return got
+
+    assert run_virtual(main()) == [1, 3, 2]
+
+
+def test_what_overtakes_hello_waits_for_it():
+    async def main():
+        got = []
+        early = AfterHello(patience=0.1)
+        early.run(lambda: got.append("result"))
+        await asyncio.sleep(0.05)
+        assert got == []
+        got.append("hello")
+        early.open()
+        early.run(lambda: got.append("next"))
+        await asyncio.sleep(0.2)
+        return got
+
+    assert run_virtual(main()) == ["hello", "result", "next"]
+
+
+def test_a_device_without_hello_waits_only_for_a_moment():
+    async def main():
+        got = []
+        AfterHello(patience=0.1).run(lambda: got.append("words"))
+        await asyncio.sleep(0.11)
+        return got
+
+    assert run_virtual(main()) == ["words"]

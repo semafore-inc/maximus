@@ -34,16 +34,17 @@ Measured on 24 December 2026 on an Apple silicon Mac with 16 GB, Python 3.12.7 a
 
 | ms | p50 | p95 | slowest |
 |---|---|---|---|
-| Word to action, while the person is speaking | 1.6 | 9.8 | 18.9 |
-| Correcting word to the raised `rev` | 0.9 | 3.3 | 8.0 |
-| Correcting word to the new action | 1.5 | 9.5 | 28.0 |
-| Typed text to action | 1.4 | 8.8 | 10.4 |
+| Word to action, while the person is speaking | 2.0 | 9.5 | 12.7 |
+| Correcting word to the raised `rev` | 1.1 | 6.6 | 16.5 |
+| Correcting word to the new action | 1.8 | 10.5 | 30.5 |
+| Typed text to action | 1.9 | 8.9 | 14.6 |
 
-Other programs were running, so the slow ones are on the high side. The model will take nearly all of the time.
+Other programs kept the computer busy. A run just before, under more load, had 2.6 to 5.2 ms at p50 and 28 to 44 ms at
+p95. Either way, the model will take nearly all of the time.
 
 ## What is tested
 
-18 cases in 7 groups. [`cases.py`](cases.py) holds them all.
+18 cases in 7 groups. [`cases.py`](cases.py) holds them all. The made-up computer behaves like a Mac.
 
 | Group | Example |
 |---|---|
@@ -57,18 +58,26 @@ Other programs were running, so the slow ones are on the high side. The model wi
 
 | Number | Meaning |
 |---|---|
-| Success | The screen ended as asked, nothing else was touched, and nothing wrong was used on the way |
-| First action | From the end of the word that makes the request clear to the first step reaching the device. Some steps wait for the end of the sentence on purpose, such as sending, and count here too |
+| Success | The screen ended as asked, nothing wrong was used or proposed on the way, and the server confirmed the end. For side talk, the right answer is `ignore` |
+| First right action | From the end of the word that makes the request clear to the first step that was asked for. Some steps wait for the end of the sentence on purpose, such as sending, and count here too |
 | Time per action | From asking the model, or from the step before in the same answer, to the step reaching the device. Steps held until the end of the sentence are left out |
-| Correction to next action | From the end of the word that makes the correction clear |
+| Correction to the corrected action | From the end of the word that makes the correction clear to the first step that follows it |
 | First text | From a request to the first piece of the model's answer |
 | Wrong actions | Steps on something that was not asked for, whether or not the rest went well |
-| Missed the control | Clicks that landed on nothing |
+| Wrong proposals | The same, but also those that the server or the device held back. One is enough to fail the case |
+| Missed the control | Clicks that landed on nothing, or not on the control that the model named |
 | Dropped lines | Lines that were not in [the format](../LINE_FORMAT.md) |
 | Prompt read from cache | How much earlier work the model server could reuse. `unknown` means that it did not say |
 
 p50 is the middle value: half were faster. 95% were at least as fast as p95. Failed cases count in the times, because
-leaving them out would make a careless model look fast.
+leaving them out would make a careless model look fast. A right step that never came counts as the slowest of all, and
+is shown as `never`.
+
+Token counts cover each answer up to its closing line. Every run marks its pictures in the corners, so that the model
+server cannot answer a repeat from an earlier picture.
+
+**Small gaps mean little.** At temperature 0 a repeat says little that is new, so there are 18 results and not 90. One
+case is worth about 6 points of success.
 
 The result file records the model's commit, precision, hardware, the vLLM version, this repository's commit, a hash of the
 cases and one of the prompt, the sampling settings and every single case. `compare` warns when two files were not
@@ -130,6 +139,7 @@ Run the test on the GPU machine itself, so that the network is not measured. For
    ```bash
    docker run -d --name bench-model --gpus all --ipc=host -p 127.0.0.1:8000:8000 \
      -v bench-weights:/root/.cache/huggingface -e VLLM_ENGINE_READY_TIMEOUT_S=3600 \
+     -e VLLM_NO_USAGE_STATS=1 -e DO_NOT_TRACK=1 -e HF_HUB_DISABLE_TELEMETRY=1 \
      vllm/vllm-openai:qwen4@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286 \
      Qwen/Qwen4-35B-A3B \
      --revision c93e56b88723044caa5fb44d752795e41f7a0cc8 \
@@ -170,8 +180,8 @@ Then compare the three files. Publish them only as measured, with everything tha
 3. **Delete the rented machine and its disk.** Stopping the test, closing the terminal or stopping the container does not
    end the rental. Check in the provider's list that both are gone.
 
-Set an end time with the provider before you start, if it offers one. Ctrl+C ends a run early. An unfinished run writes
-no file.
+Set an end time with the provider before you start, if it offers one. Ctrl+C ends a run early. The file
+then holds what was measured until then and is marked as not complete.
 
 ### Look at these before you trust the numbers
 
