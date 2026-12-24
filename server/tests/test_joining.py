@@ -7,6 +7,7 @@ from stage import play
 
 from maximus_server import messages as m
 from maximus_server.joining import OneSpeech, Part
+from maximus_server.rules import open_negation
 from maximus_server.runtime import Options
 
 BAR = 'click 500 300 button "Bar"\n'
@@ -399,6 +400,30 @@ def test_a_quick_answer_is_asked_for_once_more_at_most():
     s = play(scene, then=lambda t: BAR + "done" if "bar chart" in t.messages[-1].text else "wait")
     assert len(s.said) == 2
     assert tasks(s)[-1][0] == "done"
+
+
+@pytest.mark.parametrize("no", ["do not um", "don't, uh", "never, er", "please do not under any"])
+@pytest.mark.parametrize("stopped", [True, False])
+def test_a_hesitation_after_a_no_does_not_lose_it(no, stopped):
+    async def scene(s):
+        asked(s, 1)
+        s.session.spoken(part(1, no, "gap"))
+        await asyncio.sleep(1 if stopped else 45)
+        if stopped:
+            s.session.control(m.Control(2, "stop"))
+        s.session.spoken(part(2, "", "final"))  # a noise
+        s.session.control(m.Control(1 + stopped, "asked", 2))
+        s.show()
+        s.session.spoken(part(3, "delete the files", "final"))
+
+    assert play(scene, then=DELETE + "done").actions == []
+
+
+@pytest.mark.parametrize(
+    "text", ["never mind", "do not delete the", "open notes", "", "don't worry about it"]
+)
+def test_a_no_that_has_its_verb_is_not_kept(text):
+    assert open_negation(text) == ""
 
 
 def test_an_old_no_belongs_to_the_next_words_only():

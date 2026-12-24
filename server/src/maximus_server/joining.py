@@ -108,6 +108,8 @@ class OneSpeech:
             return None
         if part.state == "over":
             return self._over(part)
+        if not part.text.strip() and part.state != "lost" and not self._is_open(part):
+            return None  # a noise. It must neither finish what was cut off nor use up a "do not"
         speech, goes_on = self._place(part, now)
         text = _join(speech.before, part.text)
         lost = speech.lost or part.state == "lost"
@@ -117,6 +119,9 @@ class OneSpeech:
             self.close()
         return Joined(WordUpdate(speech.name, text, final), goes_on)
 
+    def _is_open(self, part: Part) -> bool:
+        return self._open is not None and (self._open.source, self._open.number) == (part.source, part.number)
+
     def _place(self, part: Part, now: float) -> tuple[_Speech, bool]:
         """The speech this part belongs to, and whether it goes on after a cut."""
         speech = self._open
@@ -124,7 +129,7 @@ class OneSpeech:
             self._count += 1
             before, self._no = self._no, ""
             return _Speech(f"speech-{self._count}", part.source, part.number, before=before), False
-        if (speech.source, speech.number) == (part.source, part.number):
+        if self._is_open(part):
             return speech, False
         lost, asked = (False, None) if self.answered(now) else (speech.lost, speech.asked)
         speech = replace(speech, source=part.source, number=part.number, before=speech.text, carried=False)

@@ -52,8 +52,49 @@ RISKY_VERBS = frozenset(
 )
 _RISKY_CONTROLS = RISKY_VERBS | {"checkout", "exit"}
 
+_NO_WORDS = r"\b(?:don't|dont|do not|never|without|must not|mustn't|shouldn't|should not|not to)"
+_NO = re.compile(_NO_WORDS + r"\b")
+#: Words after a "do not" that are not yet what the person does not want.
+_FILLERS = frozenset(
+    (
+        "um",
+        "uh",
+        "uhm",
+        "er",
+        "erm",
+        "ah",
+        "hmm",
+        "mm",
+        "like",
+        "well",
+        "so",
+        "please",
+        "just",
+        "actually",
+        "ever",
+        "even",
+        "you",
+        "know",
+        "i",
+        "mean",
+        "go",
+        "and",
+        "to",
+        "under",
+        "any",
+        "circumstances",
+        "the",
+        "a",
+        "an",
+        "that",
+        "this",
+        "these",
+        "those",
+        "it",
+    )
+)
 _NEGATION = re.compile(
-    r"\b(?:don't|dont|do not|never|without|must not|mustn't|shouldn't|should not|not to)"
+    _NO_WORDS + r"\b"
     r"(?: (?:ever|even|you|just|actually|go and))*(?: ([a-z]+))?"
 )
 _CORRECTION = re.compile(r"\b(?:no|wait|actually|sorry|scratch that|i mean)\b")
@@ -86,9 +127,15 @@ def has_negation(text: str) -> bool:
 
 
 def open_negation(text: str) -> str:
-    """A "do not" at the very end, whose verb was not said yet, or an empty text."""
-    last = next((m for m in _NEGATION.finditer(plain(text)) if m.end() == len(plain(text))), None)
-    return "" if last is None or last.group(1) else last.group(0)
+    """A "do not" near the end, whose verb was not said yet ("do not, um"), or an empty text."""
+    words = plain(text)
+    starts = [found.start() for found in _NO.finditer(words)]
+    if not starts:
+        return ""
+    no = _NO.match(words, starts[-1])
+    if no is None or not set(words[no.end() :].split()) <= _FILLERS:
+        return ""
+    return no.group(0)
 
 
 def _does(action: Action) -> set[str]:
