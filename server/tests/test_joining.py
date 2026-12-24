@@ -252,7 +252,7 @@ def test_an_answer_in_writing_settles_it():
 
 
 @pytest.mark.parametrize("answer", ["nothing", "result"])
-def test_a_cut_noise_does_not_take_earlier_work_with_it(answer):
+def test_earlier_work_waits_for_the_end_of_what_may_be_a_noise(answer):
     async def scene(s):
         s.session.typed(m.Typed(1, "make it a bar chart", 1))
         await asyncio.sleep(0.2)
@@ -265,7 +265,9 @@ def test_a_cut_noise_does_not_take_earlier_work_with_it(answer):
             s.finish(s.actions[0]["id"])
 
     s = play(scene, [BAR + "done"], then="done", obey=False)
-    assert tasks(s)[-1] == ("done", 2)  # "asking" carried 2, and a task never goes back to a lower number
+    # Its end may have said anything, so the work is neither ended nor reported as done.
+    assert tasks(s)[-1] == ("asking", 2)
+    assert "done" not in {state for state, _ in tasks(s)}
 
 
 @pytest.mark.parametrize("between", ["stop", "never mind", "clear_memory", "a long time"])

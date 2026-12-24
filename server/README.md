@@ -73,6 +73,8 @@ results ------------------------- -+                                            
 |---|---|
 | [`app.py`](src/maximus_server/app.py) | Connects sessions to [semafore-sdk](https://github.com/semafore-inc/semafore-sdk) and continues them after a lost connection |
 | [`door.py`](src/maximus_server/door.py) | Lets in only those who know the token |
+| [`guests.py`](src/maximus_server/guests.py) | Which sessions came in through the door. No others are served |
+| [`way_out.py`](src/maximus_server/way_out.py) | The one place that every step and every task message passes before it is sent |
 | [`session.py`](src/maximus_server/session.py), [`work.py`](src/maximus_server/work.py), [`state.py`](src/maximus_server/state.py) | The live loop, and what it remembers |
 | [`proof.py`](src/maximus_server/proof.py) | What a result means, when to check, and how a request ends |
 | [`hearing.py`](src/maximus_server/hearing.py) | Tells more detail from a correction, giving up and side conversation |
@@ -80,7 +82,7 @@ results ------------------------- -+                                            
 | [`asks.py`](src/maximus_server/asks.py), [`announcer.py`](src/maximus_server/announcer.py) | Answer every numbered request in time |
 | [`briefing.py`](src/maximus_server/briefing.py), [`conversation.py`](src/maximus_server/conversation.py) | Tell the model only what is new, and never change what it was told |
 | [`lines.py`](src/maximus_server/lines.py) | Reads the model's answer. See [LINE_FORMAT.md](LINE_FORMAT.md) |
-| [`gate.py`](src/maximus_server/gate.py), [`rules.py`](src/maximus_server/rules.py), [`refusals.py`](src/maximus_server/refusals.py) | Hold back or block a proposal, such as closing a window after "don't close it" |
+| [`gate.py`](src/maximus_server/gate.py), [`rules.py`](src/maximus_server/rules.py), [`refusals.py`](src/maximus_server/refusals.py), [`phrases.py`](src/maximus_server/phrases.py) | Hold back or block a proposal, such as closing a window after "don't close it" |
 | [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after, also when no step ran |
 | [`shorten.py`](src/maximus_server/shorten.py) | Prepares a shorter conversation in a quiet moment |
 | [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, and a scripted model |
@@ -105,9 +107,13 @@ Messages between the server and the device follow the [contract](../contract/REA
   press the blue button" refuses that button, and what was given up with "never mind" or Stop has to be asked for
   again. A key such as Return is free again in the next request. The quick rules for this read English word by word.
   They block too much rather than too little, and are only a backstop behind the model and the question on the device.
-- **Half a sentence never becomes a whole one.** If the end does not come, the server asks for it again. If the words so
-  far may have meant "stop", the work waits until the person speaks. What an unfinished sentence named, such as
-  deleting, has to be asked for again.
+- **Where the words do not settle it, the model decides, with a second look.** In "don't save, just close it", "save" is
+  refused, but "close" may be wanted. The first such step is held, the model is told to read the words again, and only
+  what it then writes again is sent.
+- **Half a sentence never becomes a whole one.** If the end does not come, because of a lost connection, a gap, silence or
+  an empty end, the server asks for it again. That request gets only `asking` or `failed`, and earlier work gets no step
+  either until the person says something new. An empty update is not something new. One place checks this for everything
+  that is sent. What an unfinished sentence named, such as deleting, has to be asked for again.
 - **Side talk covers only what the model has read.** If the sentence goes on, or gets a "wait", it is read again as a
   whole.
 - **Some steps wait for the end of the sentence,** such as sending, closing or deleting, and everything that presses

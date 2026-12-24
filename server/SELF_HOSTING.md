@@ -44,9 +44,10 @@ It listens on `ws://127.0.0.1:8765/agent`. Other computers cannot reach that, bu
   your screen or click anything, because only the Maximus app can. It can use your model.
 - On a computer that you share, so can every other person who is signed in.
 
-`MAXIMUS_TOKEN` works here as well, and keeps both out of port 8765. It does not close everything: behind it, semafore
-still listens on a random port of `127.0.0.1` that other programs on this computer could find. Stop the server when you do
-not need it.
+`MAXIMUS_TOKEN` works here as well, and keeps both out. Behind the door, semafore listens on a random port of `127.0.0.1`
+that other programs on this computer could find. Maximus does not answer a session that did not come through the door, so
+such a program cannot use your model. If you have added a speech service to the server yourself, it could still send sound
+to that. Stop the server when you do not need it.
 
 ## On a GPU machine, just for you
 

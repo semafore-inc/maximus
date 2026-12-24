@@ -10,6 +10,7 @@ import pytest
 from stage import Stage, rule_breaks
 
 from maximus_server import messages as m
+from maximus_server.joining import Part
 from maximus_server.models import ModelError
 from maximus_server.rules import limits, may_limit
 from maximus_server.testing.virtual import run_virtual
@@ -167,3 +168,208 @@ def test_what_must_hold_in_every_session(overlap, breaks, stops):
 def test_a_failure_does_not_wait_for_ever_for_an_old_sentence():
     """Found among many more sessions: the end of an old sentence never came, and "fail" waited for it."""
     assert run_virtual(session(232684, overlap=0.5, breaks=False, stops=False)) == []
+
+
+class Broken(Erratic):
+    """Sentences lose their ends in every way there is. This stage keeps its own books about that.
+
+    ``lost`` are the numbers whose end is missing. ``held`` is true from a cut until new words of the person.
+    """
+
+    def __init__(self, dice):
+        self.lost, self.held, self.texts, self.numbers = set(), False, {}, {}
+        super().__init__(dice)
+
+    def on_event(self, topic, data):
+        ask = data.get("ask")
+        if any(data == old for _, _, old in self.events) and data.get("state") in ("done", "failed"):
+            self.events.append((asyncio.get_running_loop().time(), topic, data))
+            return  # said again after a lost connection
+        self.fall_silent(12.01)  # perhaps this is sent in the same moment
+        if topic == m.TASK and ask in self.lost and data["state"] not in ("asking", "failed"):
+            self.wrong.append(f"{data['state']} for {ask}, whose end is missing")
+        if topic == m.TASK and self.held and data["state"] in ("working", "listening", "done"):
+            self.wrong.append(f"{data['state']} for {ask}, while the end of a sentence is missing")
+        if topic == m.ACTION and ask in self.lost:
+            self.wrong.append(f"{data['kind']} for {ask}, whose end is missing")
+        if topic == m.ACTION and data["kind"] in m.INPUT_KINDS and self.held:
+            self.wrong.append(f"{data['kind']} for {ask}, while the end of a sentence is missing")
+        if topic == m.TASK and data["state"] in ("done", "failed"):
+            self.held = False
+            self.lost = {n for n in self.lost if n > ask}
+            self.texts = {name: t for name, t in self.texts.items() if self.numbers[name] > ask}
+        super().on_event(topic, data)
+
+    def fall_silent(self, after=12.0):
+        """The server takes a sentence for cut off after 12 s. Not talk with somebody else: that is just over."""
+        now = asyncio.get_running_loop().time()
+        for name, (_, at) in list(self.texts.items()):
+            ask = self.session._asks._numbers.get(self.numbers[name])
+            if ask is not None and (ask.ours is False or self.session._asks.is_settled(self.numbers[name])):
+                continue
+            if now >= at + after and self.numbers[name] not in self.lost and not self.overlapping:
+                self.lose(name)
+
+    def goes_on(self, name):
+        return asyncio.get_running_loop().time() < self.texts[name][1] + 12
+
+    def lose(self, name):
+        """The same words are lost only once. After that, the next words have made up for them.
+
+        Talk with somebody else is over after a silence, so there is nothing to lose. When sentences overlap,
+        only the server knows which one it has asked about after a silence.
+        """
+        ask = self.session._asks._numbers.get(self.numbers[name])
+        others = ask is not None and (ask.ours is False or self.session._asks.is_settled(self.numbers[name]))
+        since = asyncio.get_running_loop().time() - self.texts.get(name, ("", 0))[1]
+        is_over = since >= 12 and (self.overlapping or others)
+        if is_over:
+            self.texts.pop(name, None)
+        elif self.numbers[name] not in self.lost:
+            self.lost.add(self.numbers[name])
+            self.held = True
+
+    def update(self, name, text, final):
+        """Only words that were not known, or the end of those that were, make up for anything."""
+        self.fall_silent()
+        old = self.texts.get(name, ("", 0))[0]
+        news = bool(text) and (final or text != old)
+        if news:
+            self.lost.discard(self.numbers[name])
+            self.held = False
+            self.texts[name] = (text, asyncio.get_running_loop().time())
+        elif name in self.texts and final:
+            self.lose(name)
+        elif text and self.numbers[name] not in self.lost and self.goes_on(name):
+            self.texts[name] = (text, asyncio.get_running_loop().time())  # a sign that it goes on
+        if text:
+            self.hear(name, text, final)
+        else:
+            self.session.heard(m.WordUpdate(name, "", final, epoch=self.session.epoch))
+        if final and news:
+            self.texts.pop(name, None)  # it may have been settled meanwhile
+
+    async def reconnect(self):
+        for name in list(self.texts):
+            self.lose(name)
+        self.session.disconnected()
+        await asyncio.sleep(self.dice.choice([0.1, 3, 20]))
+        self.session.reconnected(self.runtime, m.Hello(self.session.epoch, None, ()))
+        if self.dice.random() < 0.7:
+            self.show()
+
+    def begin(self, ask):
+        name = f"u{ask}"
+        self.numbers[name] = ask
+        self.session.control(m.Control(self.session.epoch, "asked", ask))
+        return name
+
+    async def speak_at_last(self):
+        """However much was lost, a whole new sentence is read, once no older one can still fall silent."""
+        await asyncio.sleep(self.dice.choice([0, 5, 60]))
+        for ask, text in ((900, "make it a pie chart"), (901, "make it a line chart")):
+            self.fall_silent()
+            asked, self.held = len(self.model.asked), False
+            self.session.typed(m.Typed(self.session.epoch, text, ask))
+            await asyncio.sleep(15)
+        told = "".join(str(vars(message)) for talk in self.model.asked[asked:] for message in talk.messages)
+        unanswered = any(step.status == "sent" for step in self.session.steps.values())
+        no_model = "I cannot reach the model right now." in self.said
+        if "line chart" not in told and not unanswered and not no_model:
+            self.wrong.append("the last sentence was never read")
+
+    async def live(self, *, overlapping):
+        dice, ask, name, self.overlapping = self.dice, 0, None, overlapping
+        for _ in range(dice.randint(3, 12)):
+            what = dice.random()
+            if name is None or (overlapping and what < 0.1):
+                ask += 1
+                name = self.begin(ask)
+                self.update(name, dice.choice(ASKS), dice.random() < 0.4)
+            elif what < 0.4:
+                self.update(name, f"{self.texts.get(name, ('',))[0]} {dice.choice(ASKS)}".strip(), what < 0.2)
+            elif what < 0.6:
+                self.update(name, dice.choice(["", " ", self.texts.get(name, ("",))[0]]).strip(), False)
+            elif what < 0.7:
+                self.update(name, "", True)
+                name = None
+            elif what < 0.85:
+                await self.reconnect()
+            elif what < 0.9:
+                ask += 1
+                self.fall_silent()
+                self.held = False
+                self.session.typed(m.Typed(self.session.epoch, dice.choice(ASKS), ask))
+            else:
+                self.show()
+            if name not in self.texts:
+                name = None
+            await asyncio.sleep(dice.choice([0, 0.05, 0.2, 0.5, 1, 2, 4, 13, 45]))
+
+
+#: Without words that end the work: then there is nothing left to hold.
+ASKS = ["make it a bar chart", "open the mail", "the blue one", "and", "then print it", "um", "only the first",
+        "wait", "send it to Bob", "but not that", "and click general"]  # fmt: skip
+
+
+async def broken_session(seed, *, overlapping):
+    stage = Broken(random.Random(seed))
+    stage.show()
+    await stage.live(overlapping=overlapping)
+    await stage.speak_at_last()
+    await asyncio.sleep(300)
+    # The books above do not know which speech was a noise, or answered twice after a lost connection.
+    wrong = [b for b in rule_breaks(stage.events) if ": ignored for" not in b]
+    wrong += stage.wrong + stage.runtime.failures
+    stage.runtime.close()
+    return wrong
+
+
+@pytest.mark.parametrize("overlapping", [False, True])
+def test_nothing_but_a_question_follows_words_whose_end_is_missing(overlapping):
+    found = {
+        seed: wrong
+        for seed in range(400)
+        if (wrong := run_virtual(broken_session(seed, overlapping=overlapping)))
+    }
+    assert found == {}
+
+
+async def gaps_session(seed):
+    """The same for the microphone, where a sentence comes in parts."""
+    dice = random.Random(seed)
+    stage = Broken(dice)
+    stage.overlapping, number, part, text = True, 0, 0, ""
+    stage.show()
+    lost_piece, since, last = False, 0.0, 0.0
+    for _ in range(dice.randint(3, 10)):
+        now = asyncio.get_running_loop().time()
+        if not text:
+            number, part = number + 1, part + 1
+            stage.session.control(m.Control(stage.session.epoch, "asked", number))
+        state = dice.choice(["live", "live", "final", "gap", "lost"])
+        text = f"{text} {dice.choice(ASKS)}".strip()
+        asked = [at for at, topic, d in stage.events if topic == m.SAY and "did not hear" in d["text"]]
+        since = since if lost_piece else now
+        asked_at = next((at for at in asked if at >= since), None)
+        if lost_piece and asked_at is not None and now >= asked_at + 3:
+            lost_piece, since = False, now  # these words are the answer
+        if now >= last + 31:
+            lost_piece = False  # nobody was asked, because it was for somebody else. These words are new
+        last = now
+        # Words after a lost piece count only if they are the answer to our question.
+        lost_piece = state == "lost" or lost_piece
+        stage.held = state in ("gap", "lost") or lost_piece
+        stage.lost = {number} if stage.held else set()
+        stage.session.spoken(Part("mic", part, text, state))
+        if state != "live":
+            text = ""
+        await asyncio.sleep(dice.choice([0, 0.05, 0.2, 0.5, 1, 2, 5, 13, 45]))
+    await asyncio.sleep(300)
+    stage.runtime.close()
+    return stage.wrong + stage.runtime.failures
+
+
+def test_nothing_but_a_question_follows_a_gap():
+    found = {seed: wrong for seed in range(400) if (wrong := run_virtual(gaps_session(seed)))}
+    assert found == {}

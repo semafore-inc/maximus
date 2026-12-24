@@ -104,7 +104,7 @@ class Worker(Prover):
     def _delay(self) -> float | None:
         """Seconds until the model should be asked: 0 for now, ``None`` for when something happens."""
         now = self._now()
-        if self.task is None or self._paused or self._must_hear:
+        if self.task is None or self._paused or self._way_out.waits:
             return None
         if self._look_after is not None:
             return max(0.001, self._look_until - now)
@@ -181,6 +181,7 @@ class Worker(Prover):
         self._nudge_at = None
         parts = self._briefing.compose(self._transcript, task.utterances, self.frames, self._trail)
         self.conversation = self.conversation.add("user", *parts)
+        self._gate.told()
         queued = tuple(action for action, _ in self._gate.queue)
         read = tuple(u for u in task.utterances if self._briefing.knows(u))
         current = Turn(self.frames.latest, self._go_on, [], read, queued, reread, unseen=self._unseen())
@@ -469,8 +470,9 @@ class Worker(Prover):
 
     def _leave_out(self, utterance: str) -> None:
         """Takes words that were not for us out of the request, and ends it if nothing is left."""
-        self._shut(utterance)
+        self._put_aside(utterance)
         self._gate.not_for_us(utterance)
+        self._way_out.not_for_us(utterance)
         self._briefing.forget_utterance(utterance)
         self._asks.leave_out(utterance)
         if self.task is not None:
@@ -488,6 +490,10 @@ class Worker(Prover):
         self._release()
         self._settle()
         self._maybe_check()
+
+    def _put_aside(self, utterance: str) -> None:
+        """Nobody waits for the end of these words now."""
+        self._shut(utterance)
 
     def _go_on_without(self, done: m.Reply | None) -> None:
         """Earlier work goes on after side talk: to its end, or from where the model stopped to listen."""
@@ -513,6 +519,8 @@ class Worker(Prover):
         frame = turn.frame or NO_PICTURE
         if objection is not None:
             self._block(action, *objection)
+        elif self._hold_doubtful(action):
+            turn.held += 1
         elif self._overtaken(action):
             turn.late += 1
             self.counters["late"] += 1
@@ -545,7 +553,7 @@ class Worker(Prover):
         """
         if self.task is None:
             return False
-        if self._must_hear and not action.draws:
+        if not self._way_out.allows(action):
             return True
         unread = self._briefing.unread(self._transcript, self.task.utterances)
         risky = not self._speaking and needs_finished_speech(action)
@@ -564,11 +572,23 @@ class Worker(Prover):
         self._told_no = reason in ("forbidden", "refused")
         self._briefing.note(f"not done: {describe(action)}: {why}.")
 
+    def _hold_doubtful(self, action: m.Action) -> bool:
+        """Leaves a step to the model once more, if the person perhaps said not to do it."""
+        if not self._gate.doubts(action, self._refused_verbs()):
+            return False
+        self.counters["held_doubtful"] += 1
+        self._briefing.note(
+            f"not sent yet: {describe(action)}. The person may have said not to. Read their words again. "
+            "Write the step again only if they want it. Ask if you are not sure."
+        )
+        self._go_on = True
+        return True
+
     def _release(self) -> None:
         """Sends steps that waited for the end of a sentence, if they still hold."""
         if self._look_after is not None and self._now() >= self._look_until - 0.002:
             self._stop_looking()
-        if self._must_hear or not self._gate.queue or self.task is None:
+        if self._way_out.closed or not self._gate.queue or self.task is None:
             return
         if self._turn is not None and self._turn.reread:
             return  # the model is reading newer words, and may drop them
@@ -582,11 +602,16 @@ class Worker(Prover):
             if objection is not None:
                 self._block(action, *objection)
                 self._not_done()
+            elif self._hold_doubtful(action):
+                self._not_done()
             else:
                 self._send(action, frame, self.runtime.publish)
 
     def _send(self, action: m.Action, frame: Frame, publish: Publish) -> None:
         if self.task is None:
+            return
+        if not self._way_out.allows(action):
+            self._briefing.note(f"not sent, because the person has to say more: {describe(action)}.")
             return
         still_asks = action.draws and self.task.state == "asking"  # a drawing does not answer the question
         if not self.task.announced or not (still_asks or self.task.state == "working"):
@@ -608,7 +633,7 @@ class Worker(Prover):
         self.log.add("step", self.task.id, self.task.rev, step=step.short, what=describe(action))
         if not action.draws:
             self._briefing.note(f"{step.short} is {describe(action)}")
-        publish(m.ACTION, message)
+        self._way_out.send_step(action, message, publish)
         self._pin()
 
     # ---- shorter conversation ----------------------------------------------------------------

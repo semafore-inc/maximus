@@ -9,10 +9,8 @@ import logging
 import os
 import sys
 
-import semafore as sf
-
 from . import door
-from .app import build_agent
+from .app import MaximusAgent, build_agent
 from .demo import demo_model
 from .models.vllm import VllmModel
 from .settings import BadSettings, Door, Settings
@@ -20,7 +18,7 @@ from .settings import BadSettings, Door, Settings
 PORT = 8765
 
 
-def agent_from(settings: Settings) -> sf.Agent:
+def agent_from(settings: Settings) -> MaximusAgent:
     """The agent for these settings."""
     model = VllmModel(settings.model, settings.model_url, api_key=settings.model_key)
     check = None

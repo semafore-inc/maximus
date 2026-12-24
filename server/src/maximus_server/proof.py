@@ -78,6 +78,7 @@ class Prover(State):
             goal = False
         else:
             goal = self._finishing is not None and not self._speaking and not self._gate.queue
+            goal = goal and not self._way_out.closed
             goal = goal and not self._briefing.has_new_text(self._transcript, self.task.utterances)
         done = [s for s in mine if s.status == "done"]
         if not goal and not (done and self.options.check_each_step):
@@ -226,8 +227,8 @@ class Prover(State):
         self._finishing, self._was_done = None, self._finishing or self._was_done
 
     def _judge_goal(self, verdict: Verdict, reply: m.Reply, publish: Publish) -> None:
-        if self.task is None:
-            return
+        if self.task is None or self._way_out.closed:
+            return  # the end of a sentence went missing meanwhile. What the person says next is checked again
         if verdict.answer == "yes":
             self._complete(reply, publish)
             return
@@ -294,7 +295,8 @@ class Prover(State):
         self._failure = None
         self._alone = self._blind = self._silent_checks = 0
         self._said = ()
-        self._must_hear = self._told_no = False
+        self._told_no = False
+        self._way_out.end_work()
         self._question = ""
         self._change_told = self._nudged = False
         self._nudge_at = None

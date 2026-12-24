@@ -100,8 +100,6 @@ class State(Announcer):
         self._question = ""  # what the model asked the person last, until they say something
         self._told_no = False  # the last step was blocked because the person had said no to it
         self._past: dict[str, Step] = {}  # steps of work that is over. The person may still say no to one
-        #: A sentence that may have said "stop" was cut off. Only the person's next words let the work go on.
-        self._must_hear = False
         self._change_told = False
         self._last_end: str | None = "wait"
 

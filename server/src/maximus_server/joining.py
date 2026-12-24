@@ -49,6 +49,7 @@ class _Speech:
     text: str = ""
     cut: bool = False  # the newest part ended, but the speech did not
     lost: bool = False
+    lost_in: int | None = None  # the newest part with a missing piece
     asked: float | None = None  # when the person was asked to say it again
     ended: bool = False  # so did the request it belonged to. Only this part itself can still go on
     carried: bool = False  # it began in a request that is over, and nothing was said since
@@ -133,6 +134,10 @@ class OneSpeech:
         """Whether the open speech came from there."""
         return self.name is not None and self._open is not None and self._open.source == source
 
+    def goes_on_in(self, part: Part) -> bool:
+        """Whether this is the part that was heard last, and not something new."""
+        return self._is_open(part)
+
     def is_late(self, part: Part) -> bool:
         """Whether the sentence of this part was over before the part itself was."""
         return any(merged.part == (part.source, part.number) for merged in self._merged)
@@ -156,8 +161,15 @@ class OneSpeech:
             # It ends with nothing, but there were words. They may have said "wait", so the end is missing.
             self._open = replace(self._open, cut=True)
             return Joined(WordUpdate(self._open.name, self._open.text, False))
+        if self._is_open(part) and self._open is not None and not part.text.strip():
+            if part.state == "live":
+                return None  # it says nothing about the words that we know
+            part = replace(part, text=self._open.text.removeprefix(self._open.before).strip())
         speech, goes_on = self._place(part, now)
         text = _join(speech.before, part.text)
+        if part.state == "lost" and part.number != speech.lost_in:
+            # Another piece is missing. An earlier question was not about that.
+            speech = replace(speech, asked=None, lost_in=part.number)
         lost = speech.lost or part.state == "lost"
         final = part.state == "final" and not lost
         self._open = replace(speech, text=text, lost=lost, cut=part.state != "live")

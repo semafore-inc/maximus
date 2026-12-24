@@ -28,10 +28,11 @@ class _Ask:
     utterance: str | None = None
     ours: bool | None = None
     over: bool = False  # heard to its end
+    lost: bool = False  # its end is missing
 
     @property
     def silent(self) -> bool:
-        return self.utterance is None and not self.over
+        return self.utterance is None and not self.over and not self.lost
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,7 @@ class _Unnumbered:
     since: float
     ours: bool | None = None
     finished: bool = False
+    lost: bool = False
 
 
 class Asks:
@@ -104,9 +106,10 @@ class Asks:
     def not_ours(self) -> tuple[int, ...]:
         """Numbers that were heard to their end, were not for us, and still have to be ignored.
 
-        Not those that work was reported under: the device would take no more news of it.
+        Not those that work was reported under: the device would take no more news of it. Nor those whose end
+        is missing: it may have been for us.
         """
-        over = (n for n, ask in self._numbers.items() if ask.over and ask.ours is False)
+        over = (n for n, ask in self._numbers.items() if ask.over and ask.ours is False and not ask.lost)
         answered = (self._ignored - self._again) | self._carried
         return tuple(sorted(n for n in over if n > self._ended and n not in answered))
 
@@ -158,9 +161,9 @@ class Asks:
 
     def _claim(self, utterance: str) -> bool:
         """Gives an utterance the oldest number that has no words yet."""
-        silent = [n for n, ask in self._numbers.items() if ask.silent]
+        silent = [n for n, ask in self._numbers.items() if ask.utterance is None and not ask.over]
         if silent:
-            self._put({min(silent): replace(self._numbers[min(silent)], utterance=utterance)})
+            self._put({min(silent): replace(self._numbers[min(silent)], utterance=utterance, lost=False)})
         return bool(silent)
 
     def opened(self, number: int, now: float) -> None:
@@ -172,11 +175,11 @@ class Asks:
         if early is None or now - early.since > OVERTAKEN_S:
             self._put({number: _Ask(now)})
         else:
-            self._put({number: _Ask(now, early.utterance, early.ours, early.finished)})
+            self._put({number: _Ask(now, early.utterance, early.ours, early.finished, early.lost)})
 
     def words(self, utterance: str, now: float) -> None:
         """Words of an utterance. The first ones belong to the oldest number that has none."""
-        known = any(ask.utterance == utterance for ask in self._numbers.values())
+        known = self.knows(utterance)
         waiting = self._unnumbered is not None and self._unnumbered.utterance == utterance
         if not known and not waiting and not self._claim(utterance):
             self._unnumbered = _Unnumbered(utterance, now)
@@ -190,13 +193,21 @@ class Asks:
         """An utterance was not meant for us."""
         self._judge(utterance, ours=False)
 
+    def numbers_of(self, utterance: str) -> tuple[int, ...]:
+        """The numbers that the words of this utterance have come under."""
+        return tuple(n for n, ask in self._numbers.items() if ask.utterance == utterance)
+
+    def knows(self, utterance: str) -> bool:
+        """Whether there is any."""
+        return bool(self.numbers_of(utterance))
+
     def is_settled(self, number: int) -> bool:
         """Whether the device takes no more news of this number."""
         return number in self._ignored or number <= self._ended
 
     def is_closed(self, utterance: str) -> bool:
         """Whether every number of these words is settled. The device then refuses all that comes of them."""
-        mine = [n for n, ask in self._numbers.items() if ask.utterance == utterance]
+        mine = self.numbers_of(utterance)
         return bool(mine) and all(map(self.is_settled, mine))
 
     def reconsider(self, utterance: str) -> None:
@@ -223,6 +234,45 @@ class Asks:
         self._put(over)
         if self._unnumbered is not None and self._unnumbered.utterance == utterance:
             self._unnumbered = replace(self._unnumbered, finished=True)
+
+    # ---- ends that are missing ---------------------------------------------------------------
+
+    def lost_its_end(self, number: int | None) -> bool:
+        """Whether the end of what was said under this number is missing."""
+        return number in self._numbers and self._numbers[number].lost
+
+    def may_be_newer(self, number: int | None) -> bool:
+        """Whether there are later words, and nobody has decided yet if they are for us."""
+        later = (a for n, a in self._numbers.items() if n > (number or 0) and a.utterance is not None)
+        early = self._unnumbered
+        return any(a.ours is None for a in later) or (early is not None and early.ours is None)
+
+    def has_lost_end(self, utterance: str) -> bool:
+        """The same for words, whatever their number is."""
+        return any(ask.lost for ask in self._numbers.values() if ask.utterance == utterance)
+
+    def lose_end(self, utterance: str) -> None:
+        """These words were cut off."""
+        mine = {n: a for n, a in self._numbers.items() if a.utterance == utterance and not a.over}
+        self._put({n: replace(ask, lost=True) for n, ask in mine.items()})
+        if self._unnumbered is not None and self._unnumbered.utterance == utterance:
+            self._unnumbered = replace(self._unnumbered, lost=True)
+
+    def found_end(self, utterance: str) -> None:
+        """They go on, or they ended after all."""
+        mine = self.numbers_of(utterance)
+        if mine:  # an earlier number is of a part that was cut off for good
+            self._put({max(mine): replace(self._numbers[max(mine)], lost=False)})
+        if self._unnumbered is not None and self._unnumbered.utterance == utterance:
+            self._unnumbered = replace(self._unnumbered, lost=False)
+
+    def lose_silent(self) -> tuple[int, ...]:
+        """Speech that had no words yet was cut off. It may have been about the work, so it belongs to it."""
+        silent = {n: ask for n, ask in self._numbers.items() if ask.silent and not self.is_settled(n)}
+        self._put({n: replace(ask, ours=True, lost=True) for n, ask in silent.items()})
+        return tuple(silent)
+
+    # ---- numbers without words ---------------------------------------------------------------
 
     def without_number(self) -> None:
         """Something was typed without a number, so this device does not use them."""

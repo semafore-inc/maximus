@@ -303,7 +303,7 @@ def test_words_of_a_settled_number_start_nothing():
     assert s.said[-1] == UNHEARD
 
 
-def test_a_given_up_sentence_of_a_settled_number_starts_nothing():
+def test_a_given_up_sentence_may_still_go_on():
     async def scene(s):
         await s.say("make it a bar chart")
         await s.say("um the", utterance="u2", final=False)
@@ -318,8 +318,7 @@ def test_a_given_up_sentence_of_a_settled_number_starts_nothing():
         first=2.0,
         seconds=30,
     )
-    assert len(s.actions) == s.before
-    assert s.said[-1] == UNHEARD
+    assert len(s.actions) == s.before + 1
 
 
 def test_speech_right_after_resume_keeps_its_number():
