@@ -127,11 +127,14 @@ def test_each_model_is_asked_in_the_way_that_it_understands(known, tmp_path, man
     assert asyncio.run(run()) == chosen
 
 
-def test_a_server_that_takes_no_format_is_asked_without_one(known, tmp_path, monkeypatch):
+@pytest.mark.parametrize("refused", ["StrictVllm", "StrictPixels"])
+def test_a_server_that_takes_no_format_is_asked_without_one(known, tmp_path, monkeypatch, refused):
+    """Also if it refuses only one of them. That must not cost the model its turn."""
+
     def refuse(*_):
         raise ModelError("the model server answered 400")
 
-    monkeypatch.setattr(batch.StrictVllm, "_body", refuse)
+    monkeypatch.setattr(getattr(batch, refused), "_body", refuse)
     kept = journal(tmp_path)
     play(known, kept)
     assert kept.all("manner")["chosen"] == {"places": "thousandths", "strict": False}

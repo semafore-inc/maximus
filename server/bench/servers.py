@@ -22,7 +22,7 @@ import httpx
 HERE = Path(__file__).parent
 CANDIDATES = HERE / "candidates.toml"
 KINDS = ("vision", "speech")
-DOWNLOAD_S = 40 * 60.0  #: For one try. A download that hangs costs money too.
+DOWNLOAD_S = 15 * 60.0  #: For one try. A download that hangs costs money too.
 _REVISION = re.compile(r"[0-9a-f]{40}")
 
 

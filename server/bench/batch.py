@@ -239,11 +239,14 @@ class Vision:
         return best
 
     async def _can_be_held(self) -> bool:
-        """Whether the model server takes the format. The first time is slow, as it prepares it."""
+        """Whether the model server takes all formats. The first time is slow, as it prepares them."""
+        in_pixels = self._ask_in(Manner("pixels"))
         for n in range(HOLD_TRIES):
-            pointed = await points.ask(self._plan.targets[0], self._model, f"{self._run}/hold/{n}")
-            checked = await checks.run_check(CHECKS[0], self._model, run=f"{self._run}/hold/{n}")
-            if not (error := pointed.error or checked.error):
+            run = f"{self._run}/hold/{n}"
+            pointed = await points.ask(self._plan.targets[0], self._model, run)
+            pixels = await points.ask(self._plan.targets[0], in_pixels, f"{run}/pixels")
+            checked = await checks.run_check(CHECKS[0], self._model, run=run)
+            if not (error := pointed.error or pixels.error or checked.error):
                 return True
         _say(f"  cannot be held to the format: {error}")
         return False

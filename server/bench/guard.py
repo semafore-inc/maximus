@@ -80,7 +80,17 @@ def find(folder: Path) -> Guard | None:
         guard = Guard(int(content["pid"]), float(content["ends"]))
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    return guard if guard.alive else None
+    # The file may come from another machine, where another program had this number.
+    return guard if guard.alive and _is_guard(guard.pid) else None
+
+
+def _is_guard(pid: int) -> bool:
+    try:
+        command = Path(f"/proc/{pid}/cmdline").read_text(encoding="utf-8")
+    except OSError:  # not Linux
+        asked = ["/bin/ps", "-ww", "-o", "command=", "-p", str(pid)]
+        command = subprocess.run(asked, capture_output=True, text=True, check=False).stdout  # noqa: S603
+    return Path(__file__).name in command and "watch" in command
 
 
 def start(folder: Path, minutes: float, then: Sequence[str], idle: float = 0) -> Guard:

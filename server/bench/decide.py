@@ -430,7 +430,11 @@ def _warnings(found: Sequence[Measured]) -> list[str]:
     different = [key for key in SAME if len({repr(one.setup.get(key)) for one in found}) > 1]
     if different:
         out.append(f"**Not a fair comparison.** These were not the same: {', '.join(different)}.")
-    held = {"held to the format" in one.numbers["manner"] for one in found if "manner" in one.numbers}
+    held = {
+        "held to the format" in one.numbers["manner"]
+        for one in found
+        if one.numbers.get("success") is not None
+    }
     if len(held) > 1:
         out.append(
             "**Not all models were held to the format while they wrote.** Compare their success with care."

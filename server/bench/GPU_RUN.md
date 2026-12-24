@@ -20,14 +20,17 @@ numbers.
 
 | | Limit | When | What it needs to work |
 |---|---|---|---|
-| 1 | **The guard** in this repository. It also ends the machine when no result was saved and nothing was downloaded for 30 minutes | 3 h 20 min after its start | The machine is deleted when its first program ends |
-| 2 | **The first program of the machine**, a timer | 3 h 35 min | The same |
-| 3 | **The provider's own time limit**, on Runpod `stopAt` | 3 h 40 min | The provider keeps it. It stops the machine, and somebody still has to delete it |
-| 4 | **You, or a timer on your own computer**, with the provider's delete command | 3 h 45 min | Your computer is awake and has a connection |
+| 1 | **The guard** in this repository. It also ends the machine when no result was saved and nothing was downloaded for 30 minutes | 3 h 35 min after its start | The machine is deleted when its first program ends |
+| 2 | **The first program of the machine**, a timer | 3 h 45 min | The same |
+| 3 | **The provider's own time limit**, on Runpod `stopAt` | 3 h 55 min | The provider keeps it. It stops the machine, and somebody still has to delete it |
+| 4 | **You, or a timer on your own computer**, with the provider's delete command | 4 h | Your computer is awake and has a connection |
 
 **They are not all independent.** The guard and the timer both rely on the machine being deleted when its first program
 ends. If that does not happen, both fail together, and only 3 and 4 are left. If 3 fails as well, only 4 is left, so do not
-leave it out. Prepaid money is a limit only if there is not much more in the account than the run may cost.
+leave it out.
+
+**When prepaid money runs out, the provider stops the machine at once and everything on its disk is lost**, whatever
+these limits say. Work out how many hours the balance lasts, and copy the results all the time.
 
 Read these back after the start, and delete the machine at once if one of them is not as it was asked for:
 
@@ -72,9 +75,10 @@ On your own computer, from `server/`:
 
 ## On the machine
 
-1. Start it. [`machine/runpod.json`](machine/runpod.json) is a request for Runpod's API, version 2. Fill in `stopAt`. Your
-   public SSH key must be known to the provider. Ask for `minCudaVersion` 13.2 first, and for 13.0 if there is no such
-   machine.
+1. Start it. [`machine/runpod.json`](machine/runpod.json) is a request for Runpod's API, version 2. Fill in `stopAt`,
+   and `PUBLIC_KEY` with a key made for this run. The account needs no key of its own. In an account of an organisation,
+   the provider removes this key, so there the account has to know it. Ask for `minCudaVersion` 13.2 first, and for 13.0
+   if there is no such machine.
 
 2. Get this repository with `git clone`, at the commit that was frozen, so that the results can name it. A copied folder
    may have no history. Then copy the voices to it.
@@ -83,12 +87,16 @@ On your own computer, from `server/`:
    and measures the models in two halves:
 
    ```bash
-   tmux new-session -d -s run 'bash -l bench/machine/run.sh bench/results/run1 bench/results/voices 200'
+   tmux new-session -d -s run 'bash -l bench/machine/run.sh bench/results/run1 bench/results/voices 215'
    ```
 
    **If anything stops, give the same command again.** It goes on where it was. The guard keeps its first time.
 
-4. On your own computer, copy the results once a minute from now on. The machine's disk is gone when the machine is:
+   215 is right if this happens within 20 minutes after you asked for the machine. Otherwise give the minutes that are
+   left until `stopAt`, less 20. The guard has to come first, because it leaves time to copy.
+
+4. On your own computer, copy the results once a minute from now on. The machine's disk is gone when the machine is.
+   `run.log` says `MEASURED` or `NOT MEASURED` after each model. Check then that its file has arrived:
 
    ```bash
    while sleep 60; do rsync -az --exclude weights MACHINE:maximus/server/bench/results/run1/ run1/; done

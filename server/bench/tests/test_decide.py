@@ -250,3 +250,5 @@ def test_models_that_were_asked_in_different_ways_are_compared_with_care():
     held, free = one("a", manner="thousandths, held to the format"), one("b", manner="thousandths")
     assert "Not all models were held" in " ".join(decide._warnings([held, free]))
     assert "Not all models were held" not in " ".join(decide._warnings([held, held]))
+    dead = one("c", end="server error", manner="?", success=None)
+    assert "Not all models were held" not in " ".join(decide._warnings([held, dead]))

@@ -12,11 +12,14 @@
   "ports": [
     "22/tcp"
   ],
-  "startSsh": true,
+  "startSsh": false,
+  "env": {
+    "PUBLIC_KEY": "FILL IN: the public half of a key made for this run"
+  },
   "entrypoint": [
     "timeout",
     "--kill-after=30",
-    "215m",
+    "225m",
     "bash",
     "-c"
   ],
@@ -27,5 +30,5 @@
     "policy": "NEVER",
     "terminateOnExit": true
   },
-  "stopAt": "FILL IN: 3 hours and 40 minutes from now, such as 2027-01-15T18:00:00Z"
+  "stopAt": "FILL IN: 3 hours and 55 minutes from now, such as 2027-01-15T18:00:00Z"
 }

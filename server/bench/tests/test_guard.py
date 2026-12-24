@@ -117,6 +117,15 @@ def test_no_guard_when_it_is_gone_or_its_file_is_broken(tmp_path):
     assert guard.find(tmp_path) is None
 
 
+def test_a_file_from_another_machine_is_no_guard(tmp_path, started):
+    other = subprocess.Popen(["/bin/sleep", "60"], start_new_session=True)
+    started.append(other.pid)
+    (tmp_path / guard.STATE).write_text(json.dumps({"pid": other.pid, "ends": time.time() + 3600}))
+    assert guard.find(tmp_path) is None
+    started.append(guard.start(tmp_path, 5, ["true"]).pid)
+    assert guard.find(tmp_path) is not None
+
+
 def test_downloads_count_as_something_and_logs_do_not(tmp_path):
     long_ago = time.time() - 100
     idle = guard.Idle(tmp_path, 50, long_ago)
@@ -178,6 +187,9 @@ def test_the_first_program_of_the_machine_is_the_timer():
     assert asked["entrypoint"][0] == "timeout"
     assert asked["cmd"][0].endswith("exec sleep infinity")
     assert asked["restarts"] == {"policy": "NEVER", "terminateOnExit": True}
+    assert not asked["startSsh"], "that would need a key in the account"
+    assert "$PUBLIC_KEY" in asked["cmd"][0]
+    assert "FILL IN" in asked["env"]["PUBLIC_KEY"]
     assert "FILL IN" in asked["stopAt"], "Runpod refuses it until somebody has set it"
 
 
@@ -191,3 +203,31 @@ def test_the_run_names_every_candidate_once():
     script = (MACHINE / "run.sh").read_text(encoding="utf-8")
     halves = re.findall(r"^(?:first|second)=\((.*)\)$", script, re.MULTILINE)
     assert " ".join(halves).split() == list(servers.load())
+
+
+@pytest.mark.parametrize("trial", [False, True])
+def test_the_run_goes_on_after_a_failure(tmp_path, trial):
+    """With programs that only write down how they were called. The first model fails."""
+    for name, does in {
+        "bench/candidates.toml": "",
+        "bench/guard.py": "",
+        "bench/machine/prepare.sh": "#!/bin/sh\n",
+        ".venv/bin/python": '#!/bin/sh\necho "$*" >> called\n[ "$3 $4" != "model holo-3.1-4b" ]\n',
+    }.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(does)
+        (tmp_path / name).chmod(0o755)
+    chosen = {"MODELS": "holo-3.1-4b voxtral-mini-realtime"} if trial else {}
+    done = subprocess.run(  # noqa: S603
+        ["/bin/bash", str(MACHINE / "run.sh"), "out", "v", "50", *(["--quick"] if trial else [])],
+        cwd=tmp_path, env={"PATH": os.environ["PATH"], **chosen}, capture_output=True, text=True, timeout=60,
+    )  # fmt: skip
+    called = [line.split()[2:] for line in (tmp_path / "called").read_text().splitlines()]
+    assert called[0] == ["voices", "--voices", "v"], "wrong voices are noticed before anything is downloaded"
+    names = chosen["MODELS"].split() if trial else list(servers.load())
+    assert [c[1] for c in called if c[0] == "model"] == names
+    assert sum(c[0] == "decide" for c in called) == len(names)
+    assert all(("--quick" in c) == trial for c in called if c[0] == "model")
+    assert "NOT ALL OF IT: holo-3.1-4b" in done.stdout
+    assert "MEASURED voxtral-mini-realtime" in done.stdout
+    assert "DONE" in done.stdout

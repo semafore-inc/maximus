@@ -135,6 +135,14 @@ def test_voices_are_made_by_a_command(tmp_path, capsys):
     assert "clips" in capsys.readouterr().out
 
 
+def test_voices_are_only_checked_without_an_engine(tmp_path, capsys):
+    assert main(["voices", "--voices", str(tmp_path / "no")]) == 2
+    assert main(["voices", "--engine", "tones", "--voices", str(tmp_path / "v")]) == 0
+    before = {p: p.stat().st_mtime_ns for p in (tmp_path / "v").iterdir()}
+    assert main(["voices", "--voices", str(tmp_path / "v")]) == 0
+    assert before == {p: p.stat().st_mtime_ns for p in (tmp_path / "v").iterdir()}
+
+
 def test_ctrl_c_is_not_an_accident(monkeypatch, tmp_path, capsys):
     def stop(_):
         raise KeyboardInterrupt

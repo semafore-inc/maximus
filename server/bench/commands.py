@@ -36,8 +36,12 @@ def add(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     get = commands.add_parser("fetch", help="download the models before anything is timed")
     _which(get)
 
-    speak = commands.add_parser("voices", help="make the sound files for the speech models")
-    speak.add_argument("--engine", choices=("kokoro", "espeak", "tones"), required=True)
+    speak = commands.add_parser("voices", help="make the sound files for the speech models, or check them")
+    speak.add_argument(
+        "--engine",
+        choices=("kokoro", "espeak", "tones"),
+        help="what makes them. Without it, they are only checked",
+    )
     speak.add_argument("--voices", type=Path, required=True, help="the folder for them")
 
     one = commands.add_parser("model", help="measure one model, or go on where it stopped")
@@ -128,7 +132,7 @@ def _unsound(folder: Path) -> list[str]:
 
 
 def _voices(args: argparse.Namespace) -> int:
-    clips = voices.make(args.voices, args.engine)
+    clips = voices.make(args.voices, args.engine) if args.engine else voices.load(args.voices)
     print(f"{len(clips)} clips, {sum(c.ms for c in clips) / 60000:.1f} minutes")
     wrong = _unsound(args.voices)
     print("\n".join(wrong) or "No file is broken. Whether the words are right was not checked.")
