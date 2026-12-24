@@ -174,11 +174,9 @@ impl Asks {
     fn raise(&mut self, now: u64, typed: bool, finished: bool) {
         // Only speech is still being said when it is raised.
         let on_purpose = finished;
-        if !self.shows_screen() {
-            self.unreachable |= self.silence >= REQUEST_IDLE_MS;
-            if on_purpose || self.unreachable {
-                self.silence = 0;
-            }
+        self.unreachable |= !self.is_open() && self.silence >= REQUEST_IDLE_MS;
+        if self.unreachable && !self.shows_screen() || on_purpose && !self.wants_screen() {
+            self.silence = 0;
         }
         self.asks.push(Ask {
             begun: now,

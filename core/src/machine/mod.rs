@@ -244,6 +244,7 @@ impl Core {
             if !self.asks.is_open() {
                 self.denied.clear();
             }
+            self.note_silence();
             self.refresh();
         }
         Value::Array(std::mem::take(&mut self.out)).to_string()

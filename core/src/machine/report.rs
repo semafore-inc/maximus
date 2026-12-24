@@ -158,11 +158,10 @@ impl Core {
         let heard = self.heard.as_ref().filter(|(ask, _)| self.asks.is_unsettled(Some(*ask)));
         let task = self.task.as_ref().filter(|t| t.state != TaskState::Finished).map_or("", |t| t.title.as_str());
         let title = heard.map(|(_, title)| title.as_str()).filter(|title| !title.is_empty());
-        let is_unreachable = self.unreachable || (!self.asks.is_open() && self.is_silent());
         let text = match () {
             () if self.names_used_up() => RESTART,
-            () if is_unreachable && self.ask_again => UNREACHABLE_ASK_AGAIN,
-            () if is_unreachable => UNREACHABLE,
+            () if self.unreachable && self.ask_again => UNREACHABLE_ASK_AGAIN,
+            () if self.unreachable => UNREACHABLE,
             () if self.ask_again => ASK_AGAIN,
             () if title.is_some() => title.unwrap_or_default(),
             () if self.reply.is_empty() => task,

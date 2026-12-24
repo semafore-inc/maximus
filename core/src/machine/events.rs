@@ -101,14 +101,18 @@ impl Core {
         self.control("stop");
     }
 
+    /// A request that closed after a long silence shows that nobody is there. Called whenever one may have closed.
+    pub(super) fn note_silence(&mut self) {
+        self.unreachable |= !self.asks.is_open() && self.is_silent();
+    }
+
     /// Something new was asked for, so the server may propose steps. The request that was open before stays open.
     fn before_asking(&mut self, on_purpose: bool) {
-        if !self.shows_screen() {
-            self.unreachable |= self.is_silent();
-            // Words do not hide that the server went silent. They have no part in the silence if they show no screen.
-            if on_purpose || self.unreachable {
-                self.silent_ms = 0;
-            }
+        self.note_silence();
+        // Words do not hide that the server went silent. They have no part in the silence if they show no screen.
+        let shows_none = self.unreachable && !self.shows_screen();
+        if shows_none || (on_purpose && !self.silence_counts()) {
+            self.silent_ms = 0;
         }
         self.ask_again = false;
         if on_purpose {

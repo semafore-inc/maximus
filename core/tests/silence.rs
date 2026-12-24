@@ -385,3 +385,56 @@ fn the_person_is_told_when_their_words_got_no_answer() {
     let effects = app.wait();
     assert!(screen_goes_off(&effects) && !told(&effects));
 }
+
+#[test]
+fn text_typed_without_a_connection_has_its_own_time() {
+    // The server had been silent for nearly the whole limit when the connection was lost.
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.now += 65_000;
+    app.send(json!({"event":"connection","up":false}));
+    app.typed("hello?");
+    assert!(screen_goes_on(&app.send(json!({"event":"connection","up":true}))));
+    let start = app.now;
+    assert!(!has(&tick(&mut app, start + 9_999), "capture"));
+    // Words that are only spoken without one get what was left.
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.now += 65_000;
+    app.send(json!({"event":"connection","up":false}));
+    app.send(json!({"event":"speech","state":"started"}));
+    app.send(json!({"event":"connection","up":true}));
+    let start = app.now;
+    assert!(screen_goes_off(&tick(&mut app, start + 5_000)));
+}
+
+#[test]
+fn a_longer_limit_does_not_bring_an_unreachable_server_back() {
+    let mut app = dead();
+    app.send(json!({"event":"settings","settings":{"request_idle_ms":120_000}}));
+    assert!(!has(&app.send(json!({"event":"speech","state":"started"})), "capture"));
+}
+
+#[test]
+fn words_that_go_on_after_ignored_end_like_a_silence() {
+    // There is nothing left that the server could answer, and it is not asked for the screen without an end.
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.task(1, 1, "ignored");
+    app.now += 61_000;
+    assert!(screen_goes_off(&app.send(json!({"event":"speech","state":"ended"}))));
+    assert!(!has(&app.send(json!({"event":"speech","state":"started"})), "capture"));
+    assert!(screen_goes_on(&app.task(1, 1, "listening")));
+}
+
+#[test]
+fn every_text_has_its_own_time_while_the_person_speaks_on() {
+    let mut app = dead();
+    app.send(json!({"event":"speech","state":"started"}));
+    for n in 0..10 {
+        assert!(screen_goes_on(&app.typed("hello?")), "{n}");
+        let start = app.now;
+        assert!(!has(&tick(&mut app, start + 9_999), "capture"), "{n}");
+        assert!(screen_goes_off(&tick(&mut app, start + 10_000)), "{n}");
+    }
+}

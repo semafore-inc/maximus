@@ -74,7 +74,11 @@ seconds, until the person types or presses Resume. That holds whatever noise the
 lost, and even if speech never ends. Each `typed` or `resume` while `capture` is off gives at most 70 seconds more.
 
 The server must answer every new `ask` at once, without waiting for a picture, because there may be none until it does.
-`listening` is enough if it does not know yet what the words mean.
+`listening` is enough if it does not know yet what the words mean, except for an `ask` whose end it never got, see
+"Lost and unsent" below.
+
+If somebody speaks on for `request_idle_ms` after `ignored`, there is no unsettled `ask` that the server could report
+on. It then counts as unreachable too, until it answers the next words.
 
 **The current task** is the one that `working` or `asking` last named, with its `rev` and `ask`.
 
