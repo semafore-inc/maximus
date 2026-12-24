@@ -171,6 +171,36 @@ def test_a_no_covers_the_same_step(then, second):
     assert len(here.trace.effects("approval_show")) == 1
 
 
+def coughs(answer):
+    """Somebody coughs after the no. The server answers it, and sends the same step for the words before it."""
+
+    async def story(s):
+        s.person.type("send it")
+        await s.until(lambda: s.mac.question, what="the question")
+        s.person.answer(False)
+        s.person.make_noise()
+        await asyncio.sleep(0.3)
+        sign(s)
+        await s.until(lambda: s.mac.question or "a2" in results(s))
+
+    lines = {
+        ("maximus.typed", 1): lambda s: [task(s), action(s, "a1", label="Send")],
+        ("maximus.control", 2): answer,
+        SIGN: lambda s: [action(s, "a2", label="Send", ask=1)],
+    }
+    return go(lines, story)
+
+
+@pytest.mark.parametrize("state", [None, "listening", "ignored"])
+def test_a_cough_does_not_lift_a_no(state):
+    here = coughs(lambda s: [task(s, state=state)] if state else [])
+    assert reasons(here)["a2"] == "already_denied"
+
+
+def test_words_that_the_server_takes_lift_a_no():
+    assert len(coughs(lambda s: [task(s)]).trace.effects("approval_show")) == 2
+
+
 @pytest.mark.parametrize(
     ("then", "second"),
     [

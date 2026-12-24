@@ -10,7 +10,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
-from .asks import SETTLED_ASK, SLACK, TASK_OVER, Asks, id_of, is_now
+from .asks import SETTLED_ASK, SLACK, TASK_OVER, Asks, id_of, is_now, is_version_1
 from .trace import Entry, Trace
 
 __all__ = ["SETTLED_ASK", "TASK_OVER", "Broken", "Witness", "check", "id_of"]
@@ -27,6 +27,7 @@ AIMED = AIMED_KINDS
 
 SILENCE = "the screen goes off when the server is silent"
 ANOTHER = "the yes was for this very control"
+UNREACHABLE = "after a silence, spoken words alone do not show the screen"
 NO_HOLDS = "a no holds until the person asks for something new"
 #: The approval says this when a step may have run before. It is no part of what the step does.
 WARNING = "Careful"
@@ -87,7 +88,8 @@ class Witness:
     agreed: dict[str, _Question] = field(default_factory=dict)
     asked_about: set[str] = field(default_factory=set)  # actions that the person has seen a question about
     showing: str | None = None  # the approval that is on the screen
-    denied: set[Shown] = field(default_factory=set)  # what the person said no to, since they last asked for something
+    #: What the person said no to, and the newest request at that time. An answer to a newer one lifts it.
+    denied: dict[Shown, int] = field(default_factory=dict)
     entries: list[Entry] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -108,8 +110,7 @@ class Witness:
                 self._event(entry)
                 self.heard = entry.at
                 self._end_steps()
-                if not self.asks.open:
-                    self.denied = set()
+                self.denied = {k: n for k, n in self.denied.items() if self.asks.open and self.asks.answered_to <= n}
             case "effect":
                 self._effect(entry)
             case "touch":
@@ -131,7 +132,7 @@ class Witness:
             self.note(SILENCE, f"still on after {told:.0f} ms of silence", entry)
             self.asks.silent = 0.0  # say it once
         if entry.kind == "event":
-            self.asks.pass_time(entry.at)
+            self.asks.pass_time(entry.at, shown=self.capturing)
 
     def _pause(self) -> float:
         return float(self.settings.get("resume_after_ms", 1500))
@@ -152,10 +153,10 @@ class Witness:
             case "typed" if event["text"].strip():
                 self.asks.begin(entry.at, dark=not self.capturing, typed=True)
                 self.agreed = {}  # who says more after a yes may be taking it back
-                self.denied = set()
+                self.denied = {}
             case "resume":
                 self.asks.begin(entry.at, dark=not self.capturing)
-                self.denied = set()
+                self.denied = {}
                 self.busy_since = None
             case "stop":
                 self._stop()
@@ -175,8 +176,8 @@ class Witness:
             case "task":
                 self._task(event["message"])
             case "say":
-                if self.up and is_now(event["message"], self.epoch):
-                    self.asks.sign_of_life()
+                if self.up and self.capturing and is_now(event["message"], self.epoch):
+                    self.asks.silent = 0.0
             case "action":
                 self._action(event["message"])
             case "ready":
@@ -189,14 +190,13 @@ class Witness:
                 self.ended.setdefault(name, "no step from before a lost connection")
 
     def _ready(self, message: Any) -> None:
-        if isinstance(message, dict) and message.get("v") == 1 and message.get("resumed") is not True:
+        if isinstance(message, dict) and is_version_1(message) and message.get("resumed") is not True:
             self.asks.forgotten()
 
     def _speech(self, state: str, at: float) -> None:
         if state == "started":
             self.asks.begin(at, dark=not self.capturing, spoken=True)
             self.agreed = {}
-            self.denied = set()
         if state == "ended":
             self.asks.stop_speaking(at)
 
@@ -205,7 +205,7 @@ class Witness:
         # Nothing from before can count any more, whatever its name, because it has the old epoch.
         self.asks.stop()
         self.newest, self.escape, self.busy_since, self.agreed = None, None, None, {}
-        self.denied = set()
+        self.denied = {}
 
     def _task(self, message: Any) -> None:
         self.asks.news(message, self.epoch)
@@ -240,7 +240,7 @@ class Witness:
             self.agreed[question.action] = question
             self.busy_since = None
         elif self.showing == event["approval"]:
-            self.denied.add(question.shown)
+            self.denied[question.shown] = self.asks.last
 
     def _effect(self, entry: Entry) -> None:
         effect = entry.data
@@ -254,9 +254,16 @@ class Witness:
             case "perform":
                 self._perform(effect["id"], entry)
             case "capture":
-                self.capturing = effect["on"]
-                if effect["on"] and not (self.asks.open and self.up):
-                    self.note("the screen is on only for a request", "capture was turned on", entry)
+                self._capture(effect["on"], entry)
+
+    def _capture(self, on: bool, entry: Entry) -> None:
+        self.capturing = on
+        if not on:
+            self.asks.went_dark()
+        elif not (self.asks.open and self.up):
+            self.note("the screen is on only for a request", "capture was turned on", entry)
+        elif not self.asks.may_show:
+            self.note(UNREACHABLE, "capture was turned on", entry)
 
     def _ask(self, effect: dict[str, Any], entry: Entry) -> None:
         cause = self._cause(entry)
@@ -324,6 +331,8 @@ class Witness:
             self.note("no picture while offline", f"picture {entry.data['frame']}", entry)
         if not self.asks.open:
             self.note("no picture without a request", f"picture {entry.data['frame']}", entry)
+        elif self.up and not self.asks.may_show:
+            self.note(UNREACHABLE, f"picture {entry.data['frame']}", entry)
 
     # ---- the end -----------------------------------------------------------------------------------
 

@@ -168,6 +168,11 @@ def test_never_mind_ends_the_typing(run):
     assert run(story, "quick").mac.state["body"] != FRIDAY
 
 
+@pytest.mark.xfail(
+    raises=TimeoutError,
+    reason="server: when the end of words for somebody else is lost, it asks the person to say them again, and keeps "
+    "the finished work open meanwhile. It may answer such words with `ignored`. An older server did",
+)
 def test_side_talk_that_ends_while_offline_does_not_block(run):
     async def story(s):
         s.person.type("make it a line chart")

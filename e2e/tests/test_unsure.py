@@ -28,6 +28,25 @@ def states(here):
 # ---- a sentence without its end ---------------------------------------------------------------------
 
 
+@pytest.mark.xfail(
+    raises=AssertionError,
+    reason="server: when every word of a sentence was lost with the connection, it takes the next sentence for that "
+    "one. The work gets the number of the lost sentence, and the new `ask` is answered with `ignored`",
+)
+def test_work_is_not_reported_under_the_number_of_a_lost_sentence():
+    async def story(s):
+        s.when(event("speech", state="started"), s.stall)
+        await s.person.say(CUT, word_ms=80)
+        s.mac.link.lose()
+        await s.reconnect()
+        await s.person.say("make it a bar chart", word_ms=80)
+        await s.finished(20)
+
+    with serve("good") as server:
+        here = play(server, story)
+    assert {e.data["message"]["ask"] for e in here.trace.events("action")} == {2}
+
+
 async def nothing(s):
     """The rest simply never comes."""
 
@@ -240,12 +259,6 @@ def test_never_mind_right_after_the_request_closes_it(run):
     assert run(story, settings={"request_wait_ms": 2000}).mac.state["type"] == "Table"
 
 
-@pytest.mark.xfail(
-    raises=TimeoutError,
-    reason="server: it reports the work on the second request under the number of `never mind`, which is being said "
-    "already. Then it answers `never mind` with `ignored`, and the second request never gets an end. The screen stays "
-    "on until `request_idle_ms`, a minute",
-)
 def test_never_mind_while_the_step_runs_closes_the_request_before_it(run):
     async def story(s):
         for words in ("turn it red", "open the meeting notes", "never mind"):
@@ -307,11 +320,6 @@ def test_a_picture_from_just_before_the_result_can_prove_the_step(run):
 # ---- words that are cut off for good ----------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    reason="server: after the reconnection it says `working` and sends a step for the words that were cut off, two "
-    "seconds before it asks for them again. Contract: it may not say from when on the server has to know this",
-)
 def test_nothing_is_done_for_words_after_their_end_was_lost(run):
     """The person stops speaking while the connection is down. The server cannot know what else they said."""
 

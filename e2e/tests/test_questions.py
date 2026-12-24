@@ -128,6 +128,25 @@ def test_a_stubborn_model_does_not_ask_again_after_a_no():
     assert here.mac.state["sent"] == ()
 
 
+@pytest.mark.parametrize("busy", [False, True], ids=["after the answer", "with the next answer"])
+def test_a_cough_after_a_no_does_not_ask_again(busy):
+    """The same with the real server and a model that wants to press Send whatever it is told."""
+
+    async def story(s):
+        await asked(s)
+        s.person.answer(False)
+        for number in range(4):
+            await asyncio.sleep(0.05 if busy else 0.6)
+            s.person.make_noise()
+            s.mac.change({**s.mac.state, "chosen": desktop.FILES[number]})
+            await asyncio.sleep(0.6)
+
+    with serve(Stubborn()) as server:
+        here = play(server, story)
+    assert len(questions(here)) == 1
+    assert here.mac.state["sent"] == ()
+
+
 def test_new_words_after_a_no_may_ask_again():
     async def story(s):
         await says_no(s)

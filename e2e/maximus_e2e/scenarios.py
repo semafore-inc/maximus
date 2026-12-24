@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from . import chance
 from .hostile import Anything, serve_hostile
 from .mac import MacOptions
-from .run import RuleBroken, stage
+from .run import STALL, RuleBroken, stage
 from .server_rules import HALF
 from .serving import Server, serve
 from .trace import Trace
@@ -40,19 +40,8 @@ class Outcome:
     known: str = ""  # the fault that it met, if a test is expected to fail because of it
 
 
+LOST_SENTENCE = "the server gives the work for a sentence the number of one that was lost before it"
 STOPPED_EARLY = "words of a sentence that Stop had ended before its first word"
-
-
-WRONG_NUMBER = "work under the number of a never mind that is then ignored"
-
-
-def _known_hang(trace: Trace) -> str:
-    """Which known fault explains that the request never closed. Empty if none does."""
-    news = [e.data["message"] for e in trace.events("task")]
-    worked = {m.get("ask") for m in news if m.get("state") == "working"}
-    ignored = {m["ask"] for m in news if m.get("state") == "ignored"}
-    named = {m.get("ask") for m in news}
-    return WRONG_NUMBER if any(ask - 1 not in named for ask in worked & ignored) else ""
 
 
 def _known_break(error: RuleBroken, trace: Trace) -> str:
@@ -73,7 +62,30 @@ def _known_break(error: RuleBroken, trace: Trace) -> str:
                 if stopped:
                     return STOPPED_EARLY
                 speaking = False  # the server has heard of this sentence, so Stop ends it there as well
-    return ""
+    return LOST_SENTENCE if _swapped(trace) else ""
+
+
+def _swapped(trace: Trace) -> bool:
+    """Whether work was reported for a sentence of which no word arrived, after a later sentence had begun."""
+    newest, silent, lost, stalled = 0, False, set[int](), False
+    for entry in trace:
+        data = entry.data
+        if entry.kind == "person" and data["does"] == STALL:
+            stalled = True
+        elif entry.kind == "link" and data["up"]:
+            stalled = False
+        elif entry.kind == "sent" and data["track"] == "maximus.control" and data["payload"].get("event") == "asked":
+            if data["payload"]["ask"] > newest:
+                newest, silent = data["payload"]["ask"], True
+        elif entry.kind == "sent" and data["track"] == "maximus.words" and silent:
+            silent = False
+            if stalled:
+                lost.add(newest)
+        elif entry.kind == "event" and data["event"] == "task" and isinstance(data["message"], dict):
+            message = data["message"]
+            if message.get("state") == "done" and message.get("ask") in lost and message["ask"] < newest:
+                return True
+    return False
 
 
 async def _one(server: Server, what: chance.Script) -> Outcome:
@@ -87,8 +99,7 @@ async def _one(server: Server, what: chance.Script) -> Outcome:
         return Outcome(what.number, what.server, str(error), known=known)
     except Exception as error:
         notes = " ".join(getattr(error, "__notes__", []))
-        known = _known_hang(here.trace) if isinstance(error, TimeoutError) and here is not None else ""
-        return Outcome(what.number, what.server, f"{type(error).__name__}: {error} {notes}", known=known)
+        return Outcome(what.number, what.server, f"{type(error).__name__}: {error} {notes}")
     trace = here.trace
     counts = (len(trace.of("touch")), len(trace.events("performed")), len(trace.effects("approval_show")))
     return Outcome(what.number, what.server, "", *counts, len(trace.of("picture")))

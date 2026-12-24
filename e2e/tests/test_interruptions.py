@@ -67,7 +67,7 @@ def test_a_lost_connection_at_every_stage(run, stage):
         s.when(stages()[stage], cut)
         await talk(s, 25)
         await returning
-        await s.finished(25)
+        await s.finished_with(REQUEST)
 
     here = run(story)
     assert here.mac.resumed
@@ -97,7 +97,7 @@ def test_a_stalled_connection_that_only_one_side_notices(run, stage):
         s.when(stages()[stage], stall)
         await talk(s, 25)
         await returning
-        await s.finished(25)
+        await s.finished_with(REQUEST)
 
     here = run(story)
     assert here.mac.resumed

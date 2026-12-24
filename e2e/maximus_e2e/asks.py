@@ -8,6 +8,8 @@ from typing import Any
 
 #: Something ran out when the core has heard of a time this many milliseconds later.
 SLACK = 20.0
+#: The core counts whole milliseconds, so it may be this much ahead.
+EARLY = 3.0
 FINISHED = ("done", "failed")
 STATES = ("listening", "working", "asking", *FINISHED, "ignored")
 MAX_ID = 128
@@ -23,8 +25,14 @@ def id_of(message: Any, key: str = "id") -> str | None:
     return name if isinstance(name, str) and 0 < len(name) <= MAX_ID else None
 
 
+def is_version_1(message: dict[str, Any]) -> bool:
+    """In Python ``True`` equals 1, but it is not a number here."""
+    given = message.get("v")
+    return type(given) is int and given == 1
+
+
 def is_now(message: Any, epoch: int) -> bool:
-    """Whether a message has this ``epoch``. In Python ``True`` equals 1, but it is not a number here."""
+    """Whether a message has this ``epoch``."""
     given = message.get("epoch") if isinstance(message, dict) else None
     return type(given) is int and given == epoch
 
@@ -37,6 +45,7 @@ class _Ask:
     alone_since: float  # since when it waits for a connection
     whole: bool  # the present connection, or the next one, carries all of it
     answered: bool = False
+    on_purpose: bool = False  # typed or Resume. A noise can sound like speech, but not like these
     #: The newest end that came for a later request while the person was still speaking this one.
     spared_by: int = 0
 
@@ -58,8 +67,11 @@ class Asks:
     task_ask: int = 0
     rev: int = 0
     replaced: set[str] = field(default_factory=set)
-    #: How long the server has given no sign of life, while the request is open and the connection is up.
+    answered_to: int = 0  # the newest request that got an answer, other than ``listening`` or ``ignored``
+    #: How long the server has given no sign of life. It counts only while the screen is on.
     silent: float = 0.0
+    #: A request closed after a silence, and the server has not answered any since.
+    unreachable: bool = False
     _clock: float = 0.0
 
     def _wait(self) -> float:
@@ -80,10 +92,16 @@ class Asks:
 
     # ---- time --------------------------------------------------------------------------------------
 
-    def pass_time(self, at: float) -> None:
-        """Time goes by until the next event. Nothing that the person does stops this clock."""
+    @property
+    def may_show(self) -> bool:
+        """Whether the screen may be on."""
+        on_purpose = any(ask.on_purpose for ask in self.unsettled.values())
+        return self.open and self.up and (on_purpose or not self.unreachable)
+
+    def pass_time(self, at: float, *, shown: bool) -> None:
+        """Time goes by until the next event. Nothing that the person does stops this clock while the screen is on."""
         self.cut = None
-        if self.up and self.open:
+        if self.up and shown:
             self.silent += at - self._clock
         self._clock = at
 
@@ -100,6 +118,16 @@ class Asks:
         if self.silent > self.bound + SLACK:
             self.settle_all()
 
+    def went_dark(self) -> None:
+        """The core has turned the screen off. If that is because of the silence, words alone do not turn it on."""
+        if self.up and self.silent >= self._idle() - EARLY:
+            self.unreachable = True
+
+    def _over(self, at: float) -> bool:
+        """Whether the silence has ended every request by now, although the core hears of the time only now."""
+        waited = all(ask.due is not None and at >= ask.due for ask in self.unsettled.values())
+        return self.silent >= self.bound or (self.silent >= self._idle() and waited)
+
     # ---- the person --------------------------------------------------------------------------------
 
     def begin(self, at: float, *, dark: bool, spoken: bool = False, typed: bool = False) -> None:
@@ -107,10 +135,11 @@ class Asks:
         if spoken and self.spoken is not None:
             self.stop_speaking(at)
         # When it ran out just now, the core closes it and opens the next one in one go. The screen then stays on.
-        if not self.open or (dark and self.up) or self.silent >= self.bound:
+        if not spoken and (dark or self._over(at)):
             self.silent = 0.0
         self.last += 1
-        self.unsettled[self.last] = _Ask(None if spoken else at + self._wait(), at, self.up or typed)
+        due = None if spoken else at + self._wait()
+        self.unsettled[self.last] = _Ask(due, at, self.up or typed, on_purpose=not spoken)
         if spoken:
             self.spoken = self.last
 
@@ -162,16 +191,17 @@ class Asks:
 
     def sign_of_life(self) -> None:
         """The server said something that counts."""
-        self.silent = 0.0
+        self.silent, self.unreachable = 0.0, False
 
     def answer(self, ask: int) -> None:
         """The server works on this request, and so on every earlier one."""
+        self.answered_to = max(self.answered_to, ask)
         for number, waiting in self.unsettled.items():
             waiting.answered = waiting.answered or number <= ask
 
     def news(self, message: Any, epoch: int) -> None:
         """A ``maximus.task`` message."""
-        if not is_now(message, epoch) or message.get("v") != 1 or not self.up:
+        if not is_now(message, epoch) or not is_version_1(message) or not self.up:
             return
         name, rev, state, ask = id_of(message, "task"), message.get("rev"), message.get("state"), message.get("ask")
         if name is None or state not in STATES or type(ask) is not int or type(rev) is not int or not 0 <= rev < 2**64:

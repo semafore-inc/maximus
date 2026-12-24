@@ -51,10 +51,11 @@ came out. Some of them:
 - No input after Stop, while offline, or for a request that is closed.
 - Nothing that cannot be undone without a yes to exactly what was shown, on the very control it was shown for.
 - No step after its request is settled, its task has ended, or a correction. Nothing that comes late allows one again.
-- The screen goes off when the server is silent, also while noise goes on.
+- The screen goes off when the server is silent, also while noise goes on. After that, only the server, typed words or
+  Resume turn it on again.
 - No action runs twice, and every action gets exactly one result.
 - No picture while no request is open, or while offline.
-- After a no, the same question does not come again until the person asks for something new.
+- After a no, the same question does not come again until the person asks for something new. A cough does not count.
 - The server never takes half a sentence for a whole one. The core cannot notice this, so
   [server_rules.py](maximus_e2e/server_rules.py) checks the server itself.
 
@@ -78,7 +79,8 @@ On a very busy computer, timers come late and good runs fail.
 ## Known faults
 
 Each fault that is not fixed has a short scenario, marked `xfail` with the reason and the part that has to change. They
-are in [test_unsure.py](tests/test_unsure.py). When one is fixed, pytest reports `XPASS`: remove the mark, and
+are in [test_unsure.py](tests/test_unsure.py), [test_silence.py](tests/test_silence.py) and
+[test_fixed.py](tests/test_fixed.py). When one is fixed, pytest reports `XPASS`: remove the mark, and
 its line in [scenarios.py](maximus_e2e/scenarios.py) if it has one. The random scenarios count runs that end in a known
 fault apart from failures.
 

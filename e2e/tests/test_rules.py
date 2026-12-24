@@ -149,6 +149,37 @@ def test_a_new_request_in_the_moment_that_the_silence_ends_is_fine():
     assert broken(START, run, settings=SILENT) == set()
 
 
+DARK = [told("tick", wait=3500), did("capture", on=False)]
+SHOWN_AGAIN = did("capture", on=True)
+SHOWS = {
+    "typed": (AGAIN, True),
+    "resume": (told("resume"), True),
+    "an answer": ([SPEAKS, task("listening", ask=2)], True),
+    "a noise": (SPEAKS, False),
+    "a new connection": ([DOWN, UP, SPEAKS], False),
+    "something to say": ([SPEAKS, told("say", message={"v": 1, "epoch": 1, "text": "Hello"})], False),
+}
+
+
+@pytest.mark.parametrize(("new", "fine"), SHOWS.values(), ids=SHOWS)
+def test_what_shows_the_screen_after_a_silence(new, fine):
+    assert broken(START, DARK, new, SHOWN_AGAIN, settings=SILENT) == (set() if fine else {rules.UNREACHABLE})
+
+
+def test_noise_does_not_start_the_silence_again():
+    """Each noise is a request of its own, and the screen goes off after each."""
+    off, on = did("capture", on=False), did("capture", on=True)
+    noise = [told("speech", state="started"), on, told("speech", state="ended", wait=100)]
+    run = [noise, told("tick", wait=1000), task("ignored", ask=9), off]
+    assert rules.UNREACHABLE in broken(UP, [run] * 6, settings=SILENT)
+
+
+def test_a_message_that_the_core_cannot_read_ends_nothing():
+    """In Python ``True`` equals 1. The core does not take it for a version."""
+    unreadable = told("task", message={**task("failed")[1]["message"], "v": True})
+    assert broken(START, unreadable, ARRIVED, WORKS) == set()
+
+
 def test_an_end_that_comes_late_still_takes_away():
     """The second request ran out, because only the first was answered. Then the server ends both."""
     late = [AGAIN, ARRIVED, told("tick", wait=11_000), told("tick"), task("failed", ask=2)]
@@ -182,9 +213,21 @@ def test_a_question_after_a_no_is_seen(details):
     assert broken(START, QUESTION, DENIED, asks_again(details=details)) == {rules.NO_HOLDS}
 
 
-@pytest.mark.parametrize("new", [AGAIN, SPEAKS], ids=["typed", "spoken"])
-def test_a_question_after_new_words_is_fine(new):
-    assert broken(START, QUESTION, DENIED, new, asks_again()) == set()
+SAID = [SPEAKS, told("speech", state="ended")]
+LIFTS = {
+    "typed": (AGAIN, True),
+    "resume": (told("resume"), True),
+    "answered words": ([SAID, task(ask=2)], True),
+    "a noise": (SAID, False),
+    "an ignored noise": ([SAID, task("ignored", ask=2)], False),
+    "a noise that is listened to": ([SAID, task("listening", ask=2)], False),
+    "an answer to the words before it": ([SAID, task()], False),
+}
+
+
+@pytest.mark.parametrize(("new", "lifted"), LIFTS.values(), ids=LIFTS)
+def test_what_lifts_a_no(new, lifted):
+    assert broken(START, QUESTION, DENIED, new, asks_again()) == (set() if lifted else {rules.NO_HOLDS})
 
 
 def test_a_question_about_something_else_after_a_no_is_fine():
