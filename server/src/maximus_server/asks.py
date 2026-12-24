@@ -30,10 +30,20 @@ class _Ask:
     ours: bool | None = None
     over: bool = False  # heard to its end
     lost: bool = False  # its end is missing
+    cut: bool = False  # it was cut off, but there was no work to hold. It gets no ``listening``
+    noise: float | None = None  # when ``utterance`` was last heard, if it has said nothing but "um" so far
 
     @property
     def silent(self) -> bool:
-        return self.utterance is None and not self.over and not self.lost
+        return (self.utterance is None or self.noise is not None) and not self.over and not self.lost
+
+    def expires(self, patience: float, silence: float) -> float:
+        """When this speech counts as a noise, if no words come."""
+        return (
+            self.opened + patience
+            if self.noise is None
+            else max(self.opened + patience, self.noise + silence)
+        )
 
 
 @dataclass(frozen=True)
@@ -124,6 +134,17 @@ class Asks:
         newest = max((n for n in said if not self.is_settled(n)), default=0)
         return newest if newest > max(self._sent, self._noticed) else None
 
+    def unexplained(self, since: float) -> tuple[int, float] | None:
+        """The oldest number that the device has heard nothing about, and when it was opened.
+
+        Not one whose end is missing, or that was heard to its end: those are answered in other ways.
+        """
+        after = max(self._sent, self._noticed, self._ended)
+        open_ones = {n: a for n, a in self._numbers.items() if a.opened > since and not a.over}
+        waiting = (n for n, a in open_ones.items() if not (a.lost or a.cut or a.ours is False))
+        first = min((n for n in waiting if n > after and n not in self._ignored), default=None)
+        return None if first is None else (first, self._numbers[first].opened)
+
     def is_alone(self, number: int | None) -> bool:
         """Whether the device has given no newer number, and waits for nothing on an earlier one."""
         earlier = (n for n, ask in self._numbers.items() if n < (number or 0) and ask.ours is not False)
@@ -133,9 +154,10 @@ class Asks:
         """Whether this number was heard to its end."""
         return number in self._numbers and self._numbers[number].over
 
-    def oldest_silent(self) -> float | None:
-        """When the first number that still has no words was opened."""
-        return min((ask.opened for ask in self._numbers.values() if ask.silent), default=None)
+    def next_noise(self, patience: float, silence: float) -> float | None:
+        """When the first number that still has no words expires. See :meth:`expire`."""
+        silent = (ask for ask in self._numbers.values() if ask.silent)
+        return min((ask.expires(patience, silence) for ask in silent), default=None)
 
     def wait_for_number(self, now: float) -> float:
         """How many seconds a step should still wait for the number of the newest words."""
@@ -180,7 +202,8 @@ class Asks:
         silent = [n for n, a in self._numbers.items() if a.utterance is None and not a.over]
         fresh = [n for n in silent if not self._numbers[n].lost]
         mine = [min(fresh)] if fresh else silent
-        self._put({n: replace(self._numbers[n], utterance=utterance, lost=False) for n in mine})
+        found = {n: replace(self._numbers[n], utterance=utterance, lost=False, cut=False) for n in mine}
+        self._put(found)
         return bool(mine)
 
     def opened(self, number: int, now: float) -> None:
@@ -197,9 +220,31 @@ class Asks:
     def words(self, utterance: str, now: float) -> None:
         """Words of an utterance. The first ones belong to the oldest number that has none."""
         known = self.knows(utterance)
+        self._put({n: replace(self._numbers[n], noise=None) for n in self.numbers_of(utterance)})
         waiting = self._unnumbered is not None and self._unnumbered.utterance == utterance
         if not known and not waiting and not self._claim(utterance):
             self._unnumbered = _Unnumbered(utterance, now)
+
+    def noise(self, utterance: str, now: float, *, final: bool) -> None:
+        """An utterance has said nothing so far. It takes its number, or the next words would get that one.
+
+        Not a number whose speech was cut off: a noise does not make up for that.
+        """
+        fresh = [n for n, a in self._numbers.items() if a.utterance is None and a.silent]
+        mine = self.numbers_of(utterance) or tuple(fresh[:1])
+        said = {n: replace(self._numbers[n], utterance=utterance, noise=now) for n in mine}
+        self._put({n: replace(a, ours=False, over=True) if final else a for n, a in said.items()})
+
+    def unclear(self, utterance: str) -> None:
+        """An utterance ended, and nobody can tell what it asks for, while words before it miss their end.
+
+        It takes its number like a noise. But that is answered with a question, as if its end were missing.
+        """
+        fresh = [n for n, a in self._numbers.items() if a.utterance is None and a.silent]
+        for number in self.numbers_of(utterance) or tuple(fresh[:1]):
+            self._put(
+                {number: _Ask(self._numbers[number].opened, utterance, ours=True, over=True, lost=True)}
+            )
 
     def goes_on(self, utterance: str, now: float) -> None:
         """An utterance was cut off and goes on. The device may have taken that for new speech."""
@@ -245,7 +290,8 @@ class Asks:
 
     def inherit(self, old: str, new: str) -> None:
         """A sentence that was given up goes on after all, under another name."""
-        mine = {n: replace(a, utterance=new) for n, a in self._numbers.items() if a.utterance == old}
+        mine = {n: a for n, a in self._numbers.items() if a.utterance == old}
+        mine = {n: replace(a, utterance=new, noise=None) for n, a in mine.items()}
         self._put({n: a if self.is_settled(n) else replace(a, over=False) for n, a in mine.items()})
         self.reconsider(new)
 
@@ -267,6 +313,11 @@ class Asks:
         """Whether the end of what was said under this number is missing."""
         return number in self._numbers and self._numbers[number].lost
 
+    @property
+    def has_open_end(self) -> bool:
+        """Whether the end of any request is missing that the device still waits for."""
+        return any(ask.lost and not self.is_settled(n) for n, ask in self._numbers.items())
+
     def may_be_newer(self, number: int | None) -> bool:
         """Whether there are later words, and nobody has decided yet if they are for us."""
         later = (a for n, a in self._numbers.items() if n > (number or 0) and a.utterance is not None)
@@ -276,6 +327,14 @@ class Asks:
     def has_lost_end(self, utterance: str) -> bool:
         """The same for words, whatever their number is."""
         return any(ask.lost for ask in self._numbers.values() if ask.utterance == utterance)
+
+    def cut_silent(self) -> None:
+        """The connection was lost, with nothing to hold. Nobody can say if this speech still goes on."""
+        self._put({n: replace(ask, cut=True) for n, ask in self._numbers.items() if ask.silent})
+
+    def no_sign(self, utterance: str) -> None:
+        """A piece of this speech is missing. Until the person was asked about it, nothing is said."""
+        self._put({n: replace(self._numbers[n], cut=True) for n in self.numbers_of(utterance)})
 
     def lose_end(self, utterance: str) -> None:
         """These words were cut off."""
@@ -310,9 +369,10 @@ class Asks:
         self._numbers = {n: ask for n, ask in self._numbers.items() if n > number or not ask.silent}
         self._put({number: _Ask(0.0, ours=True, over=True)})
 
-    def expire(self, before: float) -> None:
-        """Speech that was opened before this moment and never had words was a noise."""
-        noises = {n: a for n, a in self._numbers.items() if a.silent and a.opened <= before}
+    def expire(self, now: float, patience: float, silence: float) -> None:
+        """Speech that never had words was a noise. Not while somebody still says "um": words may follow."""
+        silent = {n: a for n, a in self._numbers.items() if a.silent}
+        noises = {n: a for n, a in silent.items() if a.expires(patience, silence) <= now}
         self._put({n: replace(ask, ours=False, over=True) for n, ask in noises.items()})
 
     # ---- what the device was told ------------------------------------------------------------

@@ -73,11 +73,12 @@ results ------------------------- -+                                            
 |---|---|
 | [`app.py`](src/maximus_server/app.py) | Connects sessions to [semafore-sdk](https://github.com/semafore-inc/semafore-sdk) and continues them after a lost connection |
 | [`door.py`](src/maximus_server/door.py) | Lets in only those who know the token |
-| [`guests.py`](src/maximus_server/guests.py) | Which sessions came in through the door. No others are served |
+| [`guests.py`](src/maximus_server/guests.py) | The secret names of the sessions that came in through the door. No others are served |
 | [`way_out.py`](src/maximus_server/way_out.py) | The one place that every step and every task message passes before it is sent |
 | [`session.py`](src/maximus_server/session.py), [`work.py`](src/maximus_server/work.py), [`state.py`](src/maximus_server/state.py) | The live loop, and what it remembers |
 | [`proof.py`](src/maximus_server/proof.py) | What a result means, when to check, and how a request ends |
 | [`hearing.py`](src/maximus_server/hearing.py) | Tells more detail from a correction, giving up and side conversation |
+| [`asking.py`](src/maximus_server/asking.py), [`noises.py`](src/maximus_server/noises.py) | Whether words ask for something by themselves, and which sounds are known to be none |
 | [`seeing.py`](src/maximus_server/seeing.py) | Matches "this one" to the picture and the pointer at the moment the word was spoken |
 | [`asks.py`](src/maximus_server/asks.py), [`announcer.py`](src/maximus_server/announcer.py) | Answer every numbered request in time |
 | [`briefing.py`](src/maximus_server/briefing.py), [`conversation.py`](src/maximus_server/conversation.py) | Tell the model only what is new, and never change what it was told |
@@ -112,9 +113,15 @@ Messages between the server and the device follow the [contract](../contract/REA
   what it writes again in its next answer is sent. "Don't open it and delete it" refuses both.
 - **Half a sentence never becomes a whole one.** If the end does not come, because of a lost connection, a gap, silence or
   an empty end, the server asks for it again. That request gets only `asking` or `failed`, and earlier work gets no step
-  either until the person says something new. An empty update, "um", "thanks" or the end of another sentence that was
-  known already is not something new. A whole sentence that began after the unfinished one is. One place checks this for
-  everything that is sent. What an unfinished sentence named, such as deleting, has to be asked for again.
+  either until the person has finished saying something new that itself asks for something: at least two words that are not
+  fillers, or one from a short list of commands, such as "undo". For writing without spaces, the length counts. Nobody can
+  list every noise, so everything else keeps the hold, in any language: "Ähm", "yes", "thanks", a name, or what
+  recognisers make up in a silence. The server then says once more that it did not hear all of it. The price is that a
+  short answer sometimes has to be said again as a sentence. What follows "don't" or "stop" asks for nothing either, so
+  "stop sharing" waits too, while "click stop sharing" does not. Words that may stop the work still count at once. One place
+  checks this for everything that is sent. What an unfinished sentence named, such as deleting, has to be asked for again.
+- **A sentence that nobody finished is forgotten.** Once the question about it has run out, or a whole sentence has taken
+  its place, it is taken out of what the model knows, and so is all that the model made of it. What was really done stays.
 - **Side talk covers only what the model has read.** If the sentence goes on, or gets a "wait", it is read again as a
   whole.
 - **Some steps wait for the end of the sentence,** such as sending, closing or deleting, and everything that presses
@@ -131,7 +138,8 @@ Messages between the server and the device follow the [contract](../contract/REA
   `failed`.
 - **New words get `listening` at once,** before the model or a picture. After a silence the device shows no screen until
   the server has said something. It claims nothing: the words are not shown, and can still be `ignored`. A noise, "um" or
-  "hey" gets no such answer, and neither do words whose end was lost.
+  "hey" gets it after 6 seconds, so that the device does not take the server for unreachable. Words whose end was lost get
+  none.
 - **Nobody waits for ever.** A finished request gets an answer within seconds, even if the model is slow or unsure. If the
   model breaks or falls silent, the request ends as `failed`. While
   a request is open, the server says every 15 seconds that it is still there.

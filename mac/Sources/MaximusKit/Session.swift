@@ -1,0 +1,651 @@
+import CoreGraphics
+import Foundation
+import Observation
+
+/// Maximus's own cursor. It is a drawing, not the person's pointer.
+public struct OwnCursor: Sendable, Equatable {
+    public var point: ScreenPoint
+    public var display: Int
+    public var travelMs: UInt64
+    public var clicks = 0
+}
+
+public struct Drawing: Sendable, Equatable, Identifiable {
+    public let action: Action
+    public var id: String { action.id }
+    static let mostWords = 200
+    public init(action: Action) { self.action = action }
+    /// Its text, up to what one line can show. A server may send 20,000 characters, which take long to lay out.
+    public var words: String { String(String.UnicodeScalarView((action.text ?? "").unicodeScalars.prefix(Self.mostWords))) }
+}
+
+/// Joins the core to the screen, the microphone, the input and the server. It decides nothing about safety: it gives
+/// the core events and carries out the effects in order.
+@MainActor @Observable public final class Session {
+    // What the windows show.
+    public private(set) var bar = BarState.offline
+    public private(set) var barText = "Not connected. Nothing is running"
+    public private(set) var transcript = ""
+    public private(set) var reply = ""
+    public private(set) var approval: Approval?
+    /// The card replaced one for the same step, because what it describes changed.
+    public private(set) var approvalChanged = false
+    /// False for a moment after a card appears, so a press meant for what was there before is not taken as a yes to it.
+    public private(set) var canSayYes = false
+    public private(set) var drawings: [Drawing] = []
+    public private(set) var cursor: OwnCursor?
+    public private(set) var microphone = MicrophoneState.off
+    public private(set) var isCapturing = false
+    public private(set) var atPassword = false
+    public private(set) var problem: String?
+    /// How it stands with the server, if there is one.
+    public private(set) var linkState = LinkState.none
+    public private(set) var log: [String] = []
+    /// The core gave an answer that could not be read. Only a new session with a new core can go on.
+    public private(set) var hasFailed = false
+    public var destination: String
+    public var speed: ActionSpeed
+
+    @ObservationIgnored private let core: any Core
+    @ObservationIgnored private let screen: any ScreenCapturing
+    @ObservationIgnored private let mic: any MicrophoneCapturing
+    @ObservationIgnored private let targets: any TargetReading
+    @ObservationIgnored private let input: any InputPerforming
+    @ObservationIgnored private let link: any ServerLink
+    @ObservationIgnored private let clock: any SessionClock
+    @ObservationIgnored private let keyboard: OwnKeyboard
+    /// Asked again before every picture and every bit of sound, because a notice may come too late.
+    @ObservationIgnored private let isTypingPassword: @MainActor () -> Bool
+    /// Shut from a stop, or whatever else pauses the sound, until the person speaks again.
+    @ObservationIgnored private var voice = VoiceGate()
+    /// When the microphone went off in the middle of a sentence.
+    @ObservationIgnored private var sentenceCutAt: UInt64?
+    /// Whether any sound came since the microphone went on. Without it, nothing is known that was not known before.
+    @ObservationIgnored private var hasHeard = false
+    /// After that time, whoever presses Talk begins something new.
+    static let sentenceMs: UInt64 = 10_000
+    @ObservationIgnored private var waiting: [CoreEvent] = []
+    @ObservationIgnored private var isHandling = false
+    @ObservationIgnored private var isSpeaking = false
+    /// An answer that the person had and has moved on from. The core keeps it for a while after the next request, but it
+    /// is not shown again unless the server says it again.
+    @ObservationIgnored private var oldAnswer = ""
+    @ObservationIgnored private var epoch = 0
+    /// Lets a new connection carry on the same task. Treated like a password: in memory only, never logged.
+    @ObservationIgnored private var resumeToken: JSONValue?
+    @ObservationIgnored private var lastPointer: UInt64?
+    @ObservationIgnored private var restingPointer = 0
+    @ObservationIgnored private var readings: [String: ControlReading] = [:]
+    @ObservationIgnored private var checks: [String: TargetCheck] = [:]
+    /// The check behind the question on the screen.
+    @ObservationIgnored private var asked: TargetCheck?
+    @ObservationIgnored private var watching = 0
+    /// How many times in a row the control or its window had changed.
+    @ObservationIgnored private var changesInARow = 0
+    static let mostChanges = 10
+    /// The person said yes to this card, and how often a changed one followed for the same step.
+    @ObservationIgnored private var agreed: (step: String?, digest: String)?
+    @ObservationIgnored private var lostYeses = 0
+    static let mostYeses = 3
+    /// A server could draw without end, and every drawing takes time to show.
+    static let mostDrawings = 64
+    /// The step that the person has to do, because Maximus cannot say what a yes would be for.
+    @ObservationIgnored private var leftToPerson: String?
+    /// The step whose window has to be read in any case.
+    @ObservationIgnored private var needsWindow: String?
+    @ObservationIgnored private var names = ControlNames()
+    /// Called when a password pauses the looking and listening.
+    @ObservationIgnored public var onPassword: (() -> Void)?
+    /// The step the last question was about, and what it said. A core may give every card a new name.
+    @ObservationIgnored private var lastQuestion: (step: String?, digest: String)?
+    @ObservationIgnored private var settling = 0
+    public static let settleMs: UInt64 = 700
+    /// Goes up whenever everything is let go, so checks and results from before are ignored.
+    @ObservationIgnored private var round = 0
+
+    public init(
+        core: any Core, screen: any ScreenCapturing, microphone: any MicrophoneCapturing, targets: any TargetReading,
+        input: any InputPerforming, link: any ServerLink, clock: any SessionClock, destination: String,
+        speed: ActionSpeed = .balanced, keyboard: OwnKeyboard = OwnKeyboard(),
+        isTypingPassword: @escaping @MainActor () -> Bool = { false }
+    ) {
+        self.keyboard = keyboard
+        self.isTypingPassword = isTypingPassword
+        self.core = core
+        self.screen = screen
+        mic = microphone
+        self.targets = targets
+        self.input = input
+        self.link = link
+        self.clock = clock
+        self.destination = destination
+        self.speed = speed
+        link.onEvent = { [weak self] in self?.receive($0) }
+        screen.onFrame = { [weak self] in self?.receive($0) }
+        screen.onFailure = { [weak self] in self?.captureFailed($0) }
+        mic.onSamples = { [weak self] in self?.receive(samples: $0) }
+        mic.onFailure = { [weak self] in self?.microphoneFailed($0) }
+        mic.onGap = { [weak self] in
+            self?.endSpeech()
+            self?.voice.shut()
+        }
+    }
+
+    public var words: BarWords {
+        // An answer has a place of its own below the bar.
+        let isAnswer = (bar == .idle || bar == .listening) && (barText == reply || barText == oldAnswer)
+        return BarWords(
+            state: bar, text: isAnswer ? "" : barText, transcript: transcript, microphone: microphone, approval: approval,
+            atPassword: atPassword, link: linkState)
+    }
+
+    /// What the core says about itself, such as that the server does not answer. Empty for everything else.
+    public var notice: String { CoreNotice.isOne(barText) ? barText : "" }
+
+    public var looking: Looking {
+        guard isCapturing else { return .no }
+        return atPassword ? .resting : .yes(destination: destination)
+    }
+
+    // MARK: From the person
+
+    public func connect() { if !hasFailed { link.connect() } }
+
+    /// Works without the server, and even if the core gives no answer.
+    public func stop() {
+        letGo()
+        transcript = ""
+        note("You stopped it")
+        tell(.stop)
+        hush()
+        // If the core did not answer, everything it would have ended is ended here.
+        if hasFailed { endEverything() }
+    }
+
+    public func escape() { tell(.escape) }
+    public func resume() { tell(.resume) }
+
+    public func submit(_ text: String) {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return }
+        switch words.lowercased().trimmingCharacters(in: .punctuationCharacters) {
+        case "stop", "cancel": stop()
+        case "clear", "clear that", "clear the drawings": clearDrawings()
+        default:
+            clearReply()
+            tell(.typed(words))
+        }
+    }
+
+    /// Only the approval card calls this, for the person's own press.
+    public func answer(_ approval: Approval, yes: Bool) {
+        guard self.approval == approval, canSayYes || !yes else { return }
+        note(yes ? "You said yes: \(approval.summary)" : "You said no: \(approval.summary)")
+        if yes { agreed = (asked?.id, approval.digest) }
+        tell(.approval(id: approval.id, digest: approval.digest, yes: yes))
+    }
+
+    /// The person's own mouse or keyboard in another app. Never called for events Maximus made.
+    public func personUsed(_ source: InputSource) { tell(.userInput(source)) }
+
+    public func setMicrophone(on: Bool) {
+        // Whatever the bar says, mute ends with the microphone off.
+        if on { talk() } else { mic.stop() }
+        // Resting counts as on: it would come back by itself after the password field.
+        guard on != (microphone == .on || microphone == .resting), !on || !hasFailed else { return }
+        microphone = on ? (atPassword ? .resting : .on) : .off
+        problem = nil
+        if microphone == .on { mic.start() } else { rest() }
+    }
+
+    /// Whoever presses Talk is heard at once. But if they muted in the middle of a sentence a moment ago, this may be the
+    /// rest of it, and "delete it" is not what "do not delete it" meant.
+    private func talk() {
+        switch microphone {
+        // Nothing was heard since the password field took the focus, so the gate stays as it is.
+        case .resting: break
+        case .on: if !voice.isMidSentence { voice.open() }
+        case .off, .blocked:
+            let isRest = sentenceCutAt.map { clock.nowMs < $0 + Self.sentenceMs } ?? false
+            if isRest { voice.shut() } else { voice.open() }
+        }
+    }
+
+    /// The server hears nothing more, so nobody else will say that the sentence is over.
+    private func rest() {
+        if hasHeard { sentenceCutAt = voice.isMidSentence ? clock.nowMs : nil }
+        hasHeard = false
+        mic.stop()
+        endSpeech()
+    }
+
+    /// Whatever was being said belongs to the request that ended here. The rest of it opens nothing and is not sent. The
+    /// microphone stays on, so that the person can speak again, and the bar shows that.
+    private func hush() {
+        endSpeech()
+        voice.shut()
+        link.drop(.stopped)
+    }
+
+    private func endSpeech() {
+        guard isSpeaking else { return }
+        isSpeaking = false
+        transcript = ""
+        tell(.speech(.ended))
+    }
+
+    public func toggleMicrophone() { setMicrophone(on: microphone != .on && microphone != .resting) }
+
+    /// While a password field has the focus, Maximus neither looks nor listens.
+    public func passwordField(focused: Bool) {
+        guard focused != atPassword else { return }
+        atPassword = focused
+        if focused {
+            // Before anything else, because dropping can end the connection, and that ends the looking.
+            screen.stop()
+            onPassword?()
+            link.drop(.password)
+            // The core would send the last place with the next request, also while the password is being typed.
+            tell(.pointer(nil, display: 1))
+            // Typing that is under way must not go on into it.
+            input.releaseAll()
+            if microphone == .on {
+                microphone = .resting
+                rest()
+            }
+        } else {
+            if isCapturing { screen.start() }
+            if microphone == .resting {
+                microphone = .on
+                // The person may have been speaking all the time.
+                voice.shut()
+                mic.start()
+            }
+        }
+    }
+
+    /// The person hid an app. The last picture may still show it, and the pointer may rest on it.
+    public func appsHidden() {
+        link.drop(.appHidden)
+        pointer(at: nil, display: 1)
+    }
+
+    public func remove(drawing id: String) { drawings.removeAll { $0.id == id } }
+    public func clearDrawings() { drawings = [] }
+    public func clearReply() {
+        if !reply.isEmpty { oldAnswer = reply }
+        reply = ""
+    }
+    public func clearProblem() { problem = nil }
+    public func clearMemory() { tell(.clearMemory) }
+
+    public func apply(_ settings: AppSettings) {
+        speed = settings.actionSpeed
+        tell(.settings(settings.core))
+    }
+
+    /// Ends everything before the app switches backends or quits.
+    public func shutDown() {
+        // First, or dropping what waits would make a new connection only to end it.
+        link.onEvent = nil
+        link.disconnect()
+        stop()
+        setMicrophone(on: false)
+    }
+
+    // MARK: From the server and the computer
+
+    private func receive(_ event: ServerEvent) {
+        switch event {
+        case .connection(let up):
+            // What is said meanwhile is lost. The rest of that sentence could mean the opposite of the whole one.
+            if !up {
+                endSpeech()
+                voice.shut()
+            }
+            tell(.connection(up: up, resume: up ? resumeToken : nil))
+        case .ready(let message):
+            guard var fields = message.object else { return }
+            resumeToken = fields.removeValue(forKey: "resume")
+            tell(.ready(.object(fields)))
+        case .task(let message):
+            tell(.task(message))
+        case .action(let message): tell(.action(message))
+        case .say(let message): tell(.say(message))
+        case .link(let state): if !hasFailed { show(state) }
+        case .problem(let words): problem = words
+        case .speech(let state, let text):
+            // Since the stop no sound was sent, so words can only be from before it.
+            guard microphone == .on, !voice.isShut else { return }
+            if state == .started {
+                clearReply()
+                isSpeaking = true
+            }
+            // The rest of a sentence that Stop or mute cut off opens nothing and shows nothing.
+            guard isSpeaking else { return }
+            if state == .ended { return endSpeech() }
+            transcript = text
+            tell(.speech(state))
+        }
+    }
+
+    private func show(_ state: LinkState) {
+        guard state != linkState else { return }
+        linkState = state
+        switch state {
+        case .none: break
+        case .connecting: note("Connecting to the server")
+        case .connected: note("Connected to the server")
+        case .tryingAgain(let why): note("No connection. \(why). Trying again")
+        case .refused(let why): note("Not connected. \(why)")
+        }
+    }
+
+    private func receive(_ frame: CapturedFrame) {
+        guard isCapturing, mayLookAndListen(), !hasFailed else { return }
+        tell(.frame(frame.number, display: frame.display))
+        if frame.display != 1 {
+            sendMarked("maximus.screen", ["frame": .number(Double(frame.number)), "display": .number(Double(frame.display))])
+        }
+        link.send(frame)
+    }
+
+    private func receive(samples: [Float]) {
+        guard microphone == .on, mayLookAndListen(), !hasFailed else { return }
+        hasHeard = true
+        let allowed = voice.pass(samples)
+        // The same for a sentence that begins without a connection.
+        guard bar != .offline else { return voice.shut() }
+        guard !allowed.isEmpty else { return }
+        link.send(samples: allowed)
+    }
+
+    private func mayLookAndListen() -> Bool {
+        if !atPassword, isTypingPassword() { passwordField(focused: true) }
+        return !atPassword
+    }
+
+    /// Where the person's own pointer is, so the server can tell what "this one" means. At most 20 a second, and
+    /// once more when it comes to rest. The core always knows it, so that it can tell where the pointer rested before the
+    /// person spoke. Nothing for `point` means that the place must not be known, such as over an app that the person hid.
+    public func pointer(at point: ScreenPoint?, display: Int) {
+        let now = clock.nowMs
+        restingPointer += 1
+        let mark = restingPointer
+        clock.at(now + 50) { [weak self] in
+            guard let self, restingPointer == mark else { return }
+            lastPointer = clock.nowMs
+            sendPointer(point, display, at: now)
+        }
+        guard lastPointer.map({ now >= $0 + 50 }) ?? true else { return }
+        lastPointer = now
+        sendPointer(point, display, at: now)
+    }
+
+    private func sendPointer(_ point: ScreenPoint?, _ display: Int, at ms: UInt64) {
+        let isKnown = mayLookAndListen()
+        tell(.pointer(isKnown ? point : nil, display: display))
+        guard let point, isKnown, isCapturing, bar != .offline else { return }
+        sendMarked(
+            "maximus.pointer",
+            [
+                "at": .number(Double(ms)), "display": .number(Double(display)), "x": .number(point.x.rounded()),
+                "y": .number(point.y.rounded()),
+            ])
+    }
+
+    /// For the few messages the app writes itself. Everything else comes from the core.
+    private func sendMarked(_ track: String, _ fields: [String: JSONValue]) {
+        link.send(track: track, payload: .object(fields.merging(["v": 1, "epoch": .number(Double(epoch))]) { $1 }))
+    }
+
+    private func captureFailed(_ reason: String) {
+        problem = reason
+        isCapturing = false
+    }
+
+    private func microphoneFailed(_ reason: String) {
+        rest()
+        microphone = .blocked(reason)
+        problem = reason
+    }
+
+    // MARK: The core
+
+    private func tell(_ event: CoreEvent) {
+        waiting.append(event)
+        guard !isHandling else { return }
+        isHandling = true
+        defer { isHandling = false }
+        while !waiting.isEmpty {
+            let next = waiting.removeFirst()
+            guard !hasFailed else { continue }
+            // Words that were waiting when the sentence was cut off.
+            if next == .speech(.partial), !isSpeaking { continue }
+            do {
+                let effects = try core.handle(next, nowMs: clock.nowMs)
+                if case .targetChecked(let id, _, _, _) = next, effects.contains(where: \.isQuestion) { asked = checks[id] }
+                effects.forEach(carryOut)
+                if case .say(let message) = next { hearAgain(message) }
+                if isFailure(effects) { fail("The safety core stopped working") }
+            } catch {
+                fail("The safety core gave an answer that could not be read: \(error)")
+            }
+        }
+    }
+
+    /// A core that failed inside says so in the bar's state.
+    private func isFailure(_ effects: [CoreEffect]) -> Bool {
+        effects.contains { if case .bar(.failed, _) = $0 { true } else { false } }
+    }
+
+    private func fail(_ reason: String) {
+        hasFailed = true
+        endEverything()
+        link.disconnect()
+        linkState = .none
+        note(reason)
+    }
+
+    private func carryOut(_ effect: CoreEffect) {
+        switch effect {
+        case .checkTarget(let check): look(at: check)
+        case .perform(let id, let action): perform(id, action)
+        case .draw(let action):
+            drawings.removeAll { $0.id == action.id }
+            drawings = (drawings + [Drawing(action: action)]).suffix(Self.mostDrawings)
+        case .clear(let ids):
+            drawings.removeAll { ids?.contains($0.id) ?? true }
+        case .releaseAll: letGo()
+        case .approvalShow(let approval):
+            guard wasWindowRead(), !asksForEver(approval) else { return }
+            show(approval)
+            watchQuestion()
+        case .approvalHide(let id): if approval?.id == id { approval = nil }
+        case .bar(let state, let text): show(state, text)
+        case .say(let text): reply = text
+        case .capture(let on): capture(on)
+        case .send(let track, let payload):
+            if track == "maximus.result" { explain(payload) }
+            link.send(track: track, payload: payload)
+        case .epoch(let number):
+            // Every stop gives a new number, also one that the core decided on, such as Escape twice.
+            if number != epoch {
+                hush()
+                names.forget()
+            }
+            epoch = number
+        case .wake(let at): clock.at(at) { [weak self] in self?.tell(.tick) }
+        }
+    }
+
+    private func show(_ next: Approval) {
+        guard next != approval else { return }
+        if lastQuestion?.step != asked?.id { changesInARow = 0 }
+        approvalChanged = lastQuestion.map { $0.step == asked?.id && $0.digest != next.digest } ?? false
+        lastQuestion = (asked?.id, next.digest)
+        approval = next
+        canSayYes = false
+        settling += 1
+        let turn = settling
+        clock.at(clock.nowMs + Self.settleMs) { [weak self] in
+            if let self, settling == turn { canSayYes = true }
+        }
+    }
+
+    private func show(_ state: BarState, _ text: String) {
+        if state != bar || text != barText, state != .idle { note(text.isEmpty ? state.rawValue.capitalized : text) }
+        // Otherwise the words are about the bar itself, such as a lost connection.
+        if state == .working || state == .listening || state == .idle, !CoreNotice.isOne(text) {
+            if text != oldAnswer { oldAnswer = "" }
+            // With nothing running, the words on the bar are the answer, so they stay until the next request.
+            if state == .idle, !text.isEmpty, oldAnswer.isEmpty { reply = text }
+        }
+        bar = state
+        barText = text
+        if state == .idle || state == .offline || state == .failed { cursor = nil }
+    }
+
+    /// The core gives the bar only when it changes, so the same answer to another request changes nothing there.
+    private func hearAgain(_ message: JSONValue) {
+        let again = oldAnswer
+        guard !again.isEmpty, message["text"]?.string == again, message["epoch"]?.int == epoch else { return }
+        oldAnswer = ""
+        if bar == .idle { reply = again }
+    }
+
+    /// The cursor travels first and the control is read on arrival, so the click follows the check at once.
+    private func look(at check: TargetCheck) {
+        let started = round
+        var delay: UInt64 = 0
+        if let point = check.point {
+            delay = speed.travelMs
+            cursor = OwnCursor(point: point, display: check.display, travelMs: delay, clicks: cursor?.clicks ?? 0)
+        }
+        clock.at(clock.nowMs + delay) { [weak self] in
+            guard let self, round == started else { return }
+            // Keys go to whatever has the keyboard, and that must not be Maximus's own bar. Only now and not while a
+            // question waits, because the person may be answering it with the keyboard.
+            if check.point == nil, check.app == nil { keyboard.giveUp() }
+            var check = check
+            check.needsWindow = check.id == needsWindow
+            targets.read(check) { [weak self, check] reading in
+                guard let self, round == started else { return }
+                checks = [check.id: check]
+                tellRead(check, reading)
+            }
+        }
+    }
+
+    private func tellRead(_ check: TargetCheck, _ reading: ControlReading) {
+        var reading = reading
+        // The core asks about nothing that was not read to its end.
+        if check.id == leftToPerson { reading.isIncomplete = true }
+        readings[check.id] = reading
+        let given = ReadingNames(element: names.name(for: reading.identity), end: names.name(for: reading.endIdentity))
+        tell(.targetChecked(id: check.id, check: check.check, reading, given))
+    }
+
+    /// Most clicks on a group or a word need no yes, so its window was not read. This one does: the core is told, which
+    /// makes it look again, and that look reads the window.
+    private func wasWindowRead() -> Bool {
+        guard let asked, var reading = readings[asked.id], reading.skippedWindow else { return true }
+        needsWindow = asked.id
+        reading.isIncomplete = true
+        tellRead(asked, reading)
+        return false
+    }
+
+    /// If what a step would do changes after every yes, no yes will ever count. The core is told, which ends the step.
+    private func asksForEver(_ next: Approval) -> Bool {
+        guard let asked, let reading = readings[asked.id] else { return false }
+        if lastQuestion?.step != asked.id { lostYeses = 0 }
+        if let agreed, agreed.step == asked.id, agreed.digest != next.digest { lostYeses += 1 }
+        agreed = nil
+        guard lostYeses >= Self.mostYeses else { return false }
+        lostYeses = 0
+        leftToPerson = asked.id
+        tellRead(asked, reading)
+        return true
+    }
+
+    /// Says why the core turned a step down that only the person can do now.
+    private func explain(_ result: JSONValue) {
+        if result["reason"]?.string == "already_denied" {
+            return note("Not asked again, because you said no to it. If you do want it, ask again")
+        }
+        guard result["status"]?.string == "refused", let id = result["id"]?.string else { return }
+        let why: String? =
+            switch result["reason"]?.string {
+            case "not_fully_read" where id == leftToPerson: "This window changes all the time"
+            case "not_fully_read": "Maximus could not read all of this window"
+            case "element_unknown": "Maximus could not tell which control this is for"
+            default: nil
+            }
+        if let why { problem = "\(why), so it cannot ask you for a yes. This step is left to you." }
+    }
+
+    /// While a question waits, the control is read again every second. If the person edits the message, the core sees it
+    /// and replaces the card, so the card always shows what a yes would do now.
+    private func watchQuestion() {
+        watching += 1
+        let turn = watching
+        clock.at(clock.nowMs + 1000) { [weak self] in
+            guard let self, watching == turn, approval != nil, let asked else { return }
+            targets.read(asked) { [weak self] reading in
+                guard let self, watching == turn, approval != nil else { return }
+                changesInARow = reading == readings[asked.id] ? 0 : changesInARow + 1
+                // A clock changes the card every second, so it could never be read and answered. And if an app builds its
+                // controls anew all the time, nobody can tell which one the yes was for.
+                if changesInARow >= Self.mostChanges {
+                    changesInARow = 0
+                    leftToPerson = asked.id
+                    tellRead(asked, reading)
+                } else if reading != readings[asked.id] {
+                    tellRead(asked, reading)
+                }
+                if watching == turn { watchQuestion() }
+            }
+        }
+    }
+
+    private func perform(_ id: String, _ action: Action) {
+        let reading = readings.removeValue(forKey: id)
+        if action.point != nil { cursor?.clicks += 1 }
+        // Reported even after everything was let go: the core has to know whether some of it had happened.
+        input.perform(action, expecting: reading) { [weak self] in self?.tell(.performed(id: id, $0)) }
+    }
+
+    private func capture(_ on: Bool) {
+        guard on != isCapturing else { return }
+        isCapturing = on
+        // Always, also at a password field: the core may end the looking in the middle of pausing it.
+        guard on else {
+            screen.stop()
+            return link.drop(.requestOver)
+        }
+        if !atPassword { screen.start() }
+    }
+
+    private func letGo() {
+        round += 1
+        readings = [:]
+        input.releaseAll()
+    }
+
+    /// The safe state when the core cannot be trusted to give one.
+    private func endEverything() {
+        letGo()
+        approval = nil
+        drawings = []
+        cursor = nil
+        capture(false)
+        setMicrophone(on: false)
+        show(.failed, "Maximus must be restarted")
+    }
+
+    /// Kept on this Mac, in memory. Never holds typed text.
+    private func note(_ line: String) {
+        log = Array((log + [line]).suffix(200))
+    }
+}

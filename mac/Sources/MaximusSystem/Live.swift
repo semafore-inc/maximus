@@ -1,0 +1,79 @@
+import AppKit
+import Carbon.HIToolbox
+import CoreGraphics
+import MaximusKit
+import MaximusRustCore
+
+/// Proof that the person turned on the real computer. Real input cannot be created without one, and only this file can
+/// make one, so neither the practice window nor a test can reach the person's mouse and keyboard.
+public struct RealInputPermit: Sendable {
+    fileprivate init() {}
+}
+
+public enum LiveError: Error, Equatable { case notTurnedOn, noLink }
+
+/// Joins the real screen, microphone, Accessibility and input to the Rust core.
+@MainActor public final class Live {
+    public let session: Session
+    /// Stands in while there is no server.
+    public let tryOut: TryOutLink?
+    private let watcher: PersonWatcher
+
+    private let hidden: HiddenApps
+
+    /// - Parameter server: the connection, and what the bar calls the place that the screen goes to.
+    public init(settings: AppSettings, keyboard: OwnKeyboard, server: (link: any ServerLink, name: String)? = nil) throws {
+        guard settings.useThisComputer else { throw LiveError.notTurnedOn }
+        let core = RustCore(settings: settings.core)
+        let clock = SystemClock()
+        // Only the main display for now: the contract's display 1.
+        let display: @MainActor (Int) -> CGRect? = { $0 == 1 ? CGDisplayBounds(CGMainDisplayID()) : nil }
+        let hidden = HiddenApps(Set(settings.hiddenApps))
+        let finder = ControlFinder.real(isOwnKeyboard: { keyboard.isHeld })
+        let reader = AccessibilityReader(hidden: hidden, finder: finder, displays: display)
+        let tryOut =
+            server != nil
+            ? nil
+            : TryOutLink(reader: reader, clock: clock, checkWindow: { reader.checkWindow(reply: $0) }) {
+                guard let point = CGEvent(source: nil)?.location, let area = display(1), area.contains(point) else { return nil }
+                return DisplaySpace.point(point, in: area)
+            }
+        guard let link: any ServerLink = server?.link ?? tryOut else { throw LiveError.noLink }
+        let session = Session(
+            core: core, screen: ScreenCapture(hidden: { hidden.now }), microphone: Microphone(), targets: reader,
+            input: RealInput(
+                permit: RealInputPermit(), reader: reader, hidden: hidden, keyboard: keyboard, displays: display),
+            link: link, clock: clock, destination: server?.name ?? "this Mac only", speed: settings.actionSpeed, keyboard: keyboard,
+            isTypingPassword: { IsSecureEventInputEnabled() })
+        tryOut?.session = session
+        let pointer = PointerGate.real(hidden, clock: clock) { [weak session] point in
+            guard let area = display(1) else { return }
+            // On another display it is not over anything that Maximus sees.
+            let place = point.flatMap { area.contains($0) ? DisplaySpace.point($0, in: area) : nil }
+            session?.pointer(at: place, display: 1)
+        }
+        watcher = PersonWatcher(
+            password: .real(finder) { [weak session] in session?.passwordField(focused: $0) },
+            onNotice: { [weak session] notice in
+                switch notice {
+                case .used(let source): session?.personUsed(source)
+                case .escape: session?.escape()
+                case .nothing: break
+                }
+            },
+            onPointer: { pointer.moved(to: $0) }, onLook: { pointer.lookAgain() })
+        self.hidden = hidden
+        self.tryOut = tryOut
+        self.session = session
+    }
+
+    public func start() { watcher.start() }
+    public func end() { watcher.stop() }
+
+    /// From now on, nothing in these apps is seen, read, clicked or typed into.
+    public func hide(_ apps: Set<String>) {
+        hidden.replace(apps)
+        session.appsHidden()
+        tryOut?.forgetPicture()
+    }
+}

@@ -1,0 +1,85 @@
+import Foundation
+
+/// Listens on this Mac only, so that after Stop no sound is sent until the person begins to speak again.
+///
+/// Someone may press Stop in the middle of a sentence, so speech only counts as new after a full second of quiet.
+struct VoiceGate {
+    /// 20 ms at 16 kHz.
+    static let block = 320
+    /// One second. People breathe and think in the middle of a sentence.
+    private static let quietBlocks = 50
+    /// 60 ms, so that a click or a knock is not enough.
+    private static let loudBlocks = 3
+    /// 200 ms from before the first loud moment go along, or the first word would lose its beginning.
+    private static let kept = 10
+    /// Softer than this is quiet in any room.
+    private static let softest: Float = 0.004
+
+    private(set) var isShut = false
+    /// How loud the room is by itself. Followed all the time, so that it is known when Stop comes.
+    private var room: Float = 0.003
+    private var rest: [Float] = []
+    private var recent: [[Float]] = []
+    private var quiet = 0
+    private var loud = 0
+    /// How many blocks in a row stand out, and how many came since enough did. Followed all the time, too.
+    private var run = 0
+    private var sinceSpeech: Int?
+
+    /// Someone spoke less than a second ago, so what comes next may be the rest of it.
+    var isMidSentence: Bool { sinceSpeech.map { $0 < Self.quietBlocks } ?? false }
+
+    mutating func shut() {
+        isShut = true
+        forget()
+    }
+
+    /// Something new begins, whatever was heard before.
+    mutating func open() {
+        isShut = false
+        forget()
+        (run, sinceSpeech) = (0, nil)
+    }
+
+    private mutating func forget() {
+        (recent, quiet, loud) = ([], 0, 0)
+    }
+
+    /// Gives what may be sent: everything while it is open, and nothing while it is shut.
+    mutating func pass(_ samples: [Float]) -> [Float] {
+        let wasOpen = !isShut
+        let all = rest + samples
+        let whole = all.count / Self.block * Self.block
+        var out: [Float] = []
+        for start in stride(from: 0, to: whole, by: Self.block) {
+            let part = Array(all[start..<start + Self.block])
+            let isLoud = hear(part)
+            out += isShut ? wait(part, isLoud) : part
+        }
+        rest = Array(all[whole...])
+        if wasOpen { return samples }
+        return isShut ? [] : out + rest
+    }
+
+    /// Whether this stands out from the room.
+    private mutating func hear(_ part: [Float]) -> Bool {
+        let level = (part.reduce(0) { $0 + $1 * $1 } / Float(part.count)).squareRoot()
+        defer { room = level < room ? level : room + (level - room) * 0.002 }
+        let isLoud = level > max(Self.softest, room * 3)
+        run = isLoud ? run + 1 : 0
+        sinceSpeech = run >= Self.loudBlocks ? 0 : sinceSpeech.map { min($0 + 1, Self.quietBlocks) }
+        return isLoud
+    }
+
+    private mutating func wait(_ part: [Float], _ isLoud: Bool) -> [Float] {
+        recent = Array((recent + [part]).suffix(Self.kept + Self.loudBlocks))
+        loud = isLoud ? loud + 1 : 0
+        if !isLoud { quiet += 1 } else if quiet < Self.quietBlocks { quiet = 0 }
+        guard quiet >= Self.quietBlocks, loud >= Self.loudBlocks else { return [] }
+        let new = recent.flatMap { $0 }
+        open()
+        // It begins with speech.
+        sinceSpeech = 0
+        return new
+    }
+}

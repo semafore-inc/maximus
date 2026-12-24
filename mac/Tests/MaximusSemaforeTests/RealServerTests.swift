@@ -1,0 +1,274 @@
+import CoreGraphics
+import Foundation
+import MaximusDemo
+import MaximusKit
+import MaximusLink
+import MaximusRustCore
+import SemaforeClient
+import Testing
+
+@testable import MaximusSemafore
+
+/// The app against the real server, over a real connection on this computer. The model, the screen, the sound and the
+/// computer that is worked on are made up.
+@MainActor @Suite(.serialized, .enabled(if: RealServer.python != nil, RealServer.missing), .timeLimit(.minutes(2)))
+struct RealServerTests {
+    @Test func typedWordsBecomeAClickAndAnAnswer() async throws {
+        let server = try await RealServer(["answers": .array([.string(WholeApp.click("Bar") + "done \"It is a bar chart now.\"")])])
+        let app = WholeApp(try server.place)
+        try await app.connected()
+        app.session.submit("Make it a bar chart")
+        try await eventually { app.world.chart == .bar }
+        app.screen.give()
+        try await eventually { app.session.reply == "It is a bar chart now." }
+        try await eventually { !app.session.isCapturing }
+        #expect(!app.session.isCapturing)
+        #expect(server.questions.first?.contains("Make it a bar chart") == true)
+        let picture = try #require(server.pictures.first)
+        #expect(picture["picture"]?.int == 1 && picture["kind"]?.string == "image/jpeg")
+        app.session.shutDown()
+    }
+
+    /// What `maximus-server --demo` does, and what the README lets people try first.
+    @Test func theStandInShowsTheWordsAndClicksNothing() async throws {
+        let server = try await RealServer(["demo": true])
+        let app = WholeApp(try server.place)
+        try await app.connected()
+        for words in ["hello", "hello again"] {
+            app.session.submit(words)
+            try await eventually { app.session.drawings.last?.action.text == words && !app.session.isCapturing }
+        }
+        #expect(app.input.performed.isEmpty && app.session.problem == nil)
+        app.session.shutDown()
+    }
+
+    /// The contract wants one clock for pictures, words and the pointer.
+    @Test func picturesCarryTheTimeOfTheAppsClock() async throws {
+        let server = try await RealServer()
+        let app = WholeApp(try server.place)
+        try await app.connected()
+        try await Task.sleep(for: .milliseconds(300))
+        let before = app.clock.nowMs
+        app.session.submit("Look")
+        let after = app.clock.nowMs
+        try await eventually { !server.pictures.isEmpty }
+        let at = try #require(server.pictures[0]["at"]?.int)
+        #expect(at + 5 >= Int(before) && at <= Int(after) + 5, "\(at) is not between \(before) and \(after)")
+        app.session.shutDown()
+    }
+
+    @Test func noPictureLeavesBeforeOrAfterARequest() async throws {
+        let server = try await RealServer(["then": "done"])
+        let app = WholeApp(try server.place)
+        try await app.connected()
+        app.screen.give()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(server.pictures.isEmpty)
+        app.session.submit("Hello")
+        try await eventually { !server.pictures.isEmpty && !app.session.isCapturing }
+        let count = server.pictures.count
+        for _ in 0..<5 {
+            app.screen.give()
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(server.pictures.count == count)
+        app.session.shutDown()
+    }
+
+    @Test func theTokenOpensTheDoorAndAWrongOneDoesNot() async throws {
+        let word = "made-up-" + UUID().uuidString
+        let server = try await RealServer(["token": .string(word)])
+        for wrong in [nil, try ServerToken("wrong-" + word)] {
+            let app = WholeApp(try server.place, token: wrong)
+            app.session.connect()
+            try await eventually { if case .refused = app.session.linkState { true } else { false } }
+            #expect(app.session.words.state == "Not connected")
+            #expect(app.session.log.allSatisfy { !$0.contains(word) })
+            app.session.shutDown()
+        }
+        let app = WholeApp(try server.place, token: try ServerToken(word))
+        try await app.connected()
+        app.session.shutDown()
+    }
+
+    @Test func theSameTaskGoesOnAfterALostConnection() async throws {
+        let server = try await RealServer(["answers": .array([.string(WholeApp.click("Bar"))]), "then": "done \"Finished.\""])
+        // The connection goes through a relay here, so that it can break while the server stays.
+        let relay = try await Relay(to: server.port)
+        let app = WholeApp(try ServerPlace("127.0.0.1:\(relay.port)"))
+        try await app.connected()
+        app.session.submit("Make it a bar chart")
+        try await eventually { app.world.chart == .bar }
+        relay.cut()
+        try await eventually { if case .tryingAgain = app.session.linkState { true } else { false } }
+        #expect(app.session.words.state == "Trying again")
+        try await eventually { app.session.linkState == .connected && app.session.bar != .offline }
+        for _ in 0..<50 where app.session.reply.isEmpty {
+            app.screen.give()
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        #expect(!app.session.reply.isEmpty && !app.session.isCapturing)
+        // The client library counts pictures from 1 again on each connection, and cannot be told to go on. So the server
+        // takes the new ones for old, cannot see that the step worked, and says so.
+        withKnownIssue("needs a client that can go on with the numbers") { #expect(app.session.reply == "Finished.") }
+        #expect(app.input.performed.count == 1, "the click must not be repeated")
+        #expect(server.questions.filter { $0.contains("Make it a bar chart") }.count == 1)
+        app.session.shutDown()
+    }
+
+    @Test func aServerThatStartsLaterIsFound() async throws {
+        let first = try await RealServer()
+        let port = first.port
+        let app = WholeApp(try first.place)
+        try await app.connected()
+        first.end()
+        try await eventually { app.session.bar == .offline }
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(app.session.linkState == .tryingAgain("The server does not answer"))
+        let second = try await RealServer(["port": .number(Double(port)), "answers": .array([.string(WholeApp.click("Bar"))])])
+        try await eventually(within: 40) { app.session.linkState == .connected && app.session.bar != .offline }
+        app.session.submit("Are you back?")
+        try await eventually { app.world.chart == .bar }
+        app.session.shutDown()
+        second.end()
+    }
+
+    /// The network takes nothing any more, so pictures pile up in the client library.
+    @Test(arguments: [Dropping.password, .stopped, .appHidden, .requestOver])
+    func aDroppedPictureNeverArrives(why: Dropping) async throws {
+        let server = try await RealServer()
+        let wires = Wires()
+        let link = ServerConnection(encoder: BigPictures(), clock: SystemClock()) { [place = try server.place] in
+            wires.add(SemaforeWire(place: place, token: nil))
+        }
+        var isUp = false
+        link.onEvent = { if case .connection(let up) = $0 { isUp = up } }
+        link.connect()
+        try await eventually { isUp }
+        server.freeze()
+        var number = 0
+        // One that is only slow to leave does not count as stuck.
+        while true {
+            number += 1
+            try #require(number < 200, "the network took everything")
+            link.send(CapturedFrame(number: number, display: 1, image: FakeScreen.picture(shade: 0.5)!, changed: [], isFull: true))
+            try await Task.sleep(for: .milliseconds(270))
+            guard wires.last?.hasPicture == true else { continue }
+            try await Task.sleep(for: .milliseconds(500))
+            if wires.last?.hasPicture == true { break }
+        }
+        let stuck = wires.pictures
+        link.drop(why)
+        try await Task.sleep(for: .milliseconds(400))
+        server.thaw()
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(wires.count == 2, "it needs a new connection for that")
+        #expect(server.pictures.allSatisfy { ($0["picture"]?.int ?? 0) < stuck }, "picture \(stuck) was dropped")
+        #expect(!server.lines.isEmpty)
+        link.disconnect()
+    }
+
+    /// The person presses Stop while nothing gets through. The server must hear of it all the same, and of the step.
+    @Test func stopReachesTheServerAlthoughAPictureIsStuck() async throws {
+        let server = try await RealServer(["answers": .array([.string(WholeApp.click("Bar"))])])
+        var wires: [CloggedWire] = []
+        let clock = SystemClock()
+        let link = ServerConnection(clock: clock) { [place = try server.place] in
+            wires.append(CloggedWire(SemaforeWire(place: place, token: nil)))
+            return wires.last!
+        }
+        let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+        let screen = FakeScreen(), input = StuckInput()
+        let session = Session(
+            core: RustCore(), screen: screen, microphone: FakeMicrophone(), targets: computer, input: input, link: link,
+            clock: clock, destination: "a test", speed: .fast)
+        session.connect()
+        try await eventually { session.linkState == .connected && session.bar != .offline }
+        session.submit("Make it a bar chart")
+        try await eventually { input.count == 1 }
+        wires[0].isClogged = true
+        screen.give()
+        try await eventually { wires[0].hasPicture }
+        session.stop()
+        // It tells of a stop before its turn, so the result can come after it.
+        try await eventually(within: 10) { server.lines.contains { $0["control"] == "stop" } && server.lines.contains { $0["result"] != nil } }
+        #expect(wires.count == 2, "it needs a new connection for that")
+        let heard = server.lines.filter { $0["control"] == "stop" || $0["result"] != nil }
+        #expect(heard.contains { $0["control"] == "stop" && $0["epoch"]?.int == 2 })
+        #expect(heard.contains { $0["result"] != nil && $0["epoch"]?.int == 1 })
+        session.shutDown()
+    }
+
+    @Test func spokenWordsBecomeAStepBeforeTheSentenceEnds() async throws {
+        let server = try await RealServer([
+            "answers": .array(["wait", .string(WholeApp.click("Bar") + "done \"It is a bar chart now.\"")]),
+            "speech": [[
+                ["at_ms": 300, "pending": "make this"], ["at_ms": 900, "settled": "make this", "pending": " a bar chart"],
+                ["at_ms": 1500, "settled": " a bar chart please"],
+            ]],
+        ])
+        guard server.hearsLiveWords else { return print("LIVE SPEECH IS NOT TESTED: it needs a newer semafore than 0.1.1") }
+        let app = WholeApp(try server.place)
+        try await app.connected()
+        app.session.setMicrophone(on: true)
+        app.microphone.hear()
+        for _ in 0..<60 {
+            app.microphone.hear(FakeMicrophone.hum(800))
+            if app.world.chart == .bar { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(app.world.chart == .bar)
+        #expect(app.session.transcript.contains("bar chart"))
+        app.session.shutDown()
+    }
+}
+
+/// Remembers the connections that a link made.
+@MainActor final class Wires {
+    private var all: [SemaforeWire] = []
+    var last: SemaforeWire? { all.last }
+    var count: Int { all.count }
+    /// How many pictures the newest one was given.
+    var pictures: Int { last?.given ?? 0 }
+    func add(_ wire: SemaforeWire) -> SemaforeWire {
+        all.append(wire)
+        return wire
+    }
+}
+
+/// Pictures of 200 KB that need no work.
+@MainActor final class BigPictures: PictureEncoding {
+    func encode(_ image: CGImage, maxBytes: Int, reply: @escaping @MainActor (Data?) -> Void) {
+        reply(Data([0xFF, 0xD8, 0xFF, 0xE0]) + Data(repeating: 7, count: 200_000))
+    }
+}
+
+/// A computer that never says how a step ended.
+@MainActor final class StuckInput: InputPerforming {
+    var count = 0
+    func perform(_ action: Action, expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void) { count += 1 }
+    func releaseAll() {}
+}
+
+/// A real connection, until nothing that is handed over leaves any more. A real network does that only when its buffers are
+/// full, which takes a different time in each run. `aDroppedPictureNeverArrives` waits for that.
+@MainActor final class CloggedWire: Wire {
+    private let real: SemaforeWire
+    var isClogged = false
+    private var waits = (picture: false, sound: false)
+    init(_ real: SemaforeWire) { self.real = real }
+
+    var onEvent: ((WireEvent) -> Void)? {
+        get { real.onEvent }
+        set { real.onEvent = newValue }
+    }
+    var hasPicture: Bool { waits.picture || real.hasPicture }
+    var hasSound: Bool { waits.sound || real.hasSound }
+    func open() { real.open() }
+    func close() { real.close() }
+    func send(track: String, _ message: MaximusKit.JSONValue) throws(WireError) { if !isClogged { try real.send(track: track, message) } }
+    func send(picture: Data, takenAt ms: UInt64) throws(WireError) {
+        if isClogged { waits.picture = true } else { try real.send(picture: picture, takenAt: ms) }
+    }
+    func send(sound: [Float]) throws(WireError) { if isClogged { waits.sound = true } else { try real.send(sound: sound) } }
+}

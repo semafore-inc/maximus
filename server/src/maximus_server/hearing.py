@@ -188,23 +188,14 @@ def _gives_up(tokens: tuple[str, ...]) -> bool:
     return gave_up
 
 
+def gives_up(text: str) -> bool:
+    """Whether these words are only a "stop", a "never mind" or the like."""
+    return _gives_up(tuple(plain(text).split()))
+
+
 def is_side_talk(text: str) -> bool:
     """Whether these words are plainly for somebody else."""
     return _is_aside(text)
-
-
-_SOUNDS = frozenset(
-    {"um", "uh", "uhm", "er", "erm", "ah", "oh", "hm", "hmm", "mm", "well", "so", "like", "and"}
-    | {"thanks", "thank", "you"}
-)
-_GREETS = frozenset({"hey", "hi", "hello"})
-
-
-def says_nothing_yet(text: str, *, final: bool) -> bool:
-    """Whether these are sounds, thanks or a greeting that may be for somebody else: "um", "hey Sam"."""
-    words = plain(text).split()
-    greets = bool(words) and words[0] in _GREETS and not final and len(words) <= 2
-    return greets or set(words) <= _SOUNDS | _GREETS
 
 
 def wants_nothing(text: str) -> bool:

@@ -77,14 +77,15 @@ def test_a_new_request_during_work_is_answered_at_once_and_replaces_nothing():
     assert len({t["rev"] for t in s.of(m.TASK)}) == 1
 
 
-def test_a_noise_is_not_answered_with_listening():
-    """It would show the screen, and nobody has said a word."""
+def test_a_noise_is_not_answered_at_once():
+    """After a silence that would show the screen, and nobody has said a word."""
 
     async def scene(s):
         s.session.control(m.Control(1, "asked", 1))
 
     s = play(scene, seconds=60)
-    assert set(tasks(s, 1)) <= {"ignored"}
+    assert set(tasks(s, 1)) <= {"listening", "ignored"}
+    assert s.events[0][0] > 5
 
 
 def test_talk_with_somebody_else_is_not_answered_with_listening():

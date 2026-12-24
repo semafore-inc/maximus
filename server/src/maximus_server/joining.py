@@ -11,7 +11,8 @@ from typing import Literal
 
 from .hearing import count_words, what_follows
 from .messages import WordUpdate
-from .rules import limits, open_negation
+from .noises import meaning
+from .rules import limits, open_negation, plain
 
 #: ``live``: more may come. ``final``: this part is complete. ``gap``: the audio stopped, and everything up to
 #: there is known. ``lost``: some of what was said is not known. ``over``: no more words. The recogniser knows
@@ -70,6 +71,10 @@ class _GivenUp:
     name: str
     part: tuple[str, int]
     said: int  # a hash of what that part said. Its words are not kept
+    words: int  # how many it had, without the sounds at its end
+    limits: int  # a hash of those that may stop or limit the work
+    exactly: int  # a hash of all of it, with its punctuation
+    lost: bool  # a piece of it was known to be missing
 
 
 class OneSpeech:
@@ -130,13 +135,20 @@ class OneSpeech:
         """Speech that needed no joining so far was cut off. What is said next belongs to it."""
         self._open = _Speech(name, part.source, part.number, text=part.text, cut=True)
 
-    def is_from(self, source: str) -> bool:
-        """Whether the open speech came from there."""
-        return self.name is not None and self._open is not None and self._open.source == source
-
     def goes_on_in(self, part: Part) -> bool:
         """Whether this is the part that was heard last, and not something new."""
         return self._is_open(part)
+
+    def own_words(self, part: Part) -> str | None:
+        """What is known of this part, if its end is missing. Nothing, if it made up for an earlier end.
+
+        ``None`` if it is not the newest part, or needs nothing.
+        """
+        if self._open is None or not self._is_open(part):
+            return None
+        if self._open.cut:
+            return self._open.text.removeprefix(self._open.before).strip()
+        return "" if self._open.earlier else None
 
     def is_late(self, part: Part) -> bool:
         """Whether the sentence of this part was over before the part itself was."""
@@ -155,13 +167,14 @@ class OneSpeech:
             return None
         if part.state == "over":
             return self._over(part)
-        if not part.text.strip() and part.state != "lost" and not self._is_open(part):
+        silent = not plain(part.text)
+        if silent and part.state != "lost" and not self._is_open(part):
             return None  # a noise. It must neither finish what was cut off nor use up a "do not"
-        if self._is_open(part) and self._open is not None and part.state == "final" and not part.text.strip():
+        if self._is_open(part) and self._open is not None and part.state == "final" and silent:
             # It ends with nothing, but there were words. They may have said "wait", so the end is missing.
             self._open = replace(self._open, cut=True)
             return Joined(WordUpdate(self._open.name, self._open.text, False))
-        if self._is_open(part) and self._open is not None and not part.text.strip():
+        if self._is_open(part) and self._open is not None and silent:
             if part.state == "live":
                 return None  # it says nothing about the words that we know
             part = replace(part, text=self._open.text.removeprefix(self._open.before).strip())
@@ -194,7 +207,15 @@ class OneSpeech:
         """The name of a sentence that was given up, if this part has something new for it."""
         key, text = (part.source, part.number), _join("", part.text)
         found = next((g for g in self._given_up if g.part == key), None)
-        if found is None or part.state == "over" or not text or hash(text) == found.said:
+        if found is None or part.state == "over" or not text:
+            return None
+        said, now = meaning(text), limits(text)
+        warns = bool(now) and hash(now) != found.limits
+        if part.state != "lost" and (
+            hash(said) == found.said or (len(said.split()) <= found.words and not warns)
+        ):
+            return None  # words that were taken back or spelled differently are nothing new
+        if part.state == "lost" and found.lost and hash(text) == found.exactly:
             return None
         self._given_up = tuple(g for g in self._given_up if g is not found)
         self._closed = tuple(k for k in self._closed if k != key)
@@ -265,7 +286,11 @@ class OneSpeech:
         if self._open is not None:
             own = self._open.text.removeprefix(self._open.before).strip()
             key = (self._open.source, self._open.number)
-            self._given_up = (*self._given_up, _GivenUp(self._open.name, key, hash(own)))[-20:]
+            said, lost = meaning(own), self._open.lost
+            left_out = _GivenUp(
+                self._open.name, key, hash(said), len(said.split()), hash(limits(own)), hash(own), lost
+            )
+            self._given_up = (*self._given_up, left_out)[-20:]
         self.close(over=True)
         self._no = left
 

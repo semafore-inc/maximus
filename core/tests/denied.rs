@@ -71,6 +71,7 @@ fn a_long_name_that_ends_differently_is_another_step() {
 
 #[test]
 fn a_new_request_lifts_it() {
+    // For words, only once the server takes them up.
     let speaks = |app: &mut App| noise(app);
     let types = |app: &mut App| drop(app.typed("send it after all"));
     let resumes = |app: &mut App| drop(app.event("resume"));
@@ -80,6 +81,53 @@ fn a_new_request_lifts_it() {
         app.task(1, 1, "working");
         assert!(has(&again(&mut app, "b", json!({}), &json!({})), "approval_show"));
     }
+}
+
+#[test]
+fn typed_text_and_resume_lift_it_at_once() {
+    for event in [json!({"event":"typed","text":"yes, send it"}), json!({"event":"resume"})] {
+        let mut app = denied();
+        app.send(event);
+        assert!(has(&again(&mut app, "b", json!({"ask":1}), &json!({})), "approval_show"));
+    }
+}
+
+#[test]
+fn a_noise_does_not_lift_it() {
+    let mut app = denied();
+    noise(&mut app);
+    assert!(is_denied(&again(&mut app, "b", json!({"ask":1}), &json!({})), "b"));
+    // Nothing that is no answer to the noise changes that, and more work on the older request is none.
+    for (state, ask) in [("listening", 2), ("working", 1), ("ignored", 2)] {
+        task_for(&mut app, "t", 1, json!(ask), state);
+        assert!(is_denied(&again(&mut app, state, json!({"ask":1}), &json!({})), state));
+    }
+}
+
+#[test]
+fn words_that_the_server_takes_up_lift_it() {
+    for state in ["working", "asking", "failed"] {
+        let mut app = denied();
+        noise(&mut app);
+        noise(&mut app);
+        task_for(&mut app, "t", 1, json!(2), state);
+        assert!(has(&again(&mut app, "b", json!({"ask":3}), &json!({})), "approval_show"), "{state}");
+    }
+    // The step itself answers them.
+    let mut app = denied();
+    noise(&mut app);
+    assert!(has(&again(&mut app, "b", json!({"ask":2}), &json!({})), "approval_show"));
+}
+
+#[test]
+fn a_no_after_the_words_is_not_lifted_by_their_answer() {
+    let mut app = App::working();
+    noise(&mut app);
+    app.act("a", json!({"ask":1}));
+    let shown = find(&app.seen("a", "Send", json!({"app":"Mail"})), "approval_show").unwrap().clone();
+    app.answer(&shown, false);
+    app.task(1, 1, "working");
+    assert!(is_denied(&again(&mut app, "b", json!({}), &json!({})), "b"));
 }
 
 #[test]

@@ -427,10 +427,10 @@ def test_the_persons_next_words_let_the_work_go_on():
         await s.say("wait not", utterance="u2", final=False)
         await asyncio.sleep(100)
         assert s.labels == []
-        await s.say("go ahead", utterance="u3")
+        await s.say("go ahead and draw the chart", utterance="u3")
 
     def model(talk):
-        return BAR + "done" if "go ahead" in talk.messages[-1].text else "wait"
+        return BAR + "done" if "draw the chart" in talk.messages[-1].text else "wait"
 
     s = play(scene, first=2.0, then=model, seconds=20)
     assert s.labels == ["Bar"]

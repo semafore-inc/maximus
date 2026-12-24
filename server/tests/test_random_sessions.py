@@ -178,8 +178,10 @@ class Broken(Erratic):
 
     def __init__(self, dice):
         self.lost, self.held, self.texts, self.numbers = set(), False, {}, {}
-        self.whole = -1.0  # when the last typed sentence came
+        self.known = {}  # what had been said of a sentence when its end was lost
+        self.whole = -1.0  # when the last whole sentence came
         self.ended = 0  # the newest number that work ended with
+        self.noises = set()  # numbers under which nobody has said a word so far
         super().__init__(dice)
 
     def on_event(self, topic, data):
@@ -189,9 +191,17 @@ class Broken(Erratic):
             return  # said again after a lost connection
         self.fall_silent(12.01)  # perhaps this is sent in the same moment
         settled = data.get("state") == "ignored" and (ask or 0) <= self.ended  # the work ended before the cut
+        # The only two answers that claim nothing.
+        settled = settled or (ask in self.noises and data.get("state") in ("ignored", "listening"))
+        settled = settled or (ask, "ignored") in {(d.get("ask"), d.get("state")) for _, _, d in self.events}
         if topic == m.TASK and ask in self.lost and data["state"] not in ("asking", "failed") and not settled:
             self.wrong.append(f"{data['state']} for {ask}, whose end is missing")
-        if topic == m.TASK and self.held and data["state"] in ("working", "listening", "done"):
+        if (
+            topic == m.TASK
+            and self.held
+            and data["state"] in ("working", "listening", "done")
+            and not settled
+        ):
             self.wrong.append(f"{data['state']} for {ask}, while the end of a sentence is missing")
         if topic == m.ACTION and ask in self.lost:
             self.wrong.append(f"{data['kind']} for {ask}, whose end is missing")
@@ -226,25 +236,35 @@ class Broken(Erratic):
         others = ask is not None and (ask.ours is False or self.session._asks.is_settled(self.numbers[name]))
         since = asyncio.get_running_loop().time() - self.texts.get(name, ("", 0))[1]
         is_over = since >= 12 and (self.overlapping or others)
-        if is_over:
+        if is_over or (others and self.session.task is None):  # or it is too late, and there is no work
             self.texts.pop(name, None)
         elif self.numbers[name] not in self.lost:
             self.lost.add(self.numbers[name])
+            self.known[name] = self.texts.get(name, ("", 0))[0]
             said_since = since >= 12 and self.whole >= self.texts.get(name, ("", 0))[1]
             self.held = self.held or not said_since
+
+    def note_noise(self, number, text):
+        self.noises = self.noises | {number} if only_noise(text) else self.noises - {number}
 
     def update(self, name, text, final):
         """Only words that were not known, or the end of those that were, make up for anything."""
         self.fall_silent()
+        self.note_noise(self.numbers[name], text or self.texts.get(name, ("", 0))[0])
         old = self.texts.get(name, ("", 0))[0]
-        news = bool(text) and (final or text != old)
-        if news:
+        silent = old and asyncio.get_running_loop().time() >= self.texts[name][1] + 12
+        missing = self.held or self.numbers[name] in self.lost or silent
+        news = bool(text) and (final or text != old) and not (missing and self.is_noise(name, text, final))
+        # Words that are not finished make up for nothing yet, unless the request was given up meanwhile.
+        if news and (final or not missing or self.session.task is None):
             self.lost.discard(self.numbers[name])
             self.held = False
+        if news:
             self.texts[name] = (text, asyncio.get_running_loop().time())
+            self.whole = self.texts[name][1] if final else self.whole
         elif name in self.texts and final:
             self.lose(name)
-        elif text and self.numbers[name] not in self.lost and self.goes_on(name):
+        elif text and name in self.texts and self.numbers[name] not in self.lost and self.goes_on(name):
             self.texts[name] = (text, asyncio.get_running_loop().time())  # a sign that it goes on
         if text:
             self.hear(name, text, final)
@@ -252,6 +272,29 @@ class Broken(Erratic):
             self.session.heard(m.WordUpdate(name, "", final, epoch=self.session.epoch))
         if final and news:
             self.texts.pop(name, None)  # it may have been settled meanwhile
+
+    def is_noise(self, name, text, final):
+        """Texts are made of the pieces below, so this needs none of the server's rules."""
+        lost = self.numbers[name] in self.lost
+        old = self.known.get(name, "") if lost else ""  # new words since then count, whatever follows them
+        return not (final and lost and text.rstrip(" .") == old.rstrip(" .")) and only_noise(
+            text.removeprefix(old)
+        )
+
+    async def make_noises(self, ask, name):
+        """Whatever was cut off, and however: what a recogniser makes of silence comes after it."""
+        for noise in self.dice.sample(NOISES, 3):
+            if name in self.texts and self.dice.random() < 0.3:
+                self.update(name, f"{self.texts[name][0]} {noise}", self.dice.random() < 0.5)
+            else:
+                ask += 1
+                noisy = self.begin(ask)
+                if name not in self.texts and self.dice.random() < 0.3:
+                    self.update(noisy, "the blue one", False)  # the recogniser takes it back
+                    await asyncio.sleep(self.dice.choice([0.05, 0.5, 2]))
+                self.update(noisy, noise, self.dice.random() < 0.7)
+            await asyncio.sleep(self.dice.choice([0.05, 0.5, 2]))
+        return ask
 
     def type(self, text, ask):
         self.held, self.whole = False, asyncio.get_running_loop().time()
@@ -309,6 +352,8 @@ class Broken(Erratic):
                 self.type(dice.choice(ASKS), ask)
             else:
                 self.show()
+            if self.held and dice.random() < 0.5:
+                ask = await self.make_noises(ask, name)
             if name not in self.texts:
                 name = None
             await asyncio.sleep(dice.choice([0, 0.05, 0.2, 0.5, 1, 2, 4, 13, 45]))
@@ -317,6 +362,14 @@ class Broken(Erratic):
 #: Without words that end the work: then there is nothing left to hold.
 ASKS = ["make it a bar chart", "open the mail", "the blue one", "and", "then print it", "um", "only the first",
         "wait", "send it to Bob", "but not that", "and click general"]  # fmt: skip
+#: Not the person's next words. Recognisers make some of them up when nobody speaks.
+NOISES = ["um", ".", "Um.", "Thank you.", "you", "Thanks for watching!", "[Music]", "Okay."]
+
+
+def only_noise(text):
+    for noise in sorted([*NOISES, "and"], key=len, reverse=True):
+        text = text.replace(noise, "")
+    return not text.strip()
 
 
 async def broken_session(seed, *, overlapping):
@@ -355,7 +408,13 @@ async def gaps_session(seed):
             number, part = number + 1, part + 1
             stage.session.control(m.Control(stage.session.epoch, "asked", number))
         state = dice.choice(["live", "live", "final", "gap", "lost"])
-        text = f"{text} {dice.choice(ASKS)}".strip()
+        text = f"{text} {dice.choice([*ASKS, *NOISES] if stage.held else ASKS)}".strip()
+        stage.note_noise(number, text)
+        if stage.held and state != "lost" and only_noise(text):
+            stage.session.spoken(Part("mic", part, text, state))  # which changes nothing
+            text = "" if state != "live" else text
+            await asyncio.sleep(dice.choice([0.05, 0.5, 2]))
+            continue
         asked = [at for at, topic, d in stage.events if topic == m.SAY and "did not hear" in d["text"]]
         since = since if lost_piece else now
         asked_at = next((at for at in asked if at >= since), None)
@@ -380,3 +439,13 @@ async def gaps_session(seed):
 def test_nothing_but_a_question_follows_a_gap():
     found = {seed: wrong for seed in range(400) if (wrong := run_virtual(gaps_session(seed)))}
     assert found == {}
+
+
+def test_sessions_that_broke_the_rules_once():
+    """Found among many more: "um" and then a lost connection, or a missing piece in talk with somebody else."""
+    for seed in (25, 6793, 13583, 14066):
+        assert run_virtual(broken_session(seed, overlapping=False)) == []
+    for seed in (4378, 7730):
+        assert run_virtual(broken_session(seed, overlapping=True)) == []
+    for seed in (3902, 8398, 8888):
+        assert run_virtual(gaps_session(seed)) == []

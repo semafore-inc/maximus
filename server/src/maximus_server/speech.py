@@ -13,6 +13,7 @@ from typing import Any, Protocol
 import semafore as sf
 
 from . import newer
+from .guests import Guests
 from .joining import Part, PartState
 
 #: The microphone's track. See the contract.
@@ -102,6 +103,9 @@ class FinishedSpeech:
         """See :class:`SpeechSource`."""
 
         async def transcribe(ctx: sf.Context, utterance: sf.Utterance) -> None:
+            guests: Guests | None = getattr(agent, "guests", None)
+            if guests is not None and not guests.knows(ctx.session_id):
+                return  # somebody went around the door. Their sound must not cost anything
             text = await self._transcribe(utterance)  # type: ignore[misc]
             if isinstance(text, str) and text.strip():
                 deliver(ctx, Part(ctx.session_id, int(utterance.start * 1000), text, "final"))

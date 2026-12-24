@@ -1,0 +1,276 @@
+import AppKit
+import MaximusDemo
+import MaximusKit
+import MaximusLink
+import Observation
+
+/// The real screen, microphone and input, joined to the Rust core. Made only after the person turns it on.
+@MainActor public struct LiveComputer {
+    public let session: Session
+    /// Only without a server.
+    public let tryOut: (any TryingOut)?
+    public let start: @MainActor () -> Void
+    public let end: @MainActor () -> Void
+    /// The person changed which apps are hidden.
+    public let hide: @MainActor (Set<String>) -> Void
+    public init(
+        session: Session, tryOut: (any TryingOut)?, start: @escaping @MainActor () -> Void,
+        end: @escaping @MainActor () -> Void, hide: @escaping @MainActor (Set<String>) -> Void = { _ in }
+    ) {
+        self.hide = hide
+        self.session = session
+        self.tryOut = tryOut
+        self.start = start
+        self.end = end
+    }
+}
+
+/// What the person chose, when the real computer is turned on.
+public struct LiveWish: Sendable {
+    public let settings: AppSettings
+    /// Nothing if no server is chosen, or if this build has no connection to one.
+    public let server: ServerAccess?
+}
+
+/// What the bar, the windows and the menu share.
+@MainActor @Observable public final class AppModel {
+    public private(set) var settings: AppSettings
+    public private(set) var demo: Demo?
+    public private(set) var live: LiveComputer?
+    public private(set) var session: Session
+    public var isMinimised = false
+    public var fieldText = ""
+    /// Goes up when the field should take the keyboard.
+    public private(set) var fieldRequests = 0
+    /// Goes up when the approval card should take the keyboard.
+    public private(set) var reviewRequests = 0
+    public private(set) var problem: String?
+    public private(set) var stopHint = false
+
+    @ObservationIgnored public let permissions: any PermissionAsking
+    /// Why the real computer cannot be used in this build, if it cannot.
+    @ObservationIgnored public let liveObstacle: String?
+    @ObservationIgnored public var onOpenSettings: () -> Void = {}
+    @ObservationIgnored public var onOpenPractice: () -> Void = {}
+    /// Registers a new shortcut, and says whether macOS gave it to Maximus.
+    @ObservationIgnored public var onShortcut: (Shortcut) -> Bool = { _ in true }
+    @ObservationIgnored private let store: any SettingsStoring
+    @ObservationIgnored private let clock: any SessionClock
+    @ObservationIgnored private let answersForPerson: Bool
+    @ObservationIgnored private let makeLive: (LiveWish) throws -> LiveComputer
+    /// Whether this build can connect to a server at all.
+    @ObservationIgnored public let canConnect: Bool
+    @ObservationIgnored private let tokens: any TokenStoring
+    /// What is wrong with the address or the token.
+    public private(set) var serverProblem: String?
+
+    public init(
+        store: any SettingsStoring, permissions: any PermissionAsking, clock: any SessionClock,
+        answersForPerson: Bool = false, liveObstacle: String?, canConnect: Bool = false,
+        tokens: any TokenStoring = MemoryTokens(), makeLive: @escaping (LiveWish) throws -> LiveComputer
+    ) {
+        let settings = store.load()
+        let demo = Demo(clock: clock, answersForPerson: answersForPerson, settings: settings)
+        self.store = store
+        self.permissions = permissions
+        self.clock = clock
+        self.answersForPerson = answersForPerson
+        self.liveObstacle = liveObstacle
+        self.canConnect = canConnect
+        self.tokens = tokens
+        self.makeLive = makeLive
+        self.settings = settings
+        self.demo = demo
+        session = demo.session
+        if settings.useThisComputer { useThisComputer(true) }
+    }
+
+    // MARK: Settings
+
+    public func change(_ change: (inout AppSettings) -> Void) {
+        var next = settings
+        change(&next)
+        guard next != settings else { return }
+        let old = settings
+        settings = next
+        // First of all, so that nothing more is read from it.
+        if old.hiddenApps != next.hiddenApps { live?.hide(Set(next.hiddenApps)) }
+        store.save(next)
+        // The practice window keeps its own slow pace, so that the story can be followed.
+        if live != nil { session.apply(next) }
+        if old.shortcut != next.shortcut { useShortcut() }
+    }
+
+    public func useShortcut() {
+        problem = onShortcut(settings.shortcut) ? nil : "Another app already uses \(settings.shortcut.words). Choose another shortcut."
+    }
+
+    // MARK: The server
+
+    /// Where requests go while the real computer is used. Nothing if they go nowhere.
+    public var server: ServerPlace? { canConnect ? (try? settings.destination.place()) ?? nil : nil }
+
+    /// Chooses anything that needs no address.
+    public func choose(_ destination: Destination) {
+        guard destination != settings.destination else { return }
+        serverProblem = nil
+        change { $0.destination = destination }
+        rebuild()
+    }
+
+    /// Checks and saves the address and the token, and connects if the real computer is in use. Without a new token, the
+    /// one that was saved for the same server stays.
+    @discardableResult public func useServer(address: String, token: String) -> Bool {
+        do {
+            let place = try ServerPlace(address)
+            if !token.isEmpty { try tokens.save(ServerToken(token), for: place) }
+            serverProblem = nil
+            change { $0.destination = .server(address: address.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            rebuild()
+            return true
+        } catch {
+            serverProblem = Self.words(for: error)
+            return false
+        }
+    }
+
+    public func forgetToken() {
+        guard let place = try? settings.destination.place() else { return }
+        do {
+            try tokens.save(nil, for: place)
+            serverProblem = nil
+            rebuild()
+        } catch { serverProblem = Self.words(for: error) }
+    }
+
+    private func access() -> ServerAccess? {
+        guard canConnect else { return nil }
+        do {
+            return try settings.destination.place().map { ServerAccess(place: $0, token: try tokens.token(for: $0)) }
+        } catch {
+            // Without its token it would only be turned away.
+            serverProblem = Self.words(for: error)
+            return nil
+        }
+    }
+
+    private static func words(for error: any Error) -> String {
+        switch error {
+        case let problem as ServerPlace.Problem: problem.words
+        case let problem as ServerToken.Unusable: problem.words
+        case let problem as KeychainTokens.Refused: problem.words
+        default: "The token could not be saved or read."
+        }
+    }
+
+    /// Switches between the practice window and the real computer. Only a press in Settings calls this with true.
+    public func useThisComputer(_ on: Bool) {
+        problem = nil
+        if on {
+            guard liveObstacle == nil else {
+                change { $0.useThisComputer = false }
+                problem = liveObstacle
+                return
+            }
+            do {
+                var asked = settings
+                asked.useThisComputer = true
+                let next = try makeLive(LiveWish(settings: asked, server: access()))
+                session.shutDown()
+                demo?.server.halt()
+                demo = nil
+                live = next
+                session = next.session
+                next.start()
+                session.connect()
+            } catch {
+                problem = "Maximus could not start on this computer: \(error)"
+                change { $0.useThisComputer = false }
+                return
+            }
+        } else if live != nil || demo == nil {
+            endLive()
+            practise()
+        }
+        change { $0.useThisComputer = on }
+    }
+
+    private func endLive() {
+        session.shutDown()
+        live?.end()
+        live = nil
+    }
+
+    private func practise() {
+        let demo = Demo(clock: clock, answersForPerson: answersForPerson, settings: settings)
+        self.demo = demo
+        session = demo.session
+    }
+
+    public func quit() {
+        session.shutDown()
+        live?.end()
+    }
+
+    // MARK: The bar
+
+    public func press(_ button: BarButton) {
+        switch button {
+        case .talk, .mute: session.toggleMicrophone()
+        case .settings: onOpenSettings()
+        case .review:
+            isMinimised = false
+            reviewRequests += 1
+        case .resume: session.resume()
+        case .retry: session.connect()
+        case .restart: restart()
+        case .stop: session.stop()
+        }
+    }
+
+    /// A new core and a new connection. The new core remembers no action names, so nothing from the old session may
+    /// reach it, not even the token that carries on a task.
+    private func restart() {
+        guard session.hasFailed else { return }
+        guard live == nil else { return rebuild() }
+        endLive()
+        practise()
+    }
+
+    /// Another server is another start. Nothing of the old session goes to it.
+    private func rebuild() {
+        guard live != nil else { return }
+        endLive()
+        practise()
+        useThisComputer(true)
+    }
+
+    public func submitField() {
+        let text = fieldText
+        fieldText = ""
+        session.submit(text)
+    }
+
+    /// The shortcut: opens the bar ready to type, or minimises it. A task keeps going either way.
+    public func toggleBar() {
+        isMinimised.toggle()
+        if !isMinimised { fieldRequests += 1 }
+    }
+
+    /// Command and D.
+    public func switchVoiceAndTyping() {
+        session.toggleMicrophone()
+        guard session.microphone != .on else { return }
+        isMinimised = false
+        fieldRequests += 1
+    }
+
+    public func escape() {
+        if session.bar != .idle, session.bar != .offline, session.bar != .failed {
+            stopHint = true
+            clock.at(clock.nowMs + 1000) { [weak self] in self?.stopHint = false }
+        }
+        session.escape()
+        if session.bar == .idle { stopHint = false }
+    }
+}

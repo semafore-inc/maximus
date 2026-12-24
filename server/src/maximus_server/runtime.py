@@ -46,9 +46,10 @@ class Options:
     #: The same for new words during work, as long as nobody knows whether they were meant for us.
     answer_unsure: float = 8.0
     no_words: float = 6.0  #: Speech during work that has no words after this long was a noise.
-    #: The same without work. The device closes such a request by itself soon after the person is silent, and
-    #: until then nobody knows whether words are still to come.
+    #: The same without work. Until then nobody knows whether words are still to come.
     no_words_alone: float = 25.0
+    #: When to say "listening" for speech without words, so that the device does not take us for unreachable.
+    sign: float = 6.0
     patience: float = 3.0  #: How long a finished request may stay unclear before the model has to decide.
     proof: float = 3.0  #: How long to wait for a picture that shows the last step, before saying "done".
     look: float = 3.0  #: How long to wait for a newer picture when a step may have run.
