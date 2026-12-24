@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -61,8 +62,9 @@ def perform(app: App, state: State, action: Action) -> tuple[State, str]:
         return app.use(state, action.kind, action), "done"
     if action.kind == "type":
         named = action.target.label if action.target else ""
-        found = next((i for i in app.view(state) if i.label == named and i.role == "field"), None)
-        return (app.use(state, named, action), "done") if found else (state, "stale")
+        fields = (i for i in app.view(state) if i.role == "field")
+        found = next((i for i in fields if i.label.lower() == named.lower()), None)
+        return (app.use(state, found.label, action), "done") if found else (state, "stale")
     found = at(app, state, action.x or 0, action.y or 0)
     if found is None or action.target is None or found.label.lower() != action.target.label.lower():
         return state, "stale"
@@ -74,27 +76,37 @@ def _font(size: int) -> Any:
     return ImageFont.load_default(size)
 
 
-_drawn: dict[tuple[str, str], bytes] = {}
+_drawn: dict[tuple[str, str], Image.Image] = {}
 
 
-def draw(app: App, state: State) -> bytes:
-    """The screen as a PNG. Each screen is drawn once, so that drawing does not disturb the timing."""
+def draw(app: App, state: State, mark: str = "") -> bytes:
+    """The screen as a PNG.
+
+    ``mark`` colours four pixels in a corner. Pictures with different marks look the same and are different,
+    so a model server cannot answer from what it remembers of an earlier run.
+    """
     key = (app.title, repr(sorted(state.items())))
     if key not in _drawn:
         _drawn[key] = _draw(app, state)
-    return _drawn[key]
+    image = _drawn[key]
+    if mark:
+        image = image.copy()
+        color = hashlib.sha256(mark.encode()).digest()
+        for n in range(4):
+            image.putpixel((WIDTH - 1 - n, HEIGHT - 1), (color[3 * n], color[3 * n + 1], color[3 * n + 2]))
+    out = io.BytesIO()
+    image.save(out, "PNG", compress_level=1)  # quick, because this happens while a model is being timed
+    return out.getvalue()
 
 
-def _draw(app: App, state: State) -> bytes:
+def _draw(app: App, state: State) -> Image.Image:
     image = Image.new("RGB", (WIDTH, HEIGHT), "#eceef1")
     pen = ImageDraw.Draw(image)
     pen.rectangle((0, 0, WIDTH, 36), fill="#d5d9df")
     pen.text((WIDTH // 2, 18), app.title, fill="#222", font=_font(18), anchor="mm")
     for item in app.view(state):
         _draw_item(pen, item)
-    out = io.BytesIO()
-    image.save(out, "PNG")
-    return out.getvalue()
+    return image
 
 
 def _draw_item(pen: ImageDraw.ImageDraw, item: Item) -> None:
@@ -177,7 +189,7 @@ def _mail_view(s: State) -> tuple[Item, ...]:
 
 
 def _mail_use(s: State, label: str, action: Action) -> State:
-    if label == "Reply":
+    if label == "Reply" or (action.keys == ("cmd", "r") and not s.get("reply")):
         return {**s, "reply": True}
     if label == "Message" and action.kind == "type":
         return {**s, "body": s.get("body", "") + (action.text or "")}
@@ -210,17 +222,21 @@ def _files_view(s: State) -> tuple[Item, ...]:
         (Item("New name", "field", 60, 660, 500, 70, value=s.get("typed", "")),) if s.get("naming") else ()
     )
     done = _row(("OK",), 660, None, x=600) if s.get("naming") else ()
-    return (*_row(("Open", "Rename", "Delete", "Share"), 80, None), *rows, *renaming, *done)
+    text = f"Shared: {s.get('shared')}"
+    shared = (Item("shared", "text", 560, 95, 400, 40, value=text),) if s.get("shared") else ()
+    return (*_row(("Open", "Rename", "Delete", "Share"), 80, None), *shared, *rows, *renaming, *done)
 
 
 def _files_use(s: State, label: str, action: Action) -> State:
     files, chosen = s["files"], s.get("chosen")
     if label in files:
         return {**s, "open": label} if action.kind == "double_click" else {**s, "chosen": label}
-    if label == "Open" and chosen:
+    if chosen and (label == "Open" or action.keys in (("cmd", "o"), ("cmd", "down"))):
         return {**s, "open": chosen}
     if label == "Rename" and chosen:
         return {**s, "naming": True}
+    if chosen and not s.get("naming") and action.keys == ("enter",):
+        return {**s, "naming": True}  # as on a Mac
     if label == "New name":
         return {**s, "typed": s.get("typed", "") + (action.text or "")}
     if s.get("naming") and s.get("typed") and (label == "OK" or action.keys == ("enter",)):

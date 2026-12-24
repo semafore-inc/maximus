@@ -26,6 +26,9 @@ def shorter(log: TaskLog, request: str, latest: Frame | None) -> Conversation:
 
 def _line(entry: Entry) -> str:
     detail = entry.detail
+    if entry.kind == "restated":
+        # The model's words, which a screen may have put there. They must not look like the person's.
+        return f"you took the request to be {quoted(detail['text'][:MAX_TEXT])}"
     if entry.kind in ("request", "changed"):
         return f"{entry.kind}: {quoted(detail['text'][:MAX_TEXT])}"
     if entry.kind == "step":

@@ -46,10 +46,14 @@ class Briefing:
         if utterance in self._told:
             self._told = {**self._told, utterance: (self._told[utterance][0], True)}
 
-    def restart(self, pictures: set[int]) -> None:
-        """A new, shorter conversation holds only these pictures."""
-        self._pictures = set(pictures)
-        self._latest = None if not pictures else self._latest
+    def restart(self, picture: Frame | None) -> None:
+        """A new, shorter conversation holds only this picture."""
+        self._pictures = set() if picture is None else {picture.number}
+        self._latest = picture
+
+    def forget_words(self) -> None:
+        """The request is over. What was said for it is in the conversation, and not needed here."""
+        self._told = {}
 
     def forget(self) -> None:
         """Forgets everything."""
@@ -65,6 +69,7 @@ class Briefing:
         """The next message. The newest picture comes last, next to the words about it."""
         parts: list[Part] = list(self._notes)
         self._notes = []
+        self._told = {name: told for name, told in self._told.items() if name in utterances}
         for utterance in _heard(transcript, utterances):
             parts += self._words(utterance, frames, trail)
             self._told = {**self._told, utterance.id: (utterance.text, utterance.final)}

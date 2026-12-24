@@ -25,6 +25,7 @@ class Stage:
         )
         self.runtime.session = self.session
         self.shown = 0
+        self.ask, self.numbered = 0, set()
 
     # -- the device
     def on_event(self, topic, data):
@@ -44,6 +45,10 @@ class Stage:
 
     # -- the person
     async def say(self, *texts, utterance="u1", gap=0.2, final=True):
+        if utterance not in self.numbered and self.ask is not None:
+            self.numbered.add(utterance)
+            self.ask += 1
+            self.session.control(m.Control(self.session.epoch, "asked", self.ask))
         for i, text in enumerate(texts):
             last = i == len(texts) - 1
             self.session.heard(m.WordUpdate(utterance, text, final and last))

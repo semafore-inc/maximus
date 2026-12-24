@@ -10,11 +10,11 @@ FIXTURES = Path(__file__).parents[2] / "contract" / "fixtures"
 
 def test_action_message_matches_the_contract_example():
     action = m.Action("click", x=512, y=340, target=m.Target("Bar", "button"))
-    got = m.action_message(3, "t1", 2, "a17", 482, 1, action, from_partial=True)
+    got = m.action_message(3, "t1", 2, "a17", 482, 1, action, from_partial=True, ask=5)
     assert got == {
         "v": 1, "epoch": 3, "task": "t1", "rev": 2, "id": "a17", "frame": 482, "display": 1,
         "kind": "click", "x": 512, "y": 340, "target": {"label": "Bar", "role": "button"},
-        "from_partial": True,
+        "from_partial": True, "clause_clear": True, "ask": 5,
     }  # fmt: skip
 
 
@@ -34,7 +34,7 @@ def test_every_action_in_the_shared_fixtures_can_be_written_by_us():
             )
             ours = m.action_message(
                 message["epoch"], message["task"], message["rev"], message["id"],
-                message["frame"], message["display"], action, from_partial=False,
+                message["frame"], message["display"], action, from_partial=False, ask=message.get("ask"),
             )  # fmt: skip
             assert ours == {**message, "from_partial": False}
             seen += 1

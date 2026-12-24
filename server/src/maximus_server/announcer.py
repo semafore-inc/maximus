@@ -11,6 +11,9 @@ from .hearing import Transcript
 from .runtime import Options, Publish, Runtime
 from .tasks import Task, TaskLog
 
+#: States that close a request on the device.
+CLOSING = frozenset({"done", "failed", "ignored"})
+
 
 class Announcer:
     """The part of a session that sends ``maximus.task`` and ``maximus.say``."""
@@ -25,6 +28,9 @@ class Announcer:
         self._transcript = Transcript()
         self._asks = Asks()
         self._answer_timer: asyncio.TimerHandle | None = None
+        self._answer_by: float | None = None
+        self._repeat_timer: asyncio.TimerHandle | None = None
+        self._news = 0.0  # when the device was last told something that it did not know
 
     def _now(self) -> float:
         return asyncio.get_running_loop().time()
@@ -42,13 +48,38 @@ class Announcer:
         if not self.task.announced and not self.task.named and state != "ignored":
             self.task = replace(self.task, title=short_title(self._request()))
         self.task = replace(self.task, announced=True, state=state or self.task.state)
+        self._news = self._now()
         self._send_task(self.task, publish or self.runtime.publish)
 
     def _send_task(self, task: Task, publish: Publish) -> None:
-        publish(
-            m.TASK, m.task_message(self.epoch, task.id, task.rev, task.state, task.title, self._asks.heard)
-        )
-        self._asks.told()
+        closes = task.state in CLOSING
+        ask = self._asks.heard if closes else self._asks.current
+        publish(m.TASK, m.task_message(self.epoch, task.id, task.rev, task.state, task.title, ask))
+        if task.state != "listening":  # which the device does not take for an answer
+            self._asks.told()
+        self._set_repeat_timer(None if closes else self.options.repeat)
+
+    def _set_repeat_timer(self, delay: float | None) -> None:
+        if self._repeat_timer is not None:
+            self._repeat_timer.cancel()
+        loop = asyncio.get_running_loop()
+        self._repeat_timer = None if delay is None else loop.call_later(delay, self._repeat)
+
+    def _repeat(self) -> None:
+        """Tells the device that the server is still there.
+
+        Not for ever while it is the person's turn: the screen is sent for as long as a request is open.
+        """
+        self._repeat_timer = None
+        task = self.task
+        if task is None or not task.announced:
+            return
+        if task.state == "working" or self._now() - self._news < self.options.away:
+            self._send_task(task, self.runtime.publish)
+
+    def _stop_timers(self) -> None:
+        self._set_repeat_timer(None)
+        self._set_answer_timer(None)
 
     def _say(self, reply: m.Reply, publish: Publish) -> None:
         if self.task is not None and reply.shown:
@@ -63,13 +94,20 @@ class Announcer:
             if self.task is None:
                 self._send_task(Task(self._ids.task(), "", now, state="ignored"), self.runtime.publish)
             elif self.task.announced:
-                self._announce()
+                self._answer()
             else:
                 # The model may still find that this was not for us, so the words are not shown yet.
-                self._set_answer_timer(self.options.answer)
+                # More speech must not put the answer off.
+                self._answer_by = self._answer_by or now + self.options.answer
+                self._set_answer_timer(self._answer_by - now)
                 return
+        self._answer_by = None
         silent = self._asks.oldest_silent()
         self._set_answer_timer(None if silent is None else silent + self.options.no_words - now + 0.01)
+
+    def _answer(self) -> None:
+        listening = self.task is not None and self.task.state == "listening"
+        self._announce(state="working" if listening else None)
 
     def _set_answer_timer(self, delay: float | None) -> None:
         if self._answer_timer is not None:
@@ -80,7 +118,7 @@ class Announcer:
     def _answer_late(self) -> None:
         self._answer_timer = None
         if self._asks.due and self.task is not None:
-            self._announce()
+            self._answer()
         self._answer_asks()
 
 

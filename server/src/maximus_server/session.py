@@ -82,7 +82,10 @@ class LiveSession(Worker):
             return
         self._note_result(self.steps[step.id])
         self._go_on = True
-        self._count_setback(result.status)
+        if step.rev == self.task.rev:
+            self._count_setback(result.status)
+        if result.status == "unknown" and self._turn is not None:
+            self._replace_work("step_unknown")  # this answer was planned without knowing that
         self._maybe_check()
         self._poke()
 
@@ -151,6 +154,7 @@ class LiveSession(Worker):
             self.log.add("stopped", self.task.id, self.task.rev)
         self._drop_request()
         self._asks.close()
+        self._stop_timers()
         self._paused = False
         self._briefing.note("The person pressed Stop. That request is over. Its last step may be half done.")
 
@@ -189,12 +193,14 @@ class LiveSession(Worker):
         self._go_on = self.task is not None
         if self.task is not None and self.task.announced:
             self._announce()
+        self._answer_asks()
         self._poke()
 
     def disconnected(self) -> None:
         """The connection is gone. Nothing runs until the device is back."""
         self._turns += 1
         self._close_turn()
+        self._stop_timers()
         self._working = self._checking = self._tidying = False
         self._gate.queue = []
 
@@ -208,8 +214,11 @@ class LiveSession(Worker):
             self.adopt_epoch(update.epoch)
         judged = self._transcript.update(update, active=self.task is not None, typed=typed)
         self._last_words = self._now()
+        if judged.relation is not Relation.ASIDE:
+            self._nudge_at, self._nudged = None, False
         if not typed:
-            self._asks.began(update.utterance, self._last_words)
+            ours = judged.relation is not Relation.ASIDE
+            self._asks.words(update.utterance, self._last_words, ours=ours)
         ended = update.final and self._speaking == update.utterance
         if update.final:
             self._speaking = None if ended else self._speaking
@@ -248,7 +257,7 @@ class LiveSession(Worker):
             self._open_task(update)
             return
         if update.utterance not in self.task.utterances:
-            self.task = replace(self.task, utterances=(*self.task.utterances, update.utterance))
+            self.task = replace(self.task, utterances=(*self.task.utterances, update.utterance)[-20:])
         if relation is Relation.CHANGED:
             self._change(update.text)
         elif relation is not Relation.SAME:
@@ -279,10 +288,11 @@ class LiveSession(Worker):
         self._briefing.note("The person gave up the earlier request.")
 
     def _drop_request(self) -> None:
+        self._stop_timers()
         self.task = None
         self.steps = {}
         self._gate.clear()
-        self._finishing = None
+        self._start_clean()
         self._go_on = self._ready = False
         self._speaking = None
         self._transcript.close()

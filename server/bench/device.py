@@ -77,16 +77,19 @@ class Device:
 
     case: Case
     session: LiveSession | None = None
+    mark: str = ""  #: Makes this run's pictures different from those of every other run.
     state: State = field(default_factory=dict)
     frames: dict[int, State] = field(default_factory=dict)
     done: list[Done] = field(default_factory=list)
     drawings: list[m.Action] = field(default_factory=list)
+    drawn: list[float] = field(default_factory=list)  #: When each drawing arrived.
     states: list[str] = field(default_factory=list)
-    first: dict[int, float] = field(default_factory=dict)  #: The first step of each ``rev``.
     unasked: int = 0  #: Steps sent while no request was open.
     _rev: int = 1
     _ask: int = 0
+    _opened: int = 0  #: The number that opened the current request.
     _open: bool = False
+    _talking: bool = False
     _zero: float = 0.0
 
     def __post_init__(self) -> None:
@@ -103,7 +106,7 @@ class Device:
         events: list[tuple[int, int, Callable[[], None]]] = [
             *((at, 0, self._speak_up) for at in plan.starts),
             *((p[0], 1, partial(self._point, *p)) for p in plan.points),
-            *((u.at, 2, partial(self._live().heard, u.update)) for u in plan.updates),
+            *((u.at, 2, partial(self._hear, u.update)) for u in plan.updates),
         ]
         for at, _, happen in sorted(events, key=lambda e: e[:2]):
             await asyncio.sleep(max(0.0, at - self.now()) / 1000)
@@ -112,39 +115,49 @@ class Device:
     def _speak_up(self) -> None:
         """New speech opens a request, and the screen is sent only while one is open."""
         self._ask += 1
+        self._talking = True
         self._live().control(m.Control(1, "asked", self._ask))
         if not self._open:
-            self._open = True
+            self._open, self._opened = True, self._ask
             self._show()
+
+    def _hear(self, update: m.WordUpdate) -> None:
+        self._talking = not update.final
+        self._live().heard(update)
 
     def _point(self, at: int, x: int, y: int) -> None:
         self._live().pointer(m.Pointer(1, at, 1, x, y))
 
     def on_event(self, topic: str, data: dict[str, Any]) -> None:
         """What the session sends."""
-        if topic == m.TASK:
+        if data.get("ask", 0) < self._opened:
+            self.unasked += topic != m.SAY and data.get("state") not in ("done", "failed", "ignored")
+            if topic == m.ACTION:
+                asyncio.get_running_loop().call_soon(self._answer, data["id"], "stale")
+        elif topic == m.TASK:
             self._rev = data["rev"]
             self.states.append(data["state"])
-            if data["state"] in ("done", "failed", "ignored") and data.get("ask") == self._ask:
+            closes = data["state"] in ("done", "failed", "ignored") and data["ask"] == self._ask
+            if closes and not self._talking:
                 self._open = False
         elif topic == m.ACTION:
             self._start(data)
 
     def _start(self, data: dict[str, Any]) -> None:
         action, rev, at = _action(data), data["rev"], self.now()
-        self.first.setdefault(rev, at)
         loop = asyncio.get_running_loop()
         if not self._open:
             self.unasked += 1
             loop.call_soon(self._answer, data["id"], "stale")
         elif action.draws:
             self.drawings.append(action)
+            self.drawn.append(at)
             loop.call_soon(self._answer, data["id"], "done")
         else:
             loop.call_later(ACT_S, self._perform, data["id"], action, rev, at)
 
     def _perform(self, name: str, action: m.Action, rev: int, at: float) -> None:
-        used = "+".join(action.keys or ()) or (action.target.label if action.target else action.kind)
+        used = name_of(action)
         if rev < self._rev:
             status = "cancelled"
         else:
@@ -161,13 +174,18 @@ class Device:
             return
         number = len(self.frames) + 1
         self.frames[number] = self.state
-        picture = draw(self.case.app, self.state)
+        picture = draw(self.case.app, self.state, self.mark)
         self._live().picture(Frame(number, int(self.now()), 1, "image/png", picture))
 
     def _live(self) -> LiveSession:
         if self.session is None:
             raise RuntimeError("connect a session first")
         return self.session
+
+
+def name_of(action: m.Action) -> str:
+    """The keys or the label that an action uses."""
+    return "+".join(action.keys or ()) or (action.target.label if action.target else action.kind)
 
 
 def _action(data: dict[str, Any]) -> m.Action:

@@ -197,13 +197,51 @@ def _grew(old: tuple[str, ...], new: tuple[str, ...]) -> bool:
     return len(new) >= len(old) and new[:head] == old[:head] and new[head].startswith(old[head])
 
 
+_ONES = """zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen
+    sixteen seventeen eighteen nineteen"""
+_TENS = "twenty thirty forty fifty sixty seventy eighty ninety"
+_VALUES = {w: n for n, w in enumerate(_ONES.split())} | {
+    w: 10 * n for n, w in enumerate(_TENS.split(), start=2)
+}
+
+
+def _joins(value: int, group: int) -> bool:
+    """Whether a number word goes on with the number so far: "twenty" "five", but not "two" "three"."""
+    if value >= 10:
+        return group % 100 == 0
+    return value > 0 and group % 10 == 0 and group % 100 != 10
+
+
+def with_digits(tokens: tuple[str, ...]) -> tuple[str, ...]:
+    """Writes "twenty five" as "25", because recognisers change between the two while they listen."""
+    out: list[str] = []
+    thousands, group = 0, 0
+    open_number = False
+    for word in (*tokens, ""):
+        value = _VALUES.get(word)
+        if open_number and value is not None and (thousands or group) and _joins(value, group):
+            group += value
+        elif open_number and word == "hundred" and 0 < group < 10:
+            group *= 100
+        elif open_number and word == "thousand" and group and not thousands:
+            thousands, group = group * 1000, 0
+        else:
+            out += [str(thousands + group)] if open_number else []
+            thousands, group, open_number = 0, value or 0, value is not None
+            out += [word] if value is None and word else []
+    return tuple(out)
+
+
+def _alike(word: str, other: str) -> bool:
+    """Whether two words are the same, perhaps spelled differently. Numbers must be equal."""
+    if word.isdigit() or other.isdigit():
+        return word == other
+    return SequenceMatcher(None, word, other).ratio() >= 0.7
+
+
 def _lost_meaning(old: tuple[str, ...], new: tuple[str, ...]) -> bool:
     """Whether a word that matters in ``old`` is gone from ``new``, not merely spelled differently."""
-    return any(
-        not any(SequenceMatcher(None, word, other).ratio() >= 0.7 for other in new)
-        for word in old[:-1]
-        if word not in _SMALL
-    )
+    return any(not any(_alike(word, other) for other in new) for word in old[:-1] if word not in _SMALL)
 
 
 def _last_clause(tokens: tuple[str, ...]) -> tuple[str, ...]:
@@ -290,9 +328,10 @@ class Transcript:
         tail = tokens[handled:]
         if tail in _GIVE_UP:
             return (Relation.ABANDONED if update.final else Relation.HOLD), handled
-        if old and not _grew(old.tokens, tokens):
+        was, now = with_digits(old.tokens if old else ()), with_digits(tokens)
+        if old and not _grew(was, now):
             negation = has_negation(old.text) != has_negation(update.text)
-            if negation or _lost_meaning(old.tokens, tokens):
+            if negation or _lost_meaning(was, now):
                 return Relation.CHANGED, len(tokens)
         cue = _cue_at(tokens, handled)
         if cue is not None:

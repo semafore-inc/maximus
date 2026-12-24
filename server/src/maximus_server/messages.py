@@ -216,8 +216,12 @@ def action_message(
     action: Action,
     *,
     from_partial: bool,
+    ask: int | None = None,
 ) -> dict[str, Any]:
-    """``maximus.action``."""
+    """``maximus.action``.
+
+    A step from unfinished speech is sent only once its part of the request is clear, and says so.
+    """
     return {
         "v": VERSION,
         "epoch": epoch,
@@ -229,6 +233,8 @@ def action_message(
         "kind": action.kind,
         **action.fields(),
         "from_partial": from_partial,
+        **({"clause_clear": True} if from_partial else {}),
+        **({} if ask is None else {"ask": ask}),
     }
 
 

@@ -45,6 +45,12 @@ class Options:
     #: The device closes a request that is not answered within 10 s of the end of speech.
     answer: float = 4.0  #: When to answer if the model has not said anything yet.
     no_words: float = 6.0  #: Speech that has no words after this long was a noise.
+    patience: float = 3.0  #: How long a finished request may stay unclear before the model has to decide.
+    proof: float = 3.0  #: How long to wait for a picture that shows the last step, before saying "done".
+    look: float = 3.0  #: How long to wait for a newer picture when a step may have run.
+    #: The device closes a request after 60 s of silence, and expects a sign of life every 20 s.
+    repeat: float = 15.0
+    away: float = 120.0  #: How long to give that sign while it is the person's turn.
     max_tokens: int = 600
     shorten_at: int = 16_000  #: Rough prompt size at which to prepare a shorter one.
     shorten_now: int = 48_000  #: Rough prompt size at which not to wait for a quiet moment.

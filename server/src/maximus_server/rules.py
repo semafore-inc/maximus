@@ -114,7 +114,10 @@ def forbidden(action: Action, request: str) -> bool:
 def needs_finished_speech(action: Action) -> bool:
     """Whether an action is of a kind that must not start from half a sentence."""
     if action.keys is not None:
-        return _KEYS.get(action.keys) in RISKY_VERBS
+        # Return and space press whatever has the focus, which may be "Send".
+        return action.keys[-1] in ("enter", "space") or _KEYS.get(action.keys) in RISKY_VERBS
+    if action.kind == "type" and re.search(r"[\r\n]", action.text or ""):
+        return True  # in many fields a new line sends the text
     if action.target is None or action.draws or action.kind in ("scroll", "type"):
         return False
     return bool(set(plain(action.target.label).split()) & _RISKY_CONTROLS)

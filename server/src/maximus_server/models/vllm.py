@@ -46,7 +46,10 @@ class VllmModel:
         # Made on first use, because it belongs to the loop that uses it.
         if self._http is None:
             self._http = httpx.AsyncClient(
-                timeout=self._timeout, headers=self._headers, transport=self._transport
+                timeout=self._timeout,
+                headers=self._headers,
+                transport=self._transport,
+                trust_env=False,  # a proxy set for something else must not get the pictures or the key
             )
         return self._http
 

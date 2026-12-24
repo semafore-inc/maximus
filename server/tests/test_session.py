@@ -196,7 +196,9 @@ def test_side_talk_is_left_alone():
         await s.say("yeah the blue ones", utterance="u2")
 
     s = play(scene, ["ignore"])
-    assert s.events == []
+    assert s.actions == []
+    assert s.said == []
+    assert set(s.states) == {("ignored", 1)}
     assert s.session.task is None
     assert len(s.model.asked) == 1
 
@@ -586,7 +588,7 @@ def test_an_answer_from_an_old_picture_does_not_repeat_a_finished_step():
     async def scene(stage):
         stage.type("make this a bar")
         await asyncio.sleep(0.31)
-        stage.session.heard(m.WordUpdate("u2", "and blue", False))
+        await stage.say("and blue", utterance="u2", gap=0, final=False)
 
     s = play(scene, [BAR, BAR, "done"], first=0.3, per_piece=0.0)
     assert s.labels == ["Bar"]
