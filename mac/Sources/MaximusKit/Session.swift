@@ -50,9 +50,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var waiting: [CoreEvent] = []
     @ObservationIgnored private var isHandling = false
     @ObservationIgnored private var isSpeaking = false
-    /// The answer that the core holds, as last shown on the bar. It keeps it for a while after the next request.
-    @ObservationIgnored private var heldAnswer = ""
-    /// An answer that the person has moved on from. It is not shown again, unless the server says it again.
+    /// An answer that the person had and has moved on from. The core keeps it for a while after the next request, but it
+    /// is not shown again unless the server says it again.
     @ObservationIgnored private var oldAnswer = ""
     @ObservationIgnored private var epoch = 0
     /// Lets a new connection carry on the same task. Treated like a password: in memory only, never logged.
@@ -191,8 +190,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public func remove(drawing id: String) { drawings.removeAll { $0.id == id } }
     public func clearDrawings() { drawings = [] }
     public func clearReply() {
+        if !reply.isEmpty { oldAnswer = reply }
         reply = ""
-        oldAnswer = heldAnswer
     }
     public func clearProblem() { problem = nil }
     public func clearMemory() { tell(.clearMemory) }
@@ -373,7 +372,6 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         if state != bar || text != barText, state != .idle { note(text.isEmpty ? state.rawValue.capitalized : text) }
         // Otherwise the words are about the bar itself, such as a lost connection.
         if state == .working || state == .listening || state == .idle {
-            heldAnswer = text
             if text != oldAnswer { oldAnswer = "" }
             // With nothing running, the words on the bar are the answer, so they stay until the next request.
             if state == .idle, !text.isEmpty, oldAnswer.isEmpty { reply = text }
@@ -385,9 +383,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// The core gives the bar only when it changes, so the same answer to another request changes nothing there.
     private func hearAgain(_ message: JSONValue) {
-        guard !oldAnswer.isEmpty, message["text"]?.string == oldAnswer, message["epoch"]?.int == epoch else { return }
+        let again = oldAnswer
+        guard !again.isEmpty, message["text"]?.string == again, message["epoch"]?.int == epoch else { return }
         oldAnswer = ""
-        if bar == .idle { reply = heldAnswer }
+        if bar == .idle { reply = again }
     }
 
     /// The cursor travels first and the control is read on arrival, so the click follows the check at once.

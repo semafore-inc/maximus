@@ -99,6 +99,16 @@ struct WordsTests {
         #expect(rig.session.reply.isEmpty)
     }
 
+    /// Until then it was only on the working bar, so the person may not have had it.
+    @Test func anAnswerThatWasNeverShownIsNotOld() {
+        task("working", ask: 1, rev: 1)
+        say("The total is 42")
+        rig.session.submit("Thanks")
+        #expect(rig.session.reply.isEmpty)
+        task("done", ask: 2, rev: 1)
+        #expect(rig.session.bar == .idle && rig.session.reply == "The total is 42")
+    }
+
     @Test func theSameAnswerToAnotherRequestIsNew() {
         task("done", ask: 1, rev: 1)
         say("Bookings rose")
