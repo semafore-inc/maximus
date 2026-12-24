@@ -115,6 +115,7 @@ import MaximusKit
 @MainActor public final class FakeMicrophone: MicrophoneCapturing {
     public var onSamples: (([Float]) -> Void)?
     public var onFailure: ((String) -> Void)?
+    public var onGap: (() -> Void)?
     public private(set) var isOn = false
     public init() {}
     public func start() { isOn = true }

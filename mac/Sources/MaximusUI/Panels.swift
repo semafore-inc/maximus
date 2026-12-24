@@ -225,9 +225,9 @@ struct OverlayRoot: View {
             buttons[id] = nil
         }
         for drawing in drawings where buttons[drawing.id] == nil {
-            let corner = DrawingShape(drawing.action, in: screen.frame.size, scale: model.settings.textSize.scale).corner
+            let corner = DrawingShape(drawing, in: screen.frame.size, scale: model.settings.textSize.scale).corner
             let session = model.session
-            let button = OwnPanel(content: RemoveButton(text: drawing.action.text ?? "") { session.remove(drawing: drawing.id) })
+            let button = OwnPanel(content: RemoveButton(text: drawing.words) { session.remove(drawing: drawing.id) })
             button.setFrame(
                 NSRect(x: screen.frame.minX + corner.x - 10, y: screen.frame.maxY - corner.y - 10, width: 20, height: 20), display: true)
             button.orderFrontRegardless()

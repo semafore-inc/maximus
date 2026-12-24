@@ -31,6 +31,8 @@ public struct CapturedFrame: Sendable {
     /// 16 kHz mono samples, from -1 to 1.
     var onSamples: (([Float]) -> Void)? { get set }
     var onFailure: ((String) -> Void)? { get set }
+    /// Some of what was said is missing here, as when a headset comes or goes. Never called for `stop` and `start`.
+    var onGap: (() -> Void)? { get set }
     func start()
     func stop()
 }
@@ -54,6 +56,9 @@ public enum ServerEvent: Sendable, Equatable {
     case action(JSONValue)
     case say(JSONValue)
     case speech(SpeechState, text: String)
+    case link(LinkState)
+    /// Something that the person should know, in words for them.
+    case problem(String)
 }
 
 @MainActor public protocol ServerLink: AnyObject {
@@ -64,6 +69,9 @@ public enum ServerEvent: Sendable, Equatable {
     func send(track: String, payload: JSONValue)
     func send(_ frame: CapturedFrame)
     func send(samples: [Float])
+    /// What waits to be sent and is not under way yet must never leave. Once it returns, nothing from before may be handed
+    /// on.
+    func drop(_ why: Dropping)
 }
 
 @MainActor public protocol SessionClock: AnyObject {
@@ -76,7 +84,9 @@ public enum ServerEvent: Sendable, Equatable {
     public var nowMs: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
     public func at(_ ms: UInt64, _ work: @escaping @MainActor () -> Void) {
         let now = nowMs
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms > now ? Int(ms - now) : 0)) {
+        // A day at most. Whoever waits longer is asked again then, and no number is too large.
+        let wait = ms > now ? min(ms - now, 86_400_000) : 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(wait))) {
             MainActor.assumeIsolated(work)
         }
     }

@@ -123,6 +123,14 @@ on. It then counts as unreachable too, until it answers the next words.
 - A server that never got the end of an `ask`, such as words that were cut off with the connection, may answer it only
   with `asking`, `failed` or `ignored`, and proposes no steps for it. The core cannot always know this, so it is a rule
   for the server.
+- The app may end a connection itself, for example to take back a picture at Stop. It tells the core with `connection`
+  at once, before any other event. It then sends again, on the next connection, what the core sent in the last seconds
+  as `maximus.result`, and as `maximus.control` with `stop` or `clear_memory`: right after `maximus.hello`, before
+  anything else, in their order, once each and with the `epoch` they had. These say what happened and ask for nothing.
+  It never does this with `asked`, `takeover`, `resume`, `typed`, words, sound or pictures. So a message can reach the
+  server twice. A `stop` with an `epoch` that it already has, also from `maximus.hello`, and a second result for the
+  same `id`, change nothing. A second `clear_memory` forgets again, also what came in between. Such a result has `frame`
+  0, if it had one, because the new connection has not shown a picture yet.
 
 ## Server to device
 
