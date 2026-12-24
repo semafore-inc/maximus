@@ -106,7 +106,7 @@ struct PictureGate {
             settings.queueDepth = 3
             settings.showsCursor = false
             settings.capturesAudio = false
-            let receiver = Receiver { [weak self] image, changed in self?.received(image, changed, mine) }
+            let receiver = Receiver { [weak self] image, changed, taken in self?.received(image, changed, taken, mine) }
                 failed: { [weak self] reason in self?.fail(reason, mine) }
             let stream = SCStream(filter: filter, configuration: settings, delegate: receiver)
             try stream.addStreamOutput(receiver, type: .screen, sampleHandlerQueue: receiver.queue)
@@ -134,12 +134,13 @@ struct PictureGate {
         )
     }
 
-    private func received(_ image: CGImage, _ changed: [CGRect], _ mine: Int) {
+    private func received(_ image: CGImage, _ changed: [CGRect], _ takenAt: UInt64?, _ mine: Int) {
         guard turn == mine else { return }
         let running = NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0.bundleIdentifier) }
         switch gate.judge(running: running, hidden: hidden(), own: ProcessInfo.processInfo.processIdentifier) {
         case .send(let number, let isFull):
-            onFrame?(CapturedFrame(number: number, display: 1, image: image, changed: isFull ? [] : changed, isFull: isFull))
+            onFrame?(CapturedFrame(
+                number: number, display: 1, image: image, changed: isFull ? [] : changed, isFull: isFull, takenAt: takenAt))
         case .lookAgain: refresh()
         // Better to say so than to look at nothing without a word.
         case .giveUp:
@@ -169,13 +170,13 @@ struct PictureGate {
 
 final class Receiver: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "maximus.screen", qos: .userInitiated)
-    private let received: @MainActor (CGImage, [CGRect]) -> Void
+    private let received: @MainActor (CGImage, [CGRect], UInt64?) -> Void
     private let failed: @MainActor (String) -> Void
     /// Keeps nothing of a picture once it is made.
     private let context = CIContext(options: [.cacheIntermediates: false])
 
     init(
-        received: @escaping @MainActor (CGImage, [CGRect]) -> Void, failed: @escaping @MainActor (String) -> Void
+        received: @escaping @MainActor (CGImage, [CGRect], UInt64?) -> Void, failed: @escaping @MainActor (String) -> Void
     ) {
         self.received = received
         self.failed = failed
@@ -197,7 +198,16 @@ final class Receiver: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
         let changed = ((info[.dirtyRects] as? [Any]) ?? []).compactMap { item -> CGRect? in
             CGRect(dictionaryRepresentation: item as! CFDictionary)
         }
-        Task { @MainActor in received(image, changed) }
+        let taken = Self.time(of: buffer)
+        Task { @MainActor in received(image, changed, taken) }
+    }
+
+    /// The system's clock for media and the device's clock are the same one. A time that cannot be right is none.
+    static func time(of buffer: CMSampleBuffer) -> UInt64? {
+        let time = buffer.presentationTimeStamp
+        guard time.isNumeric, time.seconds > 0 else { return nil }
+        let (ms, now) = (time.seconds * 1000, Double(SystemClock.now))
+        return ms <= now + 1 && ms > now - 10_000 ? UInt64(ms) : nil
     }
 
     func stream(_ stream: SCStream, didStopWithError error: any Error) { stopped(error) }

@@ -155,7 +155,10 @@ struct IntakeTests {
     var hasPicture: Bool { false }
     var hasSound: Bool { false }
     var tracks: [String] = []
-    func open() {}
+    let lastPicture = 0
+    func takeBackPicture() -> Bool { false }
+    func takeBackSound() -> Bool { false }
+    func open(picturesAfter last: Int) {}
     func close() {}
     func send(track: String, _ message: MaximusKit.JSONValue) throws(WireError) { tracks.append(track) }
     func send(picture: Data, takenAt ms: UInt64) throws(WireError) {}

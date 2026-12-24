@@ -81,7 +81,7 @@ struct TookTooLong: Error {}
     let computer: PracticeComputer
     var performed: [(action: Action, at: ContinuousClock.Instant)] = []
     init(_ computer: PracticeComputer) { self.computer = computer }
-    func perform(_ action: Action, expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void) {
+    func perform(_ action: Action, expecting: ControlReading?, reply: StepReply) {
         performed.append((action, .now))
         computer.perform(action, expecting: expecting, reply: reply)
     }

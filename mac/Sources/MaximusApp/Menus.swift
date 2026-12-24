@@ -21,7 +21,9 @@ import MaximusUI
             menu(
                 "Maximus",
                 [
-                    item("About Maximus", #selector(NSApplication.orderFrontStandardAboutPanel(_:))), .separator(),
+                    item("About Maximus", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+                    item("Licences...", #selector(AppDelegate.openLicences), "", target),
+                    item("Check for updates...", #selector(AppDelegate.checkForUpdates), "", target), .separator(),
                     item("Settings...", #selector(AppDelegate.openSettings), ",", target),
                     item("Set up again...", #selector(AppDelegate.openSetup), "", target), .separator(),
                     item("Quit Maximus", #selector(NSApplication.terminate(_:)), "q"),
@@ -66,6 +68,7 @@ import MaximusUI
         for (title, action) in [
             ("Show or minimise the bar", #selector(AppDelegate.toggleBar)), ("Stop", #selector(AppDelegate.stopTask)),
             ("Practice window", #selector(AppDelegate.openPractice)), ("Settings...", #selector(AppDelegate.openSettings)),
+            ("Set up again...", #selector(AppDelegate.openSetup)),
         ] {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
             entry.target = delegate

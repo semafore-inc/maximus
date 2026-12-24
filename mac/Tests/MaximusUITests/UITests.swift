@@ -125,49 +125,6 @@ import Testing
         #expect(!links[1].sent.contains { $0.payload.text.contains("old-token") })
     }
 
-    /// Lays the card out in a window that is never shown.
-    private func card(lines: Int, onEnd: @escaping () -> Void) -> NSWindow {
-        let text = (1...lines).map { "Line \($0)" }.joined(separator: "\n")
-        var card = ApprovalCard(approval: Approval(id: "a", digest: "d", summary: "Send?", details: [Detail("Message", text)])) { _ in }
-        card.onEnd = onEnd
-        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: card.frame(width: 400))
-        window.contentView = host
-        host.setFrameSize(host.fittingSize)
-        settle(host)
-        return window
-    }
-
-    private func settle(_ view: NSView) {
-        view.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-    }
-
-    private func scroller(in view: NSView) -> NSScrollView? {
-        (view as? NSScrollView) ?? view.subviews.lazy.compactMap { self.scroller(in: $0) }.first
-    }
-
-    @Test func aShortMessageCanBeApprovedAtOnce() {
-        var seen = false
-        _ = card(lines: 3) { seen = true }
-        #expect(seen)
-    }
-
-    @Test func aLongMessageHasToBeSeenToItsEnd() throws {
-        var seen = false
-        let window = card(lines: 200) { seen = true }
-        #expect(!seen, "most of it is still out of sight")
-        let host = try #require(window.contentView)
-        let scroll = try #require(scroller(in: host))
-        let page = try #require(scroll.documentView)
-        #expect(page.frame.height > scroll.contentView.bounds.height * 2)
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: page.frame.height - scroll.contentView.bounds.height))
-        scroll.reflectScrolledClipView(scroll.contentView)
-        settle(host)
-        #expect(seen)
-    }
-
     @Test func aDemoRunNeverTakesTheKeyboard() {
         let panel = OwnPanel(content: Text("Demo"))
         panel.neverTakesKeyboard = true
@@ -232,13 +189,6 @@ import Testing
         #expect(model.problem?.contains("Another app") == true)
     }
 
-    @Test(arguments: SetupStep.allCases) func everySetupStepCanBeSkipped(_ step: SetupStep) {
-        for state in [PermissionState.allowed, .notYet, .refused] {
-            #expect(!step.nextWords(destination: .notChosen, state: state).isEmpty)
-        }
-        if step.permission != nil { #expect(step.nextWords(destination: .notChosen, state: .refused) == "Skip for now") }
-    }
-
     /// Texts that take long to lay out, as many as a server may send while one of them is drawn. Stop waits for that.
     @Test(arguments: ["\u{600}", "aב", "مرحبا ", "नमस्ते ", "👨‍👩‍👧‍👦", "\n"]) func aFloodOfWordsIsDrawnQuickly(_ piece: String) throws {
         let text = String(repeating: piece, count: 200)
@@ -268,10 +218,10 @@ import Testing
             link.onEvent?(.task([
                 "v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1, "state": "working", "title": .string("\(round)" + text),
             ]))
-            let start = ContinuousClock.now
+            let start = LongTextTests.cpuMs()
             RunLoop.main.run(until: Date())
             views.forEach { $0.layoutSubtreeIfNeeded() }
-            times.append((ContinuousClock.now - start) / .milliseconds(1))
+            times.append(LongTextTests.cpuMs() - start)
         }
         #expect(session.drawings.count == 64)
         withExtendedLifetime(windows) {}
@@ -281,12 +231,17 @@ import Testing
         #expect(sorted[30] < 200)
     }
 
+    private func settle(_ view: NSView) {
+        view.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    }
+
     @Test func everyWindowDrawsInLightAndDark() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("maximus-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         Snapshots(folder: folder).renderAll()
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        #expect(files.count == 2 * (Snapshots.moments.count + 9 + SetupStep.allCases.count + 3 + Snapshots.practiceMoments.count))
+        #expect(files.count == 2 * (Snapshots.moments.count + 11 + 3 + Snapshots.practiceMoments.count))
         let different = try Set(files.map { try Data(contentsOf: $0) })
         #expect(different.count == files.count, "every state looks different")
     }

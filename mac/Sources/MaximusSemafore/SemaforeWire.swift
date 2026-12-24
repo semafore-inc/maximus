@@ -13,6 +13,7 @@ import os
     private let token: ServerToken?
     private var work: Task<Void, Never>?
     private var line: Open?
+    private var last = 0
     private let log = Logger(subsystem: "inc.semafore.maximus", category: "connection")
 
     private struct Open {
@@ -45,8 +46,9 @@ import os
         return options
     }
 
-    public func open() {
+    public func open(picturesAfter last: Int) {
         guard work == nil else { return }
+        self.last = last
         let endpoint = AgentEndpoint(url: place.url, grant: token?.reveal())
         // Not on the main thread. Only what is small and read already goes there, one thing at a time.
         work = Task.detached(priority: .userInitiated) { [weak self] in
@@ -86,7 +88,7 @@ import os
     private func begin(_ session: AgentSession, _ start: ContinuousClock.Instant) throws -> Bool {
         guard !Task.isCancelled else { return false }
         line = Open(
-            session: session, screen: try session.openPictures("screen"), microphone: try session.openAudio("mic"), origin: start)
+            session: session, screen: try session.openPictures("screen", after: last), microphone: try session.openAudio("mic"), origin: start)
         let limits = session.welcome.limits
         onEvent?(
             .opened(WireLimits(picturesPerSecond: limits.picturesPerSecond, pictureBytes: line?.screen.maxBytes ?? 0)))
@@ -96,10 +98,13 @@ import os
     public func close() {
         onEvent = nil
         work?.cancel()
-        // The client drops a waiting picture for certain only when its track closes.
-        _ = try? line?.screen.close()
-        line?.session.close()
-        line = nil
+        guard let line else { return }
+        line.screen.discardWaiting()
+        line.microphone.discardWaiting()
+        line.session.close()
+        // Nothing waits any more, so no other picture gets a number.
+        last = line.screen.lastSeq
+        self.line = nil
     }
 
     // MARK: Sending
@@ -125,6 +130,10 @@ import os
 
     /// How many pictures the client library was given.
     var given: Int { line?.pictures ?? 0 }
+
+    public var lastPicture: Int { line?.screen.lastSeq ?? last }
+    public func takeBackPicture() -> Bool { line?.screen.discardWaiting() ?? false }
+    public func takeBackSound() -> Bool { line?.microphone.discardWaiting() ?? false }
 
     public var hasPicture: Bool { line.map { $0.screen.statistics.left < $0.pictures } ?? false }
     public var hasSound: Bool { line.map { $0.microphone.statistics.left < $0.pieces } ?? false }
@@ -167,8 +176,8 @@ import os
 
     static func outcome(of reason: CloseReason) -> WireEvent {
         switch reason {
-        case .protocolViolation: .lost("The server said something that could not be read")
-        case .receiveOverflow: .lost("The server sent too much at once")
+        case .protocolViolation: .ended("The server said something that could not be read")
+        case .receiveOverflow: .ended("The server sent too much at once")
         case .endedByServer: .lost("The server ended the connection")
         case .requested, .connectionLost: .lost("The connection was lost")
         }

@@ -61,9 +61,22 @@ final class FakeMac: @unchecked Sendable {
     private func act(_ fields: [String: JSONValue], expecting: ControlReading? = nil) async throws -> Outcome {
         let action = try Action(.object(["epoch": 1, "task": "t", "rev": 1, "id": "a", "frame": 1, "display": 1].merging(fields) { $1 }))
         let expected = expecting ?? mac.now.reading
-        return await withCheckedContinuation { done in input.perform(action, expecting: expected) { done.resume(returning: $0) } }
+        return await withCheckedContinuation { done in input.perform(action, expecting: expected, reply: StepReply { result, _ in done.resume(returning: result) }) }
     }
     private let click: [String: JSONValue] = ["kind": "click", "x": 500, "y": 500]
+
+    /// The main thread is busy when the step ends. A picture taken meanwhile shows what the step did.
+    @Test func theEndIsWhenTheInputWasSentAndNotWhenTheAppHearsOfIt() async throws {
+        let action = try Action(.object(["epoch": 1, "task": "t", "rev": 1, "id": "a", "frame": 1, "display": 1].merging(click) { $1 }))
+        let (outcome, at, heard) = await withCheckedContinuation { done in
+            input.perform(action, expecting: mac.now.reading, reply: StepReply { done.resume(returning: ($0, $1, SystemClock.now)) })
+            let end = SystemClock.now + 2000
+            while mac.now.putBack.isEmpty, SystemClock.now < end { usleep(1000) }
+            usleep(300_000)
+        }
+        #expect(outcome == .done)
+        #expect(try #require(at) + 200 <= heard)
+    }
 
     @Test func aClickLandsAndThePointerGoesBack() async throws {
         #expect(try await act(click) == .done)

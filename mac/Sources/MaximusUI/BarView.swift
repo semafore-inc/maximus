@@ -33,8 +33,8 @@ public struct BarView: View {
             .panelShape()
             .compositingGroup()
             .shadow(color: .black.opacity(0.22), radius: 7, y: 3)
-            if let problem = session.problem { noteRow(problem, icon: "exclamationmark.triangle", remove: session.clearProblem) }
-            if !session.reply.isEmpty, session.approval == nil { noteRow(session.reply, icon: nil, remove: session.clearReply) }
+            if let problem = session.problem { NoteRow(text: problem, icon: "exclamationmark.triangle", hasKeys: model.fieldText.isEmpty, remove: session.clearProblem) }
+            if !session.reply.isEmpty, session.approval == nil { NoteRow(text: session.reply, icon: nil, hasKeys: model.fieldText.isEmpty, remove: session.clearReply) }
             if !session.drawings.isEmpty { drawingsRow }
         }
         .frame(width: 400 * scale)
@@ -160,19 +160,6 @@ public struct BarView: View {
 
     private var isLooking: Bool { if case .yes = session.looking { true } else { false } }
 
-    private func noteRow(_ text: String, icon: String?, remove: @escaping () -> Void) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if let icon { Image(systemName: icon).sized(12).foregroundStyle(.white).accessibilityLabel("Problem") }
-            Text(text).sized(13).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
-            Button { remove() } label: { Image(systemName: "xmark").sized(9, .bold).foregroundStyle(.white) }
-                .buttonStyle(.plain).accessibilityLabel("Remove this message")
-        }
-        .padding(.horizontal, 11).padding(.vertical, 6)
-        .background(Look.ink, in: .rect(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.white.opacity(0.35)))
-        .frame(maxWidth: .infinity)
-    }
-
     /// The way to remove drawings without a mouse.
     private var drawingsRow: some View {
         HStack(spacing: 6) {
@@ -185,6 +172,36 @@ public struct BarView: View {
             Button("Clear all") { session.clearDrawings() }
         }
         .controlSize(.small).padding(6).panelShape(radius: 9).frame(maxWidth: .infinity)
+    }
+}
+
+/// An answer or a problem, in white on dark under the bar.
+private struct NoteRow: View {
+    let text: String
+    let icon: String?
+    let hasKeys: Bool
+    let remove: () -> Void
+    @Environment(\.textScale) private var scale
+
+    var body: some View {
+        let parts = TextParts.cut(text)
+        HStack(alignment: .top, spacing: 8) {
+            if let icon { Image(systemName: icon).sized(12).foregroundStyle(.white).accessibilityLabel("Problem") }
+            PartsView(count: parts.count, height: 330 * scale, name: "the message", hasKeys: hasKeys) { part in
+                Text(parts[part]).sized(13).foregroundStyle(.white).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(.white)
+            Button { remove() } label: { Image(systemName: "xmark").sized(9, .bold).foregroundStyle(.white) }
+                .buttonStyle(.plain).accessibilityLabel("Remove this message")
+        }
+        .padding(.horizontal, 11).padding(.vertical, 6)
+        .background(Look.ink, in: .rect(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.white.opacity(0.35)))
+        .frame(maxWidth: .infinity)
+        // The background is dark in both modes.
+        .environment(\.colorScheme, .dark)
+        // Another message starts at its beginning.
+        .id(text)
     }
 }
 
@@ -258,45 +275,29 @@ public struct ApprovalCard: View {
     }
 
     private var details: some View {
-        let height = 220 * scale
-        return ScrollViewReader { scroller in
-            ScrollView {
-                Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 4) {
-                    ForEach(Array(approval.rows.enumerated()), id: \.offset) { _, detail in
-                        GridRow {
-                            if detail.isWarning {
-                                Label(detail.name, systemImage: "exclamationmark.triangle.fill").fontWeight(.semibold).labelStyle(TightLabel())
-                            } else {
-                                Text(detail.name).foregroundStyle(Look.quiet)
+        PartsView(count: approval.parts.count, height: 220 * scale, name: "the question", hasKeys: keysAnswer) {
+            sawEnd = true
+            onEnd()
+        } content: { part in
+            Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 4) {
+                ForEach(Array(approval.parts[part].enumerated()), id: \.offset) { _, row in
+                    GridRow {
+                        if row.isWarning {
+                            Label(row.name, systemImage: "exclamationmark.triangle.fill").fontWeight(.semibold).labelStyle(TightLabel())
+                        } else {
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(row.name)
+                                if row.isContinued { Text("continued").sized(10).italic() }
                             }
-                            Text(detail.value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            .foregroundStyle(Look.quiet)
                         }
-                        .accessibilityElement(children: .combine)
+                        Text(row.value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                }
-                .sized(12)
-                Color.clear.frame(height: 1).id("end")
-                    .background(GeometryReader { Color.clear.preference(key: EndKey.self, value: $0.frame(in: .named("details")).maxY) })
-            }
-            .coordinateSpace(name: "details")
-            .frame(maxHeight: height).fixedSize(horizontal: false, vertical: true)
-            .onPreferenceChange(EndKey.self) { end in
-                MainActor.assumeIsolated { 
-                    guard !sawEnd, end > 0, end <= height + 4 else { return }
-                    sawEnd = true
-                    onEnd()
+                    .accessibilityElement(children: .combine)
                 }
             }
-            if !sawEnd {
-                Button { scroller.scrollTo("end", anchor: .bottom) } label: { Label("There is more. Go to the end", systemImage: "arrow.down") }
-                    .buttonStyle(PillButton()).keyboardShortcut(.downArrow, modifiers: .command).help("Command and Down")
-            }
+            .sized(12)
         }
     }
-}
-
-private struct EndKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }

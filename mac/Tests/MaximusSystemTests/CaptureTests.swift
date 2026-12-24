@@ -1,6 +1,7 @@
 import CoreMedia
 import CoreVideo
 import Foundation
+import MaximusKit
 import ScreenCaptureKit
 import Testing
 
@@ -34,12 +35,12 @@ struct CaptureTests {
         #expect(gate.judge(running: [bank], hidden: hidden, own: 1) == .lookAgain, "the count begins again")
     }
 
-    private func sample(_ status: SCFrameStatus?, changed: [CGRect] = [], pixels: Bool = true) throws -> CMSampleBuffer {
+    private func sample(_ status: SCFrameStatus?, changed: [CGRect] = [], pixels: Bool = true, at time: CMTime = .zero) throws -> CMSampleBuffer {
         var buffer: CVPixelBuffer?
         CVPixelBufferCreate(nil, 32, 16, kCVPixelFormatType_32BGRA, nil, &buffer)
         let image = try #require(buffer)
         var sample: CMSampleBuffer?
-        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: time, decodeTimeStamp: .invalid)
         if pixels {
             var format: CMVideoFormatDescription?
             CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: image, formatDescriptionOut: &format)
@@ -60,13 +61,32 @@ struct CaptureTests {
     }
 
     @MainActor private final class Seen {
-        var pictures: [(width: Int, height: Int, changed: [CGRect])] = []
+        var pictures: [(width: Int, height: Int, changed: [CGRect], at: UInt64?)] = []
         var problems: [String] = []
+    }
+
+    /// The time of a picture is compared with that of a step, so both must come from the same clock.
+    @Test func theSystemsClockIsTheDevicesClock() throws {
+        let before = SystemClock.now
+        let buffer = try sample(.complete, at: CMClockGetTime(CMClockGetHostTimeClock()))
+        let after = SystemClock.now
+        let taken = try #require(Receiver.time(of: buffer))
+        #expect(taken >= before && taken <= after)
+    }
+
+    @Test func aTimeThatCannotBeRightIsNone() throws {
+        let now = CMClockGetTime(CMClockGetHostTimeClock()).seconds
+        for seconds in [now + 60, now - 60, 0, -1, 1e300] {
+            #expect(Receiver.time(of: try sample(.complete, at: CMTime(seconds: seconds, preferredTimescale: 1_000_000))) == nil)
+        }
+        for time in [CMTime.invalid, .indefinite, .positiveInfinity, .negativeInfinity] {
+            #expect(Receiver.time(of: try sample(.complete, at: time)) == nil)
+        }
     }
 
     @MainActor @Test func onlyCompletePicturesArePassedOn() async throws {
         let seen = Seen()
-        let receiver = Receiver { seen.pictures.append(($0.width, $0.height, $1)) } failed: { seen.problems.append($0) }
+        let receiver = Receiver { seen.pictures.append(($0.width, $0.height, $1, $2)) } failed: { seen.problems.append($0) }
         let area = CGRect(x: 2, y: 3, width: 10, height: 5)
         receiver.receive(try sample(.idle))
         receiver.receive(try sample(nil))

@@ -62,6 +62,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var sentenceCutAt: UInt64?
     /// Whether any sound came since the microphone went on. Without it, nothing is known that was not known before.
     @ObservationIgnored private var hasHeard = false
+    /// What the bar says if the server cannot turn sound into words.
+    static let cannotHear = "This server cannot hear you. Please type instead."
+    /// Whether the server at the other end can turn sound into words. It says so when a connection comes up.
+    @ObservationIgnored private var isHeard = true
     /// After that time, whoever presses Talk begins something new.
     static let sentenceMs: UInt64 = 10_000
     @ObservationIgnored private var waiting: [CoreEvent] = []
@@ -71,6 +75,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// is not shown again unless the server says it again.
     @ObservationIgnored private var oldAnswer = ""
     @ObservationIgnored private var epoch = 0
+    /// The newest pictures, the oldest first, and when each was taken.
+    @ObservationIgnored private var pictures: [(number: Int, at: UInt64)] = []
+    /// Six seconds of them. No step takes so long to say that it ended.
+    static let mostPictures = 64
+    /// When the last input of a step was sent.
+    @ObservationIgnored private var stepEndedAt: UInt64?
     /// Lets a new connection carry on the same task. Treated like a password: in memory only, never logged.
     @ObservationIgnored private var resumeToken: JSONValue?
     @ObservationIgnored private var lastPointer: UInt64?
@@ -189,6 +199,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public func personUsed(_ source: InputSource) { tell(.userInput(source)) }
 
     public func setMicrophone(on: Bool) {
+        // It would be open for nobody, and the bar would say that Maximus is listening.
+        if on, !isHeard { return problem = Self.cannotHear }
         // Whatever the bar says, mute ends with the microphone off.
         if on { talk() } else { mic.stop() }
         // Resting counts as on: it would come back by itself after the password field.
@@ -300,6 +312,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .connection(let up):
             // What is said meanwhile is lost. The rest of that sentence could mean the opposite of the whole one.
             if !up {
+                isHeard = true
                 endSpeech()
                 voice.shut()
             }
@@ -307,6 +320,11 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .ready(let message):
             guard var fields = message.object else { return }
             resumeToken = fields.removeValue(forKey: "resume")
+            isHeard = fields.removeValue(forKey: "voice")?.bool ?? true
+            if !isHeard, microphone == .on || microphone == .resting {
+                setMicrophone(on: false)
+                problem = Self.cannotHear
+            }
             tell(.ready(.object(fields)))
         case .task(let message):
             tell(.task(message))
@@ -343,6 +361,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     private func receive(_ frame: CapturedFrame) {
         guard isCapturing, mayLookAndListen(), !hasFailed else { return }
+        var frame = frame
+        let now = clock.nowMs
+        pictures = (pictures + [(frame.number, min(frame.takenAt ?? now, now))]).suffix(Self.mostPictures)
+        if let taken = frame.takenAt, let ended = stepEndedAt { frame.isLate = taken <= ended }
         tell(.frame(frame.number, display: frame.display))
         if frame.display != 1 {
             sendMarked("maximus.screen", ["frame": .number(Double(frame.number)), "display": .number(Double(frame.display))])
@@ -613,7 +635,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let reading = readings.removeValue(forKey: id)
         if action.point != nil { cursor?.clicks += 1 }
         // Reported even after everything was let go: the core has to know whether some of it had happened.
-        input.perform(action, expecting: reading) { [weak self] in self?.tell(.performed(id: id, $0)) }
+        input.perform(action, expecting: reading, reply: StepReply { [weak self] in self?.ended(id, $0, at: $1) })
+    }
+
+    private func ended(_ id: String, _ outcome: Outcome, at ms: UInt64?) {
+        let ended = min(ms ?? clock.nowMs, clock.nowMs)
+        stepEndedAt = max(stepEndedAt ?? 0, ended)
+        tell(.performed(id: id, outcome, frame: pictures.last { $0.at <= ended }?.number))
     }
 
     private func capture(_ on: Bool) {
