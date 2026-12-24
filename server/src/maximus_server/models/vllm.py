@@ -1,0 +1,120 @@
+"""A model served by vLLM, or by anything else with the same OpenAI-compatible interface."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping
+from typing import Any
+
+import httpx
+
+from ..conversation import Conversation
+from . import End, ModelError, as_openai
+
+#: Both are needed. The first turns thinking off. The second keeps earlier answers in the prompt exactly
+#: as they were written, without which the Qwen3.6 template rewrites them and prompt reuse is lost.
+NO_THINKING = {"enable_thinking": False, "preserve_thinking": True}
+
+
+class VllmModel:
+    """Streams answers from ``base_url``. Closing a stream early makes vLLM stop writing."""
+
+    def __init__(
+        self,
+        name: str,
+        base_url: str,
+        *,
+        api_key: str | None = None,
+        template: Mapping[str, Any] = NO_THINKING,
+        temperature: float = 0,
+        timeout: float = 30.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.name = name
+        self._url = f"{base_url.rstrip('/')}/chat/completions"
+        self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        self._fixed = {
+            "model": name,
+            "temperature": temperature,
+            "chat_template_kwargs": dict(template),
+        }
+        self._timeout = httpx.Timeout(timeout, connect=5.0)
+        self._transport = transport
+        self._http: httpx.AsyncClient | None = None
+
+    def _client(self) -> httpx.AsyncClient:
+        # Made on first use, because it belongs to the loop that uses it.
+        if self._http is None:
+            self._http = httpx.AsyncClient(
+                timeout=self._timeout, headers=self._headers, transport=self._transport
+            )
+        return self._http
+
+    def _body(self, conversation: Conversation, max_tokens: int, stream: bool) -> dict[str, Any]:
+        body = {
+            **self._fixed,
+            "messages": as_openai(conversation),
+            "max_tokens": max_tokens,
+            "stream": stream,
+        }
+        return {**body, "stream_options": {"include_usage": True}} if stream else body
+
+    async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
+        """See :class:`~maximus_server.models.ActionModel`."""
+        body = self._body(conversation, max_tokens, True)
+        reason: str | None = None
+        thought = False
+        usage: Mapping[str, Any] = {}
+        try:
+            async with self._client().stream("POST", self._url, json=body) as response:
+                if response.status_code != 200:
+                    raise ModelError(f"the model server answered {response.status_code}")
+                async for event in _events(response):
+                    usage = event.get("usage") or usage
+                    for choice in event.get("choices") or []:
+                        delta = choice.get("delta") or {}
+                        thought |= bool(delta.get("reasoning") or delta.get("reasoning_content"))
+                        reason = choice.get("finish_reason") or reason
+                        if text := delta.get("content"):
+                            yield text
+        except httpx.HTTPError as error:
+            raise ModelError(f"the model server failed: {type(error).__name__}") from None
+        cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+        yield End(
+            reason == "stop",
+            usage.get("prompt_tokens"),
+            cached,
+            usage.get("completion_tokens"),
+            thought,
+        )
+
+    async def warm(self, conversation: Conversation) -> None:
+        """Asks for a single token, so that the server has read the conversation."""
+        try:
+            response = await self._client().post(self._url, json=self._body(conversation, 1, False))
+        except httpx.HTTPError as error:
+            raise ModelError(f"the model server failed: {type(error).__name__}") from None
+        if response.status_code != 200:
+            raise ModelError(f"the model server answered {response.status_code}")
+
+    async def close(self) -> None:
+        """Closes the connections."""
+        if self._http is not None:
+            await self._http.aclose()
+            self._http = None
+
+
+async def _events(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:
+    async for line in response.aiter_lines():
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            return
+        try:
+            event = json.loads(data)
+        except ValueError:
+            raise ModelError("the model server sent something unreadable") from None
+        if not isinstance(event, dict) or "error" in event:
+            raise ModelError("the model server reported an error")
+        yield event

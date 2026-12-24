@@ -1,0 +1,111 @@
+"""Puts what is new into the model's next message, and remembers what it has been told."""
+
+from __future__ import annotations
+
+from .conversation import Part, Picture
+from .hearing import Transcript, Utterance
+from .prompt import quoted
+from .rules import plain
+from .seeing import Frame, Frames, PointerTrail, what_was_meant
+
+
+class Briefing:
+    """Keeps track of what the model knows, so that each message holds only what is new."""
+
+    def __init__(self) -> None:
+        self._reset()
+
+    def _reset(self) -> None:
+        self._told: dict[str, tuple[str, bool]] = {}
+        self._notes: list[str] = []
+        self._pictures: set[int] = set()
+        self._latest: Frame | None = None
+
+    def note(self, text: str) -> None:
+        """Adds a line to the next message."""
+        self._notes.append(text)
+
+    def has_words(self, transcript: Transcript, utterances: tuple[str, ...]) -> bool:
+        """Whether something was said, or finished, that the model has not been told."""
+        told = {name: (plain(text), final) for name, (text, final) in self._told.items()}
+        return any(told.get(u.id) != (plain(u.text), u.final) for u in _heard(transcript, utterances))
+
+    def has_new_text(self, transcript: Transcript, utterances: tuple[str, ...]) -> bool:
+        """As ``has_words``, but the end of a sentence alone does not count."""
+        return any(
+            plain(self._told.get(u.id, ("", False))[0]) != plain(u.text)
+            for u in _heard(transcript, utterances)
+        )
+
+    def know_finished(self, utterance: str) -> None:
+        """Takes the end of a sentence as told, when it adds nothing the model needs."""
+        if utterance in self._told:
+            self._told = {**self._told, utterance: (self._told[utterance][0], True)}
+
+    def restart(self, pictures: set[int]) -> None:
+        """A new, shorter conversation holds only these pictures."""
+        self._pictures = set(pictures)
+        self._latest = None if not pictures else self._latest
+
+    def forget(self) -> None:
+        """Forgets everything."""
+        self._reset()
+
+    def compose(
+        self,
+        transcript: Transcript,
+        utterances: tuple[str, ...],
+        frames: Frames,
+        trail: PointerTrail,
+    ) -> tuple[Part, ...]:
+        """The next message. The newest picture comes last, next to the words about it."""
+        parts: list[Part] = list(self._notes)
+        self._notes = []
+        for utterance in _heard(transcript, utterances):
+            parts += self._words(utterance, frames, trail)
+            self._told = {**self._told, utterance.id: (utterance.text, utterance.final)}
+        if frames.latest is not None and frames.latest is not self._latest:
+            self._latest = frames.latest
+            parts += self._show(frames.latest)
+        return tuple(parts) or ("Go on.",)
+
+    def _show(self, frame: Frame) -> list[Part]:
+        if frame.number in self._pictures:
+            return []
+        self._pictures.add(frame.number)
+        return [f"picture {frame.number}:", Picture(frame.number, frame.media_type, frame.data)]
+
+    def _words(self, said: Utterance, frames: Frames, trail: PointerTrail) -> list[Part]:
+        told, was_final = self._told.get(said.id, ("", False))
+        if (plain(told), was_final) == (plain(said.text), said.final):
+            return []
+        before, now = told.split(), said.text.split()
+        grew = [plain(w) for w in now[: len(before)]] == [plain(w) for w in before]
+        end = "finished" if said.final else "still speaking"
+        if said.typed:
+            line = f"typed: {quoted(said.text)}"
+        elif not before:
+            line = f"heard ({end}): {quoted(said.text)}"
+        elif grew and len(now) == len(before):
+            line = f"heard ({end}): nothing more"
+        elif grew:
+            line = f"heard more ({end}): {quoted(' '.join(now[len(before) :]))}"
+        else:
+            line = f"heard instead ({end}): {quoted(said.text)}"
+        parts: list[Part] = []
+        for meant in what_was_meant(said.words, frames, trail):
+            if meant.index < len(before) and grew:
+                continue
+            frame = frames.get(meant.frame)
+            if frame is not None:
+                parts += self._show(frame)
+            parts.append(
+                f'"{meant.word}" was said while the person pointed at {meant.x} {meant.y} '
+                f"in picture {meant.frame}"
+            )
+        return [line, *parts]
+
+
+def _heard(transcript: Transcript, utterances: tuple[str, ...]) -> list[Utterance]:
+    found = (transcript.get(name) for name in utterances)
+    return [u for u in found if u is not None and not u.aside and u.text]

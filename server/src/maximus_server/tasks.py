@@ -1,0 +1,113 @@
+"""The request being worked on, its steps, and a log of what happened. In memory only."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+from .messages import Action, TaskState
+from .prompt import quoted
+
+#: A second click this close to the first is taken for the same click.
+SAME_PLACE = 15
+
+
+@dataclass(frozen=True)
+class Task:
+    """One request. ``rev`` rises when it changes, not when it gains detail."""
+
+    id: str
+    title: str
+    started: float
+    rev: int = 1
+    state: TaskState = "listening"
+    announced: bool = False
+    named: bool = False  #: Whether the model gave the title.
+    utterances: tuple[str, ...] = ()
+    failed_checks: int = 0
+
+
+@dataclass(frozen=True)
+class Step:
+    """One action that was sent. ``status`` is ``sent`` until the device answers."""
+
+    id: str
+    short: str
+    task: str
+    rev: int
+    action: Action
+    frame: int
+    status: str = "sent"
+    #: Pictures that had arrived when the result came, to tell a newer one apart.
+    arrivals: int = 0
+    seen_after: bool = False
+    ended: float = 0.0
+    verdict: str | None = None
+
+    @property
+    def waiting(self) -> bool:
+        """Whether the device still has to say how it ended."""
+        return self.status == "sent" and not self.action.draws
+
+    def ends(self, status: str, arrivals: int, now: float, *, seen_after: bool) -> Step:
+        """This step with its result."""
+        return replace(self, status=status, arrivals=arrivals, ended=now, seen_after=seen_after)
+
+
+def describe(action: Action) -> str:
+    """An action in a few words, for the model."""
+    kind = action.kind.replace("_", " ")
+    if action.keys:
+        return f"{kind} {'+'.join(action.keys)}"
+    if action.app:
+        return f"{kind} {quoted(action.app)}"
+    if action.kind == "type" and action.target:
+        return f"type {quoted((action.text or '')[:200])} into {quoted(action.target.label)}"
+    if action.target:
+        return f"{kind} {quoted(action.target.label)}"
+    return kind
+
+
+def same_step(a: Action, b: Action) -> bool:
+    """Whether two actions would do the same thing in the same place."""
+    if a.kind != b.kind or a.text != b.text or a.keys != b.keys or a.app != b.app:
+        return False
+    if (a.dx, a.dy) != (b.dx, b.dy):
+        return False
+    pairs = ((a.x, b.x), (a.y, b.y), (a.x2, b.x2), (a.y2, b.y2))
+    near = all(abs((p or 0) - (q or 0)) <= SAME_PLACE for p, q in pairs)
+    return near or (a.target is not None and a.target == b.target and a.kind != "drag")
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One thing that happened. ``version`` rises by 1 with each entry."""
+
+    version: int
+    kind: str
+    task: str
+    rev: int
+    detail: dict[str, Any] = field(default_factory=dict, repr=False)
+
+
+class TaskLog:
+    """What happened, in order. A voice model can follow the same log in the second version."""
+
+    def __init__(self, keep: int = 400) -> None:
+        self._entries: list[Entry] = []
+        self._keep = keep
+        self.version = 0
+
+    def add(self, kind: str, task: str, rev: int, **detail: Any) -> None:
+        """Adds an entry."""
+        self.version += 1
+        self._entries = [*self._entries, Entry(self.version, kind, task, rev, detail)][-self._keep :]
+
+    def since(self, version: int) -> list[Entry]:
+        """The entries after ``version``."""
+        return [e for e in self._entries if e.version > version]
+
+    def clear(self) -> None:
+        """Forgets the entries. The version keeps rising, so that a reader notices."""
+        self._entries = []
+        self.version += 1

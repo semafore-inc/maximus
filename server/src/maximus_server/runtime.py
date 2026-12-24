@@ -1,0 +1,50 @@
+"""What a session needs from whatever runs it, and the times it works with."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+Publish = Callable[[str, dict[str, Any]], None]
+
+
+class Runtime(Protocol):
+    """semafore-sdk in a real server, plain asyncio tasks in tests."""
+
+    def publish(self, topic: str, data: dict[str, Any]) -> None:
+        """Sends an event to the device."""
+        ...
+
+    def replace_intent(self, intent: dict[str, Any]) -> None:
+        """Records a changed request. Work that was started for the old one is cancelled."""
+        ...
+
+    def start_work(self, turn: int) -> None:
+        """Runs :meth:`LiveSession.work` for the current request."""
+        ...
+
+    def start_check(self, turn: int) -> None:
+        """Runs :meth:`LiveSession.check` beside the work, for the current request."""
+        ...
+
+    def start_tidy(self) -> None:
+        """Runs :meth:`LiveSession.tidy` beside the work."""
+        ...
+
+
+@dataclass(frozen=True)
+class Options:
+    """Times are in seconds."""
+
+    pause: float = 0.6  #: Silence after which unfinished speech is worth a look.
+    hold: float = 0.7  #: How long "no..." alone holds actions back.
+    first_picture: float = 1.0  #: Wait for a picture before asking without one.
+    after_step: float = 1.0  #: Wait for the screen to change after a step.
+    idle: float = 1.5  #: Quiet time before a shorter conversation is prepared.
+    max_tokens: int = 600
+    shorten_at: int = 16_000  #: Rough prompt size at which to prepare a shorter one.
+    shorten_now: int = 48_000  #: Rough prompt size at which not to wait for a quiet moment.
+    check_each_step: bool = True
+    max_failed_checks: int = 3
+    max_model_errors: int = 3
