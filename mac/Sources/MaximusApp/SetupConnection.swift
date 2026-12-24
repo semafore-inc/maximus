@@ -90,7 +90,7 @@ extension AppModel {
         if session.approval != nil || session.isCapturing || [.on, .resting].contains(session.microphone) { return .working }
         return switch session.bar {
         case .idle, .failed: .nothing
-        case .offline: .offline
+        case .offline: session.linkState == .resting ? .nothing : .offline
         case .listening, .working, .review, .paused: .working
         }
     }

@@ -106,7 +106,7 @@ import SwiftUI
             ("bar-long-answer", bar(talkative, dark)),
         ]
         let links: [(String, LinkState, Bool)] = [
-            ("connected", .connected, true), ("connecting", .connecting, false),
+            ("connected", .connected, true), ("resting", .resting, false), ("connecting", .connecting, false),
             ("trying-again", .tryingAgain("The server does not answer"), false),
             ("refused", .refused("The token was not accepted."), false),
         ]
@@ -150,7 +150,7 @@ import SwiftUI
         let signIn = LinkState.refused(ServiceProblem.signInAgain.words)
         return [
             ("settings-hosted-signed-out", .pretend(), signIn), ("settings-hosted-signing-in", .pretend(.signingIn), signIn),
-            ("settings-hosted-signed-in", .pretend(.signedIn, devices: devices), .connected),
+            ("settings-hosted-signed-in", .pretend(.signedIn, devices: devices), .resting),
             ("settings-hosted-daily-limit", .pretend(.signedIn, devices: devices), .refused(ServiceProblem.dailyLimit.words)),
         ]
     }

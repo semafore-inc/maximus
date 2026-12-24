@@ -73,6 +73,17 @@ public enum ServerEvent: Sendable, Equatable {
     case problem(String)
 }
 
+/// What the server is needed for at the moment.
+public enum Need: Sendable, Equatable {
+    case nothing
+    /// The person opened the bar or began to write, so words may follow.
+    case soon
+    /// The microphone is on, and nobody has asked for anything.
+    case listening
+    /// The person asked for something, and it is not over yet.
+    case task
+}
+
 @MainActor public protocol ServerLink: AnyObject {
     var onEvent: ((ServerEvent) -> Void)? { get set }
     func connect()
@@ -84,6 +95,17 @@ public enum ServerEvent: Sendable, Equatable {
     /// What waits to be sent and is not under way yet must never leave. Once it returns, nothing from before may be handed
     /// on.
     func drop(_ why: Dropping)
+    /// Said when the person opens the bar, types or presses Talk, and again and again while there is a connection. Without one, it is only
+    /// said for what the person does, so it may be taken as their wish to connect.
+    func need(_ need: Need)
+    /// The screen is locked or asleep, or no longer is.
+    func screen(isAway: Bool)
+}
+
+extension ServerLink {
+    /// Most connections stay, whether they are needed or not.
+    public func need(_ need: Need) {}
+    public func screen(isAway: Bool) {}
 }
 
 @MainActor public protocol SessionClock: AnyObject {

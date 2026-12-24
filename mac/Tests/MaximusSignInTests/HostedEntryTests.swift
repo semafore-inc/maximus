@@ -91,6 +91,50 @@ struct HostedEntryTests {
         #expect(service.count("POST /v1/connect") == 11)
     }
 
+    /// Between tasks the app ends the session itself, and many tasks take less than a minute.
+    @Test func manyShortTasksAreNoFailures() async throws {
+        let entry = entry()
+        for _ in 0..<30 {
+            await (try await entry.enter()).opened(Self.name)
+            time.pass(.seconds(70))
+            entry.rested()
+        }
+        #expect(time.slept.isEmpty)
+        #expect(service.count("POST /v1/connect") == 30)
+    }
+
+    /// Such as after a connection that never opened.
+    @Test func aRestAfterNothingDoesNotShortenTheWaits() async throws {
+        let entry = entry()
+        for _ in 0..<4 {
+            _ = try await entry.enter()
+            entry.rested()
+        }
+        #expect(time.slept == [1, 3, 8].map { .seconds($0) })
+    }
+
+    /// The service does not know that session any more, because the app has just ended it.
+    @Test func aNameThatComesTooLateForARestIsNoProblem() async throws {
+        service.answer("POST /v1/sessions", .no(404, "no_such_session"))
+        let gate = service.hold("POST /v1/sessions")
+        let entry = entry()
+        let entrance = try await entry.enter()
+        let naming = Task { await entrance.opened(Self.name) }
+        while service.count("POST /v1/sessions") == 0 { await Task.yield() }
+        entry.rested()
+        gate.open()
+        await naming.value
+        _ = try await entry.enter()
+    }
+
+    @Test func aMissingKeyIsKnownWithoutAskingAnybody() throws {
+        let entry = entry()
+        #expect(entry.obstacle == nil)
+        try keys.remove()
+        #expect(entry.obstacle == ServiceProblem.signInAgain.words)
+        #expect(service.asked.isEmpty)
+    }
+
     /// No grant, no cost. So Maximus is back by itself after a night without the internet.
     @Test func aServiceThatIsAwayForLongIsAskedAgain() async throws {
         service.answer("POST /v1/connect", .nothing)

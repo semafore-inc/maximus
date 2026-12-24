@@ -215,7 +215,7 @@ struct DestinationPicker: View {
 
     private var status: some View {
         let state = model.session.linkState
-        return Label(state.words, systemImage: state == .connected ? "wifi" : "wifi.slash")
+        return Label(state.words, systemImage: state.isReady ? "wifi" : "wifi.slash")
             .fixedSize(horizontal: false, vertical: true)
     }
 

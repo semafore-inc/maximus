@@ -16,6 +16,8 @@ public final class HostedEntry: ServerEntry {
         var pace = Pace()
         /// Why the last session could not be made known. Another one would end the same way.
         var stuck: ServiceProblem?
+        /// Goes up with each session, and when it was ended on purpose.
+        var session = 0
     }
 
     /// The service ends a session that nobody has named within half a minute.
@@ -37,6 +39,15 @@ public final class HostedEntry: ServerEntry {
 
     /// After signing in or out, the past does not count.
     func startAnew() { memory.withLock { $0 = Memory(turn: $0.turn + 1) } }
+
+    public var obstacle: String? { (try? keys.hasKey()) == false ? ServiceProblem.signInAgain.words : nil }
+
+    public func rested() {
+        memory.withLock {
+            $0.pace.rest()
+            $0.session += 1
+        }
+    }
 
     private func note(_ turn: Int, _ change: @Sendable (inout Memory) -> Void) {
         memory.withLock { if $0.turn == turn { change(&$0) } }
@@ -68,16 +79,21 @@ public final class HostedEntry: ServerEntry {
         if due > now { try await waiting.sleep(due - now) }
         try Task.checkCancellation()
         let asked = waiting.now()
-        note(turn) { $0.pace.ask(at: asked) }
+        let session = memory.withLock { memory in
+            guard memory.turn == turn else { return 0 }
+            memory.pace.ask(at: asked)
+            memory.session += 1
+            return memory.session
+        }
         let connect = try await client.connect(key)
         note(turn) { $0.pace.grant() }
         guard let place = try? ServerPlace(connect.url), !place.isThisComputer || client.service.isThisComputer else { throw ServiceProblem.mistake("bad_address") }
         return Entrance(access: ServerAccess(place: place, token: connect.grant)) { name in
-            await self.opened(name, known: connect.session != nil, key, turn)
+            await self.opened(name, known: connect.session != nil, key, turn, session)
         }
     }
 
-    private func opened(_ name: String?, known: Bool, _ key: any DeviceKey, _ turn: Int) async {
+    private func opened(_ name: String?, known: Bool, _ key: any DeviceKey, _ turn: Int, _ session: Int) async {
         let now = waiting.now()
         note(turn) { $0.pace.open(at: now) }
         guard !known else { return }
@@ -89,7 +105,7 @@ public final class HostedEntry: ServerEntry {
         } catch let problem as ServiceProblem {
             log.error("the session could not be made known: \(problem.words, privacy: .public)")
             // For the moment is for the moment. The next connection has its own chance, after its own wait.
-            if case .refused = problem.event { note(turn) { $0.stuck = problem } }
+            if case .refused = problem.event { note(turn) { if $0.session == session { $0.stuck = problem } } }
         } catch {}
     }
 

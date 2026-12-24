@@ -38,6 +38,11 @@ struct Pace: Sendable {
         (asked, opened, isCounted, hasGrant) = (now, nil, false, false)
     }
     mutating func grant() { hasGrant = true }
+    /// The app ended the session itself, so it was a good one, however short.
+    mutating func rest() {
+        guard opened != nil, !isCounted else { return }
+        (failures, wasted, isCounted) = (0, 0, true)
+    }
     /// Whether it is time to stop. Says so once, and then the person may try again.
     mutating func isOver() -> Bool {
         guard wasted >= Self.most else { return false }

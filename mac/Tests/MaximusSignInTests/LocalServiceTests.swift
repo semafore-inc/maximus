@@ -129,6 +129,36 @@ import Testing
             link.disconnect()
         }
 
+        /// From the press of the key until the server is ready, with everything on this Mac.
+        @Test func openingTheBarMakesAConnectionSoon() async throws {
+            let local = try await LocalService(["server": "own"])
+            let ada = account(local)
+            await ada.signIn()
+            let link = UseLink(
+                ServerConnection.semafore(through: ada.entry, clock: SystemClock()), entry: ada.entry,
+                staying: Staying(isLive: false, quietMs: 300_000), clock: SystemClock())
+            var ready = 0
+            link.onEvent = { event in
+                if event == .connection(up: true) { link.send(track: "maximus.hello", payload: ["v": 1, "epoch": 1]) }
+                if case .ready = event { ready += 1 }
+            }
+            link.connect()
+            #expect(ready == 0)
+            var took: [Duration] = []
+            for round in 1...8 {
+                let start = ContinuousClock.now
+                link.need(.soon)
+                while ready < round, .now - start < .seconds(10) { try await Task.sleep(for: .milliseconds(1)) }
+                took.append(.now - start)
+                try #require(ready == round)
+                // As after five quiet minutes. The screen is back at once.
+                link.screen(isAway: true)
+                link.screen(isAway: false)
+                try await Task.sleep(for: .seconds(1))
+            }
+            print("From the key to a ready connection:", took.sorted().map { $0.formatted(.units(allowed: [.milliseconds])) })
+        }
+
         /// The real client library and a real server, whose sessions last three seconds here.
         @Test func theConnectionGoesOnWhenASessionIsOver() async throws {
             let local = try await LocalService(["server": "own", "limits": ["seconds": 3]])

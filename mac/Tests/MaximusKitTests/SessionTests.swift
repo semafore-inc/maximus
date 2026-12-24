@@ -207,6 +207,40 @@ private let extremes: [Double] = [
         #expect(rig.server.samples > before, "a new sentence is heard")
     }
 
+    /// Talk may be what makes the connection, and nobody waits for it before they speak.
+    @Test func theFirstWordsAfterTalkWaitForTheConnection() {
+        let rig = Rig()
+        rig.server.onEvent?(.connection(up: false))
+        rig.session.setMicrophone(on: true)
+        rig.server.onEvent?(.connection(up: false))
+        for _ in 0..<30 { rig.microphone.hear([Float](repeating: 0, count: 1600)) }
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        rig.server.onEvent?(.connection(up: true))
+        #expect(rig.server.samples == 16_000 + EarlyWords.before, "not the silence before them")
+        rig.microphone.hear(FakeMicrophone.hum(1600))
+        #expect(rig.server.samples == 17_600 + EarlyWords.before)
+    }
+
+    @Test(arguments: ["too long", "stop", "mute", "password"]) func butOnlyAllOfThemAndNothingThatWasTakenBack(_ what: String) {
+        let rig = Rig()
+        rig.server.onEvent?(.connection(up: false))
+        rig.session.setMicrophone(on: true)
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        switch what {
+        case "too long": rig.microphone.hear(FakeMicrophone.hum(16_000))
+        case "stop": rig.session.stop()
+        case "mute":
+            rig.session.setMicrophone(on: false)
+            rig.session.setMicrophone(on: true)
+        default:
+            rig.session.passwordField(focused: true)
+            rig.session.passwordField(focused: false)
+        }
+        rig.server.onEvent?(.connection(up: true))
+        rig.microphone.hear(FakeMicrophone.hum(1600))
+        #expect(rig.server.samples == 0)
+    }
+
     // MARK: Which picture shows what a step did
 
     /// A computer whose steps end when a test says so.
@@ -351,11 +385,13 @@ private let extremes: [Double] = [
     @Test func aSentenceThatBeganWithoutAConnectionIsNotSentFromItsMiddle() {
         let rig = Rig()
         rig.session.setMicrophone(on: true)
+        rig.microphone.hear([Float](repeating: 0, count: 1600))
+        let before = rig.server.samples
         rig.server.onEvent?(.connection(up: false))
         rig.microphone.hear()
         rig.server.onEvent?(.connection(up: true))
         rig.microphone.hear(FakeMicrophone.hum(16_000))
-        #expect(rig.server.samples == 0)
+        #expect(rig.server.samples == before)
     }
 
     /// "Do not", a password field that takes and loses the focus, "delete it".

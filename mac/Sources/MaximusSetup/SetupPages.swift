@@ -290,7 +290,7 @@ private struct SignInNotice: View {
 extension LinkState {
     fileprivate var look: Notice<EmptyView>.Kind {
         switch self {
-        case .connected: .good
+        case .connected, .resting: .good
         case .none, .connecting: .plain
         case .tryingAgain, .refused: .care
         }
@@ -306,7 +306,7 @@ private struct FirstTaskPage: View {
         Text("How it is set up").words(15, .semibold).accessibilityAddTraits(.isHeader)
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Permission.allCases) { line(name($0), model.states[$0] == .allowed ? "Allowed" : "Not allowed", model.states[$0] == .allowed) }
-            line("Where it runs", place, host.settings.destination != .notChosen && (host.connection ?? .connected) == .connected)
+            line("Where it runs", place, host.settings.destination != .notChosen && (host.connection ?? .connected).isReady)
             line("Hidden apps", host.settings.hiddenApps.isEmpty ? "None" : "\(host.settings.hiddenApps.count)", !host.settings.hiddenApps.isEmpty)
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Tone.box, in: .rect(cornerRadius: 10))

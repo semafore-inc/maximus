@@ -62,6 +62,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var sentenceCutAt: UInt64?
     /// Whether any sound came since the microphone went on. Without it, nothing is known that was not known before.
     @ObservationIgnored private var hasHeard = false
+    /// The person pressed Talk to begin something new, and none of it was sent yet.
+    @ObservationIgnored private var early: EarlyWords?
     /// What the bar says if the server cannot turn sound into words.
     static let cannotHear = "This server cannot hear you. Please type instead."
     /// Whether the server at the other end can turn sound into words. It says so when a connection comes up.
@@ -138,6 +140,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         mic.onGap = { [weak self] in
             self?.endSpeech()
             self?.voice.shut()
+            self?.early = nil
         }
     }
 
@@ -183,6 +186,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case "clear", "clear that", "clear the drawings": clearDrawings()
         default:
             clearReply()
+            if !hasFailed { link.need(.task) }
             tell(.typed(words))
         }
     }
@@ -208,6 +212,22 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         microphone = on ? (atPassword ? .resting : .on) : .off
         problem = nil
         if microphone == .on { mic.start() } else { rest() }
+        if on { link.need(.listening) }
+        sayNeed()
+    }
+
+    private var isBusy: Bool { isCapturing || approval != nil || [.listening, .working, .review, .paused].contains(bar) }
+
+    /// The person opened the bar or began to write. By the time they have said what they want, there is a connection.
+    public func getReady() { if !hasFailed { link.need(.soon) } }
+
+    /// The screen was locked or fell asleep, or is back.
+    public func screen(isAway: Bool) { link.screen(isAway: isAway) }
+
+    /// What the server is needed for, as far as the bar shows it. Without a connection, the bar knows nothing about it.
+    private func sayNeed() {
+        guard bar != .offline, !hasFailed else { return }
+        link.need(isBusy ? .task : microphone == .on || microphone == .resting ? .listening : .nothing)
     }
 
     /// Whoever presses Talk is heard at once. But if they muted in the middle of a sentence a moment ago, this may be the
@@ -216,17 +236,22 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         switch microphone {
         // Nothing was heard since the password field took the focus, so the gate stays as it is.
         case .resting: break
-        case .on: if !voice.isMidSentence { voice.open() }
+        case .on: if !voice.isMidSentence { begin() }
         case .off, .blocked:
             let isRest = sentenceCutAt.map { clock.nowMs < $0 + Self.sentenceMs } ?? false
-            if isRest { voice.shut() } else { voice.open() }
+            if isRest { voice.shut() } else { begin() }
         }
+    }
+
+    private func begin() {
+        voice.open()
+        early = EarlyWords()
     }
 
     /// The server hears nothing more, so nobody else will say that the sentence is over.
     private func rest() {
         if hasHeard { sentenceCutAt = voice.isMidSentence ? clock.nowMs : nil }
-        hasHeard = false
+        (hasHeard, early) = (false, nil)
         mic.stop()
         endSpeech()
     }
@@ -236,6 +261,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func hush() {
         endSpeech()
         voice.shut()
+        early = nil
         link.drop(.stopped)
     }
 
@@ -314,9 +340,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if !up {
                 isHeard = true
                 endSpeech()
-                voice.shut()
+                if early == nil { voice.shut() }
             }
             tell(.connection(up: up, resume: up ? resumeToken : nil))
+            if up, let words = early?.samples {
+                early = nil
+                if microphone == .on, bar != .offline, !words.isEmpty { link.send(samples: words) }
+            }
         case .ready(let message):
             guard var fields = message.object else { return }
             resumeToken = fields.removeValue(forKey: "resume")
@@ -352,6 +382,16 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         linkState = state
         switch state {
         case .none: break
+        case .resting:
+            note("Maximus is not used, so there is no connection")
+            let (wasBusy, wasListening) = (isBusy, microphone == .on || microphone == .resting)
+            if wasBusy { stop() }
+            if wasListening { setMicrophone(on: false) }
+            if wasBusy {
+                problem = "The screen was locked or went to sleep, so Maximus stopped. Please ask again."
+            } else if wasListening {
+                problem = "Maximus was not used for a while, so the microphone is off. Press Talk to go on."
+            }
         case .connecting: note("Connecting to the server")
         case .connected: note("Connected to the server")
         case .tryingAgain(let why): note("No connection. \(why). Trying again")
@@ -376,8 +416,15 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         guard microphone == .on, mayLookAndListen(), !hasFailed else { return }
         hasHeard = true
         let allowed = voice.pass(samples)
-        // The same for a sentence that begins without a connection.
-        guard bar != .offline else { return voice.shut() }
+        guard bar != .offline else {
+            // The same for a sentence that begins without a connection, unless all of it can wait for one.
+            if early?.keep(allowed, isSpeech: voice.isMidSentence) != true {
+                early = nil
+                voice.shut()
+            }
+            return
+        }
+        early = nil
         guard !allowed.isEmpty else { return }
         link.send(samples: allowed)
     }
@@ -454,6 +501,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
                 fail("The safety core gave an answer that could not be read: \(error)")
             }
         }
+        sayNeed()
     }
 
     /// A core that failed inside says so in the bar's state.
@@ -516,7 +564,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func show(_ state: BarState, _ text: String) {
-        if state != bar || text != barText, state != .idle { note(text.isEmpty ? state.rawValue.capitalized : text) }
+        // The end of a connection that nobody used is no loss, and the log has it already.
+        let isResting = state == .offline && linkState == .resting
+        if state != bar || text != barText, state != .idle, !isResting { note(text.isEmpty ? state.rawValue.capitalized : text) }
         // Otherwise the words are about the bar itself, such as a lost connection.
         if state == .working || state == .listening || state == .idle, !CoreNotice.isOne(text) {
             if text != oldAnswer { oldAnswer = "" }

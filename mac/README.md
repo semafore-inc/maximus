@@ -124,6 +124,10 @@ Nobody has to sign in for the practice window, for "This Mac" or for a server of
   end. The code works only for the key that asked for it.
 - **Each request** has a signature of its own, for this one request at this one service, and for one minute.
 - **Each connection** gets a grant of its own. It works once, is only ever in memory, and no log holds it.
+- **Connected only while it is used.** The service counts the time that a session is open. The app connects when you open the bar, begin to type or
+  press Talk. What you write or say before the connection is there waits on this Mac, up to a second and a half of speech, and then goes out in order.
+  Five minutes after the last use the app ends the session, and at once if the screen is locked or goes to sleep. The bar then says "Ready". It never
+  connects only because it runs. `Staying.swift` has the rule. Other servers stay connected all the time.
 - **Waiting.** A session ends after an hour, and Maximus goes on with a new one by itself. For about a second, the bar says so. After failures, and
   after sessions of less than three minutes, it waits 1, 3, 8, 20, 40 and then 60 seconds, counted from the last grant, because each grant uses up a
   part of the day. After ten such grants in a row it stops until the person tries again. That also ends the quarrel of two Macs over the only session

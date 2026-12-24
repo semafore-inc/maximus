@@ -234,10 +234,23 @@ import Testing
         let desk = Desk(link: { _ in link })
         desk.enter("maximus.example.com", token: "made-up-token")
         desk.model.useThisComputer(true)
-        for state in [LinkState.connecting, .refused("The token was not accepted"), .tryingAgain("The server did not answer"), .connected] {
+        for state in [LinkState.connecting, .refused("The token was not accepted"), .tryingAgain("The server did not answer"), .resting, .connected] {
             link.onEvent?(.link(state))
             #expect(desk.connection.connection == state)
         }
+    }
+
+    /// An update may be installed while nothing runs, whether or not there is a connection for it.
+    @Test func aRestingConnectionIsNoFailure() {
+        let link = SilentLink()
+        let desk = Desk(link: { _ in link })
+        desk.enter("maximus.example.com", token: "made-up-token")
+        desk.model.useThisComputer(true)
+        link.onEvent?(.link(.tryingAgain("The server did not answer")))
+        link.onEvent?(.connection(up: false))
+        #expect(desk.model.doing == .offline)
+        link.onEvent?(.link(.resting))
+        #expect(desk.model.doing == .nothing)
     }
 
     #if HAS_CLIENT

@@ -27,6 +27,8 @@ import Testing
 
     private struct Door: ServerEntry {
         let problem: EntryProblem
+        let obstacle: String? = nil
+        func rested() {}
         func enter() async throws -> Entrance { throw problem }
         func turnedAway(status: Int) -> WireEvent { .lost("turned away with \(status)") }
     }

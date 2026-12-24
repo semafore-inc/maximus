@@ -110,6 +110,7 @@ import Testing
         #expect(LinkState.connected.badge(isPractice: true, bar: .idle)?.words == "Practice")
         #expect(LinkState.connected.badge(isPractice: false, bar: .working)?.words == "Connected")
         #expect(LinkState.connected.badge(isPractice: false, bar: .offline) == nil)
+        #expect(LinkState.resting.badge(isPractice: false, bar: .offline)?.words == "Connects when you ask")
         for state in [LinkState.connecting, .tryingAgain("x"), .refused("x")] {
             #expect(state.badge(isPractice: false, bar: .offline) == nil, "the bar's own words say it")
         }

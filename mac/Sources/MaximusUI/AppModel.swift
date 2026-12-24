@@ -42,7 +42,7 @@ public struct LiveWish: Sendable {
     public private(set) var live: LiveComputer?
     public private(set) var session: Session
     public var isMinimised = false
-    public var fieldText = ""
+    public var fieldText = "" { didSet { if oldValue.isEmpty, !fieldText.isEmpty { session.getReady() } } }
     /// Goes up when the field should take the keyboard.
     public private(set) var fieldRequests = 0
     /// Goes up when the approval card should take the keyboard.
@@ -268,7 +268,9 @@ public struct LiveWish: Sendable {
     /// The shortcut: opens the bar ready to type, or minimises it. A task keeps going either way.
     public func toggleBar() {
         isMinimised.toggle()
-        if !isMinimised { fieldRequests += 1 }
+        guard !isMinimised else { return }
+        fieldRequests += 1
+        session.getReady()
     }
 
     /// Command and D.
@@ -277,6 +279,7 @@ public struct LiveWish: Sendable {
         guard session.microphone != .on else { return }
         isMinimised = false
         fieldRequests += 1
+        session.getReady()
     }
 
     public func escape() {

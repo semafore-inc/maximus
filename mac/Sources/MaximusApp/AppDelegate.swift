@@ -24,6 +24,7 @@ import SwiftUI
     private var escapeMonitor: Any?
     private var hadApproval = false
     private var snapshots: Snapshots?
+    private var away: Away?
     /// Whether a demo run ever became the active app. It never should.
     private var tookKeyboard = false
     private lazy var updates = Updates { [model] in model.doing }
@@ -51,7 +52,7 @@ import SwiftUI
         ) { wish in
             let live = try Live(
                 settings: wish.settings, keyboard: keyboard.keyboard,
-                server: wish.hosted.flatMap { entry in Self.link(through: entry).map { ($0, Destination.semafore.name) } }
+                server: wish.hosted.flatMap { entry in Self.link(through: entry, wish.settings).map { ($0, Destination.semafore.name) } }
                     ?? wish.server.flatMap { server in Self.link(to: server).map { ($0, server.place.words) } })
             return LiveComputer(session: live.session, tryOut: live.tryOut, start: live.start, end: live.end, hide: live.hide)
         }
@@ -63,13 +64,14 @@ import SwiftUI
         private static func link(to server: ServerAccess) -> (any ServerLink)? {
             ServerConnection.semafore(to: server.place, token: server.token, clock: SystemClock())
         }
-        private static func link(through entry: any ServerEntry) -> (any ServerLink)? {
-            ServerConnection.semafore(through: entry, clock: SystemClock())
+        private static func link(through entry: any ServerEntry, _ settings: AppSettings) -> (any ServerLink)? {
+            let staying = Staying(isLive: settings.liveScreen, quietMs: UInt64(max(0, settings.stayConnectedMs)))
+            return UseLink(ServerConnection.semafore(through: entry, clock: SystemClock()), entry: entry, staying: staying, clock: SystemClock())
         }
     #else
         private static let canConnect = false
         private static func link(to server: ServerAccess) -> (any ServerLink)? { nil }
-        private static func link(through entry: any ServerEntry) -> (any ServerLink)? { nil }
+        private static func link(through entry: any ServerEntry, _ settings: AppSettings) -> (any ServerLink)? { nil }
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -96,6 +98,7 @@ import SwiftUI
         self.hotKey = hotKey
         model.onShortcut = { hotKey.use($0) }
         model.useShortcut()
+        away = Away { [weak self] in self?.model.session.screen(isAway: $0) }
         if !setup.openIfNeeded() { openPractice() }
         if model.settings.finishedSetup { updates.start() }
     }
