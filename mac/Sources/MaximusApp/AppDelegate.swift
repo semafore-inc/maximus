@@ -1,8 +1,10 @@
 import AppKit
 import MaximusDemo
 import MaximusKit
+import MaximusSetup
 import MaximusSystem
 import MaximusUI
+import MaximusUpdate
 import SwiftUI
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -19,6 +21,15 @@ import SwiftUI
     private var snapshots: Snapshots?
     /// Whether a demo run ever became the active app. It never should.
     private var tookKeyboard = false
+    private lazy var updates = Updates { [model] in model.doing }
+    private lazy var setup: SetupWindow = .init(
+        host: SetupConnection(
+            model: model, updates: updates,
+            showPractice: { [weak self] in
+                self?.openPractice()
+                if let practice = self?.windows["practice"] { self?.setup.sit(beside: practice) }
+            },
+            showSettings: { [weak self] in self?.openSettings() }))
 
     init(options: Options) {
         self.options = options
@@ -40,6 +51,7 @@ import SwiftUI
     func applicationDidFinishLaunching(_ notification: Notification) {
         if options.renderOnly, let folder = options.snapshots {
             Snapshots(folder: folder).renderAll()
+            SetupPictures.save(to: folder)
             return NSApp.terminate(nil)
         }
         NSApp.mainMenu = MainMenu.make(self)
@@ -60,7 +72,8 @@ import SwiftUI
         self.hotKey = hotKey
         model.onShortcut = { hotKey.use($0) }
         model.useShortcut()
-        if model.settings.finishedSetup { openPractice() } else { openSetup() }
+        if !setup.openIfNeeded() { openPractice() }
+        if model.settings.finishedSetup { updates.start() }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -102,21 +115,10 @@ import SwiftUI
         show("practice", "Maximus practice window") { FollowingTextSize(model) { PracticeView(model: model) } }
     }
 
-    @objc func openSetup() {
-        // Always from the first page.
-        if windows["setup"]?.isVisible != true {
-            windows["setup"]?.contentViewController = nil
-            windows["setup"] = nil
-        }
-        show("setup", "Set up Maximus") {
-            FollowingTextSize(model) {
-                SetupView(model: model) { [weak self] in
-                    self?.model.change { $0.finishedSetup = true }
-                    self?.windows["setup"]?.close()
-                    self?.openPractice()
-                }
-            }
-        }
+    @objc func openSetup() { setup.open() }
+    @objc func checkForUpdates() { updates.check() }
+    @objc func openLicences() {
+        if let file = Bundle.main.url(forResource: "Licences", withExtension: "txt") { NSWorkspace.shared.open(file) }
     }
 
     private func show(_ name: String, _ title: String, @ViewBuilder _ content: () -> some View) {
