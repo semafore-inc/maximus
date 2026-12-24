@@ -1,4 +1,5 @@
 import MaximusKit
+import MaximusSignIn
 import SwiftUI
 
 struct SetupPage: View {
@@ -214,8 +215,8 @@ private struct ServerPage: View {
     var body: some View {
         Text("The server sees your screen while it works for you, so choose one you trust.").words()
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(ServerChoice.allCases) { choice in
-                ChoiceRow(kind: .one, title: title(choice), text: text(choice), isOn: model.choice == choice, isAvailable: choice != .semafore) {
+            ForEach(model.serverChoices) { choice in
+                ChoiceRow(kind: .one, title: title(choice), text: text(choice), isOn: model.choice == choice) {
                     model.choice = choice
                 }
             }
@@ -228,6 +229,7 @@ private struct ServerPage: View {
                 Text("The token is kept in your Mac's Keychain and only ever goes to this server. Leave it empty to keep the saved one.").words(12.5).foregroundStyle(Tone.quiet)
             }
         }
+        if model.choice == .semafore, let account = model.host.account { SignInNotice(account: account) }
         if let problem = model.serverProblem { Notice(.care, problem) }
         // Only for the server that is saved, and not for one that is being chosen here.
         if model.serverProblem == nil, !model.hasServerEdits, let state = model.host.connection {
@@ -250,7 +252,7 @@ private struct ServerPage: View {
         case .later: "Decide later"
         case .mac: "On this Mac"
         case .mine: "On a server of my own"
-        case .semafore: "At Semafore (not available yet)"
+        case .semafore: "At Semafore"
         }
     }
     private func text(_ choice: ServerChoice) -> String {
@@ -258,15 +260,37 @@ private struct ServerPage: View {
         case .later: "You can use the practice window. Nothing is sent anywhere."
         case .mac: "For people who run the Maximus server on this Mac. Nothing goes further than that server."
         case .mine: "Your screen, voice and requests go to an address that you enter."
-        case .semafore: "Semafore, the company behind Maximus, would run it for you."
+        case .semafore: "Semafore, the company behind Maximus, runs it for you. Your screen, voice and requests go there. You need to sign in."
         }
+    }
+}
+
+/// Signing in. The person can also go on without it, and sign in later in Settings.
+private struct SignInNotice: View {
+    let account: Account
+
+    var body: some View {
+        Group {
+            switch account.state {
+            case .signedOut:
+                Notice(account.problem == nil ? .plain : .care, account.problem ?? Account.promise + " You can also do this later in Settings.") {
+                    SetupButton("Sign in…", icon: "person.crop.circle", kind: .main) { Task { await account.signIn() } }
+                }
+            case .signingIn:
+                Notice(.plain, "Finish signing in in the window that opened.") {
+                    if !account.isBusy { SetupButton("Cancel") { account.cancel() } }
+                }
+            case .signedIn: Notice(.good, "This Mac is signed in. Settings shows your Macs, and lets you sign out.")
+            }
+        }
+        .onAppear { account.look() }
     }
 }
 
 extension LinkState {
     fileprivate var look: Notice<EmptyView>.Kind {
         switch self {
-        case .connected: .good
+        case .connected, .resting: .good
         case .none, .connecting: .plain
         case .tryingAgain, .refused: .care
         }
@@ -282,7 +306,7 @@ private struct FirstTaskPage: View {
         Text("How it is set up").words(15, .semibold).accessibilityAddTraits(.isHeader)
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Permission.allCases) { line(name($0), model.states[$0] == .allowed ? "Allowed" : "Not allowed", model.states[$0] == .allowed) }
-            line("Where it runs", place, host.settings.destination != .notChosen && (host.connection ?? .connected) == .connected)
+            line("Where it runs", place, host.settings.destination != .notChosen && (host.connection ?? .connected).isReady)
             line("Hidden apps", host.settings.hiddenApps.isEmpty ? "None" : "\(host.settings.hiddenApps.count)", !host.settings.hiddenApps.isEmpty)
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Tone.box, in: .rect(cornerRadius: 10))

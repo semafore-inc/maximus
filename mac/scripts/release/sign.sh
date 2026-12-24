@@ -39,6 +39,10 @@ $found"
 prepare_release() { # <app>
   info="$1/Contents/Info.plist"
   # macOS ties the permissions to this name and to the team in the certificate. Changing either one loses them.
+  case "$(plutil -extract MaximusSignInAddress raw "$info")" in
+    '' | https://*) ;;
+    *) fail "the address of the sign-in service must be encrypted. Only a copy for your own Mac may use one on this Mac" ;;
+  esac
   plutil -replace CFBundleIdentifier -string inc.semafore.maximus "$info"
   plutil -replace SUFeedURL -string "$repository/releases/latest/download/appcast.xml" "$info"
   plutil -replace SUPublicEDKey -string "$update_public_key" "$info"

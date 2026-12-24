@@ -208,6 +208,27 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn("LSEnvironment", self.info())
         self.assertEqual(self.info()["CFBundleVersion"], VERSION)
 
+    def test_the_sign_in_address_is_empty_unless_it_is_set(self):
+        self.assertEqual(self.finish(), 0, self.said)
+        self.assertEqual(self.info()["MaximusSignInAddress"], "")
+        self.assertEqual(self.finish(MAXIMUS_SIGN_IN_ADDRESS="https://sign-in.example.com"), 0, self.said)
+        self.assertEqual(self.info()["MaximusSignInAddress"], "https://sign-in.example.com")
+
+    def test_a_sign_in_address_that_the_app_would_not_use_stops_the_release(self):
+        for wrong in (
+            "sign-in.example.com", "http://sign-in.example.com", "https://a.example/path", "https://me@a.example", "https://a.example\nx",
+            "http://127.0.0.1.example.com:1",
+        ):
+            with self.subTest(wrong):
+                self.assertNotEqual(self.finish(MAXIMUS_SIGN_IN_ADDRESS=wrong), 0)
+                self.assertIn("MAXIMUS_SIGN_IN_ADDRESS must be like", self.said)
+                self.assertEqual(self.results(), [])
+
+    def test_a_signed_release_never_signs_in_without_encryption(self):
+        self.assertNotEqual(self.finish(self.everything, MAXIMUS_SIGN_IN_ADDRESS="http://127.0.0.1:8770"), 0)
+        self.assertIn("encrypted", self.said)
+        self.assertEqual(self.results(), [])
+
     def test_the_temporary_keychain_goes_away_after_a_failure_too(self):
         (self.tools / "fail-xcrun-stapler").touch()
         self.assertNotEqual(self.finish(self.everything), 0)

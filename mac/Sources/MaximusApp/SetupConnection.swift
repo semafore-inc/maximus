@@ -3,6 +3,7 @@ import MaximusDemo
 import MaximusKit
 import MaximusLink
 import MaximusSetup
+import MaximusSignIn
 import MaximusUI
 import MaximusUpdate
 
@@ -28,8 +29,9 @@ import MaximusUpdate
 
     var canConnect: Bool { model.canConnect }
     var takesToken: Bool { model.canConnect }
+    var account: Account? { model.account }
     var connection: LinkState? {
-        guard model.live != nil, model.server != nil else { return nil }
+        guard model.live != nil, model.usesServer else { return nil }
         // Without its token, the model does not even try.
         guard model.session.linkState != .none else {
             return .refused("Your Keychain did not give Maximus the token of this server. Open Maximus again and allow it, or enter the token again.")
@@ -88,7 +90,7 @@ extension AppModel {
         if session.approval != nil || session.isCapturing || [.on, .resting].contains(session.microphone) { return .working }
         return switch session.bar {
         case .idle, .failed: .nothing
-        case .offline: .offline
+        case .offline: session.linkState == .resting ? .nothing : .offline
         case .listening, .working, .review, .paused: .working
         }
     }

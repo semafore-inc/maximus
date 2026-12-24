@@ -51,30 +51,36 @@ let package = Package(
         .target(name: "MaximusSystem", dependencies: ["MaximusKit", "MaximusRustCore"]),
         // The connection to a server: its address, its token, what waits and what is dropped. It names no client library.
         .target(name: "MaximusLink", dependencies: ["MaximusKit"]),
+        // Signing in to a hosted Maximus: the key of this Mac, the sign-in window, a grant for each session.
+        .target(name: "MaximusSignIn", dependencies: ["MaximusKit", "MaximusLink"]),
         // The practice window's world, the script and the fakes.
         .target(name: "MaximusDemo", dependencies: ["MaximusKit", "MaximusRustCore"]),
-        .target(name: "MaximusUI", dependencies: ["MaximusKit", "MaximusLink", "MaximusRustCore", "MaximusDemo"]),
+        .target(name: "MaximusUI", dependencies: ["MaximusKit", "MaximusLink", "MaximusSignIn", "MaximusRustCore", "MaximusDemo"]),
         // The guided setup. It asks for permissions only through what the app gives it, so tests use fakes.
-        .target(name: "MaximusSetup", dependencies: ["MaximusKit"]),
+        .target(name: "MaximusSetup", dependencies: ["MaximusKit", "MaximusSignIn"]),
         // The only code that names Sparkle.
         .target(name: "MaximusUpdate", dependencies: ["MaximusKit", .product(name: "Sparkle", package: "Sparkle")]),
         .executableTarget(
             name: "MaximusApp",
             dependencies: [
-                "MaximusKit", "MaximusSystem", "MaximusLink", "MaximusDemo", "MaximusUI", "MaximusSetup", "MaximusUpdate",
+                "MaximusKit", "MaximusSystem", "MaximusLink", "MaximusSignIn", "MaximusDemo", "MaximusUI", "MaximusSetup", "MaximusUpdate",
             ] + (hasClient ? ["MaximusSemafore"] : []),
             swiftSettings: hasClient ? [.define("HAS_CLIENT")] : []),
         .testTarget(name: "MaximusKitTests", dependencies: ["MaximusKit", "MaximusDemo", "MaximusRustCore"]),
         .testTarget(name: "MaximusRustCoreTests", dependencies: ["MaximusRustCore"]),
         .testTarget(name: "MaximusSystemTests", dependencies: ["MaximusSystem", "MaximusDemo"]),
         .testTarget(name: "MaximusLinkTests", dependencies: ["MaximusLink", "MaximusDemo"]),
+        .testTarget(
+            name: "MaximusSignInTests",
+            dependencies: ["MaximusSignIn", "MaximusLink", "MaximusDemo"] + (hasClient ? ["MaximusSemafore"] : []), exclude: ["Service"],
+            swiftSettings: hasClient ? [.define("HAS_CLIENT")] : []),
         .testTarget(name: "MaximusDemoTests", dependencies: ["MaximusDemo", "MaximusRustCore"]),
-        .testTarget(name: "MaximusUITests", dependencies: ["MaximusUI", "MaximusLink", "MaximusDemo", "MaximusRustCore"]),
-        .testTarget(name: "MaximusSetupTests", dependencies: ["MaximusSetup"]),
+        .testTarget(name: "MaximusUITests", dependencies: ["MaximusUI", "MaximusLink", "MaximusSignIn", "MaximusDemo", "MaximusRustCore"]),
+        .testTarget(name: "MaximusSetupTests", dependencies: ["MaximusSetup", "MaximusSignIn"]),
         .testTarget(name: "MaximusUpdateTests", dependencies: ["MaximusUpdate"]),
         .testTarget(
             name: "MaximusAppTests",
-            dependencies: ["MaximusApp", "MaximusSetup", "MaximusLink", "MaximusRustCore"] + (hasClient ? ["MaximusSemafore"] : []),
+            dependencies: ["MaximusApp", "MaximusSetup", "MaximusLink", "MaximusSignIn", "MaximusRustCore"] + (hasClient ? ["MaximusSemafore"] : []),
             swiftSettings: hasClient ? [.define("HAS_CLIENT")] : []),
     ] + clientTargets,
     swiftLanguageModes: [.v6]

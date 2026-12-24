@@ -2,6 +2,8 @@
 public enum LinkState: Sendable, Equatable {
     /// There is none, as in the practice window.
     case none
+    /// Maximus is not used, so there is no connection. The next use makes one.
+    case resting
     case connecting
     case connected
     /// It is lost, and is being made again by itself. Says why.
@@ -23,9 +25,13 @@ public enum Dropping: Sendable, Equatable, CaseIterable {
 }
 
 extension LinkState {
+    /// There is nothing to do or to wait for. The next request will reach the server.
+    public var isReady: Bool { self == .connected || self == .resting }
+
     public var words: String {
         switch self {
         case .none: "No server"
+        case .resting: "Connects when you ask for something"
         case .connecting: "Connecting"
         case .connected: "Connected"
         case .tryingAgain(let why): "\(why). Trying again"
@@ -41,6 +47,7 @@ extension LinkState {
         // There is nothing behind the bar at all until the restart.
         case _ where bar == .failed: return nil
         case .none: return ("No server", "wifi.slash")
+        case .resting: return ("Connects when you ask", "wifi")
         case .connected where bar != .offline: return ("Connected", "wifi")
         default: return nil
         }

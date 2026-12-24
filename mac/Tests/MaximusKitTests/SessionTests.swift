@@ -67,6 +67,13 @@ final class Recorder: Core {
     }
 }
 
+/// The real one, until a test breaks it.
+final class FailingCore: Core {
+    private let core = RustCore()
+    var fails = false
+    func handle(_ eventJSON: String, nowMs: UInt64) -> String { fails ? "not json" : core.handle(eventJSON, nowMs: nowMs) }
+}
+
 final class BrokenCore: Core {
     func handle(_ eventJSON: String, nowMs: UInt64) -> String { "not json" }
 }
@@ -205,6 +212,58 @@ private let extremes: [Double] = [
         #expect(rig.server.samples == before)
         rig.microphone.hear()
         #expect(rig.server.samples > before, "a new sentence is heard")
+    }
+
+    /// Talk may be what makes the connection, and nobody waits for it before they speak.
+    @Test func theFirstWordsAfterTalkWaitForTheConnection() {
+        let rig = Rig()
+        rig.server.onEvent?(.connection(up: false))
+        rig.session.setMicrophone(on: true)
+        rig.server.onEvent?(.connection(up: false))
+        for _ in 0..<30 { rig.microphone.hear([Float](repeating: 0, count: 1600)) }
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        rig.server.onEvent?(.connection(up: true))
+        #expect(rig.server.samples == 16_000 + EarlyWords.before, "not the silence before them")
+        rig.microphone.hear(FakeMicrophone.hum(1600))
+        #expect(rig.server.samples == 17_600 + EarlyWords.before)
+    }
+
+    @Test(arguments: ["stop", "mute", "password", "another microphone", "failed core", "not used"]) func nothingIsKeptThatWasTakenBack(_ what: String) {
+        let core = FailingCore(), rig = Rig(core)
+        rig.server.onEvent?(.connection(up: false))
+        rig.session.setMicrophone(on: true)
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        switch what {
+        case "another microphone": rig.microphone.onGap?()
+        case "failed core":
+            core.fails = true
+            rig.session.escape()
+            #expect(rig.session.hasFailed)
+        case "not used": rig.server.onEvent?(.link(.resting))
+        case "stop": rig.session.stop()
+        case "mute":
+            rig.session.setMicrophone(on: false)
+            rig.session.setMicrophone(on: true)
+        default:
+            rig.session.passwordField(focused: true)
+            rig.session.passwordField(focused: false)
+        }
+        rig.server.onEvent?(.connection(up: true))
+        rig.microphone.hear(FakeMicrophone.hum(1600))
+        #expect(rig.server.samples == 0)
+    }
+
+    /// "Do not delete it" must not arrive as "delete it".
+    @Test func ofASentenceThatIsTooLongNothingIsSent() {
+        let rig = Rig()
+        rig.server.onEvent?(.connection(up: false))
+        rig.session.setMicrophone(on: true)
+        for _ in 0..<30 { rig.microphone.hear(FakeMicrophone.hum(1600)) }
+        rig.server.onEvent?(.connection(up: true))
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        #expect(rig.server.samples == 0, "nor the rest of it")
+        rig.microphone.hear()
+        #expect(rig.server.samples > 0, "a new sentence is heard after a second of quiet")
     }
 
     // MARK: Which picture shows what a step did
@@ -351,11 +410,13 @@ private let extremes: [Double] = [
     @Test func aSentenceThatBeganWithoutAConnectionIsNotSentFromItsMiddle() {
         let rig = Rig()
         rig.session.setMicrophone(on: true)
+        rig.microphone.hear([Float](repeating: 0, count: 1600))
+        let before = rig.server.samples
         rig.server.onEvent?(.connection(up: false))
         rig.microphone.hear()
         rig.server.onEvent?(.connection(up: true))
         rig.microphone.hear(FakeMicrophone.hum(16_000))
-        #expect(rig.server.samples == 0)
+        #expect(rig.server.samples == before)
     }
 
     /// "Do not", a password field that takes and loses the focus, "delete it".

@@ -1,0 +1,279 @@
+import MaximusDemo
+import MaximusKit
+import MaximusLink
+import MaximusRustCore
+import Testing
+import os
+
+@testable import MaximusSignIn
+
+/// A connection that does what the test says.
+@MainActor private final class Inner: ServerLink {
+    var onEvent: ((ServerEvent) -> Void)?
+    var connects = 0, disconnects = 0
+    var sent: [String] = []
+    func connect() {
+        connects += 1
+        onEvent?(.link(.connecting))
+        onEvent?(.connection(up: false))
+    }
+    func disconnect() { disconnects += 1 }
+    func send(track: String, payload: JSONValue) { sent.append(payload["text"]?.string ?? payload["event"]?.string ?? track) }
+    func send(_ frame: CapturedFrame) {}
+    var samples = 0
+    func send(samples: [Float]) { self.samples += samples.count }
+    func drop(_ why: Dropping) {}
+
+    func comeUp() {
+        onEvent?(.link(.connected))
+        onEvent?(.connection(up: true))
+    }
+    func lose() {
+        onEvent?(.link(.tryingAgain("Lost")))
+        onEvent?(.connection(up: false))
+    }
+    func refuse(_ why: String) { onEvent?(.link(.refused(why))) }
+    func task(_ state: String, ask: Int = 1, rev: Int = 1) {
+        onEvent?(.task(["v": 1, "epoch": 1, "task": .string("t\(ask)"), "rev": .number(Double(rev)), "ask": .number(Double(ask)), "state": .string(state), "title": "Work"]))
+    }
+}
+
+private final class Door: ServerEntry {
+    let state = OSAllocatedUnfairLock(initialState: (obstacle: String?.none, rests: 0))
+    var obstacle: String? { state.withLock { $0.obstacle } }
+    func rested() { state.withLock { $0.rests += 1 } }
+    func enter() async throws -> Entrance { throw EntryProblem(.lost("Nobody asks here")) }
+    func turnedAway(status: Int) -> WireEvent { .lost("Nobody asks here") }
+}
+
+/// The session and the real core over a link that is only up while Maximus is used.
+@MainActor struct UseLinkTests {
+    private let clock = ManualClock()
+    private let inner = Inner()
+    private let door = Door()
+    private let microphone = FakeMicrophone()
+    private let session: Session
+
+    init() { self.init(isLive: false) }
+    private init(isLive: Bool) {
+        let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+        session = Session(
+            core: RustCore(), screen: FakeScreen(), microphone: microphone, targets: computer, input: computer,
+            link: UseLink(inner, entry: door, staying: Staying(isLive: isLive, quietMs: 300_000), clock: clock), clock: clock, destination: "test")
+    }
+    private func pass(seconds: UInt64) { clock.advance(by: seconds * 1000) }
+    private func oneTask() {
+        session.submit("Make it a bar chart")
+        inner.comeUp()
+        inner.task("working")
+        inner.task("done", rev: 2)
+    }
+
+    // MARK: The rule
+
+    @Test(arguments: [Need.nothing, .soon, .listening, .task]) func theRule(_ need: Need) {
+        var staying = Staying(isLive: false, quietMs: 300)
+        #expect(staying.answer(need, lastUse: nil) == (need == .task ? .yes : .no), "never only because the app runs")
+        #expect(staying.answer(need, lastUse: 50) == (need == .task ? .yes : .until(350)))
+        staying.isLive = true
+        #expect(staying.answer(need, lastUse: nil) == .yes)
+        staying.isAway = true
+        #expect(staying.answer(need, lastUse: 50) == .no)
+        staying.isLive = false
+        #expect(staying.answer(need, lastUse: 50) == .no)
+    }
+
+    // MARK: Connecting
+
+    @Test func nothingIsConnectedUntilSomebodyUsesIt() {
+        session.connect()
+        pass(seconds: 10_000)
+        #expect(inner.connects == 0 && session.linkState == .resting)
+        #expect(session.words.state == "Ready" && session.words.buttons == [.talk, .settings])
+    }
+
+    @Test func openingTheBarConnectsBeforeTheFirstWord() {
+        session.connect()
+        session.getReady()
+        #expect(inner.connects == 1)
+        inner.comeUp()
+        #expect(session.words.state == "Ready")
+        session.submit("Make it a bar chart")
+        #expect(inner.connects == 1 && inner.sent == ["maximus.hello", "Make it a bar chart"])
+        pass(seconds: 5)
+        #expect(inner.disconnects == 0)
+    }
+
+    @Test func aRequestWaitsForTheConnection() {
+        session.connect()
+        session.submit("Make it a bar chart")
+        #expect(inner.connects == 1 && inner.sent.isEmpty && session.words.state == "Connecting")
+        inner.comeUp()
+        #expect(inner.sent == ["maximus.hello", "Make it a bar chart"])
+        inner.task("working")
+        #expect(session.words.state == "Working")
+    }
+
+    @Test func theFirstWordsWaitForTheConnection() {
+        session.connect()
+        session.setMicrophone(on: true)
+        #expect(inner.connects == 1)
+        microphone.hear(FakeMicrophone.hum(16_000))
+        #expect(inner.samples == 0)
+        inner.comeUp()
+        #expect(inner.samples == 16_000 && inner.sent.first == "maximus.hello")
+        microphone.hear(FakeMicrophone.hum(1600))
+        #expect(inner.samples == 17_600)
+    }
+
+    // MARK: Ending
+
+    @Test func endsFiveMinutesAfterTheTaskWithoutAnError() {
+        session.connect()
+        oneTask()
+        pass(seconds: 299)
+        #expect(inner.disconnects == 0)
+        pass(seconds: 2)
+        #expect(inner.disconnects == 1 && session.linkState == .resting && session.words.state == "Ready" && session.problem == nil)
+        #expect(door.state.withLock { $0.rests } == 1)
+        pass(seconds: 10_000)
+        #expect(inner.connects == 1 && inner.disconnects == 1)
+        session.submit("And now a pie")
+        inner.comeUp()
+        #expect(inner.connects == 2 && inner.sent.last == "And now a pie")
+    }
+
+    /// The person can take as long as they like, and so can the work.
+    @Test func neverEndsDuringATask() {
+        session.connect()
+        session.submit("Make it a bar chart")
+        inner.comeUp()
+        for turn in 1...20 {
+            inner.task("working", rev: turn)
+            pass(seconds: 55)
+        }
+        #expect(inner.disconnects == 0)
+    }
+
+    @Test func anyUseStartsTheFiveMinutesAnew() {
+        session.connect()
+        oneTask()
+        for _ in 0..<3 {
+            pass(seconds: 200)
+            session.getReady()
+        }
+        pass(seconds: 299)
+        #expect(inner.connects == 1 && inner.disconnects == 0)
+        pass(seconds: 2)
+        #expect(inner.disconnects == 1)
+    }
+
+    /// Or a forgotten microphone would use up the day.
+    @Test func aForgottenMicrophoneIsTurnedOff() {
+        session.connect()
+        session.setMicrophone(on: true)
+        inner.comeUp()
+        #expect(session.words.state == "Listening")
+        pass(seconds: 301)
+        #expect(inner.connects == 1 && inner.disconnects == 1 && session.linkState == .resting)
+        #expect(session.microphone == .off && session.problem?.contains("microphone") == true)
+    }
+
+    @Test(arguments: [true, false]) func aLockedScreenEndsItAtOnce(_ isLive: Bool) {
+        let test = UseLinkTests(isLive: isLive)
+        let (session, inner) = (test.session, test.inner)
+        session.connect()
+        session.submit("Make it a bar chart")
+        inner.comeUp()
+        inner.task("working")
+        session.setMicrophone(on: true)
+        session.screen(isAway: true)
+        #expect(inner.connects == 1 && inner.disconnects == 1 && session.linkState == .resting)
+        #expect(session.microphone == .off && !session.isCapturing && session.problem?.contains("locked") == true)
+        session.getReady()
+        test.pass(seconds: 1000)
+        #expect(inner.connects == 1)
+        session.screen(isAway: false)
+        #expect(inner.connects == (isLive ? 2 : 1))
+    }
+
+    @Test func withTheLiveScreenItStaysConnected() {
+        let test = UseLinkTests(isLive: true)
+        test.session.connect()
+        #expect(test.inner.connects == 1)
+        test.inner.comeUp()
+        test.pass(seconds: 100_000)
+        test.oneTask()
+        test.pass(seconds: 100_000)
+        #expect(test.inner.connects == 1 && test.inner.disconnects == 0)
+    }
+
+    // MARK: When it does not work
+
+    @Test func aTaskGoesOnOverANewConnection() {
+        session.connect()
+        session.submit("Make it a bar chart")
+        inner.comeUp()
+        inner.task("working")
+        inner.lose()
+        pass(seconds: 200)
+        #expect(inner.disconnects == 0 && session.words.state == "Trying again")
+        inner.comeUp()
+        pass(seconds: 9)
+        #expect(inner.disconnects == 0)
+    }
+
+    /// Each attempt uses up a part of the day.
+    @Test func nobodyTriesForeverForNothing() {
+        session.connect()
+        oneTask()
+        pass(seconds: 100)
+        inner.lose()
+        pass(seconds: 201)
+        #expect(inner.disconnects == 1 && session.linkState == .resting)
+        #expect(door.state.withLock { $0.rests } == 0, "that session was no good one")
+    }
+
+    @Test func aRefusalStaysAndOnlyThePersonTriesAgain() {
+        session.connect()
+        session.submit("Make it a bar chart")
+        inner.refuse("No time left")
+        session.getReady()
+        #expect(inner.connects == 1)
+        session.setMicrophone(on: true)
+        #expect(inner.connects == 2, "pressing Talk is a new try")
+        inner.refuse("No time left")
+        for place in 0..<50 {
+            session.pointer(at: ScreenPoint(x: Double(place), y: 1), display: 1)
+            microphone.hear(FakeMicrophone.hum(1600))
+            pass(seconds: 60)
+        }
+        #expect(inner.connects == 2 && session.linkState == .refused("No time left"))
+        session.connect()
+        #expect(inner.connects == 3)
+    }
+
+    @Test func aMissingSignInIsSaidBeforeAnybodyAsks() {
+        door.state.withLock { $0.obstacle = "Sign in first" }
+        session.connect()
+        #expect(session.linkState == .refused("Sign in first") && session.words.state == "Not connected")
+        session.submit("Make it a bar chart")
+        #expect(inner.connects == 0)
+        door.state.withLock { $0.obstacle = nil }
+        session.connect()
+        #expect(session.linkState == .resting)
+    }
+
+    /// With the microphone on, the session still has something to say while it shuts down.
+    @Test(arguments: [true, false]) func nothingComesAfterTheEnd(_ isListening: Bool) {
+        session.connect()
+        oneTask()
+        if isListening { session.setMicrophone(on: true) }
+        session.shutDown()
+        let ends = inner.disconnects
+        session.screen(isAway: true)
+        session.screen(isAway: false)
+        pass(seconds: 1000)
+        #expect(inner.connects == 1 && inner.disconnects == ends && door.state.withLock { $0.rests } == 0)
+    }
+}

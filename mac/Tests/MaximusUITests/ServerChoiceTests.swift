@@ -3,6 +3,7 @@ import MaximusDemo
 import MaximusKit
 import MaximusLink
 import MaximusRustCore
+import MaximusSignIn
 import Testing
 
 @testable import MaximusUI
@@ -17,12 +18,12 @@ import Testing
         var ended = 0
         private(set) var model: AppModel!
 
-        init(canConnect: Bool = true, tokens other: (any TokenStoring)? = nil, saved: AppSettings = AppSettings()) {
+        init(canConnect: Bool = true, tokens other: (any TokenStoring)? = nil, saved: AppSettings = AppSettings(), account: Account? = nil) {
             store.save(saved)
             let clock = ManualClock()
             model = AppModel(
                 store: store, permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: canConnect,
-                tokens: other ?? tokens
+                tokens: other ?? tokens, account: account
             ) { [unowned self] wish in
                 wishes.append(wish)
                 links.append(Snapshots.NoLink())
@@ -109,8 +110,46 @@ import Testing
         #expect(LinkState.connected.badge(isPractice: true, bar: .idle)?.words == "Practice")
         #expect(LinkState.connected.badge(isPractice: false, bar: .working)?.words == "Connected")
         #expect(LinkState.connected.badge(isPractice: false, bar: .offline) == nil)
+        #expect(LinkState.resting.badge(isPractice: false, bar: .offline)?.words == "Connects when you ask")
         for state in [LinkState.connecting, .tryingAgain("x"), .refused("x")] {
             #expect(state.badge(isPractice: false, bar: .offline) == nil, "the bar's own words say it")
+        }
+    }
+
+    // MARK: The hosted Maximus
+
+    @Test func theHostedOneHasItsOwnWayIn() async throws {
+        let account = Account.pretend()
+        let desk = Desk(account: account)
+        desk.model.choose(.semafore)
+        #expect(desk.model.isHosted && desk.model.serverName == "Semafore")
+        #expect(desk.wishes.isEmpty, "the practice window needs no sign-in")
+        desk.model.useThisComputer(true)
+        #expect(desk.wishes[0].server == nil)
+        #expect(desk.wishes[0].hosted != nil)
+        // Signing in or out starts a new connection.
+        account.onChange()
+        #expect(desk.wishes.count == 2 && desk.ended == 1)
+    }
+
+    @Test func aSignInChangesNothingForThoseWhoUseAnotherServer() throws {
+        let account = Account.pretend(.signedIn)
+        let desk = Desk(account: account)
+        #expect(desk.model.useServer(address: "example.com", token: "made-up-token"))
+        desk.model.useThisComputer(true)
+        #expect(desk.wishes[0].hosted == nil && desk.wishes[0].server != nil)
+        account.onChange()
+        #expect(desk.wishes.count == 1)
+    }
+
+    /// Without the build setting, or without a connection, an old choice of it leads nowhere.
+    @Test func withoutAServiceThereIsNoHostedChoice() {
+        var saved = AppSettings()
+        saved.destination = .semafore
+        for desk in [Desk(saved: saved), Desk(canConnect: false, saved: saved, account: .pretend())] {
+            #expect(desk.model.account == nil && !desk.model.isHosted && !desk.model.usesServer)
+            desk.model.useThisComputer(true)
+            #expect(desk.wishes[0].hosted == nil && desk.wishes[0].server == nil)
         }
     }
 }
