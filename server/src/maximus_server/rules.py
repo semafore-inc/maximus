@@ -131,9 +131,25 @@ def limits(text: str) -> tuple[str, ...]:
     return tuple(_LIMITS.findall(plain(text)))
 
 
+def without_limits(text: str) -> str:
+    """The words that are left without those."""
+    return " ".join(_LIMITS.sub(" ", plain(text)).split())
+
+
 def may_limit(text: str) -> bool:
     """Whether steps have to wait until the model has read these words."""
     return bool(limits(text))
+
+
+#: What follows these is what the person does not want.
+_UNWANTED = re.compile(
+    _NO_WORDS + r"\b|\b(?:nobody|no one|avoid|refrain|cease)\b|(?<!\bthe )(?<!\ba )\b(?:stop|quit \w+ing)\b"
+)
+
+
+def wanted(text: str) -> str:
+    """The words before the first "do not", "stop" or the like. Those after it say what not to do."""
+    return _UNWANTED.split(plain(text), maxsplit=1)[0].strip()
 
 
 def open_negation(text: str) -> str:

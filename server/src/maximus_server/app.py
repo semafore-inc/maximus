@@ -36,6 +36,11 @@ INTENT = "maximus.intent"
 #: How long a lost connection can be continued, and how many are kept.
 KEEP_SECONDS = 120.0
 KEEP_SESSIONS = 50
+#: Where a session keeps the mark that tells it from another one with the same name. The device cannot write
+#: or read this. For how long the runtime may take to show it, and how often to look.
+MARK = "maximus.mark"
+MARK_SECONDS = 5.0
+MARK_LOOK = 0.005
 
 
 class _NoChat(ChatProvider):
@@ -59,6 +64,8 @@ class _Connection:
     newest: dict[str, Newest] = field(default_factory=dict)
     refused: int = 0
     early: AfterHello = field(default_factory=AfterHello)
+    mark: str = field(default_factory=lambda: secrets.token_urlsafe(24))
+    marked: bool = False
 
 
 @dataclass
@@ -128,8 +135,13 @@ class Connections:
         return self._open.get(session_id)
 
     def get(self, ctx: sf.Context) -> _Connection | None:
-        """The connection of a runtime session, or ``None`` if it went around the door."""
+        """The connection of a runtime session, or ``None`` if it went around the door.
+
+        The first session with a name gets a mark. One that has the name without the mark is another one.
+        """
         found = self._open.get(ctx.session_id)
+        if found is not None and found.marked and ctx.get(MARK) != found.mark:
+            return None
         if found is None:
             if not self._guests.knows(ctx.session_id):
                 return None
@@ -138,7 +150,17 @@ class Connections:
             runtime = _SdkRuntime(ctx, self.jobs)
             live = LiveSession(self._model, runtime, checker=self._checker, options=self._options)
             found = self._open[ctx.session_id] = _Connection(live)
+            ctx.commit(MARK, found.mark)
         return found
+
+    async def wait_for_mark(self, ctx: sf.Context) -> None:
+        """The runtime shows the mark a moment after it was set. Only then can it be asked for."""
+        connection = self._open[ctx.session_id]
+        for _ in range(int(MARK_SECONDS / MARK_LOOK)):
+            if ctx.get(MARK) == connection.mark:
+                break
+            await asyncio.sleep(MARK_LOOK)
+        connection.marked = True
 
     def hello(self, ctx: sf.Context, connection: _Connection, hello: m.Hello) -> None:
         """Starts afresh, or continues the session whose connection was lost."""
@@ -252,6 +274,7 @@ def build_agent(
     async def watch(ctx: sf.TaskContext) -> None:
         # The runtime does not say when a session ends, but it cancels the session's tasks.
         try:
+            await connections.wait_for_mark(ctx)
             await asyncio.Event().wait()
         finally:
             connections.ended(ctx.session_id)

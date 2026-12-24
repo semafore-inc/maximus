@@ -15,8 +15,9 @@ from test_lost_ends import (
 )
 
 from maximus_server import messages as m
+from maximus_server.asking import adds_nothing
 from maximus_server.joining import Part
-from maximus_server.noises import adds_nothing, says_nothing_yet
+from maximus_server.noises import says_nothing_yet
 
 NOISES = [
     ".", "...", "Um.", "uh, um", "Thank you.", "Thanks.", "you", "You.", "Thank you very much.", "Bye.", "Okay.",
@@ -402,7 +403,7 @@ def test_a_word_that_grows_into_a_warning_is_passed_on(known, now):
         await lose_connection(s, "u1")
         await s.say(f"print the report {now}", final=False, gap=0.5)
         assert s.session._way_out.held
-        await s.say("um carry on with that", utterance="u2")
+        await s.say("um carry on and print it", utterance="u2")
 
     s = play(scene, seconds=3)
     assert now in " ".join(message.text for message in s.model.asked[-1].messages)

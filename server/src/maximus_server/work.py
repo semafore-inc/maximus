@@ -665,5 +665,20 @@ class Worker(Prover):
         finally:
             self._tidying = False
 
+    def _unlearn(self, utterance: str) -> None:
+        """Takes a sentence that nobody finished out of what the model knows, and what it made of it.
+
+        A line that asks the model to do nothing because of it would not be enough. Steps that wait may come
+        from it too, so the model has to write them again.
+        """
+        self._drop_queue()
+        self._question = ""
+        self.log.take_out(utterance)
+        self._briefing.forget_notes()
+        self.conversation = self._shorter()
+        self._briefing.restart(self.frames.latest)
+        for step in self._doubtful():
+            self._briefing.note(f"{step.short} may have run. Do not repeat it before you have looked")
+
     def _shorter(self) -> Conversation:
         return shorter(self.log, self._request(), self.frames.latest)

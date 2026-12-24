@@ -123,7 +123,7 @@ async def late_end(s, text, *, wait):
     await asyncio.sleep(16)
     number(s, 2)
     await asyncio.sleep(0.3)
-    hear(s, "u2", "draft", final=True)
+    hear(s, "u2", "old draft", final=True)
     await asyncio.sleep(wait)
     hear(s, "u1", text, final=True)
 

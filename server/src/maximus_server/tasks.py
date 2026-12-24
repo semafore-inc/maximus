@@ -10,6 +10,8 @@ from .prompt import quoted
 
 #: A second click this close to the first is taken for the same click.
 SAME_PLACE = 15
+#: Entries that hold what the person said, or what the model made of it.
+FROM_WORDS = frozenset({"request", "changed", "restated", "said"})
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,7 @@ class TaskLog:
     def __init__(self, keep: int = 400) -> None:
         self._entries: list[Entry] = []
         self._keep = keep
+        self._began: dict[str, int] = {}  # the version when somebody began to say something
         self.version = 0
 
     def add(self, kind: str, task: str, rev: int, **detail: Any) -> None:
@@ -131,11 +134,21 @@ class TaskLog:
         self.version += 1
         self._entries = [*self._entries, Entry(self.version, kind, task, rev, detail)][-self._keep :]
 
+    def hears(self, utterance: str) -> None:
+        """Somebody says something. What is noted from now on may come from these words."""
+        if utterance not in self._began:
+            self._began = {**dict(list(self._began.items())[-self._keep :]), utterance: self.version}
+
+    def take_out(self, utterance: str) -> None:
+        """Forgets what may come from these words. What was really done stays."""
+        since = self._began.get(utterance, self.version)
+        self._entries = [e for e in self._entries if e.version <= since or e.kind not in FROM_WORDS]
+
     def since(self, version: int) -> list[Entry]:
         """The entries after ``version``."""
         return [e for e in self._entries if e.version > version]
 
     def clear(self) -> None:
         """Forgets the entries. The version keeps rising, so that a reader notices."""
-        self._entries = []
+        self._entries, self._began = [], {}
         self.version += 1
