@@ -1,0 +1,82 @@
+# Architecture
+
+Nothing here is built yet. Figures are targets or estimates unless a source is given.
+
+```
++------------------- Person's computer (trusted) -------------------+
+| Bar and overlay | Screen capture | Microphone                     |
+| Core: action queue, safety rules, Stop, takeover, connection      |
++---------+-------------------------------------------^-------------+
+          | changed pictures, voice, typed text       | proposed actions,
+          v                                           | on-screen text
++------------------------- Live server ---------------+-------------+
+| Speech to text | Action model | Background check | Task log       |
++-------------------------------------------------------------------+
+```
+
+## The app
+
+- **Mac app in Swift:** bar, overlay, capture, microphone and permissions.
+- **Shared core in Rust:** the action queue, safety rules, Stop, takeover and the connection. The Windows app will
+  use the same core.
+
+## The live server
+
+One container handles a session: pictures, voice, text and actions. It is meant to run on
+[Semafore](https://github.com/semafore-inc/semafore-sdk) or on a person's own GPU machine, from the same image.
+
+## The loop
+
+1. The app compares each new picture with the last and sends only what changed, plus a full picture regularly.
+2. Speech becomes a growing transcript. Each word keeps its time.
+3. The action model sees the screen, the transcript and the task log. It can act, wait, ask or ignore.
+4. Actions come back as short text commands. The app runs each one as soon as its line is complete.
+5. Every action names the task version, the picture it was based on and its target. The app checks all three again
+   just before it clicks.
+6. A slower check compares the screen before and after. A step is shown as done only when it is confirmed.
+
+New speech that corrects the request cancels waiting actions. Speech that adds to it does not.
+
+## Models
+
+Models are replaceable. These are the first candidates. We have not tested them ourselves yet.
+
+| Role | Candidates |
+|---|---|
+| Seeing and acting | [Agent-Venus-35BA3B](https://huggingface.co/inclusionAI/Agent-Venus-35BA3B), [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B), [Holo4-35B-A3B](https://huggingface.co/Hcompany/Holo4-35B-A3B) |
+| Speech to text | [Nemotron Streaming](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b), [Nemotron 3.5](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) |
+
+The action model will be chosen by one test that measures speed and success together, with thinking turned off.
+
+## Latency targets
+
+| Moment | Target |
+|---|---|
+| Screen change to action, typical | 350 ms |
+| Screen change to action, 95% of the time | 500 ms |
+| Stop, on the device, 95% of the time | 50 ms |
+
+What should help most:
+
+1. Never rewrite earlier context, so the model server can reuse it.
+2. Send pictures when the screen changes, not on a timer.
+3. Keep actions to a few tokens and run them as they arrive.
+4. Handle exact commands such as "scroll down" on the device.
+
+## Room for speech later
+
+The second version adds a voice model beside the action model. To avoid a rewrite, the first version already has a
+shared task log, separate fields for what is shown and what could be said, an audio path in both directions, and
+separate controls for "stop talking" and "stop acting".
+
+## Ideas we learned from
+
+We write our own code. These projects shaped the design:
+
+- [MiniSkydive](https://arxiv.org/abs/2612.35593): act first, check afterwards, and cancel waiting actions when the
+  person interrupts.
+- [FlashCUA](https://cmu-l3.github.io/blog/2026/flashcua/): compact actions, changed areas only, and preparing
+  shorter context in idle moments.
+- [Open-Skydive-Reflex](https://huggingface.co/zachreichert2000/Open-Skydive-Reflex-4B-v5.0): match "that one" to
+  the moment the word was spoken.
+- [Cua Driver](https://github.com/trycua/cua): work in an app without taking the person's focus.

@@ -1,0 +1,31 @@
+# System and editors
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Swift and Xcode
+.build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# Rust
+target/
+
+# Python
+__pycache__/
+.venv/
+*.pyc
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.mobileprovision
+
+# Never commit recordings of a real screen or microphone
+/captures/
+/recordings/
