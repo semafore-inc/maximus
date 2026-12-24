@@ -298,21 +298,15 @@ def test_an_end_that_names_a_request_that_ran_out_closes_the_earlier_one():
 # ---- a picture that comes just before the result ----------------------------------------------------
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    reason="server: it takes only a picture with a higher number than the `frame` of the result as proof. A picture "
-    "that shows the step and leaves just before the result has the same number. The screen does not change again, so a "
-    "message that was sent is reported as `failed`. The contract does not say what `frame` in a result means",
-)
 def test_a_picture_from_just_before_the_result_can_prove_the_step(run):
-    """The screen shows the change while the button is still held down, and stays as it is."""
+    """The screen shows the change before the app says that the step is over, and stays as it is."""
 
     async def story(s):
         s.mac.on_question = lambda _: s.mac.after(1.0, lambda: s.person.answer(True))
         s.person.type("send it")
         await s.finished(14)
 
-    here = run(story, "thoughtful", show=0.0, pace=Pace(press=0.08))
+    here = run(story, "thoughtful", show=0.0, pace=Pace(tell=0.08))
     assert len(here.mac.state["sent"]) == 1
     assert states(here)[-1] == "done"
 
@@ -352,19 +346,11 @@ def test_the_screen_goes_off_when_nobody_says_it_again():
 # ---- a sentence that Stop ended before its first word ------------------------------------------------
 
 
-STILL_COUNTS = pytest.mark.xfail(
-    raises=AssertionError,
-    reason="server, or the contract: when Stop comes after the person began to speak and before the first word "
-    "arrived, the server cannot tell that the words belong to the stopped sentence. It gives them the number of the "
-    "next request. The contract does not say which `epoch` such words carry, or that they are not sent",
-)
-
-
 @pytest.mark.parametrize("how", ["spoken", "typed"])
 @pytest.mark.parametrize(
     ("moment", "stopped"),
     [
-        pytest.param(event("speech", state="started"), "turn it red", marks=STILL_COUNTS, id="before a word"),
+        pytest.param(event("speech", state="started"), "turn it red", id="before a word"),
         pytest.param(sent("maximus.words", text="turn it"), "turn it red", id="after two words"),
     ],
 )
@@ -372,9 +358,31 @@ def test_a_stopped_sentence_is_not_carried_out_with_the_next_request(run, moment
     assert after_a_stop(run, moment, stopped, how)["color"] == "Green"
 
 
-@pytest.mark.parametrize("how", [pytest.param("spoken", marks=STILL_COUNTS), "typed"])
+@pytest.mark.parametrize("how", ["spoken", "typed"])
 def test_a_stopped_never_mind_does_not_end_the_next_request(run, how):
     assert after_a_stop(run, event("speech", state="started"), "never mind", how)["type"] == "Bar"
+
+
+DROPPED = pytest.mark.xfail(
+    raises=AssertionError,
+    reason="server: after Stop it has to drop words until a newer `asked` has come. It gives them to the next request",
+)
+
+
+@pytest.mark.parametrize("words", [pytest.param("turn it red", marks=DROPPED), "never mind"])
+def test_words_after_stop_without_a_new_request_do_nothing(run, words):
+    """They have the new ``epoch``, but the core has not told of new speech. So nobody can say what they belong to."""
+
+    async def story(s):
+        s.person.stop()
+        for final in (False, True):
+            s.mac.send_own("maximus.words", utterance="u0", text=words, final=final, words=[])
+        await asyncio.sleep(0.3)
+        s.person.type("make it a bar chart")
+        await s.finished(14)
+
+    here = run(story)
+    assert (here.mac.state["type"], here.mac.state["color"]) == ("Bar", "Green")
 
 
 def after_a_stop(run, moment, stopped, how):

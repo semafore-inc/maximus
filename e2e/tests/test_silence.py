@@ -59,6 +59,8 @@ def test_noise_after_a_silence_does_not_show_the_screen():
 ANSWERS = {
     **{state: (lambda s, state=state: [task(s, state=state)], True) for state in ("listening", "working", "asking")},
     "a step": (lambda s: [action(s, "a1")], True),
+    "a step that is turned down": (lambda s: [action(s, "a1", task="another")], False),
+    **{state: (lambda s, state=state: [task(s, state=state)], False) for state in ("ignored", "done", "failed")},
     "something to say": (lambda s: [("maximus.say", {"v": 1, "epoch": s.epoch, "task": "h1", "text": "Hi"})], False),
 }
 
@@ -106,22 +108,39 @@ def test_a_new_connection_alone_does_not_show_the_screen():
     go(WORKED, story, MacOptions(settings=FAST))
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    reason="contract, then core: `ignored` for words that are still being spoken shows the screen until they end, "
-    "although they were for somebody else. The contract says that any `maximus.task` for an unsettled `ask` ends the "
-    "silence, but also that `listening`, `working` or `asking` turn `capture` on",
-)
-def test_words_for_somebody_else_do_not_show_the_screen_after_a_silence():
+@pytest.mark.parametrize("state", ["ignored", "done", "failed"])
+def test_the_next_words_show_the_screen_after_any_answer(state):
+    """The first words were for somebody else. But the server is there again."""
+
     async def story(s):
         await falls_silent(s)
         await speaks(s)
         sign(s)
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(0.2)
         assert not s.mac.capturing
+        assert not s.mac.bar[1].startswith(UNREACHABLE)
+        await ends(s)
+        await speaks(s)
+        assert s.mac.capturing
+        s.mac.tell({"event": "speech", "state": "ended"})
+        await s.finished(5)
+
+    go({**WORKED, SIGN: lambda s: [task(s, state=state)]}, story, MacOptions(settings=FAST))
+
+
+def test_a_request_says_whether_it_is_speech_or_resume():
+    """Also when the core tells it again after a lost connection."""
+
+    async def story(s):
+        s.person.resume()
+        await speaks(s)
+        s.cut()
+        await s.reconnect()
         await ends(s)
 
-    go({**WORKED, SIGN: lambda s: [task(s, state="ignored")]}, story, MacOptions(settings=FAST))
+    here = go({}, story, MacOptions(settings=FAST))
+    asked = [e.data["payload"] for e in here.trace.of("sent") if e.data["payload"].get("event") == "asked"]
+    assert [(p["ask"], p["from"]) for p in asked] == [(1, "resume"), (2, "speech")] * 2
 
 
 # ---- the server comes back ---------------------------------------------------------------------------

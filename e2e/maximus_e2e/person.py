@@ -23,6 +23,7 @@ class Person:
     def __init__(self, mac: Mac) -> None:
         self.mac = mac
         self._said = 0
+        self._epoch = 0  # when the sentence began. After Stop, its other words still belong to that time
         self._speaking = False
         self._quiet_since = -QUIET_MS
 
@@ -44,6 +45,7 @@ class Person:
         begin = int(self.mac.now())
         said = speak(text, start=begin, utterance=f"u{self._said}", word_ms=word_ms, end_ms=end_ms)
         self._speaking = True
+        self._epoch = self.mac.epoch
         self.mac.tell({"event": "speech", "state": "started"})
         moments: list[tuple[int, int, Any]] = [(u.at, 1, u.update) for u in said]
         for word in said[-1].update.words:
@@ -60,9 +62,8 @@ class Person:
         words = [{"w": w.text, "at": w.at} for w in update.words]
         if not update.final:
             self.mac.tell({"event": "speech", "state": "partial"})
-        self.mac.send_own(
-            "maximus.words", utterance=update.utterance, text=update.text, final=update.final, words=words
-        )
+        said = {"utterance": update.utterance, "text": update.text, "final": update.final, "words": words}
+        self.mac.send_own("maximus.words", epoch=self._epoch, **said)
         if update.final:
             self._hush()
 

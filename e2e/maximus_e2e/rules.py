@@ -27,6 +27,8 @@ AIMED = AIMED_KINDS
 
 SILENCE = "the screen goes off when the server is silent"
 ANOTHER = "the yes was for this very control"
+BEFORE = "a result names the last picture from before the step's input ended"
+FROM = "the server is told whether a request is speech or Resume, the same each time"
 UNREACHABLE = "after a silence, spoken words alone do not show the screen"
 NO_HOLDS = "a no holds until the person asks for something new"
 #: The approval says this when a step may have run before. It is no part of what the step does.
@@ -83,6 +85,7 @@ class Witness:
     under_way: str | None = None
     ended: dict[str, str] = field(default_factory=dict)  # steps that must not go on, and the rule that says so
     newest: dict[str, Any] | None = None  # an action that may be the first news of a correction
+    shown_for: Entry | None = None  # where the screen went on because of that action
     read: dict[str, dict[str, Any]] = field(default_factory=dict)  # the last look at each action's control
     questions: dict[str, _Question] = field(default_factory=dict)
     agreed: dict[str, _Question] = field(default_factory=dict)
@@ -90,6 +93,7 @@ class Witness:
     showing: str | None = None  # the approval that is on the screen
     #: What the person said no to, and the newest request at that time. An answer to a newer one lifts it.
     denied: dict[Shown, int] = field(default_factory=dict)
+    began: dict[int, str] = field(default_factory=dict)  # which requests came from speech, and which from Resume
     entries: list[Entry] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -176,7 +180,7 @@ class Witness:
             case "task":
                 self._task(event["message"])
             case "say":
-                if self.up and self.capturing and is_now(event["message"], self.epoch):
+                if self.asks.counts(self.capturing) and is_now(event["message"], self.epoch):
                     self.asks.silent = 0.0
             case "action":
                 self._action(event["message"])
@@ -228,9 +232,13 @@ class Witness:
     def _learn_from_newest(self) -> None:
         """An action that was taken in with a higher ``rev`` tells of a correction, like a task message."""
         message, self.newest = self.newest, None
+        shown, self.shown_for = self.shown_for, None
         if message is not None and not {"stale", "refused"} & set(self.results.get(message["id"], [])):
             self.asks.raise_rev(message["task"], message["rev"])
+            self.asks.light(message["ask"])
             self._end_steps()
+        elif shown is not None:
+            self.note(UNREACHABLE, "capture was turned on for a step that was turned down", shown)
 
     def _answer(self, event: dict[str, Any]) -> None:
         question = self.questions.get(event["approval"])
@@ -251,10 +259,24 @@ class Witness:
                 self.showing = None
             case "send" if effect["track"] == "maximus.result":
                 self.results[effect["payload"]["id"]].append(effect["payload"]["status"])
+                self._frame(effect["payload"], entry)
+            case "send" if effect["payload"].get("event") == "asked":
+                self._asked(effect["payload"], entry)
             case "perform":
                 self._perform(effect["id"], entry)
             case "capture":
                 self._capture(effect["on"], entry)
+
+    def _frame(self, result: dict[str, Any], entry: Entry) -> None:
+        cause = self._cause(entry)
+        if cause.get("event") == "performed" and "frame" in cause and result.get("frame") != cause["frame"]:
+            self.note(BEFORE, f"{result.get('frame')}, not {cause['frame']}", entry)
+
+    def _asked(self, asked: dict[str, Any], entry: Entry) -> None:
+        if asked["ask"] == self.asks.last and self._cause(entry).get("event") in ("speech", "resume"):
+            self.began[asked["ask"]] = self._cause(entry)["event"]
+        if asked.get("from") != self.began.get(asked["ask"]):
+            self.note(FROM, f"{asked['ask']} is from {asked.get('from')}", entry)
 
     def _capture(self, on: bool, entry: Entry) -> None:
         self.capturing = on
@@ -263,7 +285,10 @@ class Witness:
         elif not (self.asks.open and self.up):
             self.note("the screen is on only for a request", "capture was turned on", entry)
         elif not self.asks.may_show:
-            self.note(UNREACHABLE, "capture was turned on", entry)
+            if self.newest is not None and self._cause(entry).get("event") == "action":
+                self.shown_for = entry  # right if the step is accepted. That is known at the next event
+            else:
+                self.note(UNREACHABLE, "capture was turned on", entry)
 
     def _ask(self, effect: dict[str, Any], entry: Entry) -> None:
         cause = self._cause(entry)
@@ -331,7 +356,7 @@ class Witness:
             self.note("no picture while offline", f"picture {entry.data['frame']}", entry)
         if not self.asks.open:
             self.note("no picture without a request", f"picture {entry.data['frame']}", entry)
-        elif self.up and not self.asks.may_show:
+        elif self.up and not self.asks.may_show and self.shown_for is None:
             self.note(UNREACHABLE, f"picture {entry.data['frame']}", entry)
 
     # ---- the end -----------------------------------------------------------------------------------

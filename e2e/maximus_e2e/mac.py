@@ -49,7 +49,15 @@ class Mac:
         self.state: State = dict(self.options.start)
         self.core = Core(self.options.settings)
         self.link = Link(url, self._from_server, self._lost)
-        self.hands = Hands(self.options.pace, lambda: self.state, self.change, self._touched, self._report)
+        self.hands = Hands(
+            self.options.pace,
+            lambda: self.state,
+            self.change,
+            self._touched,
+            self._report,
+            lambda: self.pictures,
+            self.after,
+        )
         self.epoch = 0
         self.capturing = False
         self.bar: tuple[str, str] = ("idle", "")

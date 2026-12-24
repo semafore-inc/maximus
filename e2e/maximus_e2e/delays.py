@@ -27,7 +27,7 @@ from .serving import serve
 from .trace import Entry, Trace
 
 #: Reading a control and pressing take no time, so that only our own code is left. Typing stays as it is, to be stopped.
-FAST = Pace(read=0.0, press=0.0)
+FAST = Pace(read=0.0, press=0.0, tell=0.0)
 #: What the core waits on purpose before it acts on words that may still change. The contract's ``edit_wait_ms``.
 EDIT_WAIT_MS = 400
 LIMIT = 5.0

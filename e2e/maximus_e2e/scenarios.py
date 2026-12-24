@@ -41,28 +41,11 @@ class Outcome:
 
 
 LOST_SENTENCE = "the server gives the work for a sentence the number of one that was lost before it"
-STOPPED_EARLY = "words of a sentence that Stop had ended before its first word"
 
 
 def _known_break(error: RuleBroken, trace: Trace) -> str:
     """Which known fault explains the broken rule. Empty if none does."""
-    if error.rules != {HALF}:
-        return ""
-    speaking = stopped = False
-    for entry in trace:
-        match entry.kind, entry.data.get("event"), entry.data.get("state"):
-            case "event", "speech", state:
-                speaking, stopped = (
-                    state == "started" or (speaking and state == "partial"),
-                    stopped and state != "ended",
-                )
-            case "event", ("stop" | "escape"), _:
-                stopped = speaking
-            case "sent", _, _ if entry.data["track"] == "maximus.words":
-                if stopped:
-                    return STOPPED_EARLY
-                speaking = False  # the server has heard of this sentence, so Stop ends it there as well
-    return LOST_SENTENCE if _swapped(trace) else ""
+    return LOST_SENTENCE if error.rules == {HALF} and _swapped(trace) else ""
 
 
 def _swapped(trace: Trace) -> bool:

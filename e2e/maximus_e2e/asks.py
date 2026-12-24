@@ -45,7 +45,6 @@ class _Ask:
     alone_since: float  # since when it waits for a connection
     whole: bool  # the present connection, or the next one, carries all of it
     answered: bool = False
-    on_purpose: bool = False  # typed or Resume. A noise can sound like speech, but not like these
     #: The newest end that came for a later request while the person was still speaking this one.
     spared_by: int = 0
 
@@ -68,10 +67,12 @@ class Asks:
     rev: int = 0
     replaced: set[str] = field(default_factory=set)
     answered_to: int = 0  # the newest request that got an answer, other than ``listening`` or ``ignored``
-    #: How long the server has given no sign of life. It counts only while the screen is on.
+    #: How long the server has given no sign of life. See :attr:`counts`.
     silent: float = 0.0
     #: A request closed after a silence, and the server has not answered any since.
     unreachable: bool = False
+    #: Spoken requests that began while the server was unreachable, and that it has not taken up yet.
+    dark: set[int] = field(default_factory=set)
     _clock: float = 0.0
 
     def _wait(self) -> float:
@@ -95,13 +96,24 @@ class Asks:
     @property
     def may_show(self) -> bool:
         """Whether the screen may be on."""
-        on_purpose = any(ask.on_purpose for ask in self.unsettled.values())
-        return self.open and self.up and (on_purpose or not self.unreachable)
+        return self.up and bool(self._open_numbers() - self.dark)
+
+    def _open_numbers(self) -> set[int]:
+        """Every request that keeps the whole open, also one that is settled while the person still speaks it."""
+        return set(self.unsettled) | ({self.spoken} if self.spoken is not None else set())
+
+    def counts(self, shown: bool) -> bool:
+        """Whether the silence grows: while the screen is on, and for words that a reachable server leaves open."""
+        return self.up and (shown or (self.open and not self.unreachable and not self.may_show))
+
+    def light(self, ask: int) -> None:
+        """The server takes up this request, so that it and every earlier one may show the screen."""
+        self.dark = {n for n in self.dark if n > ask}
 
     def pass_time(self, at: float, *, shown: bool) -> None:
-        """Time goes by until the next event. Nothing that the person does stops this clock while the screen is on."""
+        """Time goes by until the next event. Nothing that the person does stops this clock while it counts."""
         self.cut = None
-        if self.up and shown:
+        if self.counts(shown):
             self.silent += at - self._clock
         self._clock = at
 
@@ -117,10 +129,16 @@ class Asks:
         )
         if self.silent > self.bound + SLACK:
             self.settle_all()
+        self._note_silence()
+
+    def _note_silence(self) -> None:
+        """A request that closes after a long silence leaves the server unreachable."""
+        if self.up and not self.open and self.silent > self._idle() + SLACK:
+            self.unreachable = True
 
     def went_dark(self) -> None:
         """The core has turned the screen off. If that is because of the silence, words alone do not turn it on."""
-        if self.up and self.silent >= self._idle() - EARLY:
+        if self.up and self.silent >= self._idle() - EARLY and not self._open_numbers() & self.dark:
             self.unreachable = True
 
     def _over(self, at: float) -> bool:
@@ -139,9 +157,11 @@ class Asks:
             self.silent = 0.0
         self.last += 1
         due = None if spoken else at + self._wait()
-        self.unsettled[self.last] = _Ask(due, at, self.up or typed, on_purpose=not spoken)
+        self.unsettled[self.last] = _Ask(due, at, self.up or typed)
         if spoken:
             self.spoken = self.last
+            if self.unreachable:
+                self.dark.add(self.last)
 
     def stop_speaking(self, at: float) -> None:
         """The sentence is over."""
@@ -150,6 +170,7 @@ class Asks:
             self.unsettled[number].due = at + self._wait()
         if self.ending is not None:
             self._end(self.ending)
+        self._note_silence()
 
     def settle_all(self) -> None:
         """Stop, silence, or a server that remembers nothing. Words that are being spoken no longer count."""
@@ -212,6 +233,8 @@ class Asks:
                 self._finished(ask)  # it only takes away
             return
         self.sign_of_life()
+        if state not in FINISHED and state != "ignored":
+            self.light(ask)
         if state == "listening":
             return
         if state == "ignored":

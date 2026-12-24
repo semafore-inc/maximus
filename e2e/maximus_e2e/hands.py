@@ -22,6 +22,7 @@ class Pace:
     read: float = 0.003  #: Reading a control.
     press: float = 0.02  #: Between pressing and letting go.
     piece: float = 0.006  #: Between two pieces of typed text.
+    tell: float = 0.002  #: Until the app tells the core that the step is over.
 
 
 @dataclass
@@ -29,6 +30,8 @@ class _Running:
     name: str
     steps: asyncio.Task[None] | None = None
     touched: bool = False
+    #: What a button does when it is let go.
+    release: Callable[[], None] | None = None
 
 
 class Hands:
@@ -41,12 +44,16 @@ class Hands:
         put: Callable[[State], None],
         touched: Callable[[dict[str, Any]], None],
         report: Callable[[dict[str, Any]], None],
+        newest: Callable[[], int],
+        later: Callable[[float, Callable[[], None]], None],
     ) -> None:
         self._pace = pace
         self._get = get
         self._put = put
         self._touched = touched
         self._report = report
+        self._newest = newest
+        self._later = later
         self._running: _Running | None = None
         self.held: set[str] = set()
 
@@ -80,17 +87,33 @@ class Hands:
         running, self._running = self._running, None
         self.held = set()
         ok = running is not None and running.touched
-        self._report({"event": "performed", "id": name, "ok": ok, **({} if ok else {"reason": "nothing there"})})
+        event = {"event": "performed", "id": name, "ok": ok, **({} if ok else {"reason": "nothing there"})}
+        event |= self._seen_before()
+        if ok and self._pace.tell:
+            self._later(self._pace.tell, lambda: self._report(event))
+        else:
+            self._report(event)
+
+    def _seen_before(self) -> dict[str, int]:
+        """The last picture from before the input ended. A picture after it can show what the step did."""
+        newest = self._newest()
+        return {"frame": newest} if newest else {}
 
     def release_all(self) -> None:
-        """Lets go of everything, abandons the action and reports what is known about it."""
+        """Lets go of everything, abandons the action and reports what is known about it.
+
+        The app lets a button go somewhere else, so that it does nothing. Here it works all the same, which is worse.
+        """
         self.held = set()
         running, self._running = self._running, None
         if running is None:
             return
         if running.steps is not None:
             running.steps.cancel()
-        self._report({"event": "performed", "id": running.name, "ok": False, "partial": running.touched})
+        seen = self._seen_before()
+        if running.release is not None:
+            running.release()
+        self._report({"event": "performed", "id": running.name, "ok": False, "partial": running.touched, **seen})
 
     # ---- the steps of each kind. Each yields how long to wait before the next one -----------------
 
@@ -136,9 +159,17 @@ class Hands:
             yield self._pace.press
             return
         self._touch(action, control, control.label in desktop.CONSEQUENTIAL)
-        # The press is what counts here. Letting go early can no longer take it back.
-        self._put(desktop.click(self._get(), control, double=action["kind"] == "double_click"))
+        running = self._running
+
+        def release() -> None:
+            if running is not None:
+                running.release = None
+            self._put(desktop.click(self._get(), control, double=action["kind"] == "double_click"))
+
+        if running is not None:
+            running.release = release
         yield self._pace.press
+        release()
 
     def _type(self, action: dict[str, Any]) -> Any:
         text = action["text"]

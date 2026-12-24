@@ -17,6 +17,18 @@ e2e/run.sh
 This builds the core, checks the code, runs all scenarios, runs 1,000 random ones and measures the delays. It takes about
 five minutes. `SCENARIOS`, `SEED`, `WORKERS` and `PYTHON` change the defaults, see the top of [run.sh](run.sh).
 
+The core and the server come from this checkout. To test a server that is not merged yet, name its branch:
+
+```bash
+SERVER=origin/claude/server-2ab207 e2e/run.sh
+```
+
+That puts a copy in `e2e/.build/server`. While this checkout has no `server/` of its own, the commands below use the
+copy too. `MAXIMUS_SERVER=/path/to/server` names any other folder.
+
+On GitHub, changes of the core, the server, the contract or these tests run all scenarios and 200 random ones. 10,000
+random ones run every night, and by hand from the Actions page.
+
 After the first run, each part also works alone. In `e2e/`:
 
 ```bash
@@ -52,8 +64,9 @@ came out. Some of them:
 - Nothing that cannot be undone without a yes to exactly what was shown, on the very control it was shown for.
 - No step after its request is settled, its task has ended, or a correction. Nothing that comes late allows one again.
 - The screen goes off when the server is silent, also while noise goes on. After that, only the server, typed words or
-  Resume turn it on again.
-- No action runs twice, and every action gets exactly one result.
+  Resume turn it on again. An answer that the words were for somebody else does not.
+- No action runs twice, and every action gets exactly one result. The result names the last picture from before the
+  step's input ended.
 - No picture while no request is open, or while offline.
 - After a no, the same question does not come again until the person asks for something new. A cough does not count.
 - The server never takes half a sentence for a whole one. The core cannot notice this, so

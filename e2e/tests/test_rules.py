@@ -149,6 +149,7 @@ def test_a_new_request_in_the_moment_that_the_silence_ends_is_fine():
     assert broken(START, run, settings=SILENT) == set()
 
 
+SAID = [SPEAKS, told("speech", state="ended")]
 DARK = [told("tick", wait=3500), did("capture", on=False)]
 SHOWN_AGAIN = did("capture", on=True)
 SHOWS = {
@@ -157,6 +158,20 @@ SHOWS = {
     "an answer": ([SPEAKS, task("listening", ask=2)], True),
     "a noise": (SPEAKS, False),
     "a new connection": ([DOWN, UP, SPEAKS], False),
+    **{state: ([SPEAKS, task(state, ask=2)], False) for state in ("ignored", "done", "failed")},
+    "a step": (
+        [
+            SPEAKS,
+            task(ask=2),
+            told("action", message={**BAR, "ask": 2}),
+            did("perform", id="a1"),
+            touch(),
+            result("a1"),
+        ],
+        True,
+    ),
+    "new words after an answer": ([SAID, task("ignored", ask=2), SPEAKS], True),
+    "older words than the answer": ([SAID, SPEAKS, task("listening", ask=2)], True),
     "something to say": ([SPEAKS, told("say", message={"v": 1, "epoch": 1, "text": "Hello"})], False),
 }
 
@@ -164,6 +179,35 @@ SHOWS = {
 @pytest.mark.parametrize(("new", "fine"), SHOWS.values(), ids=SHOWS)
 def test_what_shows_the_screen_after_a_silence(new, fine):
     assert broken(START, DARK, new, SHOWN_AGAIN, settings=SILENT) == (set() if fine else {rules.UNREACHABLE})
+
+
+@pytest.mark.parametrize("status", ["done", "refused"])
+def test_only_a_step_that_is_accepted_shows_the_screen(status):
+    """The core turns the screen on in the same moment. Whether it took the step is known only after that."""
+    step = [SPEAKS, told("action", message={**BAR, "ask": 2}), SHOWN_AGAIN, result("a1", status), told("tick")]
+    assert broken(START, DARK, step, settings=SILENT) == (set() if status == "done" else {rules.UNREACHABLE})
+
+
+def test_words_that_the_server_leaves_open_make_it_unreachable_again():
+    """It ignores the words, and then says nothing while the person speaks on."""
+    speaks_on = [SPEAKS, task("ignored", ask=2), told("tick", wait=3500), told("speech", state="ended"), SPEAKS]
+    assert broken(START, DARK, speaks_on, SHOWN_AGAIN, settings=SILENT) == {rules.UNREACHABLE}
+
+
+@pytest.mark.parametrize("frame", [1, 2])
+def test_a_result_with_a_later_picture_is_seen(frame):
+    payload = {"id": "a1", "status": "done", "frame": frame}
+    ends = [told("performed", id="a1", ok=True, frame=1), did("send", track="maximus.result", payload=payload)]
+    assert broken(START, STEP[:-1], ends) == (set() if frame == 1 else {rules.BEFORE})
+
+
+@pytest.mark.parametrize("second", ["speech", "resume", None])
+def test_a_request_that_changes_where_it_is_from_is_seen(second):
+    def asked(origin):
+        return did("send", track="maximus.control", payload={"event": "asked", "ask": 1, "from": origin})
+
+    run = [UP, SPEAKS, asked("speech"), DOWN, UP, asked(second)]
+    assert broken(run) == (set() if second == "speech" else {rules.FROM})
 
 
 def test_noise_does_not_start_the_silence_again():
@@ -213,7 +257,6 @@ def test_a_question_after_a_no_is_seen(details):
     assert broken(START, QUESTION, DENIED, asks_again(details=details)) == {rules.NO_HOLDS}
 
 
-SAID = [SPEAKS, told("speech", state="ended")]
 LIFTS = {
     "typed": (AGAIN, True),
     "resume": (told("resume"), True),
