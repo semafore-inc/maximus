@@ -287,18 +287,19 @@ pub(crate) enum Opening {
     Plain,
     Asks,
     OffLimits,
-    NotAName,
+}
+
+/// Not a path, an address or an option.
+pub(crate) fn is_a_name(app: &str) -> bool {
+    let odd = |c: char| c.is_control() || matches!(c, '/' | '\\' | ':' | '%' | '~' | '"' | '\'' | '`' | '$');
+    !(app.is_empty() || app.starts_with(['-', '.']) || app.contains(odd))
 }
 
 pub(crate) fn opening(app: &str) -> Opening {
-    let odd = |c: char| c.is_control() || matches!(c, '/' | '\\' | ':' | '%' | '~' | '"' | '\'' | '`' | '$');
-    if app.is_empty() || app.starts_with(['-', '.']) || app.contains(odd) {
-        return Opening::NotAName;
-    }
     let place = Place { app: app.to_owned(), bundle: Some(app.to_owned()), ..Place::default() };
     if is_own(&place) || is_off_limits(&place) {
         Opening::OffLimits
-    } else if always_asks(&place) || text::is_disguised(app) {
+    } else if always_asks(&place) || text::is_disguised(app) || !is_a_name(app) {
         Opening::Asks
     } else {
         Opening::Plain
@@ -334,7 +335,8 @@ mod tests {
         assert_eq!(opening("Installer"), Opening::Asks);
         assert_eq!(opening("com.apple.keychainaccess"), Opening::OffLimits);
         for name in ["", "../x", "file:///x", "-a", "$(x)", "a\nb"] {
-            assert_eq!(opening(name), Opening::NotAName, "{name:?}");
+            assert!(!is_a_name(name), "{name:?}");
+            assert_ne!(opening(name), Opening::Plain, "{name:?}");
         }
     }
 }

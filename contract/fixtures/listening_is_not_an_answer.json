@@ -1,0 +1,86 @@
+{
+ "name": "listening_is_not_an_answer",
+ "why": "A server that only listens does not keep the screen on.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "epoch": 1,
+      "event": "asked",
+      "ask": 1
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 500,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "listening",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 1000,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   }
+  },
+  {
+   "at": 6000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "listening",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 10999,
+   "in": {
+    "event": "tick"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 11000,
+   "in": {
+    "event": "tick"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  }
+ ]
+}

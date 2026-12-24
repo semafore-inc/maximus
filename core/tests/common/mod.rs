@@ -104,7 +104,7 @@ impl App {
     }
 
     pub fn act(&mut self, id: &str, extra: Value) -> Vec<Value> {
-        let base = json!({"v":1,"epoch":1,"task":"t","rev":1,"id":id,"frame":1,"display":1,
+        let base = json!({"v":1,"epoch":1,"task":"t","rev":1,"ask":self.ask,"id":id,"frame":1,"display":1,
             "kind":"click","x":5,"y":5,"target":{}});
         self.send(json!({"event":"action","message":merged(base, &extra)}))
     }
@@ -115,6 +115,11 @@ impl App {
         self.send(merged(base, &extra))
     }
 
+    /// Answers the look for an app to open.
+    pub fn located(&mut self, id: &str, app: &str, bundle: Value) -> Vec<Value> {
+        self.send(json!({"event":"target_checked","id":id,"check":self.check,"found":true,"app":app,"bundle":bundle}))
+    }
+
     pub fn done(&mut self, id: &str) -> Vec<Value> {
         self.send(json!({"event":"performed","id":id,"ok":true}))
     }
@@ -122,4 +127,19 @@ impl App {
     pub fn answer(&mut self, shown: &Value, yes: bool) -> Vec<Value> {
         self.send(json!({"event":"approval","approval":shown["approval"],"digest":shown["digest"],"yes":yes}))
     }
+}
+
+pub fn ended(id: &str, status: &str, reason: &str) -> (String, String, String) {
+    (id.into(), status.into(), reason.into())
+}
+
+/// Brings `a` up to its approval and returns what was shown.
+pub fn asking(app: &mut App) -> Value {
+    app.act("a", json!({}));
+    let effects = app.seen("a", "Send", json!({"app":"Mail"}));
+    find(&effects, "approval_show").expect("an approval").clone()
+}
+
+pub fn screen_goes_off(effects: &[Value]) -> bool {
+    find(effects, "capture").is_some_and(|c| c["on"] == false)
 }

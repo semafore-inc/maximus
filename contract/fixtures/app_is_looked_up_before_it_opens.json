@@ -1,0 +1,246 @@
+{
+ "name": "app_is_looked_up_before_it_opens",
+ "why": "A name can lead to another app, so the core judges the app that would really open.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "please help"
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "open_app",
+     "app": "Numbers"
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1",
+     "app": "Numbers"
+    }
+   ],
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": true,
+    "app": "Numbers",
+    "bundle": "com.apple.iWork.Numbers"
+   },
+   "expect": [
+    {
+     "effect": "perform",
+     "id": "a1",
+     "action": {
+      "kind": "open_app",
+      "app": "Numbers",
+      "bundle": "com.apple.iWork.Numbers"
+     }
+    }
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "performed",
+    "id": "a1",
+    "ok": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a1",
+      "status": "done"
+     }
+    }
+   ]
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a2",
+     "frame": 10,
+     "display": 1,
+     "kind": "open_app",
+     "app": "SystemSettings"
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a2",
+     "app": "SystemSettings"
+    }
+   ],
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 50,
+   "in": {
+    "event": "target_checked",
+    "id": "a2",
+    "check": "$check",
+    "found": true,
+    "app": "System Settings",
+    "bundle": "com.apple.systempreferences"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a2",
+      "status": "refused"
+     }
+    }
+   ],
+   "never": [
+    "perform",
+    "approval_show"
+   ]
+  },
+  {
+   "at": 60,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a3",
+     "frame": 10,
+     "display": 1,
+     "kind": "open_app",
+     "app": "Nummbers"
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a3",
+     "app": "Nummbers"
+    }
+   ],
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 70,
+   "in": {
+    "event": "target_checked",
+    "id": "a3",
+    "check": "$check",
+    "found": false,
+    "app": ""
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a3",
+      "status": "failed",
+      "reason": "app_not_found"
+     }
+    }
+   ],
+   "never": [
+    "perform",
+    "approval_show"
+   ]
+  },
+  {
+   "at": 80,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a4",
+     "frame": 10,
+     "display": 1,
+     "kind": "open_app",
+     "app": "cleanup.command"
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a4",
+     "app": "cleanup.command"
+    }
+   ],
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 90,
+   "in": {
+    "event": "target_checked",
+    "id": "a4",
+    "check": "$check",
+    "found": true,
+    "app": "cleanup.command"
+   },
+   "expect": [
+    "approval_show"
+   ],
+   "never": [
+    "perform"
+   ]
+  }
+ ]
+}

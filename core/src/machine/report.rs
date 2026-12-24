@@ -9,6 +9,9 @@ use crate::effect::{self, BarState};
 /// Shown when no more actions can be accepted. Names are never forgotten, so only a new core helps.
 const RESTART: &str = "Restart Maximus to carry on";
 
+/// Shown when the server lost the request together with the connection.
+const ASK_AGAIN: &str = "The connection was lost. Please ask again";
+
 impl Ending {
     fn status(self) -> &'static str {
         match self {
@@ -133,10 +136,11 @@ impl Core {
             return (BarState::Paused, "You took over".to_owned());
         }
         let title = self.task.as_ref().filter(|t| t.state != TaskState::Finished).map_or("", |t| t.title.as_str());
-        let text = match (self.names_used_up(), self.reply.is_empty()) {
-            (true, _) => RESTART,
-            (false, true) => title,
-            (false, false) => &self.reply,
+        let text = match () {
+            () if self.names_used_up() => RESTART,
+            () if self.ask_again => ASK_AGAIN,
+            () if self.reply.is_empty() => title,
+            () => &self.reply,
         };
         let listening =
             (self.asked && self.speaking) || self.task.as_ref().is_some_and(|t| t.state == TaskState::Listening);

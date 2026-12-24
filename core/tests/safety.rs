@@ -8,8 +8,11 @@ use serde_json::{Value, json};
 fn decision(action: Value, seen: Value) -> String {
     let mut core = Core::new("{}");
     core.handle(r#"{"event":"typed","text":"please"}"#, 0);
-    core.handle(r#"{"event":"task","message":{"v":1,"epoch":1,"task":"t","rev":1,"state":"working","title":""}}"#, 0);
-    let mut message = json!({"v":1,"epoch":1,"task":"t","rev":1,"id":"a","frame":1,"display":1});
+    core.handle(
+        r#"{"event":"task","message":{"v":1,"epoch":1,"task":"t","rev":1,"ask":1,"state":"working","title":""}}"#,
+        0,
+    );
+    let mut message = json!({"v":1,"epoch":1,"task":"t","rev":1,"ask":1,"id":"a","frame":1,"display":1});
     for (k, v) in action.as_object().unwrap() {
         message[k] = v.clone();
     }
@@ -96,6 +99,7 @@ fn controls_with_consequences_ask() {
             "Transfer funds",
             "Subscribe",
             "I agree",
+            "Top up",
             "Allow",
             "Don't Save",
             "Reply all",
@@ -218,7 +222,7 @@ fn return_has_the_consequence_of_what_it_sends() {
             key(
                 &["return"],
                 json!({"role":"text field","app":"Google Chrome",
-            "label":"Address and search bar","value":" JavaScript:send()"}),
+            "label":"Address and search bar","value":" JavaScript:send()","browser_ui":true}),
             ),
         ),
         (
@@ -255,10 +259,10 @@ fn ordinary_keys_and_typing_run() {
             key(
                 &["return"],
                 json!({"role":"text field","app":"Google Chrome",
-            "label":"Address and search bar","value":"example.org/a"}),
+            "label":"Address and search bar","value":"example.org/a","browser_ui":true}),
             ),
         ),
-        ("open app", decision(json!({"kind":"open_app","app":"Numbers"}), json!({}))),
+        ("open app", decision(json!({"kind":"open_app","app":"Numbers"}), json!({"bundle":"com.apple.iWork.Numbers"}))),
         ("scroll", decision(json!({"kind":"scroll","x":1,"y":1,"dy":-3}), json!({"role":"web area","app":"Safari"}))),
         (
             "right click",
@@ -358,8 +362,10 @@ fn opening_files_that_could_be_programs_asks() {
 #[test]
 fn an_address_that_could_carry_data_asks() {
     let go = |value: &str| {
-        key(&["return"], json!({"role":"text field","app":"Safari","label":"Smart search field","value":value}))
+        let field = json!({"role":"text field","app":"Safari","label":"Smart search field","browser_ui":true});
+        key(&["return"], merged(field, json!({ "value": value })))
     };
+    let (longest, too_long) = ("a ".repeat(50), format!("b{}", " a".repeat(50)));
     let long = format!("example.org/{}", "a".repeat(200));
     for value in [
         "https://a.example/?d=secret",
@@ -370,12 +376,65 @@ fn an_address_that_could_carry_data_asks() {
         "file:///etc",
         "https://a.example/x y",
         long.as_str(),
+        // Browsers read these marks as dots, so this is an address and not a search.
+        "a\u{3002}example/?d=secret",
+        "a\u{ff0e}example/?d=secret",
+        "a\u{ff61}example/?d=secret",
+        // A search can carry as much as an address.
+        too_long.as_str(),
     ] {
         assert_eq!(go(value), "ask", "{value}");
     }
-    for value in ["example.org", "https://example.org/docs", "how do bar charts work?"] {
+    for value in
+        ["example.org", "https://example.org/docs", "how do bar charts work?", longest.trim(), "example\u{3002}org"]
+    {
         assert_eq!(go(value), "run", "{value}");
     }
+}
+
+#[test]
+fn a_page_cannot_pass_its_own_field_off_as_the_address_bar() {
+    for browser_ui in [Value::Null, json!(false), json!("true"), json!(1)] {
+        let field = json!({"role":"text field","app":"Safari","label":"Address bar","value":"example.org"});
+        assert_eq!(key(&["return"], merged(field, json!({"browser_ui":browser_ui}))), "ask", "{browser_ui}");
+    }
+}
+
+#[test]
+fn a_huge_label_is_not_judged() {
+    let label = |length: usize| json!({"label":"a".repeat(length),"role":"link"});
+    let press = |length| decision(json!({"kind":"click","x":1,"y":1,"target":{}}), label(length));
+    assert_ne!(press(8_000), "refused");
+    assert_eq!(press(8_001), "refused");
+}
+
+#[test]
+fn the_app_that_would_open_decides() {
+    let open = |name: &str, real: Value| decision(json!({"kind":"open_app","app":name}), real);
+    let app = |name: &str, bundle: &str| json!({"app":name,"bundle":bundle,"secure":null});
+    for (name, real) in [
+        ("SystemSettings", app("System Settings", "com.apple.systempreferences")),
+        ("Notes", app("Notes", "com.apple.keychainaccess")),
+        ("Notes", app("Keychain Access", "com.example.x")),
+        ("Notes", app("Maximus", "com.example.x")),
+        ("Notes", json!({"app":"Notes","bundle":"com.example.x","own":true})),
+        ("Keychain Access", app("Notes", "com.apple.Notes")),
+    ] {
+        assert_eq!(open(name, real.clone()), "refused", "{name} {real}");
+    }
+    for (name, real) in [
+        ("cleanup.command", json!({"app":"cleanup.command"})),
+        ("Notes", app("Notes", "")),
+        ("Notes", app("", "com.apple.Notes")),
+        ("Notes", app("Installer", "com.apple.installer")),
+        ("Installer", app("Notes", "com.apple.Notes")),
+        ("Notes", app("N\u{043e}tes", "com.example.x")),
+    ] {
+        assert_eq!(open(name, real.clone()), "ask", "{name} {real}");
+    }
+    assert_eq!(open("Notizen", app("Notes", "com.apple.Notes")), "run");
+    assert_eq!(open("Nothing", json!({"found":false})), "failed");
+    assert_eq!(open("Nothing", json!({"found":null})), "failed");
 }
 
 fn merged(mut base: Value, extra: Value) -> Value {
