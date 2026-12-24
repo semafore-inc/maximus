@@ -197,6 +197,25 @@ def test_a_running_step_that_a_change_stopped_is_looked_at_first():
     assert "a1 unknown: it may have run" in s.heard_by_model()
 
 
+def test_a_result_that_comes_after_a_reconnection_beats_the_assumption():
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+        await asyncio.sleep(0.3)
+        step = s.actions[0]["id"]
+        s.session.disconnected()
+        s.session.reconnected(s.runtime, m.Hello(1, "x", (step,)))
+        s.finish(step, "done", picture=False)
+        s.finish(step, "failed", picture=False)  # only one result counts
+        assert s.session.steps[step].status == "done"
+        await asyncio.sleep(0.2)
+        s.show()
+
+    s = play(scene, [BAR, "done"], obey=False)
+    assert s.labels == ["Bar"]
+    assert "a1 done" in s.heard_by_model(1)
+    assert closed(s) == [("done", 1)]
+
+
 # ---- what is over does not count for the next request
 
 

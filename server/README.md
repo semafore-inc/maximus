@@ -18,6 +18,19 @@ python3 -m venv .venv
 The server then waits at `ws://127.0.0.1:8765/agent`. With `--demo`, a stand-in points at the middle of the screen and
 shows what it heard. It never clicks or types.
 
+To test another part of Maximus against this server, choose the answers yourself. This needs no GPU either:
+
+```python
+import semafore as sf
+
+from maximus_server.app import build_agent
+from maximus_server.models.scripted import ScriptedModel
+
+steps = ScriptedModel(['click 500 300 button "Bar"\ndone "It is a bar chart now."'])
+agent = build_agent(steps, check_model=ScriptedModel(then="yes a1\nyes goal"))
+sf.run(agent, port=8765)
+```
+
 To use a real model and to run it for yourself, read [SELF_HOSTING.md](SELF_HOSTING.md).
 
 ## How it works
@@ -51,9 +64,13 @@ Messages between the server and the device follow the [contract](../contract/REA
 
 - **Fast rules first, then the model.** Simple rules see every partial word, so "no, a bar chart" stops old work at once.
   The model has the last word on meaning: it can still answer `ignore` or `change`.
-- **Some steps wait for the end of the sentence,** such as sending, closing or deleting, and Return in a text field.
+- **Some steps wait for the end of the sentence,** such as sending, closing or deleting, and everything that presses
+  Return or Space.
 - **A step is never repeated on a guess.** If it may have run, the server looks at a newer picture first.
-- **`done` needs proof.** If the check cannot confirm it, the server says so.
+- **`done` needs proof.** It is said only after the person has finished, and only when a picture taken after the last
+  step shows it. If the check cannot confirm it, the server says so.
+- **Nobody waits for ever.** A finished request gets an answer within seconds, even if the model is slow or unsure. While
+  a request is open, the server says every 15 seconds that it is still there.
 
 ### What it does not do yet
 

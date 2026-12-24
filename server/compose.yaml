@@ -35,14 +35,19 @@ services:
     image: vllm/vllm-openai:qwen4@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286
     command:
       - ${MAXIMUS_MODEL:?the name of the model, as its server knows it}
-      - --revision=${MAXIMUS_MODEL_REVISION:-main}
-      - --tokenizer-revision=${MAXIMUS_MODEL_REVISION:-main}
-      - --code-revision=${MAXIMUS_MODEL_REVISION:-main}
+      # Without a revision the model does not start: it may bring code of its own, which must not change unseen.
+      - --revision=${MAXIMUS_MODEL_REVISION:-set-MAXIMUS_MODEL_REVISION}
+      - --tokenizer-revision=${MAXIMUS_MODEL_REVISION:-set-MAXIMUS_MODEL_REVISION}
+      - --code-revision=${MAXIMUS_MODEL_REVISION:-set-MAXIMUS_MODEL_REVISION}
       - --trust-remote-code
       - --max-model-len=65536
       - --enable-prefix-caching
     environment:
       VLLM_ENGINE_READY_TIMEOUT_S: "3600"
+      # No reports about its use to anybody.
+      VLLM_NO_USAGE_STATS: "1"
+      DO_NOT_TRACK: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
     expose: ["8000"]
     ipc: host
     volumes: ["weights:/root/.cache/huggingface"]

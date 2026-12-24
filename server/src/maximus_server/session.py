@@ -64,7 +64,7 @@ class LiveSession(Worker):
     def result(self, result: m.Result) -> None:
         """How an action ended."""
         step = self.steps.get(result.id)
-        if result.epoch < self.epoch or step is None or step.status != "sent":
+        if result.epoch < self.epoch or step is None or not (step.status == "sent" or step.assumed):
             self.counters["result_ignored"] += 1
             return
         latest = self.frames.latest
@@ -73,6 +73,7 @@ class LiveSession(Worker):
         self.steps[step.id] = step.ends(
             result.status, self.frames.arrivals, self._now(), seen_after=seen_after
         )
+        self._gate.doubtful = {k: v for k, v in self._gate.doubtful.items() if k != step.id}
         self.log.add("result", step.task, step.rev, step=step.short, status=result.status)
         if self.task is None or step.task != self.task.id:
             return
@@ -186,7 +187,7 @@ class LiveSession(Worker):
         for step in list(self.steps.values()):
             if step.waiting or step.id in hello.waiting:
                 ended = step.ends("unknown", self.frames.arrivals, self._now(), seen_after=False)
-                self.steps[step.id] = replace(ended, verdict=None)
+                self.steps[step.id] = replace(ended, assumed=True)
                 self._note_result(self.steps[step.id])
         self._look_again()
         self._briefing.note("The connection was lost and is back. Look at the newest picture first.")

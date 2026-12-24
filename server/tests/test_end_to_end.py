@@ -31,6 +31,7 @@ class Device:
         self.camera = conn.open_camera("screen", codec="png")
         self.events, self.pictures = [], 0
         self.epoch, self.sent, self.queued = 1, None, False
+        self.ask = 0
         self.start = time.monotonic()
         self.reader = asyncio.create_task(self.read())
 
@@ -42,6 +43,8 @@ class Device:
             if frame["type"] == "app.event":
                 topic, data = frame["payload"]["topic"], frame["payload"]["data"]
                 self.events.append((self.now(), topic, data))
+                if topic != m.SAY and topic != m.READY and data.get("ask") is None:
+                    raise AssertionError(f"{topic} without the number of its request")
                 if topic == m.ACTION and self.obey and data["kind"] in m.INPUT_KINDS:
                     self.finish(data["id"])
 
@@ -60,6 +63,10 @@ class Device:
     def send(self, track, **fields):
         self.conn.send_json({"v": 1, "epoch": self.epoch, **fields}, track=track)
 
+    def type(self, text):
+        self.ask += 1
+        self.send(m.TYPED_TRACK, text=text, ask=self.ask)
+
     def finish(self, name, status="done"):
         self.show()
         self.send(m.RESULT_TRACK, id=name, status=status, frame=self.pictures)
@@ -67,6 +74,8 @@ class Device:
     async def say(self, text, **options):
         """Speaks in real time, and returns when the sentence ended."""
         begin = self.now()
+        self.ask += 1
+        self.send(m.CONTROL_TRACK, event="asked", ask=self.ask)
         for timed in speak(text, start=begin, **options):
             await asyncio.sleep(max(0, timed.at - self.now()) / 1000)
             u = timed.update
@@ -182,7 +191,7 @@ def test_a_burst_of_results_is_all_counted():
     async def scene(url):
         async with device(url, obey=False) as d:
             d.show()
-            d.send(m.TYPED_TRACK, text="press them all")
+            d.type("press them all")
             for a in await d.until(m.ACTION, 8):
                 d.finish(a["id"])
             async with asyncio.timeout(8):
@@ -205,7 +214,7 @@ def test_a_lost_connection_is_continued_without_repeating_anything():
             ready = (await d.until(m.READY))[0]
             assert ready["resumed"] is False
             d.show()
-            d.send(m.TYPED_TRACK, text="add one row")
+            d.type("add one row")
             first = (await d.until(m.ACTION))[0]
         await asyncio.sleep(0.3)
         async with device(url, obey=False) as again:
@@ -268,7 +277,6 @@ def test_a_numbered_request_is_closed_with_its_number():
     async def scene(url):
         async with device(url) as d:
             d.show()
-            d.send(m.CONTROL_TRACK, event="asked", ask=1)
             await d.say("make it a bar chart")
             async with asyncio.timeout(8):
                 while d.of(m.TASK)[-1]["state"] != "done":  # noqa: ASYNC110
@@ -288,7 +296,7 @@ def test_nothing_private_reaches_logs_or_disk(caplog, tmp_path, monkeypatch):
     async def scene(url):
         async with device(url) as d:
             d.show()
-            d.send(m.TYPED_TRACK, text="type hunter2")
+            d.type("type hunter2")
             await d.until(m.ACTION)
             d.send(m.TYPED_TRACK, text=["hunter2"])
             d.send(m.RESULT_TRACK, id="hunter2", status="hunter2")
@@ -309,7 +317,7 @@ def test_the_demo_shows_what_it_heard():
     async def scene(url):
         async with device(url) as d:
             d.show()
-            d.send(m.TYPED_TRACK, text='say "hi"')
+            d.type('say "hi"')
             return (await d.until(m.ACTION))[0]
 
     with serve_in_thread(build_agent(demo_model())) as url:
@@ -324,7 +332,7 @@ def test_events_fit_the_runtime():
     async def scene(url):
         async with device(url) as d:
             d.show()
-            d.send(m.TYPED_TRACK, text="write it")
+            d.type("write it")
             return (await d.until(m.ACTION))[0]
 
     with server as url:
@@ -340,7 +348,7 @@ def test_the_reply_is_quick(repeat):
             d.show()
             await asyncio.sleep(0.05)
             sent = time.monotonic()
-            d.send(m.TYPED_TRACK, text="make it a bar chart")
+            d.type("make it a bar chart")
             await d.until(m.ACTION)
             return time.monotonic() - sent
 

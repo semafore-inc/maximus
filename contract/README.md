@@ -114,8 +114,6 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
 {"v": 1, "epoch": 3, "resume": "<opaque>", "resumed": true}
 ```
 
-- After `maximus.hello`, wait for `maximus.ready` before sending anything else. What arrives earlier may be lost when
-  the server switches to the task being continued.
 - `resume` lets a new connection continue the same task for a short time. Treat it like a password: keep it in memory
   and never log it.
 - After resuming, the server treats every `waiting` action as `unknown`, and any other action it has no result for. It

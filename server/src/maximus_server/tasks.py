@@ -44,6 +44,7 @@ class Step:
     seen_after: bool = False
     ended: float = 0.0
     verdict: str | None = None
+    assumed: bool = False  #: ``unknown`` only because the connection was lost. The device may still tell.
 
     @property
     def waiting(self) -> bool:
@@ -52,7 +53,15 @@ class Step:
 
     def ends(self, status: str, arrivals: int, now: float, *, seen_after: bool) -> Step:
         """This step with its result."""
-        return replace(self, status=status, arrivals=arrivals, ended=now, seen_after=seen_after)
+        return replace(
+            self,
+            status=status,
+            arrivals=arrivals,
+            ended=now,
+            seen_after=seen_after,
+            verdict=None,
+            assumed=False,
+        )
 
 
 def describe(action: Action) -> str:

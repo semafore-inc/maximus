@@ -30,6 +30,10 @@ def test_every_action_in_the_shared_fixtures_can_be_written_by_us():
                 x=message.get("x"),
                 y=message.get("y"),
                 text=message.get("text"),
+                keys=tuple(message["keys"]) if "keys" in message else None,
+                app=message.get("app"),
+                dx=message.get("dx"),
+                dy=message.get("dy"),
                 target=m.Target(**message["target"]) if "target" in message else None,
             )
             ours = m.action_message(

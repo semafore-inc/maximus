@@ -47,6 +47,7 @@ class _Device:
         self._conn = conn
         self._events: list[tuple[float, str, dict[str, Any]]] = []
         self._arrived = asyncio.Event()
+        self._numbered = False
         self._reader = asyncio.create_task(self._read())
 
     async def _read(self) -> None:
@@ -63,6 +64,9 @@ class _Device:
         return now
 
     def say(self, text: str) -> float:
+        if not self._numbered:
+            self._numbered = True
+            self.send(m.CONTROL_TRACK, event="asked", ask=1)
         words = [{"w": w, "at": 100 + 10 * n} for n, w in enumerate(text.split())]
         return self.send(m.WORDS_TRACK, utterance="u1", text=text, final=False, words=words)
 
@@ -112,7 +116,7 @@ async def _speaking(url: str) -> dict[str, float]:
 async def _typing(url: str) -> dict[str, float]:
     device = await _connect(url)
     try:
-        typed = device.send(m.TYPED_TRACK, text=_BAR)
+        typed = device.send(m.TYPED_TRACK, text=_BAR, ask=1)
         return {"typed": await device.until(m.ACTION, _clicks("Bar")) - typed}
     finally:
         device.close()
