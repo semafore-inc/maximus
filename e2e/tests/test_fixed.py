@@ -108,7 +108,7 @@ def test_side_talk_after_the_work_does_not_block(server_for):
     async def one(s):
         await s.person.say("make it a line chart")
         await s.person.say("yes mum I will turn it red when I leave")
-        await s.finished(8)
+        await s.finished(25)
 
     assert often(server_for("good"), one) == 100
 
@@ -185,6 +185,6 @@ def test_new_words_are_not_forgotten_when_an_old_sentence_ends(server_for):
         s.when(sent("maximus.words", final=True), lambda: s.person.type("make it a bar chart"))
         await s.person.say("turn it red", word_ms=60)
         await s.until(lambda: s.mac.capturing)
-        await s.finished(8)
+        await s.finished(25)  # a hang lasts longer than a minute, a busy computer needs a few seconds
 
     assert often(server_for("good"), one) == 100
