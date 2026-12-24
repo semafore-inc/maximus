@@ -22,14 +22,15 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
     }
 
     /// Asks the other app and waits for its answer, so never call it on the main thread.
-    nonisolated public func readNow(_ start: CGPoint?, end: CGPoint?) -> ControlReading {
+    nonisolated public func readNow(_ start: CGPoint?, end: CGPoint?, withContext: Bool = true) -> ControlReading {
         guard AXIsProcessTrusted(), let element = start.map(Element.at) ?? Element.focused() else { return .nothing }
         let control = element.control
         let window = control.window
         return ControlReading(
             at: control.place, to: end.map { Element.at($0)?.control.place ?? Place(found: false) },
             window: window?.string(kAXTitleAttribute), value: control.openText,
-            context: control.isPressable ? window.map(WindowReader.context) ?? [] : [])
+            // Return in a message can send it, so for the focused control the message counts too.
+            context: withContext && (start == nil || control.isPressable) ? window.map(WindowReader.context) ?? [] : [])
     }
 }
 
@@ -141,33 +142,48 @@ struct Element {
 enum WindowReader {
     /// A limit on time as well as size, because some windows hold thousands of controls.
     static func context(_ window: Element) -> [Detail] {
-        let deadline = Date().addingTimeInterval(0.35)
+        let deadline = Date().addingTimeInterval(0.8)
         var waiting = [window]
+        var place = 0
         var found: [Detail] = []
-        var seen = 0
-        while !waiting.isEmpty {
-            guard seen < 600, found.count < 40, Date() < deadline else {
-                return found + [Detail("Not read", "This window has more in it than Maximus could read in time")]
+        var length = 0
+        while place < waiting.count {
+            // Half a message must not look like all of it. Without any, the core says that it could not be read.
+            guard place < 4000, Date() < deadline else { return [] }
+            let next = waiting[place]
+            place += 1
+            if let detail = detail(next) {
+                found.append(detail)
+                length += detail.value.count
+                // Already more than the core lets anyone approve, so it refuses.
+                if length > longest { return found }
             }
-            let next = waiting.removeFirst()
-            seen += 1
-            if let detail = detail(next) { found.append(detail) }
             waiting += next.children
         }
         return found
     }
 
+    /// An attachment is only a name on the screen, such as `chart.pdf` under its picture.
+    static func isFileName(_ text: String) -> Bool {
+        text.count < 200 && text.range(of: #"^[^/\n]*[^/\n.]\.[A-Za-z][A-Za-z0-9]{1,4}$"#, options: .regularExpression) != nil
+    }
+
     private static func detail(_ element: Element) -> Detail? {
-        guard ["AXTextField", "AXTextArea", "AXComboBox"].contains(element.role), element.subrole != "AXSecureTextField",
+        let role = element.role
+        if Roles.parts.contains(role) || Roles.pressable.contains(role) {
+            let name = element.label
+            return isFileName(name) ? Detail("File named here", name) : nil
+        }
+        guard ["AXTextField", "AXTextArea", "AXComboBox"].contains(role), element.subrole != "AXSecureTextField",
             let value = element.string(kAXValueAttribute)
         else { return nil }
         let label = element.label
         return Detail(label.isEmpty || label == value ? "Text" : label, shortened(value))
     }
 
-    /// The core takes events of up to 1 MiB. Text that is cut always says so, and by how much.
-    static func shortened(_ text: String) -> String {
-        let limit = 8000
-        return text.count <= limit ? text : text.prefix(limit) + "... (\(text.count - limit) more characters are not shown)"
-    }
+    /// The core refuses to ask about more than 200,000 characters, because nobody could review them. Text is only cut
+    /// beyond that, so a cut text is never approved.
+    static let longest = 250_000
+
+    static func shortened(_ text: String) -> String { text.count <= longest ? text : String(text.prefix(longest)) }
 }

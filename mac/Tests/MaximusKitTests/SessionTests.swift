@@ -15,8 +15,8 @@ import Testing
     func send(_ frame: CapturedFrame) { pictures += 1 }
     func send(samples: [Float]) { self.samples += samples.count }
 
-    func task(epoch: Int = 1, rev: Int = 1, state: String = "working") {
-        onEvent?(.task(["v": 1, "epoch": .number(Double(epoch)), "task": "t", "rev": .number(Double(rev)), "state": .string(state), "title": "Work"]))
+    func task(epoch: Int = 1, rev: Int = 1, ask: Int = 1, state: String = "working") {
+        onEvent?(.task(["v": 1, "epoch": .number(Double(epoch)), "task": "t", "rev": .number(Double(rev)), "ask": .number(Double(ask)), "state": .string(state), "title": "Work"]))
     }
     func act(_ id: String, _ fields: [String: JSONValue], epoch: Int = 1, rev: Int = 1) {
         let base: [String: JSONValue] = [
@@ -34,6 +34,17 @@ import Testing
     }
     func statuses(_ id: String) -> [String] {
         sent.filter { $0.track == "maximus.result" && $0.payload["id"]?.string == id }.compactMap { $0.payload["status"]?.string }
+    }
+}
+
+/// Writes down what the app tells the core.
+final class Recorder: Core {
+    var events: [JSONValue] = []
+    var answers: [String: String] = [:]
+    func handle(_ eventJSON: String, nowMs: UInt64) -> String {
+        guard let event = try? JSONValue(parsing: eventJSON) else { return "[]" }
+        events.append(event)
+        return answers[event["event"]?.string ?? ""] ?? "[]"
     }
 }
 
@@ -303,6 +314,50 @@ enum CoreChoice: String, CaseIterable, Sendable {
         let rig = Rig(StandInCore())
         rig.server.onEvent?(.speech(.partial, text: "delete everything"))
         #expect(rig.session.transcript.isEmpty)
+    }
+
+    private func spoken(_ core: Recorder) -> [String] {
+        core.events.filter { $0["event"] == "speech" }.compactMap { $0["state"]?.string }
+    }
+
+    @Test(arguments: ["mute", "stop", "password", "connection", "end"])
+    func theEndOfSpeechIsAlwaysTold(_ how: String) {
+        let core = Recorder()
+        let rig = Rig(core)
+        rig.session.setMicrophone(on: true)
+        rig.server.onEvent?(.speech(.started, text: ""))
+        rig.server.onEvent?(.speech(.partial, text: "Make it"))
+        #expect(rig.session.transcript == "Make it")
+        switch how {
+        case "mute": rig.session.setMicrophone(on: false)
+        case "stop": rig.session.stop()
+        case "password": rig.session.passwordField(focused: true)
+        case "connection": rig.server.onEvent?(.connection(up: false))
+        default: rig.server.onEvent?(.speech(.ended, text: "Make it"))
+        }
+        #expect(spoken(core) == ["started", "partial", "ended"])
+        rig.server.onEvent?(.speech(.partial, text: "Make it blue"))
+        rig.server.onEvent?(.speech(.ended, text: "Make it blue"))
+        #expect(spoken(core) == ["started", "partial", "ended"], "the rest of that sentence opens nothing")
+        #expect(rig.session.transcript.isEmpty)
+    }
+
+    @Test(arguments: CoreChoice.available) func aRequestNobodyAnswersTurnsTheScreenOff(_ core: CoreChoice) throws {
+        let rig = Rig(try core.make())
+        #expect(rig.session.isCapturing)
+        rig.clock.advance(by: 9000)
+        #expect(rig.session.isCapturing)
+        rig.clock.advance(by: 1500)
+        #expect(!rig.session.isCapturing && !rig.screen.isOn)
+    }
+
+    @Test func theNumberOfALookGoesBackWithItsAnswer() {
+        let core = Recorder()
+        core.answers["action"] = #"[{"effect":"check_target","id":"a","check":7,"display":1,"x":10,"y":10}]"#
+        let rig = Rig(core)
+        rig.server.click("a", on: "Bar")
+        rig.clock.advance(by: 2000)
+        #expect(core.events.first { $0["event"] == "target_checked" }?["check"] == 7)
     }
 
     @Test func pointerIsSentAtMostTwentyTimesASecondAndOnceAtRest() {

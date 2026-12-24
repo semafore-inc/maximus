@@ -24,9 +24,11 @@ public final class StandInCore: Core {
         let rev: Int
         let state: String
         let title: String
+        let ask: Int?
+        var isFinished: Bool { ["done", "failed", "ignored"].contains(state) }
     }
 
-    private var epoch = 0
+    private var epoch = 1
     private var saidEpoch: Int?
     private var unreported: [String] = []
     private var task: TaskState?
@@ -37,16 +39,23 @@ public final class StandInCore: Core {
     private var speaking = false
     /// Only the person opens a request. While none is open, the server is ignored.
     private var isOpen = false
+    /// The number of the newest request.
+    private var ask = 0
+    /// No task has come for the newest request yet, and when to stop waiting for one.
+    private var isUnanswered = false
+    private var answerDue: UInt64?
     private var online = true
     private var capturing = false
     private var lastEscape: UInt64?
     private var lastBar: CoreEffect?
     private var resumeAfter: UInt64
     private var editWait: UInt64
+    private var requestWait: UInt64
 
     public init(settings: JSONValue = [:]) {
         resumeAfter = Self.milliseconds(settings, "resume_after_ms", 1500)
         editWait = Self.milliseconds(settings, "edit_wait_ms", 400)
+        requestWait = Self.milliseconds(settings, "request_wait_ms", 10_000)
     }
 
     private static func milliseconds(_ json: JSONValue?, _ key: String, _ fallback: UInt64) -> UInt64 {
@@ -74,34 +83,32 @@ public final class StandInCore: Core {
         case "task": return onTask(event["message"])
         case "action": return onAction(event["message"], now)
         case "say":
-            guard let message = event["message"], isCurrent(message), let text = message["text"]?.string else { return [] }
+            guard let message = event["message"], isCurrent(message), message["task"]?.string == task?.id, let text = message["text"]?.string else { return [] }
             return [.say(text)]
         case "target_checked": return onChecked(event)
         case "performed": return onPerformed(event)
         case "user_input": return onUserInput(now)
         case "speech":
-            return onSpeech(event["state"]?.string ?? "ended")
+            return onSpeech(event["state"]?.string ?? "ended", now)
         case "typed":
             guard online, let text = event["text"]?.string else { return [] }
-            let on = capturing ? [] : [CoreEffect.capture(on: true)]
-            capturing = true
-            isOpen = true
-            if let last = task, ["done", "failed"].contains(last.state) { task = nil }
-            return [send("maximus.typed", ["text": .string(text)])] + on
+            open()
+            return [send("maximus.typed", ["text": .string(text), "ask": .number(Double(ask))])] + waitForAnswer(now) + captureNeeded()
         case "stop": return stop()
         case "escape":
             defer { lastEscape = now }
             guard let last = lastEscape, now - last <= 1000 else { return [] }
             return stop()
         case "resume":
-            isOpen = true
-            return paused ? resume() : []
+            open()
+            return (paused ? resume() : []) + [asked()] + waitForAnswer(now) + captureNeeded()
         case "approval": return onApproval(event)
         case "connection": return onConnection(event["up"]?.bool ?? false, resume: event["resume"])
         case "clear_memory": return [send("maximus.control", ["event": "clear_memory"])]
         case "settings":
             resumeAfter = Self.milliseconds(event["settings"], "resume_after_ms", resumeAfter)
             editWait = Self.milliseconds(event["settings"], "edit_wait_ms", editWait)
+            requestWait = Self.milliseconds(event["settings"], "request_wait_ms", requestWait)
             return []
         case "tick": return onTick(now)
         default: return []
@@ -112,23 +119,47 @@ public final class StandInCore: Core {
 
     private func isCurrent(_ message: JSONValue) -> Bool {
         guard online, let messageEpoch = message["epoch"]?.int else { return false }
-        return messageEpoch >= epoch
+        return messageEpoch == epoch
+    }
+
+    private func open() {
+        isOpen = true
+        ask += 1
+        isUnanswered = true
+    }
+
+    private func asked() -> CoreEffect {
+        send("maximus.control", ["event": "asked", "ask": .number(Double(ask))])
+    }
+
+    private func waitForAnswer(_ now: UInt64) -> [CoreEffect] {
+        answerDue = now + requestWait
+        return [.wake(atMs: now + requestWait)]
     }
 
     /// Speech that was already under way at Stop does not open a request: only new speech does.
-    private func onSpeech(_ state: String) -> [CoreEffect] {
+    private func onSpeech(_ state: String, _ now: UInt64) -> [CoreEffect] {
+        var out: [CoreEffect] = []
         if state == "started" {
-            isOpen = true
-            // A new request. The end of the last one says nothing about it.
-            if let last = task, ["done", "failed"].contains(last.state) { task = nil }
+            open()
+            out.append(asked())
         }
         speaking = state != "ended" && isOpen
-        closeIfFinished()
-        return captureNeeded()
+        if state == "ended", isOpen, isUnanswered { out += waitForAnswer(now) }
+        return out + closeIfFinished() + captureNeeded()
     }
 
-    private func closeIfFinished() {
-        if let task, ["done", "failed"].contains(task.state), !speaking { isOpen = false }
+    /// Only news about the newest request closes it.
+    private func closeIfFinished() -> [CoreEffect] {
+        guard isOpen, !speaking, let task, task.isFinished, task.ask == ask else { return [] }
+        return close()
+    }
+
+    private func close() -> [CoreEffect] {
+        isOpen = false
+        isUnanswered = false
+        answerDue = nil
+        return cancelJobs(status: "cancelled")
     }
 
     private func onTask(_ message: JSONValue?) -> [CoreEffect] {
@@ -136,11 +167,15 @@ public final class StandInCore: Core {
             let state = message["state"]?.string
         else { return [] }
         if let task, task.id == id, rev < task.rev { return [] }
-        epoch = message["epoch"]?.int ?? epoch
         let changed = task.map { $0.id != id || $0.rev != rev } ?? false
-        task = TaskState(id: id, rev: rev, state: state, title: message["title"]?.string ?? "")
-        closeIfFinished()
-        return (changed ? cancelJobs(status: "stale") : []) + captureNeeded()
+        let next = TaskState(id: id, rev: rev, state: state, title: message["title"]?.string ?? "", ask: message["ask"]?.int)
+        task = next
+        if next.ask == ask {
+            isUnanswered = false
+            answerDue = nil
+        }
+        let dropped = changed ? cancelJobs(status: "stale") : next.isFinished ? cancelJobs(status: "cancelled") : []
+        return dropped + closeIfFinished() + captureNeeded()
     }
 
     private func onAction(_ message: JSONValue?, _ now: UInt64) -> [CoreEffect] {
@@ -149,7 +184,7 @@ public final class StandInCore: Core {
             return [result(id, "refused")]
         }
         guard !seen.contains(action.id) else { return [] }
-        guard online, isOpen, let task, action.epoch == epoch, action.task == task.id, action.rev == task.rev else {
+        guard online, isOpen, let task, !task.isFinished, action.epoch == epoch, action.task == task.id, action.rev == task.rev else {
             return [result(action.id, "stale")]
         }
         seen.insert(action.id)
@@ -238,7 +273,8 @@ public final class StandInCore: Core {
     }
 
     private func onTick(_ now: UInt64) -> [CoreEffect] {
-        paused && now >= lastInput + resumeAfter ? resume() : []
+        let unanswered = answerDue.map { now >= $0 } ?? false && !speaking
+        return (paused && now >= lastInput + resumeAfter ? resume() : []) + (unanswered ? close() + captureNeeded() : [])
     }
 
     private func onConnection(_ up: Bool, resume: JSONValue?) -> [CoreEffect] {
@@ -266,6 +302,8 @@ public final class StandInCore: Core {
         paused = false
         speaking = false
         isOpen = false
+        isUnanswered = false
+        answerDue = nil
         capturing = false
         lastEscape = nil
         return [.releaseAll] + dropped + [.capture(on: false), send("maximus.control", ["event": "stop"])]
@@ -294,7 +332,7 @@ public final class StandInCore: Core {
     }
 
     private func captureNeeded() -> [CoreEffect] {
-        let needed = online && (speaking || ["listening", "working", "asking"].contains(task?.state ?? ""))
+        let needed = online && isOpen
         guard needed != capturing else { return [] }
         capturing = needed
         return [.capture(on: needed)]
@@ -316,7 +354,7 @@ public final class StandInCore: Core {
         if !online { return .bar(.offline, text: "") }
         if paused { return .bar(.paused, text: "") }
         if isReviewing { return .bar(.review, text: "") }
-        if let task, task.state == "working" || !jobs.isEmpty { return .bar(.working, text: task.title) }
+        if let task, ["working", "asking"].contains(task.state) || !jobs.isEmpty { return .bar(.working, text: task.title) }
         return speaking ? .bar(.listening, text: "") : .bar(.idle, text: "")
     }
 }

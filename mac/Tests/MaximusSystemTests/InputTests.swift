@@ -151,3 +151,15 @@ struct InputTests {
         #expect(Roles.words(role: "AXWebArea", subrole: "") == "web area")
     }
 }
+
+struct WindowReaderTests {
+    @Test func attachmentsAreFoundByTheirNames() {
+        for name in ["chart.pdf", "Spring bookings.xlsx", "notes.v2.txt", "photo.jpeg"] { #expect(WindowReader.isFileName(name)) }
+        for text in ["Send", "Version 2.0", "Done.", "folder/", "a/b.pdf", ".hidden", ""] { #expect(!WindowReader.isFileName(text)) }
+    }
+
+    @Test func aCutTextIsAlwaysTooLongToApprove() {
+        #expect(WindowReader.shortened("Hello") == "Hello")
+        #expect(WindowReader.shortened(String(repeating: "a", count: 300_000)).count > 200_000)
+    }
+}

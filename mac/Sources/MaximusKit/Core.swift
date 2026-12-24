@@ -15,7 +15,8 @@ public enum CoreEvent: Sendable, Equatable {
     case task(JSONValue)
     case action(JSONValue)
     case say(JSONValue)
-    case targetChecked(id: String, ControlReading)
+    /// `check` is the number of the look this answers, so that an old reading never passes for a new one.
+    case targetChecked(id: String, check: Int? = nil, ControlReading)
     case performed(id: String, Outcome)
     case frame(Int, display: Int)
     case userInput(InputSource)
@@ -34,8 +35,10 @@ public enum CoreEvent: Sendable, Equatable {
         case .task(let message): ["event": "task", "message": message]
         case .action(let message): ["event": "action", "message": message]
         case .say(let message): ["event": "say", "message": message]
-        case .targetChecked(let id, let reading):
-            .fields(reading.json.merging(["event": "target_checked", "id": .string(id)]) { $1 })
+        case .targetChecked(let id, let check, let reading):
+            .fields(reading.json.merging([
+                "event": "target_checked", "id": .string(id), "check": check.map { .number(Double($0)) },
+            ]) { $1 })
         case .performed(let id, .done): ["event": "performed", "id": .string(id), "ok": true]
         case .performed(let id, .failed(let reason)):
             ["event": "performed", "id": .string(id), "ok": false, "reason": .string(reason)]
@@ -86,7 +89,12 @@ public struct TargetCheck: Sendable, Equatable, Identifiable {
     /// Where a drag would end.
     public let end: ScreenPoint?
     public let target: Target?
-    public init(id: String, display: Int, point: ScreenPoint?, end: ScreenPoint? = nil, target: Target?) {
+    /// Counts the looks. It goes back with the answer.
+    public let check: Int?
+    public init(
+        id: String, display: Int, point: ScreenPoint?, end: ScreenPoint? = nil, target: Target?, check: Int? = nil
+    ) {
+        self.check = check
         self.end = end
         self.id = id
         self.display = display
@@ -128,7 +136,7 @@ public enum CoreEffect: Sendable, Equatable {
             self = .checkTarget(
                 TargetCheck(
                     id: try need("id"), display: json["display"]?.int ?? 1, point: point("x", "y"),
-                    end: point("x2", "y2"), target: Target(json["target"])
+                    end: point("x2", "y2"), target: Target(json["target"]), check: json["check"]?.int
                 ))
         case "perform": self = .perform(id: try need("id"), try action())
         case "draw": self = .draw(try action())

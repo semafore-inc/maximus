@@ -17,6 +17,7 @@ import Observation
     @ObservationIgnored private let pointer: @MainActor () -> ScreenPoint?
     @ObservationIgnored private var epoch = 0
     @ObservationIgnored private var task = ""
+    @ObservationIgnored private var ask = 0
     @ObservationIgnored private var action = ""
     @ObservationIgnored private var pictures = 0
     @ObservationIgnored private var areas = 0
@@ -51,7 +52,6 @@ import Observation
         picture = nil
         send(state: "working", title: "Looking at the screen")
         after(3000) { link in
-            link.send(state: "done", title: "")
             link.end("\(link.pictures) pictures, \(link.areas) changed areas. A still screen sends few.")
         }
     }
@@ -92,7 +92,9 @@ import Observation
         }
     }
 
+    /// Closes the request too, so the screen is not left on.
     private func end(_ words: String) {
+        send(state: "done", title: "")
         outcome = words
         isBusy = false
     }
@@ -106,7 +108,7 @@ import Observation
     }
 
     private func send(state: String, title: String) {
-        onEvent?(.task(marked(["state": .string(state), "title": .string(title)])))
+        onEvent?(.task(marked(["state": .string(state), "title": .string(title), "ask": .number(Double(ask))])))
     }
 
     private func marked(_ fields: [String: JSONValue]) -> JSONValue {
@@ -117,12 +119,13 @@ import Observation
         epoch = max(epoch, payload["epoch"]?.int ?? epoch)
         switch track {
         case "maximus.result" where payload["id"]?.string == action:
-            send(state: "done", title: "")
             end("The core's answer: \(payload["status"]?.string ?? "none").")
         case "maximus.control" where payload["event"] == "stop":
             session?.setMicrophone(on: false)
             end("Stopped.")
+        case "maximus.control" where payload["event"] == "asked": ask = payload["ask"]?.int ?? ask
         case "maximus.typed":
+            ask = payload["ask"]?.int ?? ask
             if let step = TryOutStep.allCases.first(where: { $0.words == payload["text"]?.string }) { return run(step) }
             task = UUID().uuidString
             send(state: "done", title: "")

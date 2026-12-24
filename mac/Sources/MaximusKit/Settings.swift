@@ -86,6 +86,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var hiddenApps: [String] = []
     public var resumeAfterMs = 1500
     public var editWaitMs = 400
+    public var requestWaitMs = 10_000
     public var finishedSetup = false
     /// The real screen, microphone and input. Off until the person turns it on in Settings.
     public var useThisComputer = false
@@ -94,7 +95,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
 
     /// What the core needs to know.
     public var core: JSONValue {
-        ["resume_after_ms": .number(Double(resumeAfterMs)), "edit_wait_ms": .number(Double(editWaitMs))]
+        [
+            "resume_after_ms": .number(Double(resumeAfterMs)), "edit_wait_ms": .number(Double(editWaitMs)),
+            "request_wait_ms": .number(Double(requestWaitMs)),
+        ]
     }
 
     // A settings file from an older version may lack newer fields. Each missing or unreadable one takes its default.
@@ -115,6 +119,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         hiddenApps = read(.hiddenApps, base.hiddenApps)
         resumeAfterMs = read(.resumeAfterMs, base.resumeAfterMs)
         editWaitMs = read(.editWaitMs, base.editWaitMs)
+        requestWaitMs = read(.requestWaitMs, base.requestWaitMs)
         finishedSetup = read(.finishedSetup, base.finishedSetup)
         useThisComputer = read(.useThisComputer, base.useThisComputer)
     }

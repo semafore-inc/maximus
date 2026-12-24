@@ -28,6 +28,11 @@ import Observation
     @ObservationIgnored private var task = 0
     @ObservationIgnored private var rev = 1
     @ObservationIgnored private var sent = 0
+    /// The newest request the core told of, and the newest one that was heard to its end.
+    @ObservationIgnored private var newestAsk = 0
+    @ObservationIgnored private var heardAsk = 0
+    /// What is being worked on, to repeat once the rest of the request was heard.
+    @ObservationIgnored private var working: String?
     @ObservationIgnored private var lastFrame = 0
     @ObservationIgnored private var names: [String: String] = [:]
     @ObservationIgnored private var proposals: [String: [String: JSONValue]] = [:]
@@ -65,6 +70,7 @@ import Observation
         queue = []
         isPlaying = false
         isSpeaking = false
+        working = nil
         personPointer = nil
     }
 
@@ -85,6 +91,7 @@ import Observation
         waitingFor = []
         task += 1
         rev = 1
+        working = nil
         steps = chapter.steps
         advance(run)
     }
@@ -111,7 +118,7 @@ import Observation
         case .pause(let ms): return ms
         case .task(let title, let state, let changed):
             if changed { rev += 1 }
-            onEvent?(.task(marked(["state": .string(state), "title": .string(title)], epoch: epoch, rev: rev)))
+            tellTask(title, state: state)
         case .act(let name, let fields):
             // One at a time, so a step that was cut short can be finished before the next one.
             guard waitingFor.isEmpty else { return again(step) }
@@ -179,10 +186,25 @@ import Observation
             guard let self, run == started, isSpeaking else { return }
             isSpeaking = false
             onEvent?(.speech(.ended, text: text))
+            heard()
         }
     }
 
     // MARK: Messages
+
+    private func tellTask(_ title: String, state: String) {
+        working = state == "working" ? title : nil
+        let fields: [String: JSONValue] = [
+            "state": .string(state), "title": .string(title), "ask": .number(Double(heardAsk)),
+        ]
+        onEvent?(.task(marked(fields, epoch: epoch, rev: rev)))
+    }
+
+    /// Everything the person asked for so far is now taken into account, so the core is told.
+    private func heard() {
+        heardAsk = newestAsk
+        if let working { tellTask(working, state: "working") }
+    }
 
     private func marked(_ fields: [String: JSONValue], epoch: Int, rev: Int?) -> JSONValue {
         var all = fields
@@ -218,7 +240,13 @@ import Observation
             halt()
             caption = "You stopped it. Finished work stays. Press Play to start the story again."
         case "maximus.hello": payload["waiting"]?.array?.compactMap(\.string).forEach { waitingFor.remove($0) }
-        case "maximus.typed": answer(payload["text"]?.string ?? "")
+        case "maximus.control" where payload["event"] == "asked":
+            newestAsk = payload["ask"]?.int ?? newestAsk
+            if !isSpeaking { heard() }
+        case "maximus.typed":
+            newestAsk = payload["ask"]?.int ?? newestAsk
+            heardAsk = newestAsk
+            answer(payload["text"]?.string ?? "")
         default: break
         }
     }
@@ -240,7 +268,7 @@ import Observation
         guard let chapter = Story.chapters.first(where: { $0.words.contains(where: words.contains) }) else {
             task += 1
             rev = 1
-            onEvent?(.task(marked(["state": "done", "title": ""], epoch: epoch, rev: rev)))
+            tellTask("", state: "done")
             onEvent?(.say(marked(["text": "The practice window only knows the requests in its list."], epoch: epoch, rev: nil)))
             return
         }

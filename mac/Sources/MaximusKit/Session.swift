@@ -45,7 +45,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private let clock: any SessionClock
     @ObservationIgnored private var waiting: [CoreEvent] = []
     @ObservationIgnored private var isHandling = false
-        @ObservationIgnored private var epoch = 0
+    @ObservationIgnored private var isSpeaking = false
+    @ObservationIgnored private var epoch = 0
     /// Lets a new connection carry on the same task. Treated like a password: in memory only, never logged.
     @ObservationIgnored private var resumeToken: JSONValue?
     @ObservationIgnored private var lastPointer: UInt64?
@@ -100,6 +101,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         transcript = ""
         note("You stopped it")
         tell(.stop)
+        // Whatever was being said belongs to the request that ended here. The rest of it opens nothing.
+        endSpeech()
         // If the core did not answer, everything it would have ended is ended here.
         if hasFailed { endEverything() }
     }
@@ -132,7 +135,20 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public func setMicrophone(on: Bool) {
         guard on != (microphone == .on) else { return }
         microphone = on ? (atPassword ? .resting : .on) : .off
-        if microphone == .on { mic.start() } else { mic.stop() }
+        if microphone == .on { mic.start() } else { rest() }
+    }
+
+    /// The server hears nothing more, so nobody else will say that the sentence is over.
+    private func rest() {
+        mic.stop()
+        endSpeech()
+    }
+
+    private func endSpeech() {
+        guard isSpeaking else { return }
+        isSpeaking = false
+        transcript = ""
+        tell(.speech(.ended))
     }
 
     public func toggleMicrophone() { setMicrophone(on: microphone != .on && microphone != .resting) }
@@ -145,7 +161,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if isCapturing { screen.stop() }
             if microphone == .on {
                 microphone = .resting
-                mic.stop()
+                rest()
             }
         } else {
             if isCapturing { screen.start() }
@@ -177,7 +193,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     private func receive(_ event: ServerEvent) {
         switch event {
-        case .connection(let up): tell(.connection(up: up, resume: up ? resumeToken : nil))
+        case .connection(let up):
+            if !up { endSpeech() }
+            tell(.connection(up: up, resume: up ? resumeToken : nil))
         case .ready(let message):
             guard var fields = message.object else { return }
             resumeToken = fields.removeValue(forKey: "resume")
@@ -188,8 +206,14 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .say(let message): tell(.say(message))
         case .speech(let state, let text):
             guard microphone == .on else { return }
-            if state == .started { reply = "" }
-            transcript = state == .ended ? "" : text
+            if state == .started {
+                reply = ""
+                isSpeaking = true
+            }
+            // The rest of a sentence that Stop or mute cut off opens nothing and shows nothing.
+            guard isSpeaking else { return }
+            if state == .ended { return endSpeech() }
+            transcript = text
             tell(.speech(state))
         }
     }
@@ -246,6 +270,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func microphoneFailed(_ reason: String) {
         microphone = .blocked(reason)
         problem = reason
+        endSpeech()
     }
 
     // MARK: The core
@@ -260,7 +285,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             guard !hasFailed else { continue }
             do {
                 let effects = try core.handle(next, nowMs: clock.nowMs)
-                if case .targetChecked(let id, _) = next, effects.contains(where: \.isQuestion) { asked = checks[id] }
+                if case .targetChecked(let id, _, _) = next, effects.contains(where: \.isQuestion) { asked = checks[id] }
                 effects.forEach(carryOut)
                 // The Rust core answers like this, and only like this, once it has failed inside.
                 if effects == [.releaseAll] { fail("The safety core stopped working") }
@@ -322,7 +347,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
                 guard let self, round == started else { return }
                 checks = [check.id: check]
                 readings[check.id] = reading
-                tell(.targetChecked(id: check.id, reading))
+                tell(.targetChecked(id: check.id, check: check.check, reading))
             }
         }
     }
@@ -338,7 +363,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
                 guard let self, watching == turn, approval != nil else { return }
                 if reading != readings[asked.id] {
                     readings[asked.id] = reading
-                    tell(.targetChecked(id: asked.id, reading))
+                    tell(.targetChecked(id: asked.id, check: asked.check, reading))
                 }
                 if watching == turn { watchQuestion() }
             }

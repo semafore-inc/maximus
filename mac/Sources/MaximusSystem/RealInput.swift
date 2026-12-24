@@ -109,7 +109,7 @@ public final class RealEvents: EventPosting, @unchecked Sendable {
             steps,
             if: { [reader] in
                 if types, IsSecureEventInputEnabled() { return false }
-                let now = reader.readNow(start, end: end)
+                let now = reader.readNow(start, end: end, withContext: false)
                 guard !now.at.own else { return false }
                 return expecting.map { now.isSameControl(as: $0) } ?? true
             },
