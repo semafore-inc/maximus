@@ -15,7 +15,7 @@ struct FixtureTests {
         return (files ?? []).filter { $0.pathExtension == "json" }.sorted { $0.path < $1.path }
     }()
 
-    @Test func fixturesAreFound() { #expect(Self.fixtures.count >= 16, "Run scripts/build-core.sh again") }
+    @Test func fixturesAreFound() { #expect(Self.fixtures.count >= 43, "Run scripts/build-core.sh again") }
 
     @Test(arguments: fixtures) func theCorePasses(_ file: URL) throws { try replay(file, with: RustCore()) }
 
