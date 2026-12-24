@@ -1,5 +1,6 @@
 import MaximusDemo
 import MaximusKit
+import MaximusRustCore
 import Testing
 
 @MainActor struct DemoTests {
@@ -16,7 +17,7 @@ import Testing
 
     private func chapter(_ id: String) throws -> Chapter { try #require(Story.chapters.first { $0.id == id }) }
 
-    @Test func wholeStoryPlaysToTheEnd() {
+    @Test func wholeStoryPlaysToTheEnd() throws {
         let demo = Demo(clock: clock, answersForPerson: true)
         demo.server.playAll()
         play(demo)
@@ -117,7 +118,7 @@ import Testing
         #expect(second.details.contains(Detail("To", "someone.else@example.com")))
     }
 
-    @Test func typingARequestPlaysItsChapterWithoutTheMicrophone() {
+    @Test func typingARequestPlaysItsChapterWithoutTheMicrophone() throws {
         let demo = Demo(clock: clock)
         demo.session.submit("turn this into a bar chart please")
         play(demo)
@@ -160,5 +161,18 @@ import Testing
         demo.personPressed("Line")
         #expect(demo.session.bar == .paused)
         #expect(demo.world.chart == .line)
+    }
+
+    /// The story is written for the stand-in. The Rust core asks more often, so here only its promise is tested.
+    @Test(.enabled(if: RustCore.isLinked))
+    func theRustCoreSendsNothingWithoutAYes() throws {
+        for part in Story.chapters {
+            let clock = ManualClock()
+            let demo = Demo(clock: clock, core: try RustCore(settings: AppSettings().core))
+            demo.server.play(part)
+            for _ in 0..<3000 { clock.advance(by: 20) }
+            #expect(demo.world.sentTo.isEmpty, "\(part.id)")
+            #expect(!demo.session.hasFailed, "\(part.id)")
+        }
     }
 }

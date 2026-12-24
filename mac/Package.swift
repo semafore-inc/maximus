@@ -2,10 +2,10 @@
 import Foundation
 import PackageDescription
 
-// The Rust safety core is linked only when `scripts/build-core.sh` has put it in `.core/`.
+// `scripts/build-core.sh` puts the Rust safety core in `.core/`. Set MAXIMUS_RUST_CORE=1 to link it.
 // Without it everything builds, but the app can only run its practice demo.
 let coreFolder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent(".core").path
-let hasRustCore = FileManager.default.fileExists(atPath: coreFolder + "/libmaximus_core.a")
+let hasRustCore = Context.environment["MAXIMUS_RUST_CORE"] == "1"
 
 let package = Package(
     name: "Maximus",
@@ -37,7 +37,7 @@ let package = Package(
         .testTarget(name: "MaximusKitTests", dependencies: ["MaximusKit", "MaximusStandIn", "MaximusDemo", "MaximusRustCore"]),
         .testTarget(name: "MaximusStandInTests", dependencies: ["MaximusStandIn", "MaximusRustCore"]),
         .testTarget(name: "MaximusSystemTests", dependencies: ["MaximusSystem"]),
-        .testTarget(name: "MaximusDemoTests", dependencies: ["MaximusDemo", "MaximusStandIn"]),
+        .testTarget(name: "MaximusDemoTests", dependencies: ["MaximusDemo", "MaximusStandIn", "MaximusRustCore"]),
         .testTarget(name: "MaximusUITests", dependencies: ["MaximusUI", "MaximusDemo", "MaximusStandIn"]),
     ],
     swiftLanguageModes: [.v6]

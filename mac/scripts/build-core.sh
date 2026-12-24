@@ -9,6 +9,4 @@ core="$(cd "${1:-$here/../core}" && pwd)" || { echo "There is no core folder yet
 sh "$core/scripts/build-macos.sh"
 mkdir -p "$here/.core"
 cp "$core/target/macos/lib/libmaximus_core.a" "$here/.core/"
-# SwiftPM keeps the old answer about whether the library is there until the manifest changes.
-touch "$here/Package.swift"
-echo "Linked. Run: swift test"
+echo "Ready. To link it: MAXIMUS_RUST_CORE=1 swift build"

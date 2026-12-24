@@ -15,6 +15,7 @@ import SwiftUI
     private var status: StatusItem?
     private var escapeMonitor: Any?
     private var hadApproval = false
+    private var snapshots: Snapshots?
 
     init(options: Options) {
         self.options = options
@@ -139,7 +140,7 @@ import SwiftUI
     private func playDemo() {
         openPractice()
         guard let practice = windows["practice"], let panel = bar?.panel, let demo = model.demo else { return }
-        let snapshots = options.snapshots.map { Snapshots(folder: $0) }
+        snapshots = options.snapshots.map { Snapshots(folder: $0) }
         snapshots?.watch(model: model, practice: practice, bar: panel)
         demo.server.playAll()
         Task { @MainActor in
