@@ -78,6 +78,13 @@ def test_one_correction_is_counted_once():
     assert feed(*said) == [R.NEW, R.CHANGED, R.MORE]
 
 
+def test_instead_waits_to_see_whether_of_follows():
+    said = ("use bars", "use bars instead", "use bars instead of lines")
+    assert feed(*said) == [R.NEW, R.MORE, R.MORE]
+    said = ("a pie", "a pie no a bar", "a pie no a bar instead", "a pie no a bar instead please")
+    assert feed(*said) == [R.NEW, R.CHANGED, R.MORE, R.MORE]
+
+
 def test_two_corrections_are_counted_twice():
     said = ("a pie", "a pie no a bar", "a pie no a bar no a line")
     assert feed(*said) == [R.NEW, R.CHANGED, R.CHANGED]
@@ -101,7 +108,7 @@ def test_a_new_utterance_while_working():
     t = Transcript()
     feed("turn this into a bar chart", final_last=True, transcript=t)
     assert feed("and make it blue", utterance="u2", transcript=t) == [R.MORE]
-    assert feed("use a line chart instead", utterance="u3", transcript=t) == [R.CHANGED]
+    assert feed("use a line chart instead", utterance="u3", transcript=t, final_last=True) == [R.CHANGED]
 
 
 def test_a_correction_word_with_nothing_to_correct_is_just_a_request():

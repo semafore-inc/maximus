@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .messages import Pointer, Word
 from .rules import plain
@@ -43,6 +43,16 @@ class Frames:
         self.arrivals += 1
         recent = set(list(self._frames)[-self._keep :])
         self._frames = {n: f for n, f in self._frames.items() if n in recent or n in self._pinned}
+
+    def set_display(self, number: int, display: int) -> None:
+        """Corrects which display a picture shows, when that is learned after the picture."""
+        found = self._frames.get(number)
+        if found is None or found.display == display:
+            return
+        fixed = replace(found, display=display)
+        self._frames = {**self._frames, number: fixed}
+        if self.latest is found:
+            self.latest = fixed
 
     def keep_for_check(self, numbers: set[int]) -> None:
         """Keeps these pictures until they are no longer named here."""

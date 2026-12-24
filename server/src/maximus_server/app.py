@@ -1,0 +1,259 @@
+"""Connects live sessions to semafore-sdk.
+
+The runtime carries the messages, cancels work whose request has changed, and refuses what such work still
+tries to send. The session decides what to do. See ``contract/README.md`` for the messages.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import secrets
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from functools import partial
+from typing import Any
+
+import semafore as sf
+from semafore.models import PythonModel
+from semafore.provider import ChatProvider, ChatRequest, ToolCall
+
+from . import messages as m
+from .checker import Checker
+from .models import ActionModel
+from .ordering import InOrder, Newest
+from .runtime import Options
+from .seeing import Frame
+from .session import LiveSession
+from .speech import SpeechSource
+
+log = logging.getLogger("maximus.app")
+
+INTENT = "maximus.intent"
+#: How long a lost connection can be continued, and how many are kept.
+KEEP_SECONDS = 120.0
+KEEP_SESSIONS = 50
+
+
+class _NoChat(ChatProvider):
+    """The runtime wants a chat model for replies of its own. Maximus never uses them."""
+
+    name = "none"
+
+    async def stream(self, request: ChatRequest) -> AsyncIterator[str | ToolCall]:
+        nothing: tuple[str, ...] = ()
+        for text in nothing:
+            yield text
+
+
+@dataclass
+class _Connection:
+    """One runtime session and the live session it carries."""
+
+    live: LiveSession
+    token: str | None = None
+    tracks: dict[str, InOrder] = field(default_factory=dict)
+    newest: dict[str, Newest] = field(default_factory=dict)
+    refused: int = 0
+
+
+@dataclass
+class _SdkRuntime:
+    """The session's :class:`~maximus_server.runtime.Runtime`, on a semafore context."""
+
+    ctx: sf.Context
+    jobs: dict[str, Callable[..., Any]]
+    lost: int = 0
+
+    def publish(self, topic: str, data: dict[str, Any]) -> None:
+        try:
+            self.ctx.publish(topic, data)
+        except Exception as error:
+            # A full or closed connection. The device looks again after a reconnection.
+            self.lost += 1
+            log.warning("an event was not sent: %s", type(error).__name__)
+
+    def replace_intent(self, intent: dict[str, Any]) -> None:
+        self.ctx.commit(INTENT, intent)
+
+    def start_work(self, turn: int) -> None:
+        self.ctx.spawn(self.jobs["work"], reads=[INTENT], lane="responsive", survives="interrupt", turn=turn)
+
+    def start_check(self, turn: int) -> None:
+        self.ctx.spawn(self.jobs["check"], reads=[INTENT], lane="background", survives="interrupt", turn=turn)
+
+    def start_tidy(self) -> None:
+        self.ctx.spawn(self.jobs["tidy"], lane="perception", survives="interrupt")
+
+
+class Connections:
+    """The live sessions of one server, and those whose connection was just lost."""
+
+    def __init__(self, model: ActionModel, checker: Checker | None, options: Options | None) -> None:
+        self._model = model
+        self._checker = checker
+        self._options = options
+        self._open: dict[str, _Connection] = {}
+        self._lost: dict[str, tuple[LiveSession, asyncio.TimerHandle]] = {}
+        self.jobs: dict[str, Callable[..., Any]] = {}
+
+    def find(self, session_id: str) -> _Connection | None:
+        """The connection of a runtime session, if it is still open."""
+        return self._open.get(session_id)
+
+    def get(self, ctx: sf.Context) -> _Connection:
+        """The connection of a runtime session, made on its first message."""
+        found = self._open.get(ctx.session_id)
+        if found is None:
+            runtime = _SdkRuntime(ctx, self.jobs)
+            live = LiveSession(self._model, runtime, checker=self._checker, options=self._options)
+            found = self._open[ctx.session_id] = _Connection(live)
+            ctx.spawn(self.jobs["watch"], lane="perception", survives="detach")
+        return found
+
+    def hello(self, ctx: sf.Context, hello: m.Hello) -> None:
+        """Starts afresh, or continues the session whose connection was lost."""
+        connection = self.get(ctx)
+        earlier = self._take(hello.resume) if hello.resume else None
+        if earlier is not None:
+            connection.live = earlier
+            earlier.reconnected(_SdkRuntime(ctx, self.jobs), hello)
+        else:
+            connection.live.adopt_epoch(hello.epoch)
+        connection.token = secrets.token_urlsafe(24)
+        ready = m.ready_message(connection.live.epoch, connection.token, earlier is not None)
+        connection.live.runtime.publish(m.READY, ready)
+
+    def _take(self, token: str) -> LiveSession | None:
+        if token in self._lost:
+            live, timer = self._lost.pop(token)
+            timer.cancel()
+            return live
+        # The new connection can be faster than the news that the old one is gone.
+        for connection in self._open.values():
+            if connection.token is not None and secrets.compare_digest(
+                connection.token.encode(), token.encode()
+            ):
+                connection.token = None
+                live = connection.live
+                live.disconnected()
+                connection.live = LiveSession(self._model, live.runtime, checker=self._checker)
+                return live
+        return None
+
+    def ended(self, session_id: str) -> None:
+        """The runtime ended a session. It is kept for a while only if the device can ask for it."""
+        connection = self._open.pop(session_id, None)
+        if connection is None:
+            return
+        connection.live.disconnected()
+        log.info("session ended: %s", dict(connection.live.counters))
+        if connection.token is None:
+            return
+        while len(self._lost) >= KEEP_SESSIONS:
+            _, timer = self._lost.pop(next(iter(self._lost)))
+            timer.cancel()
+        token = connection.token
+        timer = asyncio.get_running_loop().call_later(KEEP_SECONDS, self._lost.pop, token, None)
+        self._lost[token] = (connection.live, timer)
+
+
+def _handlers(live: Callable[[], LiveSession]) -> dict[str, Callable[[Any], None]]:
+    """What to do with each message that must be handled in order."""
+    return {
+        m.RESULT_TRACK: lambda v: live().result(m.parse_result(v)),
+        m.CONTROL_TRACK: lambda v: live().control(m.parse_control(v)),
+        m.TYPED_TRACK: lambda v: live().typed(m.parse_typed(v)),
+        m.WORDS_TRACK: lambda v: live().heard(m.parse_words(v)),
+        m.SCREEN_INFO_TRACK: lambda v: live().screen_info(m.parse_screen(v)),
+    }
+
+
+def build_agent(
+    model: ActionModel,
+    *,
+    check_model: ActionModel | None = None,
+    speech: SpeechSource | None = None,
+    options: Options | None = None,
+) -> sf.Agent:
+    """The agent that ``semafore`` serves."""
+    agent = sf.Agent("maximus", PythonModel(_NoChat()))
+    checker = Checker(check_model) if check_model is not None else None
+    connections = Connections(model, checker, options)
+
+    async def work(ctx: sf.TaskContext, turn: int) -> None:
+        if found := connections.find(ctx.session_id):
+            await found.live.work(turn, ctx.publish)
+
+    async def check(ctx: sf.TaskContext, turn: int) -> None:
+        if found := connections.find(ctx.session_id):
+            await found.live.check(turn, ctx.publish)
+
+    async def tidy(ctx: sf.TaskContext) -> None:
+        if found := connections.find(ctx.session_id):
+            await found.live.tidy()
+
+    async def watch(ctx: sf.TaskContext) -> None:
+        # The runtime does not say when a session ends, but it cancels the session's tasks.
+        try:
+            await asyncio.Event().wait()
+        finally:
+            connections.ended(ctx.session_id)
+
+    connections.jobs = {"work": work, "check": check, "tidy": tidy, "watch": watch}
+
+    @agent.on("obs.maximus.*")
+    async def on_message(ctx: sf.Context, change: sf.Change) -> None:
+        connection = connections.get(ctx)
+        track = change.key.removeprefix("obs.")
+        if track == m.POINTER_TRACK:
+            if connection.newest.setdefault(track, Newest()).is_new(change.version):
+                _safely(connection, partial(_point, connection.live), change)
+            return
+        if track == m.HELLO_TRACK:
+            _safely(connection, lambda v: connections.hello(ctx, m.parse_hello(v)), change)
+            return
+        if track == m.CONTROL_TRACK:
+            _safely(connection, partial(_stop_now, connection.live), change)
+        if track not in connection.tracks:
+            handle = _handlers(lambda: connection.live).get(track)
+            if handle is None:
+                connection.refused += 1
+                return
+            connection.tracks[track] = InOrder(partial(_safely, connection, handle))
+        connection.tracks[track].put(change.version, change)
+
+    @agent.on(f"obs.{m.SCREEN_TRACK}")
+    async def on_picture(ctx: sf.Context, change: sf.Change) -> None:
+        connection = connections.get(ctx)
+        image = ctx.image(m.SCREEN_TRACK)
+        if image is None:
+            return
+        if connection.newest.setdefault(m.SCREEN_TRACK, Newest()).is_new(image.seq):
+            connection.live.picture(Frame(image.seq, image.captured_at_ms, 1, image.media_type, image.data))
+
+    def heard(ctx: sf.Context, update: m.WordUpdate) -> None:
+        connections.get(ctx).live.heard(update)
+
+    if speech is not None:
+        speech.attach(agent, heard)
+    return agent
+
+
+def _stop_now(live: LiveSession, value: Any) -> None:
+    """Stop does not wait for its place in the order. Its ``epoch`` makes a second look harmless."""
+    control = m.parse_control(value)
+    if control.event == "stop":
+        live.control(control)
+
+
+def _safely(connection: _Connection, handle: Callable[[Any], None], change: sf.Change) -> None:
+    try:
+        handle(change.observation)
+    except m.BadMessage as bad:
+        connection.refused += 1
+        log.warning("refused %s: %s", change.key, bad)
+
+
+def _point(live: LiveSession, value: Any) -> None:
+    live.pointer(m.parse_pointer(value))

@@ -346,7 +346,7 @@ class Worker:
             # The change is already known, or there is nothing yet that it could change.
             line.verb == "change" and (self._change_told or not self.task.announced)
         ):
-            self.task = replace(self.task, title=short_title(text))
+            self.task = replace(self.task, title=short_title(text), named=True)
             if self.task.announced:
                 self._announce(publish)
         else:
@@ -477,6 +477,8 @@ class Worker:
     def _announce(self, publish: Publish | None = None, state: m.TaskState | None = None) -> None:
         if self.task is None:
             return
+        if not self.task.announced and not self.task.named:
+            self.task = replace(self.task, title=short_title(self._request()))
         self.task = replace(self.task, announced=True, state=state or self.task.state)
         task = self.task
         (publish or self.runtime.publish)(

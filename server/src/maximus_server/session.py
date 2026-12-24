@@ -44,12 +44,15 @@ class LiveSession(Worker):
 
     def screen_info(self, info: m.ScreenInfo) -> None:
         """Which display the next picture shows."""
-        if info.epoch >= self.epoch:
+        self.adopt_epoch(info.epoch)
+        self.frames.set_display(info.frame, info.display)
+        if info.epoch == self.epoch:
             self._displays = {**dict(list(self._displays.items())[-8:]), info.frame: info.display}
 
     def pointer(self, point: m.Pointer) -> None:
         """Where the person's own pointer is."""
-        if point.epoch >= self.epoch:
+        self.adopt_epoch(point.epoch)
+        if point.epoch == self.epoch:
             self._trail.add(point)
 
     def result(self, result: m.Result) -> None:
@@ -80,7 +83,7 @@ class LiveSession(Worker):
     def control(self, control: m.Control) -> None:
         """Stop, takeover, resume or clear_memory."""
         if control.event == "stop":
-            if control.epoch >= self.epoch:
+            if control.epoch > self.epoch:
                 self.stop_acting(control.epoch)
         elif control.epoch < self.epoch:
             self.counters["control_ignored"] += 1
@@ -96,6 +99,15 @@ class LiveSession(Worker):
             self._poke()
         else:
             self.forget()
+
+    def adopt_epoch(self, epoch: int) -> None:
+        """A higher epoch means that Stop was pressed, even if its own message is still on the way."""
+        if epoch <= self.epoch:
+            return
+        if self.task is None:
+            self.epoch = epoch
+        else:
+            self.stop_acting(epoch)
 
     def stop_acting(self, epoch: int) -> None:
         """The person pressed Stop. The device has already dropped everything; so do we."""
@@ -154,8 +166,7 @@ class LiveSession(Worker):
             if update.epoch < self.epoch:
                 self.counters["words_ignored"] += 1
                 return
-            if update.epoch > self.epoch:
-                self.stop_acting(update.epoch)
+            self.adopt_epoch(update.epoch)
         judged = self._transcript.update(update, active=self.task is not None, typed=typed)
         self._last_words = self._now()
         ended = update.final and self._speaking == update.utterance

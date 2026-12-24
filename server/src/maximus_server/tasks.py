@@ -22,6 +22,7 @@ class Task:
     rev: int = 1
     state: TaskState = "listening"
     announced: bool = False
+    named: bool = False  #: Whether the model gave the title.
     utterances: tuple[str, ...] = ()
     failed_checks: int = 0
 

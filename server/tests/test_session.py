@@ -32,6 +32,7 @@ def test_a_step_starts_before_the_sentence_ends():
     assert s.actions[0]["from_partial"] is True
     assert s.labels == ["Bar"]
     assert s.states[0] == ("working", 1)
+    assert s.of(m.TASK)[0]["title"] == "turn this"
     assert s.states[-1] == ("done", 1)
     assert s.said == ["It is a bar chart now."]
 

@@ -47,6 +47,7 @@ class Utterance:
     aside: bool = False
     typed: bool = False
     words: tuple[Word, ...] = ()
+    corrected: bool = False
 
 
 _CUES: tuple[tuple[str, ...], ...] = (
@@ -264,6 +265,7 @@ class Transcript:
                 relation is Relation.ASIDE or (old is not None and old.aside),
                 typed,
                 update.words,
+                relation is Relation.CHANGED or (old is not None and old.corrected),
             ),
         }
         quiet = relation in (Relation.HOLD, Relation.ASIDE, Relation.ABANDONED)
@@ -297,15 +299,14 @@ class Transcript:
             if cue[1] < len(tokens) or update.final:
                 return Relation.CHANGED, len(tokens)
             return Relation.HOLD, cue[0]
-        if self._instead(old, tokens, handled):
+        if self._instead(old, tokens, handled, update.final):
             return Relation.CHANGED, len(tokens)
         return (Relation.SAME if old and old.tokens == tokens else Relation.MORE), handled
 
     @staticmethod
-    def _instead(old: Utterance | None, tokens: tuple[str, ...], handled: int) -> bool:
-        """ "Use bars instead" corrects an earlier request; "bars instead of lines" does not."""
-        if "instead" not in tokens[handled:]:
+    def _instead(old: Utterance | None, tokens: tuple[str, ...], start: int, final: bool) -> bool:
+        """Whether "use bars instead" corrects an earlier request. "Bars instead of lines" does not."""
+        if (old is not None and old.corrected) or "instead" not in tokens[start:]:
             return False
-        at = tokens.index("instead", handled)
-        following = tokens[at + 1] if at + 1 < len(tokens) else ""
-        return following != "of" and (old is None or len(old.tokens) > 0)
+        following = tokens[tokens.index("instead", start) + 1 :]
+        return following[0] != "of" if following else final  # "of" may still come

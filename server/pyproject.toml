@@ -18,6 +18,7 @@ dev = [
   "pillow>=11,<13",
   "pytest>=8.3",
   "pytest-cov>=6",
+  "pytest-xdist>=3.6",
   "ruff>=0.11",
 ]
 
