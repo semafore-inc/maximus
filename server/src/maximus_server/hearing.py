@@ -1,0 +1,217 @@
+"""What growing speech means for the request: more detail, a correction, or not for us.
+
+These are fast rules that run on every partial result, so that a correction stops old work at once.
+The model has the last word on meaning: it can still answer ``ignore`` or ``change``.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from difflib import SequenceMatcher
+from enum import Enum
+
+from .messages import WordUpdate
+from .rules import RISKY_VERBS, has_negation, plain
+
+
+class Relation(Enum):
+    """How new words relate to the request so far."""
+
+    NEW = "new"
+    SAME = "same"
+    MORE = "more"
+    HOLD = "hold"
+    CHANGED = "changed"
+    ABANDONED = "abandoned"
+    ASIDE = "aside"
+
+
+@dataclass(frozen=True)
+class Judgement:
+    """What to do about an update. ``ready`` means it is worth asking the model now."""
+
+    relation: Relation
+    ready: bool
+
+
+@dataclass(frozen=True)
+class _Utterance:
+    text: str
+    tokens: tuple[str, ...]
+    final: bool
+    handled: int  # correction words before this position have been dealt with
+    aside: bool = False
+
+
+_CUES: tuple[tuple[str, ...], ...] = (
+    ("no", "wait"), ("wait", "no"), ("scratch", "that"), ("i", "mean"), ("i", "meant"),
+    ("not", "that"), ("no",), ("nope",), ("wait",), ("actually",), ("sorry",), ("oops",),
+)  # fmt: skip
+_GIVE_UP: frozenset[tuple[str, ...]] = frozenset(
+    {("never", "mind"), ("nevermind",), ("forget", "it"), ("forget", "that"), ("cancel", "that")}
+    | {("cancel", "it"), ("stop",), ("stop", "it"), ("stop", "that"), ("cancel",)}
+)
+#: "with no border" and "there is no rush" are not corrections.
+_NO_BEFORE = frozenset(
+    {"with", "has", "have", "is", "are", "there's", "there", "or", "means", "say", "says", "yes"}
+)
+_NOT_A_CUE_BEFORE: dict[str, frozenset[str]] = {
+    "no": frozenset({"problem", "worries", "thanks", "need", "rush", "hurry", "longer", "matter", "more"}),
+    "wait": frozenset({"for", "until", "till"}),
+    "actually": frozenset({"also", "that's", "yes", "yeah", "thanks", "good", "great"}),
+    "sorry": frozenset({"about", "for"}),
+}
+
+_DANGLING = frozenset(
+    "a an the this's to into onto in on at of for from with without by as and or but then so if when "
+    "that's is are was be been it's i'm i'd i'll you can could would should will please my your our "
+    "their his her its more very not don't dont do never um uh er hmm like just also which what where "
+    "between than next until".split()
+)
+_BREAKS = frozenset({"and", "then", "but"})
+_SMALL = _DANGLING | _BREAKS | frozenset({"this", "that", "these", "those", "it", "here", "there", "me"})
+
+_GREETING = re.compile(
+    r"^(?i:hey|hi|hello|thanks|thank you|okay|ok|sorry),? +([A-Z][a-z]+)\b(?:,| can | could | are | do | did | is |$)"
+)
+_ASIDE = re.compile(
+    r"\b(?:i'm on a call|on the phone|i'll call you|call you back|talk to you later|be right there|"
+    r"one sec|give me a (?:sec|second|minute)|i'll be there)\b"
+)
+_NOT_NAMES = frozenset({"Maximus", "There", "Please", "Can", "Could", "Open", "Now", "So", "Let", "The"})
+
+
+def _is_aside(text: str) -> bool:
+    if "maximus" in text.lower():
+        return False
+    greeting = _GREETING.match(text.strip())
+    if greeting and greeting.group(1) not in _NOT_NAMES:
+        return True
+    return _ASIDE.search(plain(text)) is not None
+
+
+def _cue_at(tokens: tuple[str, ...], start: int) -> tuple[int, int] | None:
+    """The first correction phrase from ``start``: its position and the position after it."""
+    for i in range(start, len(tokens)):
+        for cue in _CUES:
+            end = i + len(cue)
+            if tokens[i:end] != cue:
+                continue
+            following = tokens[end] if end < len(tokens) else ""
+            if following in _NOT_A_CUE_BEFORE.get(cue[-1], frozenset()):
+                continue
+            if cue == ("no",) and i > 0 and tokens[i - 1] in _NO_BEFORE:
+                continue
+            return i, _after_cues(tokens, end)
+    return None
+
+
+def _after_cues(tokens: tuple[str, ...], at: int) -> int:
+    """Skips further correction words, as in "no wait sorry"."""
+    single = {c[0] for c in _CUES if len(c) == 1}
+    while at < len(tokens) and tokens[at] in single:
+        at += 1
+    return at
+
+
+def _grew(old: tuple[str, ...], new: tuple[str, ...]) -> bool:
+    """Whether ``new`` only adds to ``old``, allowing its last word to have been unfinished."""
+    if not old:
+        return True
+    head = len(old) - 1
+    return len(new) >= len(old) and new[:head] == old[:head] and new[head].startswith(old[head])
+
+
+def _lost_meaning(old: tuple[str, ...], new: tuple[str, ...]) -> bool:
+    """Whether a word that matters in ``old`` is gone from ``new``, not merely spelled differently."""
+    return any(
+        not any(SequenceMatcher(None, word, other).ratio() >= 0.7 for other in new)
+        for word in old[:-1]
+        if word not in _SMALL
+    )
+
+
+def _last_clause(tokens: tuple[str, ...]) -> tuple[str, ...]:
+    for i in range(len(tokens) - 1, -1, -1):
+        if tokens[i] in _BREAKS:
+            return tokens[i + 1 :]
+    return tokens
+
+
+def must_finish(text: str) -> bool:
+    """Whether the last part of unfinished speech is too risky to act on, even after a pause."""
+    clause = _last_clause(tuple(plain(text).split()))
+    return bool(set(clause) & RISKY_VERBS) or has_negation(" ".join(clause))
+
+
+def _ready(tokens: tuple[str, ...], text: str) -> bool:
+    return len(tokens) >= 2 and tokens[-1] not in _DANGLING and not must_finish(text)
+
+
+class Transcript:
+    """Everything heard, by utterance, and how each update relates to what came before."""
+
+    def __init__(self) -> None:
+        self._utterances: dict[str, _Utterance] = {}
+
+    def text(self, utterance: str) -> str:
+        """The latest text of one utterance."""
+        found = self._utterances.get(utterance)
+        return found.text if found else ""
+
+    def forget(self) -> None:
+        """Drops everything heard."""
+        self._utterances.clear()
+
+    def update(self, update: WordUpdate, *, active: bool) -> Judgement:
+        """Takes in an update. ``active`` says whether there is a request that it may change."""
+        tokens = tuple(plain(update.text).split())
+        old = self._utterances.get(update.utterance)
+        if not tokens or (old and old.final):
+            return Judgement(Relation.SAME, False)
+        relation, handled = self._relate(old, tokens, update, active)
+        self._utterances = {
+            **dict(list(self._utterances.items())[-20:]),
+            update.utterance: _Utterance(
+                update.text, tokens, update.final, handled, relation is Relation.ASIDE
+            ),
+        }
+        quiet = relation in (Relation.HOLD, Relation.ASIDE, Relation.ABANDONED)
+        ready = not quiet and (update.final or _ready(tokens, update.text))
+        return Judgement(relation, ready)
+
+    def _relate(
+        self, old: _Utterance | None, tokens: tuple[str, ...], update: WordUpdate, active: bool
+    ) -> tuple[Relation, int]:
+        handled = old.handled if old else 0
+        if _is_aside(update.text):
+            return Relation.ASIDE, handled
+        if old is None and not active:
+            return Relation.NEW, len(tokens)
+        if old and old.tokens == tokens and not update.final:
+            return Relation.SAME, handled
+        tail = tokens[handled:]
+        if tail in _GIVE_UP:
+            return (Relation.ABANDONED if update.final else Relation.HOLD), handled
+        if old and not _grew(old.tokens, tokens):
+            negation = has_negation(old.text) != has_negation(update.text)
+            if negation or _lost_meaning(old.tokens, tokens):
+                return Relation.CHANGED, len(tokens)
+        cue = _cue_at(tokens, handled)
+        if cue is not None:
+            if cue[1] < len(tokens) or update.final:
+                return Relation.CHANGED, len(tokens)
+            return Relation.HOLD, cue[0]
+        if self._instead(old, tokens, handled):
+            return Relation.CHANGED, len(tokens)
+        return (Relation.SAME if old and old.tokens == tokens else Relation.MORE), handled
+
+    @staticmethod
+    def _instead(old: _Utterance | None, tokens: tuple[str, ...], handled: int) -> bool:
+        """ "Use bars instead" corrects an earlier request; "bars instead of lines" does not."""
+        if "instead" not in tokens[handled:]:
+            return False
+        at = tokens.index("instead", handled)
+        following = tokens[at + 1] if at + 1 < len(tokens) else ""
+        return following != "of" and (old is None or len(old.tokens) > 0)
