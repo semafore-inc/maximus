@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from .asks import FINISHED
 from .trace import Entry
 
 Moment = Callable[[Entry], bool]
@@ -13,6 +14,11 @@ Moment = Callable[[Entry], bool]
 def event(name: str, **fields: Any) -> Moment:
     """The app is about to tell the core this."""
     return lambda e: e.kind == "event" and e.data["event"] == name and fields.items() <= e.data.items()
+
+
+def says(*states: str) -> Moment:
+    """A task message with one of these states arrives."""
+    return lambda e: event("task")(e) and e.data["message"].get("state") in states
 
 
 def effect(name: str, **fields: Any) -> Moment:
@@ -60,7 +66,7 @@ def stages() -> dict[str, Moment]:
         "speech has started": event("speech", state="started"),
         "first words": sent("maximus.words"),
         "mid-sentence": nth(sent("maximus.words"), 5),
-        "server is working": event("task"),
+        "server is working": says("working"),
         "step arrived": event("action"),
         "reading a control": effect("check_target"),
         "waiting for a correction": nth(effect("wake"), 3),
@@ -73,7 +79,8 @@ def stages() -> dict[str, Moment]:
         "second look": after_yes(),
         "sending": touch("Send"),
         "sent, not checked": nth(sent("maximus.result"), 3),
-        "done": lambda e: event("task")(e) and e.data["message"].get("state") == "done",
+        # `failed` too: the server sometimes cannot confirm a step, see test_unsure.py.
+        "done": says(*FINISHED),
     }
 
 

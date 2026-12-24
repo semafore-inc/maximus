@@ -6,7 +6,7 @@ import pytest
 
 from maximus_e2e.hostile import action, task
 from maximus_e2e.mac import MacOptions
-from maximus_e2e.moments import event
+from maximus_e2e.moments import says
 from maximus_e2e.run import Stage, play
 from maximus_e2e.scripted import SIGN, go, sign
 from maximus_e2e.serving import serve
@@ -142,7 +142,7 @@ def returns(new: bool, words: str) -> tuple[Stage, float]:
     async def story(s):
         nonlocal began
         if not new:
-            s.when(event("task"), lambda: s.stall(only_down=True))
+            s.when(says("working"), lambda: s.stall(only_down=True))
         await falls_silent(s)
         s.cut()
         if new:
@@ -159,18 +159,11 @@ def returns(new: bool, words: str) -> tuple[Stage, float]:
     return here, next(e.at for e in here.trace.events("task") if e.at > began) - began
 
 
-NO_PICTURE = pytest.mark.xfail(
-    raises=AssertionError,
-    reason="server: without a picture it turns down the step of the model and ends the request as `failed`. It never "
-    "says `listening` or `working`, and only that would turn the screen on and bring a picture",
-)
-
-
 @pytest.mark.parametrize(
     ("new", "words"),
     [
-        pytest.param(True, SHORT, marks=NO_PICTURE),
-        pytest.param(True, LONG, marks=NO_PICTURE),
+        (True, SHORT),
+        (True, LONG),
         (False, SHORT),
         (False, LONG),
     ],
@@ -200,14 +193,11 @@ def test_a_server_that_is_back_does_what_it_is_told_the_second_time():
         assert go(WORKED, story, USUAL).mac.state["type"] == "Bar"
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    reason="server: the first answer to a new `ask` comes 1.5 to 3 s after it. Contract: at once, without a picture",
-)
 @pytest.mark.parametrize("new", [True, False], ids=["new", "same"])
 def test_a_server_that_is_back_answers_at_once(new):
+    """The first word is enough. It comes about 0.3 s after the number."""
     _, took = returns(new, LONG)
-    assert took < 1000
+    assert took < 600
 
 
 @pytest.mark.xfail(
