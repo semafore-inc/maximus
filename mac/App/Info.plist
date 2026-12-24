@@ -16,6 +16,9 @@
   <key>CFBundleVersion</key><string>0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <!-- The sign-in service of the hosted Maximus, such as https://sign-in.example.com. While it is empty, the app offers no
+       sign-in. MAXIMUS_SIGN_IN_ADDRESS sets it for one build. See README.md. -->
+  <key>MaximusSignInAddress</key><string></string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>Maximus is open source, under the Apache License 2.0.</string>
   <key>NSLocalNetworkUsageDescription</key><string>So that Maximus can reach your own server, if you choose one on your home or office network.</string>

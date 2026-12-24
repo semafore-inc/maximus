@@ -3,6 +3,7 @@ import MaximusDemo
 import MaximusKit
 import MaximusLink
 import MaximusSetup
+import MaximusSignIn
 import MaximusSystem
 import MaximusUI
 import MaximusUpdate
@@ -45,11 +46,13 @@ import SwiftUI
             permissions: isDemo ? FakePermissions() : SystemPermissions(), clock: SystemClock(),
             answersForPerson: options.autoplay,
             liveObstacle: isDemo ? "This is a demo run, so it only has the practice window." : nil,
-            canConnect: Self.canConnect, tokens: isDemo ? MemoryTokens() : KeychainTokens()
+            canConnect: Self.canConnect, tokens: isDemo ? MemoryTokens() : KeychainTokens(),
+            account: isDemo ? nil : HostedService.shipped().map { Account(service: $0, keys: KeychainKeys(for: $0), page: SystemPage()) }
         ) { wish in
             let live = try Live(
                 settings: wish.settings, keyboard: keyboard.keyboard,
-                server: wish.server.flatMap { server in Self.link(to: server).map { ($0, server.place.words) } })
+                server: wish.hosted.flatMap { entry in Self.link(through: entry).map { ($0, Destination.semafore.name) } }
+                    ?? wish.server.flatMap { server in Self.link(to: server).map { ($0, server.place.words) } })
             return LiveComputer(session: live.session, tryOut: live.tryOut, start: live.start, end: live.end, hide: live.hide)
         }
         super.init()
@@ -60,9 +63,13 @@ import SwiftUI
         private static func link(to server: ServerAccess) -> (any ServerLink)? {
             ServerConnection.semafore(to: server.place, token: server.token, clock: SystemClock())
         }
+        private static func link(through entry: any ServerEntry) -> (any ServerLink)? {
+            ServerConnection.semafore(through: entry, clock: SystemClock())
+        }
     #else
         private static let canConnect = false
         private static func link(to server: ServerAccess) -> (any ServerLink)? { nil }
+        private static func link(through entry: any ServerEntry) -> (any ServerLink)? { nil }
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {

@@ -1,6 +1,7 @@
 import AppKit
 import MaximusKit
 import MaximusLink
+import MaximusSignIn
 import SwiftUI
 
 public struct SettingsView: View {
@@ -114,8 +115,8 @@ public struct SettingsView: View {
     }
 
     private var whereItGoes: String {
-        guard let server = model.server else { return "Nothing is sent anywhere, because no server is connected." }
-        return "While it works on a request, your screen and your requests go to \(server.words). What you say goes there while the microphone is on."
+        guard let server = model.serverName else { return "Nothing is sent anywhere, because no server is connected." }
+        return "While it works on a request, your screen and your requests go to \(server). What you say goes there while the microphone is on."
     }
 }
 
@@ -155,7 +156,7 @@ struct DestinationPicker: View {
             if isEntering { return .server }
             return switch model.settings.destination {
             case .notChosen: .none
-            case .semafore: .semafore
+            case .semafore: model.account == nil ? .none : .semafore
             case .server: .server
             case .thisMac: .mac
             }
@@ -174,7 +175,7 @@ struct DestinationPicker: View {
         VStack(alignment: .leading, spacing: 8) {
             Picker("Maximus runs on", selection: choice) {
                 Text("Not chosen").tag(Choice.none)
-                Text("Semafore").tag(Choice.semafore)
+                if model.account != nil { Text("Semafore").tag(Choice.semafore) }
                 Text("My server").tag(Choice.server)
                 Text("This Mac").tag(Choice.mac)
             }
@@ -183,7 +184,11 @@ struct DestinationPicker: View {
             if let problem = model.serverProblem {
                 Label(problem, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
             }
-            if model.live != nil, model.server != nil { status }
+            if model.live != nil, model.usesServer { status }
+            if choice.wrappedValue == .semafore, let account = model.account {
+                Divider()
+                AccountPanel(account: account)
+            }
         }
         .onAppear { if case .server(let saved) = model.settings.destination { address = saved } }
     }
@@ -218,11 +223,11 @@ struct DestinationPicker: View {
         let what =
             switch choice.wrappedValue {
             case .none: "Nothing is chosen for you. Whoever runs it receives your screen, voice and requests while it works."
-            case .semafore: "Semafore runs the model. Your screen, voice and requests go there while it works. This is not available yet."
+            case .semafore: "Semafore, the company behind Maximus, runs it for you. Your screen, voice and requests go there while it works. You need to sign in."
             case .server: "You run the model. Your screen, voice and requests go to this address. How long they are kept is up to that server."
             case .mac: "The server runs here, at \(ServerPlace.thisMac.host). Your screen, voice and requests go no further than that server."
             }
-        guard choice.wrappedValue == .server || choice.wrappedValue == .mac else { return what }
+        guard choice.wrappedValue != .none else { return what }
         if !model.canConnect { return what + " This copy of Maximus was made without the connection to a server, so this is only saved." }
         return model.live == nil ? what + " Maximus connects once you let it use this computer in Settings." : what
     }

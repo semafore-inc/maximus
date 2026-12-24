@@ -1,0 +1,128 @@
+import Foundation
+import MaximusDemo
+import MaximusKit
+import MaximusLink
+import Testing
+
+@testable import MaximusSignIn
+
+#if HAS_CLIENT
+    import MaximusSemafore
+#endif
+
+@MainActor @Suite(.serialized, .enabled(if: LocalService.isThere, LocalService.missing)) struct LocalServiceTests {
+    private func account(_ local: LocalService, _ email: String = "ada@example.org", waiting: HostedEntry.Waiting = .init()) -> Account {
+        Account(client: ServiceClient(service: local.service, carrier: WebCarrier()), keys: MemoryKeys(), page: QuietPage(email), waiting: waiting)
+    }
+
+    @Test func aWholeDayOfAnAccount() async throws {
+        let local = try await LocalService()
+        let mac = account(local), laptop = account(local)
+        await mac.signIn()
+        #expect(mac.problem == nil && mac.state == .signedIn)
+        await laptop.signIn()
+        await mac.readDevices()
+        let devices = try #require(mac.devices)
+        #expect(devices.map(\.isThis) == [false, true])
+        #expect(abs(devices[0].since.timeIntervalSinceNow) < 60)
+
+        // A session on a platform that names it only after it was opened.
+        let name = "session-of-the-laptop"
+        let entrance = try await laptop.entry.enter()
+        #expect(entrance.access.token != nil)
+        try await local.order(["open": .string(name)])
+        await entrance.opened(name)
+        try await local.order(["later": 35])
+        #expect(local.ended.isEmpty, "it was claimed in time")
+
+        await mac.remove(devices[0])
+        #expect(mac.devices?.count == 1 && mac.problem == nil)
+        #expect(local.ended == [name], "the session of a removed Mac ends at once")
+        await #expect(throws: EntryProblem(.refused(ServiceProblem.signInAgain.words))) { _ = try await laptop.entry.enter() }
+        try await until(5) { laptop.state == .signedOut }
+
+        await mac.signOut()
+        #expect(mac.state == .signedOut && mac.note == nil && mac.problem == nil)
+        await mac.signIn()
+        await mac.deleteEverything()
+        #expect(mac.state == .signedOut && mac.problem == nil)
+        await mac.signIn()
+        await mac.readDevices()
+        #expect(mac.devices?.count == 1)
+    }
+
+    @Test func thoseWhoMayNotComeInHearWhy() async throws {
+        let local = try await LocalService()
+        let stranger = account(local, "eve@elsewhere.example")
+        await stranger.signIn()
+        #expect(stranger.problem == ServiceProblem.notInvited.words)
+        let ada = account(local)
+        await ada.signIn()
+        try await local.order(["block": "ada@example.org"])
+        await #expect(throws: EntryProblem(.refused(ServiceProblem.signInAgain.words))) { _ = try await ada.entry.enter() }
+        try await until(5) { ada.state == .signedOut }
+        await ada.signIn()
+        #expect(ada.problem == ServiceProblem.blocked.words)
+    }
+
+    @Test func aDayIsUsedUp() async throws {
+        let local = try await LocalService(["limits": ["minutes_a_day": 1]])
+        let ada = account(local, waiting: FakeTime().waiting)
+        await ada.signIn()
+        _ = try await ada.entry.enter()
+        _ = try await ada.entry.enter()
+        await #expect(throws: EntryProblem(.refused(ServiceProblem.dailyLimit.words))) { _ = try await ada.entry.enter() }
+    }
+
+    @Test func aClockThatIsWrongIsNamed() async throws {
+        let local = try await LocalService()
+        let ada = account(local)
+        await ada.signIn()
+        try await local.order(["later": 600])
+        await ada.readDevices()
+        #expect(ada.problem == ServiceProblem.wrongTime.words)
+        #expect(ada.state == .signedIn)
+    }
+
+    /// The service sends the app away once, and from then on the app waits longer than the limit lasts.
+    @Test func grantsThatLeadNowhereAreAskedForMoreAndMoreSlowly() async throws {
+        let local = try await LocalService()
+        let time = FakeTime()
+        let ada = account(local, waiting: time.waiting)
+        await ada.signIn()
+        for _ in 0..<3 { _ = try await ada.entry.enter() }
+        #expect(time.slept.reduce(.zero, +) == .seconds(4))
+        // Three at once are the most that the service allows. Its own clock stands still here, so it goes on saying so.
+        await #expect(throws: EntryProblem(ServiceProblem.tooFast.event)) { _ = try await ada.entry.enter() }
+        await #expect(throws: EntryProblem(ServiceProblem.tooFast.event)) { _ = try await ada.entry.enter() }
+        #expect(time.slept.suffix(2) == [.seconds(8), .seconds(20)])
+    }
+
+    #if HAS_CLIENT
+        /// The real client library and a real server, whose sessions last three seconds here.
+        @Test func theConnectionGoesOnWhenASessionIsOver() async throws {
+            let local = try await LocalService(["server": true, "limits": ["seconds": 3]])
+            let ada = account(local)
+            let link = ServerConnection.semafore(through: ada.entry, clock: SystemClock())
+            var states: [LinkState] = [], ready = 0
+            link.onEvent = { event in
+                switch event {
+                case .link(let state):
+                    states.append(state)
+                    if state == .connected { link.send(track: "maximus.hello", payload: ["v": 1, "epoch": 1]) }
+                case .ready: ready += 1
+                default: break
+                }
+            }
+            link.connect()
+            try await until(5) { states.last == .refused(ServiceProblem.signInAgain.words) }
+            await ada.signIn()
+            link.connect()
+            try await until(40) { ready == 3 }
+            #expect(!states.dropFirst(2).contains { if case .refused = $0 { true } else { false } })
+            await ada.signOut()
+            try await until(20) { states.last == .refused(ServiceProblem.signInAgain.words) }
+            link.disconnect()
+        }
+    #endif
+}

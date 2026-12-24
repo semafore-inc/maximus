@@ -2,6 +2,7 @@ import AppKit
 import MaximusDemo
 import MaximusKit
 import MaximusLink
+import MaximusSignIn
 import Observation
 
 /// The real screen, microphone and input, joined to the Rust core. Made only after the person turns it on.
@@ -30,6 +31,8 @@ public struct LiveWish: Sendable {
     public let settings: AppSettings
     /// Nothing if no server is chosen, or if this build has no connection to one.
     public let server: ServerAccess?
+    /// In place of `server` for the hosted Maximus, which wants a new grant for each connection.
+    public var hosted: (any ServerEntry)? = nil
 }
 
 /// What the bar, the windows and the menu share.
@@ -61,13 +64,15 @@ public struct LiveWish: Sendable {
     /// Whether this build can connect to a server at all.
     @ObservationIgnored public let canConnect: Bool
     @ObservationIgnored private let tokens: any TokenStoring
+    /// The sign-in at the hosted Maximus. Nothing if this build has none to offer.
+    @ObservationIgnored public let account: Account?
     /// What is wrong with the address or the token.
     public private(set) var serverProblem: String?
 
     public init(
         store: any SettingsStoring, permissions: any PermissionAsking, clock: any SessionClock,
         answersForPerson: Bool = false, liveObstacle: String?, canConnect: Bool = false,
-        tokens: any TokenStoring = MemoryTokens(), makeLive: @escaping (LiveWish) throws -> LiveComputer
+        tokens: any TokenStoring = MemoryTokens(), account: Account? = nil, makeLive: @escaping (LiveWish) throws -> LiveComputer
     ) {
         let settings = store.load()
         let demo = Demo(clock: clock, answersForPerson: answersForPerson, settings: settings)
@@ -78,10 +83,13 @@ public struct LiveWish: Sendable {
         self.liveObstacle = liveObstacle
         self.canConnect = canConnect
         self.tokens = tokens
+        // Without a connection there is nothing to sign in for.
+        self.account = canConnect ? account : nil
         self.makeLive = makeLive
         self.settings = settings
         self.demo = demo
         session = demo.session
+        account?.onChange = { [weak self] in if self?.isHosted == true { self?.rebuild() } }
         if settings.useThisComputer { useThisComputer(true) }
     }
 
@@ -109,6 +117,12 @@ public struct LiveWish: Sendable {
 
     /// Where requests go while the real computer is used. Nothing if they go nowhere.
     public var server: ServerPlace? { canConnect ? (try? settings.destination.place()) ?? nil : nil }
+
+    /// Whether requests go to the hosted Maximus.
+    public var isHosted: Bool { account != nil && settings.destination == .semafore }
+    public var usesServer: Bool { isHosted || server != nil }
+    /// How the bar and Settings call the place that the screen goes to.
+    public var serverName: String? { isHosted ? Destination.semafore.name : server?.words }
 
     /// Chooses anything that needs no address.
     public func choose(_ destination: Destination) {
@@ -175,7 +189,7 @@ public struct LiveWish: Sendable {
             do {
                 var asked = settings
                 asked.useThisComputer = true
-                let next = try makeLive(LiveWish(settings: asked, server: access()))
+                let next = try makeLive(LiveWish(settings: asked, server: access(), hosted: isHosted ? account?.entry : nil))
                 session.shutDown()
                 demo?.server.halt()
                 demo = nil

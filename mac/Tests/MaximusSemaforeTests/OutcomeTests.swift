@@ -24,4 +24,20 @@ import Testing
         // The client library ended these, so what the server did not get is sent again.
         guard case .ended = SemaforeWire.outcome(of: .receiveOverflow) else { return #expect(Bool(false)) }
     }
+
+    private struct Door: ServerEntry {
+        let problem: EntryProblem
+        func enter() async throws -> Entrance { throw problem }
+        func turnedAway(status: Int) -> WireEvent { .lost("turned away with \(status)") }
+    }
+
+    /// A server that lets the app in anew each time says itself why it does not.
+    @Test(arguments: [WireEvent.lost("busy"), .refused("Sign in.")]) func aClosedDoorSaysWhy(_ event: WireEvent) async throws {
+        let wire = SemaforeWire(entry: Door(problem: EntryProblem(event)))
+        var heard: [WireEvent] = []
+        wire.onEvent = { heard.append($0) }
+        wire.open(picturesAfter: 0)
+        try await eventually(within: 5) { !heard.isEmpty }
+        #expect(heard == [event])
+    }
 }

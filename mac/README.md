@@ -102,6 +102,45 @@ Then choose "My server" in Settings, enter `127.0.0.1:8765` and the token, and p
 "Not connected". The token is in the Keychain app as "Maximus server token". After a rebuild macOS may ask whether Maximus may read it, because
 the app is not signed by a developer.
 
+### The hosted Maximus
+
+Semafore can run Maximus for people who do not want a server of their own. The app then signs in at the service that `server/deploy/SIGN_IN.md`
+describes. `MaximusSignInAddress` in `App/Info.plist` holds its address. **While that is empty, the app offers no sign-in**, neither in setup nor
+in Settings. For one build, set it like this. A signed release takes only an address with encryption.
+
+```bash
+export MAXIMUS_SIGN_IN_ADDRESS=https://sign-in.example.com
+scripts/make-app.sh
+```
+
+**Leave it empty for now if the service runs on Semafore** (`MAXIMUS_SIGNIN_PLATFORM=semafore`). There the app has to tell the service the name of
+each session, and the client library does not hand on that name yet: see `name(of:)` in `SemaforeWire.swift`. Until it does, the service ends each
+session after half a minute, and the app then stops and says that it does not fit the service. With `own` it works.
+
+Nobody has to sign in for the practice window, for "This Mac" or for a server of their own. `Sources/MaximusSignIn` does all of it:
+
+- **The key of this Mac.** Made at each sign-in, in the Secure Enclave. The Keychain only holds what that chip gives out for it, which is of no use on
+  another Mac. A Mac without the chip keeps the key in the Keychain, marked so that it cannot be read out. Signing out removes it.
+- **The sign-in** is OpenID Connect with PKCE, in the sign-in window of macOS. Maximus sees neither the page nor the password, only the code at the
+  end. The code works only for the key that asked for it.
+- **Each request** has a signature of its own, for this one request at this one service, and for one minute.
+- **Each connection** gets a grant of its own. It works once, is only ever in memory, and no log holds it.
+- **Waiting.** A session ends after an hour, and Maximus goes on with a new one by itself. For about a second, the bar says so. After failures, and
+  after sessions of less than three minutes, it waits 1, 3, 8, 20, 40 and then 60 seconds, counted from the last grant, because each grant uses up a
+  part of the day. After ten such grants in a row it stops until the person tries again. That also ends the quarrel of two Macs over the only session
+  of an account. When only the person can help, such as after a sign-in that has ended, it says so and stops asking.
+- **Settings** shows the Macs that are signed in, removes them, signs out, and deletes everything at the service. Signing out works without the
+  service too. Deleting does not, so the key stays until it has worked.
+
+The tests start the real service with a made-up identity provider, both only on this Mac. They never open a sign-in page and never touch the
+Keychain. They need the folder `server/deploy` of a checkout that has the service, and a Python with what it needs:
+
+```bash
+export MAXIMUS_SIGNIN_SOURCE=/path/to/server/deploy
+export MAXIMUS_SERVER_PYTHON=/path/to/python
+swift test --filter MaximusSignInTests
+```
+
 ### What goes where
 
 - **Address.** Every connection is encrypted (`wss://`). Only an address on this Mac (`localhost`, `127.x.x.x`, `::1`) works without it. A
@@ -299,6 +338,7 @@ without a mouse.
 | `Sources/MaximusRustCore`, `CMaximusCore` | The link to the Rust core |
 | `Sources/MaximusSystem` | Real screen, microphone, Accessibility and input |
 | `Sources/MaximusLink` | The connection to a server: address, token, what waits and what is dropped |
+| `Sources/MaximusSignIn` | Signing in to the hosted Maximus: the key, the grants, the account |
 | `Sources/MaximusSemafore` | The only code that names the client library. Built only with `MAXIMUS_CLIENT` |
 | `Sources/MaximusDemo` | The practice world, the story and the scripted server |
 | `Sources/MaximusUI`, `MaximusApp` | The windows, and the app itself |

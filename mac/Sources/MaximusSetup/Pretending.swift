@@ -1,4 +1,5 @@
 import MaximusKit
+import MaximusSignIn
 
 // Stand-ins for the tests and the pictures. None of them reaches the Mac.
 
@@ -13,6 +14,7 @@ import MaximusKit
     var shortcutProblem: String?
     var canConnect = true
     var takesToken = true
+    var account: Account?
     var connection: LinkState?
     var looksForUpdates: Bool? = true
     var practice: (any SetupPractice)? { hasPractice ? practiceWindow : nil }
