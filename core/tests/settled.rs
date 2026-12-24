@@ -348,6 +348,14 @@ fn listening_changes_only_the_bar() {
     let effects = app.send(json!({"event":"user_input","source":"mouse"}));
     assert_eq!(common::controls(&effects), [("takeover".into(), 1)]);
 
+    // Steps that go on are what the person has to know about.
+    let mut app = App::working();
+    app.act("a", json!({}));
+    noise(&mut app);
+    assert_eq!(state(&task_for(&mut app, "t", 1, json!(2), "listening")), None);
+    app.seen("a", "Bar", json!({}));
+    assert_eq!(state(&app.done("a")).as_deref(), Some("listening"));
+
     // Its title is shown, even after an earlier answer, and the answer comes back.
     let text = |effects: &[Value]| find(effects, "bar").map(|b| b["text"].as_str().unwrap().to_owned());
     let mut app = App::working();
@@ -412,6 +420,12 @@ fn the_server_learns_where_the_pointer_already_was() {
     assert!(told(&app.send(json!({"event":"connection","up":false}))).is_none());
     assert_eq!(told(&app.send(json!({"event":"connection","up":true}))).unwrap()["x"], 600);
 
+    // Nothing about it is sent when the screen goes off.
+    let mut app = App::new();
+    app.send(rest.clone());
+    app.typed("this one");
+    let effects = app.event("stop");
+    assert!(screen_goes_off(&effects) && told(&effects).is_none());
     // The person asked to forget.
     let mut app = App::new();
     app.send(rest.clone());

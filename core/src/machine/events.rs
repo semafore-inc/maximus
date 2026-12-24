@@ -211,7 +211,6 @@ impl Core {
         if let Some(task) = self.task.take() {
             self.leave_behind(task.name);
         }
-        self.heard = None;
         self.reply.clear();
         self.drop_work("not_resumed");
         self.settle_lost("not_resumed", |asks, _, _| asks.settle_not_carried());
