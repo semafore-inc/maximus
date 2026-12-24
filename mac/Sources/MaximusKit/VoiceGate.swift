@@ -2,12 +2,12 @@ import Foundation
 
 /// Listens on this Mac only, so that after Stop no sound is sent until the person begins to speak again.
 ///
-/// Someone may press Stop in the middle of a sentence, so speech only counts as new after a moment of quiet.
+/// Someone may press Stop in the middle of a sentence, so speech only counts as new after a full second of quiet.
 struct VoiceGate {
     /// 20 ms at 16 kHz.
     static let block = 320
-    /// Half a second.
-    private static let quietBlocks = 25
+    /// One second. People breathe and think in the middle of a sentence.
+    private static let quietBlocks = 50
     /// 60 ms, so that a click or a knock is not enough.
     private static let loudBlocks = 3
     /// 200 ms from before the first loud moment go along, or the first word would lose its beginning.

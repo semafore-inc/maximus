@@ -31,7 +31,7 @@ import MaximusKit
         }
         return ControlReading(
             at: Place(found: true, label: control.label, role: control.role, secure: control.secure, app: "Practice window"),
-            window: world.tab.rawValue, context: world.context(for: control))
+            window: world.tab.rawValue, identity: ControlIdentity(process: 0, element: control.id), context: world.context(for: control))
     }
 
     public func perform(_ action: Action, expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void) {
@@ -121,7 +121,7 @@ import MaximusKit
     public func stop() { isOn = false }
 
     /// Made-up sound: a moment of quiet and then a loud hum, as when someone begins to speak.
-    public static let newSpeech = [Float](repeating: 0, count: 9600) + hum(3200)
+    public static let newSpeech = [Float](repeating: 0, count: 17_600) + hum(3200)
     public static func hum(_ count: Int, loudness: Float = 0.3) -> [Float] { (0..<count).map { $0 % 40 < 20 ? loudness : -loudness } }
 
     public func hear(_ samples: [Float] = newSpeech) { if isOn { onSamples?(samples) } }

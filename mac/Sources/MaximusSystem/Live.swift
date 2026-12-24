@@ -41,8 +41,10 @@ public enum LiveError: Error, Equatable { case notTurnedOn }
             isTypingPassword: { IsSecureEventInputEnabled() })
         link.session = session
         let pointer = PointerGate.real(hidden, clock: clock) { [weak session] point in
-            guard let area = display(1), area.contains(point) else { return }
-            session?.pointer(at: DisplaySpace.point(point, in: area), display: 1)
+            guard let area = display(1) else { return }
+            // On another display it is not over anything that Maximus sees.
+            let place = point.flatMap { area.contains($0) ? DisplaySpace.point($0, in: area) : nil }
+            session?.pointer(at: place, display: 1)
         }
         watcher = PersonWatcher(
             password: .real(finder) { [weak session] in session?.passwordField(focused: $0) },
@@ -53,7 +55,7 @@ public enum LiveError: Error, Equatable { case notTurnedOn }
                 case .nothing: break
                 }
             },
-            onPointer: { [weak session] in if session?.isCapturing == true { pointer.moved(to: $0) } })
+            onPointer: { pointer.moved(to: $0) }, onLook: { pointer.lookAgain() })
         self.hidden = hidden
         self.link = link
         self.session = session
@@ -65,6 +67,8 @@ public enum LiveError: Error, Equatable { case notTurnedOn }
     /// From now on, nothing in these apps is seen, read, clicked or typed into.
     public func hide(_ apps: Set<String>) {
         hidden.replace(apps)
+        // It may rest on one of them.
+        session.pointer(at: nil, display: 1)
         link.forgetPicture()
     }
 }

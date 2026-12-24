@@ -40,6 +40,10 @@ import Testing
         #expect(link.picture == nil, "an app in it was hidden")
         press(.look)
         #expect(link.picture != nil)
+        session.passwordField(focused: true)
+        #expect(link.picture == nil, "a password is being typed")
+        session.passwordField(focused: false)
+        #expect(link.picture != nil)
         session.stop()
         #expect(link.picture == nil && link.outcome == "Stopped.")
     }

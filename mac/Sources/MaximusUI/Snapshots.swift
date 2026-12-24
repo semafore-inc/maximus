@@ -78,12 +78,15 @@ import SwiftUI
         let bars = Self.moments.map { ("bar-\($0.state)", bar(Self.model(at: $0.state, in: $0.chapter), dark)) }
         let partly = Approval(
             id: "a", digest: "d", summary: "Click “Send” in Mail?",
-            details: [Detail("App", "Mail"), Detail("Control", "Send"), .notAllRead, Detail("Subject", "Spring")])
+            details: [
+                Detail("App", "Mail"), Detail("Control", "Send"),
+                .notShown(53_000, of: 173_000, code: String(repeating: "0a1b2c3d", count: 8)), Detail("Subject", "Spring"),
+            ])
         let stopped = Self.model()
         stopped.session.setMicrophone(on: true)
         stopped.session.stop()
         let extra = [
-            ("approval-not-all-read", draw(ApprovalCard(approval: partly) { _ in }.frame(width: 420).background(Look.card), nil, dark)),
+            ("approval-cut-short", draw(ApprovalCard(approval: partly) { _ in }.frame(width: 420).background(Look.card), nil, dark)),
             ("bar-stopped-microphone-on", bar(stopped, dark)),
         ]
         let larger = [("bar-review-larger-text", bar(Self.model(at: .review, in: "email", size: .larger), dark))]

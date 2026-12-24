@@ -70,9 +70,14 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var watching = 0
     /// How many times in a row the control or its window had changed.
     @ObservationIgnored private var changesInARow = 0
-    /// The step that was given up because what it is about never stands still.
-    @ObservationIgnored private var leftToPerson: String?
     static let mostChanges = 10
+    /// The step that the person has to do, because Maximus cannot say what a yes would be for.
+    @ObservationIgnored private var leftToPerson: String?
+    /// The step whose window has to be read in any case.
+    @ObservationIgnored private var needsWindow: String?
+    @ObservationIgnored private var names = ControlNames()
+    /// Called when a password pauses the looking and listening.
+    @ObservationIgnored public var onPassword: (() -> Void)?
     /// The step the last question was about, and what it said. A core may give every card a new name.
     @ObservationIgnored private var lastQuestion: (step: String?, digest: String)?
     @ObservationIgnored private var settling = 0
@@ -192,6 +197,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         guard focused != atPassword else { return }
         atPassword = focused
         if focused {
+            onPassword?()
+            // The core would send the last place with the next request, also while the password is being typed.
+            tell(.pointer(nil, display: 1))
             // Typing that is under way must not go on into it.
             input.releaseAll()
             if isCapturing { screen.stop() }
@@ -282,8 +290,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     /// Where the person's own pointer is, so the server can tell what "this one" means. At most 20 a second, and
-    /// once more when it comes to rest.
-    public func pointer(at point: ScreenPoint, display: Int) {
+    /// once more when it comes to rest. The core always knows it, so that it can tell where the pointer rested before the
+    /// person spoke. Nothing for `point` means that the place must not be known, such as over an app that the person hid.
+    public func pointer(at point: ScreenPoint?, display: Int) {
         let now = clock.nowMs
         restingPointer += 1
         let mark = restingPointer
@@ -297,8 +306,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         sendPointer(point, display, at: now)
     }
 
-    private func sendPointer(_ point: ScreenPoint, _ display: Int, at ms: UInt64) {
-        guard isCapturing, mayLookAndListen(), bar != .offline else { return }
+    private func sendPointer(_ point: ScreenPoint?, _ display: Int, at ms: UInt64) {
+        let isKnown = mayLookAndListen()
+        tell(.pointer(isKnown ? point : nil, display: display))
+        guard let point, isKnown, isCapturing, bar != .offline else { return }
         sendMarked(
             "maximus.pointer",
             [
@@ -338,7 +349,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if next == .speech(.partial), !isSpeaking { continue }
             do {
                 let effects = try core.handle(next, nowMs: clock.nowMs)
-                if case .targetChecked(let id, _, _) = next, effects.contains(where: \.isQuestion) { asked = checks[id] }
+                if case .targetChecked(let id, _, _, _) = next, effects.contains(where: \.isQuestion) { asked = checks[id] }
                 effects.forEach(carryOut)
                 if case .say(let message) = next { hearAgain(message) }
                 if isFailure(effects) { fail("The safety core stopped working") }
@@ -371,16 +382,22 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             drawings.removeAll { ids?.contains($0.id) ?? true }
         case .releaseAll: letGo()
         case .approvalShow(let approval):
+            guard wasWindowRead() else { return }
             show(approval)
             watchQuestion()
         case .approvalHide(let id): if approval?.id == id { approval = nil }
         case .bar(let state, let text): show(state, text)
         case .say(let text): reply = text
         case .capture(let on): capture(on)
-        case .send(let track, let payload): link.send(track: track, payload: payload)
+        case .send(let track, let payload):
+            if track == "maximus.result" { explain(payload) }
+            link.send(track: track, payload: payload)
         case .epoch(let number):
             // Every stop gives a new number, also one that the core decided on, such as Escape twice.
-            if number != epoch { hush() }
+            if number != epoch {
+                hush()
+                names.forget()
+            }
             epoch = number
         case .wake(let at): clock.at(at) { [weak self] in self?.tell(.tick) }
         }
@@ -434,14 +451,46 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             // Keys go to whatever has the keyboard, and that must not be Maximus's own bar. Only now and not while a
             // question waits, because the person may be answering it with the keyboard.
             if check.point == nil, check.app == nil { keyboard.giveUp() }
-            targets.read(check) { [weak self] reading in
+            var check = check
+            check.needsWindow = check.id == needsWindow
+            targets.read(check) { [weak self, check] reading in
                 guard let self, round == started else { return }
-                let reading = check.id == leftToPerson ? ControlReading.leftAlone(check) : reading
                 checks = [check.id: check]
-                readings[check.id] = reading
-                tell(.targetChecked(id: check.id, check: check.check, reading))
+                tellRead(check, reading)
             }
         }
+    }
+
+    private func tellRead(_ check: TargetCheck, _ reading: ControlReading) {
+        var reading = reading
+        // The core asks about nothing that was not read to its end.
+        if check.id == leftToPerson { reading.isIncomplete = true }
+        readings[check.id] = reading
+        let given = ReadingNames(element: names.name(for: reading.identity), end: names.name(for: reading.endIdentity))
+        tell(.targetChecked(id: check.id, check: check.check, reading, given))
+    }
+
+    /// Most clicks on a group or a word need no yes, so its window was not read. This one does: the core is told, which
+    /// makes it look again, and that look reads the window.
+    private func wasWindowRead() -> Bool {
+        guard let asked, var reading = readings[asked.id], reading.skippedWindow else { return true }
+        needsWindow = asked.id
+        reading.isIncomplete = true
+        tellRead(asked, reading)
+        return false
+    }
+
+    /// Says why the core turned a step down that only the person can do now.
+    private func explain(_ result: JSONValue) {
+        guard result["status"]?.string == "refused", let id = result["id"]?.string else { return }
+        let why: String? =
+            switch result["reason"]?.string {
+            case "not_fully_read" where id == leftToPerson: "This window changes all the time"
+            case "not_fully_read": "Maximus could not read all of this window"
+            case "element_unknown": "Maximus could not tell which control this is for"
+            default: nil
+            }
+        if let why { problem = "\(why), so it cannot ask you for a yes. This step is left to you." }
     }
 
     /// While a question waits, the control is read again every second. If the person edits the message, the core sees it
@@ -453,17 +502,15 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             guard let self, watching == turn, approval != nil, let asked else { return }
             targets.read(asked) { [weak self] reading in
                 guard let self, watching == turn, approval != nil else { return }
-                // An app may build its controls anew all the time. That changes nothing on the card.
-                changesInARow = reading.words == readings[asked.id]?.words ? 0 : changesInARow + 1
-                if reading != readings[asked.id] {
-                    // A clock or a video changes the card every second, so it could never be read and answered.
-                    if changesInARow >= Self.mostChanges {
-                        changesInARow = 0
-                        leftToPerson = asked.id
-                        problem = "This window keeps changing, so Maximus cannot ask you about it. This step is left to you."
-                    }
-                    readings[asked.id] = reading
-                    tell(.targetChecked(id: asked.id, check: asked.check, reading))
+                changesInARow = reading == readings[asked.id] ? 0 : changesInARow + 1
+                // A clock changes the card every second, so it could never be read and answered. And if an app builds its
+                // controls anew all the time, nobody can tell which one the yes was for.
+                if changesInARow >= Self.mostChanges {
+                    changesInARow = 0
+                    leftToPerson = asked.id
+                    tellRead(asked, reading)
+                } else if reading != readings[asked.id] {
+                    tellRead(asked, reading)
                 }
                 if watching == turn { watchQuestion() }
             }

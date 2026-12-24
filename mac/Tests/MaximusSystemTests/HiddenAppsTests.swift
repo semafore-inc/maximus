@@ -14,6 +14,8 @@ private final class FakeDesk: @unchecked Sendable {
     func put(_ node: FakeNode, at point: CGPoint) { controls = controls.filter { $0.0 != point } + [(point, node)] }
     var focused: FakeNode?
     var focusIsUnknown = false
+    var frontWindow: FakeNode?
+    var windowIsUnknown = false
     var front: Owner? = mail
     /// Front to back.
     var windows: [HiddenApps.Window]? = []
@@ -31,7 +33,11 @@ private final class FakeDesk: @unchecked Sendable {
             focused: {
                 if self.focusIsUnknown { throw NoAnswer() }
                 return self.focused.map(Element.init)
-            }, focusedApp: { self.front })
+            }, focusedApp: { self.front },
+            frontWindow: { _ in
+                if self.windowIsUnknown { throw NoAnswer() }
+                return self.frontWindow.map(Element.init)
+            })
     }
     static func button(_ label: String, _ owner: Owner) -> FakeNode { FakeNode("AXButton", [kAXTitleAttribute: label], app: owner) }
 }
@@ -104,11 +110,47 @@ private final class FakeDesk: @unchecked Sendable {
         #expect(reader.readNow(nil, end: nil) == .nothing)
     }
 
+    /// Delete can remove whatever is selected there, so the window is what a yes is about.
+    @Test func withNothingFocusedTheWindowInFrontIsRead() {
+        let window = FakeNode("AXWindow", [kAXTitleAttribute: "Taxes"], app: FakeDesk.mail)
+        window.values[kAXChildrenAttribute] = [Element(FakeNode("AXTextField", [kAXTitleAttribute: "Name", kAXValueAttribute: "2026"]))]
+        desk.frontWindow = window
+        let reading = reader.readNow(nil, end: nil)
+        #expect(reading.window == "Taxes" && reading.context == [Detail("Name", "2026"), WindowReader.reminder])
+        #expect(reader.readNow(nil, end: nil, window: .never).isSameControl(as: reading))
+        desk.windowIsUnknown = true
+        #expect(reader.readNow(nil, end: nil).isIncomplete)
+        desk.windowIsUnknown = false
+        desk.frontWindow = FakeNode("AXWindow", [kAXTitleAttribute: "Balance"], app: FakeDesk.bank)
+        #expect(reader.readNow(nil, end: nil) == .hidden)
+    }
+
+    @Test func aMenuBelongsToTheWindowInFront() {
+        let window = FakeNode("AXWindow", [kAXTitleAttribute: "New message"], app: FakeDesk.mail)
+        window.values[kAXChildrenAttribute] = [Element(FakeNode("AXTextField", [kAXTitleAttribute: "To", kAXValueAttribute: "priya@example.com"]))]
+        desk.frontWindow = window
+        desk.put(FakeNode("AXMenuItem", [kAXTitleAttribute: "Send"], app: FakeDesk.mail), at: here)
+        let menu = reader.readNow(here, end: nil)
+        #expect(menu.context == [WindowReader.menuNote, Detail("To", "priya@example.com"), WindowReader.reminder])
+        desk.windowIsUnknown = true
+        #expect(reader.readNow(here, end: nil).isIncomplete)
+        // An icon on the desktop has nothing to do with the window that Finder has in front.
+        desk.windowIsUnknown = false
+        desk.put(FakeNode("AXImage", [kAXTitleAttribute: "Taxes"], app: FakeDesk.mail), at: here)
+        let icon = reader.readNow(here, end: nil, window: .always)
+        #expect(icon.window == nil && icon.context.isEmpty && !icon.isIncomplete, "the card says that it was not read")
+        let other = FakeNode("AXWindow", [kAXTitleAttribute: "Other"], app: FakeDesk.mail)
+        other.values[kAXChildrenAttribute] = [Element(FakeNode("AXTextField", [kAXTitleAttribute: "Name", kAXValueAttribute: "2026"]))]
+        desk.put(other, at: here)
+        let itself = reader.readNow(here, end: nil, window: .always)
+        #expect(itself.window == "Other" && itself.context.first == Detail("Name", "2026"))
+    }
+
     @Test func partsOfAHiddenAppInsideAWindowAreLeftOutAndSaid() {
         let window = FakeNode("AXWindow", app: FakeDesk.mail)
         let field = FakeNode("AXTextField", [kAXTitleAttribute: "Balance", kAXValueAttribute: "12,345"], app: FakeDesk.bank)
         window.values[kAXChildrenAttribute] = [Element(field)]
-        #expect(WindowReader.context(Element(window), isHidden: desk.hidden.contains) == [.notAllRead, WindowReader.reminder])
+        #expect(WindowReader.context(Element(window), isHidden: desk.hidden.contains) == nil)
     }
 
     @Test func anAppHiddenDuringTheLookIsNotReported() async {
@@ -174,14 +216,59 @@ private final class FakeDesk: @unchecked Sendable {
         #expect(PasswordWatch.isPassword(desk.finder) == nil)
     }
 
+    /// Stop needs the main thread, so it must never wait for another app.
+    @Test func anAppThatHangsDoesNotHoldUpTheMainThread() async {
+        final class Seen: @unchecked Sendable {
+            let lock = NSLock()
+            var onMain: [Bool] = []
+            var changed: [@MainActor @Sendable () -> Void] = []
+        }
+        @MainActor final class Desk {
+            var app: pid_t = 30
+            var changes = 0
+            var attached: [pid_t] = []
+        }
+        let (seen, hung) = (Seen(), DispatchSemaphore(value: 0))
+        let desk = Desk()
+        let done = OwnKeyboard()
+        let notices = FocusNotices(
+            front: { desk.app },
+            register: { process, changed in
+                seen.lock.withLock {
+                    seen.onMain.append(Thread.isMainThread)
+                    seen.changed.append(changed)
+                }
+                // App 30 hangs until the test lets it answer.
+                if process == 30 { _ = hung.wait(timeout: .now() + 5) }
+                if process == 30 { done.isHeld = true }
+                return FocusRegistration(attach: { desk.attached.append(process) }, detach: { desk.attached.removeAll { $0 == process } })
+            }, onChange: { desk.changes += 1 })
+        let start = ContinuousClock.now
+        notices.follow()
+        #expect(ContinuousClock.now - start < .milliseconds(50) && desk.changes == 1, "it looks at once, without waiting")
+        desk.app = 40
+        notices.follow()
+        for _ in 0..<200 where desk.attached.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(desk.attached == [40] && desk.changes == 3, "the next app does not wait for the one that hangs")
+        hung.signal()
+        for _ in 0..<200 where !done.isHeld { try? await Task.sleep(for: .milliseconds(10)) }
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(desk.attached == [40] && desk.changes == 3, "an answer that comes too late counts for nothing")
+        seen.lock.withLock { seen.changed }.forEach { $0() }
+        #expect(desk.changes == 4, "only the app in front")
+        notices.stop()
+        #expect(desk.attached.isEmpty && seen.lock.withLock { seen.onMain == [false, false] })
+    }
+
     @Test func thePointerIsLookedUpAtMostTwentyTimesASecond() {
         let clock = ManualClock()
-        var (looked, passed): (Int, [CGPoint]) = (0, [])
+        var (looked, passed): (Int, [CGPoint?]) = (0, [])
+        var isBehind = false
         let gate = PointerGate(
             clock: clock,
             isCovered: { point, answer in
                 looked += 1
-                answer(point.x == 999)
+                answer(point.x == 999 || isBehind)
             }, pass: { passed.append($0) })
         for step in 0..<1000 {
             gate.moved(to: CGPoint(x: step, y: 0))
@@ -190,9 +277,18 @@ private final class FakeDesk: @unchecked Sendable {
         #expect(looked <= 21)
         gate.moved(to: CGPoint(x: 1000, y: 0))
         clock.advance(by: 100)
-        #expect(passed.last?.x == 1000 && looked <= 22, "the place where it came to rest")
+        #expect(passed.last??.x == 1000 && looked <= 22, "the place where it came to rest")
         gate.moved(to: CGPoint(x: 999, y: 0))
         clock.advance(by: 100)
-        #expect(passed.last?.x == 1000, "over a hidden app")
+        #expect(passed.last == .some(nil), "over a hidden app")
+        gate.moved(to: CGPoint(x: 5, y: 0))
+        clock.advance(by: 100)
+        let count = passed.count
+        gate.lookAgain()
+        #expect(passed.count == count, "nothing changed, so nothing is said")
+        isBehind = true
+        gate.lookAgain()
+        gate.lookAgain()
+        #expect(passed.count == count + 1 && passed.last == .some(nil), "a hidden app came to be under a pointer that rests")
     }
 }

@@ -12,6 +12,8 @@ struct ControlFinder: Sendable {
     let focused: @Sendable () throws -> Element?
     /// The app that keys would go to.
     let focusedApp: @Sendable () -> Owner?
+    /// The window an app has in front, for a menu or when nothing has the keyboard. Nothing if it has none.
+    let frontWindow: @Sendable (pid_t) throws -> Element?
 
     /// While one of Maximus's own panels has the keyboard, `focused` looks in the app in front, which gets it back.
     static func real(isOwnKeyboard: @escaping @Sendable () -> Bool) -> ControlFinder {
@@ -27,6 +29,10 @@ struct ControlFinder: Sendable {
                 waitForOthers(isOwnKeyboard)
                 let app = isOwnKeyboard() ? nil : Element.everything.element(kAXFocusedApplicationAttribute)?.node.owner
                 return app ?? NSWorkspace.shared.frontmostApplication.map(Owner.init)
+            },
+            frontWindow: { process in
+                let app = Element.app(process)
+                return try (app.read(kAXFocusedWindowAttribute) ?? app.read(kAXMainWindowAttribute)) as? Element
             })
     }
 
@@ -69,7 +75,8 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
         let end = check.end.map { DisplaySpace.point($0, on: display) }
         let version = hidden.version
         queue.async { [self] in
-            let reading = readNow(start, end: end)
+            // Where a drag ends is not known to be harmless, so it always counts as needing a yes.
+            let reading = readNow(start, end: end, window: check.needsWindow || end != nil ? .always : .ifLikely)
             Task { @MainActor in
                 // The person hid an app in the meantime. What was read may be from it.
                 guard version == hidden.version else { return read(check, reply: reply) }
@@ -79,9 +86,9 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
     }
 
     /// Asks the other app and waits for its answer, so never call it on the main thread.
-    nonisolated func readNow(_ start: CGPoint?, end: CGPoint?, withContext: Bool = true) -> ControlReading {
+    nonisolated func readNow(_ start: CGPoint?, end: CGPoint?, window: WindowUse = .ifLikely) -> ControlReading {
         guard finder.isAllowed() else { return .nothing }
-        guard let start else { return readFocus(withContext) }
+        guard let start else { return readFocus(window) }
         let element = finder.at(start)
         guard !isHidden(element), !hidden.areInTheWay(at: start, of: element?.identity?.processes ?? []) else { return .hidden }
         guard let element else { return .nothing }
@@ -93,22 +100,28 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
             to = isOutOfReach ? .hidden : last?.place ?? Place(found: false, secure: nil)
         }
         return Self.reading(
-            of: element, isFocus: false, to: to, endIdentity: endIdentity, withContext: withContext, isHidden: hidden.contains)
+            of: element, isFocus: false, to: to, endIdentity: endIdentity, use: window, isHidden: hidden.contains,
+            frontWindow: finder.frontWindow)
     }
 
-    nonisolated private func readFocus(_ withContext: Bool) -> ControlReading {
+    nonisolated private func readFocus(_ use: WindowUse) -> ControlReading {
         let app = finder.focusedApp()
         guard !hidden.contains(app) else { return .hidden }
         guard let element = try? finder.focused() as Element?? else { return .nothing }
         guard let element else {
             // The app answered, and nothing in it has the keyboard. Keys still go to that app.
             guard let app else { return .nothing }
-            return ControlReading(
-                at: Place(found: false, app: app.name, bundle: app.bundle, own: app.isMaximus),
-                identity: ControlIdentity(process: app.process, element: nil))
+            let window = Result { app.isMaximus ? nil : try finder.frontWindow(app.process) }
+            guard !isHidden(try? window.get()) else { return .hidden }
+            let (title, context) = Self.about(window, value: nil, isRead: use != .never, isHidden: hidden.contains)
+            var reading = ControlReading(
+                at: Place(found: false, app: app.name, bundle: app.bundle, own: app.isMaximus), window: title,
+                identity: ControlIdentity(process: app.process, element: nil), context: context ?? [])
+            reading.isIncomplete = context == nil
+            return reading
         }
         guard !isHidden(element) else { return .hidden }
-        return Self.reading(of: element, isFocus: true, withContext: withContext, isHidden: hidden.contains)
+        return Self.reading(of: element, isFocus: true, use: use, isHidden: hidden.contains, frontWindow: finder.frontWindow)
     }
 
     /// The field that has the keyboard, for a check that it keeps it. An error if it is in a hidden app.
@@ -126,30 +139,48 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
         return hidden.contains(element.node.owner) || hidden.contains(element.window?.node.owner)
     }
 
+    /// Whether to read what is in the window, which can take a moment.
+    enum WindowUse {
+        case never
+        /// Only for the kinds of control that often need a yes. If another one does, it is read then.
+        case ifLikely
+        case always
+    }
+
     /// `isFocus` is true for the control that has the keyboard, and false for one under a point.
     nonisolated static func reading(
-        of element: Element, isFocus: Bool, to: Place? = nil, endIdentity: ControlIdentity? = nil, withContext: Bool = true,
-        isHidden: @escaping (Owner?) -> Bool = { _ in false }
+        of element: Element, isFocus: Bool, to: Place? = nil, endIdentity: ControlIdentity? = nil, use: WindowUse = .ifLikely,
+        isHidden: @escaping (Owner?) -> Bool = { _ in false }, frontWindow: (pid_t) throws -> Element? = { _ in nil }
     ) -> ControlReading {
         let control = element.control
-        let window = control.window
         let place = control.place
-        var isComplete = true
-        func attempt(_ read: () throws -> String?) -> String? {
-            do { return try read() } catch {
-                isComplete = false
-                return nil
-            }
-        }
-        let title = attempt { try window?.text(kAXTitleAttribute) }
-        let value = attempt { try control.readOpenText() }
-        return ControlReading(
-            at: place, to: to, window: title, value: value,
+        var window = Result { try control.window(orInFront: frontWindow) }
+        let value = Result { try control.readOpenText() }
+        if case .failure(let error) = value { window = .failure(error) }
+        // Return in a message can send it, so for the focused control the message counts too.
+        let isRead = use == .always || (use == .ifLikely && (isFocus || control.isPressable))
+        let held = (try? value.get()) ?? nil
+        let (title, context) = about(window, control: control, value: held, isRead: isRead, isHidden: isHidden)
+        var reading = ControlReading(
+            at: place, to: to, window: title, value: held.map { CardText.start($0, CardText.longestValue) },
             browserUI: BrowserParts.isBrowser(place.bundle) ? control.rolesUpward.flatMap(BrowserParts.isOwnPart) : nil,
-            identity: control.identity, endIdentity: endIdentity,
-            // Return in a message can send it, so for the focused control the message counts too.
-            context: withContext && (isFocus || control.isPressable)
-                ? window.map { WindowReader.context($0, isComplete: isComplete, isHidden: isHidden) } ?? [] : [])
+            identity: control.identity, endIdentity: endIdentity, context: context ?? [])
+        reading.isIncomplete = context == nil
+        reading.skippedWindow = use == .ifLikely && !isRead
+        return reading
+    }
+
+    /// The title of a window and what is in it. Nothing for `context` if any of it did not answer.
+    nonisolated private static func about(
+        _ window: Result<Element?, any Error>, control: Element? = nil, value: String?, isRead: Bool, isHidden: @escaping (Owner?) -> Bool
+    ) -> (title: String?, context: [Detail]?) {
+        do {
+            guard let window = try window.get() else { return (nil, isRead ? CardText.fitted([], value: value) : []) }
+            let title = try window.text(kAXTitleAttribute)
+            return (title, isRead ? WindowReader.context(window, control: control, value: value, isHidden: isHidden) : [])
+        } catch {
+            return (nil, isRead ? nil : [])
+        }
     }
 }
 
@@ -172,10 +203,6 @@ enum Roles {
             .replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression).lowercased()
     }
 
-    private static let buttons: Set<String> = [
-        "button", "menu item", "check box", "radio button", "switch", "toggle", "pop up button", "menu button", "menu bar item",
-        "disclosure triangle", "close button", "minimize button", "zoom button", "full screen button",
-    ]
     /// A click there selects something or puts the cursor there, and does no more.
     private static let calm: Set<String> = [
         "row", "outline row", "cell", "list item", "tree item", "text field", "search field", "text area", "combo box", "slider",
@@ -184,8 +211,6 @@ enum Roles {
     ]
     /// A mouse that comes up on it could do something. A page can make a button of a group, a picture or plain words.
     static func isClickable(_ words: String) -> Bool { !calm.contains(words) }
-    /// Files, links, tabs, title bars and much else come along with the mouse. Buttons do not.
-    static func isDraggable(_ words: String) -> Bool { !buttons.contains(words) }
 
     /// Parts of a control that a point can land on. The control is what they sit in.
     static let parts: Set<String> = ["AXStaticText", "AXImage"]
@@ -297,12 +322,39 @@ struct Element {
     var identity: ControlIdentity? {
         node.owner.map { ControlIdentity(process: $0.process, windowProcess: window?.node.owner?.process, element: node.id) }
     }
+    /// Its own window, or for a part of a menu the one its app has in front. Nothing if there is none, as for an icon on
+    /// the desktop: another window of the same app would only mislead.
+    func window(orInFront front: (pid_t) throws -> Element?) throws -> Element? {
+        if let own = try read(kAXWindowAttribute) as? Element { return own }
+        if try read(kAXRoleAttribute) as? String == "AXWindow" { return self }
+        return try isInMenu() ? node.owner.flatMap { try front($0.process) } : nil
+    }
+    func isInMenu() throws -> Bool { Self.menus.contains(try read(kAXRoleAttribute) as? String ?? "") }
+    private static let menus: Set<String> = ["AXMenuItem", "AXMenuBarItem", "AXMenu"]
+
+    /// The row of a table or a list that it is in.
+    func row() throws -> Element? {
+        var next: Element? = self
+        for _ in 0..<30 {
+            guard let element = next, let role = try element.read(kAXRoleAttribute) as? String, role != "AXWindow" else { return nil }
+            let above = try element.read(kAXParentAttribute) as? Element
+            if role == "AXRow" { return element }
+            if !Self.menus.contains(role), let holder = try above?.read(kAXRoleAttribute) as? String, ["AXTable", "AXOutline", "AXList", "AXGrid"].contains(holder) {
+                return element
+            }
+            next = above
+        }
+        return nil
+    }
+
     /// A sheet hangs on the window that it is about.
-    var wholeWindow: Element {
+    func wholeWindow() throws -> Element {
         var top = self
         for _ in 0..<4 {
-            guard ["AXSheet", "AXPopover"].contains(top.role), let above = top.element(kAXParentAttribute) else { break }
-            top = above.role == "AXWindow" ? above : above.window ?? top
+            guard let role = try top.read(kAXRoleAttribute) as? String, ["AXSheet", "AXPopover"].contains(role),
+                let above = try top.read(kAXParentAttribute) as? Element
+            else { break }
+            top = try above.read(kAXRoleAttribute) as? String == "AXWindow" ? above : above.read(kAXWindowAttribute) as? Element ?? top
         }
         return top
     }
@@ -353,7 +405,7 @@ struct Element {
     /// What a text field holds, unless it hides it.
     func readOpenText() throws -> String? {
         guard role.contains("Text") || role == "AXComboBox", role != "AXStaticText", place.secure == false else { return nil }
-        return try text(kAXValueAttribute).map(WindowReader.shortened)
+        return try text(kAXValueAttribute)
     }
 
     /// Nothing when the app did not answer, which the core treats as a yes.

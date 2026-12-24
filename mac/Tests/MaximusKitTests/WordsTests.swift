@@ -110,6 +110,7 @@ struct WordsTests {
     }
 
     @Test func theSameAnswerToAnotherRequestIsNew() {
+        task("working", ask: 1, rev: 1)
         task("done", ask: 1, rev: 1)
         say("Bookings rose")
         rig.session.submit("And now?")
@@ -124,6 +125,7 @@ struct WordsTests {
     }
 
     @Test(arguments: [true, false]) func anOldAnswerDoesNotComeBackWithTheConnection(asksAgain: Bool) {
+        task("working", ask: 1, rev: 1)
         task("done", ask: 1, rev: 1)
         say("Bookings rose")
         #expect(rig.session.reply == "Bookings rose")

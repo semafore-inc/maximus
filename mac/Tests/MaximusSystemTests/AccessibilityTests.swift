@@ -76,19 +76,19 @@ struct AccessibilityTests {
         #expect(guarded.at.secure == true && guarded.value == nil, "macOS says that a password is being typed")
     }
 
-    @Test func aWindowThatIsOnlyPartlyReadSaysSoFirst() {
+    /// Such a list could leave out the very thing that matters, so nothing of it is offered for a yes.
+    @Test func aWindowThatIsOnlyPartlyReadGivesNoList() {
         let (window, code) = (FakeNode("AXWindow"), text("Code", "hunter2"))
         tree(window, [text("To", "priya@example.com"), code])
-        #expect(WindowReader.context(Element(window)).count == 3)
+        #expect(WindowReader.context(Element(window))?.count == 3)
         code.silent = [kAXSubroleAttribute]
         #expect(
-            WindowReader.context(Element(window)) == [.notAllRead, Detail("To", "priya@example.com"), WindowReader.reminder],
-            "it could be a password field, so it is not shown, and the list says that it is not complete")
+            WindowReader.context(Element(window)) == nil, "it could be a password field")
         code.silent = []
         code.values[kAXChildrenAttribute] = ["not a control"]
-        #expect(WindowReader.context(Element(window)).first == .notAllRead, "something in it could not be understood")
+        #expect(WindowReader.context(Element(window)) == nil, "something in it could not be understood")
         window.isSecureInputOn = true
-        #expect(WindowReader.context(Element(window)) == [.notAllRead], "macOS says that a password is being typed")
+        #expect(WindowReader.context(Element(window)) == nil, "macOS says that a password is being typed")
     }
 
     @Test func aControlThatDoesNotAnswerIsNotCalledSafe() {
@@ -123,32 +123,33 @@ struct AccessibilityTests {
                 Detail("Key", "Not shown, because it is a password field"), Detail("File named here", "chart.pdf"),
                 WindowReader.reminder,
             ])
-        #expect(AccessibilityReader.reading(of: mail.send, isFocus: false, withContext: false).context.isEmpty)
+        #expect(AccessibilityReader.reading(of: mail.send, isFocus: false, use: .never).context.isEmpty)
     }
 
     @Test func halfAMessageIsNeverShownAsAllOfIt() {
         let body = text("Message", "Hi")
         let mail = mail([text("Subject", "Spring"), body])
         body.silent = [kAXValueAttribute]
-        let context = AccessibilityReader.reading(of: mail.send, isFocus: false).context
-        #expect(context == [.notAllRead, Detail("Subject", "Spring"), WindowReader.reminder])
-        let crowded = self.mail([text("Subject", "Spring")] + (0..<4100).map { _ in FakeNode("AXGroup") })
-        #expect(AccessibilityReader.reading(of: crowded.send, isFocus: false).context.first == .notAllRead, "too much to read")
+        let reading = AccessibilityReader.reading(of: mail.send, isFocus: false)
+        #expect(reading.isIncomplete && reading.context.isEmpty)
+        body.silent = []
+        #expect(WindowReader.context(Element(mail.window), within: 0) == nil, "it takes too long")
+        let crowded = self.mail([text("Subject", "Spring")] + (0...WindowReader.mostParts).map { _ in FakeNode("AXGroup") })
+        #expect(AccessibilityReader.reading(of: crowded.send, isFocus: false).isIncomplete, "too much to read")
     }
 
-    /// The core puts what the app sends into the card in the same order, so this comes above everything read from the window.
     @Test func everyFailedReadIsSaid() {
         for name in [kAXTitleAttribute, kAXDescriptionAttribute, kAXRoleAttribute, kAXChildrenAttribute, kAXSubroleAttribute, kAXValueAttribute] {
             let amount = text("Amount", "9000")
             amount.values[kAXTitleAttribute] = name == kAXTitleAttribute ? "Amount" : nil
             let mail = mail([amount, text("Subject", "Spring")])
             amount.silent = [name]
-            let context = AccessibilityReader.reading(of: mail.send, isFocus: false).context
-            #expect(context.first == .notAllRead && context.contains(Detail("Subject", "Spring")), "\(name)")
+            let reading = AccessibilityReader.reading(of: mail.send, isFocus: false)
+            #expect(reading.isIncomplete && reading.context.isEmpty, "\(name)")
         }
         let mail = mail([text("Subject", "Spring")])
         mail.window.silent = [kAXTitleAttribute]
-        #expect(AccessibilityReader.reading(of: mail.send, isFocus: false).context.first == .notAllRead, "the window's own title")
+        #expect(AccessibilityReader.reading(of: mail.send, isFocus: false).isIncomplete, "the window's own title")
     }
 
     @Test func theTextOfAPageAndOfADialogIsShown() {
@@ -207,6 +208,91 @@ struct AccessibilityTests {
         tree(page, (0..<1000).map { FakeNode("AXStaticText", [kAXValueAttribute: "Line \($0)"]) })
         let context = AccessibilityReader.reading(of: mail([page]).send, isFocus: false).context
         #expect(context.count == 2 && context[0].value.hasSuffix("Line 999"), "the core lets nobody approve more than 200 entries")
+    }
+
+    /// The core refuses more than 200 entries or 200,000 characters, so the rest is counted, and covered by a code.
+    @Test func whatDoesNotFitIsCountedAndStillNoticed() throws {
+        func context(_ end: String, fields: Int = 0) -> [Detail] {
+            let body = text("Message", String(repeating: "é", count: 200_000) + end)
+            return AccessibilityReader.reading(of: mail((0..<fields).map { text("\($0)", "x") } + [body]).send, isFocus: false).context
+        }
+        let (one, other) = (context("to account 1234"), context("to account 9999"))
+        let first = try #require(one.first)
+        #expect(first.name == "Not shown" && first.isWarning && first.value.hasPrefix("80"))
+        #expect(one.dropFirst() == other.dropFirst() && one != other, "the change is only in the part that is not shown")
+        #expect(one == context("to account 1234"), "the same text gives the same card")
+        #expect(!Detail("Not shown", "0 of 5 characters do not fit here. All is well").isWarning, "a page's own words")
+        for list in [one, context("", fields: 300)] {
+            #expect(list.count < 200 && list.reduce(0) { $0 + $1.name.unicodeScalars.count + $1.value.unicodeScalars.count } < 140_000)
+        }
+        #expect(CardText.fitted([Detail("ab", "c")]) != CardText.fitted([Detail("a", "bc")]))
+        let long = Array(repeating: Detail("a", String(repeating: "b", count: 100_000)), count: 2)
+        #expect(CardText.fitted(long) != CardText.fitted([long[0], Detail("ab", String(repeating: "b", count: 99_999))]))
+    }
+
+    /// The core counts what the control holds as well, and shows it in a row of its own.
+    @Test func aLongTextWithTheKeyboardIsCutOpenly() {
+        func reading(_ end: String) -> ControlReading {
+            let body = text("Message", String(repeating: "a", count: 90_000) + end)
+            _ = mail([body])
+            return AccessibilityReader.reading(of: Element(body), isFocus: true)
+        }
+        let (one, other) = (reading("1234"), reading("9999"))
+        #expect(one.value?.count == CardText.longestValue && one.value == other.value)
+        #expect(one.context.first?.isWarning == true && one.context.first != other.context.first)
+        let alone = AccessibilityReader.reading(of: Element(text("Note", String(repeating: "a", count: 90_000))), isFocus: true)
+        #expect(alone.context.count == 1 && alone.context[0].isWarning, "even without a window")
+    }
+
+    /// Any control can turn out to need a yes, such as a card on a page. Then its window has to be read too.
+    @Test func aWindowThatWasNotReadSaysSo() {
+        let card = FakeNode("AXGroup", [kAXDescriptionAttribute: "Pay"])
+        let mail = mail([text("Amount", "9000"), card])
+        let quick = AccessibilityReader.reading(of: Element(card), isFocus: false)
+        #expect(quick.skippedWindow && quick.context.isEmpty)
+        let whole = AccessibilityReader.reading(of: Element(card), isFocus: false, use: .always)
+        #expect(!whole.skippedWindow && whole.context.first == Detail("Amount", "9000"))
+        #expect(!AccessibilityReader.reading(of: mail.send, isFocus: false).skippedWindow)
+        card.silent = [kAXWindowAttribute]
+        #expect(AccessibilityReader.reading(of: Element(card), isFocus: false, use: .always).isIncomplete)
+    }
+
+    /// Makes only references. Nothing is asked of any app.
+    @Test func macOSItselfSaysWhetherTwoControlsAreTheSame() {
+        let own = ProcessInfo.processInfo.processIdentifier
+        let (one, same, other) = (AXUIElementCreateApplication(own), AXUIElementCreateApplication(own), AXUIElementCreateSystemWide())
+        #expect(RealNode(ax: one).id == RealNode(ax: same).id && RealNode(ax: one).id != RealNode(ax: other).id)
+    }
+
+    /// Apps use the same button again for another row, so only the row's words tell which one a yes is for.
+    @Test func aButtonInARowBringsTheWordsOfItsRow() {
+        for (container, item) in [("AXTable", "AXRow"), ("AXList", "AXGroup")] {
+            let (table, row, cell) = (FakeNode(container), FakeNode(item), FakeNode("AXCell"))
+            let (name, delete) = (FakeNode("AXStaticText", [kAXValueAttribute: "Taxes"]), FakeNode("AXButton", [kAXTitleAttribute: "Delete"]))
+            let window = mail([table]).window
+            tree(table, [row], window: window)
+            tree(row, [name, cell], window: window)
+            tree(cell, [delete], window: window)
+            let first = AccessibilityReader.reading(of: Element(delete), isFocus: false)
+            #expect(first.context.first == Detail("In the row", "Taxes\nDelete"))
+            name.values[kAXValueAttribute] = "Photos"
+            #expect(AccessibilityReader.reading(of: Element(delete), isFocus: false).context != first.context)
+            name.silent = [kAXValueAttribute]
+            #expect(AccessibilityReader.reading(of: Element(delete), isFocus: false).isIncomplete)
+        }
+    }
+
+    @Test func aMenuOverAListIsNotARow() throws {
+        let (list, menu) = (FakeNode("AXList"), FakeNode("AXMenu"))
+        let item = FakeNode("AXMenuItem", [kAXTitleAttribute: "Delete"])
+        tree(list, [menu])
+        tree(menu, [item])
+        #expect(try Element(item).row() == nil)
+        let row = FakeNode("AXRow")
+        tree(row, [menu])
+        #expect(try Element(item).row() != nil, "a menu of one row")
+        item.silent = [kAXRoleAttribute]
+        #expect(throws: NoAnswer.self) { try Element(item).window { _ in nil } }
     }
 
     @Test func aNameThatCouldNotBeReadIsNotCalledSafe() {

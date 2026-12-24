@@ -67,7 +67,8 @@ enum InstalledApps {
     /// What the core is told about it. Nothing is opened.
     static func reading(_ name: String, in folders: [String] = folders, own: String? = Bundle.main.bundleIdentifier) -> ControlReading {
         guard let app = find(name, in: folders) else { return .nothing }
-        return ControlReading(at: Place(found: true, app: app.name, bundle: app.bundle, own: app.bundle == own), appURL: app.url)
+        return ControlReading(at: Place(found: true, app: app.name, bundle: app.bundle, own: app.bundle == own), appURL: app.url,
+            identity: ControlIdentity(process: 0, element: app.url))
     }
 
     /// The app to open: the one that was found, if the core judged that bundle and it is still what is there. The name is

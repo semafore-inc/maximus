@@ -17,15 +17,22 @@ import MaximusKit
     private let onNotice: @MainActor (Notice) -> Void
     private let onPointer: @MainActor (CGPoint) -> Void
     private let password: PasswordWatch
+    /// Called whenever a window may have come to the front.
+    private let onLook: @MainActor () -> Void
     private let focus: FocusNotices
 
     init(
-        password: PasswordWatch, onNotice: @escaping @MainActor (Notice) -> Void, onPointer: @escaping @MainActor (CGPoint) -> Void
+        password: PasswordWatch, onNotice: @escaping @MainActor (Notice) -> Void, onPointer: @escaping @MainActor (CGPoint) -> Void,
+        onLook: @escaping @MainActor () -> Void = {}
     ) {
         self.onNotice = onNotice
         self.onPointer = onPointer
         self.password = password
-        focus = FocusNotices { password.look() }
+        self.onLook = onLook
+        focus = FocusNotices {
+            password.look()
+            onLook()
+        }
     }
 
     public func start() {
@@ -42,7 +49,10 @@ import MaximusKit
         focus.start()
         // Only in case a notice does not come: some apps never send one.
         let poll = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.password.look(isPoll: true) }
+            MainActor.assumeIsolated {
+                self?.password.look(isPoll: true)
+                self?.onLook()
+            }
         }
         RunLoop.main.add(poll, forMode: .common)
         self.poll = poll

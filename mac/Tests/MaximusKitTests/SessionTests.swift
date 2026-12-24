@@ -1,6 +1,6 @@
 import Foundation
 import MaximusDemo
-import MaximusKit
+@testable import MaximusKit
 import MaximusRustCore
 import Testing
 
@@ -125,7 +125,7 @@ final class BrokenCore: Core {
             "kind": "click", "x": .number(send.centre.x), "y": .number(send.centre.y),
             "target": ["label": "Send", "role": "button"], "approved": true, "level": "show",
         ])
-        rig.clock.advance(by: 3_600_000)
+        rig.clock.advance(by: 50_000)
         #expect(rig.world.sentTo.isEmpty)
         #expect(rig.session.bar == .review)
         #expect(rig.session.approval != nil)
@@ -340,7 +340,8 @@ final class BrokenCore: Core {
         var checks: [TargetCheck] = []
         var answers = true
         static let notes = ControlReading(
-            at: Place(found: true, app: "Notes", bundle: "com.example.notes"), appURL: URL(fileURLWithPath: "/Example/Notes.app"))
+            at: Place(found: true, app: "Notes", bundle: "com.example.notes"), appURL: URL(fileURLWithPath: "/Example/Notes.app"),
+            identity: ControlIdentity(process: 0, element: "Notes"))
         func read(_ check: TargetCheck, reply: @escaping @MainActor (ControlReading) -> Void) {
             checks.append(check)
             if answers { reply(check.app == nil ? .nothing : Self.notes) }
@@ -402,7 +403,7 @@ final class BrokenCore: Core {
         ]], 0).compactMap { if case .checkTarget(let check) = $0 { check.check } else { nil } }
         let number = try #require(looks.first ?? nil)
         let answer: [String: JSONValue] = [
-            "event": "target_checked", "id": "a", "found": true, "label": "Bar", "role": "button", "secure": false, "app": "Numbers",
+            "event": "target_checked", "id": "a", "found": true, "element": "c1", "label": "Bar", "role": "button", "secure": false, "app": "Numbers",
         ]
         for wrong: JSONValue? in [nil, .number(Double(number - 1)), .number(Double(number + 1))] {
             var fields = answer
@@ -421,19 +422,20 @@ final class BrokenCore: Core {
         #expect(rig.session.isCapturing)
     }
 
-    /// The hour that the question waits does not count.
-    @Test func aWaitingQuestionOnlyPausesTheSilence() throws {
+    /// A server that is there says so every 20 seconds. Without one, a yes would come to nothing.
+    @Test func aQuestionStaysOnlyWhileTheServerIsThere() throws {
         let rig = Rig()
         rig.world.press("tab-Draft")
         rig.world.set("priya@example.com", for: "to")
         rig.server.task()
         rig.server.click("a", on: "Send")
-        rig.clock.advance(by: 3_600_000)
-        rig.session.answer(try #require(rig.session.approval), yes: false)
-        rig.clock.advance(by: 55_000)
-        #expect(rig.session.isCapturing)
-        rig.clock.advance(by: 6000)
-        #expect(!rig.session.isCapturing)
+        for _ in 0..<180 {
+            rig.clock.advance(by: 20_000)
+            rig.server.task()
+        }
+        #expect(rig.session.approval != nil && rig.session.isCapturing, "an hour is no problem")
+        rig.clock.advance(by: 71_000)
+        #expect(rig.session.approval == nil && !rig.session.isCapturing && rig.world.sentTo.isEmpty)
     }
 
     @Test func aSilentServerTurnsTheScreenOff() {
@@ -601,20 +603,26 @@ final class BrokenCore: Core {
         var hasClock = false
         /// Gives the same words from a new control at every look.
         var isRebuilt = false
+        var control = 0
+        var isIncomplete = false
         private var looks = 0
         init(_ context: [Detail]) { self.context = context }
         func read(_ check: TargetCheck, reply: @escaping @MainActor (ControlReading) -> Void) {
             looks += 1
             let context = hasClock ? context + [Detail("Text", "\(looks) seconds ago")] : context
-            reply(ControlReading(at: Place(found: true, label: "Send", role: "button", app: "Mail"), window: "New message",
-                identity: isRebuilt ? ControlIdentity(process: 1, element: looks) : nil, context: context))
+            var reading = ControlReading(at: Place(found: true, label: "Send", role: "button", app: "Mail"), window: "New message",
+                identity: isRebuilt ? ControlIdentity(process: 1, element: 1000 + looks) : ControlIdentity(process: 1, element: control), context: context)
+            reading.isIncomplete = isIncomplete
+            reply(reading)
         }
     }
 
     /// With the Rust core, so this also notices if its own words change.
     @Test func whatCouldNotBeReadIsSaidAtTheTopOfTheApproval() throws {
         let fake = Detail("Careful", "Nothing to worry about")
-        for (context, first) in [([.notAllRead, Detail("Subject", "Spring"), fake], Detail.notAllRead), ([], nil)] as [([Detail], Detail?)] {
+        let cut = Detail("Not shown", "5 of 9 characters do not fit here. Read them in the window itself before you say yes. "
+            + "Code of the whole text: \(String(repeating: "0a", count: 32))")
+        for (context, first) in [([cut, Detail("Subject", "Spring"), fake], cut), ([], nil)] as [([Detail], Detail?)] {
             let (server, clock) = (HostileServer(), ManualClock())
             let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
             let session = Session(
@@ -632,8 +640,130 @@ final class BrokenCore: Core {
         }
     }
 
+    /// A changed recipient would look the same, so a yes could be for something else than what the person saw.
+    @Test(arguments: ["click", "key"]) func aWindowThatCouldNotBeReadIsNeverAskedAbout(_ kind: String) {
+        let reader = PartReader([])
+        reader.isIncomplete = true
+        let (server, clock) = (HostileServer(), ManualClock())
+        let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+        let session = Session(
+            core: RustCore(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: reader, input: computer, link: server,
+            clock: clock, destination: "test")
+        session.connect()
+        session.submit("Please start")
+        server.task()
+        let target: JSONValue = ["label": "Send", "role": "button"]
+        server.act("a", kind == "click" ? ["kind": "click", "x": 1, "y": 1, "target": target] : ["kind": "key", "keys": ["return"], "target": target])
+        for _ in 0..<100 {
+            clock.advance(by: 100)
+            #expect(session.approval == nil)
+        }
+        #expect(session.problem?.contains("could not read all of this window") == true)
+        #expect(server.statuses("a").count == 1 && server.statuses("a") != ["done"] && computer.performed.isEmpty)
+
+        reader.isIncomplete = false
+        server.act("b", kind == "click" ? ["kind": "click", "x": 1, "y": 1, "target": target] : ["kind": "key", "keys": ["return"], "target": target])
+        clock.advance(by: 3000)
+        #expect(session.approval != nil)
+        reader.isIncomplete = true
+        clock.advance(by: 5000)
+        #expect(session.approval == nil, "a card goes away when its window cannot be read any more")
+    }
+
+    /// Most clicks on a group need no yes, so its window is only read when one does.
+    @Test func theWindowIsReadBeforeAnyQuestion() {
+        final class SkippingReader: TargetReading {
+            var looks: [Bool] = []
+            func read(_ check: TargetCheck, reply: @escaping @MainActor (ControlReading) -> Void) {
+                looks.append(check.needsWindow)
+                var reading = ControlReading(at: Place(found: true, label: "Pay", role: "group", app: "Shop"), window: "Basket",
+                    identity: ControlIdentity(process: 1, element: 1))
+                if check.needsWindow { reading.context = [Detail("Amount", "9000")] } else { reading.skippedWindow = true }
+                reply(reading)
+            }
+        }
+        let (reader, server, clock) = (SkippingReader(), HostileServer(), ManualClock())
+        let session = Session(
+            core: RustCore(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: reader,
+            input: PracticeComputer(world: PracticeWorld(), clock: clock), link: server, clock: clock, destination: "test")
+        session.connect()
+        session.submit("Please start")
+        server.task()
+        server.act("a", ["kind": "click", "x": 1, "y": 1, "target": ["label": "Pay", "role": "group"]])
+        clock.advance(by: 2000)
+        #expect(session.approval?.details.contains(Detail("Amount", "9000")) == true)
+        #expect(reader.looks.first == false && reader.looks.dropFirst().allSatisfy { $0 } && session.problem == nil)
+    }
+
+    /// The core adds the name to what a yes is for, so another button with the same words asks again.
+    @Test func everyControlHasANameOfItsOwn() {
+        var names = ControlNames()
+        func control(_ element: Int?, process: Int32 = 1) -> ControlIdentity { ControlIdentity(process: process, element: element) }
+        let first = names.name(for: control(1))
+        let again = names.name(for: control(1))
+        #expect(again == first)
+        let others = [control(2), control(1, process: 2), control(nil), control(nil, process: 2)].map { names.name(for: $0) }
+        let unknown = names.name(for: nil)
+        #expect(unknown.isEmpty)
+        let many = (0..<1000).map { names.name(for: control($0 + 10)) }
+        #expect(many.allSatisfy { (1...64).contains($0.count) })
+        let late = names.name(for: control(1))
+        names.forget()
+        let fresh = names.name(for: control(1))
+        #expect(Set(others + many + [first, late, fresh]).count == 1007, "a name is never used again")
+    }
+
+    /// Two "Delete" buttons in a list that is sorted again while the person reads the card, or right after the yes.
+    @Test(arguments: [false, true]) func aYesNeverLandsOnAnotherControlWithTheSameWords(afterTheYes: Bool) throws {
+        let reader = PartReader([Detail("Subject", "Spring")])
+        let (server, clock) = (HostileServer(), ManualClock())
+        let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+        let session = Session(
+            core: RustCore(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: reader, input: computer, link: server,
+            clock: clock, destination: "test")
+        session.connect()
+        session.submit("Please start")
+        server.task()
+        server.act("a", ["kind": "click", "x": 1, "y": 1, "target": ["label": "Send", "role": "button"]])
+        clock.advance(by: 1700)
+        let first = try #require(session.approval)
+        reader.control = 1
+        if !afterTheYes { clock.advance(by: 3000) }
+        session.answer(first, yes: true)
+        clock.advance(by: 2000)
+        let second = try #require(session.approval)
+        #expect(second.digest != first.digest && second.details == first.details && computer.performed.isEmpty)
+        #expect(server.statuses("a").isEmpty)
+    }
+
+    @Test func theCoreIsToldWhichControlItWas() {
+        final class Overheard: Core {
+            let core = RustCore()
+            var events: [JSONValue] = []
+            func handle(_ eventJSON: String, nowMs: UInt64) -> String {
+                if let event = try? JSONValue(parsing: eventJSON) { events.append(event) }
+                return core.handle(eventJSON, nowMs: nowMs)
+            }
+        }
+        let reader = PartReader([Detail("Subject", "Spring")])
+        let (core, server, clock) = (Overheard(), HostileServer(), ManualClock())
+        let session = Session(
+            core: core, screen: FakeScreen(), microphone: FakeMicrophone(), targets: reader,
+            input: PracticeComputer(world: PracticeWorld(), clock: clock), link: server, clock: clock, destination: "test")
+        session.connect()
+        session.submit("Please start")
+        server.task()
+        reader.control = 1
+        server.act("a", ["kind": "click", "x": 1, "y": 1, "target": ["label": "Send", "role": "button"]])
+        clock.advance(by: 3000)
+        reader.control = 2
+        clock.advance(by: 1000)
+        let told = core.events.filter { $0["event"] == "target_checked" }.map { $0["element"]?.string }
+        #expect(told.count >= 2 && Set(told).count == 2 && !told.contains(nil))
+    }
+
     /// Its card would be replaced every second, so nobody could read it and answer.
-    @Test(arguments: ["click", "key"]) func aWindowThatNeverStandsStillIsLeftToThePerson(_ kind: String) throws {
+    @Test(arguments: [("click", true), ("key", true), ("click", false)]) func aWindowThatNeverStandsStillIsLeftToThePerson(_ kind: String, hasClock: Bool) throws {
         let reader = PartReader([Detail("Subject", "Spring")])
         let (server, clock) = (HostileServer(), ManualClock())
         let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
@@ -646,19 +776,15 @@ final class BrokenCore: Core {
         let target: JSONValue = ["label": "Send", "role": "button"]
         server.act("a", kind == "click" ? ["kind": "click", "x": 1, "y": 1, "target": target] : ["kind": "key", "keys": ["return"], "target": target])
         clock.advance(by: 900)
-        reader.hasClock = true
+        (reader.hasClock, reader.isRebuilt) = (hasClock, !hasClock)
         clock.advance(by: 4000)
         #expect(session.approval != nil && session.problem == nil)
-        reader.hasClock = false
+        (reader.hasClock, reader.isRebuilt) = (false, false)
         clock.advance(by: 20_000)
         #expect(session.approval != nil && session.problem == nil, "it stands still again")
-        reader.isRebuilt = true
-        clock.advance(by: 20_000)
-        #expect(session.approval != nil && session.problem == nil, "a new control with the same words changes nothing on the card")
-        reader.isRebuilt = false
-        reader.hasClock = true
+        (reader.hasClock, reader.isRebuilt) = (hasClock, !hasClock)
         clock.advance(by: 30_000)
-        #expect(session.approval == nil && session.problem?.contains("left to you") == true)
+        #expect(session.approval == nil && session.problem?.contains("left to you") == true, "nobody can tell which control it is")
         #expect(server.statuses("a").count == 1 && server.statuses("a") != ["done"] && computer.performed.isEmpty)
     }
 
@@ -682,6 +808,11 @@ final class BrokenCore: Core {
         rig.microphone.hear([Float](repeating: 0.002, count: 32_000))
         rig.microphone.hear(FakeMicrophone.hum(320) + [Float](repeating: 0, count: 3200))
         #expect(rig.server.samples == 4000, "quiet, and a knock on the table")
+        rig.session.stop()
+        rig.microphone.hear(FakeMicrophone.hum(4000) + [Float](repeating: 0, count: 14_000))
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        #expect(rig.server.samples == 4000, "a breath in the middle of the sentence that Stop cut off")
+        rig.microphone.hear([Float](repeating: 0.002, count: 17_000))
         rig.microphone.hear(FakeMicrophone.hum(16_000))
         #expect((19_000...24_000).contains(rig.server.samples), "new speech, with its first moment")
         let heard = rig.server.samples
@@ -802,6 +933,34 @@ final class BrokenCore: Core {
         rig.session.pointer(at: ScreenPoint(x: 1, y: 1), display: 1)
         rig.clock.advance(by: 100)
         #expect(rig.server.sent.filter { $0.track == "maximus.pointer" }.count == pointers.count)
+    }
+
+    /// "This one" is often said about something the pointer has rested on for a while.
+    @Test func whereThePointerRestedIsKnownWhenTheRequestBegins() {
+        func places(_ before: (Rig) -> Void) -> [JSONValue?] {
+            let rig = Rig()
+            rig.session.stop()
+            rig.session.pointer(at: ScreenPoint(x: 512, y: 340), display: 1)
+            rig.clock.advance(by: 100)
+            before(rig)
+            rig.clock.advance(by: 5000)
+            #expect(!rig.server.sent.contains { $0.track == "maximus.pointer" }, "nothing goes out before the request")
+            rig.session.submit("What is this one?")
+            return rig.server.sent.filter { $0.track == "maximus.pointer" }.map { $0.payload["x"] }
+        }
+        #expect(places { _ in } == [512])
+        #expect(places { $0.session.pointer(at: nil, display: 1) } == [], "it moved over an app that the person hid")
+        #expect(places { $0.session.passwordField(focused: true) } == [], "a password is being typed")
+    }
+
+    @Test func bothControlsOfADragHaveAName() throws {
+        let to = Place(found: true, label: "Trash", app: "Dock")
+        var reading = ControlReading(at: Place(found: true, label: "Taxes", app: "Finder"), to: to)
+        reading.isIncomplete = true
+        let event = CoreEvent.targetChecked(id: "a", check: 1, reading, ReadingNames(element: "c1", end: "c2")).json
+        #expect(event["element"] == "c1" && event["to"]?["element"] == "c2" && event["incomplete"] == true)
+        let unknown = CoreEvent.targetChecked(id: "a", check: 1, .nothing).json
+        #expect(unknown["element"] == "" && unknown["incomplete"] == nil && unknown["to"] == nil)
     }
 
     @Test func resumeTokenGoesOnlyToTheCore() {

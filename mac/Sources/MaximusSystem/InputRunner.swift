@@ -18,6 +18,9 @@ public final class InputRunner: @unchecked Sendable {
         let start: CGPoint
         let clicks: Int
         let isDrag: Bool
+        /// Before that it is only a press, whatever was meant to follow. Apps wait for a few points as well.
+        var hasMoved = false
+        static let smallestDrag = 5.0
     }
 
     private let events: any EventPosting
@@ -36,11 +39,9 @@ public final class InputRunner: @unchecked Sendable {
     struct Retreat: Sendable {
         /// Where a press is let go instead of on its control. Asked before the first step, because it takes a moment.
         var away: @Sendable (CGPoint) -> CGPoint = { _ in .zero }
-        /// What is under the start could react to a click, so a drag must not end there either.
+        /// What is under the start could react to a click, so a drag that has moved must not end there either.
         var startIsClickable = false
-        /// What is under the start can be dragged along, so even a press may have to be called off like a drag.
-        var startIsDraggable = false
-        /// Escape could also reach a password window that just opened, and close it.
+        /// Asked before Escape calls off a drag. It could also reach a password window that just opened, and close it.
         var mayEscape: @Sendable () -> Bool = { true }
     }
 
@@ -92,7 +93,7 @@ public final class InputRunner: @unchecked Sendable {
 
     private func letGo() {
         round += 1
-        if let held { held.isDrag && !retreat.startIsClickable ? takeBack(held) : letGoElsewhere(held) }
+        if let held { held.hasMoved && !retreat.startIsClickable ? takeBack(held) : letGoElsewhere(held) }
         for key in heldKeys { events.post(.keyUp(key, [])) }
         held = nil
         heldKeys = []
@@ -108,7 +109,7 @@ public final class InputRunner: @unchecked Sendable {
     /// A button only counts as pressed if the mouse comes up on it.
     private func letGoElsewhere(_ held: Held) {
         events.post(held.button == .left ? .drag(away) : .rightDrag(away))
-        if held.isDrag || retreat.startIsDraggable { escape() }
+        if held.hasMoved { escape() }
         events.post(.release(held.button, away, clicks: held.clicks))
         events.post(.move(held.start))
     }
@@ -129,7 +130,9 @@ public final class InputRunner: @unchecked Sendable {
             case .release: held = nil
             case .keyDown(let key, _): heldKeys.append(key)
             case .keyUp(let key, _): heldKeys.removeAll { $0 == key }
-            case .text, .scroll, .wait, .move, .drag, .rightDrag: break
+            case .drag(let point), .rightDrag(let point):
+                if let held, held.isDrag, hypot(point.x - held.start.x, point.y - held.start.y) >= Held.smallestDrag { self.held?.hasMoved = true }
+            case .text, .scroll, .wait, .move: break
             }
             return true
         }

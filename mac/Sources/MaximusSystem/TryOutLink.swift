@@ -11,7 +11,10 @@ import Observation
     public private(set) var isBusy = false
 
     @ObservationIgnored public var onEvent: ((ServerEvent) -> Void)?
-    @ObservationIgnored public weak var session: Session?
+    @ObservationIgnored public weak var session: Session? {
+        // Nothing of the screen is kept while a password is being typed.
+        didSet { session?.onPassword = { [weak self] in self?.forgetPicture() } }
+    }
     @ObservationIgnored private let reader: any TargetReading
     @ObservationIgnored private let clock: any SessionClock
     @ObservationIgnored private let pointer: @MainActor () -> ScreenPoint?
@@ -144,8 +147,10 @@ import Observation
             ask = payload["ask"]?.int ?? ask
             if let step = TryOutStep.allCases.first(where: { $0.words == payload["text"]?.string }) { return run(step) }
             task = UUID().uuidString
-            send(state: "done", title: "")
+            // The core only shows an answer from the task that it works on.
+            send(state: "working", title: "")
             onEvent?(.say(marked(["text": "There is no server yet, so I cannot answer. Settings has things to try."])))
+            send(state: "done", title: "")
         default: break
         }
     }

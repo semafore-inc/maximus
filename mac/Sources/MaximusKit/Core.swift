@@ -16,7 +16,9 @@ public enum CoreEvent: Sendable, Equatable {
     case action(JSONValue)
     case say(JSONValue)
     /// `check` is the number of the look this answers, so that an old reading never passes for a new one.
-    case targetChecked(id: String, check: Int? = nil, ControlReading)
+    case targetChecked(id: String, check: Int? = nil, ControlReading, ReadingNames = ReadingNames())
+    /// Where the person's own pointer is, or nothing over an app that they hid.
+    case pointer(ScreenPoint?, display: Int)
     case performed(id: String, Outcome)
     case frame(Int, display: Int)
     case userInput(InputSource)
@@ -35,10 +37,15 @@ public enum CoreEvent: Sendable, Equatable {
         case .task(let message): ["event": "task", "message": message]
         case .action(let message): ["event": "action", "message": message]
         case .say(let message): ["event": "say", "message": message]
-        case .targetChecked(let id, let check, let reading):
-            .fields(reading.json.merging([
+        case .targetChecked(let id, let check, let reading, let names):
+            .fields(reading.json(names).merging([
                 "event": "target_checked", "id": .string(id), "check": check.map { .number(Double($0)) },
             ]) { $1 })
+        case .pointer(let point, let display):
+            .fields([
+                "event": "pointer", "display": .number(Double(display)), "x": point.map { .number($0.x.rounded()) },
+                "y": point.map { .number($0.y.rounded()) },
+            ])
         case .performed(let id, .done): ["event": "performed", "id": .string(id), "ok": true]
         case .performed(let id, .failed(let reason)):
             ["event": "performed", "id": .string(id), "ok": false, "reason": .string(reason)]
@@ -98,6 +105,8 @@ public struct TargetCheck: Sendable, Equatable, Identifiable {
     public let check: Int?
     /// For `open_app`: which app would open under this name. Nothing is opened by looking.
     public let app: String?
+    /// The step needs a yes, so the window has to be read whatever the control is.
+    public var needsWindow = false
     public init(
         id: String, display: Int, point: ScreenPoint?, end: ScreenPoint? = nil, target: Target?, check: Int? = nil,
         app: String? = nil

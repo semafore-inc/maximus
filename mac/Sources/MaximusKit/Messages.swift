@@ -197,8 +197,12 @@ public struct ControlReading: Sendable, Hashable {
     /// The very control, and the one at the end of a drag.
     public var identity: ControlIdentity?
     public var endIdentity: ControlIdentity?
+    /// The window could not be read to its end, so nobody can say what a yes would be for.
+    public var isIncomplete = false
     /// From the window: for a message, its recipient, subject, attachments and words.
     public var context: [Detail]
+    /// The window was not read, because most clicks on such a control need no yes. If this one does, it is read then.
+    public var skippedWindow = false
 
     public init(
         at: Place, to: Place? = nil, window: String? = nil, value: String? = nil, browserUI: Bool? = nil,
@@ -221,20 +225,25 @@ public struct ControlReading: Sendable, Hashable {
     /// An app that the person hid. Nothing about it is told, and the core refuses everything that would reach it.
     public static let hidden = ControlReading(at: .hidden)
 
-    /// Only what the card shows and the core compares.
-    var words: ControlReading {
-        ControlReading(at: at, to: to, window: window, value: value, browserUI: browserUI, context: context)
-    }
-
-    /// Makes the core end the step. Keys may be pressed with nothing found, so for them it takes more than that.
-    static func leftAlone(_ check: TargetCheck) -> ControlReading { check.point == nil ? .hidden : .nothing }
-
-    var json: [String: JSONValue?] {
+    /// `names` gives the two controls names that say nothing about them. See `ControlNames`.
+    func json(_ names: ReadingNames) -> [String: JSONValue?] {
         at.fields.merging([
-            "to": to.map { .fields($0.fields) }, "window": window.map(JSONValue.string),
+            "element": .string(names.element), "incomplete": isIncomplete ? true : nil,
+            "to": to.map { .fields($0.fields.merging(["element": .string(names.end)]) { $1 }) }, "window": window.map(JSONValue.string),
             "value": value.map(JSONValue.string), "browser_ui": browserUI.map(JSONValue.bool),
             "context": context.isEmpty ? nil : .array(context.map(\.json)),
         ]) { $1 }
+    }
+}
+
+/// What the core knows the two controls of a step by.
+public struct ReadingNames: Sendable, Equatable {
+    public var element = ""
+    /// The control at the end of a drag.
+    public var end = ""
+    public init(element: String = "", end: String = "") {
+        self.element = element
+        self.end = end
     }
 }
 
@@ -246,16 +255,25 @@ public struct Detail: Sendable, Hashable {
         self.value = value
     }
 
-    /// Goes first in a list that is not complete.
-    public static let notAllRead = Detail("Not all read", "Not everything in this window could be read. Look at it before you say yes")
+    /// Goes first when there is more than fits on a card. `code` changes with every letter of the whole text, so the core
+    /// asks again after any change, also in the part that is not shown.
+    public static func notShown(_ hidden: Int, of all: Int, code: String) -> Detail {
+        Detail(
+            "Not shown",
+            "\(hidden) of \(all) characters do not fit here. Read them in the window itself before you say yes. Code of the whole text: \(code)")
+    }
+    private static let notShownWords =
+        "^[0-9]+ of [0-9]+ characters do not fit here\\. Read them in the window itself before you say yes\\. Code of the whole text: [0-9a-f]{64}$"
 
-    /// Word for word, the last two as the core says them. A name alone is not enough: a page could call a field "Careful".
+    /// Word for word as the core says them. A name alone is not enough: a page could call a field "Careful".
     private static let warnings: Set<Detail> = [
-        notAllRead, Detail("Not read", "What this would affect could not be read. Look at it first."),
+        Detail("Not read", "What this would affect could not be read. Look at it first."),
         Detail("Careful", "This may already have happened. Look before you say yes."),
     ]
     /// Shown at the top of an approval, above everything else.
-    public var isWarning: Bool { Self.warnings.contains(self) }
+    public var isWarning: Bool {
+        Self.warnings.contains(self) || (name == "Not shown" && value.range(of: Self.notShownWords, options: .regularExpression) != nil)
+    }
 
     init?(_ json: JSONValue) {
         guard let name = json["name"]?.string, let value = json["value"]?.string else { return nil }

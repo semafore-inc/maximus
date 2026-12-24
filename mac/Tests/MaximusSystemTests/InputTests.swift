@@ -113,13 +113,13 @@ struct InputTests {
 
     /// Cuts right after the given number of steps. Not from `onPost` itself: the step still holds the lock.
     private func cut(
-        _ steps: [InputStep], after count: Int, mayEscape: Bool = true, clickable: Bool = false, draggable: Bool = false
+        _ steps: [InputStep], after count: Int, mayEscape: Bool = true, clickable: Bool = false
     ) async -> [InputStep] {
         let events = RecordedEvents()
         let runner = InputRunner(events: events)
         let retreat = InputRunner.Retreat(
             away: { InputPlan.away(from: $0, on: CGRect(x: 0, y: 0, width: 1000, height: 1000)) }, startIsClickable: clickable,
-            startIsDraggable: draggable, mayEscape: { mayEscape })
+            mayEscape: { mayEscape })
         events.onPost = { now in if now == count { DispatchQueue.global().async { runner.cut() } } }
         let end = await withCheckedContinuation { finished in
             // The last wait gives the cut time to arrive.
@@ -139,9 +139,6 @@ struct InputTests {
         #expect(left == [.drag(edge), .release(.left, edge, clicks: 1), .move(place)])
         let right = await cut([.press(.right, place, clicks: 1), .wait(milliseconds: 500), .release(.right, place, clicks: 1)], after: 1)
         #expect(right == [.rightDrag(edge), .release(.right, edge, clicks: 1), .move(place)])
-        let file = await cut(
-            [.press(.left, place, clicks: 1), .wait(milliseconds: 500), .release(.left, place, clicks: 1)], after: 1, draggable: true)
-        #expect(file == [.drag(edge), .keyDown(53, []), .keyUp(53, []), .release(.left, edge, clicks: 1), .move(place)], "it came along")
     }
 
     @Test func aCutPressEndsWhereNothingTakesIt() {
@@ -158,11 +155,11 @@ struct InputTests {
         for part in 1...12 { steps += [.drag(CGPoint(x: 300 + part, y: 500)), .wait(milliseconds: 1)] }
         steps[count * 2 - 1] = .wait(milliseconds: 500)
         let edge = CGPoint(x: 300, y: 0)
-        let end: [InputStep] = [.drag(edge), .keyDown(53, []), .keyUp(53, []), .release(.left, edge, clicks: 1), .move(start)]
-        #expect(await cut(steps, after: count, clickable: true) == end)
+        // Escape could close a dialog, so it is only for a drag that has begun.
+        let escape: [InputStep] = count > 1 ? [.keyDown(53, []), .keyUp(53, [])] : []
+        #expect(await cut(steps, after: count, clickable: true) == [.drag(edge)] + escape + [.release(.left, edge, clicks: 1), .move(start)])
         #expect(Roles.isClickable("button") && Roles.isClickable("link") && Roles.isClickable("") && !Roles.isClickable("row"))
         for role in ["group", "image", "static text", "dock item", "something new"] { #expect(Roles.isClickable(role), "\(role)") }
-        #expect(!Roles.isDraggable("button") && Roles.isDraggable("link") && Roles.isDraggable("row"))
     }
 
     @Test(arguments: [1, 2, 7]) func aCutDragDropsNothing(_ count: Int) async throws {
@@ -175,10 +172,21 @@ struct InputTests {
         steps.append(.release(.left, end, clicks: 1))
         // A long wait where the cut comes, so that it always arrives in time.
         steps[count * 2 - 1] = .wait(milliseconds: 500)
-        let back: [InputStep] = [.drag(start), .release(.left, start, clicks: 1)]
-        let escape: [InputStep] = [.keyDown(53, []), .keyUp(53, [])]
+        let edge = CGPoint(x: 100, y: 0)
+        // Before the first move it is still only a press, and coming up where it went down would make it a click.
+        let back: [InputStep] =
+            count == 1 ? [.drag(edge), .release(.left, edge, clicks: 1), .move(start)] : [.drag(start), .release(.left, start, clicks: 1)]
+        let escape: [InputStep] = count == 1 ? [] : [.keyDown(53, []), .keyUp(53, [])]
         #expect(await cut(steps, after: count) == escape + back)
         #expect(await cut(steps, after: count, mayEscape: false) == back, "Escape could close a password window")
+    }
+
+    /// Apps only begin a drag after a few points. Before that, Escape would go to a dialog.
+    @Test func aTinyMoveIsNotADragYet() async {
+        let start = CGPoint(x: 300, y: 500)
+        let near: [InputStep] = [.press(.left, start, clicks: 1), .drag(CGPoint(x: 303, y: 500)), .wait(milliseconds: 500), .drag(CGPoint(x: 400, y: 500))]
+        let edge = CGPoint(x: 300, y: 0)
+        #expect(await cut(near, after: 2) == [.drag(edge), .release(.left, edge, clicks: 1), .move(start)])
     }
 
     @Test func aDropIsCheckedOnceMore() async {
@@ -233,11 +241,6 @@ struct WindowReaderTests {
     @Test func attachmentsAreFoundByTheirNames() {
         for name in ["chart.pdf", "Spring bookings.xlsx", "notes.v2.txt", "photo.jpeg"] { #expect(WindowReader.isFileName(name)) }
         for text in ["Send", "Version 2.0", "Done.", "folder/", "a/b.pdf", ".hidden", ""] { #expect(!WindowReader.isFileName(text)) }
-    }
-
-    @Test func aCutTextIsAlwaysTooLongToApprove() {
-        #expect(WindowReader.shortened("Hello") == "Hello")
-        #expect(WindowReader.shortened(String(repeating: "a", count: 300_000)).count > 200_000)
     }
 }
 

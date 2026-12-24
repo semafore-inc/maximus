@@ -62,16 +62,16 @@ press, a busy main thread, and letters that the other app has already been given
 ## What Stop does
 
 - **Typing** ends, and held keys come up.
-- **A press** that is half done is moved to the edge of the display and let go there, not on its control. If the thing under it can
-  be dragged, such as a file or a tab, Maximus presses Escape first.
-- **A drag** is called off: Maximus presses Escape, takes the pointer back to where the drag began and lets go there. It
+- **A press** that is half done is moved to the edge of the display and let go there, not on its control. Escape is not
+  pressed, because it could close a dialog. So a file or a tab under the press may be dropped at the edge.
+- **A drag** that has not moved yet ends like a press. Once it has moved it is called off: Maximus presses Escape, takes the pointer back to where the drag began and lets go there. It
   only does so on things where a click does no more than select, such as rows, text, sliders and drawing areas. Anything else, such as a
-  button, a link, a picture or a card on a page, could be clicked that way, so there it ends like a press.
+  button, a link, a picture or a card on a page, could be clicked that way, so there it is let go at the edge after Escape.
 - **The microphone** may stay on so that you can speak again, and the bar says so. No sound is sent until Maximus hears new
-  speech after half a second of quiet. This is decided on your Mac by loudness alone, so a loud noise can count as speech. Up to
+  speech after a full second of quiet, so that the rest of a sentence that Stop cut off does not begin a new request. This is decided on your Mac by loudness alone, so a loud noise can count as speech. Up to
   a fifth of a second from before it goes along, so that the first word is whole. If it does not notice a soft voice, mute and turn the
   microphone on again. Mute always turns the microphone off.
-- The last picture is removed from memory.
+- The last picture is removed from memory. A password field does that too.
 
 A takeover, a password field and a changed request end typing, presses and drags in the same way.
 
@@ -122,10 +122,17 @@ without a mouse.
 - There is no server, so asking for something in the real mode gets one fixed answer.
 - Where it runs, model speed, keep focus and custom instructions are saved but do nothing yet.
 - An approval lists the window's fields, choices, addresses and file names, and all text of web pages and dialogs. It says that it can
-  miss others: in other windows, plain text is not listed, and an app may not tell macOS about everything it shows. If any part could not be
-  read or was cut short, the approval says so at the top. On a very long page it asks nothing and leaves the step to you.
-- If a window changes at every look for ten looks in a row, such as a page with a running clock, nobody could read and answer
-  the card. Maximus then leaves the step to you and says so.
+  miss others: in other windows, plain text is not listed, and an app may not tell macOS about everything it shows. A text that is too
+  long for the card is cut, and the card says at the top how much is missing. It also gets a code made from the whole text, so any change asks again.
+- If a window cannot be read to its end, Maximus asks nothing: a step that needs a yes is left to you, and the bar says why. That happens when
+  an app does not answer, when reading takes longer than two seconds, as on a very large page, and while a password is being typed.
+- For a drag, only the window where it starts is read. Of the place where it ends, the card shows the control and the app.
+- A control without a window, such as an icon in the Dock or on the desktop, still asks. The card then says that what it would affect could
+  not be read. For a menu, the card shows the window that the app has in front, and says that the menu may be about something else.
+- For a button in a row of a table or a list, the card also shows the words of that row, because an app can use the same button again for
+  another row.
+- If a window changes at every look for ten looks in a row, such as a page with a running clock or an app that builds its controls anew all
+  the time, nobody could read and answer the card. Maximus then leaves the step to you and says so.
 - After a password, Maximus looks and listens again once the app in front answers that no password field has the keyboard. With an app that
   never answers, it stays paused until you switch to another one.
 - If you type in the bar at the moment Maximus begins to type, the bar loses the keyboard and your next letters go to the other

@@ -95,7 +95,7 @@ struct Surroundings: Sendable {
     static func real(permit: RealInputPermit, reader: AccessibilityReader, hidden: HiddenApps, keyboard: OwnKeyboard) -> Surroundings {
         Surroundings(
             isSecureInputOn: { IsSecureEventInputEnabled() },
-            read: { reader.readNow($0, end: $1, withContext: false) },
+            read: { reader.readNow($0, end: $1, window: .never) },
             focus: { try reader.focusIdentity() },
             isCovered: { hidden.areInTheWay(at: $0, of: $1) }, keyboard: keyboard,
             pointer: { CGEvent(source: nil)?.location }, putPointerBack: { CGWarpMouseCursorPosition($0) },
@@ -180,7 +180,7 @@ struct Surroundings: Sendable {
             while: { [around] in around.mayGoOn($0, expecting) },
             retreat: InputRunner.Retreat(
                 away: { [around] in InputPlan.away(from: $0, on: display) { around.isCovered($0, []) } },
-                startIsClickable: Roles.isClickable(expecting.at.role), startIsDraggable: Roles.isDraggable(expecting.at.role),
+                startIsClickable: Roles.isClickable(expecting.at.role),
                 mayEscape: { [around] in !around.isSecureInputOn() }),
             // The click moved the person's pointer, so it is put back where they left it.
             last: { [around] in if let pointer { around.putPointerBack(pointer) } },
