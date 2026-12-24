@@ -343,7 +343,7 @@ private let extremes: [Double] = [
     // MARK: A server that cannot hear
 
     private func ready(_ voice: JSONValue?) -> ServerEvent {
-        .ready(.object(["v": 1, "epoch": 1, "resumed": true].merging(voice.map { ["voice": $0] } ?? [:]) { $1 }))
+        .ready(.object(["v": 1, "epoch": 1, "resumed": true, "picture": ["width": 1280, "height": 800]].merging(voice.map { ["voice": $0] } ?? [:]) { $1 }))
     }
 
     @Test func aServerThatCannotHearTurnsTheMicrophoneOff() {
@@ -359,6 +359,7 @@ private let extremes: [Double] = [
         #expect(rig.session.problem == Session.cannotHear)
         #expect(recorder.events.filter { $0["event"] == "speech" }.compactMap { $0["state"]?.string } == ["started", "ended"])
         #expect(recorder.events.last { $0["event"] == "ready" }?["voice"] == nil, "the core does not know this field")
+        #expect(recorder.events.last { $0["event"] == "ready" }?["picture"] == nil, "nor this one")
         rig.server.onEvent?(.speech(.started, text: "go on"))
         #expect(recorder.events.filter { $0["event"] == "speech" }.count == 2)
         rig.session.setMicrophone(on: true)
@@ -1038,6 +1039,14 @@ private let extremes: [Double] = [
         #expect(rig.session.problem == "Screen Recording is not allowed yet" && !rig.session.isCapturing)
         rig.session.clearProblem()
         #expect(rig.session.problem == nil)
+    }
+
+    /// The person may have ended the sharing in the system. The core's own end of looking changes nothing after that.
+    @Test func nothingOfAFailedScreenIsSentLater() {
+        let rig = Rig()
+        rig.server.dropped = []
+        rig.screen.onFailure?("Screen sharing was stopped")
+        #expect(rig.server.dropped == [.requestOver])
     }
 
     @Test func aPasswordFieldEndsTypingThatIsUnderWay() {

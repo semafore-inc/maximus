@@ -351,6 +351,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             guard var fields = message.object else { return }
             resumeToken = fields.removeValue(forKey: "resume")
             isHeard = fields.removeValue(forKey: "voice")?.bool ?? true
+            // For the connection, which makes the pictures ready.
+            fields["picture"] = nil
             if !isHeard, microphone == .on || microphone == .resting {
                 setMicrophone(on: false)
                 problem = Self.cannotHear
@@ -471,6 +473,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func captureFailed(_ reason: String) {
         problem = reason
         isCapturing = false
+        // The connection may still have the last picture.
+        link.drop(.requestOver)
     }
 
     private func microphoneFailed(_ reason: String) {

@@ -34,7 +34,7 @@ import os
 
     static var options: SessionOptions {
         var options = SessionOptions(
-            required: [.textControl, .appEvents, .videoInput, .audioInput], optional: [.inputTranscript])
+            required: [.textControl, .appEvents, .videoInput, .audioInput], optional: [.inputTranscript, .videoAreas])
         options.reconnect = .never
         // Nothing that was dropped may leave during a goodbye.
         options.closeTimeout = .zero
@@ -95,7 +95,10 @@ import os
             session: session, screen: try session.openPictures("screen", after: last), microphone: try session.openAudio("mic"), origin: start)
         let limits = session.welcome.limits
         onEvent?(
-            .opened(WireLimits(picturesPerSecond: limits.picturesPerSecond, pictureBytes: line?.screen.maxBytes ?? 0)))
+            .opened(
+                WireLimits(
+                    picturesPerSecond: limits.picturesPerSecond, pictureBytes: line?.screen.maxBytes ?? 0,
+                    takesAreas: line?.screen.takesAreas ?? false)))
         return true
     }
 
@@ -118,12 +121,24 @@ import os
         try Self.translating { try line.session.send(json: message, on: track) }
     }
 
-    public func send(picture: Data, takenAt ms: UInt64) throws(WireError) {
+    public func send(picture: WirePicture, takenAt ms: UInt64) throws(WireError) -> Bool {
         guard let line else { throw .closed }
         let taken = line.origin.advanced(by: .milliseconds(Int64(clamping: ms)))
-        try Self.translating { try line.screen.send(picture, capturedAt: taken) }
-        self.line?.pictures += 1
+        var isSent = true
+        try Self.translating {
+            switch picture {
+            case .still(let data): try line.screen.send(data, capturedAt: taken)
+            case .whole(let data, let size):
+                try line.screen.sendFull(data, width: size.width, height: size.height, capturedAt: taken)
+            case .areas(let areas):
+                isSent = try line.screen.sendAreas(areas.map(ChangedArea.init), capturedAt: taken)
+            }
+        }
+        if isSent { self.line?.pictures += 1 }
+        return isSent
     }
+
+    public var needsWhole: Bool { line?.screen.needsFull ?? true }
 
     public func send(sound: [Float]) throws(WireError) {
         guard let line else { throw .closed }
@@ -210,6 +225,12 @@ import os
         case AgentError.protocolViolation: .lost("Something else than a Maximus server answers at this address")
         default: .lost("The server does not answer")
         }
+    }
+}
+
+extension ChangedArea {
+    fileprivate init(_ area: PictureArea) {
+        self.init(x: area.x, y: area.y, width: area.width, height: area.height, image: area.data)
     }
 }
 
