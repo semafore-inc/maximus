@@ -1,0 +1,182 @@
+//! The state machine: one event in, a list of effects out.
+//!
+//! `events` applies an event, `advance` moves the queue on, and `report` tells the server and the bar. Events are
+//! applied before anything moves, so a Stop, a correction or the person's own input always wins over work that became
+//! due at the same moment.
+
+mod advance;
+mod events;
+mod report;
+
+use std::collections::{BTreeMap, VecDeque};
+
+use serde_json::Value;
+
+use crate::action::Action;
+use crate::approval::Approval;
+use crate::effect::BarState;
+use crate::settings::Settings;
+
+/// Waiting input actions. More than this means the server is not looking at what it does.
+const MAX_WAITING: usize = 64;
+/// Action names remembered for "at most once". When they are used up, everything new is refused.
+const MAX_NAMES: usize = 200_000;
+const MAX_DISPLAYS: usize = 64;
+const MAX_PAST_TASKS: usize = 256;
+const MAX_UNSENT: usize = 1_000;
+const MAX_UNCERTAIN: usize = 64;
+/// Two Escapes this close together mean Stop.
+const ESCAPE_WINDOW_MS: u64 = 1_000;
+/// How long the app may take to read a control.
+const CHECK_LIMIT_MS: u64 = 5_000;
+/// How long the app may take to carry out an action, plus some time for every character typed.
+const PERFORM_LIMIT_MS: u64 = 30_000;
+const PERFORM_LIMIT_PER_CHAR_MS: u64 = 50;
+/// How long the screen is still sent after the person spoke, when no task came of it.
+const LOOK_AFTER_SPEECH_MS: u64 = 10_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TaskState {
+    Listening,
+    Working,
+    Finished,
+}
+
+#[derive(Clone, Debug)]
+struct Task {
+    name: String,
+    rev: u64,
+    state: TaskState,
+    title: String,
+}
+
+#[derive(Clone, Debug)]
+enum Stage {
+    /// Not due yet, or its target is not read yet.
+    Waiting { until: u64, for_silence: bool },
+    /// The app is reading the target. The answer is thrown away when `void`, because the person moved something.
+    Checking { until: u64, void: bool },
+    /// The person is being asked.
+    Asking { approval: Approval },
+}
+
+const READY: Stage = Stage::Waiting { until: 0, for_silence: false };
+
+#[derive(Clone, Debug)]
+struct Item {
+    action: Action,
+    arrived: u64,
+    stage: Stage,
+    /// The digest the person said yes to. It is used up by the next check, whatever that finds.
+    approved: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct Running {
+    action: Action,
+    until: u64,
+    /// The app was told to let go while this was under way.
+    interrupted: bool,
+    /// Set for a consequential action, to warn before it is tried a second time.
+    likeness: Option<String>,
+}
+
+/// The whole state. It lives for as long as the app runs.
+#[derive(Debug)]
+pub struct Core {
+    settings: Settings,
+    now: u64,
+    epoch: u64,
+    /// After Stop, nothing from the server counts until the person asks for something again.
+    stopped: bool,
+    online: bool,
+    task: Option<Task>,
+    past_tasks: VecDeque<String>,
+    reply: String,
+
+    /// The newest picture of each display.
+    frames: BTreeMap<u64, u64>,
+    /// After a lost connection, the first new picture of each display. Older ones no longer count.
+    looked_again: Option<BTreeMap<u64, u64>>,
+
+    /// Every accepted action name, with how it ended.
+    names: BTreeMap<[u8; 16], Option<Ending>>,
+    queue: VecDeque<Item>,
+    running: Option<Running>,
+    approvals: u64,
+    /// Consequential actions that may or may not have happened.
+    uncertain: VecDeque<String>,
+
+    speaking: bool,
+    look_until: Option<u64>,
+    last_input: Option<u64>,
+    takeover_sent: bool,
+    last_escape: Option<u64>,
+
+    unsent: VecDeque<Value>,
+    shown_bar: Option<(BarState, String)>,
+    capturing: bool,
+    wake_at: Option<u64>,
+    out: Vec<Value>,
+}
+
+/// How an action ended, in the contract's words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ending {
+    Done,
+    Denied,
+    Refused,
+    Stale,
+    Cancelled,
+    Failed,
+    Unknown,
+}
+
+impl Core {
+    /// A new core. Settings that cannot be read leave the defaults in place.
+    #[must_use]
+    pub fn new(settings_json: &str) -> Self {
+        let given = serde_json::from_str(settings_json).unwrap_or(Value::Null);
+        Self {
+            settings: Settings::default().changed_by(&given),
+            now: 0,
+            epoch: 1,
+            stopped: false,
+            online: true,
+            task: None,
+            past_tasks: VecDeque::new(),
+            reply: String::new(),
+            frames: BTreeMap::new(),
+            looked_again: None,
+            names: BTreeMap::new(),
+            queue: VecDeque::new(),
+            running: None,
+            approvals: 0,
+            uncertain: VecDeque::new(),
+            speaking: false,
+            look_until: None,
+            last_input: None,
+            takeover_sent: false,
+            last_escape: None,
+            unsent: VecDeque::new(),
+            shown_bar: None,
+            capturing: false,
+            wake_at: None,
+            out: Vec::new(),
+        }
+    }
+
+    /// Applies one event and returns the effects as a JSON array. An event that cannot be read changes nothing.
+    pub fn handle(&mut self, event_json: &str, now_ms: u64) -> String {
+        let Ok(event) = serde_json::from_str::<Value>(event_json) else {
+            return "[]".to_owned();
+        };
+        // A clock that jumps back must not make a wait look finished or an old Escape look new.
+        self.now = self.now.max(now_ms);
+        if self.apply(&event) {
+            self.advance();
+            self.refresh();
+        }
+        Value::Array(std::mem::take(&mut self.out)).to_string()
+    }
+}

@@ -1,0 +1,130 @@
+//! What the server and the person are told.
+
+use serde_json::{Value, json};
+
+use super::events::short_hash;
+use super::{Core, Ending, MAX_UNSENT, Stage, TaskState};
+use crate::effect::{self, BarState};
+
+impl Ending {
+    fn status(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Denied => "denied",
+            Self::Refused => "refused",
+            Self::Stale => "stale",
+            Self::Cancelled => "cancelled",
+            Self::Failed => "failed",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+impl Core {
+    /// Records how an accepted action ended, and reports it.
+    pub(super) fn settle(&mut self, id: &str, ending: Ending, reason: &str) {
+        self.names.insert(short_hash(id), Some(ending));
+        self.send_result(id, ending, reason);
+    }
+
+    pub(super) fn send_result(&mut self, id: &str, ending: Ending, reason: &str) {
+        let mut payload = json!({"v": 1, "epoch": self.epoch, "id": id, "status": ending.status()});
+        if let Some(fields) = payload.as_object_mut() {
+            if let Some(newest) = self.frames.values().max() {
+                fields.insert("frame".to_owned(), json!(newest));
+            }
+            if !reason.is_empty() {
+                fields.insert("reason".to_owned(), json!(reason));
+            }
+        }
+        self.send("maximus.result", payload);
+    }
+
+    pub(super) fn control(&mut self, event: &str) {
+        self.send("maximus.control", json!({"v": 1, "epoch": self.epoch, "event": event}));
+    }
+
+    /// Keeps messages while the connection is down, so the server still learns how things ended.
+    fn send(&mut self, track: &str, payload: Value) {
+        let effect = effect::send(track, payload);
+        if self.online {
+            self.out.push(effect);
+            return;
+        }
+        self.unsent.push_back(effect);
+        if self.unsent.len() > MAX_UNSENT {
+            self.unsent.pop_front();
+        }
+    }
+
+    pub(super) fn send_unsent(&mut self) {
+        self.out.extend(std::mem::take(&mut self.unsent));
+    }
+
+    pub(super) fn end_takeover(&mut self) {
+        if std::mem::take(&mut self.takeover_sent) {
+            self.control("resume");
+        }
+    }
+
+    /// Tells the app only what changed about the bar, the picture and the next wake-up.
+    pub(super) fn refresh(&mut self) {
+        let bar = self.bar();
+        if self.shown_bar.as_ref() != Some(&bar) {
+            self.out.push(effect::bar(bar.0, &bar.1));
+            self.shown_bar = Some(bar);
+        }
+        let capturing = self.wants_pictures();
+        if capturing != self.capturing {
+            self.out.push(effect::capture(capturing));
+            self.capturing = capturing;
+        }
+        self.schedule();
+    }
+
+    fn bar(&self) -> (BarState, String) {
+        if !self.online {
+            return (BarState::Offline, "Connection lost. Nothing is running".to_owned());
+        }
+        if self.stopped {
+            return (BarState::Idle, String::new());
+        }
+        if let Some(Stage::Asking { approval }) = self.queue.front().map(|item| &item.stage) {
+            return (BarState::Review, approval.summary.clone());
+        }
+        if self.last_input.is_some() && self.has_work() {
+            return (BarState::Paused, "You took over".to_owned());
+        }
+        let title = self.task.as_ref().filter(|t| t.state != TaskState::Finished).map_or("", |t| t.title.as_str());
+        let text = if self.reply.is_empty() { title } else { &self.reply };
+        let listening = self.speaking || self.task.as_ref().is_some_and(|t| t.state == TaskState::Listening);
+        let state = match (self.has_work(), listening) {
+            (true, _) => BarState::Working,
+            (false, true) => BarState::Listening,
+            (false, false) => BarState::Idle,
+        };
+        (state, text.to_owned())
+    }
+
+    /// The screen is sent only while there is a request.
+    fn wants_pictures(&self) -> bool {
+        let task = self.task.as_ref().is_some_and(|t| t.state != TaskState::Finished);
+        let just_spoke = self.look_until.is_some_and(|until| self.now < until);
+        self.online && !self.stopped && (task || self.speaking || just_spoke)
+    }
+
+    fn schedule(&mut self) {
+        let first = self.queue.front().and_then(|item| match &item.stage {
+            Stage::Waiting { until, .. } | Stage::Checking { until, .. } => Some(*until),
+            Stage::Asking { .. } => None,
+        });
+        let carries_on = self.last_input.map(|last| last.saturating_add(self.settings.resume_after_ms));
+        let due = [first, carries_on, self.look_until, self.running.as_ref().map(|r| r.until)];
+        let Some(next) = due.into_iter().flatten().filter(|at| *at > self.now).min() else { return };
+        // An earlier wake-up is already on its way, and what is left is asked for then.
+        if self.wake_at.is_none_or(|at| at <= self.now || next < at) {
+            self.wake_at = Some(next);
+            self.out.push(effect::wake(next));
+        }
+    }
+}

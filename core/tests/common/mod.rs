@@ -1,0 +1,100 @@
+//! A small driver that talks to the core the way the app does.
+#![allow(dead_code)]
+
+use maximus_core::Core;
+use serde_json::{Value, json};
+
+pub struct App {
+    pub core: Core,
+    pub now: u64,
+}
+
+pub fn names(effects: &[Value]) -> Vec<String> {
+    effects.iter().map(|e| e["effect"].as_str().unwrap().to_owned()).collect()
+}
+
+pub fn find<'a>(effects: &'a [Value], name: &str) -> Option<&'a Value> {
+    effects.iter().find(|e| e["effect"] == name)
+}
+
+pub fn has(effects: &[Value], name: &str) -> bool {
+    find(effects, name).is_some()
+}
+
+/// `(id, status, reason)` of every result that was sent.
+pub fn results(effects: &[Value]) -> Vec<(String, String, String)> {
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    effects
+        .iter()
+        .filter(|e| e["track"] == "maximus.result")
+        .map(|e| &e["payload"])
+        .map(|p| (text(&p["id"]), text(&p["status"]), text(&p["reason"])))
+        .collect()
+}
+
+pub fn controls(effects: &[Value]) -> Vec<(String, u64)> {
+    effects
+        .iter()
+        .filter(|e| e["track"] == "maximus.control")
+        .map(|e| (e["payload"]["event"].as_str().unwrap().to_owned(), e["payload"]["epoch"].as_u64().unwrap()))
+        .collect()
+}
+
+pub fn merged(base: Value, extra: &Value) -> Value {
+    let mut out = base;
+    for (name, value) in extra.as_object().unwrap() {
+        out[name] = value.clone();
+    }
+    out
+}
+
+impl App {
+    pub fn new() -> Self {
+        Self { core: Core::new("{}"), now: 0 }
+    }
+
+    /// A core that is working on task `t`, version 1.
+    pub fn working() -> Self {
+        let mut app = Self::new();
+        app.task(1, 1, "working");
+        app
+    }
+
+    pub fn at(&mut self, now: u64, event: Value) -> Vec<Value> {
+        self.now = now;
+        serde_json::from_str(&self.core.handle(&event.to_string(), now)).unwrap()
+    }
+
+    pub fn send(&mut self, event: Value) -> Vec<Value> {
+        self.at(self.now + 1, event)
+    }
+
+    pub fn event(&mut self, name: &str) -> Vec<Value> {
+        self.send(json!({"event": name}))
+    }
+
+    pub fn task(&mut self, epoch: u64, rev: u64, state: &str) -> Vec<Value> {
+        self.send(json!({"event":"task","message":
+            {"v":1,"epoch":epoch,"task":"t","rev":rev,"state":state,"title":"Chart"}}))
+    }
+
+    pub fn act(&mut self, id: &str, extra: Value) -> Vec<Value> {
+        let base = json!({"v":1,"epoch":1,"task":"t","rev":1,"id":id,"frame":1,"display":1,
+            "kind":"click","x":5,"y":5,"target":{}});
+        self.send(json!({"event":"action","message":merged(base, &extra)}))
+    }
+
+    pub fn seen(&mut self, id: &str, label: &str, extra: Value) -> Vec<Value> {
+        let base = json!({"event":"target_checked","id":id,"found":true,"label":label,"role":"button",
+            "secure":false,"app":"Numbers"});
+        self.send(merged(base, &extra))
+    }
+
+    pub fn done(&mut self, id: &str) -> Vec<Value> {
+        self.send(json!({"event":"performed","id":id,"ok":true}))
+    }
+
+    pub fn answer(&mut self, shown: &Value, yes: bool) -> Vec<Value> {
+        self.send(json!({"event":"approval","approval":shown["approval"],"digest":shown["digest"],"yes":yes}))
+    }
+}

@@ -1,0 +1,41 @@
+[package]
+name = "maximus-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+description = "Decides what may run on the person's computer: action queue, safety rules, approvals, Stop and takeover."
+repository = "https://github.com/semafore-inc/maximus"
+publish = false
+
+[lib]
+name = "maximus_core"
+# "staticlib" is what the app links. "rlib" is what the tests use.
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+serde_json = "1"
+sha2 = "0.10"
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
+arithmetic_side_effects = "warn"
+
+[profile.release]
+# The C boundary catches panics, so they must unwind.
+panic = "unwind"
+overflow-checks = true
+lto = true
+codegen-units = 1
+strip = "debuginfo"

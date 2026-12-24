@@ -1,0 +1,359 @@
+//! The safety rules: what an action on a real control counts as.
+//!
+//! Three rules hold throughout. The app's reading of the control decides, never the server's words. What cannot be
+//! read counts as consequential. Pages can lie about their own controls, so this is one layer of several, and the
+//! approval shows the person what the control says.
+
+use crate::action::{Action, Kind, Target};
+use crate::apps::{self, Opening};
+use crate::keys::Chord;
+use crate::observed::{Observed, Place};
+use crate::{text, words};
+
+/// How much an action matters. Later levels have stricter rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    /// Drawn on top of the screen, touches nothing.
+    Show,
+    /// Moves around without changing anything.
+    Navigate,
+    /// Changes something that can be changed back.
+    Edit,
+    /// Sends, buys, shares, installs, deletes, or cannot be told.
+    Consequential,
+}
+
+/// The answer for one action on one control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// It may run under the rules of this level.
+    Level(Level),
+    /// It never runs. The person does it.
+    Refuse(&'static str),
+    /// The control is not the one that was meant.
+    Stale(&'static str),
+}
+
+use Level::{Consequential, Edit, Navigate, Show};
+
+/// What a control does when it is used, from its role.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    /// Holds one line of typed text.
+    Field,
+    /// Holds many lines of typed text.
+    Area,
+    /// A search field. Return searches.
+    Search,
+    /// Does something named by its label.
+    Press,
+    /// Content that can say anything, where a click selects or follows.
+    Content,
+    /// Follows an address, or runs whatever the page tied to it.
+    Link,
+    /// Opens a list of choices.
+    Opener,
+    /// Holds a value that a drag or a scroll changes.
+    Value,
+    /// Closes, minimises or resizes a window.
+    WindowPart,
+    /// A cell of a table.
+    Cell,
+    /// Holds other things. A click on it lands on something that was not read.
+    Container,
+    Unknown,
+}
+
+fn role(place: &Place) -> Role {
+    match place.role.as_str() {
+        "text field" | "textfield" | "textbox" | "text box" | "text input" | "combo box" | "combobox" => Role::Field,
+        "text area" | "textarea" | "text view" => Role::Area,
+        "search field" | "searchbox" | "search box" => Role::Search,
+        "button" | "menu item" | "menuitem" | "check box" | "checkbox" | "radio button" | "radio" | "switch"
+        | "toggle" | "group" | "image" | "color well" => Role::Press,
+        "row" | "static text" | "text" | "label" | "tab" | "tab button" | "heading" | "list item" | "listitem"
+        | "outline row" | "tree item" | "treeitem" | "dock item" => Role::Content,
+        "link" => Role::Link,
+        "cell" | "gridcell" | "table cell" => Role::Cell,
+        "pop up button" | "popup button" | "menu button" | "menu bar item" | "disclosure triangle" => Role::Opener,
+        "slider" | "stepper" | "incrementor" | "scroll bar" | "splitter" | "value indicator" | "date time area" => {
+            Role::Value
+        }
+        "close button" | "minimize button" | "zoom button" | "full screen button" | "title bar" => Role::WindowPart,
+        "web area" | "scroll area" | "window" | "list" | "table" | "outline" | "canvas" | "layout area"
+        | "layout item" | "browser" | "grid" | "toolbar" | "tab group" | "split group" => Role::Container,
+        _ => Role::Unknown,
+    }
+}
+
+fn holds_text(role: Role) -> bool {
+    matches!(role, Role::Field | Role::Area | Role::Search)
+}
+
+/// Decides what an action counts as on the control the app found.
+pub fn judge(action: &Action, seen: &Observed) -> Verdict {
+    match &action.kind {
+        Kind::Draw { .. } | Kind::Clear { .. } => return Verdict::Level(Show),
+        Kind::OpenApp { app } => return judge_opening(app),
+        _ => {}
+    }
+    if let Some(reason) = forbidden(&seen.at) {
+        return Verdict::Refuse(reason);
+    }
+    if !seen.at.found && !matches!(action.kind, Kind::Key { .. }) {
+        return Verdict::Stale("target_not_found");
+    }
+    if action.target().is_some_and(|hint| !fits(hint, &seen.at)) {
+        return Verdict::Stale("target_changed");
+    }
+    let judged = match &action.kind {
+        Kind::Click { name, .. } => judge_click(name, &seen.at),
+        Kind::Drag { .. } => return judge_drag(seen),
+        Kind::Scroll { .. } => judge_scroll(&seen.at),
+        Kind::Type { text, .. } => return judge_typing(text, seen),
+        Kind::Key { chord } => judge_key(chord, seen),
+        Kind::Draw { .. } | Kind::Clear { .. } | Kind::OpenApp { .. } => Consequential,
+    };
+    // Without the app's name, the rules above may have missed that it is one to stay out of.
+    let named = !seen.at.app.trim().is_empty() || seen.at.bundle.is_some();
+    Verdict::Level(if named { judged } else { Consequential })
+}
+
+/// Reasons never to touch a control, whatever the action.
+fn forbidden(place: &Place) -> Option<&'static str> {
+    if apps::is_own(place) {
+        return Some("own_controls");
+    }
+    if apps::is_off_limits(place) {
+        return Some("security_settings");
+    }
+    // A control that was found but not said to be open counts as secure.
+    if place.secure.unwrap_or(place.found) || place.role.contains("secure") {
+        return Some("secure_field");
+    }
+    if !place.found {
+        return None;
+    }
+    let kind = role(place);
+    let secret = (holds_text(kind) && words::names_a_secret_field(&place.label))
+        || (matches!(kind, Role::Press | Role::Link | Role::Opener | Role::Unknown)
+            && words::names_a_password(&place.label));
+    if secret {
+        return Some("secure_field");
+    }
+    let setting = !matches!(kind, Role::Content | Role::Cell) && words::names_a_security_setting(&place.label);
+    setting.then_some("security_settings")
+}
+
+/// The control's own words agree with the description. Either may say more than the other.
+fn fits(hint: &Target, place: &Place) -> bool {
+    let (wanted, real) = (text::words(&hint.label), text::words(&place.label));
+    let within = |a: &[String], b: &[String]| a.iter().all(|w| b.contains(w));
+    // An empty description claims nothing. An unlabelled control is judged as unknown later on.
+    within(&wanted, &real) || within(&real, &wanted)
+}
+
+fn judge_opening(app: &str) -> Verdict {
+    match apps::opening(app) {
+        Opening::Plain => Verdict::Level(Navigate),
+        Opening::Asks => Verdict::Level(Consequential),
+        Opening::OffLimits => Verdict::Refuse("security_settings"),
+        Opening::NotAName => Verdict::Refuse("not_an_app_name"),
+    }
+}
+
+/// Rows and cells hold other people's sentences. Only a short one is likely to be the name of a control.
+const LONGEST_CONTROL_NAME: usize = 5;
+
+fn judge_click(name: &str, place: &Place) -> Level {
+    let kind = role(place);
+    if apps::always_asks(place) || kind == Role::Unknown {
+        return Consequential;
+    }
+    if name == "right_click" {
+        // It opens a menu, except in a terminal, where it may paste.
+        return if apps::runs_commands(place) { Consequential } else { Navigate };
+    }
+    let label = &place.label;
+    match kind {
+        Role::Field | Role::Area | Role::Search => Navigate,
+        Role::WindowPart => Edit,
+        Role::Press => press_level(label),
+        Role::Opener if label.trim().is_empty() || words::warns(label) => Consequential,
+        Role::Opener => Navigate,
+        Role::Value if label.trim().is_empty() || words::warns(label) => Consequential,
+        Role::Value => Edit,
+        Role::Content | Role::Cell | Role::Link => content_level(name, kind, place),
+        Role::Container | Role::Unknown => Consequential,
+    }
+}
+
+fn press_level(label: &str) -> Level {
+    if words::is_harmless(label) { Edit } else { Consequential }
+}
+
+fn content_level(name: &str, kind: Role, place: &Place) -> Level {
+    let label = &place.label;
+    let short = text::words(label).len() <= LONGEST_CONTROL_NAME;
+    // An empty spreadsheet cell is only an empty cell.
+    let blank = label.trim().is_empty() && !(kind == Role::Cell && apps::is_spreadsheet(place));
+    let warns = (kind == Role::Link || short || text::is_disguised(label)) && words::warns(label);
+    let starts_a_program = words::names_a_program_file(label)
+        || (name == "double_click" && apps::is_file_manager(place) && !words::has_document_ending(label));
+    let off_limits_app = place.role == "dock item" && apps::opening(label) != Opening::Plain;
+    if blank || warns || starts_a_program || off_limits_app { Consequential } else { Navigate }
+}
+
+fn judge_scroll(place: &Place) -> Level {
+    match role(place) {
+        Role::Value | Role::Opener => Edit,
+        _ => Navigate,
+    }
+}
+
+fn judge_drag(seen: &Observed) -> Verdict {
+    let Some(to) = seen.to.as_ref().filter(|to| to.found) else {
+        // Where it would be dropped was not read.
+        let own = seen.to.as_ref().and_then(forbidden);
+        return own.map_or(Verdict::Level(Consequential), Verdict::Refuse);
+    };
+    if let Some(reason) = forbidden(to) {
+        return Verdict::Refuse(reason);
+    }
+    let from = &seen.at;
+    let same_app = !from.app.trim().is_empty() && from.app == to.app && from.bundle == to.bundle;
+    let unclear = [from, to]
+        .iter()
+        .any(|p| role(p) == Role::Unknown || words::warns(&p.label) || apps::always_asks(p) || apps::runs_commands(p));
+    Verdict::Level(if same_app && !unclear { Edit } else { Consequential })
+}
+
+/// Return and Tab stay inside the text here, instead of sending it or moving on.
+fn keeps_line_breaks(place: &Place) -> bool {
+    (role(place) == Role::Area && apps::is_document_editor(place))
+        || (role(place) == Role::Cell && apps::is_spreadsheet(place))
+}
+
+fn judge_typing(typed: &str, seen: &Observed) -> Verdict {
+    let place = &seen.at;
+    let stays = keeps_line_breaks(place);
+    if typed.contains('\t') && !stays {
+        // The rest would land in a control that was never read.
+        return Verdict::Refuse("tab_leaves_the_field");
+    }
+    let accepts = holds_text(role(place)) || stays;
+    let unnamed = place.app.trim().is_empty() && place.bundle.is_none();
+    let asks = !accepts
+        || unnamed
+        || apps::runs_commands(place)
+        || apps::always_asks(place)
+        || (typed.contains(text::is_line_break) && !stays);
+    Verdict::Level(if asks { Consequential } else { Edit })
+}
+
+fn judge_key(chord: &Chord, seen: &Observed) -> Level {
+    let place = &seen.at;
+    if (!place.found && place.secure != Some(false)) || apps::always_asks(place) {
+        return Consequential;
+    }
+    if chord.key == "return" {
+        return judge_return(chord, seen);
+    }
+    if apps::runs_commands(place) {
+        return if moves_view(chord) { Navigate } else { Consequential };
+    }
+    let kind = role(place);
+    if holds_text(kind) || keeps_line_breaks(place) {
+        return judge_key_in_text(chord);
+    }
+    if chord.is(&[], "space") {
+        // The same as clicking whatever has the focus.
+        return judge_click("click", place);
+    }
+    match shortcut_level(chord) {
+        Navigate if kind == Role::Value && is_arrow(chord) => Edit,
+        level => level,
+    }
+}
+
+fn judge_return(chord: &Chord, seen: &Observed) -> Level {
+    let place = &seen.at;
+    if keeps_line_breaks(place) && (chord.modifiers.is_empty() || chord.modifiers == ["shift"]) {
+        return Edit;
+    }
+    if !chord.modifiers.is_empty() || apps::is_launcher(place) || apps::runs_commands(place) {
+        return Consequential;
+    }
+    let searches = role(place) == Role::Search && !words::warns(&place.label);
+    let goes_to_page = role(place) == Role::Field
+        && apps::is_browser(place)
+        && is_address_bar(&place.label)
+        && seen.value.as_deref().is_some_and(is_plain_address);
+    if searches || goes_to_page { Navigate } else { Consequential }
+}
+
+fn is_address_bar(label: &str) -> bool {
+    const LABELS: [&str; 5] = [
+        "address and search bar",
+        "smart search field",
+        "search with google or enter address",
+        "search or enter address",
+        "address bar",
+    ];
+    LABELS.contains(&text::words(label).join(" ").as_str())
+}
+
+/// A web address or a search. Anything with another scheme, such as `javascript:`, could run code.
+fn is_plain_address(value: &str) -> bool {
+    let value = value.trim().to_lowercase();
+    let rest = value.strip_prefix("https://").or(value.strip_prefix("http://")).unwrap_or(&value);
+    let head = rest.split(['/', '?', '#', ' ']).next().unwrap_or_default();
+    !value.is_empty() && !head.contains(':') && !text::is_disguised(&value)
+}
+
+fn is_arrow(chord: &Chord) -> bool {
+    chord.modifiers.is_empty() && matches!(chord.key.as_str(), "up" | "down" | "left" | "right")
+}
+
+fn moves_view(chord: &Chord) -> bool {
+    chord.modifiers.is_empty() && matches!(chord.key.as_str(), "page_up" | "page_down" | "home" | "end")
+}
+
+fn judge_key_in_text(chord: &Chord) -> Level {
+    let only = |allowed: &[&str]| chord.modifiers.iter().all(|m| allowed.contains(m));
+    let key = chord.key.as_str();
+    let moves = matches!(key, "up" | "down" | "left" | "right" | "home" | "end" | "page_up" | "page_down");
+    let erases = matches!(key, "delete" | "forward_delete");
+    if chord.types_a_character() || (erases && only(&["alt", "cmd"])) {
+        return Edit;
+    }
+    if moves && only(&["shift", "alt", "cmd"]) {
+        return Navigate;
+    }
+    if chord.modifiers == ["cmd"] && matches!(key, "v" | "x" | "b" | "i" | "u") {
+        return Edit;
+    }
+    shortcut_level(chord)
+}
+
+/// Shortcuts that mean the same nearly everywhere. Everything else asks.
+fn shortcut_level(chord: &Chord) -> Level {
+    let key = chord.key.as_str();
+    match chord.modifiers.as_slice() {
+        [] if moves_view(chord) || is_arrow(chord) || matches!(key, "tab" | "escape") => Navigate,
+        ["shift"] if key == "tab" => Navigate,
+        ["ctrl"] | ["ctrl", "shift"] if key == "tab" => Navigate,
+        ["cmd"] => match key {
+            "t" | "n" | "f" | "g" | "l" | "tab" | "`" | "+" | "=" | "-" | "[" | "]" | "," => Navigate,
+            _ if key.len() == 1 && key.chars().all(|c| c.is_ascii_digit()) => Navigate,
+            "a" | "c" | "z" | "s" | "w" => Edit,
+            _ => Consequential,
+        },
+        ["cmd", "shift"] => match key {
+            "[" | "]" | "tab" | "g" => Navigate,
+            "z" => Edit,
+            _ => Consequential,
+        },
+        _ => Consequential,
+    }
+}

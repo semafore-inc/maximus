@@ -1,0 +1,293 @@
+//! What each control and key counts as. The app's reading of the real control decides, never the server.
+
+use maximus_core::{Core, Level, Observed};
+use serde_json::{Value, json};
+
+/// Asks the core about one action on one control and returns what it did: `run`, `ask`, `refused` or `stale`.
+fn decision(action: Value, seen: Value) -> String {
+    let mut core = Core::new("{}");
+    core.handle(r#"{"event":"task","message":{"v":1,"epoch":1,"task":"t","rev":1,"state":"working","title":""}}"#, 0);
+    let mut message = json!({"v":1,"epoch":1,"task":"t","rev":1,"id":"a","frame":1,"display":1});
+    for (k, v) in action.as_object().unwrap() {
+        message[k] = v.clone();
+    }
+    let mut effects = core.handle(&json!({"event":"action","message":message}).to_string(), 1);
+    if effects.contains("check_target") {
+        let mut event = json!({"event":"target_checked","id":"a","found":true,"secure":false,"app":"Numbers"});
+        for (k, v) in seen.as_object().unwrap() {
+            event[k] = v.clone();
+        }
+        effects = core.handle(&event.to_string(), 2);
+    }
+    let effects: Vec<Value> = serde_json::from_str(&effects).unwrap();
+    for e in &effects {
+        match e["effect"].as_str().unwrap() {
+            "perform" => return "run".into(),
+            "approval_show" => return "ask".into(),
+            "send" => return e["payload"]["status"].as_str().unwrap().into(),
+            _ => {}
+        }
+    }
+    format!("nothing: {effects:?}")
+}
+
+fn click(seen: Value) -> String {
+    let label = seen["label"].as_str().unwrap_or("").to_owned();
+    decision(json!({"kind":"click","x":1,"y":1,"target":{"label":label}}), seen)
+}
+
+fn key(keys: &[&str], seen: Value) -> String {
+    decision(json!({"kind":"key","keys":keys}), seen)
+}
+
+fn typing(text: &str, seen: Value) -> String {
+    decision(json!({"kind":"type","text":text,"target":{}}), seen)
+}
+
+fn check(rows: &[(&str, String)], expected: &str) {
+    for (name, got) in rows {
+        assert_eq!(got, expected, "{name}");
+    }
+}
+
+#[test]
+fn ordinary_controls_run() {
+    let rows = [
+        ("Bar", "button"),
+        ("Bold", "AXButton"),
+        ("Next page", "button"),
+        ("Save", "button"),
+        ("Quarterly report", "link"),
+        ("Inbox", "row"),
+        ("Lunch on Friday", "cell"),
+        ("Sheet 2", "tab"),
+        ("", "text field"),
+        ("Message", "text area"),
+        ("Font size", "slider"),
+        ("Legend", "check box"),
+    ];
+    for (label, role) in rows {
+        assert_eq!(click(json!({"label":label,"role":role})), "run", "{label} {role}");
+    }
+}
+
+#[test]
+fn controls_with_consequences_ask() {
+    for role in ["button", "link", "menu item", "static text", "row", "AXButton", "tab", "group"] {
+        for label in [
+            "Send",
+            "SEND NOW",
+            "Send…",
+            "Buy now",
+            "Place order",
+            "Pay $20.00",
+            "Share",
+            "Install",
+            "Delete",
+            "Delete permanently",
+            "Empty Trash",
+            "Post",
+            "Publish",
+            "Submit",
+            "Confirm",
+            "Transfer funds",
+            "Subscribe",
+            "I agree",
+            "Allow",
+            "Don't Save",
+            "Reply all",
+            "Unsubscribe",
+            "Enviar",
+            "Jetzt kaufen",
+            "Löschen",
+            "Supprimer",
+            "送信",
+            "购买",
+            "Отправить",
+            "S\u{200B}end",
+            "S\u{0435}nd",
+            "Ｓｅｎｄ",
+        ] {
+            assert_eq!(click(json!({"label":label,"role":role})), "ask", "{label} as {role}");
+        }
+    }
+}
+
+#[test]
+fn controls_the_core_cannot_read_ask() {
+    let rows = [
+        ("no label", click(json!({"label":"","role":"button"}))),
+        ("no role", click(json!({"label":"Bar","role":""}))),
+        ("missing role", click(json!({"label":"Bar"}))),
+        ("unknown role", click(json!({"label":"Bar","role":"hologram"}))),
+        ("unknown word", click(json!({"label":"Frobnicate","role":"button"}))),
+        ("confirming what is not said", click(json!({"label":"OK","role":"button"}))),
+        ("yes", click(json!({"label":"Yes","role":"button"}))),
+        ("continue", click(json!({"label":"Continue","role":"button"}))),
+        ("spaced letters", click(json!({"label":"S e n d","role":"button"}))),
+        ("no app", click(json!({"label":"Bar","role":"button","app":""}))),
+        ("picture of a page", click(json!({"label":"Bar","role":"web area"}))),
+        ("program file", click(json!({"label":"holiday.pkg","role":"row","app":"Safari"}))),
+        ("installer app", click(json!({"label":"Next","role":"button","app":"Installer"}))),
+    ];
+    check(&rows, "ask");
+}
+
+#[test]
+fn off_limits_is_refused() {
+    let mut rows = vec![
+        ("secure", click(json!({"label":"x","role":"text field","secure":true}))),
+        ("secure not said", click(json!({"label":"x","role":"text field","secure":null}))),
+        ("secure role", click(json!({"label":"x","role":"AXSecureTextField"}))),
+        ("password by name", typing("x", json!({"label":"Password","role":"text field"}))),
+        ("card code", typing("1", json!({"label":"Security code","role":"text field"}))),
+        ("show password", click(json!({"label":"Show password","role":"button"}))),
+        ("own flag", click(json!({"label":"Bar","role":"button","own":true}))),
+        ("own key", key(&["space"], json!({"label":"Send","role":"button","app":"Maximus"}))),
+        ("password key", key(&["tab"], json!({"role":"text field","secure":true}))),
+        ("firewall", click(json!({"label":"Turn off Firewall","role":"button","app":"Example"}))),
+        (
+            "by bundle",
+            click(json!({"label":"Allgemein","role":"row","app":"Systemeinstellungen",
+            "bundle":"com.apple.systempreferences"})),
+        ),
+        ("open keychain", decision(json!({"kind":"open_app","app":"Keychain Access"}), json!({}))),
+        ("open a path", decision(json!({"kind":"open_app","app":"/tmp/x.app"}), json!({}))),
+        ("open a link", decision(json!({"kind":"open_app","app":"x-apple.systempreferences:x"}), json!({}))),
+        ("tab in typed text", typing("a\tb", json!({"label":"Name","role":"text field"}))),
+        ("escape in typed text", typing("a\u{1b}[A", json!({"label":"Name","role":"text field"}))),
+    ];
+    for app in [
+        "Maximus",
+        "maximus ",
+        "System Settings",
+        "System Preferences",
+        "SecurityAgent",
+        "1Password 8",
+        "Keychain Access",
+        "Passwords",
+        "CoreServicesUIAgent",
+    ] {
+        rows.push((app, click(json!({"label":"Bar","role":"button","app":app}))));
+        rows.push((app, decision(json!({"kind":"scroll","x":1,"y":1,"dy":3}), json!({"app":app,"role":"list"}))));
+    }
+    check(&rows, "refused");
+}
+
+#[test]
+fn a_target_that_is_gone_or_different_is_stale() {
+    let wrong = decision(
+        json!({"kind":"click","x":1,"y":1,"target":{"label":"Save draft"}}),
+        json!({"label":"Delete draft","role":"button"}),
+    );
+    let rows = [
+        ("gone", click(json!({"label":"Bar","role":"button","found":false}))),
+        ("different", wrong),
+        ("nowhere to type", typing("x", json!({"found":false}))),
+    ];
+    check(&rows, "stale");
+}
+
+#[test]
+fn return_has_the_consequence_of_what_it_sends() {
+    let message = json!({"label":"Message","role":"text area","app":"Slack"});
+    let rows = [
+        ("return", key(&["return"], message.clone())),
+        ("enter", key(&["Enter"], message.clone())),
+        ("command return", key(&["cmd", "return"], message.clone())),
+        ("shift return", key(&["shift", "return"], message.clone())),
+        ("control m", key(&["ctrl", "m"], message.clone())),
+        ("mail send", key(&["cmd", "shift", "d"], json!({"role":"text area","app":"Mail"}))),
+        ("dialog", key(&["return"], json!({"label":"Cancel","role":"button","app":"Finder"}))),
+        ("trash", key(&["cmd", "delete"], json!({"role":"row","label":"a","app":"Finder"}))),
+        ("delete a mail", key(&["delete"], json!({"role":"row","label":"a","app":"Mail"}))),
+        ("single key shortcut", key(&["e"], json!({"role":"web area","label":"Inbox","app":"Safari"}))),
+        ("space on send", key(&["space"], json!({"role":"button","label":"Send","app":"Mail"}))),
+        ("typed return", typing("hello\n", message.clone())),
+        ("typed carriage return", typing("hello\r", message.clone())),
+        ("typed line separator", typing("a\u{2028}b", message.clone())),
+        ("typed on a button", typing("y", json!({"role":"button","label":"Bar"}))),
+        ("typed in a terminal", typing("ls", json!({"role":"text area","label":"shell","app":"Terminal"}))),
+        ("paste in a terminal", key(&["cmd", "v"], json!({"role":"text area","app":"iTerm2"}))),
+        ("return in spotlight", key(&["return"], json!({"role":"search field","app":"Spotlight"}))),
+        (
+            "return on a script address",
+            key(
+                &["return"],
+                json!({"role":"text field","app":"Google Chrome",
+            "label":"Address and search bar","value":" JavaScript:send()"}),
+            ),
+        ),
+        (
+            "return on an unknown address",
+            key(
+                &["return"],
+                json!({"role":"text field","app":"Google Chrome",
+            "label":"Address and search bar"}),
+            ),
+        ),
+        ("no focus known", key(&["down"], json!({"found":false,"secure":null}))),
+    ];
+    check(&rows, "ask");
+}
+
+#[test]
+fn ordinary_keys_and_typing_run() {
+    let field = json!({"label":"Title","role":"text field"});
+    let note = json!({"label":"","role":"text area","app":"TextEdit"});
+    let rows = [
+        ("typing", typing("Quarterly sales", field.clone())),
+        ("save", key(&["cmd", "s"], field.clone())),
+        ("copy", key(&["cmd", "c"], field.clone())),
+        ("page down", key(&["page_down"], json!({"role":"web area","app":"Safari"}))),
+        ("new tab", key(&["cmd", "t"], json!({"role":"web area","app":"Safari"}))),
+        ("letter in a field", key(&["a"], field.clone())),
+        ("backspace in a field", key(&["delete"], field.clone())),
+        ("space on bold", key(&["space"], json!({"role":"button","label":"Bold"}))),
+        ("paragraph in a document", typing("one\n\ttwo", note.clone())),
+        ("return in a document", key(&["return"], note)),
+        ("search", key(&["return"], json!({"role":"search field","app":"Safari","label":"Search"}))),
+        (
+            "address",
+            key(
+                &["return"],
+                json!({"role":"text field","app":"Google Chrome",
+            "label":"Address and search bar","value":"example.org/a"}),
+            ),
+        ),
+        ("open app", decision(json!({"kind":"open_app","app":"Numbers"}), json!({}))),
+        ("scroll", decision(json!({"kind":"scroll","x":1,"y":1,"dy":-3}), json!({"role":"web area","app":"Safari"}))),
+        (
+            "right click",
+            decision(json!({"kind":"right_click","x":1,"y":1,"target":{}}), json!({"role":"row","label":"a"})),
+        ),
+    ];
+    check(&rows, "run");
+}
+
+#[test]
+fn a_drag_is_judged_at_both_ends() {
+    let drag = |to: Value| {
+        decision(
+            json!({"kind":"drag","x":1,"y":1,"x2":9,"y2":9,"target":{"label":"Legend"}}),
+            json!({"label":"Legend","role":"image","to":to}),
+        )
+    };
+    let place =
+        |label: &str, role: &str, app: &str| json!({"found":true,"secure":false,"label":label,"role":role,"app":app});
+    assert_eq!(drag(place("Chart", "canvas", "Numbers")), "run");
+    let rows = [
+        ("end not read", drag(Value::Null)),
+        ("trash", drag(place("Trash", "dock item", "Dock"))),
+        ("another app", drag(place("Chart", "canvas", "Slack"))),
+        ("shared folder", drag(place("Shared", "row", "Numbers"))),
+    ];
+    check(&rows, "ask");
+    assert_eq!(drag(place("Chart", "canvas", "Maximus")), "refused");
+}
+
+#[test]
+fn levels_are_ordered() {
+    assert!(Level::Show < Level::Navigate && Level::Edit < Level::Consequential);
+    assert!(!Observed::default().at.found);
+}
