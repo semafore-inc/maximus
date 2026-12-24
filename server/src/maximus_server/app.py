@@ -12,7 +12,7 @@ import secrets
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import Any
+from typing import Any, Literal
 
 import semafore as sf
 from semafore.models import PythonModel
@@ -75,16 +75,29 @@ class _SdkRuntime:
             log.warning("an event was not sent: %s", type(error).__name__)
 
     def replace_intent(self, intent: dict[str, Any]) -> None:
-        self.ctx.commit(INTENT, intent)
+        self._unless_ended(lambda: self.ctx.commit(INTENT, intent))
 
     def start_work(self, turn: int) -> None:
-        self.ctx.spawn(self.jobs["work"], reads=[INTENT], lane="responsive", survives="interrupt", turn=turn)
+        self._start("work", "responsive", turn=turn)
 
     def start_check(self, turn: int) -> None:
-        self.ctx.spawn(self.jobs["check"], reads=[INTENT], lane="background", survives="interrupt", turn=turn)
+        self._start("check", "background", turn=turn)
 
     def start_tidy(self) -> None:
-        self.ctx.spawn(self.jobs["tidy"], lane="perception", survives="interrupt")
+        self._unless_ended(lambda: self.ctx.spawn(self.jobs["tidy"], lane="perception", survives="interrupt"))
+
+    def _start(self, job: str, lane: Literal["responsive", "background"], *, turn: int) -> None:
+        self._unless_ended(
+            lambda: self.ctx.spawn(self.jobs[job], reads=[INTENT], lane=lane, survives="interrupt", turn=turn)
+        )
+
+    def _unless_ended(self, do: Callable[[], Any]) -> None:
+        """A last message can be handled just after its connection closed."""
+        try:
+            do()
+        except RuntimeError as error:
+            self.lost += 1
+            log.info("not started, the connection is gone: %s", type(error).__name__)
 
 
 class Connections:
