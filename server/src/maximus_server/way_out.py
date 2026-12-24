@@ -51,7 +51,7 @@ class WayOut:
         self._will_make_up: Mapping[str, frozenset[_Cut]] = MappingProxyType({})
         self._going_on: frozenset[str] = frozenset()  # speech that has gone on since it was cut off
         self._last_end: tuple[object, ...] | None = None  # without its words
-        self._named: tuple[int, str] | None = None  # the epoch and the task that the device works on
+        self._named: tuple[int, str, int | None] | None = None  # what the device was last told to work on
 
     # ---- what it knows -----------------------------------------------------------------------
 
@@ -82,9 +82,19 @@ class WayOut:
         """Whether this step may go out now. A drawing does nothing, but it still answers its number."""
         return not (self._asks.lost_its_end(self._asks.current) if action.draws else self.closed)
 
-    def named(self, epoch: int) -> str | None:
-        """The task that the device was last told to work on. Only for that one does it show a reply."""
+    def last_named(self, epoch: int) -> str | None:
+        """The task that the device was last told to work on, which may be over."""
         return self._named[1] if self._named is not None and self._named[0] == epoch else None
+
+    def named(self, epoch: int, task: str, ask: int | None) -> bool:
+        """Whether the device certainly works on this task. Only for that one does it take steps and replies.
+
+        It hears nothing of a task whose number it has settled, and it can do that by itself. So the task has
+        to be named again under every newer number.
+        """
+        if self._named is None or self._named[:2] != (epoch, task):
+            return False
+        return (self._named[2] or 0) >= (ask or 0)
 
     def state(self, wanted: TaskState, ask: int | None) -> TaskState:
         """What may be said instead of ``wanted``."""
@@ -191,7 +201,7 @@ class WayOut:
         if state in ("done", "failed"):
             self._last_end = (*end[:-1], state)
         if state in ("working", "asking"):
-            self._named = (message["epoch"], message["task"])
+            self._named = (message["epoch"], message["task"], message.get("ask"))
         publish(TASK, {**message, "state": state})
         return state
 

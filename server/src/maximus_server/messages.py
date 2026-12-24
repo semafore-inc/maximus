@@ -109,11 +109,15 @@ class Result:
 
 @dataclass(frozen=True)
 class Control:
-    """Stop, takeover, resume, clear_memory, or asked: a request was opened and has the number ``ask``."""
+    """Stop, takeover, resume, clear_memory, or asked: a request was opened and has the number ``ask``.
+
+    ``source`` says by what: ``speech`` or ``resume``. An older device does not tell.
+    """
 
     epoch: int
     event: str
     ask: int | None = None
+    source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -309,7 +313,10 @@ def parse_control(value: Any) -> Control:
     """``maximus.control``."""
     body, epoch = _envelope(value)
     event = _one_of(body, "event", CONTROLS)
-    return Control(epoch, event, _whole(body, "ask") if event == "asked" else None)
+    if event != "asked":
+        return Control(epoch, event)
+    source = body.get("from")
+    return Control(epoch, event, _whole(body, "ask"), source if source in ("speech", "resume") else None)
 
 
 def parse_typed(value: Any) -> Typed:

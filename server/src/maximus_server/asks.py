@@ -79,6 +79,11 @@ class Asks:
     # ---- questions ---------------------------------------------------------------------------
 
     @property
+    def numbered(self) -> bool:
+        """Whether this device gives its requests numbers."""
+        return self._used
+
+    @property
     def current(self) -> int | None:
         """The newest open number that the work certainly belongs to."""
         ours = {n for n, ask in self._numbers.items() if ask.ours} | self._carried
@@ -196,24 +201,27 @@ class Asks:
     def _claim(self, utterance: str) -> bool:
         """Gives an utterance the oldest number that has no words yet.
 
-        If only numbers are left whose speech was cut off before its first word, it is what the person says
-        next, so it makes up for all of them.
+        Speech that was cut off before its first word comes last: its words were lost. If there are only such
+        numbers, it is what the person says next, so it makes up for all of them.
         """
         silent = [n for n, a in self._numbers.items() if a.utterance is None and not a.over]
-        fresh = [n for n in silent if not self._numbers[n].lost]
+        fresh = [n for n in silent if not (self._numbers[n].lost or self._numbers[n].cut)]
         mine = [min(fresh)] if fresh else silent
         found = {n: replace(self._numbers[n], utterance=utterance, lost=False, cut=False) for n in mine}
         self._put(found)
         return bool(mine)
 
-    def opened(self, number: int, now: float) -> None:
-        """New speech started. Its words come later, or have just begun to."""
+    def opened(self, number: int, now: float, *, again: bool = False) -> None:
+        """New speech started. Its words come later, or have just begun to.
+
+        ``again`` if the device may only repeat a number that got lost, and the words of it with it.
+        """
         early, self._unnumbered = self._unnumbered, None
         self._used = True
         if number in self._numbers:
             return
         if early is None or now - early.since > OVERTAKEN_S:
-            self._put({number: _Ask(now)})
+            self._put({number: _Ask(now, cut=again)})
         else:
             self._put({number: _Ask(now, early.utterance, early.ours, early.finished, early.lost)})
 

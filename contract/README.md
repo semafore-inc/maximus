@@ -190,13 +190,25 @@ Sent as JSON observations. The track name is in the first column.
 |---|---|---|
 | `maximus.result` | `{"v":1,"epoch":3,"id":"a17","status":"done","frame":483}` | An action ended |
 | `maximus.control` | `{"v":1,"epoch":4,"event":"stop"}` | Stop, `takeover`, `resume`, `clear_memory` |
-| `maximus.control` | `{"v":1,"epoch":4,"event":"asked","ask":6}` | New speech or `resume`. The request is open. Again after `maximus.hello` |
+| `maximus.control` | `{"v":1,"epoch":4,"event":"asked","ask":6,"from":"speech"}` | New speech or `resume`. The request is open. Again after `maximus.hello`. `from` is `speech` or `resume`, and may be left out |
 | `maximus.typed` | `{"v":1,"epoch":3,"ask":5,"text":"use blue"}` | The person typed to Maximus |
 
 Result `status` is one of `done`, `denied`, `refused`, `stale`, `cancelled`, `failed`, `unknown`. `unknown` means it may have
 run: look at the screen before trying again. An optional `reason` says why, such as `old_rev`, `target_changed` or
 `unfinished_speech`. When one step was tried or turned down and does not end as `done`, the steps waiting behind it are
 `cancelled`. A step that ends only because its `ask` was settled takes no other step with it.
+
+**Words from before Stop.** Words belong to the `ask` during which their sound began, however late somebody recognises
+them. Stop settles that `ask`, so they are no part of the next request:
+
+- `epoch` in `maximus.words` is the one that was in force when the utterance began. It stays the same in every later
+  message about that utterance, also after a Stop. The server drops words with an older `epoch`.
+- After a Stop, the server drops all words until an `asked` with the new `epoch` has come. From then on, it still drops
+  the rest of every utterance that began before the Stop.
+- The same holds for words that the server recognises from `mic`. What counts is when the sound began, not when the
+  first word was known.
+- Dropped words ask for nothing and change nothing. The server may still take a "do not" in them as a reason to ask
+  before a step.
 
 Pictures and the microphone use semafore-sdk's own media tracks, named `screen` and `mic`.
 
@@ -301,9 +313,10 @@ Only a failed core uses the state `failed`. The app then hides approvals and dra
 core and a new connection. A new core remembers no action names, so nothing from the old connection may reach it.
 
 The app sends `maximus.pointer`, `maximus.screen` and `maximus.words` directly, marked with the number from the latest
-`epoch` effect. The core sends one `maximus.pointer` itself each time `capture` goes on, with the last place the app told
-it and `at` from that moment, so that "this one" works for a pointer that was already at rest. `now_ms` is therefore the
-clock that `at` uses. The app keeps `resume` in memory and never shows it to anything but the core.
+`epoch` effect. For `maximus.words`, that is the latest one when the utterance began. The core sends one
+`maximus.pointer` itself each time `capture` goes on, with the last place the app told it and `at` from that moment, so
+that "this one" works for a pointer that was already at rest. `now_ms` is therefore the clock that `at` uses. The app
+keeps `resume` in memory and never shows it to anything but the core.
 
 ### Approvals
 

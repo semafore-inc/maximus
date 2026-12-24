@@ -617,6 +617,8 @@ class Worker(Prover):
         if not self.task.announced or not (still_asks or self.task.state == "working"):
             self._question = ""  # it went on without an answer
             self._announce(publish, state="working")
+        elif not self._way_out.named(self.epoch, self.task.id, self._asks.current):
+            self._announce(publish)
         name = self._ids.action()
         step = Step(name, m.Ids.short(name), self.task.id, self.task.rev, action, frame.number)
         if action.ids is not None:

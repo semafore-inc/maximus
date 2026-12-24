@@ -242,7 +242,12 @@ def build_agent(
         if connection is not None:
             connection.early.run(lambda: connection.live.spoken(part))
 
-    extra = {**newer.picture_limits(), **(speech.options(heard) if speech is not None else {})}
+    def began(session_id: str, number: int, ago: float) -> None:
+        connection = connections.find(session_id)
+        if connection is not None:
+            connection.early.run(lambda: connection.live.sound_began(session_id, number, ago=ago))
+
+    extra = {**newer.picture_limits(), **(speech.options(heard, began) if speech is not None else {})}
     agent = MaximusAgent("maximus", PythonModel(_NoChat()), **extra)
     agent.guests = guests
 
@@ -311,7 +316,7 @@ def build_agent(
             connection.early.run(lambda: connection.live.picture(frame))
 
     if speech is not None:
-        speech.attach(agent, heard)
+        speech.attach(agent, heard, began)
     return agent
 
 

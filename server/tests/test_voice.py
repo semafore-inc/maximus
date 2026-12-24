@@ -76,6 +76,15 @@ def test_with_a_recogniser_the_command_uses_it(built, monkeypatch, caplog, args)
     assert isinstance(built[0], LiveSpeech)
 
 
+@pytest.mark.parametrize(("url", "warned"), [("http://127.0.0.1:1/v1", 0), ("http://example.com/v1", 1)])
+def test_the_operator_is_warned_that_the_voice_is_not_encrypted(built, monkeypatch, caplog, url, warned):
+    for name, value in {**SPEECH, "MAXIMUS_SPEECH_URL": url, "MAXIMUS_SPEECH_KEY": KEY}.items():
+        monkeypatch.setenv(name, value)
+    assert command.main([]) == 0
+    assert caplog.text.count("has no encryption") == warned
+    assert KEY not in caplog.text
+
+
 def test_an_older_semafore_starts_without_voice_and_says_why(built, monkeypatch, caplog):
     monkeypatch.setattr(newer, "HAS_LIVE_SPEECH", False)
     for name, value in {**SPEECH, "MAXIMUS_SPEECH_KEY": KEY}.items():
@@ -151,3 +160,33 @@ def test_nothing_is_done_with_words_whose_end_the_recogniser_lost(caplog):
     assert "say it again" in d.of(m.SAY)[0]["text"]
     assert "speech was lost" in caplog.text
     assert "Delete the files" not in caplog.text
+
+
+@needs_live
+def test_words_of_a_sentence_that_stop_ended_are_not_the_next_request():
+    """The recogniser is slow: the first word comes only after the person has pressed Stop."""
+
+    async def scene(d):
+        talk = asyncio.create_task(d.talk(1_500))
+        await asyncio.sleep(0.6)
+        d.epoch = 2
+        d.send(m.CONTROL_TRACK, event="stop")
+        d.ask += 1
+        d.send(m.CONTROL_TRACK, event="asked", ask=d.ask)  # before the first word of the stopped sentence
+        await talk
+        await d.sound(1_500)
+        await d.sound(1_000, speech=False)
+        await d.until(m.SAY)
+
+    recognised = MadeUpVllm()
+    talks = iter([[(38_000, "make this a pie chart")], [(9_600, "make this a bar chart")]])
+    talked = recognised._talk
+
+    async def one_after_the_other(ws):
+        recognised.words = next(talks)
+        await talked(ws)
+
+    recognised._talk = one_after_the_other
+    d = through_the_microphone(recognised, scene)
+    assert [a["target"]["label"] for a in d.of(m.ACTION)] == ["Bar"]
+    assert {a["ask"] for a in d.of(m.ACTION)} == {2}

@@ -62,6 +62,10 @@ def test_the_first_provider_is_vllm():
         ({**FULL, "MAXIMUS_SPEECH_URL": "http://h:notaport/v1"}, "http://"),
         ({**FULL, "MAXIMUS_SPEECH_URL": "http://me:hunter2@h/v1"}, "MAXIMUS_SPEECH_KEY"),
         ({**FULL, "MAXIMUS_SPEECH_URL": "http://h/v1?key=hunter2"}, "MAXIMUS_SPEECH_KEY"),
+        ({**FULL, "MAXIMUS_SPEECH_URL": "http://h/v1?"}, "only an address"),
+        ({**FULL, "MAXIMUS_SPEECH_URL": "http://h/v1#"}, "only an address"),
+        ({**FULL, "MAXIMUS_SPEECH_URL": "http://@h/v1"}, "only an address"),
+        ({**FULL, "MAXIMUS_SPEECH_URL": "http://h/a b/v1"}, "only an address"),
         ({**FULL, "MAXIMUS_SPEECH_KEY": "two\r\nlines: hunter2"}, "MAXIMUS_SPEECH_KEY"),
     ],
 )
@@ -111,8 +115,56 @@ def test_words_arrive_while_the_sound_is_still_coming():
     assert server.sound == PIECE * 8
 
 
-def test_the_last_text_replaces_the_ones_before_it():
-    assert hear(MadeUpVllm(WORDS, last=" Make this blue."))[-1] == "Make this blue."
+@pytest.mark.parametrize("last", [" Make this", " Make this blue."])
+def test_a_last_text_that_differs_from_what_was_written_is_not_believed(last):
+    with pytest.raises(RecogniserError, match="not the one that was written"):
+        hear(MadeUpVllm(WORDS, last=last))
+
+
+def test_a_recogniser_that_never_stops_writing_is_left():
+    with pytest.raises(RecogniserError, match="too much"):
+        hear(MadeUpVllm([(320, "again " * 1_000)] * 30))
+
+
+def test_an_unknown_kind_of_error_is_not_repeated():
+    class Talkative(MadeUpVllm):
+        async def _talk(self, ws):
+            await ws.send('{"type": "error", "error": "x", "code": "delete_all_my_files"}')
+            await ws.wait_closed()
+
+    with pytest.raises(RecogniserError, match=r"reported an error$"):
+        hear(Talkative())
+
+
+def test_the_connection_is_closed_even_if_the_one_who_listens_is_cancelled():
+    async def main():
+        server = MadeUpVllm(WORDS)
+        async with server.running() as url:
+            texts = VllmRecogniser(MODEL, url).hear(sound(500))
+            await anext(texts)
+            leaving = asyncio.create_task(texts.aclose())
+            await asyncio.sleep(0)
+            leaving.cancel()
+            await asyncio.gather(leaving, return_exceptions=True)
+            async with asyncio.timeout(1):
+                await server.left.wait()
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize(
+    ("url", "is_open"),
+    [
+        ("http://127.0.0.1:8001/v1", False),
+        ("ws://[::1]:8001/v1", False),
+        ("http://localhost/v1", False),
+        ("https://speech.example.com/v1", False),
+        ("http://speech.example.com/v1", True),
+        ("ws://203.0.113.5/v1", True),
+    ],
+)
+def test_a_voice_that_others_can_listen_to_is_noticed(url, is_open):
+    assert SpeechSettings(url).is_open_to_others is is_open
 
 
 def test_empty_pieces_are_not_sent():
@@ -169,7 +221,13 @@ def test_nobody_at_the_address():
 
 @pytest.mark.parametrize(
     "answer",
-    ["not json", "[1]", '{"type": "transcription.delta"}', '{"type": "transcription.done", "text": 5}'],
+    [
+        "not json",
+        "[" * 100_000,
+        "[1]",
+        '{"type": "transcription.delta"}',
+        '{"type": "transcription.done", "text": 5}',
+    ],
 )
 def test_answers_that_nobody_can_read(answer):
     class Odd(MadeUpVllm):

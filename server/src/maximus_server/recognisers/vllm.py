@@ -21,6 +21,21 @@ from . import RecogniserError
 SAMPLE_RATE = 16_000
 OPEN_SECONDS = 3.0
 CLOSE_SECONDS = 2.0
+#: Of one utterance. Nobody says that much in one breath, so the model is repeating itself.
+MOST_CHARACTERS = 20_000
+#: The kinds of errors that vLLM reports. Anything else it sends could hold the words of the person.
+CODES = frozenset(
+    [
+        "invalid_audio",
+        "invalid_event",
+        "invalid_json",
+        "invalid_language",
+        "model_not_found",
+        "model_not_validated",
+        "processing_error",
+        "unknown_event",
+    ]
+)
 #: ``websockets`` writes the key and the words of the person to its log when somebody turns on debugging.
 _WIRE = logging.getLogger("maximus.recogniser.wire")
 _WIRE.setLevel(logging.WARNING)
@@ -62,11 +77,15 @@ class VllmRecogniser:
                     case "transcription.delta":
                         if added := _text(event, "delta"):
                             text += added
+                            if len(text) > MOST_CHARACTERS:
+                                raise RecogniserError("the recogniser wrote far too much")
                             yield text.strip()
                     case "transcription.done":
-                        text = _text(event, "text")
+                        whole = _text(event, "text")
                         if not all_sent.is_set():
                             raise RecogniserError("the recogniser stopped before the sound had ended")
+                        if whole.strip() != text.strip():  # a "but do not" may be missing
+                            raise RecogniserError("the last text is not the one that was written")
                         yield text.strip()
                         return
                     case "error":
@@ -76,8 +95,8 @@ class VllmRecogniser:
             raise RecogniserError("the connection to the recogniser ended before the text did")
         finally:
             sending.cancel()
+            self._close(connection)  # first, because whoever gives up on this may cancel the next line
             await asyncio.gather(sending, return_exceptions=True)
-            self._close(connection)
 
     async def _open(self) -> ClientConnection:
         try:
@@ -141,7 +160,7 @@ async def _events(connection: ClientConnection) -> AsyncIterator[Mapping[str, An
             return
         try:
             event = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             event = None
         if not isinstance(event, Mapping):
             raise RecogniserError("cannot read the answer of the recogniser")
@@ -156,7 +175,6 @@ def _text(event: Mapping[str, Any], name: str) -> str:
 
 
 def _code(event: Mapping[str, Any]) -> str:
-    """The kind of error. Its message could hold anything, and a code is one plain word."""
+    """The kind of error. The message of it could hold anything."""
     code = event.get("code")
-    is_plain = isinstance(code, str) and len(code) <= 40 and code.replace("_", "").isalnum()
-    return str(code) if is_plain else "an error"
+    return code if isinstance(code, str) and code in CODES else "an error"

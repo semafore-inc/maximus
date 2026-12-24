@@ -14,7 +14,7 @@ from semafore.testing import serve_in_thread
 from test_end_to_end import YES, Device, device, follow
 
 from maximus_server import messages as m
-from maximus_server import newer
+from maximus_server import newer, speech
 from maximus_server.app import build_agent
 from maximus_server.demo import demo_model
 from maximus_server.models.scripted import ScriptedModel
@@ -58,7 +58,9 @@ def test_only_a_final_text_counts_as_finished(state, reason, meaning):
 def test_other_tracks_are_not_the_microphone(monkeypatch):
     monkeypatch.setattr(newer, "HAS_LIVE_SPEECH", True)
     heard = []
-    over = LiveSpeech(object()).options(lambda _ctx, part: heard.append(part))["speech_turns"]
+    monkeypatch.setattr(speech, "_that_tells", lambda transcriber, _began: transcriber)
+    source = LiveSpeech(object())
+    over = source.options(lambda _ctx, part: heard.append(part), lambda *_: None)["speech_turns"]
     ctx = SimpleNamespace(session_id="s")
     for track in ("mic", "television"):
         transcript = SimpleNamespace(track_id=track, utterance=1, text="open notes")

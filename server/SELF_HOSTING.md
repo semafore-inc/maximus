@@ -52,8 +52,8 @@ It listens on `ws://127.0.0.1:8765/agent`. Other computers cannot reach that, bu
 `MAXIMUS_TOKEN` works here as well, and keeps both away from that address. Behind the door, semafore listens on a random
 port of `127.0.0.1` that other programs on this computer, and web pages, could find. Maximus does not answer a session that
 did not come through the door, so they cannot use your model. But semafore itself answers there without a token, also at
-addresses that are meant for its own use, and with a speech recogniser set, sound sent there reaches it. **So do not count on the token against other people on a computer that you
-share.** Stop the server when you do not need it.
+addresses that are meant for its own use, and with a speech recogniser set, sound sent there reaches it. **So do not
+count on the token against other people on a computer that you share.** Stop the server when you do not need it.
 
 ## On a GPU machine, just for you
 
@@ -164,16 +164,16 @@ In a container, `127.0.0.1` is the container itself, so give it the address of t
 Leave `--max-model-len` as it is. A second of speech takes 12.5 tokens, and vLLM ends the text without an error when there
 is no room left. The live server cannot tell that from the end of the sentence.
 
-Use `https://` for a recogniser on another machine, because it is sent your voice. The address holds nothing else:
-a key goes into `MAXIMUS_SPEECH_KEY`. If the recogniser breaks in the middle of a sentence, the server asks the person to
+Use `https://` for a recogniser on another machine, because it is sent your voice. With `http://`, the server starts and
+warns you. The address holds nothing else: a key goes into `MAXIMUS_SPEECH_KEY`. If the recogniser breaks in the middle of a sentence, the server asks the person to
 say it again, and does nothing with the half that it heard.
 
 ## On a container platform
 
 The image is an ordinary web service. It listens on `PORT` (8765 unless set), answers `GET /health` with `200`, runs as
 an ordinary user and writes nothing to disk. It needs `MAXIMUS_TOKEN`, best from the platform's secret store. The
-platform must support WebSockets that stay open for hours, and must add encryption (`wss://`). A lost connection can only continue on the same copy of the server, so run one copy, or send each
-person to the same one every time.
+platform must support WebSockets that stay open for hours, and must add encryption (`wss://`). A lost connection can
+only continue on the same copy of the server, so run one copy, or send each person to the same one every time.
 
 ```bash
 docker build -t maximus-server .

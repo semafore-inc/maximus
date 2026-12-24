@@ -14,7 +14,6 @@ import base64
 import contextlib
 import hashlib
 import hmac
-import ipaddress
 import logging
 from collections.abc import AsyncGenerator, Callable, Coroutine
 from typing import Any
@@ -23,7 +22,7 @@ import semafore as sf
 
 from .app import MaximusAgent
 from .guests import Guests, answer_of
-from .settings import BadSettings, Door
+from .settings import BadSettings, Door, is_only_here
 
 log = logging.getLogger("maximus.door")
 
@@ -47,16 +46,6 @@ _UNAUTHORIZED = _NO % b"401 Unauthorized\r\nwww-authenticate: Bearer"
 _BAD = _NO % b"400 Bad Request"
 _NOT_FOUND = _NO % b"404 Not Found"
 _NO_SESSION = _NO % b"502 Bad Gateway"
-
-
-def is_only_here(host: str) -> bool:
-    """Whether only programs on this computer can reach this address."""
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False  # a name can stand for any address
 
 
 def check(host: str, door: Door) -> None:

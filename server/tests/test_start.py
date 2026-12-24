@@ -10,7 +10,7 @@ from maximus_server.app import build_agent
 from maximus_server.demo import demo_model
 from maximus_server.joining import OneSpeech
 from maximus_server.settings import BadSettings, Door, Settings
-from maximus_server.speech import FinishedSpeech
+from maximus_server.speech import PAUSE_S, FinishedSpeech
 
 ACTION = {"MAXIMUS_MODEL": "org/m", "MAXIMUS_MODEL_URL": "http://127.0.0.1:8000/v1"}
 
@@ -89,14 +89,19 @@ def test_finished_speech_becomes_one_final_update():
 
     agent = SimpleNamespace(transcriber=attached.append)
     heard = []
-    FinishedSpeech(transcribe).attach(agent, lambda _ctx, update: heard.append(update))
-    ctx, utterance = SimpleNamespace(session_id="s"), SimpleNamespace(track_id="mic", start=1.5)
+    began = []
+    FinishedSpeech(transcribe).attach(
+        agent, lambda _ctx, update: heard.append(update), lambda *speech: began.append(speech)
+    )
+    ctx = SimpleNamespace(session_id="s")
+    utterance = SimpleNamespace(track_id="mic", start=1.5, duration=2.0)
     asyncio.run(attached[0](ctx, utterance))
     said[0] = " "
     asyncio.run(attached[0](ctx, utterance))
     speech = OneSpeech()
     updates = [speech.take(part, 0.0).update for part in heard]
     assert [(u.text, u.final) for u in updates] == [("make it blue", True)]
+    assert began == [("s", 1500, 2.0 + PAUSE_S)] * 2
 
 
 def test_an_agent_can_be_built_with_finished_speech():

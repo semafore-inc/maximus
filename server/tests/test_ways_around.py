@@ -73,7 +73,8 @@ def test_a_dont_before_stop_stays_with_its_words(how, track):
 
     s = play(scene, then=SEND + "done", first=1.0, seconds=12)
     assert s.labels == []
-    assert "don't send it just save it" in told(s)
+    # Words from before Stop ask for nothing, but the "don't" in them still keeps the message from being sent.
+    assert ("don't send it just save it" in told(s)) is (how == "typed")
 
 
 def test_a_dont_is_found_although_numbers_are_written_anew():

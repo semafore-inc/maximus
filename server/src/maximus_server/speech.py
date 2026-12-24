@@ -24,6 +24,12 @@ log = logging.getLogger("maximus.speech")
 MIC = "mic"
 
 Deliver = Callable[[sf.Context, Part], None]
+#: Somebody began to speak: in which runtime session, the number of the part, and how many seconds ago.
+Began = Callable[[str, int, float], None]
+#: How long after the end of speech semafore notices it.
+PAUSE_S = 0.5
+#: The same for the beginning. Nobody speaks sooner after pressing Stop.
+NOTICE_S = 0.3
 
 
 class SpeechSource(Protocol):
@@ -34,12 +40,16 @@ class SpeechSource(Protocol):
         """Whether words arrive while the person is still speaking."""
         ...
 
-    def options(self, deliver: Deliver) -> dict[str, Any]:
-        """Options that the agent must be made with."""
+    def options(self, deliver: Deliver, began: Began) -> dict[str, Any]:
+        """Options that the agent must be made with. For ``deliver`` and ``began`` see :meth:`attach`."""
         ...
 
-    def attach(self, agent: sf.Agent, deliver: Deliver) -> None:
-        """Registers with the agent, and calls ``deliver`` with each part, in order."""
+    def attach(self, agent: sf.Agent, deliver: Deliver, began: Began) -> None:
+        """Registers with the agent, and calls ``deliver`` with each part, in order.
+
+        ``began`` is called as soon as somebody speaks, before there are words. Speech from before a Stop can
+        only be told from later speech by that.
+        """
         ...
 
 
@@ -54,7 +64,7 @@ class LiveSpeech:
             raise newer.NeedsNewerSemafore("live speech")
         self._transcriber = transcriber
 
-    def options(self, deliver: Deliver) -> dict[str, Any]:
+    def options(self, deliver: Deliver, began: Began) -> dict[str, Any]:
         """See :class:`SpeechSource`."""
 
         async def over(ctx: sf.Context, transcript: Any) -> bool:
@@ -63,9 +73,9 @@ class LiveSpeech:
                 deliver(ctx, _part(ctx, transcript, "over"))
             return False  # the runtime must not start a chat reply of its own
 
-        return {"transcriber": self._transcriber, "speech_turns": over}
+        return {"transcriber": _that_tells(self._transcriber, began), "speech_turns": over}
 
-    def attach(self, agent: sf.Agent, deliver: Deliver) -> None:
+    def attach(self, agent: sf.Agent, deliver: Deliver, began: Began) -> None:
         """See :class:`SpeechSource`."""
 
         async def on_words(ctx: sf.Context, change: Any) -> None:
@@ -74,6 +84,21 @@ class LiveSpeech:
 
         # Every update counts: "latest" can miss the end of a sentence when the next one has begun.
         newer.on(agent, f"speech.{MIC}", keep="all")(on_words)
+
+
+def _that_tells(transcriber: Any, began: Began) -> Any:
+    """The same transcriber, which also says when somebody begins to speak: semafore calls it then."""
+
+    class Telling(vars(sf.models)["StreamingTranscriber"]):  # type: ignore[misc]
+        name, sample_rate = transcriber.name, transcriber.sample_rate
+
+        def stream(self, speech: Any) -> AsyncIterator[Any]:
+            if speech.track_id == MIC and speech.context is not None:
+                began(speech.context.session_id, speech.utterance, NOTICE_S)
+            heard: AsyncIterator[Any] = transcriber.stream(speech)
+            return heard
+
+    return Telling()
 
 
 def transcriber_of(recogniser: Recogniser) -> Any:
@@ -124,17 +149,19 @@ class FinishedSpeech:
         """``transcribe`` is the async method of a transcriber, such as ``sf.models.deepgram()``'s."""
         self._transcribe = transcribe
 
-    def options(self, deliver: Deliver) -> dict[str, Any]:
+    def options(self, deliver: Deliver, began: Began) -> dict[str, Any]:
         """See :class:`SpeechSource`."""
         return {}
 
-    def attach(self, agent: sf.Agent, deliver: Deliver) -> None:
+    def attach(self, agent: sf.Agent, deliver: Deliver, began: Began) -> None:
         """See :class:`SpeechSource`."""
 
         async def transcribe(ctx: sf.Context, utterance: sf.Utterance) -> None:
+            number = int(utterance.start * 1000)
+            began(ctx.session_id, number, utterance.duration + PAUSE_S)
             text = await self._transcribe(utterance)  # type: ignore[misc]
             if isinstance(text, str) and text.strip():
-                deliver(ctx, Part(ctx.session_id, int(utterance.start * 1000), text, "final"))
+                deliver(ctx, Part(ctx.session_id, number, text, "final"))
             # Returning nothing keeps the runtime from starting a chat reply of its own.
 
         agent.transcriber(transcribe)

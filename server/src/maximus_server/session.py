@@ -7,6 +7,7 @@ the model comparison connect it to a script. Every method runs on one event loop
 from __future__ import annotations
 
 import asyncio
+import math
 from collections.abc import Mapping
 from dataclasses import replace
 from types import MappingProxyType
@@ -25,12 +26,15 @@ from .seeing import Frame
 from .tasks import Task
 
 UNHEARD = "I did not hear all of that. Please say it again."
+#: How soon after a new connection the device repeats the numbers that are still open.
+AGAIN_S = 0.5
 
 
 class LiveSession(Listener):
     """See the module text."""
 
     _resumed: float = -1.0  # when the person last let us go on
+    _back: float = -math.inf  # when the device last came back on a new connection
     _stopped: bool = False  # until the device numbers a new request
     _silence_timer: asyncio.TimerHandle | None = None
     #: Numbers for the device's utterances that were joined to speech that was cut off.
@@ -46,6 +50,11 @@ class LiveSession(Listener):
     def heard(self, update: m.WordUpdate) -> None:
         """Speech that the device recognised, finished or not."""
         speech, name = self._speech, update.utterance
+        if update.epoch is not None:
+            self.adopt_epoch(update.epoch)
+        old = update.epoch is not None and update.epoch < self.epoch
+        if self._is_left_over(name, update.text, old=old):
+            return
         if not self._stopped and update.epoch in (None, self.epoch):
             self._notice_own_silence(name)
             part = self._as_part(update) if name in self._joined else None
@@ -116,6 +125,8 @@ class LiveSession(Listener):
 
     def spoken(self, part: Part) -> None:
         """Speech from the microphone. Parts of one sentence are only ever judged together."""
+        if self._is_left_over(f"{part.source}-{part.number}", part.text):
+            return
         update = m.WordUpdate("", part.text, part.state != "live")
         if part.state not in ("over", "lost") and self._is_noise(part, update):
             blank, part = not plain(part.text), replace(part, text="")
@@ -163,9 +174,7 @@ class LiveSession(Listener):
     def typed(self, typed: m.Typed) -> None:
         """Text typed to Maximus. It counts as a finished sentence that is certainly for us."""
         if self._speech.cut:
-            self._shut(
-                self._speech.name
-            )  # the person goes on in writing. Speech after the gap is still joined
+            self._shut(self._speech.name)  # they go on in writing. Speech after the gap is still joined
             if self._speech.answered(self._now()):
                 self._leave_cut_words()  # this is the answer
         self.counters["typed"] += 1
@@ -259,7 +268,7 @@ class LiveSession(Listener):
             return
         self.adopt_epoch(control.epoch)
         if control.event == "asked":
-            self._asked(control.ask)
+            self._asked(control.ask, control.source)
         elif control.event == "takeover":
             self._paused = True
             self._drop_queue("the person used the computer")
@@ -275,16 +284,18 @@ class LiveSession(Listener):
         else:
             self.forget()
 
-    def _asked(self, number: int | None) -> None:
+    def _asked(self, number: int | None, source: str | None) -> None:
         """A request was opened, by speech whose words are still to come, or by going on after a takeover."""
         if number is None:
             return
         self._stopped = False
-        if self._now() - self._resumed <= 0.2:
+        self._leftovers.numbered(self._now())
+        if source == "resume" or (source is None and self._now() - self._resumed <= 0.2):
             self._resumed = -1.0  # only the first one belongs to that
             self._asks.complete(number)
         else:
-            self._asks.opened(number, self._now())
+            again = self._now() - self._back <= AGAIN_S
+            self._asks.opened(number, self._now(), again=again)
         self._answer_asks()
         self._notice()
         self._poke()  # a step may have waited for the number
@@ -299,6 +310,7 @@ class LiveSession(Listener):
         """The person pressed Stop. The device has already dropped everything; so do we."""
         self.epoch = max(self.epoch, epoch)
         self._stopped = True
+        self._leftovers.stop(self._now(), numbered=self._asks.numbered)
         self._left, self._late = None, frozenset()
         self._ended = self._reply = None
         busy = self.task is not None
@@ -340,7 +352,7 @@ class LiveSession(Listener):
 
     def reconnected(self, runtime: Runtime, hello: m.Hello) -> None:
         """The device is back on a new connection. Anything not answered may or may not have run."""
-        self.runtime = runtime
+        self.runtime, self._back = runtime, self._now()
         self._working = self._checking = self._tidying = False
         self._paused = False  # "resume" may have been lost. The device says it again if the person is busy
         self._turns += 1
@@ -696,7 +708,7 @@ class LiveSession(Listener):
         self._late = self._late - {utterance}
         self.counters["too_late"] += 1
         # The words have no open number, so they cannot name a task of their own. The last one may be over.
-        if (task := self._way_out.named(self.epoch)) is not None:
+        if (task := self._way_out.last_named(self.epoch)) is not None:
             self.runtime.publish(m.SAY, m.say_message(self.epoch, task, m.Reply(UNHEARD)))
 
     def _respond(self, judged: Judgement, update: m.WordUpdate) -> None:

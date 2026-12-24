@@ -211,7 +211,7 @@ class Announcer:
         answers only the words that the model has ``read``: later ones may be for somebody else.
         """
         if self.task is not None and reply.shown:
-            if self._way_out.named(self.epoch) != self.task.id:
+            if not self._way_out.named(self.epoch, self.task.id, self._asks.current):
                 self._asks.accept(read)
                 self._announce(publish, "working", ends=self._asks.closing if last else None)
             self.log.add("said", self.task.id, self.task.rev, shown=reply.shown, spoken=reply.spoken)

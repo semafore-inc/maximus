@@ -15,7 +15,7 @@ from .demo import demo_model
 from .models.vllm import VllmModel
 from .newer import NeedsNewerSemafore
 from .recognisers import recogniser_from
-from .settings import BadSettings, Door, Settings, SpeechSettings
+from .settings import BadSettings, Door, Settings, SpeechSettings, is_only_here
 from .speech import LiveSpeech, SpeechSource, transcriber_of
 
 PORT = 8765
@@ -28,6 +28,8 @@ def speech_from(settings: SpeechSettings | None) -> SpeechSource | None:
         log.info("no speech recogniser is set, so people can only type. MAXIMUS_SPEECH_URL sets one")
         return None
     recogniser = recogniser_from(settings)
+    if settings.is_open_to_others:
+        log.warning("MAXIMUS_SPEECH_URL has no encryption, so others on the way can hear what people say")
     try:
         return LiveSpeech(transcriber_of(recogniser))
     except NeedsNewerSemafore as older:
@@ -64,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
     except BadSettings as bad:
         print(f"maximus-server: {bad}", file=sys.stderr)
         return 2
-    if entry.allow_everyone and not door.is_only_here(host):
+    if entry.allow_everyone and not is_only_here(host):
         log.warning("everybody who can reach this server can use it")
     with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(door.serve(agent, host, port, entry))

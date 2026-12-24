@@ -13,6 +13,7 @@ from .checker import Checker
 from .conversation import Conversation
 from .gate import Gate
 from .joining import OneSpeech
+from .leftovers import Leftovers
 from .models import ActionModel
 from .prompt import ACTION_PROMPT
 from .rules import needs_finished_speech
@@ -61,6 +62,7 @@ class State(Announcer):
     ) -> None:
         super().__init__(runtime, options, epoch)
         self._model = model
+        self._leftovers = Leftovers()
         self._checker = checker or Checker(model)
         self.steps: dict[str, Step] = {}
         self.frames = Frames()

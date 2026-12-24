@@ -14,17 +14,29 @@ from . import messages as m
 from .hearing import Utterance, is_side_talk
 from .joining import Part
 from .noises import adds_nothing, says_nothing_yet, says_the_same
-from .refusals import is_no, is_yes
+from .refusals import is_no, is_yes, negated_verbs
 from .rules import plain
 from .work import Worker
 
 
 class Listener(Worker):
-    """The part of a session that tells next words from noises."""
+    """The part of a session that tells next words from noises, and from words that Stop has ended."""
 
     _others: Mapping[str, float] = MappingProxyType({})  # unfinished talk with somebody else, like ``_open``
     _began: tuple[str, float] = ("", -1.0)  # the newest sentence, and when its first word came
     _whole: tuple[str, float] = ("", -1.0)  # the same for the last one that was heard to its end
+
+    def sound_began(self, source: str, number: int, *, ago: float = 0.0) -> None:
+        """Somebody begins to speak into the microphone. The first word comes later, as a :class:`Part`."""
+        self._leftovers.begins(f"{source}-{number}", self._now() - ago)
+
+    def _is_left_over(self, name: str, text: str, *, old: bool = False) -> bool:
+        """Whether this was being said when the person pressed Stop. Only a "no" in it still counts."""
+        if not self._leftovers.is_one(name, self._now(), old=old):
+            return False
+        self.counters["words_ignored"] += 1
+        self._old_noes = self._old_noes | negated_verbs(text)
+        return True
 
     def _is_noise(self, part: Part | None, update: m.WordUpdate) -> bool:
         """Whether this adds nothing to words whose end is missing. Then it counts as an update without words.

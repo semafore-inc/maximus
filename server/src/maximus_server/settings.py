@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -105,6 +106,22 @@ class SpeechSettings:
             raise BadSettings("MAXIMUS_SPEECH_KEY has characters that no key has")
         return cls(url, model, key, provider or cls.provider)
 
+    @property
+    def is_open_to_others(self) -> bool:
+        """Whether the voice and the key go to another machine without encryption."""
+        parts = urlsplit(self.url)
+        return parts.scheme in ("http", "ws") and not is_only_here(parts.hostname or "")
+
+
+def is_only_here(host: str) -> bool:
+    """Whether only programs on this computer can reach this address."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False  # a name can stand for any address
+
 
 def _check_speech_address(url: str) -> None:
     try:
@@ -114,7 +131,7 @@ def _check_speech_address(url: str) -> None:
         usable = False
     if not usable:
         raise BadSettings("MAXIMUS_SPEECH_URL must be an address that starts with http:// or https://")
-    if parts.username or parts.password or parts.query or parts.fragment:
+    if re.search(r"[?#@\s]", url):
         raise BadSettings(
             "MAXIMUS_SPEECH_URL is only an address. A name, a password or a key does not belong in it. "
             "MAXIMUS_SPEECH_KEY is for the key"
