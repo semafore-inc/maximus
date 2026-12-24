@@ -7,6 +7,9 @@ enum Look {
     static let hot = Color(red: 0.76, green: 0.094, blue: 0.357)
     static let hotText = dynamic(light: NSColor(srgbRed: 0.69, green: 0.08, blue: 0.32, alpha: 1), dark: NSColor(srgbRed: 1, green: 0.55, blue: 0.71, alpha: 1))
     static let ink = Color(red: 0.114, green: 0.122, blue: 0.137)
+    /// The strongest neutral button: dark on light, light on dark.
+    static let strong = dynamic(light: NSColor(srgbRed: 0.114, green: 0.122, blue: 0.137, alpha: 1), dark: NSColor(white: 0.93, alpha: 1))
+    static let onStrong = dynamic(light: .white, dark: NSColor(white: 0.1, alpha: 1))
     static let card = dynamic(light: .white, dark: NSColor(srgbRed: 0.15, green: 0.157, blue: 0.17, alpha: 1))
     static let quiet = dynamic(light: NSColor(white: 0.27, alpha: 1), dark: NSColor(white: 0.78, alpha: 1))
     static let line = dynamic(light: NSColor(white: 0, alpha: 0.14), dark: NSColor(white: 1, alpha: 0.2))
@@ -98,7 +101,7 @@ struct PillButton: ButtonStyle {
             .sized(12, .semibold).lineLimit(1).fixedSize()
             .padding(.horizontal, iconOnly ? 0 : 9)
             .frame(minWidth: 26 * scale, minHeight: 26 * scale)
-            .foregroundStyle(kind == .plain ? Color.primary : .white)
+            .foregroundStyle(kind == .plain ? Color.primary : kind == .dark ? Look.onStrong : .white)
             .background(background.opacity(configuration.isPressed ? 0.7 : 1), in: .rect(cornerRadius: 7))
             .overlay {
                 if kind == .plain && !iconOnly || contrast == .increased {
@@ -111,7 +114,7 @@ struct PillButton: ButtonStyle {
     private var background: Color {
         switch kind {
         case .plain: iconOnly ? .clear : Look.card
-        case .dark: Look.ink
+        case .dark: Look.strong
         case .hot: Look.hot
         }
     }

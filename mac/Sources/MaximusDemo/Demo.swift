@@ -19,7 +19,7 @@ import MaximusStandIn
         server.answersForPerson = answersForPerson
         session = Session(
             core: StandInCore(settings: settings.core), screen: screen, microphone: microphone, targets: computer,
-            input: computer, link: server, clock: clock, destination: "nowhere (practice)", speed: .deliberate)
+            input: computer, link: server, clock: clock, destination: "practice window only", speed: .deliberate)
         server.onPerson = { [weak self] in self?.play($0) }
         server.isAsking = { [weak self] in self?.session.approval != nil }
         session.connect()

@@ -27,6 +27,7 @@ public struct BarView: View {
                 }
             }
             .panelShape()
+            .compositingGroup()
             .shadow(color: .black.opacity(0.22), radius: 7, y: 3)
             if !session.reply.isEmpty, session.approval == nil { replyRow }
             if !session.drawings.isEmpty { drawingsRow }

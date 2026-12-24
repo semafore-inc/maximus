@@ -72,8 +72,8 @@ import SwiftUI
     public func renderAll() {
         for dark in [false, true] {
             let tail = dark ? "-dark" : ""
-            for (name, chapter, ms) in Self.moments { save([bar(chapter, ms, dark)].compactMap { $0 }, as: "bar-\(name)\(tail)") }
-            save([bar("email", 60_000, dark, .larger)].compactMap { $0 }, as: "bar-review-larger-text\(tail)")
+            for (state, chapter) in Self.moments { save([bar(state, chapter, dark)].compactMap { $0 }, as: "bar-\(state)\(tail)") }
+            save([bar(.review, "email", dark, .larger)].compactMap { $0 }, as: "bar-review-larger-text\(tail)")
             for step in SetupStep.allCases {
                 save([draw(SetupView(model: Self.model(), step: step) {}, NSSize(width: 680, height: 420), dark)].compactMap { $0 }, as: "setup-\(step)\(tail)")
             }
@@ -81,9 +81,10 @@ import SwiftUI
         }
     }
 
-    static let moments: [(name: String, chapter: String?, ms: UInt64)] = [
-        ("idle", nil, 0), ("listening", "chart", 1600), ("working", "chart", 2300), ("paused", "takeover", 6200),
-        ("offline", "offline", 1500), ("review", "email", 60_000), ("drawings", "drawings", 5000),
+    /// Each state, and a chapter that reaches it.
+    static let moments: [(state: BarState, chapter: String?)] = [
+        (.idle, nil), (.listening, "chart"), (.working, "chart"), (.paused, "takeover"), (.offline, "offline"),
+        (.review, "email"),
     ]
 
     static func model(clock: ManualClock = ManualClock(), size: TextSize = .standard) -> AppModel {
@@ -94,11 +95,13 @@ import SwiftUI
         }
     }
 
-    private func bar(_ chapter: String?, _ ms: UInt64, _ dark: Bool, _ size: TextSize = .standard) -> NSImage? {
+    private func bar(_ state: BarState, _ chapter: String?, _ dark: Bool, _ size: TextSize = .standard) -> NSImage? {
         let clock = ManualClock()
         let model = Self.model(clock: clock, size: size)
         if let chapter = Story.chapters.first(where: { $0.id == chapter }) { model.demo?.server.play(chapter) }
-        clock.advance(by: ms)
+        for _ in 0..<3000 where model.session.bar != state { clock.advance(by: 20) }
+        // A little later, so that there is something to read.
+        if state == .listening || state == .working { clock.advance(by: 500) }
         return draw(BarRoot(model: model), nil, dark)
     }
 

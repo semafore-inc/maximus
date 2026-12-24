@@ -54,7 +54,7 @@ public struct SetupView: View {
             steps
             VStack(alignment: .leading, spacing: 12) {
                 Text(step.title).sized(19, .semibold).accessibilityAddTraits(.isHeader).accessibilityFocused($onTitle)
-                content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                VStack(alignment: .leading, spacing: 12) { content }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 buttons
             }
             .padding(22)
