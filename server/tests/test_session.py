@@ -31,8 +31,8 @@ def test_a_step_starts_before_the_sentence_ends():
     assert first < 1.0  # the sentence ended at 1.0
     assert s.actions[0]["from_partial"] is True
     assert s.labels == ["Bar"]
-    assert s.states[0] == ("working", 1)
-    assert s.of(m.TASK)[0]["title"] == "turn this"
+    assert s.states[:2] == [("listening", 1), ("working", 1)]
+    assert s.of(m.TASK)[1]["title"] == "turn this"
     assert s.states[-1] == ("done", 1)
     assert s.said == ["It is a bar chart now."]
 
@@ -198,7 +198,8 @@ def test_side_talk_is_left_alone():
     s = play(scene, ["ignore"])
     assert s.actions == []
     assert s.said == []
-    assert set(s.states) == {("ignored", 1)}
+    assert set(s.states) == {("listening", 1), ("ignored", 1)}
+    assert {t["title"] for t in s.of(m.TASK)} == {""}
     assert s.session.task is None
     assert len(s.model.asked) == 1
 
@@ -328,7 +329,7 @@ def test_stop_ends_everything_and_old_messages_are_ignored():
         s.session.typed(m.Typed(1, "from before the stop"))
         await asyncio.sleep(1)
         assert s.actions == []
-        s.type("make it a bar chart")
+        s.session.typed(m.Typed(2, "make it a bar chart", 9))
 
     s = play(scene, [PIE, BAR + "done"], first=0.1)
     assert s.labels == ["Bar"]

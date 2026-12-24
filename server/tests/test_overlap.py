@@ -94,7 +94,7 @@ def test_never_mind_answers_the_request_before_it_too():
         typed(s, "make it a pie chart", 1)
         typed(s, "never mind", 2)
 
-    assert tasks(play(scene, then="wait", seconds=20)) == [("ignored", 1), ("ignored", 2)]
+    assert tasks(play(scene, then="wait", seconds=20)) == [("listening", 1), ("ignored", 1), ("ignored", 2)]
 
 
 def test_side_talk_that_goes_on_stays_ignored():
@@ -479,12 +479,12 @@ def test_words_still_spoken_at_never_mind_get_an_answer_of_their_own(rest):
         s.session.typed(m.Typed(1, "never mind", 2))
         s.ask = 2
         await asyncio.sleep(1)
-        assert answers(s, 1) == ["working"]  # not before the person has finished
+        assert answers(s, 1) == ["listening", "working"]  # not before the person has finished
         await s.say(f"make it a bar {rest}".strip())
 
     s = play(scene, then=BAR + "done", seconds=20)
     assert answers(s, 2)[-1] == "failed"
-    assert answers(s, 1) == ["working", "ignored"]
+    assert answers(s, 1) == ["listening", "working", "ignored"]
 
 
 def test_finished_words_get_no_second_answer():

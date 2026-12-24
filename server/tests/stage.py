@@ -107,7 +107,7 @@ def rule_breaks(events):
             settled |= set(range(ask + 1))
             answered |= {ask}
             running, last_end = None, data
-        elif topic == m.TASK:
+        elif topic == m.TASK and state != "listening":  # which never changes the current task
             if running is not None and running[0] != data["task"] and running[1] not in settled:
                 breaks.append(f"{at:.1f} s: {data['task']} replaces {running[0]}")
             running = (data["task"], ask)

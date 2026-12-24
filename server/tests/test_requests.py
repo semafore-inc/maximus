@@ -77,7 +77,7 @@ def test_the_number_is_repeated_from_the_first_step_on():
         await s.say("make it a bar", "make it a bar chart", "make it a bar chart please", gap=0.4)
 
     s = play(scene, [BAR, "wait"], then="done")
-    assert tasks(s)[0] == ("working", 1)
+    assert tasks(s)[:2] == [("listening", 1), ("working", 1)]
     assert s.actions[0]["ask"] == 1
     assert s.actions[0]["from_partial"]
     assert tasks(s)[-1] == ("done", 1)
@@ -89,7 +89,7 @@ def test_typing_starts_a_request_without_any_speech():
 
     s = play(scene, [BAR + "done"])
     assert s.labels == ["Bar"]
-    assert tasks(s)[0] == ("working", 7)
+    assert tasks(s)[:2] == [("listening", 7), ("working", 7)]
     assert tasks(s)[-1] == ("done", 7)
 
 
@@ -114,8 +114,8 @@ def test_side_talk_is_closed_with_its_number(answers):
         await s.say(words)
 
     s = play(scene, answers)
-    assert tasks(s) == [("ignored", 3)]
-    assert s.of(m.TASK)[0]["title"] == ""  # what was said to someone else is not repeated
+    assert tasks(s) == [("listening", 3)] * len(answers) + [("ignored", 3)]
+    assert {t["title"] for t in s.of(m.TASK)} == {""}  # what was said to someone else is not repeated
 
 
 def test_side_talk_during_work_keeps_the_work():
@@ -156,7 +156,7 @@ def test_work_does_not_take_a_number_before_it_knows_who_the_words_were_for():
         s.model._first = 6  # so slow that the words are answered before it has read them
         await s.say("I like the red one")
         await asyncio.sleep(5)
-        assert tasks(s)[-1] == ("working", 1)
+        assert tasks(s)[-1] == ("listening", 2)  # which claims nothing
 
     s = play(scene, [BAR], then="ignore", obey=False, seconds=20)
     assert ("working", 2) not in tasks(s)
@@ -210,7 +210,7 @@ def test_a_noise_during_work_keeps_the_work():
         asked(s, 2)
 
     s = play(scene, [BAR], obey=False, seconds=9)
-    assert tasks(s) == [("working", 1), ("ignored", 2)]
+    assert tasks(s) == [("listening", 1), ("working", 1), ("ignored", 2)]
     assert len(s.actions) == 1
 
 
@@ -218,7 +218,7 @@ def test_a_slow_model_does_not_leave_the_request_unanswered():
     async def scene(s):
         s.session.typed(m.Typed(1, "make it a bar chart", 1))
         await asyncio.sleep(8)
-        assert tasks(s) == [("working", 1)]  # "listening" would not count as an answer
+        assert tasks(s) == [("listening", 1), ("working", 1)]  # the first does not count as an answer
 
     play(scene, [BAR], first=12)
 
@@ -251,6 +251,7 @@ def test_after_stop_nothing_is_said_about_older_requests():
         asked(s, 1)
         await s.say("make it a", final=False)
         s.session.control(m.Control(2, "stop"))
+        s.events.clear()
         await s.say("make it a bar chart")
         await asyncio.sleep(8)
         assert tasks(s) == []
