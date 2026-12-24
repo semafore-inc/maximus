@@ -188,6 +188,11 @@ def _gives_up(tokens: tuple[str, ...]) -> bool:
     return gave_up
 
 
+def gives_up(text: str) -> bool:
+    """Whether these words are only a "stop", a "never mind" or the like."""
+    return _gives_up(tuple(plain(text).split()))
+
+
 def is_side_talk(text: str) -> bool:
     """Whether these words are plainly for somebody else."""
     return _is_aside(text)

@@ -3,8 +3,8 @@
 semafore has no sign-in of its own. So it listens where only this computer can reach it, and this door listens
 in its place. It reads the first request of a connection. If the token is right, it asks the runtime for a
 session in its own words, and lets the device speak only once that is open: the runtime answers other
-requests too, which are not for outside. Then it reads the name of the new session, because only sessions
-that came this way are served. After that it only carries bytes.
+requests too, which are not for outside. It gives the session a secret name, because only sessions that came
+this way are served, and checks that the runtime took it. After that it only carries bytes.
 """
 
 from __future__ import annotations
@@ -36,6 +36,8 @@ STALLED_SECONDS = 30.0
 CLOSING_SECONDS = 2.0
 #: The only address behind the door that a device needs. The runtime has others, for this computer alone.
 PATH = "/agent"
+#: How the runtime lets whoever stands before it name a session.
+NAME_HEADER = "x-semaphore-resident-session"
 #: Connections that have not shown a token yet. When there are more, the oldest has to go: whoever knows the
 #: token shows it at once.
 STRANGERS = 100
@@ -94,15 +96,16 @@ class _Head:
         asks = self.method == "GET" and upgrade == ["websocket"] and "upgrade" in connection
         return asks and whole and not body
 
-    def for_the_runtime(self) -> bytes:
+    def for_the_runtime(self, name: str) -> bytes:
         """The request that goes on. Nothing of what the device wrote is in it, except the key.
 
         Its other headers stay here. One could name the session of somebody else, and one is the token.
+        ``name`` is the one that the door has chosen.
         """
         (key,) = self.all("sec-websocket-key")
         return (
             f"GET {PATH} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-            f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n\r\n"
+            f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\n{NAME_HEADER}: {name}\r\n\r\n"
         ).encode("ascii")
 
 
@@ -197,15 +200,18 @@ class Doorkeeper:
         what is only for this computer, such as the sessions of others. So nothing of that is passed on.
         """
         inner_reader, inner_writer = await asyncio.open_connection("127.0.0.1", self._port)
-        names: list[str] = []
+        name = self._guests.invite()
 
-        def found(name: str) -> None:
-            names.append(name)
-            self._guests.let_in(name)
+        def found(given: str) -> None:
+            if given != name:
+                log.error(
+                    "this version of semafore does not let the door name a session, so nobody is served"
+                )
+                raise ConnectionError("the session has another name")
 
         early = asyncio.create_task(reader.read(_CHUNK))
         try:
-            inner_writer.write(head.for_the_runtime())
+            inner_writer.write(head.for_the_runtime(name))
             async with contextlib.aclosing(answer_of(inner_reader, found)) as pieces:
                 opened = await _opening(pieces)
                 if early.done():
@@ -220,8 +226,7 @@ class Doorkeeper:
                         _carry_in(early, reader, inner_writer), _carry_out(pieces, inner_reader, writer)
                     )
         finally:
-            for name in names:
-                self._guests.left(name)
+            self._guests.left(name)
             early.cancel()
             await asyncio.gather(early, return_exceptions=True)
             inner_writer.close()
@@ -286,7 +291,7 @@ async def _carry_in(
 async def _carry_out(
     pieces: AsyncGenerator[bytes, None], inner: asyncio.StreamReader, writer: asyncio.StreamWriter
 ) -> None:
-    """What the runtime answers. The device can say nothing in a session before it knows the name."""
+    """What the runtime answers. It ends if the session did not get its name."""
     with contextlib.suppress(OSError):
         async for piece in pieces:
             await _send(writer, piece)
