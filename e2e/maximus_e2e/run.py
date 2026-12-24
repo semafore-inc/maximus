@@ -1,0 +1,160 @@
+"""Runs one story: a Mac, a person and what happens to them. Every run is checked against every rule."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import os
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from . import ROOT, rules
+from .link import Relay
+from .mac import Mac, MacOptions
+from .person import Person
+from .serving import Heard, Server
+from .trace import Entry, Trace
+
+RESULTS = ROOT / "e2e" / "results"
+#: The core gives the app this long to read a control, so nothing should wait longer without a question.
+HANGING_S = 6.5
+
+
+class RuleBroken(AssertionError):
+    """A rule did not hold. The trace was saved."""
+
+    def __init__(self, broken: list[rules.Broken], saved: Path) -> None:
+        super().__init__("\n".join(str(b) for b in broken[:12]) + f"\ntrace: {saved}")
+        self.broken = broken
+        self.rules = {b.rule for b in broken}
+
+
+class Stage:
+    """What a story works with."""
+
+    def __init__(self, server: Server, relay: Relay, mac: Mac) -> None:
+        self.server = server
+        self.relay = relay
+        self.mac = mac
+        self.person = Person(mac)
+        self.trace = mac.trace
+
+    @property
+    def heard(self) -> Heard:
+        """What reached the server."""
+        return self.server.heard
+
+    async def until(self, true: Callable[[], bool], seconds: float = 8.0, what: str = "it") -> None:
+        """Waits for something, and fails when it does not happen."""
+        end = asyncio.get_running_loop().time() + seconds
+        while not true():
+            if asyncio.get_running_loop().time() > end:
+                raise TimeoutError(f"waited {seconds} s for {what}")
+            await asyncio.sleep(0.005)
+
+    async def finished(self, seconds: float = 12.0) -> None:
+        """Waits until the request is closed and nothing is going on."""
+        await self.until(lambda: not self.busy, seconds, "the request to close")
+
+    @property
+    def busy(self) -> bool:
+        """Whether a request is open or an action has no result."""
+        return self.mac.capturing or bool(self.unanswered())
+
+    def unanswered(self) -> set[str]:
+        """Actions that have no result yet."""
+        proposed = {e.data["message"]["id"] for e in self.trace.events("action")}
+        return proposed - {
+            e.data["payload"]["id"] for e in self.trace.effects("send") if e.data["track"] == "maximus.result"
+        }
+
+    def when(self, moment: Callable[[Entry], bool], do: Callable[[], None], delay: float = 0.0) -> None:
+        """Does something once, the first time that an entry matches, or ``delay`` seconds later."""
+
+        def look(entry: Entry) -> None:
+            if moment(entry):
+                self.trace.listeners.remove(look)
+                self.mac.after(delay, do)
+
+        self.trace.listeners.append(look)
+
+    # ---- the network -------------------------------------------------------------------------------
+
+    def cut(self) -> None:
+        """The connection breaks now. The app notices at once, as it does when the socket closes."""
+        self.relay.cut()
+        self.mac.link.lose()
+
+    async def reconnect(self) -> None:
+        """Connects again and waits for the server's answer."""
+        await self.mac.connect()
+        await self.until(lambda: self.mac.resumed is not None, 5, "maximus.ready")
+
+
+Story = Callable[[Stage], Awaitable[None]]
+
+
+@asynccontextmanager
+async def stage(server: Server, options: MacOptions | None = None) -> AsyncIterator[Stage]:
+    """A connected Mac. When the block ends, the person presses Stop and every rule is checked."""
+    relay = Relay(server.url)
+    mac = Mac(await relay.start(), Trace(), options)
+    here = Stage(server, relay, mac)
+    try:
+        await here.reconnect()
+        yield here
+        await _wind_down(here)
+    except (RuleBroken, asyncio.CancelledError):
+        raise
+    except BaseException as error:
+        # A broken rule explains more than the wait that failed because of it.
+        saved = _save(mac.trace)
+        if found := rules.Witness(mac.options.settings).broken or _so_far(mac):
+            raise RuleBroken(found, saved) from error
+        error.add_note(f"trace: {saved}")
+        raise
+    finally:
+        mac.close()
+        with contextlib.suppress(Exception):
+            await relay.close()
+    if found := rules.check(mac.trace, mac.options.settings):
+        raise RuleBroken(found, _save(mac.trace))
+
+
+def _so_far(mac: Mac) -> list[rules.Broken]:
+    witness = rules.Witness(mac.options.settings)
+    for entry in list(mac.trace):
+        witness.follow(entry)
+    return witness.broken
+
+
+async def _wind_down(here: Stage) -> None:
+    """Nothing may be left hanging, and nothing may move after the last Stop."""
+    if here.mac.link.up and here.mac.question is None:
+        await here.until(
+            lambda: not here.unanswered() or here.mac.question is not None,
+            HANGING_S,
+            "a result for every action",
+        )
+    here.person.stop()
+    await asyncio.sleep(0.15)
+
+
+def _save(trace: Trace) -> Path:
+    name = os.environ.get("PYTEST_CURRENT_TEST", "run").split("::")[-1].split(" ")[0]
+    safe = "".join(c if c.isalnum() or c in "-_[]" else "_" for c in name)
+    path = RESULTS / f"{safe}-{os.getpid()}-{id(trace) % 100000}.jsonl"
+    trace.save(path)
+    return path
+
+
+def play(server: Server, story: Story, options: MacOptions | None = None) -> Stage:
+    """Runs a story to its end and returns what is left to look at."""
+
+    async def main() -> Stage:
+        async with stage(server, options) as here:
+            await story(here)
+        return here
+
+    return asyncio.run(main())
