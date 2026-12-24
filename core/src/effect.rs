@@ -28,6 +28,80 @@ impl BarState {
     }
 }
 
+/// Why pictures of the screen are sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    /// Only for what the person asked.
+    Request,
+    /// All the time, because the person chose that.
+    Live,
+}
+
+impl View {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Request => "request",
+            Self::Live => "live",
+        }
+    }
+}
+
+/// Why the live view does not run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Why {
+    Paused,
+    Unavailable,
+    Offline,
+    NotReady,
+    Unsupported,
+    Silent,
+}
+
+impl Why {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Paused => "paused",
+            Self::Unavailable => "unavailable",
+            Self::Offline => "offline",
+            Self::NotReady => "not_ready",
+            Self::Unsupported => "unsupported",
+            Self::Silent => "silent",
+        }
+    }
+
+    fn text(self) -> &'static str {
+        match self {
+            Self::Paused => "Paused. Your screen is not being sent",
+            Self::Unavailable => "The screen is locked or asleep, so it is not being sent",
+            Self::Offline => "No connection. Your screen is not being sent",
+            Self::NotReady => "Getting ready. Your screen is not being sent",
+            Self::Unsupported => "This server has no live view. It sees your screen only while it works on a request",
+            Self::Silent => "The server does not answer, so the live view is off. Ask for something to start it",
+        }
+    }
+}
+
+/// What is sent of the screen, and what the person is told about it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Pictures {
+    /// Not set if nothing is sent.
+    pub view: Option<View>,
+    pub why: Option<Why>,
+    pub place: Option<String>,
+    pub rate: Option<u64>,
+}
+
+impl Pictures {
+    fn text(&self) -> Option<String> {
+        let place = self.place.as_deref().unwrap_or("the Maximus server");
+        match self.view {
+            Some(View::Live) => Some(format!("Your screen is being sent to {place} all the time")),
+            Some(View::Request) => Some(format!("Your screen is being sent to {place} for this request")),
+            None => self.why.map(|why| why.text().to_owned()),
+        }
+    }
+}
+
 pub(crate) fn check_target(action: &Action, number: u64) -> Value {
     let mut effect = json!({
         "effect": "check_target", "id": action.id, "check": number, "display": action.display,
@@ -78,8 +152,21 @@ pub(crate) fn bar(state: BarState, text: &str) -> Value {
     json!({"effect": "bar", "state": state.name(), "text": text})
 }
 
-pub(crate) fn capture(on: bool) -> Value {
-    json!({"effect": "capture", "on": on})
+/// The same effect turns the pictures on and says what to show while they are, so the app cannot do one without the
+/// other.
+pub(crate) fn capture(pictures: &Pictures) -> Value {
+    let mut effect = json!({"effect": "capture", "on": pictures.view.is_some()});
+    let fields = [
+        ("view", pictures.view.map(|view| json!(view.name()))),
+        ("why", pictures.why.map(|why| json!(why.name()))),
+        ("to", pictures.place.as_ref().map(|place| json!(place))),
+        ("rate", pictures.rate.map(|rate| json!(rate))),
+        ("text", pictures.text().map(|text| json!(text))),
+    ];
+    if let Some(all) = effect.as_object_mut() {
+        all.extend(fields.into_iter().filter_map(|(name, value)| Some((name.to_owned(), value?))));
+    }
+    effect
 }
 
 pub(crate) fn send(track: &str, payload: Value) -> Value {
