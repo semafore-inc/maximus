@@ -89,11 +89,22 @@ import SwiftUI
             ("approval-cut-short", draw(ApprovalCard(approval: partly) { _ in }.frame(width: 420).background(Look.card), nil, dark)),
             ("bar-stopped-microphone-on", bar(stopped, dark)),
         ]
+        let links: [(String, LinkState, Bool)] = [
+            ("connected", .connected, true), ("connecting", .connecting, false),
+            ("trying-again", .tryingAgain("The server does not answer"), false),
+            ("refused", .refused("The token was not accepted."), false),
+        ]
+        let connections = links.map { name, state, isUp in
+            let (model, link) = Self.pretendServer()
+            link.onEvent?(.link(state))
+            link.onEvent?(.connection(up: isUp))
+            return ("bar-server-\(name)", bar(model, dark))
+        }
         let larger = [("bar-review-larger-text", bar(Self.model(at: .review, in: "email", size: .larger), dark))]
         let setup = SetupStep.allCases.map { step in
             ("setup-\(step)", draw(SetupView(model: Self.model(), step: step) {}, NSSize(width: 680, height: 420), dark))
         }
-        let settings = [("settings", Self.model()), ("settings-this-computer", Self.pretendLive(core: RustCore()))].map { name, model in
+        let settings = [("settings", Self.model()), ("settings-this-computer", Self.pretendLive(core: RustCore())), ("settings-server", Self.pretendServer().model)].map { name, model in
             (name, draw(SettingsView(model: model), NSSize(width: 560, height: 1500), dark))
         }
         let practice = Self.practiceMoments.map { name, chapter, isReached in
@@ -101,7 +112,7 @@ import SwiftUI
             if chapter == nil { model.demo?.world.press("tab-Sign in") }
             return ("practice-\(name)", draw(PracticeView(model: model), NSSize(width: 980, height: 700), dark))
         }
-        return (bars + extra + larger + setup + settings + practice).compactMap { name, image in image.map { (name, $0) } }
+        return (bars + extra + connections + larger + setup + settings + practice).compactMap { name, image in image.map { (name, $0) } }
     }
 
     /// Each state, and a chapter that reaches it.
@@ -149,6 +160,37 @@ import SwiftUI
         }
         model.useThisComputer(true)
         return model
+    }
+
+    /// Looks as if it was connected to a server. The link in it reaches nothing.
+    static func pretendServer() -> (model: AppModel, link: NoLink) {
+        let clock = ManualClock(), link = NoLink()
+        var settings = AppSettings()
+        settings.destination = .server(address: "maximus.example.com")
+        let model = AppModel(
+            store: MemorySettings(settings), permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: true
+        ) { wish in
+            let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+            return LiveComputer(
+                session: Session(
+                    core: RustCore(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer, input: computer,
+                    link: link, clock: clock, destination: wish.server?.place.words ?? "nowhere"),
+                tryOut: nil, start: {}, end: {})
+        }
+        model.useThisComputer(true)
+        link.onEvent?(.link(.connected))
+        link.onEvent?(.connection(up: true))
+        return (model, link)
+    }
+
+    final class NoLink: ServerLink {
+        var onEvent: ((ServerEvent) -> Void)?
+        func connect() {}
+        func disconnect() {}
+        func send(track: String, payload: JSONValue) {}
+        func send(_ frame: CapturedFrame) {}
+        func send(samples: [Float]) {}
+        func drop(_ why: Dropping) {}
     }
 
     /// Answers as the Rust core does after a fault inside it.

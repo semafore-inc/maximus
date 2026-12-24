@@ -34,6 +34,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public private(set) var isCapturing = false
     public private(set) var atPassword = false
     public private(set) var problem: String?
+    /// How it stands with the server, if there is one.
+    public private(set) var linkState = LinkState.none
     public private(set) var log: [String] = []
     /// The core gave an answer that could not be read. Only a new session with a new core can go on.
     public private(set) var hasFailed = false
@@ -116,7 +118,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public var words: BarWords {
         BarWords(
             state: bar, text: barText, transcript: transcript, microphone: microphone, approval: approval,
-            atPassword: atPassword)
+            atPassword: atPassword, link: linkState)
     }
 
     public var looking: Looking {
@@ -186,6 +188,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func hush() {
         endSpeech()
         voice.shut()
+        link.drop(.stopped)
     }
 
     private func endSpeech() {
@@ -202,12 +205,14 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         guard focused != atPassword else { return }
         atPassword = focused
         if focused {
+            // Before anything else, because dropping can end the connection, and that ends the looking.
+            screen.stop()
             onPassword?()
+            link.drop(.password)
             // The core would send the last place with the next request, also while the password is being typed.
             tell(.pointer(nil, display: 1))
             // Typing that is under way must not go on into it.
             input.releaseAll()
-            if isCapturing { screen.stop() }
             if microphone == .on {
                 microphone = .resting
                 rest()
@@ -219,6 +224,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
                 mic.start()
             }
         }
+    }
+
+    /// The person hid an app. The last picture may still show it, and the pointer may rest on it.
+    public func appsHidden() {
+        link.drop(.appHidden)
+        pointer(at: nil, display: 1)
     }
 
     public func remove(drawing id: String) { drawings.removeAll { $0.id == id } }
@@ -237,10 +248,11 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// Ends everything before the app switches backends or quits.
     public func shutDown() {
-        stop()
-        setMicrophone(on: false)
+        // First, or dropping what waits would make a new connection only to end it.
         link.onEvent = nil
         link.disconnect()
+        stop()
+        setMicrophone(on: false)
     }
 
     // MARK: From the server and the computer
@@ -248,7 +260,11 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func receive(_ event: ServerEvent) {
         switch event {
         case .connection(let up):
-            if !up { endSpeech() }
+            // What is said meanwhile is lost. The rest of that sentence could mean the opposite of the whole one.
+            if !up {
+                endSpeech()
+                voice.shut()
+            }
             tell(.connection(up: up, resume: up ? resumeToken : nil))
         case .ready(let message):
             guard var fields = message.object else { return }
@@ -258,6 +274,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             tell(.task(message))
         case .action(let message): tell(.action(message))
         case .say(let message): tell(.say(message))
+        case .link(let state): if !hasFailed { show(state) }
+        case .problem(let words): problem = words
         case .speech(let state, let text):
             // Since the stop no sound was sent, so words can only be from before it.
             guard microphone == .on, !voice.isShut else { return }
@@ -273,6 +291,18 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         }
     }
 
+    private func show(_ state: LinkState) {
+        guard state != linkState else { return }
+        linkState = state
+        switch state {
+        case .none: break
+        case .connecting: note("Connecting to the server")
+        case .connected: note("Connected to the server")
+        case .tryingAgain(let why): note("No connection. \(why). Trying again")
+        case .refused(let why): note("Not connected. \(why)")
+        }
+    }
+
     private func receive(_ frame: CapturedFrame) {
         guard isCapturing, mayLookAndListen(), !hasFailed else { return }
         tell(.frame(frame.number, display: frame.display))
@@ -285,7 +315,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func receive(samples: [Float]) {
         guard microphone == .on, mayLookAndListen(), !hasFailed else { return }
         let allowed = voice.pass(samples)
-        guard !allowed.isEmpty, bar != .offline else { return }
+        // The same for a sentence that begins without a connection.
+        guard bar != .offline else { return voice.shut() }
+        guard !allowed.isEmpty else { return }
         link.send(samples: allowed)
     }
 
@@ -373,6 +405,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         hasFailed = true
         endEverything()
         link.disconnect()
+        linkState = .none
         note(reason)
     }
 
@@ -548,8 +581,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func capture(_ on: Bool) {
         guard on != isCapturing else { return }
         isCapturing = on
-        guard !atPassword else { return }
-        if on { screen.start() } else { screen.stop() }
+        // Always, also at a password field: the core may end the looking in the middle of pausing it.
+        guard on else {
+            screen.stop()
+            return link.drop(.requestOver)
+        }
+        if !atPassword { screen.start() }
     }
 
     private func letGo() {

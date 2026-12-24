@@ -54,6 +54,9 @@ public enum ServerEvent: Sendable, Equatable {
     case action(JSONValue)
     case say(JSONValue)
     case speech(SpeechState, text: String)
+    case link(LinkState)
+    /// Something that the person should know, in words for them.
+    case problem(String)
 }
 
 @MainActor public protocol ServerLink: AnyObject {
@@ -64,6 +67,9 @@ public enum ServerEvent: Sendable, Equatable {
     func send(track: String, payload: JSONValue)
     func send(_ frame: CapturedFrame)
     func send(samples: [Float])
+    /// What waits to be sent and is not under way yet must never leave. Once it returns, nothing from before may be handed
+    /// on.
+    func drop(_ why: Dropping)
 }
 
 @MainActor public protocol SessionClock: AnyObject {

@@ -20,6 +20,15 @@ import Testing
     }
     func send(_ frame: CapturedFrame) { pictures += 1 }
     func send(samples: [Float]) { self.samples += samples.count }
+    var dropped: [Dropping] = []
+    /// Like a real one that can only take something back by ending the connection.
+    var cutsWhenDropping = false
+    var wasDroppedAfterDisconnect = false
+    func drop(_ why: Dropping) {
+        dropped.append(why)
+        if disconnects > 0 { wasDroppedAfterDisconnect = true }
+        if cutsWhenDropping { onEvent?(.connection(up: false)) }
+    }
 
     func task(epoch: Int = 1, rev: Int = 1, ask: Int = 1, state: String = "working") {
         onEvent?(.task(["v": 1, "epoch": .number(Double(epoch)), "task": "t", "rev": .number(Double(rev)), "ask": .number(Double(ask)), "state": .string(state), "title": "Work"]))
@@ -111,6 +120,129 @@ final class BrokenCore: Core {
             #expect(rig.world.chart != .pie)
             #expect(!rig.session.isCapturing)
         }
+    }
+
+    // MARK: What must not leave any more
+
+    @Test func stopDropsWhatWaits() {
+        let rig = Rig()
+        rig.server.task()
+        rig.server.dropped = []
+        rig.session.stop()
+        #expect(rig.server.dropped.contains(.stopped))
+    }
+
+    /// The core ends everything itself then. No button of the app was pressed.
+    @Test func escapeTwiceDropsWhatWaits() {
+        let rig = Rig()
+        rig.server.task()
+        rig.server.dropped = []
+        rig.session.escape()
+        rig.clock.advance(by: 200)
+        rig.session.escape()
+        #expect(rig.server.dropped.contains(.stopped))
+    }
+
+    @Test func theEndOfLookingDropsThePicture() {
+        let rig = Rig()
+        rig.server.task()
+        #expect(rig.session.isCapturing && !rig.server.dropped.contains(.requestOver))
+        rig.server.task(state: "done")
+        #expect(!rig.session.isCapturing && rig.server.dropped.last == .requestOver)
+    }
+
+    @Test func aPasswordDropsWhatWaitsAlsoWhenOnlyTheSystemNoticedIt() {
+        let rig = Rig()
+        rig.session.passwordField(focused: true)
+        #expect(rig.server.dropped.last == .password)
+        final class Typing { var isPassword = false }
+        let typing = Typing(), server = HostileServer(), screen = FakeScreen()
+        let session = Session(
+            core: RustCore(), screen: screen, microphone: FakeMicrophone(), targets: rig.computer, input: rig.computer,
+            link: server, clock: rig.clock, destination: "test", isTypingPassword: { typing.isPassword })
+        session.connect()
+        session.submit("Please start")
+        let pictures = server.pictures
+        typing.isPassword = true
+        screen.give()
+        #expect(server.dropped.last == .password && server.pictures == pictures)
+    }
+
+    /// The core ends the looking when the connection goes, in the middle of all this.
+    @Test func aPasswordStopsTheScreenAlsoWhenTheConnectionIsCut() {
+        let rig = Rig()
+        rig.server.task()
+        rig.session.setMicrophone(on: true)
+        rig.server.cutsWhenDropping = true
+        #expect(rig.screen.isOn && rig.microphone.isOn)
+        rig.session.passwordField(focused: true)
+        #expect(!rig.screen.isOn && !rig.microphone.isOn)
+        rig.session.passwordField(focused: false)
+        #expect(rig.screen.isOn == rig.session.isCapturing && rig.microphone.isOn)
+    }
+
+    /// "Do not ... delete it" with a hole in it must not become "delete it".
+    @Test func theRestOfASentenceIsNotSentAfterALostConnection() {
+        let rig = Rig()
+        rig.session.setMicrophone(on: true)
+        rig.microphone.hear()
+        #expect(rig.server.samples > 0)
+        rig.server.onEvent?(.connection(up: false))
+        let before = rig.server.samples
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        rig.server.onEvent?(.connection(up: true))
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        #expect(rig.server.samples == before)
+        rig.microphone.hear()
+        #expect(rig.server.samples > before, "a new sentence is heard")
+    }
+
+    /// It was quiet for long enough while there was no connection, and then the person began to speak.
+    @Test func aSentenceThatBeganWithoutAConnectionIsNotSentFromItsMiddle() {
+        let rig = Rig()
+        rig.session.setMicrophone(on: true)
+        rig.server.onEvent?(.connection(up: false))
+        rig.microphone.hear()
+        rig.server.onEvent?(.connection(up: true))
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        #expect(rig.server.samples == 0)
+    }
+
+    @Test func aFailedCoreIsNotConnected() {
+        let broken = Rig(BrokenCore())
+        broken.server.onEvent?(.link(.connected))
+        broken.session.escape()
+        #expect(broken.session.bar == .failed && broken.session.linkState == .none)
+        #expect(LinkState.connected.badge(isPractice: false, bar: .failed) == nil)
+    }
+
+    @Test func quittingMakesNoNewConnection() {
+        let rig = Rig()
+        rig.server.onEvent?(.link(.connected))
+        rig.session.shutDown()
+        #expect(rig.server.disconnects >= 1 && rig.server.dropped.isEmpty == false)
+        #expect(rig.server.wasDroppedAfterDisconnect)
+    }
+
+    @Test func hidingAnAppDropsThePicture() {
+        let rig = Rig()
+        rig.session.appsHidden()
+        #expect(rig.server.dropped.last == .appHidden)
+    }
+
+    @Test func theBarFollowsTheConnection() {
+        let rig = Rig()
+        rig.server.onEvent?(.link(.connected))
+        #expect(rig.session.linkState == .connected && rig.session.words.state != "Trying again")
+        rig.server.onEvent?(.link(.tryingAgain("The server does not answer")))
+        rig.server.onEvent?(.connection(up: false))
+        #expect(rig.session.words.state == "Trying again")
+        #expect(rig.session.log.contains { $0.contains("The server does not answer") })
+        rig.server.onEvent?(.link(.refused("The server did not accept the token.")))
+        #expect(rig.session.words.state == "Not connected")
+        #expect(rig.session.words.headline == "The server did not accept the token.")
+        rig.server.onEvent?(.problem("Too long"))
+        #expect(rig.session.problem == "Too long")
     }
 
     @Test func aClaimedApprovalCountsForNothing() throws {

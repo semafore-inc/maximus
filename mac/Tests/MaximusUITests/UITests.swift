@@ -83,6 +83,7 @@ import Testing
         func send(track: String, payload: JSONValue) { sent.append((track, payload)) }
         func send(_ frame: CapturedFrame) {}
         func send(samples: [Float]) {}
+        func drop(_ why: Dropping) {}
     }
 
     private final class FailingCore: Core {
@@ -243,7 +244,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         Snapshots(folder: folder).renderAll()
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        #expect(files.count == 2 * (Snapshots.moments.count + 3 + SetupStep.allCases.count + 2 + Snapshots.practiceMoments.count))
+        #expect(files.count == 2 * (Snapshots.moments.count + 7 + SetupStep.allCases.count + 3 + Snapshots.practiceMoments.count))
         let different = try Set(files.map { try Data(contentsOf: $0) })
         #expect(different.count == files.count, "every state looks different")
     }
@@ -304,8 +305,8 @@ import Testing
         let clock = clock
         var (started, ended) = (0, 0)
         var hidden: [Set<String>] = []
-        let model = AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, liveObstacle: nil) { settings in
-            #expect(settings.useThisComputer, "the person's yes comes along")
+        let model = AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, liveObstacle: nil) { wish in
+            #expect(wish.settings.useThisComputer, "the person's yes comes along")
             return LiveComputer(
                 session: Demo(clock: clock).session, tryOut: NothingToTry(), start: { started += 1 }, end: { ended += 1 },
                 hide: { hidden.append($0) })

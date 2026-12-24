@@ -132,6 +132,10 @@ public struct BarView: View {
                 Label(words.state, systemImage: words.icon).fontWeight(.semibold)
                     .symbolEffect(.pulse, isActive: session.bar == .working && !calm)
             }
+            if let badge = session.linkState.badge(isPractice: model.demo != nil, bar: session.bar) {
+                Label(badge.words, systemImage: badge.icon).foregroundStyle(Look.quiet).fixedSize()
+                    .help(model.demo != nil ? "This is the practice window. Nothing is sent" : session.linkState.words)
+            }
             Spacer(minLength: 0)
             Label(session.looking.words, systemImage: session.looking.icon)
                 .foregroundStyle(isLooking ? Look.hotText : Look.quiet).truncationMode(.middle)
