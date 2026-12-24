@@ -9,17 +9,20 @@ from __future__ import annotations
 from dataclasses import replace
 
 from . import messages as m
+from .announcer import short_title
 from .conversation import Conversation
 from .hearing import Judgement, Relation
 from .prompt import ACTION_PROMPT
 from .runtime import Runtime
 from .seeing import Frame
 from .tasks import Task
-from .work import Worker, short_title
+from .work import Worker
 
 
 class LiveSession(Worker):
     """See the module text."""
+
+    _resumed = -1.0  # when the person last let us go on
 
     # ---- what the device sends ---------------------------------------------------------------
 
@@ -31,6 +34,9 @@ class LiveSession(Worker):
         """Text typed to Maximus. It counts as a finished sentence that is certainly for us."""
         self.counters["typed"] += 1
         name = f"typed-{self.counters['typed']}"
+        if typed.ask is not None and typed.epoch >= self.epoch:
+            self.adopt_epoch(typed.epoch)
+            self._asks.complete(typed.ask)
         self._take_words(m.WordUpdate(name, typed.text, True, epoch=typed.epoch), typed=True)
 
     def picture(self, frame: Frame) -> None:
@@ -62,9 +68,8 @@ class LiveSession(Worker):
             self.counters["result_ignored"] += 1
             return
         latest = self.frames.latest
-        seen_after = (
-            latest is not None and result.frame is not None and step.frame < latest.number >= result.frame
-        )
+        # The device names the newest picture it had when the step ended. Only a later one shows the effect.
+        seen_after = latest is not None and result.frame is not None and latest.number > result.frame
         self.steps[step.id] = step.ends(
             result.status, self.frames.arrivals, self._now(), seen_after=seen_after
         )
@@ -77,28 +82,58 @@ class LiveSession(Worker):
             return
         self._note_result(self.steps[step.id])
         self._go_on = True
+        self._count_setback(result.status)
         self._maybe_check()
         self._poke()
+
+    def _count_setback(self, status: str) -> None:
+        """Stops a plan whose step did not work, and gives up when nothing works."""
+        if self.task is None or status == "cancelled":
+            return
+        self.task = replace(self.task, setbacks=0 if status == "done" else self.task.setbacks + 1)
+        if status == "done":
+            return
+        self._gate.queue = []
+        if self.task.setbacks >= self.options.max_setbacks:
+            self._give_up("It did not work. Please have a look.", self.runtime.publish)
+        elif self._turn is not None and self._turn.inputs:
+            self._replace_work("step_failed")
 
     def control(self, control: m.Control) -> None:
         """Stop, takeover, resume or clear_memory."""
         if control.event == "stop":
             if control.epoch > self.epoch:
                 self.stop_acting(control.epoch)
-        elif control.epoch < self.epoch:
+            return
+        if control.epoch < self.epoch:
             self.counters["control_ignored"] += 1
+            return
+        self.adopt_epoch(control.epoch)
+        if control.event == "asked":
+            self._asked(control.ask)
         elif control.event == "takeover":
             self._paused = True
             self._gate.queue = []
             self._replace_work("takeover")
         elif control.event == "resume":
             self._paused = False
+            self._resumed = self._now()
             self._look_again()
             self._briefing.note("The person used the computer themselves and gave it back. Look again.")
             self._go_on = self.task is not None
             self._poke()
         else:
             self.forget()
+
+    def _asked(self, number: int | None) -> None:
+        """A request was opened, by speech whose words are still to come, or by going on after a takeover."""
+        if number is None:
+            return
+        if self._now() - self._resumed <= 0.2:
+            self._asks.complete(number)
+        else:
+            self._asks.opened(number, self._now())
+        self._answer_asks()
 
     def adopt_epoch(self, epoch: int) -> None:
         """A higher epoch means that Stop was pressed, even if its own message is still on the way."""
@@ -115,8 +150,9 @@ class LiveSession(Worker):
         if self.task is not None:
             self.log.add("stopped", self.task.id, self.task.rev)
         self._drop_request()
+        self._asks.close()
         self._paused = False
-        self._briefing.note("The person pressed Stop. The earlier request is over.")
+        self._briefing.note("The person pressed Stop. That request is over. Its last step may be half done.")
 
     def stop_talking(self) -> None:
         """Ends spoken output only. The first version does not speak, so there is nothing to end."""
@@ -124,6 +160,9 @@ class LiveSession(Worker):
 
     def forget(self) -> None:
         """Forgets the conversation, the pictures and the log, and ends the request."""
+        if self.task is not None and self.task.announced:
+            self.task = replace(self.task, title="")
+            self._announce(state="ignored")
         self._drop_request()
         self.log.clear()
         self.frames.clear()
@@ -169,16 +208,21 @@ class LiveSession(Worker):
             self.adopt_epoch(update.epoch)
         judged = self._transcript.update(update, active=self.task is not None, typed=typed)
         self._last_words = self._now()
+        if not typed:
+            self._asks.began(update.utterance, self._last_words)
         ended = update.final and self._speaking == update.utterance
         if update.final:
             self._speaking = None if ended else self._speaking
         elif judged.relation is not Relation.ASIDE:
             self._speaking = update.utterance
+        if update.final:
+            self._asks.finished(update.utterance)
         self._respond(judged, update)
         self._release()
         if update.final:
             self._settle()
             self._maybe_check()
+            self._answer_asks()
         self._poke()
 
     def _respond(self, judged: Judgement, update: m.WordUpdate) -> None:
@@ -189,6 +233,7 @@ class LiveSession(Worker):
             return
         if relation is Relation.HOLD:
             self._gate.held_until = self._now() + self.options.hold
+            self._finishing = None
             return
         if relation is Relation.ABANDONED:
             self._abandon()
@@ -227,7 +272,7 @@ class LiveSession(Worker):
         if self.task is None:
             return
         self.log.add("abandoned", self.task.id, self.task.rev)
-        self.task = replace(self.task, rev=self.task.rev + 1, state="listening", title="")
+        self.task = replace(self.task, rev=self.task.rev + 1, state="ignored", title="")
         if self.task.announced:
             self._announce()
         self._drop_request()
@@ -241,5 +286,6 @@ class LiveSession(Worker):
         self._go_on = self._ready = False
         self._speaking = None
         self._transcript.close()
+        self._seen_before = self.frames.arrivals
         self.frames.keep_for_check(set())
         self._replace_work("dropped")

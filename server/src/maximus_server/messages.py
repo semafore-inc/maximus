@@ -25,12 +25,12 @@ WORDS_TRACK = "maximus.words"
 HELLO_TRACK = "maximus.hello"
 SCREEN_TRACK = "screen"
 
-TaskState = Literal["listening", "working", "asking", "done", "failed"]
+TaskState = Literal["listening", "working", "asking", "done", "failed", "ignored"]
 
 DRAW_KINDS = frozenset({"point", "highlight", "circle", "arrow", "note", "clear"})
 INPUT_KINDS = frozenset({"click", "double_click", "right_click", "drag", "scroll", "type", "key", "open_app"})
 STATUSES = frozenset({"done", "denied", "refused", "stale", "cancelled", "failed", "unknown"})
-CONTROLS = frozenset({"stop", "takeover", "resume", "clear_memory"})
+CONTROLS = frozenset({"stop", "takeover", "resume", "clear_memory", "asked"})
 
 MAX_TYPED_CHARS = 8000
 MAX_ID_CHARS = 128
@@ -109,10 +109,11 @@ class Result:
 
 @dataclass(frozen=True)
 class Control:
-    """Stop, takeover, resume or clear_memory."""
+    """Stop, takeover, resume, clear_memory, or asked: a request was opened and has the number ``ask``."""
 
     epoch: int
     event: str
+    ask: int | None = None
 
 
 @dataclass(frozen=True)
@@ -121,6 +122,7 @@ class Typed:
 
     epoch: int
     text: str
+    ask: int | None = None
 
 
 @dataclass(frozen=True)
@@ -196,9 +198,12 @@ class Ids:
 # ---- server to device ------------------------------------------------------------------------
 
 
-def task_message(epoch: int, task: str, rev: int, state: TaskState, title: str) -> dict[str, Any]:
-    """``maximus.task``."""
-    return {"v": VERSION, "epoch": epoch, "task": task, "rev": rev, "state": state, "title": title}
+def task_message(
+    epoch: int, task: str, rev: int, state: TaskState, title: str, ask: int | None = None
+) -> dict[str, Any]:
+    """``maximus.task``. ``ask`` is the newest numbered request that was heard to its end."""
+    message = {"v": VERSION, "epoch": epoch, "task": task, "rev": rev, "state": state, "title": title}
+    return message if ask is None else {**message, "ask": ask}
 
 
 def action_message(
@@ -297,7 +302,8 @@ def parse_result(value: Any) -> Result:
 def parse_control(value: Any) -> Control:
     """``maximus.control``."""
     body, epoch = _envelope(value)
-    return Control(epoch, _one_of(body, "event", CONTROLS))
+    event = _one_of(body, "event", CONTROLS)
+    return Control(epoch, event, _whole(body, "ask") if event == "asked" else None)
 
 
 def parse_typed(value: Any) -> Typed:
@@ -306,7 +312,7 @@ def parse_typed(value: Any) -> Typed:
     text = _text(body)
     if not text:
         raise BadMessage("text is empty")
-    return Typed(epoch, text)
+    return Typed(epoch, text, None if body.get("ask") is None else _whole(body, "ask"))
 
 
 def parse_pointer(value: Any) -> Pointer:

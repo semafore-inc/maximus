@@ -20,6 +20,11 @@ Deliver = Callable[[sf.Context, WordUpdate], None]
 class SpeechSource(Protocol):
     """Turns a session's microphone into words."""
 
+    @property
+    def live(self) -> bool:
+        """Whether words arrive while the person is still speaking."""
+        ...
+
     def attach(self, agent: sf.Agent, deliver: Deliver) -> None:
         """Registers with the agent, and calls ``deliver`` with each update, in order per utterance."""
         ...
@@ -27,6 +32,8 @@ class SpeechSource(Protocol):
 
 class FinishedSpeech:
     """Speech to text with any semafore transcriber. Words arrive after each pause, not during speech."""
+
+    live = False
 
     def __init__(self, transcribe: Callable[[sf.Utterance], object]) -> None:
         """``transcribe`` is the async method of a transcriber, such as ``sf.models.deepgram()``'s."""

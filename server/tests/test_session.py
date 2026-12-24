@@ -142,7 +142,7 @@ def test_giving_up_ends_the_request():
         s.finish(s.actions[0]["id"])
 
     s = play(scene, [PIE], obey=False)
-    assert s.states[-1] == ("listening", 2)
+    assert s.states[-1] == ("ignored", 2)
     assert s.session.task is None
     assert len(s.model.asked) == 1
 
@@ -577,7 +577,7 @@ def test_words_that_turn_out_not_to_be_for_us_end_the_request():
     assert stage.session.task is None
     assert stage.actions == []
     last = stage.of(m.TASK)[-1]
-    assert (last["state"], last["title"]) == ("listening", "")
+    assert (last["state"], last["title"]) == ("ignored", "")
 
 
 def test_an_answer_from_an_old_picture_does_not_repeat_a_finished_step():
