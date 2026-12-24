@@ -27,6 +27,8 @@ public final class StandInCore: Core {
     }
 
     private var epoch = 0
+    private var saidEpoch: Int?
+    private var unreported: [String] = []
     private var task: TaskState?
     private var jobs: [Job] = []
     private var seen: Set<String> = []
@@ -53,6 +55,10 @@ public final class StandInCore: Core {
         guard let event = try? JSONValue(parsing: eventJSON), let name = event["event"]?.string else { return "[]" }
         var out = effects(name, event, now)
         out += startNext(now)
+        if saidEpoch != epoch {
+            saidEpoch = epoch
+            out.append(.epoch(epoch))
+        }
         let bar = barEffect()
         if bar != lastBar, name != "settings" {
             lastBar = bar
@@ -78,7 +84,7 @@ public final class StandInCore: Core {
             guard online, let text = event["text"]?.string else { return [] }
             let on = capturing ? [] : [CoreEffect.capture(on: true)]
             capturing = true
-            return on + [send("maximus.typed", ["text": .string(text)])]
+            return [send("maximus.typed", ["text": .string(text)])] + on
         case "stop": return stop()
         case "escape":
             defer { lastEscape = now }
@@ -86,7 +92,7 @@ public final class StandInCore: Core {
             return stop()
         case "resume": return paused ? resume() : []
         case "approval": return onApproval(event)
-        case "connection": return onConnection(event["up"]?.bool ?? false)
+        case "connection": return onConnection(event["up"]?.bool ?? false, resume: event["resume"])
         case "clear_memory": return [send("maximus.control", ["event": "clear_memory"])]
         case "settings":
             resumeAfter = Self.milliseconds(event["settings"], "resume_after_ms", resumeAfter)
@@ -207,11 +213,18 @@ public final class StandInCore: Core {
         paused && now >= lastInput + resumeAfter ? resume() : []
     }
 
-    private func onConnection(_ up: Bool) -> [CoreEffect] {
-        guard up != online else { return [] }
+    private func onConnection(_ up: Bool, resume: JSONValue?) -> [CoreEffect] {
+        let changed = up != online
         online = up
-        guard !up else { return captureNeeded() }
+        if up {
+            let waiting = unreported.map(JSONValue.string)
+            unreported = []
+            let fields: [String: JSONValue?] = ["waiting": .array(waiting), "resume": resume]
+            return [send("maximus.hello", fields.compactMapValues { $0 })] + captureNeeded()
+        }
+        guard changed else { return [] }
         let hide = hideApprovals()
+        unreported += jobs.map(\.action.id)
         jobs = []
         capturing = false
         return [.releaseAll] + hide + [.capture(on: false)]

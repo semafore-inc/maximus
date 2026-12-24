@@ -26,15 +26,25 @@ struct FixtureTests {
 
     private func replay(_ file: URL, with core: any Core) throws {
         let fixture = try JSONValue(parsing: String(contentsOf: file, encoding: .utf8))
+        var shown: (approval: JSONValue, digest: JSONValue)?
         for (index, step) in (fixture["steps"]?.array ?? []).enumerated() {
-            let event = try #require(step["in"])
+            var fields = try #require(step["in"]?.object)
+            if fields["approval"] == "$approval" { fields["approval"] = shown?.approval }
+            if fields["digest"] == "$digest" { fields["digest"] = shown?.digest }
+            let event = JSONValue.object(fields)
             let at = UInt64(try #require(step["at"]?.number))
             let effects = try #require(JSONValue(parsing: core.handle(event.text, nowMs: at)).array)
             let names = effects.compactMap { $0["effect"]?.string }
             #expect(names.count == effects.count, "every effect has a name")
             _ = try effects.map(CoreEffect.init)
+            if let card = effects.last(where: { $0["effect"] == "approval_show" }) {
+                shown = (try #require(card["approval"]), try #require(card["digest"]))
+            }
+            var rest = names[...]
             for name in step["expect"]?.array?.compactMap(\.string) ?? [] {
-                #expect(names.contains(name), "\(file.lastPathComponent) step \(index) should give \(name), gave \(names)")
+                let place = rest.firstIndex(of: name)
+                #expect(place != nil, "\(file.lastPathComponent) step \(index) should give \(name) in order, gave \(names)")
+                if let place { rest = rest[(place + 1)...] }
             }
             for name in step["never"]?.array?.compactMap(\.string) ?? [] {
                 #expect(!names.contains(name), "\(file.lastPathComponent) step \(index) must not give \(name)")

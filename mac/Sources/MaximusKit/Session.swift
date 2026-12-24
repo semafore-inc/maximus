@@ -45,7 +45,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private let clock: any SessionClock
     @ObservationIgnored private var waiting: [CoreEvent] = []
     @ObservationIgnored private var isHandling = false
-        @ObservationIgnored private var readings: [String: ControlReading] = [:]
+        @ObservationIgnored private var epoch = 0
+    /// Lets a new connection carry on the same task. Treated like a password: in memory only, never logged.
+    @ObservationIgnored private var resumeToken: JSONValue?
+    @ObservationIgnored private var lastPointer: UInt64?
+    @ObservationIgnored private var restingPointer = 0
+    @ObservationIgnored private var readings: [String: ControlReading] = [:]
     /// Goes up whenever everything is let go, so checks and results from before are ignored.
     @ObservationIgnored private var round = 0
 
@@ -168,7 +173,11 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     private func receive(_ event: ServerEvent) {
         switch event {
-        case .connection(let up): tell(.connection(up: up))
+        case .connection(let up): tell(.connection(up: up, resume: up ? resumeToken : nil))
+        case .ready(let message):
+            guard var fields = message.object else { return }
+            resumeToken = fields.removeValue(forKey: "resume")
+            tell(.ready(.object(fields)))
         case .task(let message):
             tell(.task(message))
         case .action(let message): tell(.action(message))
@@ -184,12 +193,45 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func receive(_ frame: CapturedFrame) {
         guard isCapturing, !atPassword, !hasFailed else { return }
         tell(.frame(frame.number, display: frame.display))
+        if frame.display != 1 {
+            sendMarked("maximus.screen", ["frame": .number(Double(frame.number)), "display": .number(Double(frame.display))])
+        }
         link.send(frame)
     }
 
     private func receive(samples: [Float]) {
         guard microphone == .on, bar != .offline else { return }
         link.send(samples: samples)
+    }
+
+    /// Where the person's own pointer is, so the server can tell what "this one" means. At most 20 a second, and
+    /// once more when it comes to rest.
+    public func pointer(at point: ScreenPoint, display: Int) {
+        let now = clock.nowMs
+        restingPointer += 1
+        let mark = restingPointer
+        clock.at(now + 50) { [weak self] in
+            guard let self, restingPointer == mark else { return }
+            sendPointer(point, display, at: now)
+        }
+        guard lastPointer.map({ now >= $0 + 50 }) ?? true else { return }
+        lastPointer = now
+        sendPointer(point, display, at: now)
+    }
+
+    private func sendPointer(_ point: ScreenPoint, _ display: Int, at ms: UInt64) {
+        guard isCapturing, !atPassword, bar != .offline else { return }
+        sendMarked(
+            "maximus.pointer",
+            [
+                "at": .number(Double(ms)), "display": .number(Double(display)), "x": .number(point.x.rounded()),
+                "y": .number(point.y.rounded()),
+            ])
+    }
+
+    /// For the few messages the app writes itself. Everything else comes from the core.
+    private func sendMarked(_ track: String, _ fields: [String: JSONValue]) {
+        link.send(track: track, payload: .object(fields.merging(["v": 1, "epoch": .number(Double(epoch))]) { $1 }))
     }
 
     private func captureFailed(_ reason: String) {
@@ -238,6 +280,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .say(let text): reply = text
         case .capture(let on): capture(on)
         case .send(let track, let payload): link.send(track: track, payload: payload)
+        case .epoch(let number): epoch = number
         case .wake(let at): clock.at(at) { [weak self] in self?.tell(.tick) }
         }
     }

@@ -48,6 +48,7 @@ public struct CapturedFrame: Sendable {
 
 public enum ServerEvent: Sendable, Equatable {
     case connection(up: Bool)
+    case ready(JSONValue)
     case task(JSONValue)
     case action(JSONValue)
     case say(JSONValue)

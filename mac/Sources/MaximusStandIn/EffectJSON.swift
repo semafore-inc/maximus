@@ -23,6 +23,7 @@ extension CoreEffect {
         case .say(let text): ["effect": "say", "text": .string(text)]
         case .capture(let on): ["effect": "capture", "on": .bool(on)]
         case .send(let track, let payload): ["effect": "send", "track": .string(track), "payload": payload]
+        case .epoch(let epoch): ["effect": "epoch", "epoch": .number(Double(epoch))]
         case .wake(let at): ["effect": "wake", "at_ms": .number(Double(at))]
         }
     }

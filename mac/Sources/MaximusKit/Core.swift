@@ -23,7 +23,8 @@ public enum CoreEvent: Sendable, Equatable {
     case typed(String)
     case stop, resume, escape
     case approval(id: String, digest: String, yes: Bool)
-    case connection(up: Bool)
+    case connection(up: Bool, resume: JSONValue? = nil)
+    case ready(JSONValue)
     case settings(JSONValue)
     case clearMemory
     case tick
@@ -53,7 +54,9 @@ public enum CoreEvent: Sendable, Equatable {
         case .escape: ["event": "escape"]
         case .approval(let id, let digest, let yes):
             ["event": "approval", "approval": .string(id), "digest": .string(digest), "yes": .bool(yes)]
-        case .connection(let up): ["event": "connection", "up": .bool(up)]
+        case .connection(let up, let resume):
+            .fields(["event": "connection", "up": .bool(up), "resume": resume])
+        case .ready(let message): ["event": "ready", "message": message]
         case .settings(let settings): ["event": "settings", "settings": settings]
         case .clearMemory: ["event": "clear_memory"]
         case .tick: ["event": "tick"]
@@ -105,6 +108,7 @@ public enum CoreEffect: Sendable, Equatable {
     case capture(on: Bool)
     case send(track: String, payload: JSONValue)
     case wake(atMs: UInt64)
+    case epoch(Int)
 
     public init(_ json: JSONValue) throws {
         func need(_ key: String) throws -> String {
@@ -144,6 +148,9 @@ public enum CoreEffect: Sendable, Equatable {
         case "wake":
             guard let at = json["at_ms"]?.number, at >= 0 else { throw ContractError.missing("at_ms") }
             self = .wake(atMs: UInt64(at))
+        case "epoch":
+            guard let epoch = json["epoch"]?.int else { throw ContractError.missing("epoch") }
+            self = .epoch(epoch)
         case let other: throw ContractError.unknownKind(other)
         }
     }
@@ -162,6 +169,7 @@ public enum CoreEffect: Sendable, Equatable {
         case .capture: "capture"
         case .send: "send"
         case .wake: "wake"
+        case .epoch: "epoch"
         }
     }
 
