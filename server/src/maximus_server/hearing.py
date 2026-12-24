@@ -13,7 +13,7 @@ from difflib import SequenceMatcher
 from enum import Enum
 
 from .messages import Word, WordUpdate
-from .rules import RISKY_VERBS, has_negation, may_limit, plain
+from .rules import RISKY_VERBS, has_negation, may_limit, open_negation, plain
 
 #: How many utterances one request can have. A "don't" must not be forgotten while the work goes on.
 KEEP = 200
@@ -53,6 +53,7 @@ class Utterance:
     words: tuple[Word, ...] = ()
     corrected: bool = False
     stopped_at: int | None = None  # this many of its words belong to a request that is over
+    grown: int = 0  # rises with every change of any utterance, to tell which words are the newest
 
 
 _CUES: tuple[tuple[str, ...], ...] = (
@@ -273,10 +274,17 @@ def _ready(tokens: tuple[str, ...], text: str) -> bool:
     return len(tokens) >= 2 and tokens[-1] not in _DANGLING and not must_finish(text)
 
 
-def _stopped(said: Utterance) -> Utterance:
-    """An utterance that belongs to work that ends now. An unfinished one may go on after that."""
-    so_far = said.stopped_at if said.final else (said.stopped_at or 0) + len(said.text.split())
-    return Utterance(said.id, "", (), True, 0, aside=True, stopped_at=so_far)
+def count_words(words: Iterable[str]) -> int:
+    """How many words these are, however the recogniser writes numbers."""
+    return len(with_digits(tuple(plain(" ".join(words)).split())))
+
+
+def what_follows(words: list[str], count: int) -> str:
+    """What follows the first ``count`` words. A "don't" just before that goes on in what follows."""
+    at = max(i for i in range(len(words) + 1) if count_words(words[:i]) <= count)
+    if not words[at:]:
+        return ""
+    return " ".join(filter(None, (open_negation(" ".join(words[:at])), *words[at:])))
 
 
 class Transcript:
@@ -284,6 +292,14 @@ class Transcript:
 
     def __init__(self) -> None:
         self._utterances: dict[str, Utterance] = {}
+        self._lengths: dict[str, int] = {}  # all words of an utterance, also those from before a stop
+        self._changes = 0
+
+    def _stopped(self, said: Utterance) -> Utterance:
+        """An utterance that belongs to work that ends now. An unfinished one may go on after that."""
+        length = self._lengths.get(said.id, count_words(said.text.split()))
+        so_far = said.stopped_at if said.final else length
+        return Utterance(said.id, "", (), True, 0, aside=True, stopped_at=so_far)
 
     def text(self, utterance: str) -> str:
         """The latest text of one utterance."""
@@ -299,6 +315,11 @@ class Transcript:
         wanted = set(names)
         return [(name, said.text) for name, said in self._utterances.items() if name in wanted]
 
+    def newest_last(self, names: Iterable[str]) -> list[str]:
+        """Those of these utterances that are known, in the order in which they got their last words."""
+        known = [self._utterances[name] for name in names if name in self._utterances]
+        return [said.id for said in sorted(known, key=lambda said: said.grown)]
+
     def mark_aside(self, utterance: str) -> None:
         """Notes that an utterance was not meant for us."""
         if found := self._utterances.get(utterance):
@@ -309,12 +330,12 @@ class Transcript:
 
         Only the number of its words is kept, so that newer ones can be told from them.
         """
-        self._utterances = {name: _stopped(said) for name, said in self._utterances.items()}
+        self._utterances = {name: self._stopped(said) for name, said in self._utterances.items()}
 
     def stop(self, utterance: str) -> None:
         """The same for one utterance."""
         if found := self._utterances.get(utterance):
-            self._utterances = {**self._utterances, utterance: _stopped(found)}
+            self._utterances = {**self._utterances, utterance: self._stopped(found)}
 
     def after_stop(self, update: WordUpdate, *, active: bool) -> WordUpdate | None:
         """What was said since the request ended, in speech that had begun before it did.
@@ -322,9 +343,13 @@ class Transcript:
         ``None`` if that is nothing, or cannot stop or limit newer work. It is not a request of its own.
         """
         old = self._utterances.get(update.utterance)
+        words = update.text.split()
+        if words:
+            lengths = {**self._lengths, update.utterance: count_words(words)}
+            self._lengths = dict(list(lengths.items())[-KEEP:])
         if old is None or old.stopped_at is None:
             return update
-        rest = replace(update, text=" ".join(update.text.split()[old.stopped_at :]), words=())
+        rest = replace(update, text=what_follows(words, old.stopped_at), words=())
         if old.final and not (active and may_limit(rest.text)):
             return None
         if old.final:
@@ -339,6 +364,7 @@ class Transcript:
         if not tokens or (old and old.final):
             return Judgement(Relation.SAME, False)
         relation, handled = self._relate(old, tokens, update, active, typed)
+        self._changes += 1
         self._utterances = {
             **dict(list(self._utterances.items())[-KEEP:]),
             update.utterance: Utterance(
@@ -352,6 +378,7 @@ class Transcript:
                 update.words,
                 relation is Relation.CHANGED or (old is not None and old.corrected),
                 old.stopped_at if old is not None else None,
+                old.grown if old is not None and old.tokens == tokens else self._changes,
             ),
         }
         quiet = relation in (Relation.HOLD, Relation.ASIDE, Relation.ABANDONED)

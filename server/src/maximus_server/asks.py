@@ -1,9 +1,11 @@
 """Which of the person's numbered requests a message belongs to. See "When a request is open" in the contract.
 
-The device gives a number to everything that opens a request. Every task and action names the newest number it
-belongs to, also while the person is still speaking. A number that turns out to be a noise or side talk is
-answered on its own with ``ignored``, and earlier work goes on under its own number. ``done``, ``failed`` and
-``ignored`` may only name a number that was heard to its end.
+The device gives a number to everything that opens a request. Every task and action names the newest
+number it belongs to, also while the person is still speaking. A number that turns out to be a noise or
+side talk is answered on its own with ``ignored``, and earlier work goes on under its own number.
+``ignored`` may only name a number that was heard to its end. The end of work names the newest number
+that it was reported under. If that sentence was never finished, the device settles it once the person
+has stopped speaking.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ class Asks:
     """Matches numbers to utterances. Times are in seconds."""
 
     def __init__(self) -> None:
+        self._used = False  # whether this device numbers its requests at all
         self._reset()
 
     def _reset(self) -> None:
@@ -122,7 +125,17 @@ class Asks:
     def wait_for_number(self, now: float) -> float:
         """How many seconds a step should still wait for the number of the newest words."""
         early = self._unnumbered
-        return max(0.0, early.since + NUMBER_S - now) if early and early.ours is not False else 0.0
+        wait = OVERTAKEN_S if self._used and self.current is None else NUMBER_S
+        return max(0.0, early.since + wait - now) if early and early.ours is not False else 0.0
+
+    def is_hopeless(self, utterances: Iterable[str]) -> bool:
+        """Whether the device would refuse all that comes of these words, because no open number is theirs.
+
+        That happens when speech goes on after Stop, for example. The person has to start again.
+        """
+        names = set(utterances)
+        mine = (n for n, ask in self._numbers.items() if ask.ours or ask.utterance in names)
+        return self._used and self.current is None and all(map(self.is_settled, mine))
 
     # ---- what the person does ----------------------------------------------------------------
 
@@ -153,6 +166,7 @@ class Asks:
     def opened(self, number: int, now: float) -> None:
         """New speech started. Its words come later, or have just begun to."""
         early, self._unnumbered = self._unnumbered, None
+        self._used = True
         if number in self._numbers:
             return
         if early is None or now - early.since > OVERTAKEN_S:
@@ -210,8 +224,13 @@ class Asks:
         if self._unnumbered is not None and self._unnumbered.utterance == utterance:
             self._unnumbered = replace(self._unnumbered, finished=True)
 
+    def without_number(self) -> None:
+        """Something was typed without a number, so this device does not use them."""
+        self._used = False
+
     def complete(self, number: int) -> None:
         """Everything up to this number was heard: it was typed, or needs no words."""
+        self._used = True
         self._numbers = {n: ask for n, ask in self._numbers.items() if n > number or not ask.silent}
         self._put({number: _Ask(0.0, ours=True, over=True)})
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from dataclasses import replace
 
@@ -20,10 +21,11 @@ from .runtime import Publish
 from .seeing import Frame
 from .shorten import shorter
 from .state import Turn
-from .tasks import Step, describe, same_step
+from .tasks import Step, describe, same_place
 
 log = logging.getLogger("maximus.session")
 
+REFUSED = "You said no to that before. Ask for it by its name if you want it now."
 DECIDE = "The person has finished speaking. Go on, or answer ask or done."
 
 
@@ -90,6 +92,11 @@ class Worker(Prover):
                         await self._wake.wait()
                 except TimeoutError:
                     self._release()
+        except Exception:
+            if turn == self._turns:  # a fault of ours. The screen must not stay on because of it
+                self._close_turn()
+                self._fail("Something went wrong here. Please try again.", self.runtime.publish)
+            raise
         finally:
             if turn == self._turns:
                 self._working = False
@@ -123,11 +130,17 @@ class Worker(Prover):
 
         A key or a scroll may come several times in one answer. That is on purpose.
         """
-        if any(same_step(action, waiting) for waiting in turn.queued):
+        if any(same_place(action, waiting) for waiting in turn.queued):
             turn.again = (*turn.again, action)
             return True
         often = action.kind in ("key", "scroll")
-        same = [s for s in self._mine() if same_step(action, s.action)]
+        if not often and any(same_place(action, wrote) for wrote in turn.wrote):
+            turn.twice += 1
+            self._briefing.note(
+                f"not sent: {describe(action)} was twice in one answer. Write it again if one was not enough."
+            )
+            return True
+        same = [s for s in self._mine() if same_place(action, s.action)]
         if any(s.status == "done" and s.id in turn.unseen and not self._shows(s) for s in same):
             self._wait_for_picture(action)
             return True
@@ -143,6 +156,9 @@ class Worker(Prover):
     async def _ask(self, turn: int, publish: Publish) -> None:
         task = self.task
         if task is None:
+            return
+        if not task.announced and self._asks.is_hopeless(task.utterances):
+            self._refuse_unnumbered()
             return
         if self.conversation.tokens > self.options.shorten_now:
             self.conversation = self._shorter()
@@ -173,8 +189,7 @@ class Worker(Prover):
         self.counters["asked"] += 1
         lines = LineAssembler()
         try:
-            stream = self._model.stream(self.conversation, max_tokens=self.options.max_tokens)
-            async with aclosing(stream) as pieces:
+            async with aclosing(self._pieces()) as pieces:
                 async for piece in pieces:
                     if turn != self._turns:
                         return
@@ -198,6 +213,24 @@ class Worker(Prover):
         self._drop(current, "too_long", lines.too_long)
         self._drop(current, "cut_off", lines.cut_off)
         self._after(current)
+
+    async def _pieces(self) -> AsyncGenerator[str | End, None]:
+        """What the model writes. However it breaks or gets stuck, that becomes a ``ModelError``."""
+        stream = self._model.stream(self.conversation, max_tokens=self.options.max_tokens)
+        async with aclosing(stream) as pieces:
+            while True:
+                try:
+                    async with asyncio.timeout(self.options.stalled):
+                        piece = await anext(pieces)
+                except StopAsyncIteration:
+                    return
+                except ModelError:
+                    raise
+                except TimeoutError:
+                    raise ModelError("the model stopped answering") from None
+                except Exception as error:  # its text could hold what the person said
+                    raise ModelError(f"the model client broke: {type(error).__name__}") from None
+                yield piece
 
     def _count_use(self, end: End) -> None:
         self.counters["prompt_tokens"] += end.prompt_tokens or 0
@@ -224,7 +257,7 @@ class Worker(Prover):
         turn.complete = True
         self._close_turn()
         self._change_told = False
-        broken = turn.ended == "done" and bool(turn.blocked or turn.late or turn.dropped)
+        broken = turn.ended == "done" and bool(turn.blocked or turn.late or turn.dropped or turn.twice)
         if turn.ended == "done" and not broken:
             self._take_done(m.Reply(turn.reply))
         nothing = turn.ended is None and not (
@@ -258,12 +291,17 @@ class Worker(Prover):
         """Asks for the missing part of a sentence. :class:`~maximus_server.session.LiveSession` does it."""
         raise NotImplementedError
 
+    def _refuse_unnumbered(self) -> None:
+        """Drops words of no open request. :class:`~maximus_server.session.LiveSession` does it."""
+        raise NotImplementedError
+
     def _keep_named(self, turn: Turn) -> None:
         """Drops the waiting steps that the model did not name again after it had read newer words."""
         dropped = [
             action
             for action, _ in self._gate.queue
-            if any(action is old for old in turn.queued) and not any(same_step(action, a) for a in turn.again)
+            if any(action is old for old in turn.queued)
+            and not any(same_place(action, a) for a in turn.again)
         ]
         self._gate.queue = [q for q in self._gate.queue if not any(q[0] is action for action in dropped)]
         for action in dropped:
@@ -291,7 +329,7 @@ class Worker(Prover):
         """A step of this answer was not sent, so its ``done`` cannot be true."""
         self.counters["done_refused"] += 1
         self._briefing.note("not finished: not every step of that answer was sent.")
-        if turn.blocked or turn.dropped:
+        if turn.blocked or turn.dropped or turn.twice:
             self._try_again()
         else:
             self._go_on = True  # newer words came in between
@@ -328,9 +366,10 @@ class Worker(Prover):
         if self._errors < self.options.max_model_errors:
             self._go_on = True
         else:
-            unclear = "I did not understand that. Please say it another way."
+            unclear = REFUSED if self._told_no else "I did not understand that. Please say it another way."
             self._give_up(
-                "I could not work out the next step." if self._mine() else unclear, self.runtime.publish
+                "I could not work out the next step." if self._mine() and not self._told_no else unclear,
+                self.runtime.publish,
             )
 
     async def _model_failed(self, why: str, publish: Publish) -> None:
@@ -395,7 +434,7 @@ class Worker(Prover):
                 self._announce(publish, state="listening")
         elif verb == "ask":
             self._finishing = self._was_done = None  # not finished after all
-            self._question = True
+            self._question = text
             self._announce(publish, state="asking")
             self._say(m.Reply(text), publish)
         elif verb == "fail":
@@ -415,7 +454,7 @@ class Worker(Prover):
         if task is None:
             return True
         told = [u for u in task.utterances if self._briefing.knows(u)]
-        last = self._transcript.get(told[-1]) if told else None
+        last = self._transcript.get(self._transcript.newest_last(told)[-1]) if told else None
         if last is None or last.typed:
             return False
         if self._briefing.unread(self._transcript, (last.id,)):
@@ -430,6 +469,7 @@ class Worker(Prover):
     def _leave_out(self, utterance: str) -> None:
         """Takes words that were not for us out of the request, and ends it if nothing is left."""
         self._shut(utterance)
+        self._gate.not_for_us(utterance)
         self._briefing.forget_utterance(utterance)
         self._asks.leave_out(utterance)
         if self.task is not None:
@@ -482,6 +522,8 @@ class Worker(Prover):
         else:
             if not action.draws:
                 self._finishing = self._was_done = None  # an earlier "done" did not count on this step
+                turn.wrote = (*turn.wrote, action)
+                self._told_no = False
             if self._gate.must_wait(action, speaking=self._unfinished):
                 self._gate.queue.append((action, frame))
             else:
@@ -510,6 +552,7 @@ class Worker(Prover):
     def _block(self, action: m.Action, reason: str, why: str) -> None:
         self.counters["blocked"] += 1
         self.counters[f"blocked_{reason}"] += 1
+        self._told_no = reason in ("forbidden", "refused")
         self._briefing.note(f"not done: {describe(action)}: {why}.")
 
     def _release(self) -> None:
@@ -538,7 +581,7 @@ class Worker(Prover):
             return
         still_asks = action.draws and self.task.state == "asking"  # a drawing does not answer the question
         if not self.task.announced or not (still_asks or self.task.state == "working"):
-            self._question = False  # it went on without an answer
+            self._question = ""  # it went on without an answer
             self._announce(publish, state="working")
         name = self._ids.action()
         step = Step(name, m.Ids.short(name), self.task.id, self.task.rev, action, frame.number)
@@ -577,6 +620,9 @@ class Worker(Prover):
                 await self._model.warm(shorter)
             except ModelError as error:
                 log.warning("tidy: %s", error)
+                return
+            except Exception as error:
+                log.warning("tidy: the model client broke: %s", type(error).__name__)
                 return
             if self.conversation is old and self._turn is None:
                 self.conversation = shorter

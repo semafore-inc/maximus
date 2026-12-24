@@ -294,7 +294,8 @@ class Prover(State):
         self._failure = None
         self._alone = self._blind = self._silent_checks = 0
         self._said = ()
-        self._must_hear = self._question = False
+        self._must_hear = self._told_no = False
+        self._question = ""
         self._change_told = self._nudged = False
         self._nudge_at = None
         self._errors = 0

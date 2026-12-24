@@ -118,7 +118,8 @@ def test_a_yes_or_naming_the_step_takes_a_no_back(words):
 
 
 def test_okay_is_a_yes_only_after_a_question():
-    assert allows(action(SEND), "okay", asked=True)
+    assert allows(action(SEND), "okay", question="Shall I send it?")
+    assert not allows(action(SEND), "yes", question="Shall I make it formal?")
     assert not allows(action(SEND), "okay")
 
 

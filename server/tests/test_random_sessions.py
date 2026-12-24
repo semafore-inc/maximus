@@ -34,6 +34,7 @@ class Erratic(Stage):
 
     def __init__(self, dice):
         self.dice, self.wrong, self.heard, self.asked_at, self.yes_at = dice, [], {}, -1.0, set()
+        self.unfinished = {}  # sentences that may still go on
         super().__init__(then=self.answer, then_check=self.verdict, first=dice.choice([0.05, 0.4, 1, 2.5]))
         self.sure = dice.random() < 0.3
         stream = self.model.stream
@@ -88,31 +89,43 @@ class Erratic(Stage):
         if may_limit(text) and limits(text) != limits(old):
             at = asyncio.get_running_loop().time()
         self.heard[name] = (at, text)
-        self.session.heard(m.WordUpdate(name, text, final))
+        self.session.heard(m.WordUpdate(name, text, final, epoch=self.session.epoch))
 
-    async def live(self, *, overlap, breaks):
+    async def live(self, *, overlap, breaks, stops):
         dice, name, text, ask = self.dice, None, "", 0
-        control = lambda event, number=None: self.session.control(m.Control(1, event, number))  # noqa: E731
+        control = lambda event, number=None: self.session.control(  # noqa: E731
+            m.Control(self.session.epoch + (event == "stop"), event, number)
+        )
         for turn in range(dice.randint(2, 9)):
             what = dice.random()
             if what < 0.75:
-                if name is None or dice.random() < overlap:
+                if name is not None and dice.random() < overlap / 2:
+                    name = dice.choice(list(self.unfinished))  # an earlier sentence goes on
+                    text = self.unfinished[name]
+                elif name is None or dice.random() < overlap:
                     name, text, ask = f"u{turn}", "", ask + 1
                     control("asked", ask)
                     await asyncio.sleep(0.3)
                 text = f"{text} {dice.choice(WORDS)}".strip()
                 final = dice.random() < 0.45
                 self.hear(name, text, final)
-                name = None if final else name
+                self.unfinished = {**self.unfinished, name: text}
+                if final:
+                    del self.unfinished[name]
+                name = next(reversed(self.unfinished), None)
+                text = self.unfinished.get(name, "")
             elif what < 0.85:
                 ask += 1
-                self.session.typed(m.Typed(1, dice.choice(WORDS), ask))
+                self.session.typed(m.Typed(self.session.epoch, dice.choice(WORDS), ask))
             elif what < 0.9 and breaks:
                 self.session.disconnected()
                 await asyncio.sleep(dice.choice([0.1, 3]))
-                self.session.reconnected(self.runtime, m.Hello(1, None, ()))
+                self.session.reconnected(self.runtime, m.Hello(self.session.epoch, None, ()))
                 self.show()
-            elif what < 0.94:
+            elif what < 0.92 and stops:
+                control(dice.choice(["stop", "clear_memory"]))
+                self.show()
+            elif what < 0.95:
                 control("takeover")
                 await asyncio.sleep(1)
                 ask += 1
@@ -131,12 +144,13 @@ class Erratic(Stage):
         return self.session.task is not None and self.session.task.state != "asking" and not unanswered
 
 
+@pytest.mark.parametrize("stops", [False, True])
 @pytest.mark.parametrize(("overlap", "breaks"), [(0, False), (0.5, False), (0, True), (0.4, True)])
-def test_what_must_hold_in_every_session(overlap, breaks):
+def test_what_must_hold_in_every_session(overlap, breaks, stops):
     async def session(seed):
         stage = Erratic(random.Random(seed))
         stage.show()
-        await stage.live(overlap=overlap, breaks=breaks)
+        await stage.live(overlap=overlap, breaks=breaks, stops=stops)
         await asyncio.sleep(900)
         # Speech that was ignored is answered again after a lost connection.
         wrong = [b for b in rule_breaks(stage.events) if not (breaks and ": ignored for" in b)]

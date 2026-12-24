@@ -99,9 +99,11 @@ Messages between the server and the device follow the [contract](../contract/REA
   the person says next, lets it go on. No timer does, and no list of side-talk phrases. The word list may only add
   caution.
 - **Only the person takes back a "no".** After a refusal on the device, or a "don't", the model cannot propose that step
-  again, whatever it answers. The person has to say yes or name the step again. That "no" also counts in later requests,
-  until the person asks for it or uses `clear_memory`. The quick rules for this read English word by word. They block too
-  much rather than too little, and are only a backstop behind the model and the question on the device.
+  again, whatever it answers. The person has to name the step again, or say yes to a question about it. A yes to
+  another question does not count, and neither do words that were for somebody else. That "no" also counts in later
+  requests, until the person asks for it or uses `clear_memory`. A key such as Return is free again in the next request.
+  The quick rules for this read English word by word. They block too much rather than too little, and are only a
+  backstop behind the model and the question on the device.
 - **Half a sentence never becomes a whole one.** If the end does not come, the server asks for it again. If the words so
   far may have meant "stop", the work waits until the person speaks. What an unfinished sentence named, such as
   deleting, has to be asked for again.
@@ -109,12 +111,17 @@ Messages between the server and the device follow the [contract](../contract/REA
   whole.
 - **Some steps wait for the end of the sentence,** such as sending, closing or deleting, and everything that presses
   Return or Space.
-- **A step is never repeated on a guess.** If it may have run, the server looks at a newer picture first.
+- **A step is never repeated on a guess.** If it may have run, the server looks at a newer picture first. If that does not
+  help, the person can say "again". The same click twice in one answer is sent once, and the model has to look before the
+  second one.
+- **Words without an open number start nothing.** The device would refuse what comes of them, for example when a sentence
+  goes on after Stop. The server asks the person to say it again.
 - **`done` needs proof.** It is said only after the person has finished, and only when a picture taken after the last
-  step shows it. If no step ran, the check looks at the screen as it was and as it is now, and at what the person was
-  told. If a step of that answer was not sent, or a newer one was, its `done` does not count. If the check cannot confirm it, or does not answer, the request
+  step shows it. Pictures that were on their way before the step ended do not count. If no step ran, the check
+  looks at the screen as it was and as it is now, and at what the person was told. If a step of that answer was not sent, or a newer one was, its `done` does not count. If the check cannot confirm it, or does not answer, the request
   ends as `failed`.
-- **Nobody waits for ever.** A finished request gets an answer within seconds, even if the model is slow or unsure. While
+- **Nobody waits for ever.** A finished request gets an answer within seconds, even if the model is slow or unsure. If the
+  model breaks or falls silent, the request ends as `failed`. While
   a request is open, the server says every 15 seconds that it is still there.
 
 ### What it does not do yet
@@ -145,7 +152,7 @@ it is sent.
 The tests in `tests/test_live_speech.py` that need a newer semafore are skipped with 0.1.1, and say so. With any other
 release they fail instead.
 
-`tests/test_random_sessions.py` plays a thousand made-up sessions with an erratic model and an erratic device, and checks
+`tests/test_random_sessions.py` plays two thousand made-up sessions with an erratic model and an erratic device, and checks
 what must hold in all of them.
 
 Most tests run on a clock that jumps ahead, so they are quick and give the same result every time. The ones in

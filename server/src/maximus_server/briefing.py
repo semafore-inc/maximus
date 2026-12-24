@@ -129,5 +129,5 @@ class Briefing:
 
 
 def _heard(transcript: Transcript, utterances: tuple[str, ...]) -> list[Utterance]:
-    found = (transcript.get(name) for name in utterances)
+    found = (transcript.get(name) for name in transcript.newest_last(utterances))
     return [u for u in found if u is not None and not u.aside and u.text]

@@ -45,7 +45,9 @@ class Step:
     status: str = "sent"
     #: Pictures that had arrived when the result came, to tell a newer one apart.
     arrivals: int = 0
-    seen_after: bool = False
+    after: int | None = (
+        None  #: The newest picture that the device had then. Only a later one shows the effect.
+    )
     ended: float = 0.0
     verdict: str | None = None
     overdue: bool = False  #: No newer picture came in time. It is checked as soon as one does.
@@ -56,14 +58,14 @@ class Step:
         """Whether the device still has to say how it ended."""
         return self.status == "sent" and not self.action.draws
 
-    def ends(self, status: str, arrivals: int, now: float, *, seen_after: bool) -> Step:
+    def ends(self, status: str, arrivals: int, now: float, *, after: int | None = None) -> Step:
         """This step with its result."""
         return replace(
             self,
             status=status,
             arrivals=arrivals,
             ended=now,
-            seen_after=seen_after,
+            after=after,
             verdict=None,
             assumed=False,
         )
@@ -89,9 +91,20 @@ def same_step(a: Action, b: Action) -> bool:
         return False
     if (a.dx, a.dy) != (b.dx, b.dy):
         return False
+    if a.x is None and b.x is None:
+        return a.target == b.target  # the same text into another field is another step
+    return near(a, b) or (a.target is not None and a.target == b.target and a.kind != "drag")
+
+
+def same_place(a: Action, b: Action) -> bool:
+    """As :func:`same_step`, but two buttons "Delete" in different places are two steps."""
+    return same_step(a, b) and near(a, b)
+
+
+def near(a: Action, b: Action) -> bool:
+    """Whether two actions begin and end at the same place."""
     pairs = ((a.x, b.x), (a.y, b.y), (a.x2, b.x2), (a.y2, b.y2))
-    near = all(abs((p or 0) - (q or 0)) <= SAME_PLACE for p, q in pairs)
-    return near or (a.target is not None and a.target == b.target and a.kind != "drag")
+    return all(abs((p or 0) - (q or 0)) <= SAME_PLACE for p, q in pairs)
 
 
 @dataclass(frozen=True)

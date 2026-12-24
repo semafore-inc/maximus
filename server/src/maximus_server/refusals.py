@@ -39,7 +39,9 @@ _NO = re.compile(
     r"|(?:i|we) (?:don't|dont|do not) (?:want|like|need)"
     r"|(?<!if )you (?:can't|cannot|can not|don't|dont|do not|won't|will not)"
     r"|(?:must|should|may|shall) not|mustn't|shouldn't|not to|never(?! (?:mind|forget|hesitate)\b)"
-    r"|without|avoid|refrain from|nothing|nobody|no one|none"
+    r"|without|avoid|refrain from|nothing|nobody|no one|none|needn't|no need (?:to|for)"
+    r"|under no (?:circumstances?|conditions?|account)"
+    r"|(?:rather|wish|prefer|prefer that) (?:you|we|they|it) (?:didn't|don't|wouldn't|won't)"
     rf"|(?<!is )(?<!'s )(?<!are )(?<!was )(?<!'re )(?<!i'm )(?<!am )(?<!or )not (?=(?:{_ANY_VERB})\b)"
     r"|(?:stop|quit|no) (?=\w+ing\b)"
     r"|(?:wait|hold off|hold on)(?: \w+){0,2} (?:before|on|with)"
@@ -56,7 +58,16 @@ _EMPTY = frozenset(
 _TURNS = frozenset({"but", "instead"})
 #: The same, but only after a complete thought: "don't close it, just save it", not "what may just delete it".
 _SOFT_TURNS = frozenset({"just", "yes", "yeah", "no", "wait", "actually", "sorry"})
-_COMPLETE = frozenset({"it", "that", "this", "them", "these", "those", "one", "ones", "yet", "now", "please"})
+_COMPLETE = frozenset(
+    {"it", "that", "this", "them", "these", "those", "one", "ones", "yet", "now", "please", "me", "us"}
+)
+#: After one of these, a plain verb starts a new command: "don't delete this one delete that one". Not after
+#: "that", as in "don't press that delete button".
+_CLOSED = frozenset({"it", "one", "ones", "them", "worry"})
+#: "You don't need to ask, just send it."
+_ASKING = frozenset({"ask", "check", "confirm", "wait", "worry", "bother"})
+_WANTS = ("want", "like", "need")
+_OBJECTS = frozenset({"it", "this", "that", "them", "these", "those", "the", "my"})
 #: "Don't let it ...", "don't in this folder ...": the thought is not complete at "it" or at the comma.
 _LEADS_ON = frozenset({"let", "make", "have", "allow", "permit", "get", "help", "try"})
 _CORRECTION = re.compile(r"\b(?:no|wait|actually|sorry|scratch that|i mean)\b")
@@ -72,6 +83,19 @@ _DOUBT = re.compile(
     r"\b(?:\w+n't|dont|not|no|never|none|nothing|nobody|cannot|without|avoid|stop|wait|hold|cancel|forget|hate|"
     r"wrong|leave|nope|nah)\b"
 )
+#: What takes a "no" to one of them back takes it back for all. "Close" is less than "quit".
+_ALIKE = (
+    frozenset({"delete", "remove", "trash", "erase", "discard"}),
+    frozenset({"buy", "pay", "purchase", "order"}),
+    frozenset({"post", "publish"}),
+    frozenset({"quit", "exit"}),
+)
+#: The next word on a control does not happen: "Don't Save", "Stop Sharing", "Cancel Order".
+_UNDOES = frozenset({"don't", "dont", "not", "never", "without", "stop", "cancel"})
+_UNSAVED = re.compile(r"\b(?:don't|dont|do not|without) sav(?:e|ing)\b")
+_KEY_NAMES = {"enter": "return", "escape": "esc"}
+_AGAIN = re.compile(r"\b(?:again|anyway|once more|repeat|retry)\b")
+_BY_THE_WAY = re.compile(r"\b(?:before|after|when|whenever|unless|until)\b")
 #: A sentence is a yes only if it says nothing else.
 _YES = re.compile(
     r"\b(?:yes|yeah|yep|yup|go ahead|do it|do that|do so|try (?:it |that )?again|you (?:can|may))\b"
@@ -104,6 +128,7 @@ class Said:
 
     text: str
     how: How = How.OURS
+    about: str = ""  #: The question that was answered with yes.
 
 
 def _verbs(words: Iterable[str]) -> set[str]:
@@ -128,15 +153,33 @@ def _ends_here(words: list[str], at: int) -> bool:
     return bool(said) and not listed and words[0] not in ("in", "on", "at", "under", "with", "for", "from")
 
 
-def _refused(rest: str) -> tuple[set[str], str]:
-    """What the words after a "do not" refuse, and what follows the refusal."""
+def _starts_anew(words: list[str], at: int, *, wants: bool) -> bool:
+    """Whether a new command starts here, although nobody paused: "I don't need the draft delete it"."""
+    if words[at] not in _VERBS or at == 0:
+        return False
+    if words[at - 1] in _CLOSED or words[at - 1] == "so":  # "nobody answered so send it again"
+        return True
+    tied = any(
+        word in ("to", "or", "and") or word.startswith(("any", "some", "every")) for word in words[:at]
+    )
+    return wants and at > 1 and not tied and words[at + 1 : at + 2] != [] and words[at + 1] in _OBJECTS
+
+
+def _refused(rest: str, *, wants: bool = False) -> tuple[set[str], str]:
+    """What the words after a "do not" refuse, and what follows the refusal.
+
+    ``wants`` is for "I don't want", "I don't need", which refuse a thing or a step.
+    """
     refused: set[str] = set()
     words = rest.split()
     first, before = "", ""
     for at, word in enumerate(words):
         bare = word.rstrip(",")
-        complete = before.rstrip(",") in _COMPLETE and first not in _LEADS_ON
-        if first and (bare in _TURNS or (bare in _SOFT_TURNS and complete)):
+        leads_on = first in _LEADS_ON
+        complete = (before.rstrip(",") in _COMPLETE and not leads_on) or bool(_ASKING & set(words[:at]))
+        if first and (bare in _TURNS or before == "alone" or (bare in _SOFT_TURNS and complete)):
+            return refused, " ".join(words[at:])
+        if first and not leads_on and _starts_anew(words, at, wants=wants):
             return refused, " ".join(words[at:])
         if bare not in _EMPTY:
             refused |= _verbs((bare,)) or (set() if first else {bare})
@@ -163,14 +206,14 @@ def _read(sentence: str, *, question: bool = False) -> tuple[set[str], set[str]]
         rest = text[no.end() :].lstrip(", ")
         following = _NO.search(rest)
         end = following.start() if following else len(rest)
-        found, after = _refused(rest[:end])
+        found, after = _refused(rest[:end], wants=no.group(0).endswith(_WANTS))
         refused |= found
         text = f"{after} {rest[end:]}".strip()
     wanted |= _wanted(plain(text))
     return (set() if question else wanted), refused
 
 
-def _sentences(text: str) -> Iterable[tuple[str, bool]]:
+def _sentences(text: str) -> list[tuple[str, bool]]:
     """Every sentence, and whether it ends with a question mark."""
     parts = [*_SENTENCE.split(text), ""]
     return [(parts[i], "?" in parts[i + 1]) for i in range(0, len(parts) - 1, 2) if parts[i].strip()]
@@ -186,19 +229,37 @@ def negated_verbs(text: str) -> set[str]:
     return set().union(*(_read(sentence)[1] for sentence, _ in _sentences(text)))
 
 
+def _taken_back(wanted: Iterable[str]) -> set[str]:
+    """Every "no" that is over once the person asks for these."""
+    back = set(wanted)
+    for alike in _ALIKE:
+        back |= alike if back & alike else set()
+    return back | ({"close"} if "quit" in back else set())
+
+
+def offered(question: str) -> set[str]:
+    """The verbs that a yes to this question asks for."""
+    sentences = _sentences(question)
+    asked = [sentence for sentence, is_question in sentences if is_question] or [s for s, _ in sentences][-1:]
+    found: set[str] = set()
+    for sentence in asked:
+        found |= _verbs(_BY_THE_WAY.split(plain(sentence))[0].split()) - _read(sentence)[1]
+    return found
+
+
 def still_refused(said: Iterable[Said], before: Iterable[str] = ()) -> frozenset[str]:
     """The verbs that are refused after all of this. A later sentence can take back an earlier "no"."""
     refused = set(before)
     for one in said:
         if one.how is How.YES:
-            refused = set()
+            refused -= _taken_back(offered(one.about))
         for sentence, question in _sentences(one.text):
             wanted, found = _read(sentence, question=question)
             if one.how is How.ASIDE:
                 refused |= found
                 continue
             sends = {"send"} if _ASKS_TO_SEND.search(plain(sentence)) else set()
-            refused = (refused - sends | found) - wanted
+            refused = (refused - sends | found) - _taken_back(wanted)
     return frozenset(refused)
 
 
@@ -215,10 +276,12 @@ def does(action: Action, *, surely: bool = False) -> set[str]:
         return set(_PRESS) if not surely and re.search(r"[\r\n]", action.text or "") else set()
     if action.target is None:
         return set()
-    words = set(plain(action.target.label).split())
-    if words & {"don't", "dont", "not", "never", "without"}:
-        return set()  # a button "Don't Save" does not save
-    return {verb for verb, controls in CONTROL_WORDS.items() if words & controls} | (words & RISKY_VERBS)
+    label = plain(action.target.label)
+    listed = label.split()
+    words = {word for before, word in zip(["", *listed], listed, strict=False) if before not in _UNDOES}
+    unsaved = {"close", "discard"} if _UNSAVED.search(label) else set()
+    done = {verb for verb, controls in CONTROL_WORDS.items() if words & controls}
+    return done | (words & RISKY_VERBS) | unsaved
 
 
 def _keys_do(keys: tuple[str, ...], *, surely: bool) -> set[str]:
@@ -228,7 +291,7 @@ def _keys_do(keys: tuple[str, ...], *, surely: bool) -> set[str]:
     if last in ("enter", "space") and not surely:
         return set(_PRESS)
     verb = KEYS.get(keys) or KEYS.get((*(k for k in held if k not in ("shift", "alt")), last))
-    return {verb} if verb else set()
+    return {verb, "close"} if verb == "quit" else {verb} if verb else set()
 
 
 def forbidden(action: Action, request: str) -> bool:
@@ -246,20 +309,46 @@ def is_yes(words: str, *, asked: bool = False) -> bool:
     return False
 
 
-def allows(action: Action, words: str, *, asked: bool = False) -> bool:
-    """Whether new words of the person take back a "no" to this step: they say yes, or name it again."""
+def _names(action: Action) -> set[str]:
+    """What the person would call the control, the app or the key."""
+    if action.keys is not None:
+        return {*action.keys, *(_KEY_NAMES[key] for key in action.keys if key in _KEY_NAMES)}
+    label = action.target.label if action.target is not None else action.app or ""
+    return {word for word in plain(label).split() if len(word) > 2} - {"the", "and", "for", "with", "your"}
+
+
+def _is_about(question: str, action: Action) -> bool:
+    """Whether a yes to this question is a yes to this step."""
+    named = _names(action) & set(plain(question).split())
+    return bool(named or does(action) & _taken_back(offered(question)) or _AGAIN.search(plain(question)))
+
+
+def allows(action: Action, words: str, *, question: str = "", old: bool = False) -> bool:
+    """Whether new words of the person take back a "no" to this step.
+
+    They name it, or say yes to a ``question`` about it. A yes to nothing in particular is about what was
+    turned down a moment ago, not about an ``old`` step from before that.
+    """
     if forbidden(action, words):
         return False
-    if is_yes(words, asked=asked):
-        return not any(_DOUBT.search(plain(sentence)) for sentence, _ in _sentences(words))
-    label = action.target.label if action.target is not None else action.app or ""
-    names = {word for word in plain(label).split() if len(word) > 2}
-    for sentence, question in _sentences(words):
+    doubt = any(_DOUBT.search(plain(sentence)) for sentence, _ in _sentences(words))
+    meant = _is_about(question, action) if question else not old
+    if meant and not doubt and is_yes(words, asked=bool(question)):
+        return True
+    for sentence, is_question in _sentences(words):
         text = plain(sentence)
-        if question or _QUESTION.search(text) or _DOUBT.search(text):
+        if is_question or _QUESTION.search(text) or _DOUBT.search(text):
             continue
-        if does(action) & _wanted(text) or names & set(text.split()):
+        if does(action) & _taken_back(_wanted(text)) or _names(action) & set(text.split()):
             return True
         if "send" in does(action) and _ASKS_TO_SEND.search(text):
             return True
     return False
+
+
+def repeats(words: str, *, question: str = "") -> bool:
+    """Whether the person wants a step again that may have run already."""
+    if any(_DOUBT.search(plain(sentence)) for sentence, _ in _sentences(words)):
+        return False
+    again = any(_AGAIN.search(plain(s)) and not is_question for s, is_question in _sentences(words))
+    return again or (bool(question) and is_yes(words, asked=True) and bool(_AGAIN.search(plain(question))))

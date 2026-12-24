@@ -45,7 +45,7 @@ class Announcer:
         self._ended: _End | None = None
         self._reply: m.Reply | None = None  # the last one for the current request
         self._old_noes: frozenset[str] = frozenset()  # verbs refused in work that is over
-        self._yeses: frozenset[str] = frozenset()  # utterances that say yes and nothing else
+        self._yeses: dict[str, str] = {}  # utterances that say yes, and to which question
         #: Work that nobody wants any more, but that the device still shows. It could not be ended yet.
         self._left: Task | None = None
         self._shown_ask: int | None = None  # the number that the device last saw with a task
@@ -58,26 +58,37 @@ class Announcer:
         """Everything the person said about the current request."""
         if self.task is None:
             return ""
-        heard = (self._transcript.get(name) for name in self.task.utterances)
+        heard = map(self._transcript.get, self._transcript.newest_last(self.task.utterances))
         return ". ".join(u.text for u in heard if u is not None and not u.aside)
 
     def _refused_verbs(self) -> tuple[frozenset[str], frozenset[str]]:
         """What the person said not to do in this request, and the same with every "no" from earlier work.
 
-        Also in words that the model took for side talk: it may not erase one.
+        Also in words that the model took for side talk: it may not erase one. When two sentences overlap,
+        nobody can tell which words came last, so a "no" counts in either order.
         """
         if self.task is None:
             return frozenset(), self._old_noes
-        aside, yes = set(self.task.noes), self._yeses
-        said = [
-            Said(text, How.ASIDE if name in aside else How.YES if name in yes else How.OURS)
-            for name, text in self._transcript.texts({*self.task.utterances, *aside})
+        names = {*self.task.utterances, *self.task.noes}
+        texts = dict(self._transcript.texts(names))
+        orders = [
+            [self._meant(name, texts[name]) for name in order]
+            for order in (list(texts), self._transcript.newest_last(names))
         ]
-        return still_refused(said), still_refused(said, self._old_noes)
+        now, ever = (
+            frozenset().union(*(still_refused(said, before) for said in orders))
+            for before in (frozenset(), self._old_noes)
+        )
+        return now, ever
+
+    def _meant(self, name: str, text: str) -> Said:
+        if self.task is not None and name in self.task.noes:
+            return Said(text, How.ASIDE)
+        return Said(text, How.YES, self._yeses[name]) if name in self._yeses else Said(text)
 
     def _keep_noes(self) -> None:
         """The work is over. A "no" goes on until the person asks for the same thing."""
-        self._old_noes, self._yeses = self._refused_verbs()[1], frozenset()
+        self._old_noes, self._yeses = self._refused_verbs()[1], {}
 
     def _announce(
         self, publish: Publish | None = None, state: m.TaskState | None = None, *, ends: int | None = None

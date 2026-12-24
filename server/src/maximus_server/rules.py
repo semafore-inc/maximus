@@ -12,7 +12,7 @@ from .messages import Action
 
 #: Verb -> words on a control that carry it out.
 CONTROL_WORDS: dict[str, frozenset[str]] = {
-    "close": frozenset({"close"}),
+    "close": frozenset({"close", "quit", "exit"}),
     "quit": frozenset({"quit", "exit"}),
     "delete": frozenset({"delete", "trash", "remove", "erase", "discard"}),
     "remove": frozenset({"remove", "delete", "trash"}),
@@ -113,11 +113,12 @@ def has_negation(text: str) -> bool:
 #: Words that may stop, limit or change the work. The list may be too long, but not too short: all it does is
 #: make steps wait until the model has read the words.
 _LIMITS = re.compile(
-    r"\b(?:\w+n't|dont|no|not|nope|nah|never|cannot|without|avoid|none|nothing|neither|nor|"
+    r"\b(?:\w+n't|dont|no|not|nope|nah|never|cannot|without|avoid|refrain|none|nothing|nobody|neither|nor|"
     r"stop\w*|wait|hold|hang|pause|cancel\w*|abort|halt|quit|enough|whoa|woah|freeze|undo|revert|"
     r"forget|nevermind|scratch|leave|skip|ignore|careful|slow|slowly|"
     r"only|just|except|unless|until|till|before|instead|rather|but|not yet|later|"
-    r"actually|sorry|oops|wrong|mean|meant|mistake|"
+    r"actually|sorry|w?hoops|oops|wrong|mean|meant|mistake|hate|first|at most|no more than|up to|"
+    r"(?:ask|tell|show|check with) me|let me (?:see|look|check|read)|"
     r"second thought|changed? my mind|drop (?:it|that)|hands off|cease|(?:kill|end) it|knock it off|"
     r"let (?:it be|me think)|nuh|negative|"
     r"(?:go|back|take it|take that) (?:back|off)|let go|"

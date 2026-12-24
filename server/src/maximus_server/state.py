@@ -37,6 +37,8 @@ class Turn:
     shown: int = 0  # drawings and replies
     blocked: int = 0
     late: int = 0  # steps that newer words overtook
+    twice: int = 0  # steps that it wrote more than once
+    wrote: tuple[m.Action, ...] = ()  # steps sent, or waiting to be
     dropped: int = 0
     ignored: bool = False
     ended: str | None = None
@@ -94,7 +96,9 @@ class State(Announcer):
         self._check_timer: asyncio.TimerHandle | None = None
         self._silent_checks = 0  # in a row
         self._said: tuple[str, ...] = ()  # replies shown for this request
-        self._question = False  # the model asked the person something
+        self._question = ""  # what the model asked the person last, until they say something
+        self._told_no = False  # the last step was blocked because the person had said no to it
+        self._past: dict[str, Step] = {}  # steps of work that is over. The person may still say no to one
         #: A sentence that may have said "stop" was cut off. Only the person's next words let the work go on.
         self._must_hear = False
         self._change_told = False
@@ -160,7 +164,10 @@ class State(Announcer):
         )
 
     def _shows(self, step: Step) -> bool:
-        return step.seen_after or self.frames.arrivals > step.arrivals
+        latest = self.frames.latest
+        if step.after is not None:  # pictures from before the step ended may still be on their way
+            return latest is not None and latest.number > step.after
+        return self.frames.arrivals > step.arrivals
 
     def _not_shown(self) -> list[Step]:
         """Steps that ran or may have run, and that no picture shows yet."""

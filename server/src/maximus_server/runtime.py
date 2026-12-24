@@ -65,6 +65,9 @@ class Options:
     check_late: float = 2.0  #: How much longer until a check counts as stuck.
     max_silent_checks: int = 2  #: Checks in a row without an answer before giving up.
     max_model_errors: int = 3
+    stalled: float = (
+        40.0  #: How long the model may stay silent within an answer. Longer than its client waits.
+    )
     max_alone: int = 80  #: Questions to the model without a word from the person before giving up.
     #: Speech that stops without an end counts as cut off after this long, never as finished. semafore needs
     #: up to 10 s to say that the sound has stopped, and that is better news.
