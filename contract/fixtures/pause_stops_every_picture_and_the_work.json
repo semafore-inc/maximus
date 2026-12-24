@@ -1,10 +1,16 @@
 {
  "name": "pause_stops_every_picture_and_the_work",
  "why": "Whoever pauses expects that nothing is sent and nothing happens.",
- "settings": {
-  "view": "live"
- },
  "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "view": "live"
+    }
+   }
+  },
   {
    "at": 0,
    "in": {

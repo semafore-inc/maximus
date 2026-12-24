@@ -1,10 +1,16 @@
 {
  "name": "live_view_alone_starts_nothing",
  "why": "Pictures are no request. Only the person can start work.",
- "settings": {
-  "view": "live"
- },
  "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "view": "live"
+    }
+   }
+  },
   {
    "at": 0,
    "in": {

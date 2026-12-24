@@ -1,10 +1,16 @@
 {
  "name": "live_view_runs_before_between_and_during_requests",
  "why": "The person chose it, so a request neither starts nor ends it.",
- "settings": {
-  "view": "live"
- },
  "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "view": "live"
+    }
+   }
+  },
   {
    "at": 0,
    "in": {

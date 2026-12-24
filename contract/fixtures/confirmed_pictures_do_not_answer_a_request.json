@@ -1,10 +1,16 @@
 {
  "name": "confirmed_pictures_do_not_answer_a_request",
  "why": "Whoever asked still gets their answer in 70 seconds, or the pictures stop.",
- "settings": {
-  "view": "live"
- },
  "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "view": "live"
+    }
+   }
+  },
   {
    "at": 0,
    "in": {

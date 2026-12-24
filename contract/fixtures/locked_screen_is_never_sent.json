@@ -1,10 +1,16 @@
 {
  "name": "locked_screen_is_never_sent",
  "why": "A pause stays a pause when the screen is unlocked again.",
- "settings": {
-  "view": "live"
- },
  "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "view": "live"
+    }
+   }
+  },
   {
    "at": 0,
    "in": {

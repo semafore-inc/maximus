@@ -1,10 +1,16 @@
 {
  "name": "stop_keeps_the_live_view",
  "why": "It ends the task at once. The pictures were not part of the task.",
- "settings": {
-  "view": "live"
- },
  "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "view": "live"
+    }
+   }
+  },
   {
    "at": 0,
    "in": {

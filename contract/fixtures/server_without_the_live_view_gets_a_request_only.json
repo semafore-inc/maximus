@@ -1,10 +1,16 @@
 {
  "name": "server_without_the_live_view_gets_a_request_only",
  "why": "An older server would take the pictures for work, so everything stays as without it.",
- "settings": {
-  "view": "live"
- },
  "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "view": "live"
+    }
+   }
+  },
   {
    "at": 0,
    "in": {

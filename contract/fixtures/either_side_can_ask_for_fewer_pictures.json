@@ -1,11 +1,17 @@
 {
  "name": "either_side_can_ask_for_fewer_pictures",
  "why": "Neither can ask for more than the other allows.",
- "settings": {
-  "view": "live",
-  "live_rate": 8
- },
  "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "view": "live",
+     "live_rate": 8
+    }
+   }
+  },
   {
    "at": 0,
    "in": {

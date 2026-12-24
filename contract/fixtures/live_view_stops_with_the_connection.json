@@ -1,10 +1,16 @@
 {
  "name": "live_view_stops_with_the_connection",
  "why": "The next server first has to say that it knows the live view.",
- "settings": {
-  "view": "live"
- },
  "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "view": "live"
+    }
+   }
+  },
   {
    "at": 0,
    "in": {

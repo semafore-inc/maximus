@@ -1,10 +1,16 @@
 {
  "name": "live_view_stops_when_no_picture_is_confirmed",
  "why": "A server that does not say what it saw may not be there.",
- "settings": {
-  "view": "live"
- },
  "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "view": "live"
+    }
+   }
+  },
   {
    "at": 0,
    "in": {

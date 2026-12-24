@@ -1,10 +1,16 @@
 {
  "name": "only_an_answer_brings_the_live_view_back",
  "why": "After a silence, a noise, a new connection or a picture that was seen shows nothing.",
- "settings": {
-  "view": "live"
- },
  "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "view": "live"
+    }
+   }
+  },
   {
    "at": 0,
    "in": {
