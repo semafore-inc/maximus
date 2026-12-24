@@ -99,9 +99,39 @@ import Testing
     }
 
     #if HAS_CLIENT
+        /// Semafore does not say which grant opened which session, so the app has to, or the service ends the session.
+        @Test func aSessionBehindTheGatewayIsMadeKnownInTime() async throws {
+            let local = try await LocalService(["server": "semafore"])
+            let ada = account(local)
+            await ada.signIn()
+            let link = ServerConnection.semafore(through: ada.entry, clock: SystemClock())
+            var states: [LinkState] = [], ready = 0
+            link.onEvent = { event in
+                switch event {
+                case .link(let state):
+                    states.append(state)
+                    if state == .connected { link.send(track: "maximus.hello", payload: ["v": 1, "epoch": 1]) }
+                case .ready: ready += 1
+                default: break
+                }
+            }
+            link.connect()
+            try await until(10) { ready == 1 }
+            // Long enough for the name to get there.
+            try await Task.sleep(for: .seconds(1))
+            // The time to claim it starts when the service first sees it.
+            try await local.order([:])
+            try await local.order(["later": 35])
+            try await Task.sleep(for: .seconds(1))
+            #expect(states == [.connecting, .connected], "nobody ended it")
+            await ada.signOut()
+            try await until(10) { states.last == .refused(ServiceProblem.signInAgain.words) }
+            link.disconnect()
+        }
+
         /// The real client library and a real server, whose sessions last three seconds here.
         @Test func theConnectionGoesOnWhenASessionIsOver() async throws {
-            let local = try await LocalService(["server": true, "limits": ["seconds": 3]])
+            let local = try await LocalService(["server": "own", "limits": ["seconds": 3]])
             let ada = account(local)
             let link = ServerConnection.semafore(through: ada.entry, clock: SystemClock())
             var states: [LinkState] = [], ready = 0

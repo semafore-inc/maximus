@@ -57,7 +57,7 @@ import os
                 guard let access = entrance?.access ?? fixed else { return }
                 let (session, start) = try await Self.dial(AgentEndpoint(url: access.place.url, grant: access.token?.reveal()))
                 // Even if nobody wants the session any more, because the service counts it.
-                if let entrance { Task { await entrance.opened(Self.name(of: session)) } }
+                if let entrance { Task { await entrance.opened(session.platformSessionID) } }
                 guard try await self?.begin(session, start) == true else { return session.close() }
                 try await Self.read(session.events) { [weak self] in await self?.receive($0) }
             } catch {
@@ -176,9 +176,6 @@ import os
         default: ended(Self.outcome(of: error, hadToken: token != nil))
         }
     }
-
-    /// The platform's name of a session. The client library reads it, but does not hand it on yet.
-    private nonisolated static func name(of session: AgentSession) -> String? { nil }
 
     private func ended(_ outcome: WireEvent) {
         let tell = onEvent

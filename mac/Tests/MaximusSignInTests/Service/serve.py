@@ -1,7 +1,7 @@
 """The real sign-in service for the app's tests, with a made-up identity provider. Nothing leaves this computer.
 
-Its argument is a JSON object: ``limits``, and ``server`` to start a real Maximus server as well. It writes JSON lines:
-first its address, then which sessions it ended. It reads JSON lines: ``open`` a session on the made-up platform, ``block``
+Its argument is a JSON object: ``limits``, and ``server`` to start a real Maximus server as well: ``own``, or
+``semafore`` for one behind the stand-in for Semafore's gateway. It writes JSON lines: first its address, then which sessions it ended. It reads JSON lines: ``open`` a session on the made-up platform, ``block``
 somebody, or move the clock with ``later``. It ends when its input closes, so it never outlives the test that started it.
 """
 
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import uvicorn
 from maximus_signin.keeper import Limits
-from maximus_signin.platforms import Grant, OwnServer
+from maximus_signin.platforms import Grant, OwnServer, Semafore
 from maximus_signin.provider import Provider
 from maximus_signin.service import Service
 from maximus_signin.store import Store
@@ -79,6 +79,22 @@ async def own_server(copies):
     return OwnServer(f"ws://127.0.0.1:{copy.port}/agent", private)
 
 
+async def behind_the_gateway(copies, folder):
+    """The same server, where only the gateway knows the names of the sessions, and tells them to the app."""
+    from rehearsal.gateway import APP, KEYS, ORG, Copy, Gateway
+
+    gateway = Gateway()
+    listening = await gateway.serve()
+    copy = await copies.start()
+    await copy.ready()
+    gateway.copies.append(Copy(copy.port, 1))
+    folder.mkdir()
+    for name, key in KEYS.items():
+        (folder / name).write_text(key)
+    address = gateway.url.replace("http", "ws", 1)
+    return listening, Semafore(gateway.url, address, ORG, APP, folder)
+
+
 async def obey(platform, service, store):
     """Does what the test says, until the test is over."""
     global moved
@@ -95,15 +111,18 @@ async def obey(platform, service, store):
 
 
 async def main():
-    copies = None
+    copies = listening = None
     try:
         with tempfile.TemporaryDirectory() as folder:
             platform = MadeUp()
-            if given.get("server"):
+            if kind := given.get("server"):
                 from rehearsal.copies import Copies
 
                 copies = Copies(None)
-                platform = await own_server(copies)
+                if kind == "semafore":
+                    listening, platform = await behind_the_gateway(copies, Path(folder) / "keys")
+                else:
+                    platform = await own_server(copies)
             identity, app = Identity(), Starlette()
             async with web(identity.app()) as issuer, web(app) as address:
                 identity.issuer = issuer
@@ -119,6 +138,8 @@ async def main():
                     tell(address=address)
                     await obey(platform, service, store)
     finally:
+        if listening:
+            listening.close()
         if copies:
             await copies.close()
 

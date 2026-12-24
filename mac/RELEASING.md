@@ -19,8 +19,8 @@ It needs Rust for both kinds of Mac, once: `rustup target add aarch64-apple-darw
 **Without keys** the image is called `Maximus-<version>-unsigned.dmg` and the script says that it is not signed. It is for your own
 Mac. With only some of the keys the script stops and names the missing ones.
 
-**The hosted Maximus** is offered only if `MaximusSignInAddress` in `App/Info.plist` holds the address of its sign-in service. It is empty now. Read "The hosted
-Maximus" in [README.md](README.md) before you fill it in: with a service that runs on Semafore, sessions do not last yet.
+**The hosted Maximus** is offered only if `MaximusSignInAddress` in `App/Info.plist` holds the address of its sign-in service. It is empty now. See "The hosted
+Maximus" in [README.md](README.md).
 
 **The connection to a server** comes from the client library. Name its folder in `MAXIMUS_CLIENT`, as [README.md](README.md) says. A signed release
 without it is refused, because people could only practise with it. An unsigned image is still made, and the script says what is missing.

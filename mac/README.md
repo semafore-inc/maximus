@@ -113,9 +113,8 @@ export MAXIMUS_SIGN_IN_ADDRESS=https://sign-in.example.com
 scripts/make-app.sh
 ```
 
-**Leave it empty for now if the service runs on Semafore** (`MAXIMUS_SIGNIN_PLATFORM=semafore`). There the app has to tell the service the name of
-each session, and the client library does not hand on that name yet: see `name(of:)` in `SemaforeWire.swift`. Until it does, the service ends each
-session after half a minute, and the app then stops and says that it does not fit the service. With `own` it works.
+If the service runs on Semafore (`MAXIMUS_SIGNIN_PLATFORM=semafore`), the app tells it the name of each session, or the service ends the session after
+half a minute. The client library has that name as `AgentSession.platformSessionID`. An older one without it does not build.
 
 Nobody has to sign in for the practice window, for "This Mac" or for a server of their own. `Sources/MaximusSignIn` does all of it:
 
