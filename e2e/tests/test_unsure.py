@@ -307,12 +307,6 @@ def test_a_picture_from_just_before_the_result_can_prove_the_step(run):
     assert states(here)[-1] == "done"
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    reason="server: a picture from the middle of the typing shows a part of the text. The result names it as one from "
-    "before the end. Without new words the server waits for a newer picture. With new words it asks the model at once, "
-    "on the old one, and the model types the rest a second time",
-)
 def test_new_words_right_after_the_typing_do_not_repeat_its_end(run):
     """The typing lasts longer than the time between two pictures, so one of them shows a part of the text."""
 
