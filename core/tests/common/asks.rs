@@ -1,4 +1,5 @@
-//! A second reading of the rules for `ask`, written from CONTRACT.md alone, without looking at the core or its tests.
+//! A second reading of the rules for `ask`, first written from the contract alone, without looking at the core or its
+//! tests. Change it only to follow the text of the contract, never to follow the core.
 //! It knows which `ask` is settled, whether the request is open, and which accepted steps may still live.
 #![allow(dead_code)]
 
@@ -22,6 +23,8 @@ struct Ask {
     finished: Option<u64>,
     /// The connection that carried it in full, or the last one before it.
     connection: u64,
+    /// The newest `ask` whose end spared it.
+    spared_by: u64,
 }
 
 #[rustfmt::skip]
@@ -88,6 +91,8 @@ impl Asks {
     fn unsettled(&self, ask: u64) -> bool { self.get(ask).is_some_and(|a| !a.settled) }
     /// The `rev` of the current task, if this is its name.
     pub fn current_rev(&self, name: &str) -> Option<u64> { self.task.as_ref().filter(|t| t.name == name).map(|t| t.rev) }
+    /// News of the end of `last` left this `ask` alone before, so it does so again.
+    pub fn is_spared(&self, ask: u64, last: u64) -> bool { ask < last && self.get(ask).is_some_and(|a| a.spared_by >= last) }
     fn end_steps(&mut self, last: u64) { self.steps.values_mut().filter(|s| s.ask <= last).for_each(|s| s.ended = true) }
     fn settle(&mut self, which: impl Fn(u64, &Ask) -> bool) {
         self.asks.iter_mut().zip(1..).for_each(|(a, number)| a.settled = a.settled || which(number, a));
@@ -225,7 +230,7 @@ impl Asks {
         let ask = message["ask"].as_u64().unwrap_or(0);
         let known = ["listening", "working", "asking", "done", "failed", "ignored"].contains(&state);
         let Some(rev) = message["rev"].as_u64().filter(|_| known) else { return };
-        let counts = self.hear(ask, state != "listening", now);
+        let counts = self.hear(ask, !["listening", "ignored"].contains(&state), now);
         let current = self.current_rev(name);
         // The current task may still take away what is older than an `ask` that is already settled.
         let late = current.is_some() && self.get(ask).is_some_and(|a| a.settled);
@@ -236,11 +241,21 @@ impl Asks {
             "done" | "failed" if counts || late => {
                 let higher = if counts { rev } else { 0 };
                 self.raise_rev(name, higher);
+                let spared: Vec<u64> = (1..ask).filter(|n| self.is_spared(*n, ask)).collect();
+                self.steps
+                    .values_mut()
+                    .filter(|s| s.ask <= ask && !spared.contains(&s.ask))
+                    .for_each(|s| s.ended = true);
                 if self.speaking == Some(ask) {
-                    self.end_steps(ask);
                     self.held = Some(ask);
                 } else {
-                    self.settle(|n, _| n <= ask);
+                    // Earlier words that are still being spoken are spared, and need an answer of their own.
+                    for (a, _) in self.asks.iter_mut().zip(1..).filter(|(a, n)| *n < ask && a.spared_by < ask) {
+                        if !a.settled && a.finished.is_none() {
+                            (a.answered, a.spared_by) = (false, ask);
+                        }
+                    }
+                    self.settle(|n, a| n <= ask && !(n < ask && a.spared_by >= ask));
                 }
             }
             _ => {}

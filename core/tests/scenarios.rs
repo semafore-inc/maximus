@@ -573,6 +573,17 @@ fn an_approval_names_a_scroll() {
 }
 
 #[test]
+fn a_scroll_goes_one_display_at_most() {
+    for (name, distance, fits) in
+        [("dx", 1000.0, true), ("dy", -1000.0, true), ("dx", 1000.5, false), ("dy", -1001.0, false)]
+    {
+        let effects = App::working().act("a", json!({"kind":"scroll",name:distance}));
+        assert_eq!(has(&effects, "check_target"), fits, "{name} {distance}");
+        assert_eq!(results(&effects).len(), usize::from(!fits));
+    }
+}
+
+#[test]
 fn a_takeover_ends_for_the_server_when_the_connection_drops() {
     let mut app = App::working();
     app.act("a", json!({}));

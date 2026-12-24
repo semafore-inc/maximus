@@ -447,3 +447,166 @@ fn the_server_learns_where_the_pointer_already_was() {
         assert!(told(&app.typed("this one")).is_none(), "{hidden}");
     }
 }
+
+/// The state and the text of the bar, if it changed.
+fn bar(effects: &[Value]) -> Option<(String, String)> {
+    let text = |bar: &Value, name: &str| bar[name].as_str().unwrap().to_owned();
+    find(effects, "bar").map(|bar| (text(bar, "state"), text(bar, "text")))
+}
+
+#[test]
+fn the_bar_shows_work_once_the_server_understood() {
+    let mut app = App::working();
+    noise(&mut app);
+    assert_eq!(bar(&task_for(&mut app, "t", 1, json!(2), "listening")).unwrap().0, "listening");
+    assert_eq!(bar(&task_for(&mut app, "t", 1, json!(2), "working")).unwrap().0, "working");
+}
+
+#[test]
+fn a_finished_task_is_not_shown_as_work_while_a_newer_request_waits() {
+    let mut app = App::working();
+    app.typed("two");
+    let effects = task_for(&mut app, "t", 1, json!(1), "done");
+    assert_eq!(bar(&effects).unwrap().0, "idle");
+    assert!(!has(&effects, "capture"));
+    // So the person's own input is no takeover.
+    assert!(common::controls(&app.send(json!({"event":"user_input","source":"mouse"}))).is_empty());
+}
+
+#[test]
+fn stop_also_ends_the_advice_to_ask_again() {
+    let mut app = App::working();
+    app.now += 60_000;
+    assert!(bar(&app.event("tick")).unwrap().1.contains("ask again"));
+    assert_eq!(bar(&app.event("stop")).unwrap().1, "");
+    assert!(bar(&app.event("tick")).is_none());
+}
+
+#[test]
+fn a_finish_counts_when_its_words_are_lost() {
+    // The text goes to the new server in full, but the start of the words does not.
+    let mut app = App::new();
+    app.send(json!({"event":"connection","up":false}));
+    app.typed("one");
+    app.send(json!({"event":"speech","state":"started"}));
+    app.send(json!({"event":"connection","up":true}));
+    assert!(!has(&task_for(&mut app, "t", 1, json!(2), "done"), "capture"));
+    let effects = app.send(json!({"event":"ready","message":{"v":1,"resumed":false}}));
+    assert!(screen_goes_off(&effects));
+}
+
+#[test]
+fn ignored_says_nothing_about_an_earlier_request() {
+    let mut app = App::new();
+    app.typed("please");
+    noise(&mut app);
+    let typed_at = 1;
+    task_for(&mut app, "n", 1, json!(2), "ignored");
+    assert!(!screen_goes_off(&app.at(typed_at + 9_999, json!({"event":"tick"}))));
+    assert!(screen_goes_off(&app.at(typed_at + 10_000, json!({"event":"tick"}))));
+}
+
+#[test]
+fn done_for_typed_text_settles_only_words_that_are_finished() {
+    // 1 is finished, 2 is still being spoken, 3 is typed.
+    let mut app = App::working();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.typed("never mind");
+    app.act("a", json!({"ask":1}));
+    app.act("b", json!({"ask":2}));
+    let effects = task_for(&mut app, "t", 1, json!(3), "done");
+    let cancelled = |id| ended(id, "cancelled", "task_finished");
+    assert_eq!(results(&effects), [cancelled("a"), cancelled("b")]);
+    assert!(!screen_goes_off(&effects));
+    assert_eq!(results(&app.act("c", json!({"ask":1}))), [ended("c", "stale", "old_request")]);
+    // The rest of the sentence can still bring work, also under the same task.
+    assert!(has(&app.act("d", json!({"ask":2})), "check_target"));
+    // The step was planned after the news, so an older request that ends does not touch it.
+    assert!(results(&task_for(&mut app, "t", 1, json!(1), "done")).is_empty());
+    app.send(json!({"event":"speech","state":"ended"}));
+    assert!(screen_goes_off(&task_for(&mut app, "t", 1, json!(2), "done")));
+}
+
+#[test]
+fn a_step_under_way_for_spared_words_is_let_go() {
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.task(1, 1, "working");
+    app.act("a", json!({"kind":"type","text":"x".repeat(20_000)}));
+    app.seen("a", "Title", json!({"role":"text field"}));
+    app.now += 400;
+    app.event("tick");
+    assert!(has(&app.seen("a", "Title", json!({"role":"text field"})), "perform"));
+    app.typed("never mind");
+    let effects = task_for(&mut app, "t", 1, json!(2), "failed");
+    assert!(has(&effects, "release_all") && !screen_goes_off(&effects));
+}
+
+#[test]
+fn a_finish_that_waits_survives_the_end_of_a_newer_request() {
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.task(1, 1, "working");
+    task_for(&mut app, "t", 1, json!(1), "done");
+    app.typed("and this");
+    assert!(!screen_goes_off(&task_for(&mut app, "t", 1, json!(2), "done")));
+    assert!(screen_goes_off(&app.send(json!({"event":"speech","state":"ended"}))));
+}
+
+#[test]
+fn spared_words_are_not_settled_by_the_same_news_again() {
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.task(1, 1, "working");
+    app.typed("use blue");
+    task_for(&mut app, "t", 1, json!(2), "done");
+    app.act("a", json!({"ask":1,"clause_clear":true}));
+    // Again while they speak, and again after that.
+    assert!(results(&task_for(&mut app, "t", 1, json!(2), "done")).is_empty());
+    app.send(json!({"event":"speech","state":"ended"}));
+    let effects = task_for(&mut app, "t", 1, json!(2), "failed");
+    assert!(results(&effects).is_empty() && !screen_goes_off(&effects));
+    // The end of a newer request covers them, now that they are finished.
+    app.typed("never mind");
+    let effects = task_for(&mut app, "t", 1, json!(3), "done");
+    assert_eq!(results(&effects), [ended("a", "cancelled", "task_finished")]);
+    assert!(screen_goes_off(&effects));
+}
+
+#[test]
+fn an_older_end_does_not_take_the_answer_of_newer_words() {
+    let mut app = App::working();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.task(1, 1, "working");
+    task_for(&mut app, "t", 1, json!(1), "done");
+    app.send(json!({"event":"speech","state":"ended"}));
+    app.now += 20_000;
+    assert!(!screen_goes_off(&app.event("tick")));
+}
+
+#[test]
+fn the_task_of_spared_words_goes_on_when_the_same_news_comes_again() {
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.typed("use blue");
+    task_for(&mut app, "t", 1, json!(2), "done");
+    app.send(json!({"event":"speech","state":"ended"}));
+    task_for(&mut app, "t", 1, json!(1), "working");
+    assert!(!has(&task_for(&mut app, "t", 1, json!(2), "done"), "bar"));
+    // There is still work that the person can take over.
+    let effects = app.send(json!({"event":"user_input","source":"mouse"}));
+    assert_eq!(common::controls(&effects), [("takeover".into(), 1)]);
+}
+
+#[test]
+fn the_same_news_does_not_take_the_answer_of_spared_words() {
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.typed("use blue");
+    task_for(&mut app, "t", 1, json!(2), "done");
+    task_for(&mut app, "t", 1, json!(1), "working");
+    task_for(&mut app, "t", 1, json!(2), "done");
+    app.send(json!({"event":"speech","state":"ended"}));
+    app.now += 20_000;
+    assert!(!screen_goes_off(&app.event("tick")));
+}

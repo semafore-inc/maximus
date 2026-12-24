@@ -42,6 +42,9 @@ struct Witness {
     /// The request of every proposed step, and the steps that a `done` or `failed` covered.
     proposed: HashMap<String, u64>,
     covered: HashSet<String>,
+    /// What each question showed, and what got a no since the newest request.
+    shown: HashMap<String, Value>,
+    denied: Vec<Value>,
 }
 
 impl Witness {
@@ -61,6 +64,8 @@ impl Witness {
             seeing: false,
             proposed: HashMap::new(),
             covered: HashSet::new(),
+            shown: HashMap::new(),
+            denied: Vec::new(),
         }
     }
 
@@ -81,13 +86,18 @@ impl Witness {
             && current.is_some_and(|rev| number("rev") >= rev)
         {
             let last = number("ask");
-            self.covered.extend(self.proposed.iter().filter(|(_, ask)| **ask <= last).map(|(id, _)| id.clone()));
+            let covers = |ask: u64| ask <= last && !self.asks.is_spared(ask, last);
+            self.covered.extend(self.proposed.iter().filter(|(_, ask)| covers(**ask)).map(|(id, _)| id.clone()));
         }
     }
 
     fn before(&mut self, event: &Value, now: u64) {
         self.remember_the_end(event);
+        let newest = self.asks.newest();
         self.asks.before(event, now);
+        if self.asks.newest() != newest {
+            self.denied.clear();
+        }
         match event["event"].as_str().unwrap() {
             "stop" | "resume" => self.last_input = None,
             "speech" if event["state"] == "started" => self.agreed.clear(),
@@ -110,6 +120,30 @@ impl Witness {
         }
     }
 
+    /// Whoever said no is not asked the same again. Nothing else is turned down for it.
+    fn check_the_noes(&mut self, event: &Value, effect: &Value) -> Result<(), TestCaseError> {
+        let result = &effect["payload"];
+        if effect["effect"] == "approval_show" {
+            let mut details = effect["details"].as_array().unwrap().clone();
+            details.retain(|row| row["name"] != "Careful");
+            let shown = json!([effect["summary"], details]);
+            prop_assert!(!self.denied.contains(&shown), "asked again after a no: {}", shown);
+            self.shown.insert(effect["approval"].as_str().unwrap().to_owned(), shown);
+        } else if result["reason"] == "person_said_no" {
+            self.denied.extend(self.shown.get(event["approval"].as_str().unwrap()).cloned());
+        } else if result["reason"] == "already_denied" {
+            DENIED.fetch_add(1, Ordering::Relaxed);
+            // It has to be about this control in this app. The model does not know what else would be shown.
+            let named = |shown: &Value, name: &str| match event[name].as_str() {
+                Some("") | None => true,
+                Some(words) => shown[0].as_str().unwrap().contains(words),
+            };
+            let same = |shown: &Value| named(shown, "label") && named(shown, "app");
+            prop_assert!(result["status"] == "denied" && self.denied.iter().any(same), "nobody said no to {}", result);
+        }
+        Ok(())
+    }
+
     fn after(&mut self, event: &Value, effects: &[Value], now: u64) -> Result<(), TestCaseError> {
         if event["event"] == "stop" {
             prop_assert_eq!(&effects[0]["effect"], "release_all");
@@ -117,6 +151,7 @@ impl Witness {
         let epoch = self.asks.epoch;
         self.asks.after(event, effects).map_err(TestCaseError::fail)?;
         for effect in effects {
+            self.check_the_noes(event, effect)?;
             match effect["effect"].as_str().unwrap() {
                 "perform" => self.check_perform(effect, event, now)?,
                 "release_all" => self.under_way = None,
@@ -180,6 +215,7 @@ impl Witness {
 
 /// How often something ran in all of the random stories. Without it, a story in which nothing can run looks fine.
 static PERFORMED: AtomicU64 = AtomicU64::new(0);
+static DENIED: AtomicU64 = AtomicU64::new(0);
 
 fn id() -> impl Strategy<Value = String> {
     (0..60u8).prop_map(|n| format!("a{n}"))
@@ -239,7 +275,8 @@ enum Move {
 }
 
 fn a_move() -> impl Strategy<Value = Move> {
-    let label = prop_oneof![prop::sample::select(&HARMLESS[..]), prop::sample::select(&MATTERS[..])];
+    // "Send" comes often, so that the same question can come up twice.
+    let label = prop_oneof![5 => prop::sample::select(&HARMLESS[..]), 3 => Just("Send"), 2 => prop::sample::select(&MATTERS[..])];
     let state = || {
         let ends = prop::sample::select(vec!["done", "failed", "ignored"]);
         prop_oneof![5 => Just("working"), 1 => Just("asking"), 1 => Just("listening"), 2 => ends]
@@ -255,7 +292,7 @@ fn a_move() -> impl Strategy<Value = Move> {
         20 => action().prop_map(Move::Propose),
         24 => (label, prop::bool::weighted(0.8), element, prop::bool::weighted(0.03))
             .prop_map(|(label, ok, element, incomplete)| Move::Reply { label, ok, element, incomplete }),
-        6 => prop::bool::weighted(0.8).prop_map(Move::Answer),
+        8 => prop::bool::weighted(0.6).prop_map(Move::Answer),
         2 => checked().prop_map(Move::Event),
         1 => task.prop_map(Move::Event),
         10 => (state(), prop_oneof![3 => Just(0), 2 => 1..4u64], prop::sample::select(NAMES.to_vec()), prop_oneof![9 => Just(3), 1 => 2..5u64])
@@ -374,7 +411,8 @@ proptest! {
 fn the_rules_hold_for_any_order_of_events() {
     stories_keep_the_rules();
     let performed = PERFORMED.load(Ordering::Relaxed);
-    println!("{performed} actions ran");
+    let denied = DENIED.load(Ordering::Relaxed);
+    println!("{performed} actions ran, {denied} were denied without a question");
     assert!(performed > 500, "the stories did too little: {performed} actions ran");
 }
 
