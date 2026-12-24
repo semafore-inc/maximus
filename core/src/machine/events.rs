@@ -443,7 +443,6 @@ impl Core {
             && action.epoch == self.epoch
             && self.is_wanted(action.ask)
         {
-            self.asks.show(action.ask.unwrap_or_default());
             self.answered(action.ask.unwrap_or_default());
         }
         if let Some(known) =
@@ -532,6 +531,10 @@ impl Core {
             self.request_changed();
         }
         self.names.insert(short_hash(&action.id), None);
+        // Only a step that belongs to the work shows that the server took up what was said after a silence.
+        let ask = action.ask.unwrap_or_default();
+        self.asks.show(ask);
+        self.asks.answer(ask);
         if matches!(action.kind, Kind::Draw { .. } | Kind::Clear { .. }) {
             self.out.push(effect::overlay(&action));
             self.settle(&action.id, Ending::Done, "");

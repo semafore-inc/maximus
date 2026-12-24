@@ -64,9 +64,9 @@ seconds, and sends it soon after a new connection.
 connection, `maximus.ready` or a `maximus.say` is not enough.
 
 - A spoken `ask` that began while the server was unreachable is sent as always and opens a request, but does not turn
-  `capture` on. Only `listening`, `working`, `asking` or an action does that, for this `ask` or a newer one. `ignored`,
-  `done` and `failed` do not, even if the person is still speaking. Until then its `request_wait_ms` runs as if it had
-  no answer.
+  `capture` on. Only `listening`, `working`, `asking` or a `maximus.action` that the core accepts does that, for this
+  `ask` or a newer one that is unsettled. An action that is turned down, `ignored`, `done` and `failed` do not, even if
+  the person is still speaking. Until then its `request_wait_ms` runs as if it had no answer.
 - Words that begin once the server is reachable again turn `capture` on as usual.
 - `typed` and `resume` turn `capture` on while their own `ask` is unsettled, because the person does them on purpose.
 - Until the server is reachable again, the `text` of `bar` says that Maximus cannot reach it. The `state` stays what it

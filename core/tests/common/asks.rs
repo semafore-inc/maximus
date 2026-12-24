@@ -317,7 +317,7 @@ impl Asks {
         let refused = match self.current_rev(&name) {
             _ if !readable => Some("it cannot be read"),
             _ if !current => Some("it has another epoch or came without a connection"),
-            _ if !self.hear(ask, true, true) => Some("its ask is settled or was never sent"),
+            _ if !self.hear(ask, true, false) => Some("its ask is settled or was never sent"),
             None => Some("it does not name the current task"),
             newest if rev < newest => Some("its rev is old"),
             // A higher `rev` would mean that the work goes on after all.
@@ -360,6 +360,10 @@ impl Asks {
             None if accepted => {
                 // Only now is it known that its `rev` counts. A higher one ends the steps before it.
                 self.raise_rev(&task, rev);
+                // It shows the screen for its `ask` and the ones before, and answers those only now.
+                for (a, _) in self.asks.iter_mut().zip(1..).filter(|(a, n)| a.dark && *n <= ask) {
+                    (a.dark, a.answered) = (false, true);
+                }
                 self.steps.insert(id, Step { ask, epoch: self.epoch, ..Step::default() });
             }
             None if JUDGED.contains(&reason) => return Err(format!("{id} is allowed, but was turned down: {reason}")),

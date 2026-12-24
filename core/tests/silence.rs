@@ -521,3 +521,55 @@ fn words_that_do_not_show_the_screen_run_out_of_time_whatever_comes() {
     tick(&mut app, said + 10_000);
     assert!(!has(&task_for(&mut app, "t", 5, json!(2), "working"), "capture"), "it is settled");
 }
+
+/// Unreachable, with task `t` at version 3 and picture 5 from before the silence. The person has said something new.
+fn spoke_after_a_silence() -> App {
+    let mut app = App::new();
+    app.typed("please");
+    app.task(1, 3, "working");
+    app.send(json!({"event":"frame","frame":5,"display":1}));
+    app.act("used", json!({"rev":2}));
+    let heard = app.now;
+    assert!(screen_goes_off(&tick(&mut app, heard + 70_000)));
+    noise(&mut app);
+    app
+}
+
+#[test]
+fn only_an_accepted_action_shows_the_screen_again() {
+    let turned_down = [
+        json!({"task":"other"}),
+        json!({"rev":2}),
+        json!({"frame":6}),
+        json!({"id":"used"}),
+        json!({"kind":"explode"}),
+        json!({"epoch":0}),
+        json!({"ask":1}),
+        json!({"ask":3}),
+    ];
+    for wrong in turned_down {
+        let mut app = spoke_after_a_silence();
+        let said = app.now;
+        let extra = common::merged(json!({"rev":3}), &wrong);
+        assert!(!has(&app.act("a", extra), "capture"), "{wrong}");
+        // It was no answer, so the words run out of time.
+        tick(&mut app, said + 10_000);
+        assert!(!has(&app.task(1, 3, "working"), "capture"), "{wrong}");
+    }
+    let mut app = spoke_after_a_silence();
+    assert!(screen_goes_on(&app.act("a", json!({"rev":3}))));
+    // It has the usual time from here.
+    let heard = app.now;
+    assert!(!has(&tick(&mut app, heard + 59_999), "capture"));
+    assert!(screen_goes_off(&tick(&mut app, heard + 60_000)));
+}
+
+#[test]
+fn a_step_for_words_that_the_server_has_finished_does_not_show_the_screen() {
+    let mut app = spoke_after_a_silence();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.task(1, 3, "done");
+    assert!(!has(&app.act("a", json!({"rev":3})), "capture"), "the end waits for the person");
+    // A higher version says that the work goes on after all.
+    assert!(screen_goes_on(&app.act("b", json!({"rev":4}))));
+}
