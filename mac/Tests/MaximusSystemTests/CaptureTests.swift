@@ -76,7 +76,7 @@ struct CaptureTests {
         let buffer = try sample(.complete, at: CMClockGetTime(CMClockGetHostTimeClock()))
         let after = SystemClock.now
         let taken = try #require(Receiver.time(of: buffer))
-        #expect(taken >= before && taken <= after)
+        #expect(taken + 1 >= before && taken <= after)
     }
 
     @Test func aTimeThatCannotBeRightIsNone() throws {

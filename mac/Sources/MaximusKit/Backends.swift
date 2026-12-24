@@ -114,18 +114,50 @@ extension ServerLink {
     func at(_ ms: UInt64, _ work: @escaping @MainActor () -> Void)
 }
 
+/// Goes on while the computer sleeps, as the contract asks. Otherwise an approval, a limit of the core or a wait for the
+/// next connection would last as much longer as the sleep did.
 @MainActor public final class SystemClock: SessionClock {
+    private var waiting: [(at: UInt64, order: Int, work: @MainActor () -> Void)] = []
+    private var order = 0
+    /// A day at most. Whoever waits longer is asked again then, and no number is too large.
+    private static let mostMs: UInt64 = 86_400_000
+
     public init() {}
     public var nowMs: UInt64 { Self.now }
     /// The same from any thread.
-    public nonisolated static var now: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
+    public nonisolated static var now: UInt64 { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 1_000_000 }
+    /// The system gives times on a clock that stands still during sleep. For one of the last moments, this is the same on the
+    /// clock of the app.
+    public nonisolated static func time(awakeMs: Double) -> UInt64 {
+        time(awakeMs: awakeMs, slept: (Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) - Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW))) / 1e6)
+    }
+    /// Rather a moment too early: a picture that only seems to be older proves nothing about a step.
+    nonisolated static func time(awakeMs: Double, slept: Double) -> UInt64 {
+        let ms = awakeMs + max(0, slept)
+        return ms.isFinite ? UInt64(min(max(0, ms), 9e15)) : 0
+    }
     public func at(_ ms: UInt64, _ work: @escaping @MainActor () -> Void) {
         let now = nowMs
-        // A day at most. Whoever waits longer is asked again then, and no number is too large.
-        let wait = ms > now ? min(ms - now, 86_400_000) : 0
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(Int(wait))) {
-            MainActor.assumeIsolated(work)
+        let wait = ms > now ? min(ms - now, Self.mostMs) : 0
+        let due = now + wait
+        order += 1
+        waiting.append((due, order, work))
+        guard wait > 0 else { return DispatchQueue.main.async { MainActor.assumeIsolated { self.run(until: due) } } }
+        // The timers of Dispatch stand still during sleep. This one is due at once after waking.
+        let end = ContinuousClock.now + .milliseconds(Int(wait))
+        Task { @MainActor in
+            try? await Task.sleep(until: end, tolerance: .zero, clock: .continuous)
+            run(until: due)
         }
+    }
+
+    /// Several can be due at once, after a sleep or while the app was busy, and they wake in any order. What was due first
+    /// comes first.
+    private func run(until due: UInt64) {
+        let end = max(due, nowMs)
+        let ready = waiting.filter { $0.at <= end }.sorted { ($0.at, $0.order) < ($1.at, $1.order) }
+        waiting.removeAll { $0.at <= end }
+        for one in ready { one.work() }
     }
 }
 

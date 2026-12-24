@@ -200,12 +200,12 @@ final class Receiver: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
         Task { @MainActor in received(image, changed, taken) }
     }
 
-    /// The system's clock for media and the device's clock are the same one. A time that cannot be right is none.
+    /// The system's clock for media stands still during sleep, and the device's clock goes on. A time that cannot be right is none.
     static func time(of buffer: CMSampleBuffer) -> UInt64? {
         let time = buffer.presentationTimeStamp
         guard time.isNumeric, time.seconds > 0 else { return nil }
-        let (ms, now) = (time.seconds * 1000, Double(SystemClock.now))
-        return ms <= now + 1 && ms > now - 10_000 ? UInt64(ms) : nil
+        let (ms, now) = (SystemClock.time(awakeMs: time.seconds * 1000), SystemClock.now)
+        return ms <= now + 1 && ms + 10_000 > now ? min(ms, now) : nil
     }
 
     func stream(_ stream: SCStream, didStopWithError error: any Error) { stopped(error) }
