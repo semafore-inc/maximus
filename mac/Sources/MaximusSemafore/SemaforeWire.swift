@@ -41,25 +41,38 @@ import os
         options.keepAlive?.timeout = .seconds(5)
         // The app reads them on its main thread, which can be busy for a moment.
         options.receiveQueue.events = 2048
+        options.receiveQueue.messageBytes = Intake.messageBytes
         return options
     }
 
     public func open() {
         guard work == nil else { return }
         let endpoint = AgentEndpoint(url: place.url, grant: token?.reveal())
-        work = Task { [weak self] in
+        // Not on the main thread. Only what is small and read already goes there, one thing at a time.
+        work = Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 let (session, start) = try await Self.dial(endpoint)
-                guard let self, !Task.isCancelled else { return session.close() }
-                try begin(session, start)
-                for await event in session.events {
-                    guard !Task.isCancelled else { return }
-                    receive(event)
-                }
+                guard try await self?.begin(session, start) == true else { return session.close() }
+                try await Self.read(session.events) { [weak self] in await self?.receive($0) }
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.failed(error)
+                await self?.failed(error)
             }
+        }
+    }
+
+    /// Hands on one event at a time, and never more than the ``Allowance``.
+    nonisolated static func read<Events: AsyncSequence>(
+        _ events: Events, hand: @Sendable (Intake) async -> Void
+    ) async throws where Events.Element == AgentEvent {
+        var allowance = Allowance(at: .now)
+        for try await event in events {
+            guard !Task.isCancelled else { return }
+            let found = Intake.read(event)
+            if found != .nothing { await hand(found) }
+            // Each message counts, also one that is of no use, because reading it took time as well.
+            let wait = allowance.take(bytes: found.bytes, at: .now)
+            if wait > .zero { try await Task.sleep(for: wait) }
         }
     }
 
@@ -69,12 +82,15 @@ import os
         return (session, .now)
     }
 
-    private func begin(_ session: AgentSession, _ start: ContinuousClock.Instant) throws {
+    /// False if nobody wants the connection any more.
+    private func begin(_ session: AgentSession, _ start: ContinuousClock.Instant) throws -> Bool {
+        guard !Task.isCancelled else { return false }
         line = Open(
             session: session, screen: try session.openPictures("screen"), microphone: try session.openAudio("mic"), origin: start)
         let limits = session.welcome.limits
         onEvent?(
             .opened(WireLimits(picturesPerSecond: limits.picturesPerSecond, pictureBytes: line?.screen.maxBytes ?? 0)))
+        return true
     }
 
     public func close() {
@@ -127,27 +143,15 @@ import os
 
     // MARK: Receiving
 
-    private func receive(_ event: AgentEvent) {
-        switch event {
-        case .appEvent(let event):
-            guard let message = try? event.data.decode(MaximusKit.JSONValue.self) else {
-                return log.error("a message could not be read: \(event.topic, privacy: .public)")
-            }
-            onEvent?(.message(topic: event.topic, message))
-        case .inputSpeech(let speech) where speech.trackID == "mic":
-            switch speech.state {
-            case .started: onEvent?(.speech(.started, text: ""))
-            case .ended: onEvent?(.speech(.ended, text: ""))
-            case .unknown: break
-            }
-        case .inputTranscript(let words) where words.trackID == "mic" && !words.isLast:
-            onEvent?(.speech(.partial, text: words.text))
-        case .observationGap(let gap):
-            log.notice("the server did not use \(gap.trackID, privacy: .public): \(gap.reason, privacy: .public)")
-        case .runtimeError(let error):
-            log.error("the server reports \(error.code, privacy: .public)")
+    private func receive(_ found: Intake) {
+        // The server chooses these words, so they could hold anything.
+        switch found {
+        case .event(let event): onEvent?(event)
         case .closed(let reason): ended(Self.outcome(of: reason))
-        default: break
+        case .gap(let track, let reason): log.notice("the server did not use \(track, privacy: .private): \(reason, privacy: .private)")
+        case .report(let code): log.error("the server reports \(code, privacy: .private)")
+        case .unreadable: log.error("a message could not be read")
+        case .nothing: break
         }
     }
 

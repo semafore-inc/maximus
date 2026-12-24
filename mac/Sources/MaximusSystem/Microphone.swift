@@ -6,6 +6,7 @@ import MaximusKit
 @MainActor public final class Microphone: MicrophoneCapturing {
     public var onSamples: (([Float]) -> Void)?
     public var onFailure: ((String) -> Void)?
+    public var onGap: (() -> Void)?
     private var engine: AVAudioEngine?
     private var change: (any NSObjectProtocol)?
 
@@ -59,6 +60,7 @@ import MaximusKit
                 // The notice may have been on its way when the person muted, and must not turn it on again.
                 guard let self, self.engine.map(ObjectIdentifier.init) == mine else { return }
                 self.stop()
+                self.onGap?()
                 self.start()
             }
         }

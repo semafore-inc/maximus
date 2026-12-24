@@ -18,8 +18,9 @@ struct PictureNumbers {
 
     /// 0, which the core takes for too old, if the server never got such a picture.
     func own(for server: Int) -> Int {
-        let index = server - 1 - before
-        return sent.indices.contains(index) ? sent[index] : 0
+        // Compared first: a server can write any number, and the smallest ones cannot be made smaller.
+        guard server > before, server <= count else { return 0 }
+        return sent[server - before - 1]
     }
 
     /// The newest that the server had when the app was at this number. 0 if it had none.

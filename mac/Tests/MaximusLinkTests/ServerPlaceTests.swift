@@ -66,6 +66,24 @@ struct ServerPlaceTests {
         }
     }
 
+    @Test func aTokenThatCannotBeUsedSaysWhy() {
+        func words(_ typed: String) -> String {
+            do {
+                _ = try ServerToken(typed)
+                return ""
+            } catch { return error.words }
+        }
+        for (typed, sign) in [("made/up", "/"), ("made-up==", "="), ("made:up", ":")] {
+            #expect(words(typed).contains("“\(sign)”") && words(typed).contains("openssl rand -hex 32"))
+            #expect(!words(typed).contains("made"), "nothing else of it is shown")
+        }
+        #expect(words("two words").contains("space") && words("two\nlines").contains("line"))
+        #expect(words("ünsafe") != words("two words") && !words("ünsafe").contains("ü"))
+        #expect(!words("").isEmpty)
+        // What SELF_HOSTING.md tells people to make, and "+", which many makers of tokens use.
+        #expect(words(String(repeating: "0123456789abcdef", count: 4)).isEmpty && words("made+up").isEmpty)
+    }
+
     @Test func aTokenBelongsToOneAddress() throws {
         let store: any TokenStoring = MemoryTokens()
         let here = try ServerPlace("example.com"), there = try ServerPlace("example.org")

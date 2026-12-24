@@ -95,10 +95,20 @@ import SwiftUI
             ("refused", .refused("The token was not accepted."), false),
         ]
         let connections = links.map { name, state, isUp in
-            let (model, link) = Self.pretendServer()
+            let (model, link, _) = Self.pretendServer()
             link.onEvent?(.link(state))
             link.onEvent?(.connection(up: isUp))
             return ("bar-server-\(name)", bar(model, dark))
+        }
+        // The longest thing that the core says about itself.
+        let unheard = [("bar-server-silent", TextSize.standard), ("bar-server-silent-larger-text", .larger)].map { name, size in
+            let (model, link, clock) = Self.pretendServer(size: size)
+            model.session.submit("Make it a bar chart")
+            link.onEvent?(.task(["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1, "state": "working", "title": "Charting"]))
+            clock.advance(by: 80_000)
+            model.session.submit("Make it a bar chart")
+            clock.advance(by: 80_000)
+            return (name, bar(model, dark))
         }
         let larger = [("bar-review-larger-text", bar(Self.model(at: .review, in: "email", size: .larger), dark))]
         let setup = SetupStep.allCases.map { step in
@@ -112,7 +122,7 @@ import SwiftUI
             if chapter == nil { model.demo?.world.press("tab-Sign in") }
             return ("practice-\(name)", draw(PracticeView(model: model), NSSize(width: 980, height: 700), dark))
         }
-        return (bars + extra + connections + larger + setup + settings + practice).compactMap { name, image in image.map { (name, $0) } }
+        return (bars + extra + connections + unheard + larger + setup + settings + practice).compactMap { name, image in image.map { (name, $0) } }
     }
 
     /// Each state, and a chapter that reaches it.
@@ -163,10 +173,11 @@ import SwiftUI
     }
 
     /// Looks as if it was connected to a server. The link in it reaches nothing.
-    static func pretendServer() -> (model: AppModel, link: NoLink) {
+    static func pretendServer(size: TextSize = .standard) -> (model: AppModel, link: NoLink, clock: ManualClock) {
         let clock = ManualClock(), link = NoLink()
         var settings = AppSettings()
         settings.destination = .server(address: "maximus.example.com")
+        settings.textSize = size
         let model = AppModel(
             store: MemorySettings(settings), permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: true
         ) { wish in
@@ -180,7 +191,7 @@ import SwiftUI
         model.useThisComputer(true)
         link.onEvent?(.link(.connected))
         link.onEvent?(.connection(up: true))
-        return (model, link)
+        return (model, link, clock)
     }
 
     final class NoLink: ServerLink {

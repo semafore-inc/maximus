@@ -21,6 +21,9 @@ public enum WireEvent: Sendable, Equatable {
     case lost(String)
     /// Trying again would not help: the person has to change something first.
     case refused(String)
+
+    /// The app events that mean something to the app. The contract asks to ignore all others.
+    public static let topics: Set<String> = ["maximus.ready", "maximus.task", "maximus.say", "maximus.action"]
 }
 
 public enum WireError: Error, Sendable, Equatable {

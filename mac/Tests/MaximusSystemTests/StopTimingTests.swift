@@ -54,6 +54,7 @@ private final class TimedEvents: EventPosting, @unchecked Sendable {
 @MainActor private final class NoMicrophone: MicrophoneCapturing {
     var onSamples: (([Float]) -> Void)?
     var onFailure: ((String) -> Void)?
+    var onGap: (() -> Void)?
     func start() {}
     func stop() {}
 }

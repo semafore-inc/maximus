@@ -239,12 +239,54 @@ import Testing
         if step.permission != nil { #expect(step.nextWords(destination: .notChosen, state: .refused) == "Skip for now") }
     }
 
+    /// Texts that take long to lay out, as many as a server may send while one of them is drawn. Stop waits for that.
+    @Test(arguments: ["\u{600}", "aב", "مرحبا ", "नमस्ते ", "👨‍👩‍👧‍👦", "\n"]) func aFloodOfWordsIsDrawnQuickly(_ piece: String) throws {
+        let text = String(repeating: piece, count: 200)
+        let (model, link, _) = Snapshots.pretendServer()
+        let session = model.session
+        session.submit("Draw")
+        link.onEvent?(.task(["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1, "state": "working", "title": .string(text)]))
+        let views: [NSView] = [
+            NSHostingView(rootView: OverlayView(session: session).frame(width: 1400, height: 900)), NSHostingView(rootView: BarRoot(model: model)),
+        ]
+        let windows = views.map { view in
+            let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            view.layoutSubtreeIfNeeded()
+            return window
+        }
+        var times: [Double] = []
+        for round in 0..<40 {
+            // 200 a second for 50 ms.
+            for number in 0..<10 {
+                link.onEvent?(.action([
+                    "v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1, "id": .string("\(round)-\(number)"), "frame": 1, "display": 1,
+                    "kind": "note", "text": .string("\(round)\(number)" + text), "x": .number(Double(number * 90)), "y": .number(Double(round * 20)),
+                ]))
+            }
+            link.onEvent?(.task([
+                "v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1, "state": "working", "title": .string("\(round)" + text),
+            ]))
+            let start = ContinuousClock.now
+            RunLoop.main.run(until: Date())
+            views.forEach { $0.layoutSubtreeIfNeeded() }
+            times.append((ContinuousClock.now - start) / .milliseconds(1))
+        }
+        #expect(session.drawings.count == 64)
+        withExtendedLifetime(windows) {}
+        let sorted = times.sorted()
+        print("DRAWN \(piece.debugDescription): half in \(sorted[20]) ms, the slowest in \(sorted[39]) ms")
+        // It takes about 25 ms on an M-series Mac. The limit is for slow and busy ones: without the cuts it takes seconds.
+        #expect(sorted[30] < 200)
+    }
+
     @Test func everyWindowDrawsInLightAndDark() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("maximus-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         Snapshots(folder: folder).renderAll()
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        #expect(files.count == 2 * (Snapshots.moments.count + 7 + SetupStep.allCases.count + 3 + Snapshots.practiceMoments.count))
+        #expect(files.count == 2 * (Snapshots.moments.count + 9 + SetupStep.allCases.count + 3 + Snapshots.practiceMoments.count))
         let different = try Set(files.map { try Data(contentsOf: $0) })
         #expect(different.count == files.count, "every state looks different")
     }
@@ -257,7 +299,7 @@ import Testing
                     "epoch": 1, "task": "t", "rev": 1, "id": "d", "frame": 1, "kind": .string(kind),
                     "x": .number(Double(x)), "y": .number(Double(y)), "text": "A longer note near the edge",
                 ])
-                let corner = DrawingShape(action, in: area).corner
+                let corner = DrawingShape(Drawing(action: action), in: area).corner
                 #expect(CGRect(x: 10, y: 10, width: 780, height: 580).insetBy(dx: -0.1, dy: -0.1).contains(corner), "\(kind) at \(x), \(y)")
             }
         }

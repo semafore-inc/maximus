@@ -1,11 +1,14 @@
 import Foundation
 import MaximusKit
 
-/// Joins the session to a server. It makes a new connection whenever one is lost, and carries nothing over from the old
-/// one: the core knows what is unfinished, and says so itself.
+/// Joins the session to a server. It makes a new connection whenever one is lost, and carries no request, sound or
+/// picture over from the old one: the core knows what is unfinished, and says so itself.
 ///
 /// The client library cannot take back what it was given. So at most one picture and one short piece of sound are handed
 /// over at a time, and only when they can leave at once. Everything else waits here, where it can be dropped.
+///
+/// If one of the two is stuck and has to be dropped, only the end of the connection does that. The core does not know of
+/// such an end beforehand, so what it said about the past just before, such as `stop`, goes over the next one: see ``Fact``.
 @MainActor public final class ServerConnection: ServerLink {
     public var onEvent: ((ServerEvent) -> Void)?
 
@@ -29,6 +32,31 @@ import MaximusKit
         /// Names the display, if it is not the first one.
         let note: JSONValue?
     }
+
+    /// What happened, as the core told it. Hearing it twice changes nothing for a server, and not hearing it does.
+    private struct Fact {
+        let track: String
+        /// As the core gave it, with the app's own numbers for pictures.
+        let payload: JSONValue
+        let at: UInt64
+
+        /// `asked` and typed words are requests. The core sends again those that still count, and no others may come back.
+        /// A pause ends with its connection, so `takeover` and `resume` mean nothing on the next one.
+        static func isOne(_ track: String, _ payload: JSONValue) -> Bool {
+            switch track {
+            case "maximus.result": true
+            case "maximus.control": ["stop", "clear_memory"].contains(payload["event"]?.string)
+            default: false
+            }
+        }
+    }
+    /// While nothing is stuck, a connection that is up shows at least this often that everything before was read: see
+    /// `SemaforeWire.options`.
+    static let doubtMs: UInt64 = 15_000
+    /// How long the reason for an end may take to come.
+    static let endMs: UInt64 = 500
+    /// More than one stop can bring: the core has at most 64 steps waiting.
+    static let mostFacts = 256
 
     private let makeWire: @MainActor () -> any Wire
     private let encoder: any PictureEncoding
@@ -55,6 +83,14 @@ import MaximusKit
     private var holdUntil: UInt64 = 0
     private var sound: [Float] = []
     private var nextLook: UInt64?
+    private var isEnding = false
+    /// When the client library got the last picture and the last piece of sound.
+    private var pictureGivenAt: UInt64 = 0
+    private var soundGivenAt: UInt64 = 0
+    /// Handed to this connection, the oldest first. The newest may not have arrived.
+    private var told: [Fact] = []
+    /// For the next connection, right after its hello.
+    private var owed: [Fact] = []
 
     public init(
         encoder: any PictureEncoding = JPEGEncoder(), clock: any SessionClock,
@@ -81,6 +117,7 @@ import MaximusKit
     public func disconnect() {
         isWanted = false
         end()
+        owed = []
     }
 
     private func open() {
@@ -106,6 +143,8 @@ import MaximusKit
         numbers = PictureNumbers()
         (waiting, encoding, note) = (nil, nil, nil)
         sound = []
+        told = []
+        isEnding = false
         (pictureFrom, holdUntil, nextLook) = (0, 0, nil)
     }
 
@@ -114,6 +153,31 @@ import MaximusKit
         openedAt = clock.nowMs
         onEvent?(.link(.connected))
         onEvent?(.connection(up: true))
+    }
+
+    /// The app ends the connection itself, and tries again after a while.
+    private func giveUp(_ why: String) {
+        keepFacts()
+        lost(why)
+    }
+
+    /// Before the app ends a connection itself. After any other end, the core's hello and `waiting` say all there is.
+    private func keepFacts() {
+        let doubt = arrivedBefore
+        // Those that wait already are newer: the connection had ended when they came. An old `clear_memory` must not come
+        // again, or the server forgets what it learned since.
+        owed = (told.filter { $0.at >= doubt } + owed).suffix(Self.mostFacts)
+        told = []
+    }
+
+    private func owe(_ fact: Fact) { owed = (owed + [fact]).suffix(Self.mostFacts) }
+
+    /// What the client library got before may be taken as arrived. Behind something that is stuck nothing gets through, even if
+    /// the server goes on sending, so it counts from there.
+    private var arrivedBefore: UInt64 {
+        let stuck = [wire?.hasPicture == true ? pictureGivenAt : nil, wire?.hasSound == true ? soundGivenAt : nil].compactMap(\.self).min()
+        let sure = stuck ?? clock.nowMs
+        return sure > Self.doubtMs ? sure - Self.doubtMs : 0
     }
 
     private func lost(_ why: String) {
@@ -141,6 +205,7 @@ import MaximusKit
 
     /// The only way to take something back that the client library already has. The next connection is made at once.
     private func cut() {
+        keepFacts()
         end()
         onEvent?(.link(.connecting))
         onEvent?(.connection(up: false))
@@ -151,6 +216,7 @@ import MaximusKit
     // MARK: From the server
 
     private func receive(_ event: WireEvent) {
+        // `WireEvent.topics` names all of these.
         switch event {
         case .opened(let limits): opened(limits)
         case .lost(let why): lost(why)
@@ -169,8 +235,20 @@ import MaximusKit
     // MARK: To the server
 
     public func send(track: String, payload: JSONValue) {
-        guard limits != nil else { return }
+        let isFact = Fact.isOne(track, payload)
+        // The core has not heard yet that the connection is gone, or it would keep this itself.
+        guard limits != nil else {
+            if isFact, isWanted { owe(Fact(track: track, payload: payload, at: clock.nowMs)) }
+            return
+        }
+        if isFact { told.append(Fact(track: track, payload: payload, at: clock.nowMs)) }
+        if told.count > 2 * Self.mostFacts { told = told.suffix(Self.mostFacts) }
         switch track {
+        case "maximus.hello":
+            hand(track, payload)
+            let late = owed
+            owed = []
+            late.forEach { send(track: $0.track, payload: $0.payload) }
         // The picture may be replaced before it leaves, and gets its number only then.
         case "maximus.screen": note = payload
         case "maximus.result":
@@ -186,9 +264,23 @@ import MaximusKit
         } catch .tooLarge {
             onEvent?(.problem("That is too long to send. Please make it shorter."))
         } catch .full {
-            lost("The connection is too slow")
+            giveUp("The connection is too slow")
         } catch {
-            // It is closing. The event that says so follows.
+            // It has ended. This one surely did not arrive.
+            if Fact.isOne(track, message), let fact = told.popLast() { owe(fact) }
+            endSoon()
+        }
+    }
+
+    /// The client library says that a connection has ended only after all that the server sent before. That can take a while,
+    /// and steps from a server that is gone must not go on for so long.
+    private func endSoon() {
+        guard !isEnding else { return }
+        isEnding = true
+        let mine = turn
+        clock.at(clock.nowMs + Self.endMs) { [weak self] in
+            guard let self, turn == mine else { return }
+            lost("The connection was lost")
         }
     }
 
@@ -216,7 +308,7 @@ import MaximusKit
         sound += samples
         look()
         // Leaving out a part could turn "do not delete it" into "delete it". A lost connection is noticed.
-        if sound.count > Self.mostSound { lost("The connection is too slow") }
+        if sound.count > Self.mostSound { giveUp("The connection is too slow") }
     }
 
     public func drop(_ why: Dropping) {
@@ -257,7 +349,8 @@ import MaximusKit
         while let wire, limits != nil, !sound.isEmpty, !wire.hasSound {
             let piece = Array(sound.prefix(Self.soundPiece))
             sound.removeFirst(piece.count)
-            do { try wire.send(sound: piece) } catch .full { return lost("The connection is too slow") } catch { return }
+            soundGivenAt = clock.nowMs
+            do { try wire.send(sound: piece) } catch .full { return giveUp("The connection is too slow") } catch { return }
         }
     }
 
@@ -288,6 +381,7 @@ import MaximusKit
         if let note = picture.note { hand("maximus.screen", note.changing("frame") { _ in numbers.count + 1 }) }
         guard self.wire === wire else { return }
         do {
+            pictureGivenAt = clock.nowMs
             try wire.send(picture: data, takenAt: picture.takenAt)
             numbers.add(picture.frame.number)
             pictureFrom = clock.nowMs + UInt64((1000 / Double(limits.picturesPerSecond)).rounded(.up))
@@ -298,10 +392,11 @@ import MaximusKit
 }
 
 extension JSONValue {
-    /// The same message with another whole number in one field, if it has one there.
+    /// The same message with another whole number in one field, if it has a number there. One that is no whole number, or
+    /// too large for one, counts as 0.
     func changing(_ field: String, _ change: (Int) -> Int) -> JSONValue {
-        guard case .object(var fields) = self, let old = fields[field]?.int else { return self }
-        fields[field] = .number(Double(change(old)))
+        guard case .object(var fields) = self, let old = fields[field], old.number != nil else { return self }
+        fields[field] = .number(Double(change(old.int ?? 0)))
         return .object(fields)
     }
 }

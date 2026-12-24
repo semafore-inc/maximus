@@ -3,17 +3,31 @@ import Security
 
 /// The word that opens the person's server. It never shows itself, so it cannot end up in a log by accident.
 public struct ServerToken: Sendable, Equatable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
-    public struct Unusable: Error, Sendable, Equatable {
-        public let words = "A token is one word of letters, digits and signs such as - . _ and ~. Please copy it again."
-        public init() {}
+    public enum Unusable: Error, Sendable, Equatable {
+        case empty, spaces, foreign
+        /// The server would take it, but the client library sends only what may stand in a header without quotes.
+        case sign(Character)
+
+        public var words: String {
+            switch self {
+            case .empty: "Enter the token of your server."
+            case .spaces: "A token has no space and no line break in it. Please copy it again."
+            case .foreign: "A token has only plain letters, digits and signs. Please copy it again."
+            case .sign(let sign):
+                "This app cannot send a token with “\(sign)” in it. Give your server a new one. This makes one that works: openssl rand -hex 32"
+            }
+        }
     }
 
     private let text: String
 
     public init(_ typed: String) throws(Unusable) {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw .empty }
+        guard !text.contains(where: \.isWhitespace) else { throw .spaces }
+        guard text.utf8.allSatisfy({ (0x21...0x7E).contains($0) }) else { throw .foreign }
         // What a header can carry as one word. Nothing in it can end the header.
-        guard !text.isEmpty, text.utf8.allSatisfy(Self.isPlain) else { throw Unusable() }
+        if let wrong = text.utf8.first(where: { !Self.isPlain($0) }) { throw .sign(Character(UnicodeScalar(wrong))) }
         self.text = text
     }
 

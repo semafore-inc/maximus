@@ -43,6 +43,21 @@ def picture(self, frame):
 LiveSession.picture = picture
 
 
+def telling(name):
+    """Says which of these the session got, also those that it then ignores."""
+    act = getattr(LiveSession, name)
+
+    def told(self, message):
+        tell(**{name: getattr(message, "event", None) or message.id, "epoch": message.epoch})
+        return act(self, message)
+
+    setattr(LiveSession, name, told)
+
+
+telling("result")
+telling("control")
+
+
 def speech():
     if not given.get("speech") or not newer.HAS_LIVE_SPEECH:
         return None

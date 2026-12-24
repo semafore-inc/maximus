@@ -3,6 +3,7 @@ import Foundation
 import MaximusDemo
 import MaximusKit
 import MaximusLink
+import MaximusRustCore
 import SemaforeClient
 import Testing
 
@@ -167,6 +168,37 @@ struct RealServerTests {
         link.disconnect()
     }
 
+    /// The person presses Stop while nothing gets through. The server must hear of it all the same, and of the step.
+    @Test func stopReachesTheServerAlthoughAPictureIsStuck() async throws {
+        let server = try await RealServer(["answers": .array([.string(WholeApp.click("Bar"))])])
+        var wires: [CloggedWire] = []
+        let clock = SystemClock()
+        let link = ServerConnection(clock: clock) { [place = try server.place] in
+            wires.append(CloggedWire(SemaforeWire(place: place, token: nil)))
+            return wires.last!
+        }
+        let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+        let screen = FakeScreen(), input = StuckInput()
+        let session = Session(
+            core: RustCore(), screen: screen, microphone: FakeMicrophone(), targets: computer, input: input, link: link,
+            clock: clock, destination: "a test", speed: .fast)
+        session.connect()
+        try await eventually { session.linkState == .connected && session.bar != .offline }
+        session.submit("Make it a bar chart")
+        try await eventually { input.count == 1 }
+        wires[0].isClogged = true
+        screen.give()
+        try await eventually { wires[0].hasPicture }
+        session.stop()
+        // It tells of a stop before its turn, so the result can come after it.
+        try await eventually(within: 10) { server.lines.contains { $0["control"] == "stop" } && server.lines.contains { $0["result"] != nil } }
+        #expect(wires.count == 2, "it needs a new connection for that")
+        let heard = server.lines.filter { $0["control"] == "stop" || $0["result"] != nil }
+        #expect(heard.contains { $0["control"] == "stop" && $0["epoch"]?.int == 2 })
+        #expect(heard.contains { $0["result"] != nil && $0["epoch"]?.int == 1 })
+        session.shutDown()
+    }
+
     @Test func spokenWordsBecomeAStepBeforeTheSentenceEnds() async throws {
         let server = try await RealServer([
             "answers": .array(["wait", .string(WholeApp.click("Bar") + "done \"It is a bar chart now.\"")]),
@@ -209,4 +241,34 @@ struct RealServerTests {
     func encode(_ image: CGImage, maxBytes: Int, reply: @escaping @MainActor (Data?) -> Void) {
         reply(Data([0xFF, 0xD8, 0xFF, 0xE0]) + Data(repeating: 7, count: 200_000))
     }
+}
+
+/// A computer that never says how a step ended.
+@MainActor final class StuckInput: InputPerforming {
+    var count = 0
+    func perform(_ action: Action, expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void) { count += 1 }
+    func releaseAll() {}
+}
+
+/// A real connection, until nothing that is handed over leaves any more. A real network does that only when its buffers are
+/// full, which takes a different time in each run. `aDroppedPictureNeverArrives` waits for that.
+@MainActor final class CloggedWire: Wire {
+    private let real: SemaforeWire
+    var isClogged = false
+    private var waits = (picture: false, sound: false)
+    init(_ real: SemaforeWire) { self.real = real }
+
+    var onEvent: ((WireEvent) -> Void)? {
+        get { real.onEvent }
+        set { real.onEvent = newValue }
+    }
+    var hasPicture: Bool { waits.picture || real.hasPicture }
+    var hasSound: Bool { waits.sound || real.hasSound }
+    func open() { real.open() }
+    func close() { real.close() }
+    func send(track: String, _ message: MaximusKit.JSONValue) throws(WireError) { if !isClogged { try real.send(track: track, message) } }
+    func send(picture: Data, takenAt ms: UInt64) throws(WireError) {
+        if isClogged { waits.picture = true } else { try real.send(picture: picture, takenAt: ms) }
+    }
+    func send(sound: [Float]) throws(WireError) { if isClogged { waits.sound = true } else { try real.send(sound: sound) } }
 }

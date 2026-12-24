@@ -314,6 +314,31 @@ import Testing
         #expect(line.wire.messages.last?.message["frame"] == nil)
     }
 
+    /// Any number can come from a server. None may end the app, and an impossible one means a picture nobody has seen.
+    @Test(arguments: [
+        -9_223_372_036_854_775_808, -9_007_199_254_740_992, -1, 0, 0.5, 3, 9_007_199_254_740_992, 9_223_372_036_854_774_784,
+        10_000_000_000_000_000_000, 1e300, -1e300,
+    ] as [Double])
+    func anImpossiblePictureNumberIsUnknown(_ number: Double) {
+        let line = Line(perSecond: 4)
+        for own in [5, 6] {
+            line.show(own)
+            line.clock.advance(by: 1000)
+        }
+        line.wire.onEvent?(.message(topic: "maximus.action", ["frame": .number(number)]))
+        #expect(line.events.last == .action(["frame": 0]))
+    }
+
+    @Test(arguments: [Int.min, -1, 0, 1, Int.max]) func impossibleLimitsDoNoHarm(_ number: Int) {
+        let line = Line(open: false)
+        line.link.connect()
+        line.wire.onEvent?(.opened(WireLimits(picturesPerSecond: number, pictureBytes: number)))
+        line.show(1)
+        line.clock.advance(by: 2000)
+        line.show(2)
+        #expect(!line.wire.closed)
+    }
+
     @Test func numbersStartAgainWithAConnection() {
         let line = Line()
         line.show(5)
@@ -437,6 +462,229 @@ import Testing
         line.wire.accept()
         line.clock.advance(by: 10_000)
         #expect(line.shown.isEmpty)
+    }
+
+    // MARK: What the server must hear in spite of a cut
+
+    private static let stop: JSONValue = ["v": 1, "epoch": 2, "event": "stop"]
+    private static let ended: JSONValue = ["v": 1, "epoch": 1, "id": "a", "status": "unknown", "reason": "stopped"]
+
+    /// The core gives the results, then the new epoch, at which everything is dropped, and then `stop`.
+    private func stopWithSoundUnderWay(_ line: Line) {
+        line.wire.isStuck = true
+        line.link.send(samples: FakeMicrophone.hum(3200))
+        line.link.send(track: "maximus.result", payload: Self.ended)
+        line.link.drop(.stopped)
+        line.link.send(track: "maximus.control", payload: Self.stop)
+    }
+    private func hello(_ line: Line) { line.link.send(track: "maximus.hello", payload: ["v": 1, "epoch": 2]) }
+
+    @Test func stopAndResultsOutliveACutThatTheAppMade() {
+        let line = Line()
+        stopWithSoundUnderWay(line)
+        #expect(line.wires.count == 2 && line.wire.order.isEmpty)
+        line.wire.accept()
+        #expect(line.wire.order.isEmpty, "the hello comes first")
+        hello(line)
+        line.link.send(track: "maximus.control", payload: ["event": "asked", "ask": 7])
+        #expect(line.wire.order == ["maximus.hello", "maximus.result", "maximus.control", "maximus.control"])
+        #expect(line.wire.messages[1].message == Self.ended && line.wire.messages[2].message == Self.stop)
+        line.clock.advance(by: 60_000)
+        #expect(line.wire.order.count == 4 && line.wire.samples.isEmpty, "once each, and no sound")
+    }
+
+    @Test func theyWaitForAsLongAsNoServerAnswers() {
+        let line = Line()
+        stopWithSoundUnderWay(line)
+        for _ in 0..<5 {
+            line.wire.onEvent?(.lost("Gone"))
+            line.clock.advance(by: 15_000)
+        }
+        line.wire.accept()
+        hello(line)
+        #expect(line.wire.order == ["maximus.hello", "maximus.result", "maximus.control"])
+    }
+
+    /// The first new connection is cut as well, before anyone can know that they arrived.
+    @Test func aSecondCutDoesNotLoseThem() {
+        let line = Line()
+        stopWithSoundUnderWay(line)
+        line.wire.accept()
+        hello(line)
+        line.wire.isStuck = true
+        line.show(1)
+        line.link.drop(.appHidden)
+        line.wire.accept()
+        hello(line)
+        #expect(line.wires.count == 3)
+        #expect(line.wire.order == ["maximus.hello", "maximus.result", "maximus.control"])
+    }
+
+    @Test func requestsAreNeverSentAgain() {
+        let line = Line()
+        line.link.send(track: "maximus.typed", payload: ["ask": 1, "text": "delete it"])
+        line.link.send(track: "maximus.control", payload: ["event": "asked", "ask": 2])
+        line.link.send(track: "maximus.control", payload: ["event": "takeover"])
+        line.link.send(track: "maximus.control", payload: ["event": "resume"])
+        line.link.send(track: "maximus.pointer", payload: ["at": 1])
+        line.link.send(track: "maximus.control", payload: ["event": "clear_memory"])
+        stopWithSoundUnderWay(line)
+        line.link.send(track: "maximus.typed", payload: ["ask": 3, "text": "delete it"])
+        line.wire.accept()
+        hello(line)
+        #expect(line.wire.messages.map { $0.message["event"]?.string ?? $0.track } == ["maximus.hello", "clear_memory", "maximus.result", "stop"])
+    }
+
+    /// A ping shows every few seconds that everything before it was read, or the connection counts as lost.
+    @Test func whatSurelyArrivedIsNotSentAgain() {
+        let line = Line()
+        line.link.send(track: "maximus.result", payload: ["id": "old"])
+        line.clock.advance(by: 20_000)
+        stopWithSoundUnderWay(line)
+        line.wire.accept()
+        hello(line)
+        #expect(line.wire.messages.compactMap { $0.message["id"]?.string } == ["a"])
+    }
+
+    /// The server may go on sending while nothing gets to it. Then a ping proves nothing about what waits behind the picture.
+    @Test(arguments: ["picture", "sound"]) func whatWaitsBehindSomethingStuckIsKeptHoweverOldItIs(_ what: String) {
+        let line = Line()
+        line.link.send(track: "maximus.result", payload: ["id": "old"])
+        line.clock.advance(by: 20_000)
+        line.wire.isStuck = true
+        if what == "picture" { line.show(1) } else { line.link.send(samples: FakeMicrophone.hum(1600)) }
+        line.link.send(track: "maximus.control", payload: ["event": "clear_memory"])
+        line.clock.advance(by: 60_000)
+        line.link.drop(.stopped)
+        line.link.send(track: "maximus.control", payload: Self.stop)
+        line.wire.accept()
+        hello(line)
+        #expect(line.wire.messages.dropFirst().map(\.message) == [["event": "clear_memory"], Self.stop])
+    }
+
+    /// The server would forget all that came since.
+    @Test(arguments: ["cut", "slow sound", "full"]) func anOldClearMemoryIsNeverRepeated(_ why: String) {
+        let line = Line()
+        line.link.send(track: "maximus.control", payload: ["event": "clear_memory"])
+        line.clock.advance(by: 3_600_000)
+        switch why {
+        case "cut":
+            line.wire.isStuck = true
+            line.show(1)
+            line.link.drop(.stopped)
+        case "slow sound":
+            line.wire.isStuck = true
+            line.link.send(samples: FakeMicrophone.hum(40_000))
+        default:
+            line.wire.error = .full
+            line.link.send(track: "maximus.pointer", payload: ["at": 1])
+        }
+        #expect(line.ups.last == false)
+        line.clock.advance(by: 1000)
+        line.wire.accept()
+        hello(line)
+        #expect(line.wire.order == ["maximus.hello"])
+    }
+
+    @Test func theirOrderStaysWhenOnlySomeWereTaken() {
+        let line = Line()
+        line.wire.isStuck = true
+        line.show(1)
+        line.link.send(track: "maximus.result", payload: ["id": "first"])
+        line.wire.error = .closed
+        line.link.send(track: "maximus.result", payload: ["id": "second"])
+        line.link.drop(.stopped)
+        line.link.send(track: "maximus.control", payload: Self.stop)
+        line.wire.accept()
+        hello(line)
+        #expect(line.wire.messages.dropFirst().map(\.message) == [["id": "first"], ["id": "second"], Self.stop])
+    }
+
+    /// The client library tells of the end only after all that came before it, which can take a while.
+    @Test func aConnectionThatTakesNothingMoreIsOverSoon() {
+        let line = Line()
+        line.wire.error = .closed
+        line.link.send(track: "maximus.control", payload: Self.stop)
+        #expect(line.ups.last == true)
+        line.clock.advance(by: 1000)
+        #expect(line.ups.last == false, "or steps from a dead connection would still count")
+        line.clock.advance(by: 15_000)
+        line.wire.accept()
+        hello(line)
+        #expect(line.wire.messages.last?.message == Self.stop)
+    }
+
+    @Test func thereIsAnEndToWhatIsKept() {
+        let line = Line()
+        line.wire.error = .closed
+        for number in 0..<2000 { line.link.send(track: "maximus.result", payload: ["id": .number(Double(number))]) }
+        line.clock.advance(by: 16_000)
+        line.wire.accept()
+        hello(line)
+        #expect(line.wire.messages.count == 1 + ServerConnection.mostFacts && line.wire.messages.last?.message == ["id": 1999])
+    }
+
+    /// The core says itself what is unfinished then, and the server takes such steps as unknown.
+    @Test func afterALostConnectionNothingIsSentAgain() {
+        let line = Line()
+        line.link.send(track: "maximus.result", payload: Self.ended)
+        line.wire.onEvent?(.lost("Gone"))
+        line.clock.advance(by: 500)
+        line.wire.accept()
+        hello(line)
+        #expect(line.wire.order == ["maximus.hello"])
+    }
+
+    /// The new connection counts from 1, so an old number would hide every new picture.
+    @Test func aResultThatIsSentAgainNamesNoOldPicture() {
+        let line = Line(perSecond: 4)
+        for number in 1...5 {
+            line.show(number)
+            line.clock.advance(by: 1000)
+        }
+        line.link.send(track: "maximus.result", payload: ["id": "a", "frame": 5])
+        #expect(line.wire.messages.last?.message["frame"] == 5)
+        line.wire.isStuck = true
+        line.show(6)
+        line.link.drop(.password)
+        line.wire.accept()
+        hello(line)
+        #expect(line.wire.messages.last?.message == ["id": "a", "frame": 0])
+    }
+
+    @Test func aFullQueueKeepsThemToo() {
+        let line = Line()
+        line.wire.error = .full
+        line.link.send(track: "maximus.control", payload: Self.stop)
+        line.clock.advance(by: 500)
+        line.wire.accept()
+        hello(line)
+        #expect(line.wire.messages.last?.message == Self.stop)
+    }
+
+    /// The connection has ended, but nobody has said so yet.
+    @Test func whatAClosingConnectionRefusesIsKept() {
+        let line = Line()
+        line.link.send(track: "maximus.result", payload: ["id": "taken"])
+        line.wire.error = .closed
+        line.link.send(track: "maximus.result", payload: Self.ended)
+        line.link.send(track: "maximus.control", payload: Self.stop)
+        line.link.send(track: "maximus.typed", payload: ["ask": 1, "text": "delete it"])
+        line.wire.onEvent?(.lost("Gone"))
+        line.clock.advance(by: 500)
+        line.wire.accept()
+        hello(line)
+        #expect(line.wire.messages.dropFirst().map(\.message) == [Self.ended, Self.stop])
+    }
+
+    @Test func theyDoNotOutliveAnEndForGood() {
+        let line = Line()
+        stopWithSoundUnderWay(line)
+        line.link.disconnect()
+        line.link.connect()
+        line.wire.accept()
+        hello(line)
+        #expect(line.wire.order == ["maximus.hello"])
     }
 
     @Test func atTheEndOfARequestAPictureMayFinishLeaving() {

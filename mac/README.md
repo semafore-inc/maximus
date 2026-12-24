@@ -87,14 +87,26 @@ the app is not signed by a developer.
 - **Address.** Every connection is encrypted (`wss://`). Only an address on this Mac (`localhost`, `127.x.x.x`, `::1`) works without it. A
   name, a password or a token in the address is refused.
 - **Token.** It is kept in your login Keychain, one for each server, and never goes to another one. No log and no settings file holds it.
+  Use letters, digits and `-`, `.`, `_`, `~`. Maximus cannot send a token with `/`, `=` or a space, and says so when you enter it.
+  `openssl rand -hex 32` always works. `openssl rand -base64 32` mostly does not.
 - **Pictures** leave only while the core says `capture`: whole JPEG pictures, made smaller until they fit what the server takes. Only the newest one waits.
-- **Nothing old is sent again** after a lost connection. The core knows what is unfinished and says so itself.
+- **Nothing old is sent again** after a lost connection. The core knows what is unfinished and says so itself. There is one exception, for
+  connections that Maximus ends itself: see "Stop always arrives" below.
 - **Dropping.** Stop, hiding an app, a password field and the end of a request drop the picture that waits. Stop and a password field also drop
   sound. The client library cannot give back what it was handed, so Maximus hands it one picture and one piece of sound, of at most 100 ms, at a time. If
   one of those has not left yet, Maximus ends the connection and makes a new one. What the client library has begun to write to
   the network cannot be taken back: at most one picture that is on its way, and up to 200 ms of sound.
-- **No holes in a sentence.** If the connection is lost while you speak, the rest of the sentence is not sent. Maximus hears you again after a
-  second of quiet, as after Stop.
+- **Stop always arrives.** If Maximus ends a connection itself, the server might miss what the core said just before. So the next connection
+  begins with the results of steps, `stop` and "clear memory" that may not have arrived, in their order and once each. They say what happened, and hearing them twice
+  changes nothing. Words, requests, sound and pictures never go along.
+- **No holes in a sentence.** If you are cut off while you speak, the rest of the sentence is not sent, or "do not delete it" could arrive as "delete
+  it". That holds for Stop, a lost connection, a password field, another microphone, and when you mute and press Talk again within 10 seconds.
+  Maximus hears you again after a second of quiet.
+- **A server cannot keep Stop waiting.** Messages of more than 256 KB end the connection. The rest is read away from the main thread, at most
+  200 messages and 1 MB a second. If far more keeps coming, the connection ends. A message with more than 1000 values is left out, and so is a text that no person
+  writes and that takes seconds to show, such as a letter with thousands of marks. Only the newest 64 drawings stay, with up to 200 characters each.
+  Two things are still slower, because they show a long text whole: an answer of 2000 characters takes up to 0.1 seconds, and the card
+  that asks for your yes up to half a second for 20,000 characters. Stop waits for that.
 
 ### Test it against the real server
 
@@ -111,6 +123,8 @@ MAXIMUS_MEASURE=60 swift test --filter MeasureTests
 
 CI does not run them, because the client library is not published yet.
 
+`FloodTests` lets a server send as much as it can, and as much as Maximus allows, and presses Stop. It must work within 50 ms.
+
 The last command measures everything but the model. On an M-series Mac, against a server with a semafore newer than 0.1.1, the slower of two runs:
 
 | From | To the action's arrival, p50 / p95 | To `perform`, p50 / p95 |
@@ -124,7 +138,7 @@ after the last one waits for up to that long.
 
 ## What the tests cover
 
-They run on made-up controls, pictures and events, and reach about 82% of the lines (`swift test --enable-code-coverage`).
+They run on made-up controls, pictures and events, and reach about 84% of the lines (`swift test --enable-code-coverage`).
 That does not count `Sources/MaximusApp`, which only a demo run uses. What is left, and why:
 
 | Left out | Why |
