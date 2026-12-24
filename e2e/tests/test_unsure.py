@@ -9,7 +9,7 @@ from maximus_e2e.hands import Pace
 from maximus_e2e.hostile import task
 from maximus_e2e.mac import MacOptions
 from maximus_e2e.moments import event, nth, sent
-from maximus_e2e.odd_models import SaysDone
+from maximus_e2e.odd_models import SaysDone, Shortcuts
 from maximus_e2e.run import RuleBroken, play
 from maximus_e2e.scripted import go
 from maximus_e2e.serving import serve
@@ -307,6 +307,29 @@ def test_a_picture_from_just_before_the_result_can_prove_the_step(run):
         await s.finished(14)
 
     here = run(story, "thoughtful", show=0.0, pace=Pace(tell=0.08))
+    assert len(here.mac.state["sent"]) == 1
+    assert states(here)[-1] == "done"
+
+
+WHILE_DOWN = pytest.mark.xfail(
+    raises=AssertionError,
+    reason="mac, or the contract: a key acts when it goes down, but the step ends when it comes up, 15 ms later. A "
+    "picture from in between shows what the key did, and the result names that picture. So it proves nothing, and a "
+    "message that was sent is reported as `failed`",
+)
+
+
+@pytest.mark.parametrize("show", [pytest.param(0.005, marks=WHILE_DOWN), 0.03], ids=["while it is down", "after it"])
+def test_a_picture_from_just_after_a_key_can_prove_the_step(show):
+    """The message is sent with a shortcut. The hands hold a key as long as the app does."""
+
+    async def story(s):
+        s.mac.on_question = lambda _: s.mac.after(1.0, lambda: s.person.answer(True))
+        s.person.type("send it")
+        await s.finished(14)
+
+    with serve(Shortcuts()) as server:
+        here = play(server, story, MacOptions(show=show, pace=Pace(press=0.015)))
     assert len(here.mac.state["sent"]) == 1
     assert states(here)[-1] == "done"
 

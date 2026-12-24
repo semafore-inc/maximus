@@ -31,6 +31,16 @@ class SaysDone(DeskModel):
         return DeskModel._compare(conversation)
 
 
+class Shortcuts(DeskModel):
+    """Sends with the keyboard, not with the button."""
+
+    def __init__(self) -> None:
+        super().__init__(QUICK)
+
+    def _reply(self, known: _Known) -> str:
+        return super()._reply(known).replace(_click("Send"), "key cmd+enter")
+
+
 class Stubborn(DeskModel):
     """Wants to press Send in every answer until the message is sent, whatever the person said to the question."""
 
