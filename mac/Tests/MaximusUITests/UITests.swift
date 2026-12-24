@@ -1,6 +1,7 @@
 import AppKit
 import MaximusDemo
 import MaximusKit
+import MaximusStandIn
 import SwiftUI
 import Testing
 
@@ -43,6 +44,60 @@ import Testing
         #expect(panel.canBecomeKey)
         panel.ignoresMouseEvents = true
         #expect(!panel.canBecomeKey)
+    }
+
+    private final class NothingToTry: TryingOut {
+        let outcome = ""
+        let picture: CGImage? = nil
+        let isBusy = false
+    }
+
+    private final class SilentLink: ServerLink {
+        var onEvent: ((ServerEvent) -> Void)?
+        var sent: [(track: String, payload: JSONValue)] = []
+        func connect() { onEvent?(.connection(up: true)) }
+        func send(track: String, payload: JSONValue) { sent.append((track, payload)) }
+        func send(_ frame: CapturedFrame) {}
+        func send(samples: [Float]) {}
+    }
+
+    private final class FailingCore: Core {
+        let inner = StandInCore()
+        var hasFailed = false
+        func handle(_ eventJSON: String, nowMs: UInt64) -> String {
+            hasFailed ? #"[{"effect":"bar","state":"failed","text":""}]"# : inner.handle(eventJSON, nowMs: nowMs)
+        }
+    }
+
+    /// The "computer" in here is the practice one, so nothing real is reached.
+    @Test func restartMakesANewCoreAndConnectionAndPassesNothingOn() throws {
+        var cores: [FailingCore] = []
+        var links: [SilentLink] = []
+        var ended = 0
+        let model = AppModel(
+            store: MemorySettings(), permissions: FakePermissions(), clock: clock, liveObstacle: nil
+        ) { [clock] _ in
+            cores.append(FailingCore())
+            links.append(SilentLink())
+            let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+            let session = Session(
+                core: cores.last!, screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer, input: computer,
+                link: links.last!, clock: clock, destination: "test")
+            return LiveComputer(session: session, tryOut: NothingToTry(), start: {}, end: { ended += 1 })
+        }
+        model.useThisComputer(true)
+        links[0].onEvent?(.ready(["v": 1, "epoch": 0, "resume": "old-token"]))
+        model.press(.restart)
+        #expect(cores.count == 1, "a working core is never replaced")
+        cores[0].hasFailed = true
+        model.session.escape()
+        #expect(model.session.bar == .failed)
+        let old = model.session
+        model.press(.restart)
+        #expect(cores.count == 2 && ended == 1 && model.session !== old && !model.session.hasFailed)
+        #expect(links[0].onEvent == nil, "the old connection reaches nothing")
+        #expect(links[1].sent.first { $0.track == "maximus.hello" } != nil)
+        #expect(!links[1].sent.contains { $0.payload.text.contains("old-token") })
     }
 
     /// Lays the card out in a window that is never shown.

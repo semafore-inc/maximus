@@ -73,13 +73,14 @@ import Observation
             guard let self else { return }
             let at = reading.at
             guard at.found else { return end("No control could be read there. Is Accessibility allowed?") }
-            let name = "“\(at.label)”, \(at.role), in \(at.app)"
+            let part = reading.browserUI == true ? " (part of the browser itself)" : ""
+            let name = "“\(at.label)”, \(at.role), in \(at.app)\(part)"
             guard step != .read else { return end(name + (at.secure == false ? "" : ". It counts as secret, so it is left to you")) }
             send(state: "working", title: step == .press ? "Pressing \(at.label)" : "Showing \(at.label)")
             action = UUID().uuidString
             var fields: [String: JSONValue] = [
                 "id": .string(action), "frame": .number(Double(lastFrame)), "display": 1, "x": .number(point.x),
-                "y": .number(point.y),
+                "y": .number(point.y), "ask": .number(Double(ask)),
             ]
             if step == .press {
                 fields["kind"] = "click"

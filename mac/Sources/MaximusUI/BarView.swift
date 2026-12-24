@@ -109,7 +109,7 @@ public struct BarView: View {
     private func kind(_ button: BarButton) -> PillButton.Kind {
         switch button {
         case .stop: .dark
-        case .mute, .review, .retry: .hot
+        case .mute, .review, .retry, .restart: .hot
         default: .plain
         }
     }

@@ -101,7 +101,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     // MARK: From the person
 
-    public func connect() { link.connect() }
+    public func connect() { if !hasFailed { link.connect() } }
 
     /// Works without the server, and even if the core gives no answer.
     public func stop() {
@@ -142,7 +142,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     public func setMicrophone(on: Bool) {
         // Resting counts as on: it would come back by itself after the password field.
-        guard on != (microphone == .on || microphone == .resting) else { return }
+        guard on != (microphone == .on || microphone == .resting), !on || !hasFailed else { return }
         microphone = on ? (atPassword ? .resting : .on) : .off
         problem = nil
         if microphone == .on { mic.start() } else { rest() }
@@ -241,7 +241,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func receive(samples: [Float]) {
-        guard microphone == .on, bar != .offline else { return }
+        guard microphone == .on, !hasFailed, bar != .offline else { return }
         link.send(samples: samples)
     }
 
@@ -300,12 +300,27 @@ public struct Drawing: Sendable, Equatable, Identifiable {
                 let effects = try core.handle(next, nowMs: clock.nowMs)
                 if case .targetChecked(let id, _, _) = next, effects.contains(where: \.isQuestion) { asked = checks[id] }
                 effects.forEach(carryOut)
-                // The Rust core answers like this, and only like this, once it has failed inside.
-                if effects == [.releaseAll] { fail("The safety core stopped working") }
+                if try isFailure(effects) { fail("The safety core stopped working") }
             } catch {
                 fail("The safety core gave an answer that could not be read: \(error)")
             }
         }
+    }
+
+    /// A core that failed inside says so in the bar's state.
+    ///
+    /// Until the core that does this is on `main`, it only lets go and turns the screen off, whatever it is told. A
+    /// request that closes can look the same once. So the core is asked again: a working one has nothing to let go of
+    /// a second time.
+    private func isFailure(_ effects: [CoreEffect]) throws -> Bool {
+        if effects.contains(where: { if case .bar(.failed, _) = $0 { true } else { false } }) { return true }
+        let last: [[CoreEffect]] = [[.releaseAll], [.releaseAll, .capture(on: false)]]
+        guard last.contains(effects) else { return false }
+        let again = try core.handle(.tick, nowMs: clock.nowMs)
+        if again == effects { return true }
+        again.forEach(carryOut)
+        // It may have failed only now.
+        return try isFailure(again)
     }
 
     private func fail(_ reason: String) {
@@ -356,7 +371,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         barText = text
         // With nothing running, the words on the bar are the answer, so they stay until the next request.
         if state == .idle, !text.isEmpty { reply = text }
-        if state == .idle || state == .offline { cursor = nil }
+        if state == .idle || state == .offline || state == .failed { cursor = nil }
     }
 
     /// The cursor travels first and the control is read on arrival, so the click follows the check at once.
@@ -420,9 +435,11 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func endEverything() {
         letGo()
         approval = nil
+        drawings = []
         cursor = nil
         capture(false)
-        show(.offline, "Something went wrong. Nothing is running")
+        setMicrophone(on: false)
+        show(.failed, "Maximus must be restarted")
     }
 
     /// Kept on this Mac, in memory. Never holds typed text.

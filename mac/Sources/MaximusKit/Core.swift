@@ -66,6 +66,8 @@ public enum CoreEvent: Sendable, Equatable {
 
 public enum BarState: String, Sendable, CaseIterable {
     case idle, listening, working, review, paused, offline
+    /// The core failed inside. Only a new core and a new connection can go on.
+    case failed
 }
 
 public struct Approval: Sendable, Equatable, Identifiable {
@@ -91,9 +93,13 @@ public struct TargetCheck: Sendable, Equatable, Identifiable {
     public let target: Target?
     /// Counts the looks. It goes back with the answer.
     public let check: Int?
+    /// For `open_app`: which app would open under this name. Nothing is opened by looking.
+    public let app: String?
     public init(
-        id: String, display: Int, point: ScreenPoint?, end: ScreenPoint? = nil, target: Target?, check: Int? = nil
+        id: String, display: Int, point: ScreenPoint?, end: ScreenPoint? = nil, target: Target?, check: Int? = nil,
+        app: String? = nil
     ) {
+        self.app = app
         self.check = check
         self.end = end
         self.id = id
@@ -136,7 +142,8 @@ public enum CoreEffect: Sendable, Equatable {
             self = .checkTarget(
                 TargetCheck(
                     id: try need("id"), display: json["display"]?.int ?? 1, point: point("x", "y"),
-                    end: point("x2", "y2"), target: Target(json["target"]), check: json["check"]?.int
+                    end: point("x2", "y2"), target: Target(json["target"]), check: json["check"]?.int,
+                    app: json["app"]?.string
                 ))
         case "perform": self = .perform(id: try need("id"), try action())
         case "draw": self = .draw(try action())

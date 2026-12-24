@@ -12,6 +12,12 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
     @MainActor public init(displays: @escaping @MainActor (Int) -> CGRect?) { self.displays = displays }
 
     @MainActor public func read(_ check: TargetCheck, reply: @escaping @MainActor (ControlReading) -> Void) {
+        if let app = check.app {
+            return queue.async {
+                let reading = InstalledApps.reading(app)
+                Task { @MainActor in reply(reading) }
+            }
+        }
         guard let display = displays(check.display) else { return reply(.nothing) }
         let start = check.point.map { DisplaySpace.point($0, on: display) }
         let end = check.end.map { DisplaySpace.point($0, on: display) }
@@ -34,9 +40,11 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
         guard let element else { return start == nil ? ControlReading(at: Place(found: false)) : .nothing }
         let control = element.control
         let window = control.window
+        let place = control.place
         return ControlReading(
-            at: control.place, to: end.map { Element.at($0)?.control.place ?? Place(found: false, secure: nil) },
+            at: place, to: end.map { Element.at($0)?.control.place ?? Place(found: false, secure: nil) },
             window: window?.string(kAXTitleAttribute), value: control.openText,
+            browserUI: BrowserParts.isBrowser(place.bundle) ? control.rolesUpward.flatMap(BrowserParts.isOwnPart) : nil,
             // Return in a message can send it, so for the focused control the message counts too.
             context: withContext && (start == nil || control.isPressable) ? window.map(WindowReader.context) ?? [] : [])
     }
@@ -132,6 +140,21 @@ struct Element {
             next = parent.element(kAXParentAttribute)
         }
         return self
+    }
+
+    /// Its own role and those of everything above it, up to the window. Nothing if one of them did not answer.
+    var rolesUpward: [String]? {
+        var roles: [String] = []
+        var next: Element? = self
+        while let element = next, roles.count < 100 {
+            guard let role = try? element.read(kAXRoleAttribute) as? String else { return nil }
+            roles.append(role)
+            if role == "AXWindow" { return roles }
+            guard let parent = try? element.read(kAXParentAttribute) else { return nil }
+            guard CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+            next = Element(ax: parent as! AXUIElement)
+        }
+        return nil
     }
 
     var label: String {

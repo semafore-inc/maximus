@@ -141,14 +141,16 @@ import Observation
             isMinimised = false
             reviewRequests += 1
         case .resume: session.resume()
-        case .retry: retry()
+        case .retry: session.connect()
+        case .restart: restart()
         case .stop: session.stop()
         }
     }
 
-    private func retry() {
-        guard session.hasFailed else { return session.connect() }
-        // The core gave an unreadable answer, so it is replaced rather than trusted again.
+    /// A new core and a new connection. The new core remembers no action names, so nothing from the old session may
+    /// reach it, not even the token that carries on a task.
+    private func restart() {
+        guard session.hasFailed else { return }
         let wasLive = live != nil
         endLive()
         practise()
@@ -176,7 +178,7 @@ import Observation
     }
 
     public func escape() {
-        if session.bar != .idle, session.bar != .offline {
+        if session.bar != .idle, session.bar != .offline, session.bar != .failed {
             stopHint = true
             clock.at(clock.nowMs + 1000) { [weak self] in self?.stopHint = false }
         }

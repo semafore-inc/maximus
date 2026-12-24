@@ -233,5 +233,74 @@ struct ReviewTests {
         #expect(!WindowReader.isAddress("Meet @ noon") && !WindowReader.isAddress("Send"))
     }
 
+    @Test func onlyTheBrowsersOwnPartsAreCalledThat() {
+        #expect(BrowserParts.isOwnPart(["AXTextField", "AXGroup", "AXToolbar", "AXWindow"]) == true)
+        #expect(BrowserParts.isOwnPart(["AXTextField", "AXToolbar", "AXWebArea", "AXScrollArea", "AXWindow"]) == false)
+        #expect(BrowserParts.isOwnPart(["AXGroup", "AXGroup", "AXWindow"]) == nil, "a page that is not readable yet")
+        #expect(BrowserParts.isOwnPart(["AXGroup", "AXTabGroup", "AXSplitGroup", "AXWindow"]) == nil, "Safari keeps the page inside its tabs")
+        #expect(BrowserParts.isOwnPart(["AXMenuItem", "AXMenu", "AXToolbar", "AXWindow"]) == nil, "a page's own list")
+        #expect(BrowserParts.isOwnPart(["AXTextField", "AXToolbar"]) == nil, "its window was not reached")
+        #expect(BrowserParts.isBrowser("com.apple.Safari") && !BrowserParts.isBrowser("com.apple.mail") && !BrowserParts.isBrowser(nil))
+    }
+
+    /// Makes small folders that look like apps. None of them is ever opened.
+    private func folder(_ apps: [(name: String, bundle: String, extra: String?)], program start: Data = Data([0xCF, 0xFA, 0xED, 0xFE])) throws -> String {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("maximus-\(UUID().uuidString)").resolvingSymlinksInPath()
+        for app in apps {
+            let contents = root.appendingPathComponent("\(app.name).app/Contents")
+            try FileManager.default.createDirectory(at: contents.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
+            let info = ["CFBundleIdentifier": app.bundle, "CFBundlePackageType": "APPL", "CFBundleExecutable": "run"]
+            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+            let program = contents.appendingPathComponent("MacOS/run")
+            try start.write(to: program)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+            if let extra = app.extra {
+                let file = contents.appendingPathComponent(extra)
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data().write(to: file)
+            }
+        }
+        return root.path
+    }
+
+    @Test func onlyTheCheckedAppCanBeOpened() throws {
+        let first = try folder([("Notes", "com.example.notes", nil), ("Maximus", "com.example.own", nil)])
+        let second = try folder([("Notes", "com.example.other", nil)])
+        defer { for path in [first, second] { try? FileManager.default.removeItem(atPath: path) } }
+        let seen = InstalledApps.reading("notes", in: [first])
+        #expect(seen.at == Place(found: true, app: "Notes", bundle: "com.example.notes"))
+        #expect(InstalledApps.checked("com.example.notes", expecting: seen, in: [first])?.path == first + "/Notes.app")
+        #expect(InstalledApps.checked("com.example.other", expecting: seen, in: [first]) == nil, "the core judged another app")
+        #expect(InstalledApps.checked(nil, expecting: seen, in: [first]) == nil, "the core named no bundle")
+        #expect(InstalledApps.checked("com.example.notes", expecting: nil, in: [first]) == nil, "it was never checked")
+        try FileManager.default.removeItem(atPath: first + "/Notes.app")
+        try FileManager.default.copyItem(atPath: second + "/Notes.app", toPath: first + "/Notes.app")
+        #expect(InstalledApps.checked("com.example.notes", expecting: seen, in: [first]) == nil, "another app is there now")
+        let own = InstalledApps.reading("Maximus", in: [first], own: "com.example.own")
+        #expect(own.at.own && InstalledApps.checked("com.example.own", expecting: own, in: [first]) == nil)
+    }
+
+    @Test func scriptsDocumentsAndLinksOutsideAreNotApps() throws {
+        let root = try folder([
+            ("Script", "com.example.script", "Resources/Scripts/main.scpt"), ("Workflow", "com.example.flow", "document.wflow"),
+        ])
+        let outside = try folder([("Tool", "com.example.tool", nil)])
+        let shell = try folder([("Shell", "com.example.shell", nil)], program: Data("#!/bin/sh\n".utf8))
+        defer { for path in [root, outside, shell] { try? FileManager.default.removeItem(atPath: path) } }
+        try FileManager.default.createSymbolicLink(atPath: root + "/Tool.app", withDestinationPath: outside + "/Tool.app")
+        try Data().write(to: URL(fileURLWithPath: root + "/Letter.pdf"))
+        try Data().write(to: URL(fileURLWithPath: root + "/Plain.app"))
+        #expect(InstalledApps.reading("Shell", in: [shell]) == .nothing)
+        for name in ["Script", "Workflow", "Tool", "Letter", "Letter.pdf", "Plain"] {
+            #expect(InstalledApps.reading(name, in: [root]) == .nothing, "\(name)")
+        }
+    }
+
+    @Test func realAppsAreFoundWithoutOpeningThem() {
+        #expect(InstalledApps.reading("Calculator").at.bundle == "com.apple.calculator")
+        #expect(InstalledApps.reading("Safari").at.bundle == "com.apple.Safari")
+    }
+
     @Test func whatCouldNotBeReadIsNotCalledSafe() { #expect(ControlReading.nothing.at.secure == nil) }
 }

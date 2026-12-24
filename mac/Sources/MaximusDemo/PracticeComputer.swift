@@ -21,7 +21,8 @@ import MaximusKit
     }
 
     public func read(_ check: TargetCheck, reply: @escaping @MainActor (ControlReading) -> Void) {
-        reply(reading(at: check.point))
+        // There are no other apps in here to open.
+        reply(check.app == nil ? reading(at: check.point) : .nothing)
     }
 
     public func reading(at point: ScreenPoint?) -> ControlReading {

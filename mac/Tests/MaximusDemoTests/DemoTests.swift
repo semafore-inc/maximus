@@ -1,4 +1,4 @@
-import MaximusDemo
+@testable import MaximusDemo
 import MaximusKit
 import MaximusRustCore
 import Testing
@@ -25,6 +25,15 @@ import Testing
         #expect(!demo.server.isPlaying)
         #expect(demo.world.sentTo == ["priya@example.com"])
         #expect(!demo.session.hasFailed)
+    }
+
+    @Test func theScriptNeverGoesSilentWhileItWorks() throws {
+        let demo = Demo(clock: clock)
+        demo.server.play(Chapter(
+            id: "long", title: "", request: "", words: [], setUp: { _ in },
+            steps: [.person(.talk), .hear("Wait for me", overMs: 200), .untilHeard, .task("Working"), .pause(150_000)]))
+        clock.advance(by: 140_000)
+        #expect(demo.session.isCapturing)
     }
 
     @Test func chartChangesWhileTheSentenceIsStillBeingSpoken() throws {

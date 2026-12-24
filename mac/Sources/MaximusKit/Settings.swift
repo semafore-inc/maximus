@@ -87,6 +87,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var resumeAfterMs = 1500
     public var editWaitMs = 400
     public var requestWaitMs = 10_000
+    public var requestIdleMs = 60_000
     public var finishedSetup = false
     /// The real screen, microphone and input. Off until the person turns it on in Settings.
     public var useThisComputer = false
@@ -97,7 +98,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var core: JSONValue {
         [
             "resume_after_ms": .number(Double(resumeAfterMs)), "edit_wait_ms": .number(Double(editWaitMs)),
-            "request_wait_ms": .number(Double(requestWaitMs)),
+            "request_wait_ms": .number(Double(requestWaitMs)), "request_idle_ms": .number(Double(requestIdleMs)),
         ]
     }
 
@@ -120,6 +121,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         resumeAfterMs = read(.resumeAfterMs, base.resumeAfterMs)
         editWaitMs = read(.editWaitMs, base.editWaitMs)
         requestWaitMs = read(.requestWaitMs, base.requestWaitMs)
+        requestIdleMs = read(.requestIdleMs, base.requestIdleMs)
         finishedSetup = read(.finishedSetup, base.finishedSetup)
         useThisComputer = read(.useThisComputer, base.useThisComputer)
     }

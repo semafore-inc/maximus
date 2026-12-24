@@ -144,7 +144,13 @@ import SwiftUI
     @objc func review() { if model.session.approval != nil { model.press(.review) } }
     @objc func resume() { model.press(.resume) }
     @objc func toggleBar() { model.toggleBar() }
-    @objc func retry() { if model.session.bar == .offline { model.press(.retry) } }
+    @objc func retry() {
+        switch model.session.bar {
+        case .offline: model.press(.retry)
+        case .failed: model.press(.restart)
+        default: break
+        }
+    }
     @objc func clearDrawings() { model.session.clearDrawings() }
 
     // MARK: Demo run

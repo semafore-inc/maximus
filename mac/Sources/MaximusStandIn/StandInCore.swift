@@ -17,6 +17,9 @@ public final class StandInCore: Core {
     private struct Job {
         let action: Action
         var stage: Stage
+        /// The number of its latest look, and when that look counts as failed.
+        var look = 0
+        var lookDue: UInt64 = .max
     }
 
     private struct TaskState {
@@ -51,11 +54,20 @@ public final class StandInCore: Core {
     private var resumeAfter: UInt64
     private var editWait: UInt64
     private var requestWait: UInt64
+    /// How long the server may be silent while a request is open.
+    private var requestIdle: UInt64
+    /// How long it has been silent so far, up to the last event.
+    private var silent: UInt64 = 0
+    private var lastEvent: UInt64 = 0
+    private var idleWake: UInt64?
+    private var looks = 0
+    private static let lookLimit: UInt64 = 5000
 
     public init(settings: JSONValue = [:]) {
         resumeAfter = Self.milliseconds(settings, "resume_after_ms", 1500)
         editWait = Self.milliseconds(settings, "edit_wait_ms", 400)
         requestWait = Self.milliseconds(settings, "request_wait_ms", 10_000)
+        requestIdle = Self.milliseconds(settings, "request_idle_ms", 60_000)
     }
 
     private static func milliseconds(_ json: JSONValue?, _ key: String, _ fallback: UInt64) -> UInt64 {
@@ -64,8 +76,12 @@ public final class StandInCore: Core {
 
     public func handle(_ eventJSON: String, nowMs now: UInt64) -> String {
         guard let event = try? JSONValue(parsing: eventJSON), let name = event["event"]?.string else { return "[]" }
+        // Time in which the server had nothing to say does not count.
+        if isListening { silent += now - min(lastEvent, now) }
+        lastEvent = now
+        if ["task", "action", "say"].contains(name), event["message"].map(isCurrent) ?? false { silent = 0 }
         var out = effects(name, event, now)
-        out += startNext(now)
+        out += startNext(now) + watchSilence(now)
         if saidEpoch != epoch {
             saidEpoch = epoch
             out.append(.epoch(epoch))
@@ -85,7 +101,7 @@ public final class StandInCore: Core {
         case "say":
             guard let message = event["message"], isCurrent(message), message["task"]?.string == task?.id, let text = message["text"]?.string else { return [] }
             return [.say(text)]
-        case "target_checked": return onChecked(event)
+        case "target_checked": return onChecked(event, now)
         case "performed": return onPerformed(event)
         case "user_input": return onUserInput(now)
         case "speech":
@@ -102,13 +118,16 @@ public final class StandInCore: Core {
         case "resume":
             open()
             return (paused ? resume() : []) + [asked()] + waitForAnswer(now) + captureNeeded()
-        case "approval": return onApproval(event)
-        case "connection": return onConnection(event["up"]?.bool ?? false, resume: event["resume"])
+        case "approval": return onApproval(event, now)
+        case "connection":
+            silent = 0
+            return onConnection(event["up"]?.bool ?? false, resume: event["resume"])
         case "clear_memory": return [send("maximus.control", ["event": "clear_memory"])]
         case "settings":
             resumeAfter = Self.milliseconds(event["settings"], "resume_after_ms", resumeAfter)
             editWait = Self.milliseconds(event["settings"], "edit_wait_ms", editWait)
             requestWait = Self.milliseconds(event["settings"], "request_wait_ms", requestWait)
+            requestIdle = Self.milliseconds(event["settings"], "request_idle_ms", requestIdle)
             return []
         case "tick": return onTick(now)
         default: return []
@@ -124,6 +143,7 @@ public final class StandInCore: Core {
 
     private func open() {
         isOpen = true
+        silent = 0
         ask += 1
         isUnanswered = true
     }
@@ -159,7 +179,19 @@ public final class StandInCore: Core {
         isOpen = false
         isUnanswered = false
         answerDue = nil
-        return cancelJobs(status: "cancelled")
+        return [.releaseAll] + cancelJobs(status: "cancelled")
+    }
+
+    /// Whether the server is expected to say something now.
+    private var isListening: Bool { isOpen && !isReviewing && !speaking && !paused }
+
+    /// Asks to be woken when the server will have been silent for too long.
+    private func watchSilence(_ now: UInt64) -> [CoreEffect] {
+        if let wake = idleWake, wake <= now { idleWake = nil }
+        let due = now + (requestIdle > silent ? requestIdle - silent : 1)
+        guard isListening, idleWake.map({ $0 > due }) ?? true else { return [] }
+        idleWake = due
+        return [.wake(atMs: due)]
     }
 
     private func onTask(_ message: JSONValue?) -> [CoreEffect] {
@@ -174,7 +206,7 @@ public final class StandInCore: Core {
             isUnanswered = false
             answerDue = nil
         }
-        let dropped = changed ? cancelJobs(status: "stale") : next.isFinished ? cancelJobs(status: "cancelled") : []
+        let dropped = changed ? [.releaseAll] + cancelJobs(status: "stale") : next.isFinished ? cancelJobs(status: "cancelled") : []
         return dropped + closeIfFinished() + captureNeeded()
     }
 
@@ -201,15 +233,17 @@ public final class StandInCore: Core {
             return []
         }
         jobs[0].stage = .checking
-        return [check(first.action)]
+        return look(0, now)
     }
 
     // MARK: From the app
 
-    private func onChecked(_ event: JSONValue) -> [CoreEffect] {
-        guard let id = event["id"]?.string, let index = jobs.firstIndex(where: { $0.action.id == id }), !paused else {
-            return []
-        }
+    /// Only the answer to the latest look counts.
+    private func onChecked(_ event: JSONValue, _ now: UInt64) -> [CoreEffect] {
+        guard !paused, let id = event["id"]?.string, let check = event["check"]?.int,
+            let index = jobs.firstIndex(where: { $0.action.id == id && $0.look == check })
+        else { return [] }
+        jobs[index].lookDue = .max
         let job = jobs[index]
         let verdict = Rules.judge(job.action, event)
         switch (job.stage, verdict) {
@@ -233,7 +267,7 @@ public final class StandInCore: Core {
             return [.approvalShow(approval)]
         case (.checking, .allow), (.rechecking, .ask), (.rechecking, .allow):
             jobs[index].stage = .performing
-            return [.perform(id: id, job.action)]
+            return [.perform(id: id, Rules.judged(job.action, event))]
         default: return []
         }
     }
@@ -245,13 +279,13 @@ public final class StandInCore: Core {
         return finish(index, event["ok"]?.bool == true ? "done" : event["partial"]?.bool == true ? "unknown" : "failed")
     }
 
-    private func onApproval(_ event: JSONValue) -> [CoreEffect] {
+    private func onApproval(_ event: JSONValue, _ now: UInt64) -> [CoreEffect] {
         guard let id = event["approval"]?.string, let digest = event["digest"]?.string,
             let index = jobs.firstIndex(where: { $0.action.id == id && $0.stage == .approving(digest: digest) })
         else { return [] }
         guard event["yes"]?.bool == true else { return [.approvalHide(id: id)] + finish(index, "denied") }
         jobs[index].stage = .rechecking(digest: digest)
-        return [.approvalHide(id: id), check(jobs[index].action)]
+        return [.approvalHide(id: id)] + look(index, now)
     }
 
     /// The person's hands always win. While an approval waits there is nothing to pause: they need the mouse to answer.
@@ -274,7 +308,11 @@ public final class StandInCore: Core {
 
     private func onTick(_ now: UInt64) -> [CoreEffect] {
         let unanswered = answerDue.map { now >= $0 } ?? false && !speaking
-        return (paused && now >= lastInput + resumeAfter ? resume() : []) + (unanswered ? close() + captureNeeded() : [])
+        let isSilent = isListening && silent >= requestIdle
+        let late = jobs.firstIndex { now >= $0.lookDue }
+        return (paused && now >= lastInput + resumeAfter ? resume() : [])
+            + (late.map { finish($0, "failed", reason: "target_not_read") } ?? [])
+            + (unanswered || isSilent ? close() + captureNeeded() : [])
     }
 
     private func onConnection(_ up: Bool, resume: JSONValue?) -> [CoreEffect] {
@@ -327,8 +365,8 @@ public final class StandInCore: Core {
         return hidden + dropped.map { result($0.action.id, status) }
     }
 
-    private func finish(_ index: Int, _ status: String) -> [CoreEffect] {
-        [result(jobs.remove(at: index).action.id, status)]
+    private func finish(_ index: Int, _ status: String, reason: String? = nil) -> [CoreEffect] {
+        [result(jobs.remove(at: index).action.id, status, reason: reason)]
     }
 
     private func captureNeeded() -> [CoreEffect] {
@@ -338,12 +376,23 @@ public final class StandInCore: Core {
         return [.capture(on: needed)]
     }
 
-    private func check(_ action: Action) -> CoreEffect {
-        .checkTarget(TargetCheck(id: action.id, display: action.display, point: action.point, target: action.target))
+    private func look(_ index: Int, _ now: UInt64) -> [CoreEffect] {
+        looks += 1
+        jobs[index].look = looks
+        jobs[index].lookDue = now + Self.lookLimit
+        let action = jobs[index].action
+        return [
+            .checkTarget(
+                TargetCheck(
+                    id: action.id, display: action.display, point: action.point, end: nil, target: action.target,
+                    check: looks, app: action.app)),
+            .wake(atMs: now + Self.lookLimit),
+        ]
     }
 
-    private func result(_ id: String, _ status: String) -> CoreEffect {
-        send("maximus.result", ["id": .string(id), "status": .string(status)])
+    private func result(_ id: String, _ status: String, reason: String? = nil) -> CoreEffect {
+        let fields: [String: JSONValue?] = ["id": .string(id), "status": .string(status), "reason": reason.map(JSONValue.string)]
+        return send("maximus.result", fields.compactMapValues { $0 })
     }
 
     private func send(_ track: String, _ fields: [String: JSONValue]) -> CoreEffect {

@@ -8,6 +8,7 @@ extension CoreEffect {
             .fields([
                 "effect": "check_target", "id": .string(check.id), "display": .number(Double(check.display)),
                 "x": check.point.map { .number($0.x) }, "y": check.point.map { .number($0.y) }, "target": check.target?.json,
+                "check": check.check.map { .number(Double($0)) }, "app": check.app.map(JSONValue.string),
             ])
         case .perform(let id, let action): ["effect": "perform", "id": .string(id), "action": action.json]
         case .draw(let action): ["effect": "draw", "action": action.json]

@@ -28,11 +28,13 @@ import Observation
     @ObservationIgnored private var task = 0
     @ObservationIgnored private var rev = 1
     @ObservationIgnored private var sent = 0
-    /// The newest request the core told of, and the newest one that was heard to its end.
+    /// The newest request the core told of. Every task and action names it.
     @ObservationIgnored private var newestAsk = 0
-    @ObservationIgnored private var heardAsk = 0
     /// What is being worked on, to repeat once the rest of the request was heard.
     @ObservationIgnored private var working: String?
+    @ObservationIgnored private var repeating = 0
+    /// The core closes a request when the server is silent for a minute.
+    static let repeatMs: UInt64 = 20_000
     @ObservationIgnored private var lastFrame = 0
     @ObservationIgnored private var names: [String: String] = [:]
     @ObservationIgnored private var proposals: [String: [String: JSONValue]] = [:]
@@ -195,14 +197,19 @@ import Observation
     private func tellTask(_ title: String, state: String) {
         working = state == "working" ? title : nil
         let fields: [String: JSONValue] = [
-            "state": .string(state), "title": .string(title), "ask": .number(Double(heardAsk)),
+            "state": .string(state), "title": .string(title), "ask": .number(Double(newestAsk)),
         ]
         onEvent?(.task(marked(fields, epoch: epoch, rev: rev)))
+        repeating += 1
+        let turn = repeating
+        guard working != nil else { return }
+        clock.at(clock.nowMs + Self.repeatMs) { [weak self] in
+            if let self, repeating == turn, let working { tellTask(working, state: "working") }
+        }
     }
 
     /// Everything the person asked for so far is now taken into account, so the core is told.
     private func heard() {
-        heardAsk = newestAsk
         if let working { tellTask(working, state: "working") }
     }
 
@@ -225,6 +232,7 @@ import Observation
         all["id"] = .string(id)
         all["frame"] = .number(Double(lastFrame))
         all["display"] = 1
+        all["ask"] = .number(Double(newestAsk))
         onEvent?(.action(marked(all, epoch: epoch, rev: rev)))
     }
 
@@ -245,7 +253,6 @@ import Observation
             if !isSpeaking { heard() }
         case "maximus.typed":
             newestAsk = payload["ask"]?.int ?? newestAsk
-            heardAsk = newestAsk
             answer(payload["text"]?.string ?? "")
         default: break
         }

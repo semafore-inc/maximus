@@ -167,12 +167,21 @@ public struct ControlReading: Sendable, Hashable {
     public var to: Place?
     /// The window's title.
     public var window: String?
+    /// True only for a part of the browser itself, such as the address bar. Nothing when that is not certain.
+    public var browserUI: Bool?
     /// What the control holds now. Never read from a field that hides what is typed.
     public var value: String?
+    /// Where the app is that would open. Kept here so that exactly this one opens; the core is told its bundle.
+    public var appURL: URL?
     /// From the window: for a message, its recipient, subject, attachments and words.
     public var context: [Detail]
 
-    public init(at: Place, to: Place? = nil, window: String? = nil, value: String? = nil, context: [Detail] = []) {
+    public init(
+        at: Place, to: Place? = nil, window: String? = nil, value: String? = nil, browserUI: Bool? = nil,
+        appURL: URL? = nil, context: [Detail] = []
+    ) {
+        self.appURL = appURL
+        self.browserUI = browserUI
         self.value = value
         self.at = at
         self.to = to
@@ -186,7 +195,7 @@ public struct ControlReading: Sendable, Hashable {
     var json: [String: JSONValue?] {
         at.fields.merging([
             "to": to.map { .fields($0.fields) }, "window": window.map(JSONValue.string),
-            "value": value.map(JSONValue.string),
+            "value": value.map(JSONValue.string), "browser_ui": browserUI.map(JSONValue.bool),
             "context": context.isEmpty ? nil : .array(context.map(\.json)),
         ]) { $1 }
     }

@@ -96,7 +96,7 @@ public final class RealEvents: EventPosting, @unchecked Sendable {
     }
 
     public func perform(_ action: Action, expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void) {
-        if action.kind == .openApp { return open(action.app ?? "", reply: reply) }
+        if action.kind == .openApp { return open(action.json["bundle"]?.string, expecting, reply: reply) }
         guard let display = displays(action.display) else { return reply(.failed("that display is gone")) }
         // Keys may be pressed with no focused control. Everything else needs one that was checked.
         guard action.kind == .key || expecting?.at.found == true else { return reply(.failed("not checked")) }
@@ -135,8 +135,11 @@ public final class RealEvents: EventPosting, @unchecked Sendable {
             })
     }
 
-    private func open(_ name: String, reply: @escaping @MainActor (Outcome) -> Void) {
-        guard let url = InstalledApps.find(name) else { return reply(.failed("no app with that name")) }
+    /// Opens exactly the app the core judged, never a document or whatever has the name by now.
+    private func open(_ bundle: String?, _ expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void) {
+        guard let url = InstalledApps.checked(bundle, expecting: expecting) else {
+            return reply(.failed("not the app that was checked"))
+        }
         let started = round
         NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { @Sendable [weak self] _, error in
             let outcome: Outcome = error.map { .failed($0.localizedDescription) } ?? .done
@@ -150,6 +153,7 @@ extension ControlReading {
     /// The approval's words are the core's to compare. Here only the control itself has to be the same.
     func isSameControl(as other: ControlReading) -> Bool {
         at == other.at && to == other.to && window == other.window && value == other.value
+            && browserUI == other.browserUI
     }
 }
 
@@ -160,22 +164,5 @@ private final class Focus: @unchecked Sendable {
     func isTheSame() -> Bool {
         guard let element, let now = Element.focused()?.ax else { return element == nil }
         return CFEqual(element, now)
-    }
-}
-
-/// Finds an app by its name, in the usual folders only. A name is never treated as a path.
-enum InstalledApps {
-    static let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities"]
-
-    static func find(_ name: String, in folders: [String] = folders) -> URL? {
-        let wanted = name.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !wanted.isEmpty, !wanted.contains("/"), !wanted.hasPrefix(".") else { return nil }
-        for folder in folders {
-            let apps = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
-            if let match = apps.first(where: { $0.lowercased() == wanted + ".app" }) {
-                return URL(fileURLWithPath: folder).appendingPathComponent(match)
-            }
-        }
-        return nil
     }
 }

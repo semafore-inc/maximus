@@ -1,3 +1,4 @@
+import Foundation
 import MaximusDemo
 import MaximusKit
 import MaximusRustCore
@@ -21,7 +22,7 @@ import Testing
     func act(_ id: String, _ fields: [String: JSONValue], epoch: Int = 1, rev: Int = 1) {
         let base: [String: JSONValue] = [
             "v": 1, "epoch": .number(Double(epoch)), "task": "t", "rev": .number(Double(rev)), "id": .string(id),
-            "frame": 1, "display": 1,
+            "frame": 1, "display": 1, "ask": 1,
         ]
         onEvent?(.action(.object(base.merging(fields) { $1 })))
     }
@@ -222,7 +223,7 @@ enum CoreChoice: String, CaseIterable, Sendable {
     @Test func aBrokenCoreEndsEverything() {
         let rig = Rig(BrokenCore())
         #expect(rig.session.hasFailed)
-        #expect(rig.session.bar == .offline)
+        #expect(rig.session.bar == .failed)
         rig.server.task()
         rig.server.click("a", on: "Bar")
         rig.clock.advance(by: 5000)
@@ -289,10 +290,188 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(rig.world.sentTo.isEmpty)
     }
 
-    @Test func aCoreThatOnlyLetsGoCountsAsFailed() {
-        final class Fallen: Core { func handle(_ eventJSON: String, nowMs: UInt64) -> String { #"[{"effect":"release_all"}]"# } }
-        let rig = Rig(Fallen())
-        #expect(rig.session.hasFailed && rig.session.bar == .offline)
+    /// Works until told to fall, and then answers everything alike, as the Rust core does.
+    private final class Falling: Core {
+        let inner = StandInCore()
+        var last: String?
+        func handle(_ eventJSON: String, nowMs: UInt64) -> String { last ?? inner.handle(eventJSON, nowMs: nowMs) }
+    }
+
+    @Test(arguments: [
+        #"[{"effect":"release_all"}]"#, #"[{"effect":"release_all"},{"effect":"capture","on":false}]"#,
+        #"[{"effect":"release_all"},{"effect":"capture","on":false},{"effect":"bar","state":"failed","text":"Maximus must be restarted"}]"#,
+    ])
+    func aCoreThatFailedInsideEndsEverything(_ last: String) throws {
+        let core = Falling()
+        let rig = Rig(core)
+        rig.world.press("tab-Message")
+        rig.world.set("priya@example.com", for: "to")
+        rig.session.setMicrophone(on: true)
+        rig.server.task()
+        rig.server.act("note", ["kind": "note", "text": "here"])
+        rig.server.click("a", on: "Send")
+        rig.clock.advance(by: 1000)
+        #expect(rig.session.approval != nil && rig.session.drawings.count == 1)
+        core.last = last
+        rig.session.personUsed(.key)
+        #expect(rig.session.hasFailed && rig.session.approval == nil && rig.session.drawings.isEmpty)
+        #expect(!rig.screen.isOn && !rig.microphone.isOn)
+        #expect(rig.session.words.headline == "Maximus must be restarted" && rig.session.words.buttons == [.restart])
+        rig.session.connect()
+        rig.session.setMicrophone(on: true)
+        #expect(rig.session.bar == .failed && !rig.microphone.isOn)
+    }
+
+    /// The same two effects once, and nothing after them, are a request that closed.
+    @Test func aRequestThatClosesIsNotAFailure() {
+        final class Closing: Core {
+            func handle(_ eventJSON: String, nowMs: UInt64) -> String {
+                eventJSON.contains("escape") ? #"[{"effect":"release_all"},{"effect":"capture","on":false}]"# : "[]"
+            }
+        }
+        let rig = Rig(Closing())
+        rig.session.escape()
+        #expect(!rig.session.hasFailed)
+    }
+
+    @Test(arguments: CoreChoice.available, ["rev", "done"])
+    func typingStopsWhenTheRequestChangesOrCloses(_ core: CoreChoice, _ how: String) throws {
+        let rig = Rig(try core.make())
+        rig.server.task()
+        rig.server.click("a", on: "notes")
+        rig.server.act("b", ["kind": "type", "text": .string(String(repeating: "long ", count: 40)), "target": ["label": "Notes", "role": "text area"]])
+        for _ in 0..<500 where (rig.world.text["notes"] ?? "").isEmpty { rig.clock.advance(by: 10) }
+        let typed = try #require(rig.world.text["notes"])
+        #expect(!typed.isEmpty)
+        if how == "rev" { rig.server.task(rev: 2) } else { rig.server.task(state: "done") }
+        rig.clock.advance(by: 5000)
+        #expect(rig.world.text["notes"] == typed)
+        #expect(rig.server.statuses("b") == ["unknown"], "some of it was typed")
+    }
+
+    /// Answers looks with a number that a test chooses, or not at all.
+    private final class Reader: TargetReading, InputPerforming {
+        var performed: [(action: Action, expecting: ControlReading?)] = []
+        var checks: [TargetCheck] = []
+        var answers = true
+        static let notes = ControlReading(
+            at: Place(found: true, app: "Notes", bundle: "com.example.notes"), appURL: URL(fileURLWithPath: "/Example/Notes.app"))
+        func read(_ check: TargetCheck, reply: @escaping @MainActor (ControlReading) -> Void) {
+            checks.append(check)
+            if answers { reply(check.app == nil ? .nothing : Self.notes) }
+        }
+        func perform(_ action: Action, expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void) {
+            performed.append((action, expecting))
+            reply(.done)
+        }
+        func releaseAll() {}
+    }
+
+    private func reading(_ reader: Reader, _ core: any Core) -> (session: Session, server: HostileServer, clock: ManualClock) {
+        let (server, clock) = (HostileServer(), ManualClock())
+        let session = Session(
+            core: core, screen: FakeScreen(), microphone: FakeMicrophone(), targets: reader, input: reader, link: server,
+            clock: clock, destination: "test")
+        session.connect()
+        session.submit("Please start")
+        server.task()
+        return (session, server, clock)
+    }
+
+    @Test func anAppIsLookedUpFirstAndExactlyThatOneIsOpened() throws {
+        let reader = Reader()
+        let rig = reading(reader, StandInCore())
+        rig.server.act("a", ["kind": "open_app", "app": "notes"])
+        rig.clock.advance(by: 2000)
+        #expect(reader.checks.map(\.app) == ["notes"] && reader.checks.first?.point == nil)
+        let opened = try #require(reader.performed.first)
+        #expect(opened.action.json["bundle"] == "com.example.notes")
+        #expect(opened.expecting?.appURL == Reader.notes.appURL)
+        #expect(rig.server.statuses("a") == ["done"])
+    }
+
+    @Test(arguments: CoreChoice.available) func aLookThatGetsNoAnswerEndsAfterFiveSeconds(_ core: CoreChoice) throws {
+        let reader = Reader()
+        reader.answers = false
+        let rig = reading(reader, try core.make())
+        rig.server.click("a", on: "Bar")
+        rig.clock.advance(by: 4500)
+        #expect(rig.server.statuses("a").isEmpty)
+        rig.clock.advance(by: 1000)
+        let result = rig.server.sent.last { $0.track == "maximus.result" }?.payload
+        #expect(result?["status"] == "failed" && result?["reason"] == "target_not_read")
+        #expect(reader.performed.isEmpty)
+    }
+
+    @Test(arguments: CoreChoice.available) func onlyTheNumberOfTheLatestLookCounts(_ core: CoreChoice) throws {
+        let core = try core.make()
+        func tell(_ event: JSONValue, _ now: UInt64) throws -> [CoreEffect] {
+            try JSONValue(parsing: core.handle(event.text, nowMs: now)).array?.map(CoreEffect.init) ?? []
+        }
+        _ = try tell(["event": "connection", "up": true], 0)
+        _ = try tell(["event": "typed", "text": "help"], 0)
+        _ = try tell(["event": "task", "message": ["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1, "state": "working", "title": ""]], 0)
+        let looks = try tell(["event": "action", "message": [
+            "v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1, "id": "a", "frame": 1, "display": 1, "kind": "click", "x": 5, "y": 5,
+            "target": ["label": "Bar", "role": "button"],
+        ]], 0).compactMap { if case .checkTarget(let check) = $0 { check.check } else { nil } }
+        let number = try #require(looks.first ?? nil)
+        let answer: [String: JSONValue] = [
+            "event": "target_checked", "id": "a", "found": true, "label": "Bar", "role": "button", "secure": false, "app": "Numbers",
+        ]
+        for wrong: JSONValue? in [nil, .number(Double(number - 1)), .number(Double(number + 1))] {
+            var fields = answer
+            fields["check"] = wrong
+            #expect(try !tell(.object(fields), 10).contains { $0.name == "perform" })
+        }
+        #expect(try tell(.object(answer.merging(["check": .number(Double(number))]) { $1 }), 20).contains { $0.name == "perform" })
+    }
+
+    @Test(arguments: CoreChoice.available) func anotherRequestEndsTheSilence(_ core: CoreChoice) throws {
+        let rig = Rig(try core.make())
+        rig.server.task()
+        rig.clock.advance(by: 59_000)
+        rig.session.submit("And make it blue")
+        rig.clock.advance(by: 5000)
+        #expect(rig.session.isCapturing)
+    }
+
+    /// The hour that the question waits does not count.
+    @Test(arguments: CoreChoice.available) func aWaitingQuestionOnlyPausesTheSilence(_ core: CoreChoice) throws {
+        let rig = Rig(try core.make())
+        rig.world.press("tab-Message")
+        rig.world.set("priya@example.com", for: "to")
+        rig.server.task()
+        rig.server.click("a", on: "Send")
+        rig.clock.advance(by: 3_600_000)
+        rig.session.answer(try #require(rig.session.approval), yes: false)
+        rig.clock.advance(by: 55_000)
+        #expect(rig.session.isCapturing)
+        rig.clock.advance(by: 6000)
+        #expect(!rig.session.isCapturing)
+    }
+
+    @Test func aCoreThatFailsWhileItIsAskedAgainIsNoticed() {
+        final class LateFailure: Core {
+            func handle(_ eventJSON: String, nowMs: UInt64) -> String {
+                if eventJSON.contains("escape") { return #"[{"effect":"release_all"}]"# }
+                return eventJSON.contains("tick") ? #"[{"effect":"release_all"},{"effect":"capture","on":false}]"# : "[]"
+            }
+        }
+        let rig = Rig(LateFailure())
+        rig.session.escape()
+        #expect(rig.session.hasFailed)
+    }
+
+    @Test func aSilentServerTurnsTheScreenOff() {
+        let rig = Rig(StandInCore())
+        rig.server.task()
+        rig.clock.advance(by: 40_000)
+        rig.server.task()
+        rig.clock.advance(by: 59_000)
+        #expect(rig.session.isCapturing)
+        rig.clock.advance(by: 1500)
+        #expect(!rig.session.isCapturing && !rig.session.hasFailed)
     }
 
     @Test func drawingsCanBeRemovedOneByOneOrTogether() {

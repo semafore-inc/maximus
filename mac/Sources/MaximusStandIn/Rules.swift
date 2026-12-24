@@ -27,6 +27,8 @@ enum Rules {
     static func judge(_ action: Action, _ reading: JSONValue) -> Verdict {
         guard reading["found"]?.bool == true else { return .missing }
         guard reading["secure"]?.bool != true, reading["app"]?.string != "Maximus" else { return .refuse }
+        // The core judges the app that would really open, so it has to be known.
+        if action.kind == .openApp { return reading["bundle"]?.string == nil ? .refuse : .allow }
         let label = reading["label"]?.string ?? ""
         let role = reading["role"]?.string ?? ""
         if let target = action.target, !matches(target.label, label) { return .missing }
@@ -35,6 +37,13 @@ enum Rules {
         let clear = known.contains(role.lowercased()) && !label.isEmpty && words.isDisjoint(with: consequential)
         guard !clear || presses(action.keys) else { return .allow }
         return .ask(approval(action, reading, label: label))
+    }
+
+    /// For an app, the action also names the bundle that was judged.
+    static func judged(_ action: Action, _ reading: JSONValue) -> Action {
+        guard action.kind == .openApp, let bundle = reading["bundle"], var fields = action.json.object else { return action }
+        fields["bundle"] = bundle
+        return (try? Action(.object(fields))) ?? action
     }
 
     private static func matches(_ expected: String, _ real: String) -> Bool {

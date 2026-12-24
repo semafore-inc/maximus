@@ -51,6 +51,8 @@ Nothing here happens by itself, and no automated test covers it. Pictures and so
      again: that app must be missing.
    - **Listen for 5 seconds:** speak for five seconds. About 80,000 samples is right.
    - **Name the control under my pointer:** put the pointer over a button in another app and wait three seconds. Check its name.
+     Then try a browser's address bar, which should be called part of the browser itself, and a text field on a web page,
+     which should not.
    - **Circle the control under my pointer:** the drawing appears around the control. Click through it, then remove it with its X.
    - **Press the control under my pointer:** start with something harmless, such as a tab. A button the core does not know must ask first.
 5. Drag the bar to each top corner. It should settle there when you let go.
@@ -70,6 +72,10 @@ without a mouse.
 - An approval lists the fields, addresses and file names in the window, and says that it can miss others. Some apps show
   a recipient or an amount in a way that Maximus cannot tell apart from other words. If any part of the window could
   not be read, the list is left out and the approval says so.
+- Only apps in the Applications folders can be opened, and never scripts or workflows that were saved as apps. This
+  cannot be tried by hand yet either.
+- In a browser whose toolbar cannot be recognised, the address bar counts as part of the page, so Maximus asks more often.
+- If the safety core fails inside, everything ends and the bar offers Restart, which makes a new core and a new connection.
 - A shortcut is only pressed if one key on your keyboard layout gives that letter.
 - Text size is chosen in Settings. It does not follow the text size in System Settings.
 - Escape twice in another app is only noticed with the Accessibility permission. Stop in the bar always works.

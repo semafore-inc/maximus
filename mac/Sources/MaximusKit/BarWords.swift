@@ -19,7 +19,7 @@ public enum MicrophoneState: Sendable, Equatable {
 }
 
 public enum BarButton: Sendable, Equatable, CaseIterable {
-    case talk, mute, settings, review, resume, retry, stop
+    case talk, mute, settings, review, resume, retry, restart, stop
 
     public var words: String {
         switch self {
@@ -29,6 +29,7 @@ public enum BarButton: Sendable, Equatable, CaseIterable {
         case .review: "Review"
         case .resume: "Resume"
         case .retry: "Retry"
+        case .restart: "Restart"
         case .stop: "Stop"
         }
     }
@@ -40,6 +41,7 @@ public enum BarButton: Sendable, Equatable, CaseIterable {
         case .review: "hand.raised"
         case .resume: "play.fill"
         case .retry: "arrow.clockwise"
+        case .restart: "arrow.counterclockwise"
         case .stop: "stop.fill"
         }
     }
@@ -88,6 +90,11 @@ public struct BarWords: Sendable, Equatable {
             self.state = "Offline"
             headline = text.isEmpty ? "Connection lost. Nothing is running" : text
             buttons = [.retry]
+        case .failed:
+            icon = "exclamationmark.triangle"
+            self.state = "Stopped"
+            headline = text.isEmpty ? "Maximus must be restarted" : text
+            buttons = [.restart]
         }
     }
 }
