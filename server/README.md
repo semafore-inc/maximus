@@ -139,6 +139,8 @@ Messages between the server and the device follow the [contract](../contract/REA
 - **Half a text is not completed twice.** While no picture is newer than the end of the typing, new words wait for one, for up
   to a second. A new answer that begins with a `type` into the same field is not sent before a picture shows the last one, for up
   to three seconds, and nor is what follows it. In one answer, the model may type into a field as often as it likes.
+- **Nobody answers "Please say it again".** After 30 seconds, a request that was only that sentence ends as `failed`, so that the
+  screen is not sent any longer. Never earlier. A request that was heard to its end before goes on waiting.
 - **A sentence that was cut never becomes a request again.** Once new words let the work go on, they are all that the model
   is given. The cut sentence is taken out of what it knows, with all that it made of it. The same holds once the question
   has run out, and after "never mind" or Stop. The model is only told that an earlier sentence was lost, and that nothing may

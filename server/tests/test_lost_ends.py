@@ -74,7 +74,7 @@ def test_a_first_request_whose_end_is_lost_gets_only_a_question(cut, slow):
     s = play(scene, [CLICK] * 9, first=slow, seconds=60)
     if cut is not fall_silent:
         check_only_asks(s, marks[0], 1)
-    assert s.states[-1][0] == "asking"
+    assert [state for state, _ in s.states][-2:] == ["asking", "failed"]  # nobody answered in time
     assert s.said
 
 
@@ -146,7 +146,7 @@ def test_an_update_without_new_words_releases_nothing(again, final, cut):
 
     s = play(scene, [], then=CLICK, first=0.4, seconds=60)
     assert len(s.actions) == marks[0]
-    assert s.states[-1][0] == "asking"
+    assert [state for state, _ in s.states][-2:] == ["asking", "failed"]
 
 
 @pytest.mark.parametrize("name", ["u2", "u3"])
@@ -259,7 +259,9 @@ def test_words_after_a_gap_release_nothing_by_themselves(state):
 
     s = play(scene, [], then=CLICK, first=0.1, seconds=60)
     assert s.actions == []
-    assert {t["state"] for t in s.of(m.TASK)} == {"asking"}
+    states = [t["state"] for t in s.of(m.TASK)]
+    assert set(states[:-1]) == {"asking"}
+    assert states[-1] == "failed"  # nobody answered in time
 
 
 def test_a_gap_holds_the_work_and_its_end_lets_it_go_on():

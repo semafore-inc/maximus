@@ -45,7 +45,8 @@ def test_words_that_just_stop_are_never_taken_for_finished(words):
     assert s.labels == []
     assert s.said == [UNHEARD]
     assert "finished" not in " ".join(x.text for t in s.model.asked for x in t.messages if x.role == "user")
-    assert not {"done", "failed", "ignored"} & {t[0] for t in tasks(s)}
+    assert not {"done", "ignored"} & {t[0] for t in tasks(s)}
+    assert tasks(s)[-1][0] == "failed"  # its time is up
 
 
 def test_a_lost_connection_does_not_finish_a_sentence():

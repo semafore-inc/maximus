@@ -563,15 +563,17 @@ class LiveSession(Listener):
     def _forget_cut(self) -> None:
         """Nobody said it again. Earlier work still waits, unless the person has said something else since.
 
-        Without earlier work, the device closes the request by itself when it hears no more from us. We may
-        not end it, because it was never heard to its end.
+        Without earlier work, the request ends as ``failed``, because its time is up and not because of the
+        unfinished words. Else the screen would be sent for another minute, until the device gives up.
         """
         self._leave_cut_words()
         self._listen_until(self.options.silence)  # something else may still be open
         if self.task is None:
             return
         if not self.task.utterances:
-            self._leave_shown()
+            if self.task.announced and self._asks.closing is not None:
+                self.task = replace(self.task, title="")  # what nobody finished is not shown as a failure
+                self._announce(state="failed")
             self._drop_request()
             return
         if self._way_out.closed:

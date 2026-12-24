@@ -471,7 +471,10 @@ def test_a_noise_does_not_make_up_for_speech_that_was_lost_before_its_first_word
 @pytest.mark.parametrize("noise", NOISES)
 @pytest.mark.parametrize("name", ["u1", "u2"])
 def test_a_noise_does_not_bring_back_a_request_that_was_given_up(name, noise):
-    """Nobody said it again, so nothing is held any more. But the model still knows the words."""
+    """Nobody said it again, so nothing is held any more, and nobody knows the words any more."""
+
+    def then(turn):
+        return CLICK if any(CUT in part.text for part in turn.messages) else "ignore"
 
     async def scene(s):
         await s.say(CUT, final=False, gap=0.05)
@@ -481,7 +484,7 @@ def test_a_noise_does_not_bring_back_a_request_that_was_given_up(name, noise):
         text = noise if name == "u2" else f"{CUT} {noise}"
         await s.say(text, utterance=name)
 
-    s = play(scene, [], then=CLICK, first=0.2, seconds=60)
+    s = play(scene, [], then=then, first=0.2, seconds=60)
     assert s.actions == []
 
 

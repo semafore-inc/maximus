@@ -220,15 +220,20 @@ def test_work_goes_on_when_two_sentences_were_never_finished():
     assert tasks(s)[-1][0] in ("done", "failed", "asking")
 
 
-def test_a_request_that_goes_on_after_it_was_forgotten_keeps_its_task():
+def test_a_sentence_that_goes_on_after_its_time_was_up_has_to_be_said_again():
+    """The device takes no more news of its number, so nothing could be done for it."""
+
     async def scene(s):
         await s.say("make it", final=False)
         await asyncio.sleep(45)
         await s.say("make it a bar chart")
+        s.before = (list(s.labels), list(s.said), tasks(s)[-1])
+        await s.say("make it a bar chart", utterance="u2")
 
     s = play(scene, ["wait"], then=BAR + "done", seconds=30)
+    assert s.before == ([], [UNHEARD, UNHEARD], ("failed", 1))
     assert s.labels == ["Bar"]
-    assert len({t["task"] for t in s.of(m.TASK)}) == 1
+    assert tasks(s)[-1] == ("done", 2)
 
 
 def test_an_ignored_number_never_ends_the_work():
@@ -267,7 +272,7 @@ def test_a_sentence_that_ends_with_nothing_is_asked_for_again():
 
     s = play(scene, then=BAR + "done", seconds=900)
     assert s.said == [UNHEARD]
-    assert tasks(s)[-1][0] == "asking"
+    assert [t[0] for t in tasks(s)][-2:] == ["asking", "failed"]  # nobody did
 
 
 @pytest.mark.parametrize("joined", [False, True])
@@ -451,7 +456,7 @@ def test_a_forgotten_question_is_not_ended_with_an_older_number():
         await s.say("um", "um I'm on a call", utterance="u3")
 
     s = play(scene, [BAR + "done"], then='ask "Which?"', seconds=30)
-    assert [t for t in tasks(s) if t[0] in ("done", "failed")] == [("done", 1)]
+    assert [t for t in tasks(s) if t[0] in ("done", "failed")] == [("done", 1), ("failed", 2)]
     assert ("ignored", 3) in tasks(s)
 
 
@@ -462,7 +467,8 @@ def test_side_talk_that_follows_a_forgotten_sentence_is_answered():
         await s.say("delete the old one send it", "delete the old one send it I'm on a call")
 
     s = play(scene, seconds=30)
-    assert tasks(s)[-1] == ("ignored", 1)
+    assert s.actions == []
+    assert tasks(s)[-1] == ("failed", 1)  # that was its answer, once and for all
 
 
 # ---- Words that go on while newer ones end the work

@@ -120,18 +120,20 @@ def test_nothing_happens_on_the_part_after_a_gap_alone(cut):
 
 
 @pytest.mark.parametrize("state", ["live", "gap", "lost"])
-def test_unfinished_speech_never_ends_a_request_or_starts_a_risky_step(state):
+def test_unfinished_speech_starts_no_risky_step_and_ends_only_when_its_time_is_up(state):
     async def scene(s):
         asked(s, 1)
         s.session.spoken(part(1, "delete the files", state))
 
     s = play(scene, then=DELETE + "done", seconds=300)
     assert s.actions == []
-    assert not {"done", "failed", "ignored"} & {t[0] for t in tasks(s)}
+    assert not {"done", "ignored"} & {t[0] for t in tasks(s)}
+    assert [t[0] for t in tasks(s)].count("failed") == 1
+    assert tasks(s)[-1] == ("failed", 1)
     assert s.said == ["I did not hear all of that. Please say it again."]
     assert s.session.task is None  # nobody said it again
     at = [t for t, topic, _ in s.events if topic == m.TASK]
-    assert max(at) < 140  # so that the device stops sending the screen
+    assert max(at) < 60  # so that the device stops sending the screen
 
 
 def test_the_person_can_say_it_again():
@@ -327,7 +329,8 @@ def test_words_after_a_missing_piece_wait_until_we_have_asked(piece, pause):
             s.session.spoken(part(2, "delete the files", "over"))
 
     s = play(scene, then=DELETE + "done")
-    assert s.seen == (["I did not hear all of that. Please say it again."], ("asking", 1))
+    state = "asking" if pause < 30 else "failed"  # nobody answered the question
+    assert s.seen == (["I did not hear all of that. Please say it again."], (state, 1))
     assert s.actions == []
 
 
