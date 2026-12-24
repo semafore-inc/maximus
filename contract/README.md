@@ -28,15 +28,18 @@ fixtures in the same change. Ignore unknown fields. Refuse unknown action kinds.
 
 New speech, `typed` and `resume` each raise a number, `ask`, that the core sends to the server. Every `ask` is settled or
 not. It starts unsettled, and settled is final. **The request is open while any `ask` is unsettled or the person is
-speaking.** The core sends `capture` on only while the request is open and the connection is up.
+speaking.** The core sends `capture` on only while the request is open and the connection is up. A step may wait, be asked
+about or run only while its own `ask` is unsettled. When that is settled, in any way, the step ends at once: its approval
+goes away, and the core interrupts it with `release_all` if it is under way.
 
 Every `maximus.task` and `maximus.action` repeats the newest `ask` it belongs to, even if the person is still speaking.
-If that `ask` is settled, missing or was never sent, the message changes nothing, and such an action ends as `stale`.
+If that `ask` is settled, missing or was never sent, the message changes nothing, and such an action ends as `stale`. A
+message that the core cannot read, such as an unknown `kind`, counts neither as an answer nor as a sign of life.
 
 | What happens | What it settles |
 |---|---|
-| `ignored` | Only its own `ask`. It touches no task, step or approval, so noise stops nothing |
-| `done` or `failed` | Its `ask` and every earlier one. The steps of that task with these numbers end at once, and so do their approvals. Steps with a newer `ask` stay |
+| `ignored` | Only its own `ask`. Noise therefore stops nothing, because earlier steps carry an older `ask` |
+| `done` or `failed` | Its `ask` and every earlier one, whatever `task` it names. Steps with a newer `ask` go on |
 | No answer within `request_wait_ms` | That `ask`. The time counts from when the person finished saying or typing it, and starts again with a new connection. An action, or any `state` except `listening`, answers its own `ask` and every earlier one |
 | Silence for `request_idle_ms`, or Stop | Every `ask` |
 | A connection that comes up again | Every `ask` that waited longer than `request_idle_ms` without one. Text typed meanwhile has its own time |
@@ -44,9 +47,9 @@ If that `ask` is settled, missing or was never sent, the message changes nothing
 
 - If the person is still speaking the words of a `done` or `failed`, its steps end at once, but it settles only when they
   stop. The core forgets it if `rev` goes up or another task starts first.
-- A `done` or `failed` with an old `rev` settles nothing.
-- A new `task` name takes the place of the current task and ends its steps. The server therefore reports noise under the
-  name of the current task until it knows better.
+- A `done` or `failed` for the current task with an old `rev` settles nothing.
+- A new `task` name takes the place of the current task and ends its steps. The server must not name a new task until it
+  knows that the words were meant for Maximus.
 - When Stop, silence or a connection settles words that are still being spoken, they no longer count as speech. The person
   has to start again.
 - Text that is settled before it could be sent is never sent. If a connection or `maximus.ready` settles the last `ask`,
@@ -56,7 +59,7 @@ If that `ask` is settled, missing or was never sent, the message changes nothing
   has taken over. A new `ask` gives the server at least `request_wait_ms`. While a request is open, the server therefore
   repeats its `maximus.task` at least every 20 seconds.
 
-When the request closes, or `rev` goes up, every step ends. The core interrupts the one under way with `release_all`.
+Every step also ends when `rev` goes up or the connection is lost.
 
 ## Server to device
 

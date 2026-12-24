@@ -228,9 +228,8 @@ fn a_task_that_starts_again_belongs_to_the_newer_words() {
 fn an_end_settles_its_request_whatever_task_it_names() {
     let mut app = typing();
     noise(&mut app);
-    // It ends only the steps of its own task.
-    assert!(!has(&task_for(&mut app, "x", 1, json!(1), "done"), "release_all"));
+    let effects = task_for(&mut app, "x", 1, json!(1), "done");
+    assert!(has(&effects, "release_all") && !has(&effects, "capture"));
     assert_eq!(results(&app.act("b", json!({"ask":1}))), [ended("b", "stale", "old_request")]);
-    let effects = task_for(&mut app, "y", 1, json!(2), "ignored");
-    assert!(has(&effects, "release_all") && screen_goes_off(&effects));
+    assert!(screen_goes_off(&task_for(&mut app, "y", 1, json!(2), "ignored")));
 }

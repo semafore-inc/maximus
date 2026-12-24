@@ -20,10 +20,14 @@ struct Ask {
     carried: bool,
 }
 
+/// An accepted step. It may wait, be asked about or run only until it is dead.
 struct Step {
-    task: String,
     ask: u64,
     dead: bool,
+    asked_about: bool,
+    under_way: bool,
+    released: bool,
+    reported: bool,
 }
 
 #[derive(Default)]
@@ -38,6 +42,8 @@ pub struct Asks {
     task: Option<(String, u64, u64)>,
     replaced: HashSet<String>,
     steps: HashMap<String, Step>,
+    /// The step whose target was read last.
+    looked_at: String,
     seen_ids: HashSet<String>,
     silence: u64,
     pub offline: bool,
@@ -79,7 +85,7 @@ impl Asks {
         for (at, ask) in self.asks.iter_mut().enumerate() {
             ask.settled |= which(at as u64 + 1, ask);
         }
-        self.kill_if_closed();
+        self.kill_settled();
     }
 
     /// The server or the connection is gone, so words that were under way are lost as well.
@@ -90,16 +96,51 @@ impl Asks {
         if self.speaking.is_some() && !self.is_unsettled(self.speaking) {
             self.stop_speaking();
         }
-        self.kill_if_closed();
+        self.kill_settled();
     }
 
     fn kill(&mut self, which: impl Fn(&Step) -> bool) {
         self.steps.values_mut().for_each(|s| s.dead |= which(s));
     }
 
-    fn kill_if_closed(&mut self) {
-        if !self.is_open() {
-            self.kill(|_| true);
+    fn kill_settled(&mut self) {
+        let asks = &self.asks;
+        self.steps.values_mut().for_each(|s| s.dead |= asks[s.ask as usize - 1].settled);
+    }
+
+    /// No dead step may wait, be asked about or run.
+    fn check_the_dead(&self) -> Result<(), String> {
+        for (id, step) in self.steps.iter().filter(|(_, s)| s.dead) {
+            if step.asked_about {
+                return Err(format!("{id} is over and still asked about"));
+            }
+            if step.under_way && !step.released {
+                return Err(format!("{id} is over and still runs"));
+            }
+            if !step.under_way && !step.reported && !self.offline {
+                return Err(format!("{id} is over and still waits"));
+            }
+        }
+        Ok(())
+    }
+
+    fn follow_step(&mut self, effect: &Value) {
+        let name = effect["effect"].as_str().unwrap();
+        if name == "approval_hide" {
+            self.steps.values_mut().for_each(|s| s.asked_about = false);
+        }
+        if name == "release_all" {
+            self.steps.values_mut().for_each(|s| s.released = true);
+        }
+        let shown = (name == "approval_show").then(|| self.looked_at.clone());
+        let id = shown.as_deref().or(effect["id"].as_str()).or(effect["payload"]["id"].as_str());
+        let Some((id, step)) = id.and_then(|id| Some((id.to_owned(), self.steps.get_mut(id)?))) else { return };
+        match name {
+            "check_target" => self.looked_at = id,
+            "approval_show" => step.asked_about = true,
+            "perform" => (step.under_way, step.released) = (true, false),
+            "send" => (step.under_way, step.reported) = (false, true),
+            _ => {}
         }
     }
 
@@ -116,7 +157,7 @@ impl Asks {
         if let Some(k) = self.held.take() {
             self.settle(|n, _| n <= k);
         }
-        self.kill_if_closed();
+        self.kill_settled();
     }
 
     pub fn before(&mut self, event: &Value, now: u64) {
@@ -126,6 +167,9 @@ impl Asks {
         self.now = now;
         let silent = self.silence_counts() && self.silence >= IDLE;
         let name = event["event"].as_str().unwrap();
+        if !self.offline {
+            self.settle(|_, a| !a.answered && a.said.is_some_and(|said| now >= said + WAIT));
+        }
         if name == "connection" {
             self.connection(event["up"] == true);
             if silent {
@@ -133,11 +177,8 @@ impl Asks {
             }
             return;
         }
-        if !self.offline {
-            self.settle(|_, a| !a.answered && a.said.is_some_and(|said| now >= said + WAIT));
-            if silent {
-                self.lose(|_, _| true);
-            }
+        if !self.offline && silent {
+            self.lose(|_, _| true);
         }
         match name {
             "stop" => {
@@ -153,6 +194,11 @@ impl Asks {
                 self.speaking = Some(self.newest());
             }
             "speech" if event["state"] == "ended" => self.stop_speaking(),
+            "performed" => {
+                if let Some(step) = event["id"].as_str().and_then(|id| self.steps.get_mut(id)) {
+                    (step.reported, step.under_way) = (step.reported || step.under_way, false);
+                }
+            }
             "ready" if event["message"]["resumed"] != true => {
                 self.replaced.extend(self.task.take().map(|t| t.0));
                 self.kill(|_| true);
@@ -210,12 +256,10 @@ impl Asks {
                 if current.as_ref().is_some_and(|t| rev < t.1) {
                     return;
                 }
-                if let Some(t) = current {
-                    if rev > t.1 {
-                        self.change(name, rev, t.2);
-                    }
-                    self.kill(|s| s.task == name && s.ask <= ask);
+                if let Some(t) = current.filter(|t| rev > t.1) {
+                    self.change(name, rev, t.2);
                 }
+                self.kill(|s| s.ask <= ask);
                 if self.speaking == Some(ask) {
                     self.held = Some(ask);
                 } else {
@@ -259,8 +303,9 @@ impl Asks {
                 (_, Some("resume")) => self.takeover = false,
                 _ => {}
             }
+            self.follow_step(effect);
         }
-        Ok(())
+        self.check_the_dead()
     }
 
     fn read_action(&mut self, message: &Value, effects: &[Value]) -> Result<(), String> {
@@ -295,7 +340,17 @@ impl Asks {
             if rev > known {
                 self.change(&name, rev, newest);
             }
-            self.steps.insert(id.into(), Step { task: name, ask: ask.unwrap(), dead: false });
+            self.steps.insert(
+                id.into(),
+                Step {
+                    ask: ask.unwrap(),
+                    dead: false,
+                    asked_about: false,
+                    under_way: false,
+                    released: false,
+                    reported: false,
+                },
+            );
         }
         Ok(())
     }

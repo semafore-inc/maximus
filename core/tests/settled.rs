@@ -80,6 +80,32 @@ fn an_end_takes_away_only_the_steps_it_covers() {
 }
 
 #[test]
+fn a_step_ends_with_its_own_request() {
+    // However the request is settled, a question about it goes away and a late yes does nothing.
+    for (name, state) in [("x", "done"), ("x", "failed"), ("x", "ignored"), ("t", "ignored")] {
+        let mut app = App::working();
+        let shown = asking(&mut app);
+        app.typed("more");
+        app.act("b", json!({}));
+        let effects = task_for(&mut app, name, 1, json!(1), state);
+        assert!(has(&effects, "approval_hide") && !has(&effects, "capture"), "{name} {state}");
+        assert_eq!(results(&effects), [ended("a", "cancelled", "task_finished")]);
+        // The step for the newer request has its turn.
+        assert_eq!(find(&effects, "check_target").unwrap()["id"], "b");
+        assert!(app.answer(&shown, true).is_empty(), "{name} {state}");
+    }
+    // A step that is under way is let go of, even while the person still speaks.
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.task(1, 1, "working");
+    app.act("a", json!({"kind":"scroll","dx":0,"dy":50,"from_partial":true,"clause_clear":true}));
+    assert!(has(&app.seen("a", "", json!({"role":"scroll area"})), "perform"));
+    app.typed("more");
+    let effects = task_for(&mut app, "x", 1, json!(1), "ignored");
+    assert!(has(&effects, "release_all") && !has(&effects, "capture"));
+}
+
+#[test]
 fn each_unsent_request_has_its_own_time() {
     let sent = |effects: &[Value]| -> Vec<Value> {
         let typed = effects.iter().filter(|e| e["track"] == "maximus.typed");
@@ -167,6 +193,39 @@ fn each_request_waits_for_its_own_answer() {
     app.act("a", json!({}));
     assert!(!has(&tick(&mut app, 30_000), "capture"));
     app.task(1, 1, "listening");
+    assert!(results(&app.act("b", json!({"ask":1}))).is_empty());
+}
+
+#[test]
+fn a_new_connection_does_not_bring_back_what_ran_out_of_time() {
+    // The computer slept, so no tick came before the news of the connection.
+    let up = json!({"event":"connection","up":true});
+    for told_of_the_loss in [true, false] {
+        let mut app = App::new();
+        app.send(up.clone());
+        app.typed("delete that file");
+        app.now += 30_000;
+        if told_of_the_loss {
+            app.send(json!({"event":"connection","up":false}));
+        }
+        let effects = app.send(up.clone());
+        assert!(!effects.iter().any(|e| e["effect"] == "capture" && e["on"] == true), "{told_of_the_loss}");
+        task_for(&mut app, "t", 1, json!(1), "working");
+        assert_eq!(results(&app.act("a", json!({}))), [ended("a", "stale", "no_request")]);
+    }
+
+    // An earlier request goes on, but the one that got no answer in time does not.
+    let mut app = App::new();
+    app.send(up.clone());
+    app.typed("one");
+    app.task(1, 1, "working");
+    app.typed("two");
+    app.send(json!({"event":"user_input","source":"mouse"}));
+    app.now += 3_600_000;
+    app.send(json!({"event":"connection","up":false}));
+    app.send(up);
+    app.send(json!({"event":"frame","frame":1,"display":1}));
+    assert_eq!(results(&app.act("a", json!({}))), [ended("a", "stale", "old_request")]);
     assert!(results(&app.act("b", json!({"ask":1}))).is_empty());
 }
 

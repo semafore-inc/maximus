@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 
+use super::asks::Asks;
 use super::{CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_UNCERTAIN, PERFORM_LIMIT_MS};
 use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState};
 use crate::action::{Action, Kind};
@@ -27,10 +28,10 @@ impl Core {
         }
         let silent = self.is_silent_too_long();
         self.asks.settle_unanswered(self.now);
-        self.close_if_settled("request_unanswered");
+        self.drop_settled("request_unanswered");
         if silent {
             self.asks.settle_all();
-            self.close_if_settled("server_silent");
+            self.drop_settled("server_silent");
         }
         if let Some(running) = self.running.take_if(|r| r.until <= self.now) {
             self.out.push(effect::release_all());
@@ -217,21 +218,27 @@ impl Core {
         self.cancel_waiting(reason);
     }
 
-    /// Ends the steps of the current task that belong to this request or an earlier one.
-    pub(super) fn drop_steps_up_to(&mut self, ask: u64) {
-        if self.running.as_ref().is_some_and(|r| r.action.ask <= Some(ask)) {
+    /// Ends every step whose request is settled. Called whenever one may have been.
+    pub(super) fn drop_settled(&mut self, reason: &str) {
+        if !self.asks.is_open()
+            && let Some(task) = &mut self.task
+        {
+            task.state = TaskState::Finished;
+        }
+        if self.running.as_ref().is_some_and(|r| !self.asks.allows_steps(r.action.ask)) {
             self.interrupt_running();
             self.running.iter_mut().for_each(|r| r.outdated = true);
         }
-        self.cancel(|action| action.ask <= Some(ask), "task_finished");
+        self.cancel(|asks, action| !asks.allows_steps(action.ask), reason);
     }
 
     pub(super) fn cancel_waiting(&mut self, reason: &str) {
-        self.cancel(|_| true, reason);
+        self.cancel(|_, _| true, reason);
     }
 
-    fn cancel(&mut self, is_over: impl Fn(&Action) -> bool, reason: &str) {
-        let (over, rest) = std::mem::take(&mut self.queue).into_iter().partition(|item| is_over(&item.action));
+    fn cancel(&mut self, is_over: impl Fn(&Asks, &Action) -> bool, reason: &str) {
+        let asks = &self.asks;
+        let (over, rest) = std::mem::take(&mut self.queue).into_iter().partition(|item| is_over(asks, &item.action));
         self.queue = rest;
         let over: VecDeque<Item> = over;
         for item in over {

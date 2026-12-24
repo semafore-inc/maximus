@@ -112,17 +112,6 @@ impl Core {
         }
     }
 
-    /// Ends all work once every request is settled and the person is silent.
-    pub(super) fn close_if_settled(&mut self, reason: &str) {
-        if self.asks.is_open() {
-            return;
-        }
-        if let Some(task) = &mut self.task {
-            task.state = TaskState::Finished;
-        }
-        self.drop_work(reason);
-    }
-
     fn typed(&mut self, text: &str) {
         if text.trim().is_empty() {
             return;
@@ -184,6 +173,10 @@ impl Core {
         let up = event.get("up") == Some(&Value::Bool(true));
         // The computer may have slept, so that no tick could say how long the server was silent.
         let silent = self.is_silent_too_long();
+        if self.online {
+            // Nor could one say that a request got no answer in time. A new connection must not bring it back.
+            self.asks.settle_unanswered(self.now);
+        }
         // A second connection without news of a loss means that the first one was lost.
         if self.online && (!up || self.linked) {
             self.lose_connection();
@@ -198,17 +191,17 @@ impl Core {
             self.say_hello(event.get("resume").and_then(Value::as_str));
         }
         if silent {
-            // Only now, so that how the work ended goes to the new connection, and after the hello.
             self.asks.settle_all();
-            self.close_if_settled("server_silent");
         }
+        // Only now, so that how the work ended goes to the new connection, and after the hello.
+        self.drop_settled("server_silent");
     }
 
     /// Settles what was lost with the connection. If nothing is left, the person has to ask again.
     fn settle_lost(&mut self, reason: &str, settle: impl Fn(&mut Asks, u64, u64)) {
         let was_open = self.asks.is_open();
         settle(&mut self.asks, self.now, self.settings.request_idle_ms);
-        self.close_if_settled(reason);
+        self.drop_settled(reason);
         self.ask_again |= was_open && !self.asks.is_open();
     }
 
@@ -246,7 +239,7 @@ impl Core {
             // `partial` says nothing new: the speech either started before, or it is over.
             "ended" => {
                 self.asks.stop_speaking(self.now, self.settings.request_wait_ms);
-                self.close_if_settled("task_finished");
+                self.drop_settled("task_finished");
             }
             _ => {}
         }
@@ -311,7 +304,7 @@ impl Core {
                 self.report_task(Task { name, rev, ask, state, title });
             }
         }
-        self.close_if_settled("task_finished");
+        self.drop_settled("task_finished");
     }
 
     fn report_task(&mut self, task: Task) {
@@ -322,19 +315,16 @@ impl Core {
         }
     }
 
-    /// Ends what the task did for this request and the earlier ones. Steps for a newer one stay.
+    /// The server is done with this request and the earlier ones, whatever task it names.
     fn finish_task(&mut self, name: &str, rev: u64, ask: u64) {
         if self.task.as_ref().is_some_and(|t| t.name == name) {
             if !self.accepts_task(name, rev) {
                 return;
             }
-            self.drop_steps_up_to(ask);
-            if let Some(task) = &mut self.task {
-                task.rev = rev;
-                if task.ask <= ask {
-                    task.state = TaskState::Finished;
-                }
-            }
+            self.task.iter_mut().for_each(|t| t.rev = rev);
+        }
+        if let Some(task) = self.task.as_mut().filter(|t| t.ask <= ask) {
+            task.state = TaskState::Finished;
         }
         self.asks.finish(ask);
     }

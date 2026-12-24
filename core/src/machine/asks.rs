@@ -47,6 +47,11 @@ impl Asks {
         self.finished.is_some() && ask <= self.finished
     }
 
+    /// A step may wait, be asked about or run only while this holds for its request.
+    pub(super) fn allows_steps(&self, ask: Option<u64>) -> bool {
+        self.is_unsettled(ask) && !self.is_finished(ask)
+    }
+
     fn add(&mut self, due: Option<u64>, since: u64, carried: bool) {
         self.newest = self.newest.saturating_add(1);
         self.unsettled.insert(self.newest, Ask { due, answered: false, since, carried });
