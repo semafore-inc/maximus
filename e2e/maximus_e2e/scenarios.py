@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
-import json
 import os
 import random
 import sys
@@ -43,25 +42,9 @@ class Outcome:
 def _known_fault(trace: Trace) -> str:
     """Which known fault explains that the request never closed. Empty if none does."""
     hands = [e for e in trace.of("sent") if e.data["payload"].get("event") in ("takeover", "resume")]
-    resumed = hands[-1] if hands and hands[-1].data["payload"]["event"] == "resume" else None
-    if resumed is not None and _was_lost(trace, resumed):
+    if hands and hands[-1].data["payload"]["event"] == "resume" and _was_lost(trace, hands[-1]):
         return "a `resume` was lost"
-    news = [e.number for e in (*trace.events("task"), *trace.events("action"), *trace.of("picture"))]
-    back = max((e.number for e in trace.events("ready") if e.data["message"].get("resumed") is True), default=0)
-    # The server repeats an open task just before ``ready``.
-    if back and max((e.number for e in (*trace.events("task"), *trace.events("action"))), default=0) < back - 8:
-        return "a `done` was lost"
-    if resumed is not None and _only_signs_of_life(trace, resumed, news):
-        return "a takeover just before the end"
-    words = [e for e in trace.of("sent") if e.data["track"] == "maximus.words" and e.data["payload"]["final"]]
-    if words and words[-1].data["payload"]["text"].startswith(chance.SIDE) and _nothing_after(trace, words[-1]):
-        return "side talk after the work"
     return ""
-
-
-def _nothing_after(trace: Trace, last: Entry) -> bool:
-    """Whether every step was done when these words came, and none followed."""
-    return not any(e.number > last.number for e in (*trace.events("action"), *trace.events("performed")))
 
 
 def _was_lost(trace: Trace, message: Entry) -> bool:
@@ -71,14 +54,6 @@ def _was_lost(trace: Trace, message: Entry) -> bool:
         return False
     stalls = [e.number for e in trace.of("person") if e.data["does"] == STALL and e.number < lost.number]
     return lost.at - message.at < 60 or (bool(stalls) and stalls[-1] < message.number)
-
-
-def _only_signs_of_life(trace: Trace, resumed: Entry, news: list[int]) -> bool:
-    """Whether nothing came after a takeover but the same task message, with all steps done."""
-    later = [e for e in trace.events("task") if e.number > resumed.number]
-    last = [e for e in trace.events("task") if e.number < resumed.number][-1:]
-    same = {json.dumps({**e.data["message"], "ask": 0}) for e in (*last, *later)}  # a noise raises ``ask``
-    return len(same) <= 1 and max(news, default=0) <= max((e.number for e in later), default=resumed.number)
 
 
 async def _one(server: Server, what: chance.Script) -> Outcome:

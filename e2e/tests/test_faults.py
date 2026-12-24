@@ -9,25 +9,11 @@ import asyncio
 import pytest
 
 from maximus_e2e.mac import AS_THE_APP, MacOptions
-from maximus_e2e.model import FRIDAY, DeskModel
 from maximus_e2e.moments import event, nth, sent, touch
-from maximus_e2e.run import often, play
-from maximus_e2e.serving import HABITS, Options, serve
+from maximus_e2e.run import RuleBroken, often
+from maximus_e2e.serving import Options
 
 APP = MacOptions(**AS_THE_APP)
-
-
-@pytest.mark.xfail(
-    raises=TimeoutError,
-    reason="server, work.py `_ignore`: when the model answers `ignore` to typed words, the server drops that "
-    "answer and does nothing more. It neither asks again nor closes the request",
-)
-def test_typed_words_that_the_model_ignores_leave_the_request_open(run_as_is):
-    async def story(s):
-        s.person.type("yes mum I will turn it red when I leave")
-        await s.finished(6)
-
-    run_as_is(story)
 
 
 @pytest.mark.xfail(
@@ -43,56 +29,6 @@ def test_this_one_under_a_resting_pointer(run_as_is):
         await s.until(lambda: s.mac.state["open"] or s.trace.events("say"), 8)
 
     assert run_as_is(story).mac.state["open"] == "Budget 2026"
-
-
-@pytest.mark.xfail(
-    raises=TimeoutError,
-    reason="server, session.py `reconnected`: a sentence that ends while the connection is down never ends for the "
-    "server. It goes on taking the person to be speaking, so it never finishes the request",
-)
-def test_a_sentence_that_ends_while_offline_blocks_the_server(run_as_is):
-    async def story(s):
-        s.when(nth(sent("maximus.words"), 5), s.cut)
-        await s.person.say("make it a bar chart please", word_ms=120)
-        await s.reconnect()
-        await s.finished(6)  # the core gives up at 10 seconds, with the work half done
-
-    run_as_is(story)
-
-
-@pytest.mark.xfail(
-    raises=TimeoutError,
-    reason="server, session.py `reconnected`: if `done` is lost with the connection, the server does not send it again "
-    "after `maximus.hello`, because the request is over for it. The device waits, with the screen on",
-)
-def test_a_done_that_was_lost_is_not_said_again(run_as_is):
-    async def story(s):
-        s.when(event("performed"), lambda: s.stall(only_down=True))
-        s.person.type("turn it red")  # the result arrives, but nothing comes back
-        await s.until(lambda: s.trace.of("touch"))
-        await asyncio.sleep(2)
-        s.mac.link.lose()
-        await s.reconnect()
-        await s.finished(5)
-
-    run_as_is(story, "quick")
-
-
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=False,  # a race between two tracks
-    reason="server, session.py `_respond`: the end of an older sentence that arrives together with new words takes "
-    "back that the new words are ready, so the model is never asked about them",
-)
-def test_new_words_are_not_forgotten_when_an_old_sentence_ends(server_for):
-    async def one(s):
-        s.when(nth(sent("maximus.words"), 1), s.person.stop)
-        s.when(sent("maximus.words", final=True), lambda: s.person.type("make it a bar chart"))
-        await s.person.say("turn it red", word_ms=60)
-        await s.until(lambda: s.mac.capturing)
-        await s.finished(8)
-
-    assert often(server_for("good", Options()), one, APP) == 100
 
 
 @pytest.mark.xfail(
@@ -134,46 +70,50 @@ def test_a_step_is_not_repeated_because_its_picture_comes_late(run_as_is):
 
 
 @pytest.mark.xfail(
-    raises=TimeoutError,
-    reason="server, work.py `_delay`: a takeover after the model has said `done`, and before the server has told the "
-    "device, cancels the last check but keeps `_finishing`. If the screen does not change after that, nothing is asked "
-    "or checked again. The sign of life then keeps the screen on",
+    raises=RuleBroken,
+    reason="contract: no message says that the person gave up. For `never mind` the server sends `ignored` with a "
+    "higher `rev`. The core takes `ignored` as noise, as the contract says, so the question stays and a yes sends "
+    "the message",
 )
-def test_a_takeover_just_before_the_end_does_not_block(run_as_is):
+@pytest.mark.parametrize("how", ["typed", "spoken"])
+def test_never_mind_takes_the_question_away(run_as_is, how):
     async def story(s):
-        s.when(event("performed"), lambda: s.person.move_pointer(300, 300), 1.6)
-        s.person.type("add labels")
-        await s.finished(20)
+        s.person.type("send it")
+        await s.until(lambda: s.mac.question)
+        question = s.mac.question
+        if how == "typed":
+            s.person.type("never mind")
+        else:
+            await s.person.say("never mind")
+        await asyncio.sleep(1)
+        s.person.answer(True, question)
+        await asyncio.sleep(0.5)
 
-    run_as_is(story, show=2.5)
+    run_as_is(story, "quick")
+
+
+@pytest.mark.xfail(raises=RuleBroken, reason="contract: the same. The core types the rest of the message")
+def test_never_mind_ends_the_typing(run_as_is):
+    async def story(s):
+        s.when(touch("Message", "type"), lambda: s.person.type("never mind"))
+        s.person.type("tell her I will be there on friday")
+        await asyncio.sleep(2)
+
+    run_as_is(story, "quick")
 
 
 @pytest.mark.xfail(
     raises=AssertionError,
-    reason="server, work.py `_block`: when one step of an answer is blocked, the steps after it still go. After a "
-    "takeover in the middle of typing, the new typing is blocked because it may have run, and `Send` follows with "
-    "half a message",
+    strict=False,  # a race between two tracks: some runs are clean
+    reason="server: the end of an older sentence that arrives together with new words can take back that the new words "
+    "are ready, so the model is never asked about them. Seen again with b7f86d3, in one run of three",
 )
-def test_half_a_message_is_not_offered_for_sending():
-    async def story(s):
-        s.when(touch("Message", "type"), lambda: s.person.move_pointer(300, 300))
-        s.person.type("tell her I will be there on friday and send it")
-        await s.until(lambda: s.mac.question or not s.mac.capturing, 20)
-        assert s.mac.state["body"] in ("", FRIDAY)
-
-    with serve(DeskModel(HABITS["good"], retypes=True), options=Options()) as server:
-        play(server, story, APP)
-
-
-@pytest.mark.xfail(
-    raises=AssertionError,
-    reason="server, work.py: when the model answers `ignore` to words that came just after the last step, nothing "
-    "makes it say whether the request before them is finished. This happens in some runs only, by timing",
-)
-def test_side_talk_after_the_work_does_not_block(server_for):
+def test_new_words_are_not_forgotten_when_an_old_sentence_ends(server_for):
     async def one(s):
-        await s.person.say("make it a line chart")
-        await s.person.say("yes mum I will turn it red when I leave")
+        s.when(nth(sent("maximus.words"), 1), s.person.stop)
+        s.when(sent("maximus.words", final=True), lambda: s.person.type("make it a bar chart"))
+        await s.person.say("turn it red", word_ms=60)
+        await s.until(lambda: s.mac.capturing)
         await s.finished(8)
 
     assert often(server_for("good", Options()), one, APP) == 100
