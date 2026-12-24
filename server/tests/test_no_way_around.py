@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import json
 import socket
 
 import pytest
@@ -97,9 +98,12 @@ async def stalled(monkeypatch, *, half_closed):
     guests = Guests()
     guests.only_through_the_door()
 
+    names = []
+
     async def runtime(reader, writer):
-        await reader.readuntil(b"\r\n\r\n")
-        welcome = b'{"type":"runtime.welcome","session_id":"s1"}'
+        head = await reader.readuntil(b"\r\n\r\n")
+        names.append(head.decode().partition(f"{door.NAME_HEADER}: ")[2].partition("\r\n")[0])
+        welcome = json.dumps({"type": "runtime.welcome", "session_id": names[0]}).encode()
         writer.write(b"HTTP/1.1 101 Switching Protocols\r\n\r\n\x81" + bytes([len(welcome)]) + welcome)
         writer.write(b"x" * 8_000_000)
         writer.close()
@@ -112,11 +116,11 @@ async def stalled(monkeypatch, *, half_closed):
         await asyncio.to_thread(device.connect, outer.sockets[0].getsockname())
         device.sendall(WHOLE.encode())
         await asyncio.sleep(0.1)
-        served = guests.knows("s1")
+        served = guests.knows(names[0])
         if half_closed:
             device.shutdown(socket.SHUT_WR)
         await asyncio.sleep(1)
-        left = guests.knows("s1"), len(keeper._all)
+        left = guests.knows(names[0]), len(keeper._all)
         inner.close()
         outer.close()
         async with asyncio.timeout(2):
@@ -201,9 +205,11 @@ def test_the_runtime_gets_only_what_a_session_needs():
     lines = heard.decode().lower().removesuffix("\r\n\r\n").split("\r\n")
     assert lines[0] == "get /agent http/1.1"
     assert {line.partition(":")[0] for line in lines[1:]} == {
+        door.NAME_HEADER,
         "host",
         "connection",
         "upgrade",
         "sec-websocket-version",
         "sec-websocket-key",
     }
+    assert "victim" not in heard.decode()

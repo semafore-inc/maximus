@@ -91,7 +91,7 @@ def test_finished_speech_becomes_one_final_update():
     heard = []
     began = []
     FinishedSpeech(transcribe).attach(
-        agent, lambda _ctx, update: heard.append(update), lambda *speech: began.append(speech)
+        agent, lambda _ctx, update: heard.append(update), lambda *speech: began.append(speech) or True
     )
     ctx = SimpleNamespace(session_id="s")
     utterance = SimpleNamespace(track_id="mic", start=1.5, duration=2.0)

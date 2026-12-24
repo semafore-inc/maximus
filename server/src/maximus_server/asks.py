@@ -79,11 +79,6 @@ class Asks:
     # ---- questions ---------------------------------------------------------------------------
 
     @property
-    def numbered(self) -> bool:
-        """Whether this device gives its requests numbers."""
-        return self._used
-
-    @property
     def current(self) -> int | None:
         """The newest open number that the work certainly belongs to."""
         ours = {n for n, ask in self._numbers.items() if ask.ours} | self._carried
@@ -242,6 +237,17 @@ class Asks:
         mine = self.numbers_of(utterance) or tuple(fresh[:1])
         said = {n: replace(self._numbers[n], utterance=utterance, noise=now) for n in mine}
         self._put({n: replace(a, ours=False, over=True) if final else a for n, a in said.items()})
+
+    def unclear(self, utterance: str) -> None:
+        """An utterance ended, and nobody can tell what it asks for, while words before it miss their end.
+
+        It takes its number like a noise. But that is answered with a question, as if its end were missing.
+        """
+        fresh = [n for n, a in self._numbers.items() if a.utterance is None and a.silent]
+        for number in self.numbers_of(utterance) or tuple(fresh[:1]):
+            self._put(
+                {number: _Ask(self._numbers[number].opened, utterance, ours=True, over=True, lost=True)}
+            )
 
     def goes_on(self, utterance: str, now: float) -> None:
         """An utterance was cut off and goes on. The device may have taken that for new speech."""

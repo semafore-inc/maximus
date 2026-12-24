@@ -59,6 +59,10 @@ class Briefing:
         """It was for somebody else. If it turns out to be for us, the model has to read all of it again."""
         self._told = {name: told for name, told in self._told.items() if name != utterance}
 
+    def forget_notes(self) -> None:
+        """Drops the lines for the next message."""
+        self._notes = []
+
     def restart(self, picture: Frame | None) -> None:
         """A new, shorter conversation holds only this picture."""
         self._pictures = set() if picture is None else {picture.number}

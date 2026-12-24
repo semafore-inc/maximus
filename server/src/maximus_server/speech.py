@@ -24,8 +24,9 @@ log = logging.getLogger("maximus.speech")
 MIC = "mic"
 
 Deliver = Callable[[sf.Context, Part], None]
-#: Somebody began to speak: in which runtime session, the number of the part, and how many seconds ago.
-Began = Callable[[str, int, float], None]
+#: Somebody began to speak: in which runtime session, the number of the part, and how many seconds ago. The
+#: answer is whether they came in through the door. The sound of others must not reach a recogniser.
+Began = Callable[[str, int, float], bool]
 #: How long after the end of speech semafore notices it.
 PAUSE_S = 0.5
 #: The same for the beginning. Nobody speaks sooner after pressing Stop.
@@ -86,6 +87,12 @@ class LiveSpeech:
         newer.on(agent, f"speech.{MIC}", keep="all")(on_words)
 
 
+async def _nothing() -> AsyncIterator[Any]:
+    """No words."""
+    return
+    yield
+
+
 def _that_tells(transcriber: Any, began: Began) -> Any:
     """The same transcriber, which also says when somebody begins to speak: semafore calls it then."""
 
@@ -93,8 +100,9 @@ def _that_tells(transcriber: Any, began: Began) -> Any:
         name, sample_rate = transcriber.name, transcriber.sample_rate
 
         def stream(self, speech: Any) -> AsyncIterator[Any]:
-            if speech.track_id == MIC and speech.context is not None:
-                began(speech.context.session_id, speech.utterance, NOTICE_S)
+            who = speech.context.session_id if speech.context is not None else ""
+            if speech.track_id != MIC or not began(who, speech.utterance, NOTICE_S):
+                return _nothing()
             heard: AsyncIterator[Any] = transcriber.stream(speech)
             return heard
 
@@ -158,7 +166,8 @@ class FinishedSpeech:
 
         async def transcribe(ctx: sf.Context, utterance: sf.Utterance) -> None:
             number = int(utterance.start * 1000)
-            began(ctx.session_id, number, utterance.duration + PAUSE_S)
+            if not began(ctx.session_id, number, utterance.duration + PAUSE_S):
+                return
             text = await self._transcribe(utterance)  # type: ignore[misc]
             if isinstance(text, str) and text.strip():
                 deliver(ctx, Part(ctx.session_id, number, text, "final"))

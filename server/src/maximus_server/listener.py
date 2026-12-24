@@ -1,7 +1,8 @@
 """What counts as the person's next words, once the end of a sentence went missing.
 
-Only finished words that say something new let the work go on. A noise does not, and neither does the
-beginning of a sentence: its end may get lost too, or turn it into a "Thank you." that nobody said.
+Only finished words that ask for something let the work go on. A noise does not, nor a plain yes, nor a word
+that nobody can place: then the person is asked to say it again. Neither does the beginning of a sentence:
+its end may get lost too, or turn it into a "Thank you." that nobody said.
 """
 
 from __future__ import annotations
@@ -11,12 +12,15 @@ from dataclasses import replace
 from types import MappingProxyType
 
 from . import messages as m
+from .asking import adds_nothing, asks_for_something, only_warns, says_the_same
 from .hearing import Utterance, is_side_talk
-from .joining import Part
-from .noises import adds_nothing, says_nothing_yet, says_the_same
+from .joining import Joined, Part
+from .noises import says_nothing_yet
 from .refusals import is_no, is_yes, negated_verbs
 from .rules import plain
 from .work import Worker
+
+UNHEARD = "I did not hear all of that. Please say it again."
 
 
 class Listener(Worker):
@@ -38,18 +42,46 @@ class Listener(Worker):
         self._old_noes = self._old_noes | negated_verbs(text)
         return True
 
-    def _is_noise(self, part: Part | None, update: m.WordUpdate) -> bool:
-        """Whether this adds nothing to words whose end is missing. Then it counts as an update without words.
+    def _keep_late_no(self, part: Part) -> None:
+        """A sentence that is over got its own end now. It asks for nothing, but it may say what not to do."""
+        if part.state == "final" and self._speech.is_late(part):
+            self._old_noes = self._old_noes | negated_verbs(part.text)
+
+    def _goes_on(self, joined: Joined, own: str) -> None:
+        """Speech that was cut off goes on. The device may have taken that for new speech.
+
+        ``own`` is the name of the new part by itself. It may have a number already.
+        """
+        if joined.again is not None:
+            self._asks.inherit(joined.again, joined.update.utterance)
+        elif own != joined.update.utterance and self._asks.knows(own):
+            self._asks.inherit(own, joined.update.utterance)
+        elif joined.goes_on:
+            self._asks.goes_on(joined.update.utterance, self._now())
+
+    def _known_words(self, part: Part | None, update: m.WordUpdate) -> str | None:
+        """What is known of these words, if they come after an end that is missing. ``None`` if they do not.
 
         Only what is new is judged. Together with the words before the cut, a noise looks like a request.
         """
         known = self._speech.own_words(part) if part is not None else None
         if known is None and self._way_out.misses(update.utterance):
             known = self._transcript.text(update.utterance)
-        # Without work, nothing is held. But the model still knows the words that were cut off.
-        left = self.task is None and self._asks.has_open_end
-        if known is None and (self._speech.cut or left or self._way_out.needs_words(update.utterance)):
+        if known is None and (self._speech.cut or self._way_out.needs_words(update.utterance)):
             known = ""
+        return known
+
+    def _only_warns(self, part: Part | None, update: m.WordUpdate) -> bool:
+        """Whether a sentence ends that may only stop the work. It counts at once, but like a cut one."""
+        known = self._known_words(part, update) if update.final and self.task is not None else None
+        return known is not None and only_warns(known, update.text)
+
+    def _is_noise(self, part: Part | None, update: m.WordUpdate) -> bool:
+        """Whether this adds nothing to words whose end is missing. Then it is like an empty update."""
+        known = self._known_words(part, update)
+        if known is None and self.task is None and self._asks.has_open_end:
+            # The question ran out. Nothing is held, and the model has forgotten the words that were cut off.
+            return says_nothing_yet(update.text, final=True)
         return known is not None and adds_nothing(known, update.text, final=update.final)
 
     def _says_more(self, update: m.WordUpdate, before: Utterance | None) -> bool:
@@ -61,7 +93,15 @@ class Listener(Worker):
         same = before is not None and plain(before.text) == words
         return update.final or not same or not self._way_out.misses(update.utterance)
 
-    def _hear(self, update: m.WordUpdate, before: Utterance | None, new: str | None, *, ours: bool) -> None:
+    def _hear(
+        self,
+        update: m.WordUpdate,
+        before: Utterance | None,
+        new: str | None,
+        *,
+        ours: bool,
+        typed: bool = False,
+    ) -> None:
         """Decides whether these are the person's next words. ``new`` is the part that is new, if known."""
         said = new if new is not None else update.text
         if new is not None and is_side_talk(new):
@@ -73,7 +113,7 @@ class Listener(Worker):
         if not same:
             self._way_out.sounds(update.utterance)
         ends = update.final and new is None and same and self._way_out.misses(update.utterance)
-        if not ends and says_nothing_yet(said, final=update.final):
+        if not ends and not asks_for_something(said, typed=typed):
             return
         self._notice_silence(update.utterance)
         if not update.final:  # its end may go missing too, or be nothing but a "Thank you."
@@ -122,3 +162,48 @@ class Listener(Worker):
         elif self._question and is_no(update.text):
             self._answered_no = {**self._answered_no, update.utterance: self._question}
         self._question = ""
+
+    def _skip_noise(self, name: str, said: str, *, final: bool) -> None:
+        """A noise after words whose end is missing. It only uses up its own number.
+
+        While it goes on, it may still become words. If it ends blank, those may have been lost. If it is
+        nothing that we know, the person may have wanted something, and is asked once more.
+        """
+        if final and not plain(said) and name in self._others:
+            self._end_speech(name)
+            return
+        others = {other: at for other, at in self._others.items() if other != name}
+        self._others = others if final else {**others, name: self._now()}
+        if self._is_unclear(said, final=final):
+            self._ask_about(name)
+            return
+        self._asks.noise(name, self._now(), final=final)
+        self._answer_asks()
+
+    def _is_unclear(self, said: str, *, final: bool) -> bool:
+        """Whether somebody said something that is no noise we know, while the work waits for their words."""
+        held = self.task is not None and self._way_out.held
+        return final and held and bool(plain(said)) and not says_nothing_yet(said, final=True)
+
+    def _ask_about(self, name: str) -> None:
+        """Asks to say it again, under the number of these words if they have one of their own."""
+        self._asks.unclear(name)
+        self._announce(state="asking")
+        self._say(m.Reply(UNHEARD), self.runtime.publish)
+
+    def _said_since(self, name: str) -> bool:
+        """Whether a whole sentence for us began after the last words of this one.
+
+        If this one was cut off before that, the sentence must have made up for it.
+        """
+        whole, began = self._whole
+        if name not in self._open or name == whole or began <= self._open[name]:
+            return False
+        if self._way_out.misses(name) and not self._way_out.has_made_up(whole, name):
+            return False
+        mine = self.task.utterances if self.task is not None else ()
+        return name not in mine or whole in mine
+
+    def _end_speech(self, name: str) -> None:
+        """This speech is over, but not finished. :class:`~maximus_server.session.LiveSession` handles it."""
+        raise NotImplementedError

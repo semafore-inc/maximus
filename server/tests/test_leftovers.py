@@ -124,11 +124,17 @@ def test_a_typed_request_after_stop_does_not_let_old_words_in(track):
     assert play(scene, then=BAR + "done").labels == ["Bar"]
 
 
-def test_a_device_without_numbers_is_heard_after_stop():
+@TRACKS
+def test_words_after_a_stop_before_the_first_request_wait_for_a_number_too(track):
+    """The device had no reason to number anything yet. That does not mean that it never will."""
+
     async def scene(s):
         stop(s)
-        say(s, "words", 1, "turn it red", final=True, epoch=1)
-        say(s, "words", 2, "make it a bar chart", final=True, epoch=2)
+        begin(s, track, 1)
+        for final in (False, True):
+            say(s, track, 1, "turn it red", final=final, epoch=2)
+        await asyncio.sleep(0.3)
+        typed(s, "make it a bar chart", 1)
 
     s = play(scene, then=BAR + "done")
     assert s.labels == ["Bar"]
@@ -170,7 +176,7 @@ def test_a_request_from_going_on_ends_the_wait_after_stop_too():
 def test_old_names_are_forgotten():
     left = Leftovers()
     for start in (0, 1000):
-        left.stop(float(start), numbered=True)
+        left.stop(float(start))
         for i in range(500):
             left.begins(f"u{start + i}", start + 1.0)
         assert len(left._early) == KEEP
@@ -180,7 +186,7 @@ def test_old_names_are_forgotten():
 
 def test_speech_that_overtakes_its_number_counts():
     left = Leftovers()
-    left.stop(1.0, numbered=True)
+    left.stop(1.0)
     left.begins("new", 5.0)
     left.numbered(5.3)
     assert not left.is_one("new", 5.5)
@@ -188,7 +194,7 @@ def test_speech_that_overtakes_its_number_counts():
 
 def test_speech_long_before_its_number_does_not_count():
     left = Leftovers()
-    left.stop(1.0, numbered=True)
+    left.stop(1.0)
     left.begins("old", 1.1)
     left.numbered(5.3)
     assert left.is_one("old", 5.5)
@@ -196,17 +202,18 @@ def test_speech_long_before_its_number_does_not_count():
 
 def test_speech_that_is_noticed_late_belongs_to_the_time_when_it_began():
     left = Leftovers()
-    left.stop(10.0, numbered=False)
+    left.stop(10.0)
     left.begins("old", 9.0)
+    left.numbered(10.5)
     assert left.is_one("old", 11.0)
     assert not left.is_one("new", 11.0)
 
 
 def test_a_second_stop_ends_what_began_after_the_first():
     left = Leftovers()
-    left.stop(1.0, numbered=True)
+    left.stop(1.0)
     left.begins("early", 1.5)
-    left.stop(2.0, numbered=True)
+    left.stop(2.0)
     left.numbered(2.1)
     assert left.is_one("early", 2.2)
 

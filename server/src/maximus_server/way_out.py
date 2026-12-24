@@ -74,6 +74,11 @@ class WayOut:
         """Whether the end of this utterance is missing."""
         return self._is_missing(utterance) or self._asks.has_lost_end(utterance)
 
+    def has_made_up(self, utterance: str, earlier: str) -> bool:
+        """Whether this utterance made up for the end of an earlier one that has not gone on since."""
+        made_up = any(cut.name == earlier for cut in self._made_up.get(utterance, ()))
+        return made_up and not self._is_missing(earlier) and earlier not in self._going_on
+
     def needs_words(self, utterance: str) -> bool:
         """Whether an end is missing, or was until this utterance made up for it. A noise cannot do that."""
         return self.held or bool(self._made_up.get(utterance))

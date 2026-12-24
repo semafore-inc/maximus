@@ -50,10 +50,12 @@ It listens on `ws://127.0.0.1:8765/agent`. Other computers cannot reach that, bu
 - On a computer that you share, so can every other person who is signed in.
 
 `MAXIMUS_TOKEN` works here as well, and keeps both away from that address. Behind the door, semafore listens on a random
-port of `127.0.0.1` that other programs on this computer, and web pages, could find. Maximus does not answer a session that
-did not come through the door, so they cannot use your model. But semafore itself answers there without a token, also at
-addresses that are meant for its own use, and with a speech recogniser set, sound sent there reaches it. **So do not
-count on the token against other people on a computer that you share.** Stop the server when you do not need it.
+port of `127.0.0.1` that other programs on this computer, and web pages, could find. The door gives every session a long
+random name, and Maximus answers no session without one, nor a second one with the same name. So they cannot use your
+model or get into your session. They can still keep Maximus from answering you, for example by opening very many
+connections to that port. And semafore itself answers there without a token, also at addresses that are meant for its
+own use. **So do not count on the token against other people on a computer that you share.** Stop the server when you do
+not need it.
 
 ## On a GPU machine, just for you
 

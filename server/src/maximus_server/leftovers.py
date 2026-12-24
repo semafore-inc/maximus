@@ -37,11 +37,11 @@ class Leftovers:
         else:
             self._open = (*self._open, name)[-KEEP:]
 
-    def stop(self, now: float, *, numbered: bool) -> None:
-        """The person pressed Stop. A device that is ``numbered`` announces the next speech."""
+    def stop(self, now: float) -> None:
+        """The person pressed Stop. The device announces the next speech with a number."""
         self._drop(*self._open, *self._early)
         self._open, self._early = (), _NONE
-        self._waits, self._stop_at = numbered, now
+        self._waits, self._stop_at = True, now
 
     def numbered(self, now: float) -> None:
         """The device has opened a request. The words of it can overtake that, but not by much."""

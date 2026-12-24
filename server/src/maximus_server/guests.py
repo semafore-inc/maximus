@@ -1,15 +1,18 @@
 """Which sessions came in through the door.
 
 The runtime behind the door listens on a port of this computer, so another program here could connect to it
-without the token. It does not tell the agent who connected or with which headers. But it gives every
-connection a session name of its own, in its first message. The door reads that name on its way out, and the
-agent answers only sessions whose name the door has read.
+without the token. It does not tell the agent who connected or with which headers. But whoever connects can
+name the session. So the door gives each one a long random name, which nobody can guess and no log shows, and
+the agent answers only sessions with such a name. The runtime's first message says whether it took the name.
+If somebody learns one all the same, their session is still another one than the first with that name: see
+:class:`~maximus_server.app.Connections`.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 from collections.abc import AsyncGenerator, Callable
 
 #: The runtime's first message is far smaller.
@@ -29,9 +32,11 @@ class Guests:
         """From now on, only those who were let in count."""
         self._door = True
 
-    def let_in(self, name: str) -> None:
-        """The door knows this session."""
+    def invite(self) -> str:
+        """A name for one new session, which only the door knows."""
+        name = f"door_{secrets.token_urlsafe(32)}"
         self._names = self._names | {name}
+        return name
 
     def left(self, name: str) -> None:
         """The connection of this session is closed."""
