@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Any
+from typing import Any, NamedTuple
 
 from .asks import Asks
 from .messages import ACTION, TASK, Action, TaskState
@@ -27,14 +27,29 @@ _OPEN_ENDED = frozenset({"asking", "failed"})
 KEEP = 20
 
 
+class _Cut(NamedTuple):
+    """One end that is missing. The same utterance can be cut off again, and that is another one."""
+
+    name: str
+    number: int
+
+
+def _without(table: Mapping[str, frozenset[_Cut]], utterance: str) -> Mapping[str, frozenset[_Cut]]:
+    return MappingProxyType({name: cuts for name, cuts in table.items() if name != utterance})
+
+
 class WayOut:
     """See the module text."""
 
     def __init__(self, asks: Asks) -> None:
         self._asks = asks
-        self._missing: frozenset[str] = frozenset()  # speech whose end is missing, with nothing new since
+        self._missing: frozenset[_Cut] = frozenset()  # with nothing new since
+        self._cuts: Mapping[str, int] = MappingProxyType({})  # how often each utterance was cut off
         #: What each utterance made up for. It may turn out to be for somebody else.
-        self._made_up: Mapping[str, frozenset[str]] = MappingProxyType({})
+        self._made_up: Mapping[str, frozenset[_Cut]] = MappingProxyType({})
+        #: The same for words that are still being said. They count once they are finished.
+        self._will_make_up: Mapping[str, frozenset[_Cut]] = MappingProxyType({})
+        self._going_on: frozenset[str] = frozenset()  # speech that has gone on since it was cut off
         self._last_end: tuple[object, ...] | None = None  # without its words
 
     # ---- what it knows -----------------------------------------------------------------------
@@ -56,7 +71,11 @@ class WayOut:
 
     def misses(self, utterance: str) -> bool:
         """Whether the end of this utterance is missing."""
-        return utterance in self._missing or self._asks.has_lost_end(utterance)
+        return self._is_missing(utterance) or self._asks.has_lost_end(utterance)
+
+    def needs_words(self, utterance: str) -> bool:
+        """Whether an end is missing, or was until this utterance made up for it. A noise cannot do that."""
+        return self.held or bool(self._made_up.get(utterance))
 
     def allows(self, action: Action) -> bool:
         """Whether this step may go out now. A drawing does nothing, but it still answers its number."""
@@ -68,45 +87,88 @@ class WayOut:
             return wanted
         return "failed" if wanted in ("done", "ignored") else "asking"
 
-    def _all_made_up(self) -> frozenset[str]:
+    def _is_missing(self, utterance: str) -> bool:
+        return any(cut.name == utterance for cut in self._missing)
+
+    def _all_made_up(self) -> frozenset[_Cut]:
         return frozenset().union(*self._made_up.values())
 
     # ---- what happens ------------------------------------------------------------------------
 
     def cut(self, utterance: str) -> None:
         """The end of these words is missing. That holds the work once, until the next words."""
-        if utterance in self._all_made_up():
-            return
+        last = _Cut(utterance, self._cuts.get(utterance, 0))
+        if utterance not in self._going_on and last in self._missing | self._all_made_up():
+            return  # this is the same end, noticed once more
+        self._cuts = MappingProxyType({**dict(list(self._cuts.items())[-KEEP:]), utterance: last.number + 1})
+        self._going_on = self._going_on - {utterance}
         self._asks.lose_end(utterance)
-        self._missing = self._missing | {utterance}
+        self._missing = self._missing | {_Cut(utterance, last.number + 1)}
 
     def cut_unheard(self) -> bool:
         """Speech that had no words yet was cut off. ``False`` if there was none."""
         numbers = self._asks.lose_silent()
-        self._missing = self._missing | {f"#{number}" for number in numbers}
+        self._missing = self._missing | {_Cut(f"#{number}", 1) for number in numbers}
         return bool(numbers)
 
-    def heard(self, utterance: str, *, ours: bool) -> None:
-        """The person said something new in this utterance, or ended it."""
+    def sounds(self, utterance: str) -> None:
+        """Somebody speaks again in this utterance, with or without words. If that is cut off, it holds."""
+        self._going_on = self._going_on | {utterance}
+
+    def goes_on(self, utterance: str, *, ours: bool) -> None:
+        """There are new words, but no end yet. Once it comes, they make up for what is missing now."""
+        self.sounds(utterance)
+        if ours:
+            self._promise(utterance, self._missing | self._all_made_up())
+        if not self._is_missing(utterance) and any(c.name == utterance for c in self._all_made_up()):
+            self._asks.found_end(utterance)
+
+    def began_after(self, utterance: str, earlier: str) -> None:
+        """A sentence that still goes on began after the last words of an earlier one that is cut now."""
+        self._promise(utterance, frozenset(cut for cut in self._missing if cut.name == earlier))
+
+    def _promise(self, utterance: str, cuts: frozenset[_Cut]) -> None:
+        if cuts:
+            kept = dict(list(self._will_make_up.items())[-KEEP:])
+            cuts = cuts | self._will_make_up.get(utterance, frozenset())
+            self._will_make_up = MappingProxyType({**kept, utterance: cuts})
+
+    def heard(self, utterance: str, *, ours: bool, new: bool = True) -> None:
+        """The person finished a sentence. Without anything ``new``, only what it said before can count."""
         self._asks.found_end(utterance)
-        whole = {utterance, *(f"#{number}" for number in self._asks.numbers_of(utterance))}
-        self._made_up = MappingProxyType({u: made - whole for u, made in self._made_up.items()})
-        self._missing = self._missing - whole
+        self._going_on = self._going_on - {utterance}
+        names = {utterance, *(f"#{number}" for number in self._asks.numbers_of(utterance))}
+        own = frozenset(cut for cut in self._missing | self._all_made_up() if cut.name in names)
+        self._made_up = MappingProxyType({u: made - own for u, made in self._made_up.items()})
+        self._missing = self._missing - own
         waiting = self._missing | self._all_made_up()
-        if ours and waiting:  # later words count too, should the first ones be for somebody else
+        waiting = waiting if new else waiting & self._will_make_up.get(utterance, frozenset())
+        self._will_make_up = _without(self._will_make_up, utterance)
+        if ours:  # later words count too, should the first ones be for somebody else
+            self._make_up(utterance, waiting)
+
+    def heard_since(self, utterance: str, earlier: str) -> None:
+        """A whole sentence began after the last words of an earlier one. It makes up for nothing else."""
+        self._make_up(utterance, frozenset(cut for cut in self._missing if cut.name == earlier))
+
+    def _make_up(self, utterance: str, cuts: frozenset[_Cut]) -> None:
+        if cuts:
             kept = dict(list(self._made_up.items())[-KEEP:])
-            self._made_up = MappingProxyType({**kept, utterance: waiting - whole})
-            self._missing = frozenset()
+            cuts = cuts | self._made_up.get(utterance, frozenset())
+            self._made_up = MappingProxyType({**kept, utterance: cuts})
+            self._missing = self._missing - cuts
 
     def not_for_us(self, utterance: str) -> None:
         """These words were for somebody else, so they made up for nothing."""
         made_up = self._made_up.get(utterance, frozenset())
-        self._made_up = MappingProxyType({u: m for u, m in self._made_up.items() if u != utterance})
+        self._will_make_up = _without(self._will_make_up, utterance)
+        self._made_up = _without(self._made_up, utterance)
         self._missing = self._missing | (made_up - self._all_made_up())
 
     def end_work(self) -> None:
         """The work is over, so there is nothing left to hold. The numbers keep what is known about them."""
         self._missing, self._made_up = frozenset(), MappingProxyType({})
+        self._will_make_up, self._going_on = MappingProxyType({}), frozenset()
 
     # ---- the only place that sends -----------------------------------------------------------
 
