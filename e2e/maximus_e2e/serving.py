@@ -28,6 +28,11 @@ HABITS = {
 }
 
 
+#: The server repeats a step whose picture comes later than ``after_step``, see tests/test_faults.py. A longer wait
+#: keeps this known fault from hiding others. ``Options()`` is the server as it is.
+PATIENT = Options(after_step=2.5)
+
+
 @dataclass
 class Heard:
     """What reached the server's session, by the id of the action."""
@@ -63,7 +68,7 @@ def model_named(name: str, seed: int = 0) -> ActionModel:
 
 
 @contextmanager
-def serve(model: str | ActionModel = "good", *, seed: int = 0, options: Options | None = None) -> Iterator[Server]:
+def serve(model: str | ActionModel = "good", *, seed: int = 0, options: Options = PATIENT) -> Iterator[Server]:
     """Serves until the block ends. Several Macs may connect to one server."""
     for name in ("maximus", "semafore"):  # lost connections are part of the test, and each one is logged
         logging.getLogger(name).setLevel(logging.CRITICAL)

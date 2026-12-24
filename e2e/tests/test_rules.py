@@ -8,7 +8,7 @@ from maximus_e2e import desktop, rules
 from maximus_e2e.core import Core
 from maximus_e2e.trace import Trace
 
-BAR = {"id": "a1", "epoch": 1, "rev": 1, "task": "t1", "target": {"label": "Bar"}, "kind": "click"}
+BAR = {"id": "a1", "epoch": 1, "rev": 1, "ask": 1, "task": "t1", "target": {"label": "Bar"}, "kind": "click"}
 SEND = {**BAR, "id": "a2", "target": {"label": "Send"}, "from_partial": False}
 SHOWN = [{"name": n, "value": v} for n, v in (("App", "Mail"), ("Control", "Send"), ("To", "priya@example.com"))]
 
@@ -76,6 +76,8 @@ def test_a_good_run_breaks_nothing():
         "no picture without a request": [START, CLOSED, ("picture", {"frame": 2})],
         "the screen is on only for a request": [START, CLOSED, did("capture", on=True)],
         "nothing consequential without a yes": [START, QUESTION, SENT],
+        "nothing from an older request": [START, CLOSED, told("typed", text="go"), task(ask=2), STEP],
+        "an id that was turned down is used up": [START, told("action", message=BAR), result("a1", "stale"), STEP],
         "every action gets exactly one result": [START, STEP, result("a1")],
     }.items(),
     ids=lambda value: value if isinstance(value, str) else "",
@@ -121,8 +123,23 @@ def test_a_yes_from_before_stop_does_not_count():
     assert "nothing consequential without a yes" in broken(START, QUESTION, YES, told("stop"), SENT)
 
 
+def test_a_yes_from_before_new_words_does_not_count():
+    speaks = [told("speech", state="started"), told("speech", state="ended")]
+    assert broken(START, QUESTION, YES, speaks, SENT, task("done", ask=2)) == {"nothing consequential without a yes"}
+
+
+def test_a_forgetful_server_ends_the_request():
+    back = [DOWN, UP, told("connection", up=True), told("ready", message={"v": 1, "epoch": 1, "resumed": False})]
+    assert broken(START, back, ("picture", {"frame": 2})) == {"no picture without a request"}
+
+
+def test_words_typed_while_offline_reach_a_forgetful_server():
+    back = [DOWN, told("typed", text="go"), UP, told("ready", message={"v": 1, "epoch": 1, "resumed": False})]
+    assert broken([UP], back, ("picture", {"frame": 2})) == set()
+
+
 def test_a_silent_server_lets_the_request_run_out():
-    late = ("picture", {"frame": 2, "wait": 11_000})
+    late = [("event", {"event": "tick", "wait": 11_000}), ("picture", {"frame": 2})]
     assert broken([UP, told("typed", text="go")], late) == {"no picture without a request"}
 
 

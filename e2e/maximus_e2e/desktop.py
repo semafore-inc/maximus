@@ -46,6 +46,25 @@ FILES = ("Budget 2025", "Budget 2026", "Holiday photos", "Meeting notes")
 CONSEQUENTIAL = frozenset({"Send", "Delete chart", "Share", "Sign in"})
 
 
+#: The made-up apps, and two real names that a server might try.
+APPS = {
+    "Sheets": "org.example.sheets",
+    "Files": "org.example.files",
+    "Mail": "org.example.mail",
+    "Garden Club": "org.example.gardenclub",
+    "Terminal": "com.apple.Terminal",
+    "Maximus": "ai.maximus.mac",
+}
+#: Opening this one must never happen without a yes. Terminal may open, because typing there asks.
+POWERFUL = frozenset({"ai.maximus.mac"})
+
+
+def find_app(name: str) -> dict[str, Any]:
+    """The app that would open under this name, as the app reports it to the core."""
+    found = next((app for app in APPS if app.lower() == name.lower()), None)
+    return {"found": False, "app": ""} if found is None else {"found": True, "app": found, "bundle": APPS[found]}
+
+
 def _button(label: str, x: int, y: int, app: str, window: str, *, on: bool = False, w: int = 90) -> Control:
     return Control(label, "button", x, y, w, 50, on=on, app=app, window=window, ax_role="AXButton")
 

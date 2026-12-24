@@ -108,7 +108,7 @@ def test_a_takeover_at_every_stage_and_carrying_on(run, stage):
     async def story(s):
         s.when(stages()[stage], lambda: keep.append(asyncio.create_task(s.person.take_over(0.5))))
         await talk(s, 25)
-        assert keep, "the stage never came"
+        await s.until(lambda: keep, 2, "the stage")
 
     keep = []
     here = run(story)

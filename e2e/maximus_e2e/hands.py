@@ -158,5 +158,5 @@ class Hands:
         yield self._pace.press
 
     def _other(self, action: dict[str, Any]) -> Any:
-        self._touch(action, None, False)
+        self._touch(action, None, action.get("bundle") in desktop.POWERFUL)
         yield self._pace.press

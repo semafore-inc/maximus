@@ -140,8 +140,9 @@ def _wanted(said: list[str]) -> list[Move]:
 class DeskModel(FakeModel):
     """See the module text."""
 
-    def __init__(self, habits: Habits, seed: int = 0) -> None:
+    def __init__(self, habits: Habits, seed: int = 0, *, retypes: bool = False) -> None:
         super().__init__(CASE, {}, habits, seed)
+        self._retypes = retypes
         self._random = random.Random(seed)
 
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
@@ -166,12 +167,18 @@ class DeskModel(FakeModel):
                 continue
             line = self._where(move, known)
             if state["body"] and WRITE in line:
-                line = line.replace(WRITE, f"key cmd+a\n{WRITE}")  # half of it is there after an interruption
+                line = line.replace(WRITE, self._rest(state["body"]))  # after an interruption
             if line not in known.sent:
                 lines.append(line)
         if not lines and known.finished:
             return "done"
         return "\n".join(lines) or "wait"
+
+    def _rest(self, body: str) -> str:
+        """How to complete a message that is there in part."""
+        if self._retypes or not FRIDAY.startswith(body):
+            return f"key cmd+a\n{WRITE}"
+        return WRITE.replace(FRIDAY, FRIDAY[len(body) :])
 
     @staticmethod
     def _where(move: Move, known: _Known) -> str:

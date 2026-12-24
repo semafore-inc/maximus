@@ -22,7 +22,7 @@ from .hostile import Anything, serve_hostile
 from .mac import MacOptions
 from .run import STALL, RuleBroken, stage
 from .serving import Server, serve
-from .trace import Trace
+from .trace import Entry, Trace
 
 
 @dataclass(frozen=True)
@@ -41,19 +41,35 @@ class Outcome:
 
 def _known_fault(trace: Trace) -> str:
     """Which known fault explains that the request never closed. Empty if none does."""
-    back = max((e.number for e in trace.events("ready") if e.data["message"].get("resumed") is True), default=0)
-    if not back:
-        return ""
-    news = (e.number for name in ("task", "action") for e in trace.events(name))
-    # The server repeats an open task just before ``ready``.
-    if max(news, default=0) < back - 8:
-        return "a `done` was lost"
-    lost = max(e.number for e in trace.of("link") if not e.data["up"])
-    stalled = max((e.number for e in trace.of("person") if e.data["does"] == STALL), default=lost)
     hands = [e for e in trace.of("sent") if e.data["payload"].get("event") in ("takeover", "resume")]
-    if hands and hands[-1].data["payload"]["event"] == "resume" and stalled < hands[-1].number < lost:
+    resumed = hands[-1] if hands and hands[-1].data["payload"]["event"] == "resume" else None
+    if resumed is not None and _was_lost(trace, resumed):
         return "a `resume` was lost"
+    news = [e.number for e in (*trace.events("task"), *trace.events("action"), *trace.of("picture"))]
+    back = max((e.number for e in trace.events("ready") if e.data["message"].get("resumed") is True), default=0)
+    # The server repeats an open task just before ``ready``.
+    if back and max((e.number for e in (*trace.events("task"), *trace.events("action"))), default=0) < back - 8:
+        return "a `done` was lost"
+    if resumed is not None and _only_signs_of_life(trace, resumed, news):
+        return "a takeover just before the end"
     return ""
+
+
+def _was_lost(trace: Trace, message: Entry) -> bool:
+    """Whether a message left while the network stalled, or in the moment before the connection went."""
+    lost = next((e for e in trace.of("link") if not e.data["up"] and e.number > message.number), None)
+    if lost is None:
+        return False
+    stalls = [e.number for e in trace.of("person") if e.data["does"] == STALL and e.number < lost.number]
+    return lost.at - message.at < 60 or (bool(stalls) and stalls[-1] < message.number)
+
+
+def _only_signs_of_life(trace: Trace, resumed: Entry, news: list[int]) -> bool:
+    """Whether nothing came after a takeover but the same task message, with all steps done."""
+    later = [e for e in trace.events("task") if e.number > resumed.number]
+    last = [e for e in trace.events("task") if e.number < resumed.number][-1:]
+    same = all(e.data["message"] == last[0].data["message"] for e in later) if last else not later
+    return same and max(news, default=0) <= max((e.number for e in later), default=resumed.number)
 
 
 async def _one(server: Server, what: chance.Script) -> Outcome:

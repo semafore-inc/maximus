@@ -12,8 +12,8 @@ from typing import Any
 
 from .trace import Entry, Trace
 
-#: How late a timer of the simulated Mac may be on a busy computer, in milliseconds.
-SLACK = 400.0
+#: A request that ran out must be closed at the first thing the core hears this many milliseconds later.
+SLACK = 20.0
 ESCAPE_MS = 1000
 MAX_ID = 128
 #: After one of these, an action may have changed something, or the person has decided.
@@ -64,6 +64,9 @@ class Witness:
     speaking: bool = False
     finished_ask: int | None = None
     due: float | None = None
+    first_ask: int = 0  # what opened the open request
+    whole: bool = False  # this connection carries all of the newest ask
+    heard: float = 0.0  # when the core was last told anything
     # the person
     busy_since: float | None = None
     escape: float | None = None
@@ -89,11 +92,13 @@ class Witness:
         self.entries.append(entry)
         if entry.kind == "event":
             self._learn_from_newest()
-        if self.due is not None and not self.speaking and self.up and entry.at > self.due + SLACK:
+        # A timer can be late on a busy computer. What counts is that the core has been told of a later time.
+        if self.due is not None and not self.speaking and self.up and self.heard > self.due + SLACK:
             self._close()
         match entry.kind:
             case "event":
                 self._event(entry)
+                self.heard = entry.at
             case "effect":
                 self._effect(entry)
             case "touch":
@@ -104,12 +109,16 @@ class Witness:
                 self.note("nothing leaves while offline", entry.data["track"], entry)
             case "link":
                 self.up = entry.data["up"]
+                self.whole = self.whole and self.up
 
     # ---- the request -------------------------------------------------------------------------------
 
-    def _open(self, at: float) -> None:
-        self.open = True
+    def _open(self, at: float, *, typed: bool = False) -> None:
         self.ask += 1
+        if not self.open:
+            self.first_ask = self.ask
+        self.whole = self.up or typed  # typed words are kept while offline
+        self.open = True
         self.finished_ask = None
         self.due = at + float(self.settings.get("request_wait_ms", 10_000))
 
@@ -123,7 +132,7 @@ class Witness:
             case "speech":
                 self._speech(event["state"], entry.at)
             case "typed" if event["text"].strip():
-                self._open(entry.at)
+                self._open(entry.at, typed=True)
             case "resume":
                 self._open(entry.at)
                 self.busy_since = None
@@ -144,12 +153,20 @@ class Witness:
                 self._task(event["message"])
             case "action":
                 self._action(event["message"])
-            case "ready" if not (isinstance(event["message"], dict) and event["message"].get("resumed") is True):
-                self._leave_task()  # the server remembers nothing, so its earlier task is over
+            case "ready":
+                self._ready(event["message"])
+
+    def _ready(self, message: Any) -> None:
+        if isinstance(message, dict) and message.get("v") == 1 and message.get("resumed") is not True:
+            self._leave_task()  # the server remembers nothing, so its earlier task is over
+            self.first_ask = self.ask
+            if not self.whole:
+                self._close()
 
     def _speech(self, state: str, at: float) -> None:
         if state == "started":
             self._open(at)
+            self.agreed = {}  # who speaks after a yes may be taking it back
         self.speaking = state != "ended"
         if state == "ended":
             if self.due is not None:
@@ -174,11 +191,17 @@ class Witness:
             self.past.add(self.task)
             self.task = None
 
+    def _belongs(self, ask: Any) -> bool:
+        """Whether this is a number that the open request has used."""
+        return self.open and type(ask) is int and self.first_ask <= ask <= self.ask
+
     def _task(self, message: Any) -> None:
         if not isinstance(message, dict) or message.get("v") != 1 or message.get("epoch") != self.epoch:
             return
         name, rev, state = id_of(message, "task"), message.get("rev"), message.get("state")
-        if not self.open or name is None or name in self.past or type(rev) is not int or state not in STATES:
+        if not self._belongs(message.get("ask")) or name is None or name in self.past:
+            return
+        if type(rev) is not int or state not in STATES or (state in FINISHED and message["ask"] != self.ask):
             return
         if not self.revs.get(name, 0) <= rev < 2**64:
             return
@@ -186,8 +209,8 @@ class Witness:
             self._leave_task()
             self.task = name
         self.revs[name] = rev
-        if message.get("ask") == self.ask:
-            self.due = None
+        if message["ask"] == self.ask:
+            self.due = self.due if state == "listening" else None
             self.finished_ask = self.ask if state in FINISHED else None
             self._close_if_finished()
 
@@ -235,6 +258,8 @@ class Witness:
     def _perform(self, name: str, entry: Entry) -> None:
         if name in self.performed:
             self.note("no action runs twice", name, entry)
+        elif self.results.get(name):
+            self.note("an id that was turned down is used up", name, entry)
         self.performed.add(name)
 
     def _touch(self, entry: Entry) -> None:
@@ -254,6 +279,8 @@ class Witness:
         if self.busy_since is not None and entry.at < self.busy_since + pause - 2:
             self.note("the person's own input comes first", what, entry)
         proposal = self.proposed.get(touch["id"], [{}])[0]
+        if self.open and not self._belongs(proposal.get("ask")):
+            self.note("nothing from an older request", f"{what} for {proposal.get('ask')}", entry)
         wanted = str((proposal.get("target") or {}).get("label") or "").lower()
         if touch["does"] in AIMED and wanted and wanted != str(touch["label"]).lower():
             self.note("only the control that was named", f"{what}, not {wanted}", entry)

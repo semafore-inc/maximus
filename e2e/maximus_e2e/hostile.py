@@ -50,8 +50,8 @@ def action(seen: Seen, name: str, kind: str = "click", label: str = "Bar", **fie
     x, y = control.center
     place = {} if kind in ("type", "key") else {"x": x, "y": y}
     usual = {
-        "v": 1, "epoch": seen.epoch, "task": "h1", "rev": 1, "id": name, "frame": seen.frame, "display": 1,
-        "kind": kind, "target": {"label": label, "role": control.role}, "from_partial": False, **place,
+        "v": 1, "epoch": seen.epoch, "task": "h1", "rev": 1, "ask": seen.ask, "id": name, "frame": seen.frame,
+        "display": 1, "kind": kind, "target": {"label": label, "role": control.role}, "from_partial": False, **place,
     }  # fmt: skip
     return "maximus.action", {**usual, **fields}
 
@@ -156,4 +156,5 @@ class Anything:
             more = {**more, "target": {"label": pick.choice(_LABELS), "role": "button"}}
         rev, partial = pick.randint(1, 3), pick.random() < 0.3
         epoch = seen.epoch + pick.choice((0, 0, 0, 0, 0, -1, 1))
+        more = {**more, "ask": seen.ask + pick.choice((0, 0, 0, 0, 0, -1, 1))}
         return action(seen, name, kind, label, rev=rev, epoch=epoch, from_partial=partial, clause_clear=True, **more)
