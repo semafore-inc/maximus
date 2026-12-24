@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from . import ROOT, rules
+from . import ROOT, rules, server_rules
 from .link import Relay
 from .mac import Mac, MacOptions
 from .person import Person
@@ -19,6 +19,8 @@ from .trace import Entry, Trace
 RESULTS = ROOT / "e2e" / "results"
 #: The core gives the app this long to read a control, so nothing should wait longer without a question.
 HANGING_S = 6.5
+#: How long the person takes to say something again. The server counts words as the answer after 3 seconds.
+REACTS_S = 3.2
 
 
 STALL = "(the network stalls)"
@@ -66,6 +68,27 @@ class Stage:
     def busy(self) -> bool:
         """Whether a request is open or an action has no result."""
         return self.mac.capturing or bool(self.unanswered())
+
+    @property
+    def waits_for_words(self) -> bool:
+        """Whether the server has asked for something, and only the person's words can go on from there."""
+        news = [e.data["message"] for e in self.trace.events("task")]
+        asks = bool(news) and isinstance(news[-1], dict) and news[-1].get("state") == "asking"
+        return asks and self.mac.capturing and self.mac.question is None and not self.unanswered()
+
+    async def finished_with(self, words: str, seconds: float = 25.0) -> int:
+        """Like :meth:`finished`, with a person who says ``words`` again when asked. Returns how often they did."""
+        times = 0
+        async with asyncio.timeout(seconds):
+            while True:
+                await self.until(lambda: not self.busy or self.waits_for_words, seconds, "the request to close")
+                if not self.busy:
+                    return times
+                await asyncio.sleep(REACTS_S)
+                if self.waits_for_words:
+                    times += 1
+                    await self.person.say(words, word_ms=100)
+                    await self.until(lambda: not self.waits_for_words, seconds, "an answer to that")
 
     def unanswered(self) -> set[str]:
         """Actions that have no result yet."""
@@ -145,7 +168,10 @@ async def stage(server: Server, options: MacOptions | None = None, name: str = "
     finally:
         mac.close()
         await here.close()
-    if found := rules.check(mac.trace, mac.options.settings):
+    found = rules.check(mac.trace, mac.options.settings)
+    if server.real:
+        found += server_rules.check(mac.trace)
+    if found:
         raise RuleBroken(found, _save(mac.trace, name))
 
 

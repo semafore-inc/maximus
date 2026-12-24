@@ -62,13 +62,16 @@ def test_typed_words_that_the_model_ignores_close_the_request(run):
 
 
 def test_a_sentence_may_end_while_offline(run):
+    """The server cannot know the end. It asks for the sentence, and the person says it again."""
+    words = "make it a bar chart please"
+
     async def story(s):
         s.when(nth(sent("maximus.words"), 5), s.cut)
-        await s.person.say("make it a bar chart please", word_ms=120)
+        await s.person.say(words, word_ms=120)
         await s.reconnect()
-        await s.finished(6)  # the core gives up at 10 seconds, with the work half done
+        assert await s.finished_with(words) == 1
 
-    run(story)
+    assert run(story).mac.state["type"] == "Bar"
 
 
 def test_a_done_that_was_lost_is_said_again(run):

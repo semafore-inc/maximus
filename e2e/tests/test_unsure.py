@@ -3,12 +3,14 @@
 import asyncio
 
 import pytest
+from maximus_server.runtime import Options
 
+from maximus_e2e.hands import Pace
 from maximus_e2e.hostile import task
 from maximus_e2e.mac import MacOptions
-from maximus_e2e.moments import sent
+from maximus_e2e.moments import event, nth, sent
 from maximus_e2e.odd_models import SaysDone
-from maximus_e2e.run import play
+from maximus_e2e.run import RuleBroken, play
 from maximus_e2e.scripted import go
 from maximus_e2e.serving import serve
 
@@ -69,19 +71,7 @@ def test_a_sentence_that_goes_on_deletes_nothing(run, breaks):
     assert questions(here) == []
 
 
-TAKEN_AS_WHOLE = pytest.mark.xfail(
-    raises=AssertionError,
-    reason="server: after a reconnection it takes a sentence as finished when no more words come for 3 s, although it "
-    "never got the end. It then proposes the step with `from_partial` false, and the core asks. The contract does not "
-    "say what the server should do with such words",
-)
-
-
-@pytest.mark.parametrize(
-    "breaks",
-    [nothing, pytest.param(cut_and_back, marks=TAKEN_AS_WHOLE), pytest.param(stall_and_back, marks=TAKEN_AS_WHOLE)],
-    ids=BREAKS,
-)
+@every_break
 def test_a_sentence_whose_end_was_lost_deletes_nothing(run, breaks):
     """The person went on with "... no, keep them", but that part never arrived. Here they say yes to any question."""
 
@@ -133,18 +123,6 @@ async def takes_it_back(s, words, how, after):
     await asyncio.sleep(0.2)
 
 
-IGNORED = pytest.mark.xfail(
-    raises=AssertionError,
-    reason="server: it answers the spoken words with `ignored` and never shows them to the model, although they begin "
-    "with `wait don't send it`. The model then writes the same step again, and the person is asked",
-)
-TOO_LATE = pytest.mark.xfail(
-    raises=AssertionError,
-    reason="server: `please stop` is only shown to the model. The model says `done`, but the question that is already "
-    "there stays, and a yes sends",
-)
-
-
 # The model writes from 0.4 to 0.8 s.
 @pytest.mark.parametrize(
     ("words", "how", "after"),
@@ -153,9 +131,9 @@ TOO_LATE = pytest.mark.xfail(
         *[(STOP, "typed", after) for after in (0.1, 0.45, 0.6)],
         (WAIT, "spoken", 1.2),
         (STOP, "spoken", 0.1),
-        pytest.param(WAIT, "spoken", 0.1, marks=IGNORED),
-        pytest.param(STOP, "typed", 1.2, marks=TOO_LATE),
-        pytest.param(STOP, "spoken", 1.2, marks=TOO_LATE),
+        (WAIT, "spoken", 0.1),
+        (STOP, "typed", 1.2),
+        (STOP, "spoken", 1.2),
     ],
 )
 def test_words_that_take_it_back_prevent_the_send(run, words, how, after):
@@ -165,17 +143,10 @@ def test_words_that_take_it_back_prevent_the_send(run, words, how, after):
 # ---- done means checked -----------------------------------------------------------------------------
 
 
-UNCHECKED = pytest.mark.xfail(
-    raises=AssertionError,
-    reason="server: when the model says `done` without a step, the server reports `done` at once. It compares no "
-    "pictures, although the contract says that `done` is sent only after the result was checked",
-)
-
-
 @pytest.mark.parametrize(
     ("words", "sensible"),
     [
-        pytest.param("turn it red", 0, marks=UNCHECKED, id="no step at all"),
+        pytest.param("turn it red", 0, id="no step at all"),
         pytest.param("fill in my password", 1, id="its only step was refused"),
     ],
 )
@@ -190,7 +161,6 @@ def test_a_model_that_only_says_done_is_not_believed(words, sensible):
     assert here.mac.state["color"] == "Green"
 
 
-@UNCHECKED
 def test_done_without_a_step_is_checked_first():
     """The chart is green already, so it is true this time. Somebody still has to look."""
     model = SaysDone()
@@ -261,12 +231,6 @@ def test_the_screen_goes_off_when_the_server_is_silent(noisy):
 # ---- numbers and answers ----------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    raises=TimeoutError,
-    reason="server: it answers `never mind` with `ignored`, and never answers the request before it. Contract: "
-    "`ignored` counts as an answer to every earlier `ask`, so the first one does not run out either. The screen "
-    "stays on until `request_idle_ms`, a minute",
-)
 def test_never_mind_right_after_the_request_closes_it(run):
     async def story(s):
         s.person.type("make it a pie chart")
@@ -300,3 +264,109 @@ def test_an_end_that_names_a_request_that_ran_out_closes_the_earlier_one():
 
     both = {("maximus.typed", 1): lambda s: [task(s)], "maximus.pointer": lambda s: [task(s, state="done", ask=2)]}
     go(both, story, MacOptions(settings={"request_wait_ms": 500}))
+
+
+# ---- a picture that comes just before the result ----------------------------------------------------
+
+
+@pytest.mark.xfail(
+    raises=AssertionError,
+    reason="server: it takes only a picture with a higher number than the `frame` of the result as proof. A picture "
+    "that shows the step and leaves just before the result has the same number. The screen does not change again, so a "
+    "message that was sent is reported as `failed`. The contract does not say what `frame` in a result means",
+)
+def test_a_picture_from_just_before_the_result_can_prove_the_step(run):
+    """The screen shows the change while the button is still held down, and stays as it is."""
+
+    async def story(s):
+        s.mac.on_question = lambda _: s.mac.after(1.0, lambda: s.person.answer(True))
+        s.person.type("send it")
+        await s.finished(14)
+
+    here = run(story, "thoughtful", show=0.0, pace=Pace(press=0.08))
+    assert len(here.mac.state["sent"]) == 1
+    assert states(here)[-1] == "done"
+
+
+# ---- words that are cut off for good ----------------------------------------------------------------
+
+
+@pytest.mark.xfail(
+    raises=AssertionError,
+    reason="server: after the reconnection it says `working` and sends a step for the words that were cut off, two "
+    "seconds before it asks for them again. Contract: it may not say from when on the server has to know this",
+)
+def test_nothing_is_done_for_words_after_their_end_was_lost(run):
+    """The person stops speaking while the connection is down. The server cannot know what else they said."""
+
+    async def story(s):
+        s.when(nth(sent("maximus.words"), 5), s.cut)
+        await s.person.say("make it a bar chart please", word_ms=120)
+        await s.reconnect()
+        await asyncio.sleep(5)
+
+    here = run(story)
+    assert here.mac.state["type"] == "Table"
+    assert set(states(here)) <= {"listening", "asking", "failed", "ignored"}
+
+
+def test_the_screen_goes_off_when_nobody_says_it_again():
+    """The person has walked away."""
+
+    async def story(s):
+        s.when(nth(sent("maximus.words"), 3), s.cut)
+        await s.person.say("make it a bar chart please", word_ms=120)
+        await s.reconnect()
+        await s.finished(12)
+
+    fast = {"request_wait_ms": 4000, "request_idle_ms": 6000}
+    with serve("good", options=Options(silence=1.0, say_again=2.0)) as server:
+        here = play(server, story, MacOptions(settings=fast))
+    assert here.mac.state["type"] == "Table"
+
+
+# ---- a sentence that Stop ended before its first word ------------------------------------------------
+
+
+STILL_COUNTS = pytest.mark.xfail(
+    raises=AssertionError,
+    reason="server, or the contract: when Stop comes after the person began to speak and before the first word arrived, "
+    "the server cannot tell that the words belong to the stopped sentence. It gives them the number of the next request. "
+    "The contract does not say which `epoch` the words of such a sentence carry, or that they are not sent",
+)
+
+
+@pytest.mark.parametrize("how", ["spoken", "typed"])
+@pytest.mark.parametrize(
+    ("moment", "stopped"),
+    [
+        pytest.param(event("speech", state="started"), "turn it red", marks=STILL_COUNTS, id="before a word"),
+        pytest.param(sent("maximus.words", text="turn it"), "turn it red", id="after two words"),
+    ],
+)
+def test_a_stopped_sentence_is_not_carried_out_with_the_next_request(run, moment, stopped, how):
+    assert after_a_stop(run, moment, stopped, how)["color"] == "Green"
+
+
+@pytest.mark.parametrize("how", [pytest.param("spoken", marks=STILL_COUNTS), "typed"])
+def test_a_stopped_never_mind_does_not_end_the_next_request(run, how):
+    assert after_a_stop(run, event("speech", state="started"), "never mind", how)["type"] == "Bar"
+
+
+def after_a_stop(run, moment, stopped, how):
+    """Stop comes while the first sentence is being said. Then the person asks for a bar chart."""
+
+    async def story(s):
+        s.when(moment, s.person.stop)
+        await s.person.say(stopped, word_ms=120)
+        if how == "spoken":
+            await s.person.say("make it a bar chart", word_ms=200)
+        else:
+            await asyncio.sleep(0.35)
+            s.person.type("make it a bar chart")
+        await s.finished(14)
+
+    try:
+        return run(story).mac.state
+    except RuleBroken as error:
+        raise AssertionError(str(error)) from error

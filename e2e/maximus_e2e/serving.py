@@ -57,6 +57,7 @@ class Server:
 
     url: str
     heard: Heard
+    real: bool = False  # it is ours, so it has to follow the contract
 
 
 def model_named(name: str, seed: int = 0) -> ActionModel:
@@ -75,6 +76,6 @@ def serve(model: str | ActionModel = "good", *, seed: int = 0, options: Options 
     try:
         agent = server_app.build_agent(chosen, check_model=chosen, options=options)
         with serve_in_thread(agent) as url:
-            yield Server(url, _Watched.heard_results)
+            yield Server(url, _Watched.heard_results, real=True)
     finally:
         setattr(server_app, "LiveSession", LiveSession)  # noqa: B010

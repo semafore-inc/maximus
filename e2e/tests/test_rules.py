@@ -40,7 +40,8 @@ DOWN = [("link", {"up": False}), told("connection", up=False)]
 START = [UP, told("typed", text="go"), did("capture", on=True), ("picture", {"frame": 1}), task()]
 STEP = [told("action", message=BAR), did("perform", id="a1"), touch(), result("a1")]
 QUESTION = [told("action", message=SEND), told("target_checked", id="a2", element="Send"),
-            did("approval_show", approval="p1", digest="d1", details=SHOWN)]  # fmt: skip
+            did("approval_show", approval="p1", digest="d1", details=SHOWN,
+                summary="Press Send")]  # fmt: skip
 YES = told("approval", approval="p1", digest="d1", yes=True)
 PRESS = touch("a2", "Send", app="Mail", matters=True, now=[{"name": "To", "value": "priya@example.com"}])
 SENT = [did("perform", id="a2"), PRESS, result("a2")]
@@ -123,6 +124,7 @@ ARRIVED = told("action", message=BAR)
 WORKS = [did("perform", id="a1"), touch(), result("a1")]
 CORRECTION = told("action", message={**BAR, "id": "a3", "rev": 2})
 AGAIN = [told("typed", text="and more")]
+SPEAKS = told("speech", state="started")
 
 
 @pytest.mark.parametrize(
@@ -156,6 +158,71 @@ def test_a_screen_that_stays_on_for_a_silent_server_is_seen(server_speaks):
     works = [task()] if server_speaks else []
     run = [part for _ in range(6) for part in (noise, works)]
     assert broken(START, run, settings=SILENT) == (set() if server_speaks else {rules.SILENCE})
+
+
+NO = told("approval", approval="p1", digest="d1", yes=False)
+DENIED = [NO, did("approval_hide", approval="p1"), result("a2", "denied")]
+CAREFUL = [*SHOWN, {"name": "Careful", "value": "This may already have happened."}]
+
+
+def asks_again(**fields):
+    """The same step under a new name."""
+    card = {"approval": "p2", "digest": "d2", "details": SHOWN, "summary": "Press Send", **fields}
+    other = {**SEND, "id": "a3"}
+    looks = told("target_checked", id="a3", element="another")
+    return [told("action", message=other), looks, did("approval_show", **card), result("a3", "stale")]
+
+
+@pytest.mark.parametrize("details", [SHOWN, CAREFUL], ids=["the same card", "with a warning"])
+def test_a_question_after_a_no_is_seen(details):
+    assert broken(START, QUESTION, DENIED, asks_again(details=details)) == {rules.NO_HOLDS}
+
+
+@pytest.mark.parametrize("new", [AGAIN, SPEAKS], ids=["typed", "spoken"])
+def test_a_question_after_new_words_is_fine(new):
+    assert broken(START, QUESTION, DENIED, new, asks_again()) == set()
+
+
+def test_a_question_about_something_else_after_a_no_is_fine():
+    assert broken(START, QUESTION, DENIED, asks_again(summary="Press Delete")) == set()
+
+
+# ---- typing while speaking ---------------------------------------------------------------------------
+
+#: The first request is being spoken, the second was typed meanwhile and is over.
+SPARED = [UP, SPEAKS, told("typed", text="go"), task(ask=1)]
+
+
+def test_a_step_for_spared_words_ends_with_the_typed_request():
+    assert broken(SPARED, ARRIVED, task("done", ask=2), WORKS) == {rules.TASK_OVER}
+
+
+@pytest.mark.parametrize("news", [[], [task("done", ask=2)]], ids=["said once", "said again"])
+def test_a_new_step_for_spared_words_goes_on(news):
+    assert broken(SPARED, task("done", ask=2), ARRIVED, news, WORKS) == set()
+
+
+@pytest.mark.parametrize("ask", [1, 3])
+def test_a_newer_end_reaches_spared_words(ask):
+    run = [SPARED, task("done", ask=2), told("speech", state="ended"), AGAIN, ARRIVED, task("done", ask=ask)]
+    assert rules.SETTLED_ASK in broken(run, WORKS)
+
+
+def test_spared_words_run_out_of_time():
+    run = [SPARED, task("working", ask=2), task("done", ask=2), told("speech", state="ended")]
+    late = [told("tick", wait=11_000), told("tick")]
+    assert broken(run, late, ("picture", {"frame": 2})) == {"no picture without a request"}
+
+
+def test_ignored_does_not_answer_an_earlier_request():
+    run = [UP, told("typed", text="go"), AGAIN, task("ignored", ask=2)]
+    late = [told("tick", wait=11_000), told("tick")]
+    assert broken(run, late, ("picture", {"frame": 2})) == {"no picture without a request"}
+
+
+def test_a_higher_rev_cancels_an_end_that_waits():
+    step = told("action", message={**BAR, "rev": 2})
+    assert broken(UP, SPEAKS, task(), task("failed"), step, WORKS) == set()
 
 
 def test_no_new_step_for_words_whose_end_is_known():

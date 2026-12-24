@@ -27,6 +27,9 @@ AIMED = AIMED_KINDS
 
 SILENCE = "the screen goes off when the server is silent"
 ANOTHER = "the yes was for this very control"
+NO_HOLDS = "a no holds until the person asks for something new"
+#: The approval says this when a step may have run before. It is no part of what the step does.
+WARNING = "Careful"
 
 
 @dataclass(frozen=True)
@@ -41,12 +44,21 @@ class Broken:
         return f"{self.rule}: {self.what} (entry {self.entry})"
 
 
+Shown = tuple[str, tuple[tuple[str, str], ...]]
+
+
 @dataclass
 class _Question:
     action: str
     digest: str
     details: list[dict[str, str]]
+    summary: str
     element: str | None  # the very control that the card was about
+
+    @property
+    def shown(self) -> Shown:
+        """Everything on the card that says what the step does."""
+        return self.summary, tuple((d["name"], d["value"]) for d in self.details if d["name"] != WARNING)
 
 
 @dataclass
@@ -74,6 +86,8 @@ class Witness:
     questions: dict[str, _Question] = field(default_factory=dict)
     agreed: dict[str, _Question] = field(default_factory=dict)
     asked_about: set[str] = field(default_factory=set)  # actions that the person has seen a question about
+    showing: str | None = None  # the approval that is on the screen
+    denied: set[Shown] = field(default_factory=set)  # what the person said no to, since they last asked for something
     entries: list[Entry] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -94,6 +108,8 @@ class Witness:
                 self._event(entry)
                 self.heard = entry.at
                 self._end_steps()
+                if not self.asks.open:
+                    self.denied = set()
             case "effect":
                 self._effect(entry)
             case "touch":
@@ -136,8 +152,10 @@ class Witness:
             case "typed" if event["text"].strip():
                 self.asks.begin(entry.at, dark=not self.capturing, typed=True)
                 self.agreed = {}  # who says more after a yes may be taking it back
+                self.denied = set()
             case "resume":
                 self.asks.begin(entry.at, dark=not self.capturing)
+                self.denied = set()
                 self.busy_since = None
             case "stop":
                 self._stop()
@@ -178,6 +196,7 @@ class Witness:
         if state == "started":
             self.asks.begin(at, dark=not self.capturing, spoken=True)
             self.agreed = {}
+            self.denied = set()
         if state == "ended":
             self.asks.stop_speaking(at)
 
@@ -186,6 +205,7 @@ class Witness:
         # Nothing from before can count any more, whatever its name, because it has the old epoch.
         self.asks.stop()
         self.newest, self.escape, self.busy_since, self.agreed = None, None, None, {}
+        self.denied = set()
 
     def _task(self, message: Any) -> None:
         self.asks.news(message, self.epoch)
@@ -214,21 +234,21 @@ class Witness:
 
     def _answer(self, event: dict[str, Any]) -> None:
         question = self.questions.get(event["approval"])
-        if question is not None and question.digest == event["digest"] and event["yes"] is True:
+        if question is None or question.digest != event["digest"]:
+            return
+        if event["yes"] is True:
             self.agreed[question.action] = question
             self.busy_since = None
+        elif self.showing == event["approval"]:
+            self.denied.add(question.shown)
 
     def _effect(self, entry: Entry) -> None:
         effect = entry.data
         match effect["effect"]:
             case "approval_show":
-                cause = self._cause(entry)
-                name = str(cause.get("id") or cause.get("message", {}).get("id"))
-                self.questions[effect["approval"]] = _Question(
-                    name, effect["digest"], effect["details"], self.read.get(name, {}).get("element")
-                )
-                self.agreed.pop(name, None)
-                self.asked_about.add(name)
+                self._ask(effect, entry)
+            case "approval_hide" if effect["approval"] == self.showing:
+                self.showing = None
             case "send" if effect["track"] == "maximus.result":
                 self.results[effect["payload"]["id"]].append(effect["payload"]["status"])
             case "perform":
@@ -237,6 +257,18 @@ class Witness:
                 self.capturing = effect["on"]
                 if effect["on"] and not (self.asks.open and self.up):
                     self.note("the screen is on only for a request", "capture was turned on", entry)
+
+    def _ask(self, effect: dict[str, Any], entry: Entry) -> None:
+        cause = self._cause(entry)
+        name = str(cause.get("id") or cause.get("message", {}).get("id"))
+        element = self.read.get(name, {}).get("element")
+        question = _Question(name, effect["digest"], effect["details"], effect["summary"], element)
+        self.questions[effect["approval"]] = question
+        self.showing = effect["approval"]
+        self.agreed.pop(name, None)
+        self.asked_about.add(name)
+        if self.asks.open and question.shown in self.denied:
+            self.note(NO_HOLDS, f"asked again: {question.summary}", entry)
 
     def _cause(self, entry: Entry) -> dict[str, Any]:
         return next((e.data for e in reversed(self.entries) if e.number == entry.cause), {})

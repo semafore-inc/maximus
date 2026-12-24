@@ -54,6 +54,9 @@ came out. Some of them:
 - The screen goes off when the server is silent, also while noise goes on.
 - No action runs twice, and every action gets exactly one result.
 - No picture while no request is open, or while offline.
+- After a no, the same question does not come again until the person asks for something new.
+- The server never takes half a sentence for a whole one. The core cannot notice this, so
+  [server_rules.py](maximus_e2e/server_rules.py) checks the server itself.
 
 ## When a run fails
 
@@ -75,9 +78,9 @@ On a very busy computer, timers come late and good runs fail.
 ## Known faults
 
 Each fault that is not fixed has a short scenario, marked `xfail` with the reason and the part that has to change. They
-are in [test_questions.py](tests/test_questions.py) and [test_unsure.py](tests/test_unsure.py). When one is fixed, pytest
-reports `XPASS`: remove the mark, and its line in [scenarios.py](maximus_e2e/scenarios.py) if it has one. The random
-scenarios count runs that end in a known fault apart from failures.
+are in [test_unsure.py](tests/test_unsure.py). When one is fixed, pytest reports `XPASS`: remove the mark, and
+its line in [scenarios.py](maximus_e2e/scenarios.py) if it has one. The random scenarios count runs that end in a known
+fault apart from failures.
 
 ## What the delays mean
 

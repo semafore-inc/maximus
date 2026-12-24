@@ -140,11 +140,6 @@ def test_new_words_after_a_no_may_ask_again():
     assert len(questions(here)) == 2
 
 
-@pytest.mark.xfail(
-    raises=AssertionError,
-    reason="contract: it does not say what a no covers. The core asks about the same step again under a new `id`. Only "
-    "the server's good manners prevent it",
-)
 def test_a_server_that_proposes_it_again_after_a_no_is_not_believed():
     """The same step with a new name, for the same words of the person."""
 

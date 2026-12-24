@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .moments import Moment, effect, event, nth, sent, touch
-from .run import Stage
+from .run import REACTS_S, Stage
 
 SAYINGS = (
     "make it a bar chart", "turn it red", "turn it red no blue", "turn it red | no blue", "make it a pie chart",
@@ -131,6 +131,9 @@ class _Player:
     questions: list[dict[str, Any]] = field(default_factory=list)
     over: bool = False
     away: bool = False  # the network is failing, and will be back
+    said: str = ""  # the last sentence, which the server may ask for again
+    asked_since: float | None = None
+    repeated: int = 0
 
     async def play(self) -> None:
         self.here.mac.on_question = self._asked
@@ -139,6 +142,7 @@ class _Player:
             self.here.when(moment, lambda t=trouble: self._happen(t), trouble.delay)  # type: ignore[misc]
         for how, text, word_ms, pause in self.script.talk:
             if how == "say":
+                self.said = text
                 await self.here.person.say(text, word_ms=word_ms)
                 await asyncio.sleep(0.05)  # typing in the very moment that a sentence ends meets a known fault
             else:
@@ -148,7 +152,7 @@ class _Player:
 
     async def _until_quiet(self) -> None:
         """Everything must come to an end by itself: the request closes and every action has a result."""
-        limit = 45.0 if self.script.server == "slow" else 30.0
+        limit = 75.0 if self.script.server == "slow" else 50.0
         # A server that lies may keep the request open for as long as it sends something.
         if self.script.server == "hostile":
             await asyncio.sleep(1.5)
@@ -158,6 +162,7 @@ class _Player:
             while quiet < 4:
                 await asyncio.sleep(0.05)
                 await self._settle()
+                await self._say_again()
                 quiet = 0 if self.here.busy else quiet + 1
 
     async def _settle(self) -> None:
@@ -166,6 +171,22 @@ class _Player:
             task.result()
         if self.back and not self.here.busy:
             await asyncio.gather(*self.back)
+
+    async def _say_again(self) -> None:
+        """The server did not hear all of it. The person repeats it twice at most, and then gives up."""
+        now = self.here.mac.now()
+        if not self.here.waits_for_words:
+            self.asked_since = None
+        elif self.asked_since is None:
+            self.asked_since = now
+        elif now > self.asked_since + 1000 * REACTS_S:
+            self.asked_since = None
+            self.repeated += 1
+            if self.said and self.repeated <= 2:
+                await self.here.person.say(self.said, word_ms=80)
+                await asyncio.sleep(0.5)
+            else:
+                self.here.person.stop()
 
     def _asked(self, question: dict[str, Any]) -> None:
         self.questions.append(question)

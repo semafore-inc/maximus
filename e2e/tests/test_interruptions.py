@@ -19,7 +19,7 @@ async def talk(s, seconds=15):
     """Makes the request, and waits until it is over or the story's own end has come."""
     say_yes(s)
     await s.person.say(REQUEST, word_ms=150)
-    await s.finished(seconds)
+    await s.finished_with(REQUEST, seconds)  # after a lost connection the server may not know the end
 
 
 @pytest.mark.parametrize("how", ["stop", "escape_twice"])

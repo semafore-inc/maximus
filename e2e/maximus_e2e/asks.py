@@ -37,6 +37,8 @@ class _Ask:
     alone_since: float  # since when it waits for a connection
     whole: bool  # the present connection, or the next one, carries all of it
     answered: bool = False
+    #: The newest end that came for a later request while the person was still speaking this one.
+    spared_by: int = 0
 
 
 @dataclass
@@ -49,6 +51,8 @@ class Asks:
     up: bool = False
     spoken: int | None = None  # the request that the person is speaking
     ending: int | None = None  # a ``done`` or ``failed`` that waits until the person has finished speaking
+    #: A request whose steps so far have just ended, although it goes on. Only until the next event.
+    cut: int | None = None
     # the current task
     task: str | None = None
     task_ask: int = 0
@@ -77,7 +81,8 @@ class Asks:
     # ---- time --------------------------------------------------------------------------------------
 
     def pass_time(self, at: float) -> None:
-        """Time goes by. Nothing that the person does stops this clock."""
+        """Time goes by until the next event. Nothing that the person does stops this clock."""
+        self.cut = None
         if self.up and self.open:
             self.silent += at - self._clock
         self._clock = at
@@ -178,10 +183,11 @@ class Asks:
         self.sign_of_life()
         if state == "listening":
             return
-        self.answer(ask)
         if state == "ignored":
-            self._settle([ask])
-        elif state in FINISHED and not old:
+            self._settle([ask])  # it says nothing about an earlier one
+            return
+        self.answer(ask)
+        if state in FINISHED and not old:
             self.raise_rev(name, rev)
             self._finished(ask)
         elif state not in FINISHED and not old:
@@ -203,14 +209,22 @@ class Asks:
             self.rev, self.ending = rev, None
 
     def _finished(self, ask: int) -> None:
-        if self.spoken is not None and ask >= self.spoken:
-            self.ending = max(ask, self.ending or 0)
-        else:
-            self._end(ask)
+        if self.spoken == ask:
+            self.ending = ask
+            return
+        speaking = self.unsettled.get(self.spoken or 0)
+        if speaking is not None and self.spoken is not None and speaking.spared_by < ask > self.spoken:
+            speaking.spared_by, speaking.answered = ask, False
+            self.cut = self.spoken
+        self._settle(n for n in list(self.unsettled) if n != self.spoken and self._reaches(ask, n))
+
+    def _reaches(self, ask: int, number: int) -> bool:
+        """Whether the end of ``ask`` settles this request, if the person has finished it."""
+        return number == ask or (number < ask and self.unsettled[number].spared_by < ask)
 
     def _end(self, ask: int) -> None:
         self.ending = None
-        self._settle([n for n in self.unsettled if n <= ask])
+        self._settle([n for n in self.unsettled if self._reaches(ask, n)])
 
     def _settle(self, numbers: Iterable[int]) -> None:
         for number in list(numbers):
@@ -223,8 +237,8 @@ class Asks:
         ask, rev = step.get("ask"), step.get("rev")
         if type(ask) is not int or ask not in self.unsettled:
             return SETTLED_ASK
-        # The contract does not say whether an action with a higher `rev` is turned down here, or ends the wait.
+        # An action with a higher `rev` ends the wait itself, once the core has taken it in.
         waits = self.ending is not None and ask <= self.ending and not (type(rev) is int and rev > self.rev)
-        if step.get("task") != self.task or waits:
+        if step.get("task") != self.task or waits or ask == self.cut:
             return TASK_OVER
         return CORRECTED if type(rev) is int and rev < self.rev else ""

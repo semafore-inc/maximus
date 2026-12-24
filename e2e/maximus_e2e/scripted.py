@@ -11,16 +11,25 @@ from .hostile import Message, Script, Seen, serve_hostile
 from .mac import MacOptions
 from .run import Stage, Story, play
 
-#: What to send, by the track of the sign. For typed words the key is ``("maximus.typed", ask)``.
+SIGN = "maximus.pointer"
+#: What to send, by the track of the sign. For typed words the key is ``("maximus.typed", ask)``, for new speech
+#: ``("maximus.control", ask)``, and for the second and later calls of :func:`sign` ``(SIGN, 2)`` and so on.
 Lines = Mapping[Hashable, Callable[[Seen], list[Message]]]
 
 
 def answers(lines: Lines) -> Script:
     """A server that sends each list once."""
     left = dict(lines)
+    signs = 0
 
     def script(seen: Seen) -> list[Message]:
-        key: Hashable = (seen.track, seen.ask) if seen.track == "maximus.typed" else seen.track
+        nonlocal signs
+        signs += seen.track == SIGN
+        key: Hashable = seen.track
+        if seen.track in ("maximus.typed", "maximus.control"):
+            key = seen.track, seen.ask
+        elif seen.track == SIGN and signs > 1:
+            key = seen.track, signs
         return left.pop(key)(seen) if key in left else []
 
     return script
@@ -33,8 +42,8 @@ def go(lines: Lines, story: Story, options: MacOptions | None = None) -> Stage:
 
 
 def sign(here: Stage) -> None:
-    """Makes the server send what it has for ``maximus.pointer``."""
-    here.mac.send_own("maximus.pointer", at=int(here.mac.now()), display=1, x=5, y=5)
+    """Makes the server send what it has for this sign."""
+    here.mac.send_own(SIGN, at=int(here.mac.now()), display=1, x=5, y=5)
 
 
 def results(here: Stage) -> dict[str, str]:

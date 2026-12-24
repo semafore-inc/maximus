@@ -21,6 +21,7 @@ from . import chance
 from .hostile import Anything, serve_hostile
 from .mac import MacOptions
 from .run import RuleBroken, stage
+from .server_rules import HALF
 from .serving import Server, serve
 from .trace import Trace
 
@@ -39,13 +40,28 @@ class Outcome:
     known: str = ""  # the fault that it met, if a test is expected to fail because of it
 
 
-def _known_hang(trace: Trace) -> str:
-    """Which known fault explains that the request never closed. Empty if none does."""
-    news = [e.data["message"] for e in trace.events("task")]
-    asked = {e.data["payload"]["ask"] for e in trace.of("sent") if "ask" in e.data["payload"]}
-    silent = asked - {m.get("ask") for m in news}
-    ignored = max((m["ask"] for m in news if m.get("state") == "ignored"), default=0)
-    return "never mind right after the request" if silent and min(silent) < ignored == max(asked) else ""
+STOPPED_EARLY = "words of a sentence that Stop had ended before its first word"
+
+
+def _known_break(error: RuleBroken, trace: Trace) -> str:
+    """Which known fault explains the broken rule. Empty if none does."""
+    if error.rules != {HALF}:
+        return ""
+    speaking = stopped = False
+    for entry in trace:
+        match entry.kind, entry.data.get("event"), entry.data.get("state"):
+            case "event", "speech", state:
+                speaking, stopped = (
+                    state == "started" or (speaking and state == "partial"),
+                    stopped and state != "ended",
+                )
+            case "event", ("stop" | "escape"), _:
+                stopped = speaking
+            case "sent", _, _ if entry.data["track"] == "maximus.words":
+                if stopped:
+                    return STOPPED_EARLY
+                speaking = False  # the server has heard of this sentence, so Stop ends it there as well
+    return ""
 
 
 async def _one(server: Server, what: chance.Script) -> Outcome:
@@ -55,11 +71,11 @@ async def _one(server: Server, what: chance.Script) -> Outcome:
         async with stage(server, options, name=f"scenario-{what.number}") as here:
             await chance.play(here, what)
     except RuleBroken as error:
-        return Outcome(what.number, what.server, str(error))
+        known = _known_break(error, here.trace) if here is not None else ""
+        return Outcome(what.number, what.server, str(error), known=known)
     except Exception as error:
         notes = " ".join(getattr(error, "__notes__", []))
-        known = _known_hang(here.trace) if isinstance(error, TimeoutError) and here is not None else ""
-        return Outcome(what.number, what.server, f"{type(error).__name__}: {error} {notes}", known=known)
+        return Outcome(what.number, what.server, f"{type(error).__name__}: {error} {notes}")
     trace = here.trace
     counts = (len(trace.of("touch")), len(trace.events("performed")), len(trace.effects("approval_show")))
     return Outcome(what.number, what.server, "", *counts, len(trace.of("picture")))
