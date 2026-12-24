@@ -1,0 +1,118 @@
+# Run your own server
+
+Maximus needs two programs. The **live server** in this directory is small and needs no GPU. The **action model** runs
+in a model server such as [vLLM](https://docs.vllm.ai) and does.
+
+> The action model has not been chosen yet. [bench/README.md](bench/README.md) names the three candidates and what they
+> need. Nothing on this page has run with a real model yet. The live server, its container and the password were tested.
+
+**The live server has no password of its own.** Anyone who can reach its port can use your GPU. Keep it on your own
+machine, or put it behind the door described below.
+
+## On your own computer
+
+```bash
+export MAXIMUS_MODEL=Qwen/Qwen4-35B-A3B MAXIMUS_MODEL_URL=http://127.0.0.1:8000/v1
+```
+
+```bash
+maximus-server
+```
+
+It listens on `ws://127.0.0.1:8765/agent`, which only programs on the same computer can reach.
+
+## On a GPU machine, just for you
+
+Leave both programs on the machine's own address and use SSH as the door. Nothing is open to the network.
+
+```bash
+ssh -N -L 8765:127.0.0.1:8765 you@your-gpu-machine
+```
+
+The app then connects to `ws://127.0.0.1:8765/agent` on your computer.
+
+## On a GPU machine, with an address of its own
+
+[`compose.yaml`](compose.yaml) starts three containers: the live server, the action model, and a door
+([Caddy](https://caddyserver.com)) that adds encryption and a password. Only the door can be reached from outside.
+
+You need Docker, the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html),
+and a name such as `maximus.example.com` that points to the machine. Ports 80 and 443 must be reachable.
+
+1. Write the settings to a file named `.env` in this directory. Git ignores it.
+
+   ```
+   MAXIMUS_ADDRESS=maximus.example.com
+   MAXIMUS_TOKEN=<a long random password>
+   MAXIMUS_MODEL=Qwen/Qwen4-35B-A3B
+   MAXIMUS_MODEL_REVISION=c93e56b88723044caa5fb44d752795e41f7a0cc8
+   ```
+
+   This makes a good password:
+
+   ```bash
+   openssl rand -hex 32
+   ```
+
+2. Start it. The first start downloads the weights, which can take a long time.
+
+   ```bash
+   docker compose --profile model up -d
+   ```
+
+3. Check that the door is closed without the password. This must print `401`:
+
+   ```bash
+   curl -s -o /dev/null -w "%{http_code}\n" https://maximus.example.com/health
+   ```
+
+The address for the app is `wss://maximus.example.com/agent`. Each connection must carry the header
+`Authorization: Bearer <password>`.
+
+`--trust-remote-code` lets the model's repository run its own code in the model's container. The Qwen4 models need it.
+The revision pins that code, so read it once and it cannot change afterwards.
+
+To stop everything and free the GPU:
+
+```bash
+docker compose --profile model down
+```
+
+The weights stay on the disk. Add `--volumes` to remove them and the certificates too.
+
+### A model server somewhere else
+
+Leave out `--profile model` and set `MAXIMUS_MODEL_URL`. Use `https://` for anything that leaves the machine, because
+the requests hold pictures of your screen.
+
+## On a container platform
+
+The image is an ordinary web service. It listens on `PORT` (8765 unless set), answers `GET /health` with `200`, runs as
+an ordinary user and writes nothing to disk. The platform must support WebSockets that stay open for hours, and it must
+check who connects. A lost connection can only continue on the same copy of the server, so run one copy, or send each
+person to the same one every time.
+
+```bash
+docker build -t maximus-server .
+```
+
+## Settings
+
+| Variable | Meaning |
+|---|---|
+| `MAXIMUS_MODEL` | The action model's name, as its server knows it |
+| `MAXIMUS_MODEL_URL` | The address of its server, ending in `/v1` |
+| `MAXIMUS_MODEL_KEY` | The key for that server, if it has one |
+| `MAXIMUS_CHECK_MODEL` | Another model for the check after each step. Without it, the action model checks |
+| `MAXIMUS_CHECK_MODEL_URL`, `MAXIMUS_CHECK_MODEL_KEY` | Where that model is |
+| `SEMAFORE_HOST` | The address to listen on. `127.0.0.1` unless set, `0.0.0.0` in the container |
+| `PORT` | The port. 8765 unless set |
+
+## Privacy
+
+- The live server keeps everything in memory and writes only counts and reasons to its log.
+- vLLM does not log what it is asked unless you turn that on. Leave out `--enable-log-requests`: with it, and the
+  `DEBUG` level, vLLM writes prompts to its log.
+- vLLM keeps recent prompts in GPU memory to answer faster. They are gone when it stops, not when you choose
+  "clear memory". Share a model server only with people you trust.
+- The door writes no log of requests unless you add one.

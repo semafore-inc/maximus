@@ -12,7 +12,7 @@ from pathlib import Path
 from maximus_server.models.vllm import VllmModel
 from maximus_server.testing.virtual import run_virtual
 
-from . import report, setup
+from . import delays, report, setup
 from .cases import CASES, Case
 from .fake import FAKES, FakeModel
 from .run import CaseResult, MakeModel, run_all
@@ -35,6 +35,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--out", type=Path, required=True, help="a new results file")
     compare = commands.add_parser("compare", help="put results files side by side")
     compare.add_argument("files", nargs="+", type=Path)
+    own = commands.add_parser("delays", help="measure what the server itself adds, without a model")
+    own.add_argument("--rounds", type=int, default=50)
     return parser
 
 
@@ -73,12 +75,23 @@ def _run_real(args: argparse.Namespace, cases: Sequence[Case]) -> dict[str, obje
     return report.document(described, asyncio.run(_play_real(model, cases, args.repeats)))
 
 
+def _delays(rounds: int) -> str:
+    if rounds < 1:
+        raise setup.Unfit("rounds must be at least 1")
+    where = setup.common(rounds)
+    versions = ", ".join(f"{name} {found}" for name, found in where["versions"].items())
+    return f"{delays.table(delays.measure(rounds))}\n{rounds} rounds on {where['client']}, {versions}\n"
+
+
 def main(arguments: Sequence[str] | None = None) -> int:
     """Runs a command and returns the exit code."""
     args = _parser().parse_args(arguments)
     try:
         if args.command == "compare":
             print(report.compare([report.read(path) for path in args.files]), end="")
+            return 0
+        if args.command == "delays":
+            print(_delays(args.rounds), end="")
             return 0
         if args.repeats < 1:
             raise setup.Unfit("repeats must be at least 1")

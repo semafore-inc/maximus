@@ -104,6 +104,7 @@ SAME = (
     "prompt_hash",
     "maximus",
     "hardware",
+    "server",
     "precision",
     "sampling",
     "repeats",

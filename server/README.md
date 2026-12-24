@@ -1,1 +1,92 @@
 # Maximus server
+
+The live half of Maximus. It takes in words, typed text, pictures of the screen and results, and proposes the next step
+while the person is still speaking. It decides nothing about safety: the core on the person's computer does that.
+
+> **Status: early.** It works with made-up speech and stand-in models. It has not run with a real action model yet.
+
+## Try it without a GPU
+
+You need Python 3.11 or newer.
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e .
+.venv/bin/maximus-server --demo
+```
+
+The server then waits at `ws://127.0.0.1:8765/agent`. With `--demo`, a stand-in points at the middle of the screen and
+shows what it heard. It never clicks or types.
+
+To use a real model and to run it for yourself, read [SELF_HOSTING.md](SELF_HOSTING.md).
+
+## How it works
+
+```
+words, typed text ----> hearing ---+
+pointer, pictures ----> seeing ----+--> briefing --> action model --> lines --> gate --> device
+results ------------------------- -+                                                      |
+                                   +<------------ check: before and after <----------------+
+```
+
+| Part | Its job |
+|---|---|
+| [`app.py`](src/maximus_server/app.py) | Connects sessions to [semafore-sdk](https://github.com/semafore-inc/semafore-sdk) and continues them after a lost connection |
+| [`session.py`](src/maximus_server/session.py), [`work.py`](src/maximus_server/work.py) | The live loop |
+| [`hearing.py`](src/maximus_server/hearing.py) | Tells more detail from a correction, giving up and side conversation |
+| [`seeing.py`](src/maximus_server/seeing.py) | Matches "this one" to the picture and the pointer at the moment the word was spoken |
+| [`asks.py`](src/maximus_server/asks.py), [`announcer.py`](src/maximus_server/announcer.py) | Answer every numbered request in time |
+| [`briefing.py`](src/maximus_server/briefing.py), [`conversation.py`](src/maximus_server/conversation.py) | Tell the model only what is new, and never change what it was told |
+| [`lines.py`](src/maximus_server/lines.py) | Reads the model's answer. See [LINE_FORMAT.md](LINE_FORMAT.md) |
+| [`gate.py`](src/maximus_server/gate.py), [`rules.py`](src/maximus_server/rules.py) | Hold back or block a proposal, such as closing a window after "don't close it" |
+| [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after |
+| [`shorten.py`](src/maximus_server/shorten.py) | Prepares a shorter conversation in a quiet moment |
+| [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, and a scripted model |
+| [`speech.py`](src/maximus_server/speech.py) | The interface for speech to text |
+| [`bench/`](bench) | [Compares action models](bench/README.md) |
+
+Messages between the server and the device follow the [contract](../contract/README.md).
+
+### Choices worth knowing
+
+- **Fast rules first, then the model.** Simple rules see every partial word, so "no, a bar chart" stops old work at once.
+  The model has the last word on meaning: it can still answer `ignore` or `change`.
+- **Some steps wait for the end of the sentence,** such as sending, closing or deleting, and Return in a text field.
+- **A step is never repeated on a guess.** If it may have run, the server looks at a newer picture first.
+- **`done` needs proof.** If the check cannot confirm it, the server says so.
+
+### What it does not do yet
+
+- **Live speech from the microphone.** Partial words must come from the device as `maximus.words`. semafore 0.1.1 turns
+  speech into text only after the person stops.
+- **Other languages.** The quick rules know English only. In another language the model alone decides.
+- **More than one picture a second.** semafore 0.1.1 accepts no more, and no picture above 256 KiB. Send a smaller
+  picture rather than a sharper one.
+
+## Privacy
+
+Pictures, sound, words and typed text stay in memory. Nothing is written to disk, and logs hold only counts and reasons.
+`clear_memory` forgets the conversation at once. A session that lost its connection is kept for two minutes. The model
+server is a separate program: [SELF_HOSTING.md](SELF_HOSTING.md) says how to keep it from logging what it is sent.
+
+## Work on it
+
+```bash
+.venv/bin/pip install --require-hashes -r requirements-dev.lock
+.venv/bin/pip install --no-deps -e .
+.venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy
+.venv/bin/pytest -n 4 --cov
+```
+
+Most tests run on a clock that jumps ahead, so they are quick and give the same result every time. The ones in
+`tests/test_end_to_end.py` use the real runtime over a real connection.
+
+After you change the dependencies in `pyproject.toml`, write both lock files again:
+
+```bash
+uv pip compile pyproject.toml --universal --generate-hashes --python-version 3.11 --no-header -o requirements.lock
+```
+
+```bash
+uv pip compile pyproject.toml --extra dev --extra bench --universal --generate-hashes --python-version 3.11 --no-header -o requirements-dev.lock
+```
