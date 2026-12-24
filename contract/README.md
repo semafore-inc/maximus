@@ -92,11 +92,13 @@ void maximus_core_free(maximus_core *core);
 | Event | Fields |
 |---|---|
 | `task`, `action`, `say` | `message`: the server message above |
-| `target_checked` | `id`, `found`, and `label`, `role`, `secure`, `app` as read from the real control |
+| `target_checked` | `id`, `found`, and `label`, `role`, `secure`, `app` as read from the real control. Optional `context`: what the action would affect, as `[{"name": "To", "value": "priya@example.com"}]` |
 | `performed` | `id`, `ok`, optional `reason` |
 | `frame` | `frame`, `display` |
 | `user_input` | `source`: `mouse` or `key`. Never sent for the app's own input |
 | `speech` | `state`: `started`, `partial` or `ended` |
+| `typed` | `text`: what the person typed to Maximus. Starts or steers a request, as speech does. It is not a takeover |
+| `clear_memory` | none. The person asked Maximus to forget |
 | `stop`, `resume`, `escape` | none |
 | `approval` | `approval`, `digest`, `yes`. Only from the app's own button |
 | `connection` | `up` |
@@ -109,21 +111,38 @@ void maximus_core_free(maximus_core *core);
 | `perform` | `id`, `action`. Carry it out now |
 | `draw`, `clear` | `action`, or `ids` |
 | `release_all` | none. Let go of every key and button |
-| `approval_show` | `approval`, `digest`, `summary`, `details` |
+| `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs |
 | `approval_hide` | `approval` |
 | `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused` or `offline`, and `text` |
 | `capture` | `on` |
 | `send` | `track`, `payload` |
 | `wake` | `at_ms` |
 
+The core answers `typed` with `send` on `maximus.typed` and `capture` on. It answers `clear_memory` with `send` on
+`maximus.control`. Only the core knows the current `epoch`, so the app never writes these messages itself.
+
+### Approvals
+
+1. The app reads `context` from the real window: for a message, the recipients, subject, attachments and the message
+   itself. The core shows it as `details` and covers it with `digest`.
+2. `context` is text from the screen. It can never lower the safety level of an action.
+3. If a consequential action has no `context`, the core still asks, and `details` says what could not be read.
+4. After a yes, the core sends `check_target` again. It performs the action only if the control and the `context` still
+   match `digest`. If they changed, it asks again with the new details.
+
+### Fixtures
+
+Each step gives the event `in` at time `at`, the effects to `expect`, in order, and the ones that must `never` appear.
+Other effects are allowed. `$approval` and `$digest` stand for the values in the latest `approval_show`.
+
 ## Defaults to try first
 
-These are starting points to adjust in testing. Each one is a setting.
+These are starting points to adjust in testing. Named ones are sent to the core in `settings`.
 
-| Setting | Default |
-|---|---|
-| Carry on after the person stops using the mouse or keyboard | 1500 ms |
-| Wait before an edit that came from unfinished speech | 400 ms |
-| Approval | The button only, not voice |
-| Send the screen | Only while there is a request |
-| Where it runs | Nothing chosen in advance |
+| Setting | Name | Default |
+|---|---|---|
+| Carry on after the person stops using the mouse or keyboard | `resume_after_ms` | 1500 |
+| Wait before an edit that came from unfinished speech | `edit_wait_ms` | 400 |
+| Approval | | The button only, not voice |
+| Send the screen | | Only while there is a request |
+| Where it runs | | Nothing chosen in advance |

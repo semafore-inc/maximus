@@ -1,0 +1,116 @@
+{
+ "name": "changed_recipient_asks_again",
+ "why": "A yes covers only what was shown.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "state": "working",
+     "title": "Reply"
+    }
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 900,
+     "y": 80,
+     "target": {
+      "label": "Send",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    "check_target"
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "found": true,
+    "label": "Send",
+    "role": "button",
+    "secure": false,
+    "app": "Mail",
+    "context": [
+     {
+      "name": "To",
+      "value": "priya@example.com"
+     },
+     {
+      "name": "Subject",
+      "value": "Spring bookings"
+     }
+    ]
+   },
+   "expect": [
+    "approval_show"
+   ],
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 5000,
+   "in": {
+    "event": "approval",
+    "approval": "$approval",
+    "digest": "$digest",
+    "yes": true
+   },
+   "expect": [
+    "check_target"
+   ],
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 5010,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "found": true,
+    "label": "Send",
+    "role": "button",
+    "secure": false,
+    "app": "Mail",
+    "context": [
+     {
+      "name": "To",
+      "value": "someone.else@example.com"
+     },
+     {
+      "name": "Subject",
+      "value": "Spring bookings"
+     }
+    ]
+   },
+   "expect": [
+    "approval_show"
+   ],
+   "never": [
+    "perform"
+   ]
+  }
+ ]
+}
