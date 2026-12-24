@@ -82,15 +82,15 @@ public struct Approval: Sendable, Equatable, Identifiable {
     public let digest: String
     public let summary: String
     public let details: [Detail]
+    /// As the card shows them, a part at a time: warnings first, and the rest in the core's order.
+    public let parts: [[PartRow]]
     public init(id: String, digest: String, summary: String, details: [Detail]) {
         self.id = id
         self.digest = digest
         self.summary = summary
         self.details = details
+        parts = TextParts.cut(details.filter(\.isWarning) + details.filter { !$0.isWarning })
     }
-
-    /// As the card shows them: warnings first, and the rest in the core's order.
-    public var rows: [Detail] { details.filter(\.isWarning) + details.filter { !$0.isWarning } }
 }
 
 public struct TargetCheck: Sendable, Equatable, Identifiable {

@@ -115,8 +115,11 @@ the app is not signed by a developer.
 - **A server cannot keep Stop waiting.** Messages of more than 256 KB end the connection. The rest is read away from the main thread, at most
   200 messages and 1 MB a second. If far more keeps coming, the connection ends. A message with more than 1000 values is left out, and so is a text that no person
   writes and that takes seconds to show, such as a letter with thousands of marks. Only the newest 64 drawings stay, with up to 200 characters each.
-  Two things are still slower, because they show a long text whole: an answer of 2000 characters takes up to 0.1 seconds, and the card
-  that asks for your yes up to half a second for 20,000 characters. Stop waits for that.
+- **Long texts come in parts.** Laying out a long text at once takes up to several seconds, and Stop would wait for that. So the card that asks
+  for your yes and long answers show one part at a time. The arrows or Command and `[` or `]` turn to another part, and Command and Down
+  goes to the end, unless you are writing in the field. You can read all of it, and "Yes" only works once the end of the last part was in view. Each step takes the main
+  thread less than 50 ms, also with 20,000 characters of the worst kinds, such as mixed directions or nothing but line breaks. One case can
+  take a little longer, once after each start: a text of hundreds of rare signs from many scripts, whose fonts macOS has to load first.
 
 ### Test it against the real server
 

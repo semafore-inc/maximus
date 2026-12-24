@@ -1102,8 +1102,9 @@ private let extremes: [Double] = [
             server.act("a", ["kind": "click", "x": 1, "y": 1, "target": ["label": "Send", "role": "button"]])
             clock.advance(by: 900)
             let card = try #require(session.approval)
-            #expect(card.rows.first?.isWarning == true && card.rows.count == card.details.count)
-            if let first { #expect(card.rows.first == first) } else { #expect(card.rows.first?.name == "Not read") }
+            #expect(card.parts.first?.first?.isWarning == true && card.parts.joined().count == card.details.count)
+            let top = card.parts.first?.first
+            if let first { #expect(top.map { Detail($0.name, $0.value) } == first) } else { #expect(top?.name == "Not read") }
             #expect(!fake.isWarning, "a page cannot put its own words up there")
         }
     }
