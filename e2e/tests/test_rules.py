@@ -208,6 +208,7 @@ def test_a_request_that_changes_where_it_is_from_is_seen(second):
 
     run = [UP, SPEAKS, asked("speech"), DOWN, UP, asked(second)]
     assert broken(run) == (set() if second == "speech" else {rules.FROM})
+    assert broken(DOWN, SPEAKS, UP, asked(second)) == (set() if second == "speech" else {rules.FROM})
 
 
 def test_noise_does_not_start_the_silence_again():

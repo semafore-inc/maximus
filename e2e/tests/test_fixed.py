@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 
+from maximus_e2e.hands import Pace
 from maximus_e2e.model import FRIDAY, DeskModel
 from maximus_e2e.moments import event, nth, sent, touch
 from maximus_e2e.run import often, play
@@ -165,7 +166,7 @@ def test_never_mind_ends_the_typing(run):
         s.person.type("tell her I will be there on friday")
         await asyncio.sleep(2)
 
-    assert run(story, "quick").mac.state["body"] != FRIDAY
+    assert run(story, "quick", pace=Pace(piece=0.1)).mac.state["body"] != FRIDAY
 
 
 @pytest.mark.xfail(

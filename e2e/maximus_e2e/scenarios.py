@@ -40,6 +40,8 @@ class Outcome:
     known: str = ""  # the fault that it met, if a test is expected to fail because of it
 
 
+#: A word that left this short a time before the connection broke may not have arrived.
+ON_ITS_WAY_MS = 50.0
 LOST_SENTENCE = "the server gives the work for a sentence the number of one that was lost before it"
 
 
@@ -50,18 +52,20 @@ def _known_break(error: RuleBroken, trace: Trace) -> str:
 
 def _swapped(trace: Trace) -> bool:
     """Whether work was reported for a sentence of which no word arrived, after a later sentence had begun."""
-    newest, silent, lost, stalled = 0, False, set[int](), False
+    newest, silent, lost, stalled, first_word = 0, False, set[int](), False, 0.0
     for entry in trace:
         data = entry.data
         if entry.kind == "person" and data["does"] == STALL:
             stalled = True
-        elif entry.kind == "link" and data["up"]:
+        elif entry.kind == "link":
             stalled = False
+            if not data["up"] and not silent and entry.at - first_word < ON_ITS_WAY_MS:
+                lost.add(newest)
         elif entry.kind == "sent" and data["track"] == "maximus.control" and data["payload"].get("event") == "asked":
             if data["payload"]["ask"] > newest:
                 newest, silent = data["payload"]["ask"], True
         elif entry.kind == "sent" and data["track"] == "maximus.words" and silent:
-            silent = False
+            silent, first_word = False, entry.at
             if stalled:
                 lost.add(newest)
         elif entry.kind == "event" and data["event"] == "task" and isinstance(data["message"], dict):

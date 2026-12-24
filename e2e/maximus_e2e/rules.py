@@ -160,6 +160,7 @@ class Witness:
                 self.denied = {}
             case "resume":
                 self.asks.begin(entry.at, dark=not self.capturing)
+                self.began[self.asks.last] = "resume"
                 self.denied = {}
                 self.busy_since = None
             case "stop":
@@ -200,6 +201,7 @@ class Witness:
     def _speech(self, state: str, at: float) -> None:
         if state == "started":
             self.asks.begin(at, dark=not self.capturing, spoken=True)
+            self.began[self.asks.last] = "speech"
             self.agreed = {}
         if state == "ended":
             self.asks.stop_speaking(at)
@@ -273,8 +275,6 @@ class Witness:
             self.note(BEFORE, f"{result.get('frame')}, not {cause['frame']}", entry)
 
     def _asked(self, asked: dict[str, Any], entry: Entry) -> None:
-        if asked["ask"] == self.asks.last and self._cause(entry).get("event") in ("speech", "resume"):
-            self.began[asked["ask"]] = self._cause(entry)["event"]
         if asked.get("from") != self.began.get(asked["ask"]):
             self.note(FROM, f"{asked['ask']} is from {asked.get('from')}", entry)
 
