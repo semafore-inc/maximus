@@ -16,9 +16,11 @@ fixtures in the same change. Ignore unknown fields. Refuse unknown action kinds.
 
 1. The server proposes and the core decides. The core never trusts a safety level, or a claim of approval, from the
    server.
-2. Every action carries `epoch`, `task`, `rev` and `frame`. The core drops an action whose `epoch` or `rev` is old.
+2. Every action carries `epoch`, `task`, `rev`, `ask` and `frame`. The core drops an action whose `epoch` or `rev` is old,
+   or whose `ask` is from before the open request.
 3. Stop raises `epoch` on the device at once, without waiting for the server.
-4. The core runs one action `id` at most once, including after a reconnection.
+4. The core runs one action `id` at most once, including after a reconnection. An `id` that was turned down is used up
+   too, so a new proposal needs a new `id`.
 5. Only the person can start work. While no request is open, the core runs nothing from the server, whatever its
    `epoch`. It answers such actions with `stale`.
 
@@ -26,14 +28,30 @@ fixtures in the same change. Ignore unknown fields. Refuse unknown action kinds.
 
 - It opens when new speech starts, or with `typed` or `resume`. Speech that was already under way at Stop does not open
   one.
-- Each opening raises a number, `ask`, that the core sends to the server. The server repeats in `maximus.task` the newest
-  `ask` it has fully heard and taken into account. A late message about older work therefore cannot close a newer
-  request.
-- It closes with Stop. It also closes when a task is `done`, `failed` or `ignored`, its `ask` is the newest one, and the
-  person is not speaking.
-- It closes if the server has sent no `maximus.task` for the newest `ask` within `request_wait_ms`, counted from when the
-  person finished speaking or typing. The screen is not left on because of a noise or a silent server.
-- When it closes, the core sends `capture` off.
+- New speech, `typed` and `resume` each raise a number, `ask`, that the core sends to the server, also while a request is
+  already open.
+- Every `maximus.task` and `maximus.action` repeats the newest `ask` it belongs to, even if the person is still speaking.
+  The core ignores a task without `ask`, with one from before the open request, or with one it never sent. It answers
+  such an action with `stale`. Late work from a request that closed therefore never runs under the next one.
+- The server sends `done`, `failed` or `ignored` only after it has heard that request to the end.
+
+It closes, and the core sends `capture` off:
+
+- With Stop.
+- When a task is `done`, `failed` or `ignored` and its `ask` is the newest one. While the person is speaking, the core
+  holds this until they stop. With an older `ask`, the core ignores the message.
+- When the server has not answered the newest `ask` within `request_wait_ms`, counted from when the person finished
+  speaking or typing. Any `state` except `listening` is an answer. The screen is not left on because of a noise or a
+  silent server.
+- When the server has been silent for `request_idle_ms`. Silence ends with any `maximus.task` or `maximus.action` for the
+  open request, any `maximus.say` with the current `epoch`, and a new connection. Time does not count while an approval
+  is showing, the person is speaking, or the person has taken over. While a request is open, the server therefore repeats
+  its `maximus.task` at least every 20 seconds.
+- When `maximus.ready` says `resumed` false, because the server kept nothing. `bar` then says that the person must ask
+  again. A request stays open if the new connection carried all of it: one that was typed while there was no connection,
+  or that began after the new connection came up.
+
+When a request closes, or its `rev` goes up, the core also interrupts the action that is under way, with `release_all`.
 
 ## Server to device
 
@@ -46,18 +64,19 @@ Sent as semafore-sdk app events.
 ```
 
 `state` is one of `listening`, `working`, `asking`, `done`, `failed`, `ignored`. `done` is sent only after the result was
-checked. `ignored` means the speech was not meant for Maximus; nothing is shown. Without `ask`, a message never closes a
-request.
+checked. `ignored` means the speech was not meant for Maximus; nothing is shown.
 
 `maximus.action`: one proposed step.
 
 ```json
-{"v": 1, "epoch": 3, "task": "t1", "rev": 2, "id": "a17", "frame": 482, "display": 1,
+{"v": 1, "epoch": 3, "task": "t1", "rev": 2, "ask": 5, "id": "a17", "frame": 482, "display": 1,
  "kind": "click", "x": 512, "y": 340, "target": {"label": "Bar", "role": "button"}, "from_partial": true}
 ```
 
 - `x` and `y` run from 0 to 1000 across the display that `frame` shows.
 - `from_partial` is true when the person had not finished speaking.
+- `clause_clear` is optional. With `from_partial`, it says this part of the request is already clear, so navigation may
+  run at once. Without it, navigation waits as long as an edit does. It never applies to edits.
 
 | Kind | Extra fields |
 |---|---|
@@ -86,11 +105,12 @@ Sent as JSON observations. The track name is in the first column.
 |---|---|---|
 | `maximus.result` | `{"v":1,"epoch":3,"id":"a17","status":"done","frame":483}` | An action ended |
 | `maximus.control` | `{"v":1,"epoch":4,"event":"stop"}` | Stop, `takeover`, `resume`, `clear_memory` |
-| `maximus.control` | `{"v":1,"epoch":4,"event":"asked","ask":6}` | New speech or `resume` opened a request |
+| `maximus.control` | `{"v":1,"epoch":4,"event":"asked","ask":6}` | New speech or `resume`. The request is open |
 | `maximus.typed` | `{"v":1,"epoch":3,"ask":5,"text":"use blue"}` | The person typed to Maximus |
 
 Result `status` is one of `done`, `denied`, `refused`, `stale`, `cancelled`, `failed`, `unknown`. `unknown` means it may have
-run: look at the screen before trying again.
+run: look at the screen before trying again. An optional `reason` says why, such as `old_rev`, `target_changed` or
+`unfinished_speech`. When one step does not end as `done`, the steps waiting behind it are `cancelled`.
 
 Pictures and the microphone use semafore-sdk's own media tracks, named `screen` and `mic`.
 
@@ -138,7 +158,7 @@ void maximus_core_free(maximus_core *core);
 | Event | Fields |
 |---|---|
 | `task`, `action`, `say` | `message`: the server message above |
-| `target_checked` | `id`, `found`, and `label`, `role`, `secure`, `app` as read from the real control. Optional `context`: what the action would affect, as `[{"name": "To", "value": "priya@example.com"}]` |
+| `target_checked` | `id`, `check`: the number from the latest `check_target`, `found`, and `label`, `role`, `secure`, `app` as read from the real control. Optional `context`: what the action would affect, as `[{"name": "To", "value": "priya@example.com"}]` |
 | `performed` | `id`, `ok`, optional `reason`. Optional `partial`: true if some of it was already carried out. The result is then `unknown` |
 | `frame` | `frame`, `display` |
 | `user_input` | `source`: `mouse` or `key`. Never sent for the app's own input |
@@ -154,13 +174,13 @@ void maximus_core_free(maximus_core *core);
 
 | Effect | Fields |
 |---|---|
-| `check_target` | `id`, `display`, `x`, `y`, `target`. Read the control under the point |
-| `perform` | `id`, `action`. Carry it out now |
+| `check_target` | `id`, `check`, `display`, `x`, `y`, `target`. Read the control under the point. `check` counts the looks. For `open_app`: `app` instead of `x`, `y` and `target`. Find the app that would open, but do not open it |
+| `perform` | `id`, `action`. Carry it out now. For `open_app`, `action` also has `bundle` when it is known: open exactly that app |
 | `draw`, `clear` | `action`, or `ids` |
 | `release_all` | none. Let go of every key and button, and abandon the action being carried out, including the rest of a long `type`. Then report `performed` with `ok` false |
 | `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs |
 | `approval_hide` | `approval` |
-| `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused` or `offline`, and `text` |
+| `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused`, `offline` or `failed`, and `text` |
 | `capture` | `on` |
 | `send` | `track`, `payload` |
 | `wake` | `at_ms` |
@@ -169,6 +189,23 @@ void maximus_core_free(maximus_core *core);
 The core answers `typed` with `send` on `maximus.typed` and `capture` on. It answers `clear_memory` with `send` on
 `maximus.control`. When a connection comes up it answers with `send` on `maximus.hello`, because only the core knows what
 is unfinished. The app never writes these messages itself.
+
+The core ignores a `target_checked` without `check`, or with an older number. The look then ends after five seconds, and
+the action is `failed` with the reason `target_not_read`.
+
+For `open_app`, the app answers `check_target` with `found`, and with the real `app` name and `bundle` of what would open.
+The core judges that, not the name the server used. An app that is not found ends as `failed` with the reason
+`app_not_found`. One without a `bundle` asks.
+
+If the core ever fails inside, it answers that event and every later one with `release_all`, `capture` off and this, in
+that order, and nothing else:
+
+```json
+{"effect": "bar", "state": "failed", "text": "Maximus must be restarted"}
+```
+
+Only a failed core uses the state `failed`. The app then hides approvals and drawings, and offers a restart with a new
+core and a new connection. A new core remembers no action names, so nothing from the old connection may reach it.
 
 The app sends `maximus.pointer`, `maximus.screen` and `maximus.words` directly, marked with the number from the latest
 `epoch` effect. The app keeps `resume` in memory and never shows it to anything but the core.
@@ -181,11 +218,56 @@ The app sends `maximus.pointer`, `maximus.screen` and `maximus.words` directly, 
 3. If a consequential action has no `context`, the core still asks, and `details` says what could not be read.
 4. After a yes, the core sends `check_target` again. It performs the action only if the control and the `context` still
    match `digest`. If they changed, it asks again with the new details.
+5. Once an action has been asked about, it runs only after a yes. If its control turns into one that would not need a
+   question, the action ends as `stale`.
+6. If the person starts speaking after a yes and before the action runs, the yes no longer counts. The core asks again
+   when they stop.
 
 ### Fixtures
 
 Each step gives the event `in` at time `at`, the effects to `expect`, in order, and the ones that must `never` appear.
-Other effects are allowed. `$approval` and `$digest` stand for the values in the latest `approval_show`.
+Other effects are allowed. An optional `results` maps an action `id` to the `status` that must be sent for it.
+
+An entry in `expect` or `never` is the name of an effect, or an object such as:
+
+```json
+{"effect": "send", "track": "maximus.control", "payload": {"event": "asked", "ask": 2}}
+```
+
+- An object matches when every field it gives is equal, at any depth. The effect may have more fields. A list must be
+  equal in length and order. Numbers are compared by value.
+- In `expect`, always write `send`, `capture` and `perform` as objects. The name alone would let the wrong one pass.
+
+In `in`, `$approval` and `$digest` stand for the values in the latest `approval_show`, and `$check` for the number in
+the latest `check_target`.
+
+### Optional fields
+
+| Where | Field | Meaning |
+|---|---|---|
+| `target_checked` | `bundle` | The app's bundle identifier. App names change with the language, so send it when known |
+| | `own` | True when the control belongs to Maximus |
+| | `window` | The window's title |
+| | `browser_ui` | True only when the control is part of the browser itself, outside the page's content. Without it, Return in an address bar asks, because a page can name its own field "Address bar" |
+| | `value` | What the control holds now. An address bar needs it, or Return there asks |
+| | `to` | For a drag: `found`, `label`, `role`, `secure`, `app`, `bundle` and `own` of the control at the end |
+| `check_target` | `x2`, `y2` | For a drag: where it ends. Read that control into `to` |
+
+- `check_target` has no `x` and `y` for `type` and `key`. Read the control that has the keyboard focus.
+- `role` is the control's fixed role, such as `AXButton` or `button`. Never send a description that a web page can write,
+  such as `AXRoleDescription`.
+- A control that was found without `secure` counts as secure.
+- Show every entry of `details` in an approval. If anything it was based on changes while it is showing, send
+  `target_checked` again, with the number of the latest look, and the core replaces it.
+- `context` may hold 200 entries, and together with `value` 200,000 characters. With more, a consequential action is
+  `refused`, because nobody could review it. An event longer than 4 MiB is ignored, so leave out a `value` that long.
+- Only steps already waiting are `cancelled` when an earlier one does not end as `done`. A step that arrives later is
+  judged by itself, so the server should send no more steps of a plan that failed.
+- `epoch` starts at 1 for every new core.
+- A core remembers 200,000 action names and never forgets one. After that it answers every new action with `refused` and
+  the reason `too_many_actions`, and the text of `bar` says that Maximus must be restarted. Show it in every `state`.
+- After a reconnection, an action must be based on a `frame` reported since then.
+- After `maximus.hello`, the core also sends how the `waiting` actions ended, where it knows.
 
 ## Defaults to try first
 
@@ -196,6 +278,7 @@ These are starting points to adjust in testing. Named ones are sent to the core 
 | Carry on after the person stops using the mouse or keyboard | `resume_after_ms` | 1500 |
 | Wait before an edit that came from unfinished speech | `edit_wait_ms` | 400 |
 | Close a request that gets no answer | `request_wait_ms` | 10000 |
+| Close a request when the server goes silent | `request_idle_ms` | 60000 |
 | Approval | | The button only, not voice |
 | Send the screen | | Only while there is a request |
 | Where it runs | | Nothing chosen in advance |

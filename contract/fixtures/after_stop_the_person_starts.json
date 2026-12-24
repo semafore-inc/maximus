@@ -1,0 +1,167 @@
+{
+ "name": "after_stop_the_person_starts",
+ "why": "After Stop the server cannot start again by itself, even with the new epoch.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "please help"
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Example"
+    }
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "stop"
+   },
+   "expect": [
+    "release_all",
+    {
+     "effect": "epoch",
+     "epoch": 2
+    },
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "epoch": 2,
+      "event": "stop"
+     }
+    },
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 2,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Example"
+    }
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 2,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Bar",
+      "role": "button"
+     }
+    }
+   },
+   "never": [
+    "check_target",
+    "perform"
+   ],
+   "results": {
+    "a1": "stale"
+   }
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "epoch": 2,
+      "event": "asked",
+      "ask": 2
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 50,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 2,
+     "task": "t1",
+     "rev": 1,
+     "ask": 2,
+     "state": "working",
+     "title": "Example"
+    }
+   }
+  },
+  {
+   "at": 60,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 2,
+     "task": "t1",
+     "rev": 1,
+     "ask": 2,
+     "id": "a2",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Bar",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a2"
+    }
+   ]
+  }
+ ]
+}
