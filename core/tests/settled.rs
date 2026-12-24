@@ -475,11 +475,15 @@ fn a_finished_task_is_not_shown_as_work_while_a_newer_request_waits() {
 
 #[test]
 fn stop_also_ends_the_advice_to_ask_again() {
-    let mut app = App::working();
-    app.now += 60_000;
-    assert!(bar(&app.event("tick")).unwrap().1.contains("ask again"));
-    assert_eq!(bar(&app.event("stop")).unwrap().1, "");
-    assert!(bar(&app.event("tick")).is_none());
+    // Typed, without an answer. Then the server was silent for too long, which stays true after Stop.
+    for (mut app, left) in [(App::new(), ""), (App::working(), "Maximus cannot reach its server")] {
+        app.typed("two");
+        app.task(1, 1, if left.is_empty() { "listening" } else { "working" });
+        app.now += if left.is_empty() { 10_000 } else { 60_000 };
+        assert!(bar(&app.event("tick")).unwrap().1.contains("ask again"));
+        assert_eq!(bar(&app.event("stop")).unwrap().1, left);
+        assert!(bar(&app.event("tick")).is_none());
+    }
 }
 
 #[test]

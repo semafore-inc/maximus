@@ -1,0 +1,236 @@
+import AppKit
+import MaximusDemo
+import MaximusKit
+import MaximusRustCore
+import SwiftUI
+
+/// Pictures of Maximus's own windows. Each window draws itself into a bitmap, so the screen is never read.
+@MainActor public final class Snapshots {
+    private let folder: URL
+    private var count = 0
+    private var lastKey = ""
+    private var timer: Timer?
+
+    public init(folder: URL) {
+        self.folder = folder
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    // MARK: While the demo plays
+
+    public func watch(model: AppModel, practice: NSWindow, bar: NSWindow) {
+        var steady = 0
+        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let session = model.session
+                let key = "\(model.demo?.server.chapter?.id ?? "none")-\(session.bar.rawValue)\(session.reply.isEmpty ? "" : "-answered")"
+                steady = key == self.lastKey ? steady + 1 : 0
+                self.lastKey = key
+                guard steady == 3 else { return }
+                self.save([practice, bar].compactMap { $0.contentView.flatMap(Self.picture) }, as: key)
+            }
+        }
+    }
+
+    private static func picture(_ view: NSView) -> NSImage? {
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let image = NSImage(size: view.bounds.size)
+        image.addRepresentation(bitmap)
+        return image
+    }
+
+    /// Stacks the bar above the window it talks about.
+    private func save(_ images: [NSImage], as name: String) {
+        guard !images.isEmpty else { return }
+        let width = images.map(\.size.width).max() ?? 0
+        let height = images.map(\.size.height).reduce(0, +) + CGFloat(images.count + 1) * 10
+        guard
+            let bitmap = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(width * 2), pixelsHigh: Int(height * 2), bitsPerSample: 8,
+                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { return }
+        bitmap.size = NSSize(width: width, height: height)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        NSColor(white: 0.62, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
+        var y: CGFloat = 10
+        for image in images {
+            image.draw(at: NSPoint(x: (width - image.size.width) / 2, y: y), from: .zero, operation: .sourceOver, fraction: 1)
+            y += image.size.height + 10
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        count += 1
+        let file = folder.appendingPathComponent(String(format: "%02d-%@.png", count, name))
+        try? bitmap.representation(using: .png, properties: [:])?.write(to: file)
+    }
+
+    // MARK: Without showing anything
+
+    /// Draws every window's states, in light and dark.
+    public func renderAll() {
+        for dark in [false, true] { drawings(dark).forEach { name, image in save([image], as: name + (dark ? "-dark" : "")) } }
+    }
+
+    private func drawings(_ dark: Bool) -> [(name: String, image: NSImage)] {
+        let bars = Self.moments.map { ("bar-\($0.state)", bar(Self.model(at: $0.state, in: $0.chapter), dark)) }
+        let partly = Approval(
+            id: "a", digest: "d", summary: "Click “Send” in Mail?",
+            details: [
+                Detail("App", "Mail"), Detail("Control", "Send"),
+                .notShown(53_000, of: 173_000, code: String(repeating: "0a1b2c3d", count: 8)), Detail("Subject", "Spring"),
+            ])
+        let stopped = Self.model()
+        stopped.session.setMicrophone(on: true)
+        stopped.session.stop()
+        let extra = [
+            ("approval-cut-short", draw(ApprovalCard(approval: partly) { _ in }.frame(width: 420).background(Look.card), nil, dark)),
+            ("bar-stopped-microphone-on", bar(stopped, dark)),
+        ]
+        let links: [(String, LinkState, Bool)] = [
+            ("connected", .connected, true), ("connecting", .connecting, false),
+            ("trying-again", .tryingAgain("The server does not answer"), false),
+            ("refused", .refused("The token was not accepted."), false),
+        ]
+        let connections = links.map { name, state, isUp in
+            let (model, link, _) = Self.pretendServer()
+            link.onEvent?(.link(state))
+            link.onEvent?(.connection(up: isUp))
+            return ("bar-server-\(name)", bar(model, dark))
+        }
+        // The longest thing that the core says about itself.
+        let unheard = [("bar-server-silent", TextSize.standard), ("bar-server-silent-larger-text", .larger)].map { name, size in
+            let (model, link, clock) = Self.pretendServer(size: size)
+            model.session.submit("Make it a bar chart")
+            link.onEvent?(.task(["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1, "state": "working", "title": "Charting"]))
+            clock.advance(by: 80_000)
+            model.session.submit("Make it a bar chart")
+            clock.advance(by: 80_000)
+            return (name, bar(model, dark))
+        }
+        let larger = [("bar-review-larger-text", bar(Self.model(at: .review, in: "email", size: .larger), dark))]
+        let setup = SetupStep.allCases.map { step in
+            ("setup-\(step)", draw(SetupView(model: Self.model(), step: step) {}, NSSize(width: 680, height: 420), dark))
+        }
+        let settings = [("settings", Self.model()), ("settings-this-computer", Self.pretendLive(core: RustCore())), ("settings-server", Self.pretendServer().model)].map { name, model in
+            (name, draw(SettingsView(model: model), NSSize(width: 560, height: 1500), dark))
+        }
+        let practice = Self.practiceMoments.map { name, chapter, isReached in
+            let model = Self.model(in: chapter, until: isReached)
+            if chapter == nil { model.demo?.world.press("tab-Sign in") }
+            return ("practice-\(name)", draw(PracticeView(model: model), NSSize(width: 980, height: 700), dark))
+        }
+        return (bars + extra + connections + unheard + larger + setup + settings + practice).compactMap { name, image in image.map { (name, $0) } }
+    }
+
+    /// Each state, and a chapter that reaches it.
+    static let moments: [(state: BarState, chapter: String?)] = [
+        (.idle, nil), (.listening, "chart"), (.working, "chart"), (.paused, "takeover"), (.offline, "offline"),
+        (.review, "email"), (.failed, nil),
+    ]
+
+    static let practiceMoments: [(name: String, chapter: String?, isReached: @MainActor (Session) -> Bool)] = [
+        ("sign-in", nil, { _ in true }), ("drawings", "drawings", { $0.drawings.count == 4 }),
+        ("takeover", "takeover", { $0.bar == .paused }), ("email", "email", { $0.approval?.details.contains { $0.name == "To" } == true }),
+    ]
+
+    static func model(at state: BarState, in chapter: String?, size: TextSize = .standard) -> AppModel {
+        guard state != .failed else { return pretendLive(core: FailedCore()) }
+        // A little later while it works, so that there is something to read.
+        return model(size: size, in: chapter, laterMs: state == .listening || state == .working ? 500 : 0) { $0.bar == state }
+    }
+
+    static func model(
+        size: TextSize = .standard, in chapter: String? = nil, laterMs: UInt64 = 0, until isReached: (Session) -> Bool = { _ in true }
+    ) -> AppModel {
+        var settings = AppSettings()
+        settings.textSize = size
+        let clock = ManualClock()
+        let model = AppModel(
+            store: MemorySettings(settings), permissions: FakePermissions([.accessibility: .refused]), clock: clock,
+            liveObstacle: "Practice only"
+        ) { _ in throw CocoaError(.featureUnsupported) }
+        if let chapter = Story.chapters.first(where: { $0.id == chapter }) { model.demo?.server.play(chapter) }
+        for _ in 0..<6000 where !isReached(model.session) {
+            clock.advance(by: 20)
+            // Questions on the way to the one that is wanted.
+            if let card = model.session.approval, model.session.canSayYes, !isReached(model.session) { model.session.answer(card, yes: true) }
+        }
+        clock.advance(by: laterMs)
+        return model
+    }
+
+    /// Looks as if the real computer was turned on. Behind it is another practice window, never the computer.
+    static func pretendLive(core: any Core) -> AppModel {
+        let clock = ManualClock()
+        let model = AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, liveObstacle: nil) { _ in
+            LiveComputer(session: Demo(clock: clock, core: core).session, tryOut: NothingTried(), start: {}, end: {})
+        }
+        model.useThisComputer(true)
+        return model
+    }
+
+    /// Looks as if it was connected to a server. The link in it reaches nothing.
+    static func pretendServer(size: TextSize = .standard) -> (model: AppModel, link: NoLink, clock: ManualClock) {
+        let clock = ManualClock(), link = NoLink()
+        var settings = AppSettings()
+        settings.destination = .server(address: "maximus.example.com")
+        settings.textSize = size
+        let model = AppModel(
+            store: MemorySettings(settings), permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: true
+        ) { wish in
+            let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+            return LiveComputer(
+                session: Session(
+                    core: RustCore(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer, input: computer,
+                    link: link, clock: clock, destination: wish.server?.place.words ?? "nowhere"),
+                tryOut: nil, start: {}, end: {})
+        }
+        model.useThisComputer(true)
+        link.onEvent?(.link(.connected))
+        link.onEvent?(.connection(up: true))
+        return (model, link, clock)
+    }
+
+    final class NoLink: ServerLink {
+        var onEvent: ((ServerEvent) -> Void)?
+        func connect() {}
+        func disconnect() {}
+        func send(track: String, payload: JSONValue) {}
+        func send(_ frame: CapturedFrame) {}
+        func send(samples: [Float]) {}
+        func drop(_ why: Dropping) {}
+    }
+
+    /// Answers as the Rust core does after a fault inside it.
+    private final class FailedCore: Core {
+        func handle(_ eventJSON: String, nowMs: UInt64) -> String {
+            #"[{"effect":"release_all"},{"effect":"capture","on":false},{"effect":"bar","state":"failed","text":"Maximus must be restarted"}]"#
+        }
+    }
+
+    private final class NothingTried: TryingOut {
+        let outcome = "Nothing tried yet."
+        let picture = FakeScreen.picture(shade: 0.5, size: 160)
+        let isBusy = false
+    }
+
+    private func bar(_ model: AppModel, _ dark: Bool) -> NSImage? { draw(BarRoot(model: model), nil, dark) }
+
+    private func draw(_ view: some View, _ size: NSSize?, _ dark: Bool) -> NSImage? {
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        // A window that is never shown gives the view what it needs to lay itself out.
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        // A given size wins over what the view asks for, so that a long page is drawn to its end.
+        if size != nil { host.sizingOptions = [] }
+        window.setContentSize(size ?? host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        return Self.picture(host)
+    }
+}

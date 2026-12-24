@@ -11,6 +11,8 @@ struct Ask {
     answered: bool,
     /// It was typed, so its number went with the text.
     typed: bool,
+    /// It was typed or came from `resume`. A noise can sound like speech, but nobody does this by accident.
+    on_purpose: bool,
     /// When it was made, or when the connection was lost after that.
     since: u64,
     /// The server on this connection gets all of it.
@@ -82,6 +84,10 @@ impl Asks {
         self.unsettled.values().any(|ask| ask.typed)
     }
 
+    pub(super) fn has_on_purpose(&self) -> bool {
+        self.unsettled.values().any(|ask| ask.on_purpose)
+    }
+
     fn add(&mut self, ask: Ask) {
         self.newest = self.newest.saturating_add(1);
         self.unsettled.insert(self.newest, ask);
@@ -89,17 +95,33 @@ impl Asks {
 
     /// Text reaches the server in full, now or on the next connection.
     pub(super) fn typed(&mut self, now: u64) {
-        self.add(Ask { said: Some(now), answered: false, typed: true, since: now, carried: true, spared: 0 });
+        self.add(Ask {
+            said: Some(now),
+            answered: false,
+            typed: true,
+            on_purpose: true,
+            since: now,
+            carried: true,
+            spared: 0,
+        });
     }
 
     /// The person gave the computer back, which is a request to go on.
     pub(super) fn resumed(&mut self, now: u64, carried: bool) {
-        self.add(Ask { said: Some(now), answered: false, typed: false, since: now, carried, spared: 0 });
+        self.add(Ask {
+            said: Some(now),
+            answered: false,
+            typed: false,
+            on_purpose: true,
+            since: now,
+            carried,
+            spared: 0,
+        });
     }
 
     /// The person started to speak. Whatever they were saying before is complete.
     pub(super) fn start_speaking(&mut self, now: u64, carried: bool) {
-        self.add(Ask { said: None, answered: false, typed: false, since: now, carried, spared: 0 });
+        self.add(Ask { said: None, answered: false, typed: false, on_purpose: false, since: now, carried, spared: 0 });
         self.stop_speaking(now);
         self.speaking = Some(self.newest);
     }
