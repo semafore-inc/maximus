@@ -26,7 +26,19 @@ public final class OwnPanel: NSPanel {
     /// A demo run only shows itself. The person may be typing in another app at that moment.
     public var neverTakesKeyboard = false
 
-    public override var canBecomeKey: Bool { !ignoresMouseEvents && !neverTakesKeyboard }
+    private var isGivingUp = false
+
+    public override var canBecomeKey: Bool { !ignoresMouseEvents && !neverTakesKeyboard && !isGivingUp }
+
+    /// macOS has no call for this. A panel that leaves the screen loses the keyboard to the app in front, and then it
+    /// comes back without asking for it.
+    func giveUpKeyboard() {
+        guard isKeyWindow else { return }
+        isGivingUp = true
+        orderOut(nil)
+        orderFrontRegardless()
+        isGivingUp = false
+    }
 
     public override func sendEvent(_ event: NSEvent) {
         guard Self.accepts(event) else { return }

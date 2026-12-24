@@ -52,11 +52,14 @@ import MaximusKit
 
     /// The engine stops by itself when a headset comes or goes. The bar would still say that it is on.
     private func follow(_ engine: AVAudioEngine) {
+        let mine = ObjectIdentifier(engine)
         change = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) {
             [weak self] _ in
             MainActor.assumeIsolated {
-                self?.stop()
-                self?.start()
+                // The notice may have been on its way when the person muted, and must not turn it on again.
+                guard let self, self.engine.map(ObjectIdentifier.init) == mine else { return }
+                self.stop()
+                self.start()
             }
         }
     }

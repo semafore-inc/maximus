@@ -12,19 +12,20 @@ import MaximusKit
     }
 
     private var monitors: [Any] = []
-    private var secureTimer: Timer?
+    private var poll: Timer?
     private var lastPoint: CGPoint?
     private let onNotice: @MainActor (Notice) -> Void
     private let onPointer: @MainActor (CGPoint) -> Void
-    private let onPassword: @MainActor (Bool) -> Void
+    private let password: PasswordWatch
+    private let focus: FocusNotices
 
-    public init(
-        onNotice: @escaping @MainActor (Notice) -> Void, onPointer: @escaping @MainActor (CGPoint) -> Void,
-        onPassword: @escaping @MainActor (Bool) -> Void
+    init(
+        password: PasswordWatch, onNotice: @escaping @MainActor (Notice) -> Void, onPointer: @escaping @MainActor (CGPoint) -> Void
     ) {
         self.onNotice = onNotice
         self.onPointer = onPointer
-        self.onPassword = onPassword
+        self.password = password
+        focus = FocusNotices { password.look() }
     }
 
     public func start() {
@@ -38,16 +39,22 @@ import MaximusKit
             MainActor.assumeIsolated { event.cgEvent.map { self?.saw($0) } }
         }
         monitors = [monitor].compactMap { $0 }
-        secureTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.onPassword(IsSecureEventInputEnabled()) }
+        focus.start()
+        // Only in case a notice does not come: some apps never send one.
+        let poll = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.password.look(isPoll: true) }
         }
+        RunLoop.main.add(poll, forMode: .common)
+        self.poll = poll
     }
 
     public func stop() {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
-        secureTimer?.invalidate()
-        secureTimer = nil
+        focus.stop()
+        password.stop()
+        poll?.invalidate()
+        poll = nil
     }
 
     func saw(_ event: CGEvent) {

@@ -28,6 +28,7 @@ extension OwnEvents {
         case .release(let button, let point, let clicks):
             event = mouse(button == .left ? .leftMouseUp : .rightMouseUp, button, point, clicks, source)
         case .drag(let point): event = mouse(.leftMouseDragged, .left, point, 1, source)
+        case .rightDrag(let point): event = mouse(.rightMouseDragged, .right, point, 1, source)
         case .scroll(let point, let dx, let dy):
             event = CGEvent(
                 scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2, wheel1: Int32(clamping: Int(-dy)),
@@ -81,23 +82,26 @@ struct Surroundings: Sendable {
     /// Someone may be typing a password, which also hides their keys from Maximus.
     let isSecureInputOn: @Sendable () -> Bool
     let read: @Sendable (_ start: CGPoint?, _ end: CGPoint?) -> ControlReading
-    /// Remembers what has the keyboard, and gives a check that it still does. Nothing if that could not be found out.
-    let holdFocus: @Sendable () -> (@Sendable () -> Bool)?
+    /// What has the keyboard. An error if that could not be found out, or if it is in a hidden app.
+    let focus: @Sendable () throws -> ControlIdentity?
+    /// Whether a hidden app's window lies over what belongs to these processes.
+    let isCovered: @Sendable (CGPoint, [pid_t]) -> Bool
+    let keyboard: OwnKeyboard
     let pointer: @Sendable () -> CGPoint?
     let putPointerBack: @Sendable (CGPoint) -> Void
     let findApp: @Sendable (String?, ControlReading?) -> URL?
     let openApp: @Sendable (URL, @escaping @Sendable ((any Error)?) -> Void) -> Void
 
-    static func real(permit: RealInputPermit, reader: AccessibilityReader) -> Surroundings {
+    static func real(permit: RealInputPermit, reader: AccessibilityReader, hidden: HiddenApps, keyboard: OwnKeyboard) -> Surroundings {
         Surroundings(
             isSecureInputOn: { IsSecureEventInputEnabled() },
             read: { reader.readNow($0, end: $1, withContext: false) },
-            holdFocus: {
-                focusCheck(
-                    { try (Element.focusedNow()?.node as? RealNode)?.ax }, isSame: { CFEqual($0, $1) })
-            },
+            focus: { try reader.focusIdentity() },
+            isCovered: { hidden.areInTheWay(at: $0, of: $1) }, keyboard: keyboard,
             pointer: { CGEvent(source: nil)?.location }, putPointerBack: { CGWarpMouseCursorPosition($0) },
-            findApp: { InstalledApps.checked($0, expecting: $1) },
+            findApp: { bundle, reading in
+                bundle.map(hidden.now.contains) == true ? nil : InstalledApps.checked(bundle, expecting: reading)
+            },
             openApp: { url, done in
                 NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { @Sendable _, error in
                     done(error)
@@ -105,19 +109,26 @@ struct Surroundings: Sendable {
             })
     }
 
-    /// Nothing having the keyboard is an answer. Not finding out is not, and typing needs an answer every time.
-    static func focusCheck<Field>(
-        _ find: @escaping @Sendable () throws -> Field?, isSame: @escaping @Sendable (Field, Field) -> Bool
-    ) -> (@Sendable () -> Bool)? {
-        // Only used on the input queue.
-        nonisolated(unsafe) let held: Field?
-        do { held = try find() } catch { return nil }
-        return {
-            guard let now = try? find() as Field?? else { return false }
-            guard let held, let now else { return held == nil && now == nil }
-            return isSame(held, now)
+    /// The last look before the first step.
+    func isRight(_ expecting: ControlReading, _ start: CGPoint?, _ end: CGPoint?, types: Bool) -> Bool {
+        guard !isSecureInputOn(), !(types && keyboard.isHeld), let identity = expecting.identity else { return false }
+        let now = read(start, end)
+        guard now.at != .hidden, now.to != .hidden, !now.at.own, now.to?.own != true, now.isSameControl(as: expecting) else { return false }
+        // The app that keys go to can change while the control is read.
+        return !types || isStill(identity)
+    }
+
+    /// The look before each later step that types, presses, scrolls or drops.
+    func mayGoOn(_ step: InputStep, _ expecting: ControlReading) -> Bool {
+        guard !isSecureInputOn() else { return false }
+        switch step {
+        case .press(_, let point, _), .scroll(let point, _, _): return !isCovered(point, expecting.identity?.processes ?? [])
+        case .release(_, let point, _): return !isCovered(point, expecting.endIdentity?.processes ?? [])
+        default: return !keyboard.isHeld && (expecting.identity.map(isStill) ?? false)
         }
     }
+
+    private func isStill(_ identity: ControlIdentity) -> Bool { (try? focus()) == identity }
 }
 
 /// Carries out the core's `perform`, after one more look at the control.
@@ -128,9 +139,12 @@ struct Surroundings: Sendable {
     private let displays: @MainActor (Int) -> CGRect?
 
     public convenience init(
-        permit: RealInputPermit, reader: AccessibilityReader, displays: @escaping @MainActor (Int) -> CGRect?
+        permit: RealInputPermit, reader: AccessibilityReader, hidden: HiddenApps, keyboard: OwnKeyboard,
+        displays: @escaping @MainActor (Int) -> CGRect?
     ) {
-        self.init(events: RealEvents(permit: permit), around: .real(permit: permit, reader: reader), displays: displays)
+        self.init(
+            events: RealEvents(permit: permit),
+            around: .real(permit: permit, reader: reader, hidden: hidden, keyboard: keyboard), displays: displays)
     }
 
     init(events: any EventPosting, around: Surroundings, displays: @escaping @MainActor (Int) -> CGRect?) {
@@ -148,7 +162,9 @@ struct Surroundings: Sendable {
         if action.kind == .openApp { return open(action.json["bundle"]?.string, expecting, reply: reply) }
         guard let display = displays(action.display) else { return reply(.failed("that display is gone")) }
         // Keys may be pressed with no focused control. Everything else needs one that was checked.
-        guard action.kind == .key || expecting?.at.found == true else { return reply(.failed("not checked")) }
+        guard let expecting, action.kind == .key || expecting.at.found else { return reply(.failed("not checked")) }
+        let types = action.kind == .type || action.kind == .key
+        guard !types || around.keyboard.giveUp() else { return reply(.failed("Maximus itself has the keyboard")) }
         let steps: [InputStep]
         do {
             steps = try InputPlan.steps(for: action, on: display, keys: KeyLayout.current())
@@ -157,27 +173,23 @@ struct Surroundings: Sendable {
         }
         let start = action.point.map { DisplaySpace.point($0, on: display) }
         let end = action.kind == .drag ? action.end.map { DisplaySpace.point($0, on: display) } : nil
-        let types = action.kind == .type || action.kind == .key
         let pointer = types ? nil : around.pointer()
-        let focus = Focus()
         runner.run(
             steps,
-            if: { [around] in
-                guard !around.isSecureInputOn() else { return false }
-                if types {
-                    guard let isTheSame = around.holdFocus() else { return false }
-                    focus.isTheSame = isTheSame
-                }
-                let now = around.read(start, end)
-                guard !now.at.own else { return false }
-                return expecting.map { now.isSameControl(as: $0) } ?? true
-            },
-            while: { [around] in !around.isSecureInputOn() && focus.isTheSame() },
+            if: { [around] in around.isRight(expecting, start, end, types: types) },
+            while: { [around] in around.mayGoOn($0, expecting) },
+            retreat: InputRunner.Retreat(
+                away: { [around] in InputPlan.away(from: $0, on: display) { around.isCovered($0, []) } },
+                startIsClickable: Roles.isClickable(expecting.at.role), startIsDraggable: Roles.isDraggable(expecting.at.role),
+                mayEscape: { [around] in !around.isSecureInputOn() }),
             // The click moved the person's pointer, so it is put back where they left it.
             last: { [around] in if let pointer { around.putPointerBack(pointer) } },
-            done: { result in
+            done: { [around] result in
+                // What was typed may have gone to Maximus instead.
+                let isLost = types && around.keyboard.isHeld
                 Task { @MainActor in
                     switch result {
+                    case .finished where isLost: reply(.cut(partial: true))
                     case .finished: reply(.done)
                     case .changed: reply(.failed("the control changed"))
                     case .cut(let partial): reply(.cut(partial: partial))
@@ -199,14 +211,9 @@ struct Surroundings: Sendable {
 }
 
 extension ControlReading {
-    /// The approval's words are the core's to compare. Here only the control itself has to be the same.
+    /// The approval's words are the core's to compare. Here it has to be the very same control, not one like it.
     func isSameControl(as other: ControlReading) -> Bool {
         at == other.at && to == other.to && window == other.window && value == other.value
-            && browserUI == other.browserUI
+            && browserUI == other.browserUI && identity == other.identity && endIdentity == other.endIdentity
     }
-}
-
-/// Whether the field that had the keyboard when typing began still has it. Only used on the input queue.
-private final class Focus: @unchecked Sendable {
-    var isTheSame: @Sendable () -> Bool = { true }
 }

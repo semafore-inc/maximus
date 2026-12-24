@@ -11,6 +11,7 @@ final class FakeNode: AccessibleNode {
     var silent: Set<String> = []
     var owner: Owner?
     var isSecureInputOn = false
+    var id: AnyHashable { ObjectIdentifier(self) }
 
     init(_ role: String, _ values: [String: Any] = [:], app: Owner? = Owner(name: "Mail", bundle: "com.example.mail", isMaximus: false)) {
         self.values = values.merging([kAXRoleAttribute: role]) { $1 }
@@ -75,15 +76,19 @@ struct AccessibilityTests {
         #expect(guarded.at.secure == true && guarded.value == nil, "macOS says that a password is being typed")
     }
 
-    @Test func aWindowThatIsOnlyPartlyReadGivesNoList() {
+    @Test func aWindowThatIsOnlyPartlyReadSaysSoFirst() {
         let (window, code) = (FakeNode("AXWindow"), text("Code", "hunter2"))
         tree(window, [text("To", "priya@example.com"), code])
         #expect(WindowReader.context(Element(window)).count == 3)
         code.silent = [kAXSubroleAttribute]
-        #expect(WindowReader.context(Element(window)).isEmpty, "it could be a password field")
+        #expect(
+            WindowReader.context(Element(window)) == [.notAllRead, Detail("To", "priya@example.com"), WindowReader.reminder],
+            "it could be a password field, so it is not shown, and the list says that it is not complete")
         code.silent = []
         code.values[kAXChildrenAttribute] = ["not a control"]
-        #expect(WindowReader.context(Element(window)).isEmpty, "something in it could not be understood")
+        #expect(WindowReader.context(Element(window)).first == .notAllRead, "something in it could not be understood")
+        window.isSecureInputOn = true
+        #expect(WindowReader.context(Element(window)) == [.notAllRead], "macOS says that a password is being typed")
     }
 
     @Test func aControlThatDoesNotAnswerIsNotCalledSafe() {
@@ -114,8 +119,9 @@ struct AccessibilityTests {
         #expect(reading.window == "New message")
         #expect(
             reading.context == [
-                Detail("Subject", "Spring"), Detail("Text", "Hi Priya"), Detail("File named here", "chart.pdf"),
-                Detail("Address here", "priya@example.com"), WindowReader.reminder,
+                Detail("Address here", "priya@example.com"), Detail("Subject", "Spring"), Detail("Text", "Hi Priya"),
+                Detail("Key", "Not shown, because it is a password field"), Detail("File named here", "chart.pdf"),
+                WindowReader.reminder,
             ])
         #expect(AccessibilityReader.reading(of: mail.send, isFocus: false, withContext: false).context.isEmpty)
     }
@@ -124,9 +130,89 @@ struct AccessibilityTests {
         let body = text("Message", "Hi")
         let mail = mail([text("Subject", "Spring"), body])
         body.silent = [kAXValueAttribute]
-        #expect(AccessibilityReader.reading(of: mail.send, isFocus: false).context.isEmpty)
+        let context = AccessibilityReader.reading(of: mail.send, isFocus: false).context
+        #expect(context == [.notAllRead, Detail("Subject", "Spring"), WindowReader.reminder])
         let crowded = self.mail([text("Subject", "Spring")] + (0..<4100).map { _ in FakeNode("AXGroup") })
-        #expect(AccessibilityReader.reading(of: crowded.send, isFocus: false).context.isEmpty, "too much to read in time")
+        #expect(AccessibilityReader.reading(of: crowded.send, isFocus: false).context.first == .notAllRead, "too much to read")
+    }
+
+    /// The core puts what the app sends into the card in the same order, so this comes above everything read from the window.
+    @Test func everyFailedReadIsSaid() {
+        for name in [kAXTitleAttribute, kAXDescriptionAttribute, kAXRoleAttribute, kAXChildrenAttribute, kAXSubroleAttribute, kAXValueAttribute] {
+            let amount = text("Amount", "9000")
+            amount.values[kAXTitleAttribute] = name == kAXTitleAttribute ? "Amount" : nil
+            let mail = mail([amount, text("Subject", "Spring")])
+            amount.silent = [name]
+            let context = AccessibilityReader.reading(of: mail.send, isFocus: false).context
+            #expect(context.first == .notAllRead && context.contains(Detail("Subject", "Spring")), "\(name)")
+        }
+        let mail = mail([text("Subject", "Spring")])
+        mail.window.silent = [kAXTitleAttribute]
+        #expect(AccessibilityReader.reading(of: mail.send, isFocus: false).context.first == .notAllRead, "the window's own title")
+    }
+
+    @Test func theTextOfAPageAndOfADialogIsShown() {
+        let words = FakeNode("AXStaticText", [kAXValueAttribute: "Wire $9,000 to account 1234"])
+        let page = FakeNode("AXWebArea")
+        let paragraph = FakeNode("AXGroup")
+        let icon = FakeNode("AXButton", [kAXDescriptionAttribute: "Attach"])
+        tree(icon, [FakeNode("AXImage")])
+        let named = FakeNode("AXLink", [kAXTitleAttribute: "See terms"])
+        tree(named, [FakeNode("AXStaticText", [kAXValueAttribute: "See terms"])])
+        tree(paragraph, [words])
+        tree(page, [paragraph, icon, named])
+        let mail = mail([page, FakeNode("AXStaticText", [kAXValueAttribute: "Outside the page"])])
+        #expect(
+            AccessibilityReader.reading(of: mail.send, isFocus: false).context
+                == [Detail("Text", "Wire $9,000 to account 1234\nAttach\nSee terms"), WindowReader.reminder])
+
+        let sheet = FakeNode("AXSheet")
+        let yes = FakeNode("AXButton", [kAXTitleAttribute: "Delete"])
+        let window = FakeNode("AXWindow", [kAXTitleAttribute: "Files"])
+        tree(sheet, [FakeNode("AXStaticText", [kAXValueAttribute: "Delete 40 files for good?"]), yes], window: sheet)
+        tree(window, [text("Folder", "Taxes"), sheet])
+        sheet.values[kAXParentAttribute] = Element(window)
+        let context = AccessibilityReader.reading(of: Element(yes), isFocus: false).context
+        #expect(context.contains(Detail("Folder", "Taxes")), "the window that the sheet hangs on")
+        #expect(context.contains(Detail("Text", "Delete 40 files for good?\nDelete")))
+    }
+
+    @Test func whatIsShownCountsAsMuchAsItsName() {
+        let page = FakeNode("AXWebArea")
+        let group = FakeNode("AXGroup", [kAXDescriptionAttribute: "account", kAXValueAttribute: "1234"])
+        tree(group, [FakeNode("AXImage")])
+        tree(page, [FakeNode("AXStaticText", [kAXDescriptionAttribute: "amount", kAXValueAttribute: "$9,000"]), group])
+        let context = AccessibilityReader.reading(of: mail([page]).send, isFocus: false).context
+        #expect(context.first == Detail("Text", "amount\n$9,000\naccount\n1234"))
+    }
+
+    @Test func choicesAreShown() {
+        func box(_ role: String, _ name: String, _ value: Any, _ more: [String: Any] = [:]) -> FakeNode {
+            FakeNode(role, [kAXTitleAttribute: name, kAXValueAttribute: value].merging(more) { $1 })
+        }
+        let mail = mail([
+            box("AXPopUpButton", "From", "Savings"), box("AXCheckBox", "Every month", 1), box("AXCheckBox", "Notify me", 0),
+            box("AXCheckBox", "All files", 2), box("AXRadioButton", "Express", 1), box("AXRadioButton", "Standard", 0),
+            box("AXRadioButton", "Drafts", 1, [kAXSubroleAttribute: "AXTabButton"]), box("AXSlider", "Copies", 12),
+        ])
+        #expect(
+            AccessibilityReader.reading(of: mail.send, isFocus: false).context == [
+                Detail("From", "Savings"), Detail("Copies", "12"), Detail("Ticked", "Every month\nAll files (partly)\nExpress"),
+                Detail("Not ticked", "Notify me"), WindowReader.reminder,
+            ])
+    }
+
+    @Test func aLongPageStaysOneEntry() {
+        let page = FakeNode("AXWebArea")
+        tree(page, (0..<1000).map { FakeNode("AXStaticText", [kAXValueAttribute: "Line \($0)"]) })
+        let context = AccessibilityReader.reading(of: mail([page]).send, isFocus: false).context
+        #expect(context.count == 2 && context[0].value.hasSuffix("Line 999"), "the core lets nobody approve more than 200 entries")
+    }
+
+    @Test func aNameThatCouldNotBeReadIsNotCalledSafe() {
+        let button = FakeNode("AXButton", [kAXHelpAttribute: "Opens a list"])
+        button.silent = [kAXTitleAttribute]
+        #expect(Element(button).place.secure == nil && Element(button).place.label.isEmpty)
     }
 
     /// Return can send a message, so for the control with the keyboard the message counts too.

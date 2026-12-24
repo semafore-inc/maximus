@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import CoreGraphics
 import MaximusKit
 import MaximusRustCore
@@ -17,23 +18,34 @@ public enum LiveError: Error, Equatable { case notTurnedOn }
     public let link: TryOutLink
     private let watcher: PersonWatcher
 
-    public init(settings: AppSettings, hidden: @escaping @MainActor () -> Set<String>) throws {
+    private let hidden: HiddenApps
+
+    public init(settings: AppSettings, keyboard: OwnKeyboard) throws {
         guard settings.useThisComputer else { throw LiveError.notTurnedOn }
         let core = RustCore(settings: settings.core)
         let clock = SystemClock()
         // Only the main display for now: the contract's display 1.
         let display: @MainActor (Int) -> CGRect? = { $0 == 1 ? CGDisplayBounds(CGMainDisplayID()) : nil }
-        let reader = AccessibilityReader(displays: display)
+        let hidden = HiddenApps(Set(settings.hiddenApps))
+        let finder = ControlFinder.real(isOwnKeyboard: { keyboard.isHeld })
+        let reader = AccessibilityReader(hidden: hidden, finder: finder, displays: display)
         let link = TryOutLink(reader: reader, clock: clock) {
             guard let point = CGEvent(source: nil)?.location, let area = display(1), area.contains(point) else { return nil }
             return DisplaySpace.point(point, in: area)
         }
         let session = Session(
-            core: core, screen: ScreenCapture(hidden: hidden), microphone: Microphone(), targets: reader,
-            input: RealInput(permit: RealInputPermit(), reader: reader, displays: display), link: link, clock: clock,
-            destination: "this Mac only", speed: settings.actionSpeed)
+            core: core, screen: ScreenCapture(hidden: { hidden.now }), microphone: Microphone(), targets: reader,
+            input: RealInput(
+                permit: RealInputPermit(), reader: reader, hidden: hidden, keyboard: keyboard, displays: display),
+            link: link, clock: clock, destination: "this Mac only", speed: settings.actionSpeed, keyboard: keyboard,
+            isTypingPassword: { IsSecureEventInputEnabled() })
         link.session = session
+        let pointer = PointerGate.real(hidden, clock: clock) { [weak session] point in
+            guard let area = display(1), area.contains(point) else { return }
+            session?.pointer(at: DisplaySpace.point(point, in: area), display: 1)
+        }
         watcher = PersonWatcher(
+            password: .real(finder) { [weak session] in session?.passwordField(focused: $0) },
             onNotice: { [weak session] notice in
                 switch notice {
                 case .used(let source): session?.personUsed(source)
@@ -41,37 +53,18 @@ public enum LiveError: Error, Equatable { case notTurnedOn }
                 case .nothing: break
                 }
             },
-            onPointer: { [weak session] point in
-                guard let session, session.isCapturing, let area = display(1), area.contains(point),
-                    !HiddenApps.cover(point, hidden: hidden())
-                else { return }
-                session.pointer(at: DisplaySpace.point(point, in: area), display: 1)
-            },
-            onPassword: { [weak session] focused in session?.passwordField(focused: focused) })
+            onPointer: { [weak session] in if session?.isCapturing == true { pointer.moved(to: $0) } })
+        self.hidden = hidden
         self.link = link
         self.session = session
     }
 
     public func start() { watcher.start() }
     public func end() { watcher.stop() }
-}
 
-enum HiddenApps {
-    /// Whether any window at a point belongs to a hidden app. Not only the first one: the Dock and other tools keep a
-    /// clear window over the whole screen.
-    @MainActor static func cover(_ point: CGPoint, hidden: Set<String>) -> Bool {
-        guard !hidden.isEmpty else { return false }
-        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        return cover(point, list) { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier.map(hidden.contains) ?? false }
-    }
-
-    static func cover(_ point: CGPoint, _ windows: [[String: Any]], isHidden: (pid_t) -> Bool) -> Bool {
-        windows.contains { window in
-            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t,
-                let bounds = window[kCGWindowBounds as String] as? NSDictionary,
-                let frame = CGRect(dictionaryRepresentation: bounds), frame.contains(point)
-            else { return false }
-            return isHidden(pid)
-        }
+    /// From now on, nothing in these apps is seen, read, clicked or typed into.
+    public func hide(_ apps: Set<String>) {
+        hidden.replace(apps)
+        link.forgetPicture()
     }
 }

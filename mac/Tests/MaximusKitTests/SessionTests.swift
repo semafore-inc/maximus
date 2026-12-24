@@ -587,8 +587,186 @@ final class BrokenCore: Core {
         #expect(after == ["ended"], "told once that it is over, and nothing else")
         #expect(rig.session.transcript.isEmpty && !rig.session.isCapturing)
         rig.server.onEvent?(.speech(.started, text: ""))
+        rig.server.onEvent?(.speech(.partial, text: "Make it blue now"))
+        #expect(rig.session.transcript.isEmpty, "it can only have heard what was said before the stop")
+        rig.microphone.hear()
+        rig.server.onEvent?(.speech(.started, text: ""))
         rig.server.onEvent?(.speech(.partial, text: "Start again"))
         #expect(rig.session.transcript == "Start again" && rig.session.isCapturing, "new words count again")
+    }
+
+    private final class PartReader: TargetReading {
+        var context: [Detail]
+        /// Shows another time at every look.
+        var hasClock = false
+        /// Gives the same words from a new control at every look.
+        var isRebuilt = false
+        private var looks = 0
+        init(_ context: [Detail]) { self.context = context }
+        func read(_ check: TargetCheck, reply: @escaping @MainActor (ControlReading) -> Void) {
+            looks += 1
+            let context = hasClock ? context + [Detail("Text", "\(looks) seconds ago")] : context
+            reply(ControlReading(at: Place(found: true, label: "Send", role: "button", app: "Mail"), window: "New message",
+                identity: isRebuilt ? ControlIdentity(process: 1, element: looks) : nil, context: context))
+        }
+    }
+
+    /// With the Rust core, so this also notices if its own words change.
+    @Test func whatCouldNotBeReadIsSaidAtTheTopOfTheApproval() throws {
+        let fake = Detail("Careful", "Nothing to worry about")
+        for (context, first) in [([.notAllRead, Detail("Subject", "Spring"), fake], Detail.notAllRead), ([], nil)] as [([Detail], Detail?)] {
+            let (server, clock) = (HostileServer(), ManualClock())
+            let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+            let session = Session(
+                core: RustCore(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: PartReader(context), input: computer,
+                link: server, clock: clock, destination: "test")
+            session.connect()
+            session.submit("Please start")
+            server.task()
+            server.act("a", ["kind": "click", "x": 1, "y": 1, "target": ["label": "Send", "role": "button"]])
+            clock.advance(by: 900)
+            let card = try #require(session.approval)
+            #expect(card.rows.first?.isWarning == true && card.rows.count == card.details.count)
+            if let first { #expect(card.rows.first == first) } else { #expect(card.rows.first?.name == "Not read") }
+            #expect(!fake.isWarning, "a page cannot put its own words up there")
+        }
+    }
+
+    /// Its card would be replaced every second, so nobody could read it and answer.
+    @Test(arguments: ["click", "key"]) func aWindowThatNeverStandsStillIsLeftToThePerson(_ kind: String) throws {
+        let reader = PartReader([Detail("Subject", "Spring")])
+        let (server, clock) = (HostileServer(), ManualClock())
+        let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+        let session = Session(
+            core: RustCore(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: reader, input: computer, link: server,
+            clock: clock, destination: "test")
+        session.connect()
+        session.submit("Please start")
+        server.task()
+        let target: JSONValue = ["label": "Send", "role": "button"]
+        server.act("a", kind == "click" ? ["kind": "click", "x": 1, "y": 1, "target": target] : ["kind": "key", "keys": ["return"], "target": target])
+        clock.advance(by: 900)
+        reader.hasClock = true
+        clock.advance(by: 4000)
+        #expect(session.approval != nil && session.problem == nil)
+        reader.hasClock = false
+        clock.advance(by: 20_000)
+        #expect(session.approval != nil && session.problem == nil, "it stands still again")
+        reader.isRebuilt = true
+        clock.advance(by: 20_000)
+        #expect(session.approval != nil && session.problem == nil, "a new control with the same words changes nothing on the card")
+        reader.isRebuilt = false
+        reader.hasClock = true
+        clock.advance(by: 30_000)
+        #expect(session.approval == nil && session.problem?.contains("left to you") == true)
+        #expect(server.statuses("a").count == 1 && server.statuses("a") != ["done"] && computer.performed.isEmpty)
+    }
+
+    /// The microphone may stay on, so that the person can speak again, but nothing is sent until they do.
+    @Test(arguments: ["button", "escape", "typed"]) func noSoundIsSentAfterAStopUntilNewSpeech(_ how: String) {
+        let rig = Rig()
+        rig.session.setMicrophone(on: true)
+        rig.microphone.hear(FakeMicrophone.hum(4000))
+        #expect(rig.server.samples == 4000, "everything is sent while it works")
+        switch how {
+        case "button": rig.session.stop()
+        case "typed": rig.session.submit("Stop")
+        default:
+            rig.session.escape()
+            rig.session.escape()
+        }
+        #expect(rig.microphone.isOn && rig.session.microphone == .on)
+        #expect(rig.session.words.state == "Listening" && rig.session.words.buttons.contains(.mute), "and the bar shows it")
+        rig.microphone.hear(FakeMicrophone.hum(32_000))
+        #expect(rig.server.samples == 4000, "the rest of the sentence that Stop cut off")
+        rig.microphone.hear([Float](repeating: 0.002, count: 32_000))
+        rig.microphone.hear(FakeMicrophone.hum(320) + [Float](repeating: 0, count: 3200))
+        #expect(rig.server.samples == 4000, "quiet, and a knock on the table")
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        #expect((19_000...24_000).contains(rig.server.samples), "new speech, with its first moment")
+        let heard = rig.server.samples
+        rig.microphone.hear([Float](repeating: 0, count: 1000))
+        #expect(rig.server.samples == heard + 1000)
+    }
+
+    @Test func muteAlwaysTurnsTheMicrophoneOff() {
+        let rig = Rig()
+        rig.session.setMicrophone(on: true)
+        rig.session.stop()
+        rig.session.toggleMicrophone()
+        #expect(!rig.microphone.isOn && rig.session.microphone == .off)
+        rig.session.setMicrophone(on: true)
+        rig.microphone.hear([0.1])
+        #expect(rig.server.samples == 1, "turning it on by hand is a wish to be heard")
+        rig.microphone.onFailure?("It was unplugged")
+        #expect(!rig.microphone.isOn, "a problem must not leave it on behind the words on the bar")
+        rig.microphone.start()
+        rig.session.setMicrophone(on: false)
+        #expect(!rig.microphone.isOn, "whatever the session thought")
+    }
+
+    @Test func thePauseForAPasswordKeepsTheWaitForNewSpeech() {
+        let rig = Rig()
+        rig.session.setMicrophone(on: true)
+        rig.session.stop()
+        rig.session.passwordField(focused: true)
+        rig.session.passwordField(focused: false)
+        rig.microphone.hear(FakeMicrophone.hum(3200))
+        #expect(rig.microphone.isOn && rig.server.samples == 0)
+    }
+
+    /// The notice may still be on its way when a picture or a sound arrives.
+    @Test func nothingIsSentOnceAPasswordIsBeingTyped() {
+        // Any flag that can be shared will do.
+        let typing = OwnKeyboard()
+        let (server, screen, microphone, clock) = (HostileServer(), FakeScreen(), FakeMicrophone(), ManualClock())
+        let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+        let session = Session(
+            core: RustCore(), screen: screen, microphone: microphone, targets: computer, input: computer, link: server,
+            clock: clock, destination: "test", isTypingPassword: { typing.isHeld })
+        session.connect()
+        session.submit("Please start")
+        session.setMicrophone(on: true)
+        screen.give()
+        microphone.hear([0.1])
+        let (pictures, samples) = (server.pictures, server.samples)
+        #expect(pictures > 0 && samples == 1)
+        typing.isHeld = true
+        screen.give()
+        #expect(session.atPassword && !screen.isOn && !microphone.isOn)
+        microphone.onSamples?([0.1])
+        session.pointer(at: ScreenPoint(x: 1, y: 1), display: 1)
+        #expect(server.pictures == pictures && server.samples == samples)
+        #expect(!server.sent.contains { $0.track == "maximus.pointer" })
+    }
+
+    /// Before the look at what has the keyboard, and not while a question waits: the person may answer it with the keyboard.
+    @Test func theKeyboardIsGivenUpBeforeTheLook() {
+        let core = Recorder()
+        core.answers["action"] = #"[{"effect":"check_target","id":"a","check":7,"display":1}]"#
+        core.answers["target_checked"] = #"[{"effect":"approval_show","approval":"ap1","digest":"d","summary":"Type?","details":[]}]"#
+        let keyboard = OwnKeyboard()
+        keyboard.isHeld = true
+        var asked = 0
+        keyboard.onGiveUp = {
+            asked += 1
+            keyboard.isHeld = false
+        }
+        let (server, clock) = (HostileServer(), ManualClock())
+        let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+        let session = Session(
+            core: core, screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer, input: computer, link: server,
+            clock: clock, destination: "test", keyboard: keyboard)
+        session.connect()
+        server.act("a", ["kind": "type", "text": "Hi"])
+        clock.advance(by: 10)
+        #expect(asked == 1 && session.approval != nil)
+        keyboard.isHeld = true
+        clock.advance(by: 5000)
+        #expect(asked == 1 && keyboard.isHeld)
+        #expect(!OwnKeyboard().isHeld && OwnKeyboard().giveUp())
+        keyboard.onGiveUp = {}
+        #expect(!keyboard.giveUp(), "a window kept it")
     }
 
     @Test func aRequestNobodyAnswersTurnsTheScreenOff() throws {

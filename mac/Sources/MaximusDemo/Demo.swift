@@ -22,6 +22,7 @@ import MaximusRustCore
             core: core ?? RustCore(settings: settings.core), screen: screen, microphone: microphone, targets: computer,
             input: computer, link: server, clock: clock, destination: "practice window only", speed: .deliberate)
         server.onPerson = { [weak self] in self?.play($0) }
+        server.onSpeak = { [weak self] in self?.microphone.hear() }
         server.isAsking = { [weak self] in self?.session.approval != nil }
         session.connect()
     }

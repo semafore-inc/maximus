@@ -152,12 +152,33 @@ public struct Place: Sendable, Hashable {
         self.own = own
     }
 
+    /// Not found, and secret: the core touches nothing like that, not even with a key.
+    public static let hidden = Place(found: false, secure: true)
+
     var fields: [String: JSONValue?] {
         [
             "found": .bool(found), "label": .string(label), "role": .string(role), "secure": secure.map(JSONValue.bool),
             "app": .string(app), "bundle": bundle.map(JSONValue.string), "own": own ? true : nil,
         ]
     }
+}
+
+/// Which control it was, apart from what it says about itself. Another button can have the same words. Never sent anywhere.
+public struct ControlIdentity: Hashable, @unchecked Sendable {
+    public let process: Int32
+    /// The app that owns its window, when that is another process.
+    public let windowProcess: Int32?
+    /// Nothing when only the app is known, because no control in it has the keyboard.
+    private let element: AnyHashable?
+
+    /// `element` must be something that never changes, such as a reference to a control in another app.
+    public init(process: Int32, windowProcess: Int32? = nil, element: AnyHashable?) {
+        self.process = process
+        self.windowProcess = windowProcess
+        self.element = element
+    }
+
+    public var processes: [Int32] { [process] + [windowProcess].compactMap { $0 } }
 }
 
 /// What the app read just before an action: the control, and what an approval should say about it.
@@ -173,13 +194,18 @@ public struct ControlReading: Sendable, Hashable {
     public var value: String?
     /// Where the app is that would open. Kept here so that exactly this one opens; the core is told its bundle.
     public var appURL: URL?
+    /// The very control, and the one at the end of a drag.
+    public var identity: ControlIdentity?
+    public var endIdentity: ControlIdentity?
     /// From the window: for a message, its recipient, subject, attachments and words.
     public var context: [Detail]
 
     public init(
         at: Place, to: Place? = nil, window: String? = nil, value: String? = nil, browserUI: Bool? = nil,
-        appURL: URL? = nil, context: [Detail] = []
+        appURL: URL? = nil, identity: ControlIdentity? = nil, endIdentity: ControlIdentity? = nil, context: [Detail] = []
     ) {
+        self.identity = identity
+        self.endIdentity = endIdentity
         self.appURL = appURL
         self.browserUI = browserUI
         self.value = value
@@ -191,6 +217,17 @@ public struct ControlReading: Sendable, Hashable {
 
     /// Nothing could be read, so nothing is known about it either.
     public static let nothing = ControlReading(at: Place(found: false, secure: nil))
+
+    /// An app that the person hid. Nothing about it is told, and the core refuses everything that would reach it.
+    public static let hidden = ControlReading(at: .hidden)
+
+    /// Only what the card shows and the core compares.
+    var words: ControlReading {
+        ControlReading(at: at, to: to, window: window, value: value, browserUI: browserUI, context: context)
+    }
+
+    /// Makes the core end the step. Keys may be pressed with nothing found, so for them it takes more than that.
+    static func leftAlone(_ check: TargetCheck) -> ControlReading { check.point == nil ? .hidden : .nothing }
 
     var json: [String: JSONValue?] {
         at.fields.merging([
@@ -208,6 +245,17 @@ public struct Detail: Sendable, Hashable {
         self.name = name
         self.value = value
     }
+
+    /// Goes first in a list that is not complete.
+    public static let notAllRead = Detail("Not all read", "Not everything in this window could be read. Look at it before you say yes")
+
+    /// Word for word, the last two as the core says them. A name alone is not enough: a page could call a field "Careful".
+    private static let warnings: Set<Detail> = [
+        notAllRead, Detail("Not read", "What this would affect could not be read. Look at it first."),
+        Detail("Careful", "This may already have happened. Look before you say yes."),
+    ]
+    /// Shown at the top of an approval, above everything else.
+    public var isWarning: Bool { Self.warnings.contains(self) }
 
     init?(_ json: JSONValue) {
         guard let name = json["name"]?.string, let value = json["value"]?.string else { return nil }

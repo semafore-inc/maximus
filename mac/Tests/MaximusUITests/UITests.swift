@@ -39,6 +39,28 @@ import Testing
         #expect(switches == 1)
     }
 
+    private final class PretendPanel: NSWindow {
+        var isKey = false
+        override var isKeyWindow: Bool { isKey }
+    }
+
+    /// Windows that only say that they have the keyboard. None is shown.
+    @Test func theKeyboardKeeperFollowsTheWindows() {
+        let window = PretendPanel(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
+        let other = PretendPanel(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
+        let keeper = KeyboardKeeper { [window, other] }
+        window.isKey = true
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        #expect(keeper.keyboard.isHeld)
+        #expect(!keeper.keyboard.giveUp(), "a window that the person brought to the front keeps it")
+        // macOS says so while the window still counts as having it.
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        #expect(!keeper.keyboard.isHeld && keeper.keyboard.giveUp())
+        other.isKey = true
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        #expect(keeper.keyboard.isHeld, "it went to another of its windows")
+    }
+
     @Test func theOverlayNeverTakesTheKeyboard() {
         let panel = OwnPanel(content: Text("Note"))
         #expect(panel.canBecomeKey)
@@ -221,7 +243,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         Snapshots(folder: folder).renderAll()
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        #expect(files.count == 2 * (Snapshots.moments.count + 1 + SetupStep.allCases.count + 2 + Snapshots.practiceMoments.count))
+        #expect(files.count == 2 * (Snapshots.moments.count + 3 + SetupStep.allCases.count + 2 + Snapshots.practiceMoments.count))
         let different = try Set(files.map { try Data(contentsOf: $0) })
         #expect(different.count == files.count, "every state looks different")
     }
@@ -281,16 +303,21 @@ import Testing
     @Test func turningTheRealComputerOnAndOffEndsWhatWasRunning() throws {
         let clock = clock
         var (started, ended) = (0, 0)
+        var hidden: [Set<String>] = []
         let model = AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, liveObstacle: nil) { settings in
             #expect(settings.useThisComputer, "the person's yes comes along")
             return LiveComputer(
-                session: Demo(clock: clock).session, tryOut: NothingToTry(), start: { started += 1 }, end: { ended += 1 })
+                session: Demo(clock: clock).session, tryOut: NothingToTry(), start: { started += 1 }, end: { ended += 1 },
+                hide: { hidden.append($0) })
         }
         let practice = model.session
         model.demo?.server.play(try #require(Story.chapters.first))
         model.useThisComputer(true)
         #expect(started == 1 && model.demo == nil && model.live != nil && model.settings.useThisComputer)
         #expect(practice.bar == .idle && practice.microphone == .off, "the story ended")
+        model.change { $0.hiddenApps = ["com.example.bank"] }
+        model.change { $0.corner = .left }
+        #expect(hidden == [["com.example.bank"]], "told at once, and only when it changed")
         model.useThisComputer(false)
         #expect(ended == 1 && model.demo != nil && model.live == nil && !model.settings.useThisComputer)
         model.useThisComputer(true)

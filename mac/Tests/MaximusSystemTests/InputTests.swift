@@ -111,22 +111,89 @@ struct InputTests {
         }
     }
 
-    @Test func cutLetsGoOfWhatIsHeld() async throws {
+    /// Cuts right after the given number of steps. Not from `onPost` itself: the step still holds the lock.
+    private func cut(
+        _ steps: [InputStep], after count: Int, mayEscape: Bool = true, clickable: Bool = false, draggable: Bool = false
+    ) async -> [InputStep] {
+        let events = RecordedEvents()
+        let runner = InputRunner(events: events)
+        let retreat = InputRunner.Retreat(
+            away: { InputPlan.away(from: $0, on: CGRect(x: 0, y: 0, width: 1000, height: 1000)) }, startIsClickable: clickable,
+            startIsDraggable: draggable, mayEscape: { mayEscape })
+        events.onPost = { now in if now == count { DispatchQueue.global().async { runner.cut() } } }
+        let end = await withCheckedContinuation { finished in
+            // The last wait gives the cut time to arrive.
+            runner.run(steps, if: { true }, retreat: retreat, done: { finished.resume(returning: $0) })
+        }
+        #expect(end == .cut(partial: true))
+        let all = events.steps
+        runner.cut()
+        #expect(events.steps == all, "letting go twice sends nothing more")
+        return Array(all.dropFirst(count))
+    }
+
+    @Test func aCutPressNeverComesUpOnItsControl() async {
+        let place = CGPoint(x: 300, y: 500)
+        let left = await cut([.press(.left, place, clicks: 1), .wait(milliseconds: 500), .release(.left, place, clicks: 1)], after: 1)
+        let edge = CGPoint(x: 300, y: 0)
+        #expect(left == [.drag(edge), .release(.left, edge, clicks: 1), .move(place)])
+        let right = await cut([.press(.right, place, clicks: 1), .wait(milliseconds: 500), .release(.right, place, clicks: 1)], after: 1)
+        #expect(right == [.rightDrag(edge), .release(.right, edge, clicks: 1), .move(place)])
+        let file = await cut(
+            [.press(.left, place, clicks: 1), .wait(milliseconds: 500), .release(.left, place, clicks: 1)], after: 1, draggable: true)
+        #expect(file == [.drag(edge), .keyDown(53, []), .keyUp(53, []), .release(.left, edge, clicks: 1), .move(place)], "it came along")
+    }
+
+    @Test func aCutPressEndsWhereNothingTakesIt() {
+        let display = CGRect(x: 0, y: 0, width: 1000, height: 1000)
+        #expect(InputPlan.away(from: CGPoint(x: 5, y: 10), on: display) == CGPoint(x: 999, y: 300), "out of the menu bar, and not on the Dock")
+        #expect(InputPlan.away(from: CGPoint(x: 5, y: 500), on: display) { $0.y == 0 } == CGPoint(x: 999, y: 300), "a hidden app is at the top")
+        #expect(InputPlan.away(from: CGPoint(x: 5, y: 500), on: display) { $0.x > 1 } == CGPoint(x: 0, y: 300))
+    }
+
+    /// Coming up where it went down is a click.
+    @Test(arguments: [1, 7]) func aCutDragThatBeganOnAButtonDoesNotPressIt(_ count: Int) async {
+        let start = CGPoint(x: 300, y: 500)
+        var steps: [InputStep] = [.press(.left, start, clicks: 1), .wait(milliseconds: 1)]
+        for part in 1...12 { steps += [.drag(CGPoint(x: 300 + part, y: 500)), .wait(milliseconds: 1)] }
+        steps[count * 2 - 1] = .wait(milliseconds: 500)
+        let edge = CGPoint(x: 300, y: 0)
+        let end: [InputStep] = [.drag(edge), .keyDown(53, []), .keyUp(53, []), .release(.left, edge, clicks: 1), .move(start)]
+        #expect(await cut(steps, after: count, clickable: true) == end)
+        #expect(Roles.isClickable("button") && Roles.isClickable("link") && Roles.isClickable("") && !Roles.isClickable("row"))
+        for role in ["group", "image", "static text", "dock item", "something new"] { #expect(Roles.isClickable(role), "\(role)") }
+        #expect(!Roles.isDraggable("button") && Roles.isDraggable("link") && Roles.isDraggable("row"))
+    }
+
+    @Test(arguments: [1, 2, 7]) func aCutDragDropsNothing(_ count: Int) async throws {
+        let (start, end) = (CGPoint(x: 100, y: 100), CGPoint(x: 700, y: 700))
+        var steps: [InputStep] = [.press(.left, start, clicks: 1), .wait(milliseconds: 1)]
+        for part in 1...12 {
+            let place = CGPoint(x: 100 + 50 * part, y: 100 + 50 * part)
+            steps += [.drag(place), .wait(milliseconds: 1)]
+        }
+        steps.append(.release(.left, end, clicks: 1))
+        // A long wait where the cut comes, so that it always arrives in time.
+        steps[count * 2 - 1] = .wait(milliseconds: 500)
+        let back: [InputStep] = [.drag(start), .release(.left, start, clicks: 1)]
+        let escape: [InputStep] = [.keyDown(53, []), .keyUp(53, [])]
+        #expect(await cut(steps, after: count) == escape + back)
+        #expect(await cut(steps, after: count, mayEscape: false) == back, "Escape could close a password window")
+    }
+
+    @Test func aDropIsCheckedOnceMore() async {
         let events = RecordedEvents()
         let runner = InputRunner(events: events)
         let end = await withCheckedContinuation { finished in
             runner.run(
-                [.press(.left, .zero, clicks: 1), .keyDown(1, .maskCommand), .wait(milliseconds: 150), .keyUp(1, [])],
-                if: { true }, done: { finished.resume(returning: $0) })
-            usleep(50_000)
-            runner.cut()
+                [.press(.left, .zero, clicks: 1), .drag(CGPoint(x: 9, y: 9)), .release(.left, CGPoint(x: 9, y: 9), clicks: 1)], if: { true },
+                while: { if case .release = $0 { false } else { true } }, done: { finished.resume(returning: $0) })
         }
-        #expect(end == .cut(partial: true))
-        #expect(events.steps.contains(.release(.left, .zero, clicks: 1)))
-        #expect(events.steps.contains(.keyUp(1, [])))
-        let count = events.steps.count
-        runner.cut()
-        #expect(events.steps.count == count, "letting go twice sends nothing more")
+        #expect(end == .cut(partial: true) && events.steps.last == .release(.left, .zero, clicks: 1))
+    }
+
+    @Test func heldKeysComeUp() async {
+        #expect(await cut([.keyDown(1, .maskCommand), .wait(milliseconds: 500), .keyUp(1, [])], after: 1) == [.keyUp(1, [])])
     }
 
     @Test func aChangedControlGetsNoInput() async {
@@ -221,19 +288,10 @@ struct ReviewTests {
         let runner = InputRunner(events: events)
         let steps = (0..<10).map { InputStep.text("\($0)") }
         let end = await withCheckedContinuation { finished in
-            runner.run(steps, if: { true }, while: { events.steps.count < 3 }, done: { finished.resume(returning: $0) })
+            runner.run(steps, if: { true }, while: { _ in events.steps.count < 3 }, done: { finished.resume(returning: $0) })
         }
         #expect(end == .cut(partial: true))
         #expect(events.steps == [.text("0"), .text("1"), .text("2")])
-    }
-
-    @Test func aClearWindowOnTopDoesNotUncoverAHiddenApp() {
-        func window(_ pid: pid_t, _ frame: CGRect) -> [String: Any] {
-            [kCGWindowOwnerPID as String: pid, kCGWindowBounds as String: frame.dictionaryRepresentation]
-        }
-        let windows = [window(1, CGRect(x: 0, y: 0, width: 1000, height: 1000)), window(2, CGRect(x: 100, y: 100, width: 50, height: 50))]
-        #expect(HiddenApps.cover(CGPoint(x: 120, y: 120), windows) { $0 == 2 })
-        #expect(!HiddenApps.cover(CGPoint(x: 500, y: 500), windows) { $0 == 2 })
     }
 
     @Test func addressesAreFoundWhereverTheyAreShown() {

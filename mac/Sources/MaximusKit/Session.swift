@@ -47,6 +47,11 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private let input: any InputPerforming
     @ObservationIgnored private let link: any ServerLink
     @ObservationIgnored private let clock: any SessionClock
+    @ObservationIgnored private let keyboard: OwnKeyboard
+    /// Asked again before every picture and every bit of sound, because a notice may come too late.
+    @ObservationIgnored private let isTypingPassword: @MainActor () -> Bool
+    /// Shut from a stop until the person speaks again.
+    @ObservationIgnored private var voice = VoiceGate()
     @ObservationIgnored private var waiting: [CoreEvent] = []
     @ObservationIgnored private var isHandling = false
     @ObservationIgnored private var isSpeaking = false
@@ -63,6 +68,11 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// The check behind the question on the screen.
     @ObservationIgnored private var asked: TargetCheck?
     @ObservationIgnored private var watching = 0
+    /// How many times in a row the control or its window had changed.
+    @ObservationIgnored private var changesInARow = 0
+    /// The step that was given up because what it is about never stands still.
+    @ObservationIgnored private var leftToPerson: String?
+    static let mostChanges = 10
     /// The step the last question was about, and what it said. A core may give every card a new name.
     @ObservationIgnored private var lastQuestion: (step: String?, digest: String)?
     @ObservationIgnored private var settling = 0
@@ -73,8 +83,11 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public init(
         core: any Core, screen: any ScreenCapturing, microphone: any MicrophoneCapturing, targets: any TargetReading,
         input: any InputPerforming, link: any ServerLink, clock: any SessionClock, destination: String,
-        speed: ActionSpeed = .balanced
+        speed: ActionSpeed = .balanced, keyboard: OwnKeyboard = OwnKeyboard(),
+        isTypingPassword: @escaping @MainActor () -> Bool = { false }
     ) {
+        self.keyboard = keyboard
+        self.isTypingPassword = isTypingPassword
         self.core = core
         self.screen = screen
         mic = microphone
@@ -112,8 +125,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         transcript = ""
         note("You stopped it")
         tell(.stop)
-        // Whatever was being said belongs to the request that ended here. The rest of it opens nothing.
-        endSpeech()
+        hush()
         // If the core did not answer, everything it would have ended is ended here.
         if hasFailed { endEverything() }
     }
@@ -144,6 +156,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public func personUsed(_ source: InputSource) { tell(.userInput(source)) }
 
     public func setMicrophone(on: Bool) {
+        // Whatever the bar says, mute ends with the microphone off.
+        if on { voice.open() } else { mic.stop() }
         // Resting counts as on: it would come back by itself after the password field.
         guard on != (microphone == .on || microphone == .resting), !on || !hasFailed else { return }
         microphone = on ? (atPassword ? .resting : .on) : .off
@@ -155,6 +169,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func rest() {
         mic.stop()
         endSpeech()
+    }
+
+    /// Whatever was being said belongs to the request that ended here. The rest of it opens nothing and is not sent. The
+    /// microphone stays on, so that the person can speak again, and the bar shows that.
+    private func hush() {
+        endSpeech()
+        voice.shut()
     }
 
     private func endSpeech() {
@@ -225,7 +246,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .action(let message): tell(.action(message))
         case .say(let message): tell(.say(message))
         case .speech(let state, let text):
-            guard microphone == .on else { return }
+            // Since the stop no sound was sent, so words can only be from before it.
+            guard microphone == .on, !voice.isShut else { return }
             if state == .started {
                 clearReply()
                 isSpeaking = true
@@ -239,7 +261,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func receive(_ frame: CapturedFrame) {
-        guard isCapturing, !atPassword, !hasFailed else { return }
+        guard isCapturing, mayLookAndListen(), !hasFailed else { return }
         tell(.frame(frame.number, display: frame.display))
         if frame.display != 1 {
             sendMarked("maximus.screen", ["frame": .number(Double(frame.number)), "display": .number(Double(frame.display))])
@@ -248,8 +270,15 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func receive(samples: [Float]) {
-        guard microphone == .on, !hasFailed, bar != .offline else { return }
-        link.send(samples: samples)
+        guard microphone == .on, mayLookAndListen(), !hasFailed else { return }
+        let allowed = voice.pass(samples)
+        guard !allowed.isEmpty, bar != .offline else { return }
+        link.send(samples: allowed)
+    }
+
+    private func mayLookAndListen() -> Bool {
+        if !atPassword, isTypingPassword() { passwordField(focused: true) }
+        return !atPassword
     }
 
     /// Where the person's own pointer is, so the server can tell what "this one" means. At most 20 a second, and
@@ -260,6 +289,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let mark = restingPointer
         clock.at(now + 50) { [weak self] in
             guard let self, restingPointer == mark else { return }
+            lastPointer = clock.nowMs
             sendPointer(point, display, at: now)
         }
         guard lastPointer.map({ now >= $0 + 50 }) ?? true else { return }
@@ -268,7 +298,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func sendPointer(_ point: ScreenPoint, _ display: Int, at ms: UInt64) {
-        guard isCapturing, !atPassword, bar != .offline else { return }
+        guard isCapturing, mayLookAndListen(), bar != .offline else { return }
         sendMarked(
             "maximus.pointer",
             [
@@ -288,6 +318,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func microphoneFailed(_ reason: String) {
+        mic.stop()
         microphone = .blocked(reason)
         problem = reason
         endSpeech()
@@ -349,7 +380,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .send(let track, let payload): link.send(track: track, payload: payload)
         case .epoch(let number):
             // Every stop gives a new number, also one that the core decided on, such as Escape twice.
-            if number != epoch { endSpeech() }
+            if number != epoch { hush() }
             epoch = number
         case .wake(let at): clock.at(at) { [weak self] in self?.tell(.tick) }
         }
@@ -357,6 +388,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     private func show(_ next: Approval) {
         guard next != approval else { return }
+        if lastQuestion?.step != asked?.id { changesInARow = 0 }
         approvalChanged = lastQuestion.map { $0.step == asked?.id && $0.digest != next.digest } ?? false
         lastQuestion = (asked?.id, next.digest)
         approval = next
@@ -399,8 +431,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         }
         clock.at(clock.nowMs + delay) { [weak self] in
             guard let self, round == started else { return }
+            // Keys go to whatever has the keyboard, and that must not be Maximus's own bar. Only now and not while a
+            // question waits, because the person may be answering it with the keyboard.
+            if check.point == nil, check.app == nil { keyboard.giveUp() }
             targets.read(check) { [weak self] reading in
                 guard let self, round == started else { return }
+                let reading = check.id == leftToPerson ? ControlReading.leftAlone(check) : reading
                 checks = [check.id: check]
                 readings[check.id] = reading
                 tell(.targetChecked(id: check.id, check: check.check, reading))
@@ -417,7 +453,15 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             guard let self, watching == turn, approval != nil, let asked else { return }
             targets.read(asked) { [weak self] reading in
                 guard let self, watching == turn, approval != nil else { return }
+                // An app may build its controls anew all the time. That changes nothing on the card.
+                changesInARow = reading.words == readings[asked.id]?.words ? 0 : changesInARow + 1
                 if reading != readings[asked.id] {
+                    // A clock or a video changes the card every second, so it could never be read and answered.
+                    if changesInARow >= Self.mostChanges {
+                        changesInARow = 0
+                        leftToPerson = asked.id
+                        problem = "This window keeps changing, so Maximus cannot ask you about it. This step is left to you."
+                    }
                     readings[asked.id] = reading
                     tell(.targetChecked(id: asked.id, check: asked.check, reading))
                 }

@@ -32,7 +32,12 @@ import Observation
     }
 
     public func connect() { onEvent?(.connection(up: true)) }
-    public func disconnect() { isBusy = false }
+    public func disconnect() {
+        isBusy = false
+        forgetPicture()
+    }
+    /// It may show an app that the person has hidden since.
+    public func forgetPicture() { picture = nil }
 
     private func run(_ step: TryOutStep) {
         guard !isBusy else { return }
@@ -43,6 +48,9 @@ import Observation
         case .listen: listen()
         case .read, .circle, .press:
             outcome = "Put the pointer over a control in another app..."
+            after(3000) { $0.aim(step) }
+        case .type:
+            outcome = "Click in an empty document in another app..."
             after(3000) { $0.aim(step) }
         }
     }
@@ -68,31 +76,36 @@ import Observation
     }
 
     private func aim(_ step: TryOutStep) {
-        guard let point = pointer() else { return end("The pointer is not on the main display.") }
+        let point = step == .type ? nil : pointer()
+        guard step == .type || point != nil else { return end("The pointer is not on the main display.") }
         let check = TargetCheck(id: "try", display: 1, point: point, target: nil)
         reader.read(check) { [weak self] reading in
             guard let self else { return }
             let at = reading.at
+            guard at != .hidden else { return end("You hid that app, so Maximus stays out of it.") }
             guard at.found else { return end("No control could be read there. Is Accessibility allowed?") }
             let part = reading.browserUI == true ? " (part of the browser itself)" : ""
             let name = "“\(at.label)”, \(at.role), in \(at.app)\(part)"
             guard step != .read else { return end(name + (at.secure == false ? "" : ". It counts as secret, so it is left to you")) }
-            send(state: "working", title: step == .press ? "Pressing \(at.label)" : "Showing \(at.label)")
+            send(state: "working", title: step == .press ? "Pressing \(at.label)" : step == .type ? "Typing" : "Showing \(at.label)")
             action = UUID().uuidString
             var fields: [String: JSONValue] = [
-                "id": .string(action), "frame": .number(Double(lastFrame)), "display": 1, "x": .number(point.x),
-                "y": .number(point.y), "ask": .number(Double(ask)),
+                "id": .string(action), "frame": .number(Double(lastFrame)), "display": 1, "ask": .number(Double(ask)),
             ]
-            if step == .press {
-                fields["kind"] = "click"
-                fields["target"] = Target(label: at.label, role: at.role).json
-            } else {
-                fields.merge(["kind": "circle", "w": 60, "h": 60, "text": .string(at.label)]) { $1 }
+            if let point { fields.merge(["x": .number(point.x), "y": .number(point.y)]) { $1 } }
+            let target = Target(label: at.label, role: at.role).json
+            switch step {
+            case .press: fields.merge(["kind": "click", "target": target]) { $1 }
+            case .type: fields.merge(["kind": "type", "text": .string(Self.typed), "target": target]) { $1 }
+            default: fields.merge(["kind": "circle", "w": 60, "h": 60, "text": .string(at.label)]) { $1 }
             }
             outcome = "Asked the core about \(name)."
             onEvent?(.action(marked(fields)))
         }
     }
+
+    /// Long enough to notice where it goes, and to press Stop.
+    static let typed = String(repeating: "Maximus typed this to try it out. ", count: 20)
 
     /// Closes the request too, so the screen is not left on.
     private func end(_ words: String) {
@@ -124,6 +137,7 @@ import Observation
             end("The core's answer: \(payload["status"]?.string ?? "none").")
         case "maximus.control" where payload["event"] == "stop":
             session?.setMicrophone(on: false)
+            forgetPicture()
             end("Stopped.")
         case "maximus.control" where payload["event"] == "asked": ask = payload["ask"]?.int ?? ask
         case "maximus.typed":

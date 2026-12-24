@@ -10,6 +10,8 @@ public enum InputStep: Sendable, Equatable {
     case press(MouseButton, CGPoint, clicks: Int)
     case release(MouseButton, CGPoint, clicks: Int)
     case drag(CGPoint)
+    /// Only for letting go of a right press.
+    case rightDrag(CGPoint)
     case scroll(at: CGPoint, dx: Double, dy: Double)
     case keyDown(CGKeyCode, CGEventFlags)
     case keyUp(CGKeyCode, CGEventFlags)
@@ -25,6 +27,18 @@ public enum InputPlanError: Error, Equatable {
 
 /// Turns an action into steps. Pure, so that it can be tested without touching the computer.
 public enum InputPlan {
+    static let escape: CGKeyCode = 53
+
+    /// Where a press is let go when it must not count: on the edge of the display, straight above if possible. Menus only
+    /// open when the button goes down, and a page does not take a mouse that comes up outside its window for a click.
+    static func away(from point: CGPoint, on display: CGRect, isCovered: (CGPoint) -> Bool = { _ in false }) -> CGPoint {
+        let side = display.minY + display.height * 0.3
+        // The menu bar itself is at the top. Never the bottom, where the Dock and its Trash usually are.
+        let top = point.y - display.minY > 60 ? [CGPoint(x: point.x, y: display.minY)] : []
+        let places = top + [CGPoint(x: display.maxX - 1, y: side), CGPoint(x: display.minX, y: side)]
+        return places.first { !isCovered($0) } ?? places[0]
+    }
+
     static func steps(for action: Action, on display: CGRect, keys: KeyLayout = .ansi) throws -> [InputStep] {
         func place(_ point: ScreenPoint?) throws -> CGPoint {
             guard let point else { throw InputPlanError.notInput(action.kind.rawValue) }

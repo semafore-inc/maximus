@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     private let options: Options
     private let model: AppModel
+    private let keyboard: KeyboardKeeper
     private var bar: BarWindow?
     private var overlay: ScreenOverlay?
     private var windows: [String: NSWindow] = [:]
@@ -22,18 +23,17 @@ import SwiftUI
     init(options: Options) {
         self.options = options
         let isDemo = options.isDemoRun
-        // `hidden` is read at every picture, so a change in Settings counts at once.
-        let box = ModelBox()
+        let keyboard = KeyboardKeeper()
+        self.keyboard = keyboard
         model = AppModel(
             store: isDemo ? MemorySettings() : SavedSettings(),
             permissions: isDemo ? FakePermissions() : SystemPermissions(), clock: SystemClock(),
             answersForPerson: options.autoplay,
             liveObstacle: isDemo ? "This is a demo run, so it only has the practice window." : nil
         ) { settings in
-            let live = try Live(settings: settings) { Set(box.model?.settings.hiddenApps ?? settings.hiddenApps) }
-            return LiveComputer(session: live.session, tryOut: live.link, start: live.start, end: live.end)
+            let live = try Live(settings: settings, keyboard: keyboard.keyboard)
+            return LiveComputer(session: live.session, tryOut: live.link, start: live.start, end: live.end, hide: live.hide)
         }
-        box.model = model
         super.init()
     }
 
@@ -170,5 +170,3 @@ import SwiftUI
         }
     }
 }
-
-@MainActor private final class ModelBox { weak var model: AppModel? }

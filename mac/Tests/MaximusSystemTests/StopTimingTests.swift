@@ -101,6 +101,28 @@ private final class TimedEvents: EventPosting, @unchecked Sendable {
         return (Double(max(last, returned) - start) / 1_000_000, last > returned)
     }
 
+    /// Calling off a drag or a press takes a few events more than letting go. They have to fit in the same time.
+    @Test(arguments: ["drag", "click", "right_click"]) func aHeldButtonIsLetGoInTime(_ kind: String) async throws {
+        var slow = Double.infinity
+        for _ in 1...3 where slow >= Self.limitMs {
+            let (mac, events) = (FakeMac(), TimedEvents())
+            let input = RealInput(events: events, around: mac.surroundings) { _ in CGRect(x: 0, y: 0, width: 1000, height: 1000) }
+            let action = try Action(.object([
+                "epoch": 1, "task": "t", "rev": 1, "id": "a", "frame": 1, "display": 1, "kind": .string(kind), "x": 100, "y": 100, "x2": 900, "y2": 900,
+            ]))
+            var outcome: Outcome?
+            input.perform(action, expecting: mac.now.reading) { outcome = $0 }
+            while events.all.isEmpty { usleep(200) }
+            let start = DispatchTime.now().uptimeNanoseconds
+            input.releaseAll()
+            slow = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+            let count = events.all.count
+            try await Task.sleep(for: .milliseconds(60))
+            #expect(events.all.count == count && outcome == .cut(partial: true))
+        }
+        #expect(slow < Self.limitMs)
+    }
+
     @Test(arguments: Way.allCases) func longTypingEndsWithinFiftyMilliseconds(_ way: Way) async throws {
         var slow = Double.infinity
         // The Mac may be busy with something else, so a slow round is repeated before it counts.

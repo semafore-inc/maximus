@@ -81,6 +81,9 @@ public struct Approval: Sendable, Equatable, Identifiable {
         self.summary = summary
         self.details = details
     }
+
+    /// As the card shows them: warnings first, and the rest in the core's order.
+    public var rows: [Detail] { details.filter(\.isWarning) + details.filter { !$0.isWarning } }
 }
 
 public struct TargetCheck: Sendable, Equatable, Identifiable {

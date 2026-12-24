@@ -11,11 +11,14 @@ import Testing
 final class FakeMac: @unchecked Sendable {
     private let lock = NSLock()
     private var state = State()
+    /// A made-up control number in a made-up app.
+    static func field(_ number: Int, process: Int32 = 100) -> ControlIdentity { ControlIdentity(process: process, element: number) }
     struct State {
-        var reading = ControlReading(at: Place(found: true, label: "Notes", role: "text area", secure: false, app: "Notes", bundle: "com.example.notes"))
+        var reading = ControlReading(at: Place(found: true, label: "Notes", role: "text area", secure: false, app: "Notes", bundle: "com.example.notes"), identity: FakeMac.field(1))
         var isSecureInputOn = false
         /// Nothing when the app does not say.
         var focus: Int? = 1
+        var isCovered = false
         var app: URL?
         var openError: (any Error)?
         var opened: [URL] = []
@@ -27,12 +30,13 @@ final class FakeMac: @unchecked Sendable {
     var now: State { lock.withLock { state } }
     func change(_ change: @Sendable (inout State) -> Void) { lock.withLock { change(&state) } }
 
+    let keyboard = OwnKeyboard()
+
     var surroundings: Surroundings {
         Surroundings(
             isSecureInputOn: { self.now.isSecureInputOn }, read: { _, _ in self.now.reading },
-            holdFocus: {
-                Surroundings.focusCheck({ if let focus = self.now.focus { focus } else { throw NoAnswer() } }, isSame: ==)
-            },
+            focus: { if let focus = self.now.focus { FakeMac.field(focus) } else { throw NoAnswer() } },
+            isCovered: { _, _ in self.now.isCovered }, keyboard: keyboard,
             pointer: { CGPoint(x: 7, y: 9) }, putPointerBack: { point in self.change { $0.putBack.append(point) } },
             findApp: { _, _ in self.now.app },
             openApp: { url, done in
@@ -98,18 +102,83 @@ final class FakeMac: @unchecked Sendable {
         #expect(events.steps.isEmpty)
     }
 
-    @Test func nothingHavingTheKeyboardIsKnownToo() throws {
-        let mac = FakeMac()
-        let held = Surroundings.focusCheck({ mac.now.focus }, isSame: ==)
-        let check = try #require(held)
-        #expect(check())
-        mac.change { $0.focus = nil }
-        #expect(!check(), "a field had it")
-        let empty = Surroundings.focusCheck({ mac.now.focus }, isSame: ==)
-        let none = try #require(empty)
-        #expect(none())
-        mac.change { $0.focus = 3 }
-        #expect(!none(), "a field has it now")
+    @Test func aHiddenAppGetsNothing() async throws {
+        let notes = mac.now.reading
+        mac.change { $0.reading = .hidden }
+        #expect(try await act(click, expecting: notes) == .failed("the control changed"), "hidden since the check")
+        let key: [String: JSONValue] = ["kind": "key", "keys": ["left"]]
+        #expect(try await act(key, expecting: .hidden) == .failed("the control changed"), "even if the core had agreed")
+        mac.change { $0.reading = ControlReading(at: notes.at, to: .hidden, identity: notes.identity) }
+        #expect(try await act(["kind": "drag", "x": 0, "y": 0, "x2": 100, "y2": 100]) == .failed("the control changed"))
+        #expect(events.steps.isEmpty)
+    }
+
+    @Test func aDragIsCalledOffIfAHiddenAppOpensWhereItWouldEnd() async throws {
+        events.onPost = { [mac] count in if count == 5 { mac.change { $0.isCovered = true } } }
+        #expect(try await act(["kind": "drag", "x": 0, "y": 0, "x2": 100, "y2": 100]) == .cut(partial: true))
+        #expect(events.steps.suffix(4) == [.keyDown(53, []), .keyUp(53, []), .drag(.zero), .release(.left, .zero, clicks: 1)])
+    }
+
+    @Test func aScrollIsCheckedOnceMoreToo() async throws {
+        events.onPost = { [mac] _ in mac.change { $0.isCovered = true } }
+        #expect(try await act(["kind": "scroll", "x": 5, "y": 5, "dx": 0, "dy": 100]) == .cut(partial: true))
+        #expect(events.steps == [.move(CGPoint(x: 5, y: 5))])
+    }
+
+    @Test func aCutDragFromAButtonNeverComesBackToIt() async throws {
+        mac.change { $0.reading.at.role = "button" }
+        events.onPost = { [mac] count in if count == 5 { mac.change { $0.isCovered = true } } }
+        #expect(try await act(["kind": "drag", "x": 500, "y": 500, "x2": 900, "y2": 900]) == .cut(partial: true))
+        #expect(!events.steps.contains(.release(.left, CGPoint(x: 500, y: 500), clicks: 1)))
+    }
+
+    @Test func aControlThatOnlyLooksTheSameIsAnotherOne() async throws {
+        let first = mac.now.reading
+        mac.change { $0.reading.identity = FakeMac.field(2) }
+        #expect(try await act(click, expecting: first) == .failed("the control changed"))
+        mac.change { $0.reading.identity = nil }
+        #expect(try await act(click) == .failed("the control changed"), "which one it is was never known")
+        #expect(events.steps.isEmpty)
+    }
+
+    /// Return or Command and S with nothing focused still go to one app, and it has to be the same one.
+    @Test func keysGoOnlyToTheAppThatWasInFront() async throws {
+        let key: [String: JSONValue] = ["kind": "key", "keys": ["left"]]
+        let front = ControlReading(at: Place(found: false, app: "Notes", bundle: "com.example.notes"), identity: FakeMac.field(1))
+        mac.change { $0.reading = front }
+        #expect(try await act(key) == .done)
+        let sent = events.steps.count
+        mac.change { $0.reading.identity = FakeMac.field(1, process: 200) }
+        #expect(try await act(key, expecting: front) == .failed("the control changed"))
+        mac.change { $0.reading = front }
+        mac.change { $0.focus = 9 }
+        #expect(try await act(key, expecting: front) == .failed("the control changed"), "it changed while it was read")
+        #expect(try await act(key, expecting: .nothing) == .failed("the control changed"), "nobody knew where they would go")
+        #expect(events.steps.count == sent)
+    }
+
+    @Test func maximusNeverTypesIntoItself() async throws {
+        let type: [String: JSONValue] = ["kind": "type", "text": .string(String(repeating: "word ", count: 200))]
+        mac.keyboard.isHeld = true
+        #expect(try await act(type) == .failed("Maximus itself has the keyboard"))
+        #expect(events.steps.isEmpty)
+        #expect(try await act(click) == .done, "a click does not go to the keyboard's window")
+        var asked = 0
+        mac.keyboard.onGiveUp = { [mac] in
+            asked += 1
+            mac.keyboard.isHeld = false
+        }
+        #expect(try await act(["kind": "type", "text": "Hi"]) == .done)
+        #expect(asked == 1 && events.steps.last == .text("Hi"))
+
+        let before = events.steps.count
+        events.onPost = { [mac] in if $0 == before + 3 { mac.keyboard.isHeld = true } }
+        #expect(try await act(type) == .cut(partial: true), "the bar took it half way")
+        #expect(events.steps.count == before + 3)
+        mac.keyboard.isHeld = false
+        let last = events.steps.count
+        events.onPost = { [mac] in if $0 == last + 1 { mac.keyboard.isHeld = true } }
+        #expect(try await act(["kind": "type", "text": "Hi"]) == .cut(partial: true), "never called done")
     }
 
     @Test func thePointerIsNotPutBackAfterStop() async {
@@ -165,7 +234,9 @@ final class FakeMac: @unchecked Sendable {
     /// The real watcher is never started. Made events are handed to it.
     @Test func thePersonsInputIsNoticedAndMaximussOwnIsNot() throws {
         var (notices, points): ([PersonWatcher.Notice], [CGPoint]) = ([], [])
-        let watcher = PersonWatcher(onNotice: { notices.append($0) }, onPointer: { points.append($0) }, onPassword: { _ in })
+        let watcher = PersonWatcher(
+            password: PasswordWatch(isSecureInputOn: { false }, isPasswordFocused: { $0(false) }, onPassword: { _ in }),
+            onNotice: { notices.append($0) }, onPointer: { points.append($0) })
         func move(_ x: Double) throws -> CGEvent {
             try #require(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: x, y: 0), mouseButton: .left))
         }
@@ -182,6 +253,6 @@ final class FakeMac: @unchecked Sendable {
     }
 
     @Test func theLiveModeNeedsThePersonsSetting() {
-        #expect(throws: LiveError.notTurnedOn) { try Live(settings: AppSettings()) { [] } }
+        #expect(throws: LiveError.notTurnedOn) { try Live(settings: AppSettings(), keyboard: OwnKeyboard()) }
     }
 }

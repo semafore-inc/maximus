@@ -171,7 +171,8 @@ final class Receiver: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     let queue = DispatchQueue(label: "maximus.screen", qos: .userInitiated)
     private let received: @MainActor (CGImage, [CGRect]) -> Void
     private let failed: @MainActor (String) -> Void
-    private let context = CIContext()
+    /// Keeps nothing of a picture once it is made.
+    private let context = CIContext(options: [.cacheIntermediates: false])
 
     init(
         received: @escaping @MainActor (CGImage, [CGRect]) -> Void, failed: @escaping @MainActor (String) -> Void

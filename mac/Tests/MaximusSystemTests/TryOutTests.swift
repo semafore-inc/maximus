@@ -36,6 +36,12 @@ import Testing
         clock.advance(by: 3100)
         #expect(link.outcome.hasPrefix("2 pictures") && link.picture != nil)
         #expect(!link.isBusy && !session.isCapturing && !screen.isOn)
+        link.forgetPicture()
+        #expect(link.picture == nil, "an app in it was hidden")
+        press(.look)
+        #expect(link.picture != nil)
+        session.stop()
+        #expect(link.picture == nil && link.outcome == "Stopped.")
     }
 
     @Test func listeningCountsSamplesAndThenMutes() {
@@ -61,6 +67,25 @@ import Testing
         clock.advance(by: 6000)
         #expect(world.chart == .bar && link.outcome == "The core's answer: done.")
         #expect(!session.isCapturing)
+    }
+
+    @Test func typingGoesThroughTheCoreIntoWhatHasTheKeyboard() {
+        world.press("notes")
+        press(.type)
+        #expect(link.outcome.contains("empty document"))
+        clock.advance(by: 20_000)
+        #expect(world.text["notes"]?.hasSuffix(TryOutLink.typed) == true && link.outcome == "The core's answer: done.")
+    }
+
+    private final class HiddenOnly: TargetReading {
+        func read(_ check: TargetCheck, reply: @escaping @MainActor (ControlReading) -> Void) { reply(.hidden) }
+    }
+
+    @Test func aHiddenAppIsNotNamed() {
+        let link = TryOutLink(reader: HiddenOnly(), clock: clock) { ScreenPoint(x: 1, y: 1) }
+        link.send(track: "maximus.typed", payload: ["text": .string(TryOutStep.read.words)])
+        clock.advance(by: 3100)
+        #expect(link.outcome == "You hid that app, so Maximus stays out of it.")
     }
 
     @Test func circlingDrawsAndLeavesTheControlAlone() {

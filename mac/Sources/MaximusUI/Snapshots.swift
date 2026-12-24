@@ -76,6 +76,16 @@ import SwiftUI
 
     private func drawings(_ dark: Bool) -> [(name: String, image: NSImage)] {
         let bars = Self.moments.map { ("bar-\($0.state)", bar(Self.model(at: $0.state, in: $0.chapter), dark)) }
+        let partly = Approval(
+            id: "a", digest: "d", summary: "Click “Send” in Mail?",
+            details: [Detail("App", "Mail"), Detail("Control", "Send"), .notAllRead, Detail("Subject", "Spring")])
+        let stopped = Self.model()
+        stopped.session.setMicrophone(on: true)
+        stopped.session.stop()
+        let extra = [
+            ("approval-not-all-read", draw(ApprovalCard(approval: partly) { _ in }.frame(width: 420).background(Look.card), nil, dark)),
+            ("bar-stopped-microphone-on", bar(stopped, dark)),
+        ]
         let larger = [("bar-review-larger-text", bar(Self.model(at: .review, in: "email", size: .larger), dark))]
         let setup = SetupStep.allCases.map { step in
             ("setup-\(step)", draw(SetupView(model: Self.model(), step: step) {}, NSSize(width: 680, height: 420), dark))
@@ -88,7 +98,7 @@ import SwiftUI
             if chapter == nil { model.demo?.world.press("tab-Sign in") }
             return ("practice-\(name)", draw(PracticeView(model: model), NSSize(width: 980, height: 700), dark))
         }
-        return (bars + larger + setup + settings + practice).compactMap { name, image in image.map { (name, $0) } }
+        return (bars + extra + larger + setup + settings + practice).compactMap { name, image in image.map { (name, $0) } }
     }
 
     /// Each state, and a chapter that reaches it.

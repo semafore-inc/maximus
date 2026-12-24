@@ -78,7 +78,7 @@ public struct SettingsView: View {
                 Button(app.name) { model.change { $0.hiddenApps.append(app.id) } }
             }
         }
-        Text("Hidden apps are left out of every picture before it is made.").font(.callout).foregroundStyle(.secondary)
+        Text("Hidden apps are left out of every picture before it is made. Maximus does not read them, click in them or type into them.").font(.callout).foregroundStyle(.secondary)
     }
 
     private var runningApps: [(id: String, name: String)] {
@@ -120,7 +120,7 @@ struct TryOutView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Try each part").font(.headline)
-            Text("For the last three, put the pointer over a control in another app. Maximus waits 3 seconds first.")
+            Text("The last four wait 3 seconds. Use them to put the pointer over a control in another app, or to click in an empty document.")
                 .font(.callout).foregroundStyle(.secondary)
             ForEach(TryOutStep.allCases) { step in
                 Button(step.words) { ask(step) }.disabled(tryOut.isBusy)

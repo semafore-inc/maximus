@@ -9,10 +9,13 @@ import Observation
     public let tryOut: any TryingOut
     public let start: @MainActor () -> Void
     public let end: @MainActor () -> Void
+    /// The person changed which apps are hidden.
+    public let hide: @MainActor (Set<String>) -> Void
     public init(
         session: Session, tryOut: any TryingOut, start: @escaping @MainActor () -> Void,
-        end: @escaping @MainActor () -> Void
+        end: @escaping @MainActor () -> Void, hide: @escaping @MainActor (Set<String>) -> Void = { _ in }
     ) {
+        self.hide = hide
         self.session = session
         self.tryOut = tryOut
         self.start = start
@@ -74,6 +77,8 @@ import Observation
         guard next != settings else { return }
         let old = settings
         settings = next
+        // First of all, so that nothing more is read from it.
+        if old.hiddenApps != next.hiddenApps { live?.hide(Set(next.hiddenApps)) }
         store.save(next)
         // The practice window keeps its own slow pace, so that the story can be followed.
         if live != nil { session.apply(next) }

@@ -171,6 +171,9 @@ import Observation
         isStopStep = false
     }
 
+    /// The person begins to speak. After a stop, the session waits for sound before it takes any words.
+    @ObservationIgnored public var onSpeak: (() -> Void)?
+
     /// So a scripted yes is never given before the question is on the screen.
     @ObservationIgnored public var isAsking: () -> Bool = { false }
 
@@ -181,6 +184,7 @@ import Observation
         let words = text.split(separator: " ").map(String.init)
         let started = run
         isSpeaking = true
+        onSpeak?()
         onEvent?(.speech(.started, text: ""))
         for index in words.indices {
             clock.at(clock.nowMs + overMs * UInt64(index + 1) / UInt64(words.count)) { [weak self] in

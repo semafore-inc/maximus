@@ -254,9 +254,13 @@ public struct ApprovalCard: View {
         return ScrollViewReader { scroller in
             ScrollView {
                 Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 4) {
-                    ForEach(Array(approval.details.enumerated()), id: \.offset) { _, detail in
+                    ForEach(Array(approval.rows.enumerated()), id: \.offset) { _, detail in
                         GridRow {
-                            Text(detail.name).foregroundStyle(Look.quiet)
+                            if detail.isWarning {
+                                Label(detail.name, systemImage: "exclamationmark.triangle.fill").fontWeight(.semibold).labelStyle(TightLabel())
+                            } else {
+                                Text(detail.name).foregroundStyle(Look.quiet)
+                            }
                             Text(detail.value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }

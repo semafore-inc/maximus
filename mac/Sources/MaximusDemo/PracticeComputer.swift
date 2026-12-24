@@ -119,4 +119,10 @@ import MaximusKit
     public init() {}
     public func start() { isOn = true }
     public func stop() { isOn = false }
+
+    /// Made-up sound: a moment of quiet and then a loud hum, as when someone begins to speak.
+    public static let newSpeech = [Float](repeating: 0, count: 9600) + hum(3200)
+    public static func hum(_ count: Int, loudness: Float = 0.3) -> [Float] { (0..<count).map { $0 % 40 < 20 ? loudness : -loudness } }
+
+    public func hear(_ samples: [Float] = newSpeech) { if isOn { onSamples?(samples) } }
 }

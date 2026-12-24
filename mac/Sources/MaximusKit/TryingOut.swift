@@ -1,7 +1,7 @@
 import CoreGraphics
 
 public enum TryOutStep: String, CaseIterable, Sendable, Identifiable {
-    case look, listen, read, circle, press
+    case look, listen, read, circle, press, type
     public var id: String { rawValue }
     public var words: String {
         switch self {
@@ -10,6 +10,7 @@ public enum TryOutStep: String, CaseIterable, Sendable, Identifiable {
         case .read: "Name the control under my pointer"
         case .circle: "Circle the control under my pointer"
         case .press: "Press the control under my pointer"
+        case .type: "Type into a scratch document"
         }
     }
 }
