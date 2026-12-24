@@ -34,7 +34,7 @@ let package = Package(
             name: "MaximusApp",
             dependencies: ["MaximusKit", "MaximusStandIn", "MaximusRustCore", "MaximusSystem", "MaximusDemo", "MaximusUI"]
         ),
-        .testTarget(name: "MaximusKitTests", dependencies: ["MaximusKit", "MaximusStandIn", "MaximusDemo"]),
+        .testTarget(name: "MaximusKitTests", dependencies: ["MaximusKit", "MaximusStandIn", "MaximusDemo", "MaximusRustCore"]),
         .testTarget(name: "MaximusStandInTests", dependencies: ["MaximusStandIn", "MaximusRustCore"]),
         .testTarget(name: "MaximusSystemTests", dependencies: ["MaximusSystem"]),
         .testTarget(name: "MaximusDemoTests", dependencies: ["MaximusDemo", "MaximusStandIn"]),
