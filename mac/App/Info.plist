@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleExecutable</key><string>Maximus</string>
+  <!-- A build that is not signed by a developer has a name of its own, so that macOS never mixes up its permissions with
+       those of the released app. scripts/release/sign.sh gives the released app its name. -->
+  <key>CFBundleIdentifier</key><string>inc.semafore.maximus.dev</string>
+  <key>CFBundleIconFile</key><string>Maximus</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>Maximus</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <!-- Both come from the VERSION file. -->
+  <key>CFBundleShortVersionString</key><string>0</string>
+  <key>CFBundleVersion</key><string>0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>Maximus is open source, under the Apache License 2.0.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>So that Maximus can reach your own server, if you choose one on your home or office network.</string>
+  <key>NSMicrophoneUsageDescription</key><string>So that you can talk to Maximus. It listens only while the bar says “Mic on”. What you say goes only to the server that you chose.</string>
+</dict>
+</plist>

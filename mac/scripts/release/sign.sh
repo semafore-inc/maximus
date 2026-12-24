@@ -1,0 +1,64 @@
+# Part of release.sh. Gives the app its name and its signature, and has Apple check it.
+
+updater="Contents/Frameworks/Sparkle.framework"
+
+# From the inside out, because each signature covers the ones within. Not --deep, which would give the same rights to all.
+sign_parts() { # <app> <options for all...>
+  target="$1"
+  shift
+  codesign --force "$@" "$target/$updater/Versions/B/Autoupdate"
+  codesign --force "$@" "$target/$updater/Versions/B/Updater.app"
+  codesign --force "$@" "$target/$updater"
+  codesign --force "$@" --entitlements "$here/App/Maximus.entitlements" "$target"
+}
+
+check_parts() {
+  # Such a name could hide a program from the list below.
+  [ -z "$(find "$1" -name '*[:[:cntrl:]]*' -print)" ] || fail "the app holds a file with a colon or a line break in its name"
+  found="$(cd "$1" && find . -type f -exec file {} + | sed -n 's/^\.\/\([^:]*\):.*Mach-O.*$/\1/p' | sed 's/ (for architecture .*$//' | sort -u)"
+  known="Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate
+Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle
+Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/MacOS/Updater
+Contents/MacOS/Maximus"
+  [ "$found" = "$known" ] || fail "the app must hold these programs:
+$known
+but it holds:
+$found"
+}
+
+prepare_release() { # <app>
+  info="$1/Contents/Info.plist"
+  # macOS ties the permissions to this name and to the team in the certificate. Changing either one loses them.
+  plutil -replace CFBundleIdentifier -string inc.semafore.maximus "$info"
+  plutil -replace SUFeedURL -string "$repository/releases/latest/download/appcast.xml" "$info"
+  plutil -replace SUPublicEDKey -string "$update_public_key" "$info"
+  for key in SUEnableAutomaticChecks SUVerifyUpdateBeforeExtraction SURequireSignedFeed SURequireFeedBundleIdentifier; do
+    plutil -replace "$key" -bool true "$info"
+  done
+  # Every update waits for a press by the person, and nothing about their Mac is sent.
+  for key in SUAllowsAutomaticUpdates SUAutomaticallyUpdate SUAllowsPackageUpdates SUEnableSystemProfiling SUShowReleaseNotes; do
+    plutil -replace "$key" -bool false "$info"
+  done
+}
+
+check_signature() { # <app>
+  codesign --verify --strict --deep "$1"
+  requirement="$(codesign -d -r- "$1" 2>&1)"
+  case "$requirement" in
+    *'identifier "inc.semafore.maximus"'*'certificate leaf[subject.OU]'*) ;;
+    *) fail "with this signature, an update would lose the permissions that people gave: $requirement" ;;
+  esac
+}
+
+notarise() { # <file to send> <what gets the ticket>
+  answer="$(xcrun notarytool submit "$1" --keychain-profile maximus --keychain "$keychain" --wait --timeout 1h --output-format json)" \
+    || fail "Apple's notary service did not answer"
+  status="$(printf '%s' "$answer" | plutil -extract status raw - 2>/dev/null || true)"
+  if [ "$status" != Accepted ]; then
+    id="$(printf '%s' "$answer" | plutil -extract id raw - 2>/dev/null || true)"
+    xcrun notarytool log "$id" --keychain-profile maximus --keychain "$keychain" >&2 || true
+    fail "Apple did not accept it: ${status:-no status}"
+  fi
+  xcrun stapler staple "$2"
+  xcrun stapler validate "$2"
+}
