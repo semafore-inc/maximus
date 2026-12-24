@@ -35,6 +35,11 @@ struct Witness {
     asked_at: u64,
     silence: u64,
     finished: Option<u64>,
+    /// A task may be unfinished, so noise and a missing answer need not close the request.
+    maybe_busy: bool,
+    maybe_reopens: bool,
+    /// When the connection was lost, or when the person last asked since.
+    gone_since: u64,
     /// After a server forgot, its old task no longer counts.
     forgot: bool,
     question: bool,
@@ -70,10 +75,13 @@ impl Witness {
 
     fn ask_for_something(&mut self) {
         self.ask += 1;
-        if !self.open {
-            self.opened = self.ask;
+        if self.open {
+            let latest = if self.maybe_reopens { 0 } else { LONGEST_SILENCE - ANSWER_WAIT };
+            self.silence = self.silence.min(latest);
+        } else {
+            (self.opened, self.silence, self.maybe_busy) = (self.ask, 0, false);
         }
-        (self.open, self.answered, self.asked_at, self.silence) = (true, false, self.now, 0);
+        (self.open, self.answered, self.asked_at, self.gone_since) = (true, false, self.now, self.now);
         self.fresh = (!self.offline).then_some(self.ask);
     }
 
@@ -84,7 +92,7 @@ impl Witness {
 
     fn lose(&mut self) {
         (self.offline, self.fresh, self.takeover, self.question) = (true, None, false, false);
-        self.frame = 0;
+        (self.frame, self.gone_since) = (0, self.now);
     }
 
     fn is_about_this(&self, message: &Value) -> bool {
@@ -101,11 +109,13 @@ impl Witness {
         }
         self.now = now;
         let name = event["event"].as_str().unwrap_or_default();
-        if name != "connection" && !self.offline {
-            let unanswered = !self.speaking && !self.answered && now >= self.asked_at + ANSWER_WAIT;
-            if unanswered || (!self.may_be_silent() && self.silence >= LONGEST_SILENCE) {
-                self.open = false;
-            }
+        let overdue = !self.offline && !self.speaking && now >= self.asked_at + ANSWER_WAIT;
+        let unanswered = overdue && !self.answered && !self.maybe_busy && name != "connection";
+        // It may have closed just before this event opens it again, and the silence then starts anew.
+        // After a server forgot, the core may also have turned down what looked like an answer.
+        self.maybe_reopens = overdue && (self.forgot || !self.answered);
+        if unanswered || (!self.may_be_silent() && self.silence >= LONGEST_SILENCE) {
+            self.open = false;
         }
         match name {
             "stop" => (self.open, self.speaking, self.forgot, self.last_input) = (false, false, false, None),
@@ -123,6 +133,7 @@ impl Witness {
                     self.lose();
                 }
                 if event["up"] == true {
+                    self.open &= !self.offline || now <= self.gone_since + LONGEST_SILENCE;
                     (self.offline, self.linked, self.silence, self.asked_at) = (false, true, 0, now);
                 }
             }
@@ -135,7 +146,7 @@ impl Witness {
             "action" if !self.offline => {
                 let message = &event["message"];
                 if self.is_about_this(message) {
-                    self.silence = 0;
+                    (self.silence, self.maybe_busy) = (0, true);
                 }
                 let id = message["id"].as_str().unwrap().to_owned();
                 self.proposed.entry(id).or_insert(message["ask"].as_u64());
@@ -163,7 +174,6 @@ impl Witness {
                 self.ask_for_something();
                 self.speak();
             }
-            "partial" if !self.speaking => self.speak(),
             "ended" => {
                 self.speaking = false;
                 if !self.answered {
@@ -180,17 +190,20 @@ impl Witness {
             return;
         }
         self.silence = 0;
+        let state = message["state"].as_str().unwrap();
+        self.maybe_busy |= ["working", "asking"].contains(&state);
+        let ends = ["done", "failed", "ignored"].contains(&state);
+        if !ends {
+            // A task that goes on keeps the request open, even one for an earlier part of it.
+            self.finished = None;
+        }
         if message["ask"] != self.ask {
             return;
         }
-        let state = message["state"].as_str().unwrap();
-        let ends = ["done", "failed", "ignored"].contains(&state);
         self.answered |= state != "listening";
         // The newest version of the task is 3, so that one always counts.
-        let counts = message["rev"] == 3 && !self.forgot;
-        if !ends {
-            self.finished = None;
-        } else if counts {
+        let counts = if state == "ignored" { !self.maybe_busy } else { message["rev"] == 3 && !self.forgot };
+        if ends && counts {
             self.finished = Some(self.ask);
             self.open &= self.speaking;
         }
@@ -234,6 +247,8 @@ impl Witness {
                 }
                 "capture" => {
                     self.seeing = effect["on"] == true;
+                    // The core closed it for a reason that the witness could not be sure of.
+                    self.open &= self.seeing || self.offline;
                 }
                 _ => {}
             }

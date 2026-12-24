@@ -34,19 +34,32 @@ fixtures in the same change. Ignore unknown fields. Refuse unknown action kinds.
   The core ignores a task without `ask`, with one from before the open request, or with one it never sent. It answers
   such an action with `stale`. Late work from a request that closed therefore never runs under the next one.
 - The server sends `done`, `failed` or `ignored` only after it has heard that request to the end.
+- A task is **unfinished** from `working` or `asking` until it is `done` or `failed`, and while one of its actions has not
+  ended.
+
+`ignored` answers only its own `ask`, whatever `task` it names. An unfinished task that began with an earlier `ask` goes
+on, and the request stays open. The server then keeps reporting that task under its own `ask`. A noise while Maximus works
+therefore stops nothing, and an approval that is showing stays.
 
 It closes, and the core sends `capture` off:
 
 - With Stop.
-- When a task is `done`, `failed` or `ignored` and its `ask` is the newest one. While the person is speaking, the core
-  holds this until they stop. With an older `ask`, the core ignores the message.
+- When a task is `done` or `failed` and its `ask` is the newest one that was not `ignored`. While the person is speaking,
+  the core holds this until they stop. With an older `ask`, it changes nothing yet. It counts once every newer `ask` was
+  `ignored`. The core forgets a `done` or `failed` that it holds when `rev` goes up or the task goes on.
+- When the newest `ask` is `ignored` and no earlier task is unfinished. The core also holds this while the person is
+  speaking.
 - When the server has not answered the newest `ask` within `request_wait_ms`, counted from when the person finished
-  speaking or typing. Any `state` except `listening` is an answer. The screen is not left on because of a noise or a
-  silent server.
+  speaking or typing, and no task is unfinished. Any `state` except `listening` is an answer. The screen is not left on
+  because of a noise or a silent server.
 - When the server has been silent for `request_idle_ms`. Silence ends with any `maximus.task` or `maximus.action` for the
   open request, any `maximus.say` with the current `epoch`, and a new connection. Time does not count while an approval
-  is showing, the person is speaking, or the person has taken over. While a request is open, the server therefore repeats
-  its `maximus.task` at least every 20 seconds.
+  is showing, the person is speaking, or the person has taken over. A new `ask` does not end silence, but it gives the
+  server at least `request_wait_ms`. While a request is open, the server therefore repeats its `maximus.task` at least
+  every 20 seconds.
+- When a connection comes up after more than `request_idle_ms` without one. The core closes the request before it sends
+  any `capture`, and `bar` says that the person must ask again. If the person typed while there was no connection, the time
+  counts from then. Text that is older is not sent.
 - When `maximus.ready` says `resumed` false, because the server kept nothing. `bar` then says that the person must ask
   again. A request stays open if the new connection carried all of it: one that was typed while there was no connection,
   or that began after the new connection came up.
@@ -162,7 +175,7 @@ void maximus_core_free(maximus_core *core);
 | `performed` | `id`, `ok`, optional `reason`. Optional `partial`: true if some of it was already carried out. The result is then `unknown` |
 | `frame` | `frame`, `display` |
 | `user_input` | `source`: `mouse` or `key`. Never sent for the app's own input |
-| `speech` | `state`: `started`, `partial` or `ended` |
+| `speech` | `state`: `started`, `partial` or `ended`. Always send `started` first. A `partial` alone changes nothing, so one that arrives late does no harm |
 | `typed` | `text`: what the person typed to Maximus. Starts or steers a request, as speech does. It is not a takeover |
 | `clear_memory` | none. The person asked Maximus to forget |
 | `stop`, `resume`, `escape` | none |

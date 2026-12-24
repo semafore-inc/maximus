@@ -8,7 +8,7 @@ mod advance;
 mod events;
 mod report;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::Value;
 
@@ -46,7 +46,9 @@ enum TaskState {
 struct Task {
     name: String,
     rev: u64,
+    /// The newest request it was reported for, and the one it began with.
     ask: u64,
+    began: u64,
     state: TaskState,
     title: String,
 }
@@ -128,9 +130,14 @@ pub struct Core {
     ask_again: bool,
     /// The request closes then, unless the server answers it first.
     answer_due: Option<u64>,
+    /// The numbers of the open request that the server did not ignore.
+    wanted: BTreeSet<u64>,
+    /// The task ended, as far as this number goes. It counts once nothing newer is wanted and the person is silent.
     finished_ask: Option<u64>,
     /// How long the server has said nothing while a request was open and nothing kept it waiting.
     silent_ms: u64,
+    /// When the connection was lost, or when the person last asked for something since.
+    offline_since: u64,
     last_input: Option<u64>,
     takeover_sent: bool,
     last_escape: Option<u64>,
@@ -187,8 +194,10 @@ impl Core {
             fresh_ask: None,
             ask_again: false,
             answer_due: None,
+            wanted: BTreeSet::new(),
             finished_ask: None,
             silent_ms: 0,
+            offline_since: 0,
             last_input: None,
             takeover_sent: false,
             last_escape: None,

@@ -380,6 +380,9 @@ fn an_address_that_could_carry_data_asks() {
         "a\u{3002}example/?d=secret",
         "a\u{ff0e}example/?d=secret",
         "a\u{ff61}example/?d=secret",
+        "a\u{3002}example?d=secret",
+        "a\u{ff0e}example?d=secret",
+        "a\u{ff61}example?d=secret",
         // A search can carry as much as an address.
         too_long.as_str(),
     ] {

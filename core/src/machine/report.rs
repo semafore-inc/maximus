@@ -73,6 +73,11 @@ impl Core {
         self.send("maximus.typed", json!({"v": 1, "epoch": self.epoch, "ask": self.ask, "text": text}));
     }
 
+    /// A request that closed before it could be sent is not sent any more.
+    pub(super) fn forget_unsent_requests(&mut self) {
+        self.unsent.retain(|effect| effect.pointer("/payload/ask").is_none());
+    }
+
     pub(super) fn send_asked(&mut self) {
         self.send("maximus.control", json!({"v": 1, "epoch": self.epoch, "event": "asked", "ask": self.ask}));
     }
@@ -167,7 +172,7 @@ impl Core {
         let due = [
             first,
             carries_on,
-            self.answer_due.filter(|_| !self.speaking),
+            self.answer_due.filter(|_| self.waits_for_answer()),
             self.silence_counts().then(|| self.now.saturating_add(left)),
             self.running.as_ref().map(|r| r.until),
         ];

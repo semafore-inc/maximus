@@ -23,10 +23,10 @@ impl Core {
         if !self.online {
             return;
         }
-        if !self.speaking && self.answer_due.is_some_and(|due| due <= self.now) {
+        if self.waits_for_answer() && self.answer_due.is_some_and(|due| due <= self.now) {
             self.close_request("request_unanswered");
         }
-        if self.silence_counts() && self.silent_ms >= self.settings.request_idle_ms {
+        if self.is_silent_too_long() {
             self.close_request("server_silent");
         }
         if let Some(running) = self.running.take_if(|r| r.until <= self.now) {
@@ -40,6 +40,21 @@ impl Core {
             }
             _ => {}
         }
+    }
+
+    pub(super) fn is_silent_too_long(&self) -> bool {
+        self.silence_counts() && self.silent_ms >= self.settings.request_idle_ms
+    }
+
+    /// The newest request closes if nobody answers it. While a task is unfinished, only silence closes it.
+    pub(super) fn waits_for_answer(&self) -> bool {
+        !self.speaking && !self.has_unfinished_task()
+    }
+
+    /// The server is working on a task, or one of its steps has not ended.
+    pub(super) fn has_unfinished_task(&self) -> bool {
+        let working = self.finished_ask.is_none() && self.task.as_ref().is_some_and(|t| t.state == TaskState::Working);
+        working || !self.queue.is_empty() || self.running.as_ref().is_some_and(|r| !r.outdated)
     }
 
     /// Notices that the person paused, or that they took over while there is work.

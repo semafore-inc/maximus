@@ -54,8 +54,8 @@ core/scripts/test-c.sh
 If a step does not finish, the steps planned after it are cancelled.
 
 A request closes, and the screen is no longer sent, on Stop, when the server says it is finished, when a new connection
-finds that the server forgot it, or when the server says nothing for too long. Time in which the server has to wait for
-the person does not count. Closing it, or correcting it, also interrupts the action that is under way.
+finds that the server forgot it or comes too late, or when the server says nothing for too long. Time in which the server
+has to wait for the person does not count. Speech that the server ignores leaves earlier work alone. Closing it, or correcting it, also interrupts the action that is under way.
 
 ### What it asks about
 

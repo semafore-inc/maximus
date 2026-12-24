@@ -37,6 +37,10 @@ fn is_version_1(message: &Value) -> bool {
     message.get("v").and_then(Value::as_u64) == Some(1)
 }
 
+fn names_a_task(message: &Value) -> bool {
+    action::name(message.get("task")).is_some() && message.get("rev").is_some_and(Value::is_u64)
+}
+
 impl Core {
     /// Returns false for an event the core does not know.
     pub(super) fn apply(&mut self, event: &Value) -> bool {
@@ -101,14 +105,27 @@ impl Core {
     /// The person asked for something, so the server may propose steps.
     fn open_request(&mut self) {
         self.ask = self.ask.saturating_add(1);
-        if !self.asked {
-            self.opened_ask = self.ask;
+        if self.asked {
+            // The server gets its usual time to answer, but noise must not hide that it went silent.
+            let latest = self.settings.request_idle_ms.saturating_sub(self.settings.request_wait_ms);
+            self.silent_ms = self.silent_ms.min(latest);
+        } else {
+            self.start_from_this_ask();
+            self.finished_ask = None;
+            self.silent_ms = 0;
         }
+        self.wanted.insert(self.ask);
         self.asked = true;
         self.ask_again = false;
         self.fresh_ask = self.online.then_some(self.ask);
-        self.silent_ms = 0;
+        self.offline_since = self.now;
         self.wait_for_answer();
+    }
+
+    /// Nothing from before the newest `ask` belongs to the open request.
+    fn start_from_this_ask(&mut self) {
+        self.opened_ask = self.ask;
+        self.wanted = std::iter::once(self.ask).collect();
     }
 
     /// The screen is not left on for a server that says nothing.
@@ -130,9 +147,15 @@ impl Core {
         self.asked && ask.is_some_and(|ask| (self.opened_ask..=self.ask).contains(&ask))
     }
 
+    /// Nothing newer than this waits for the server, apart from what it ignored.
+    fn is_newest_wanted(&self, ask: u64) -> bool {
+        self.wanted.last().is_none_or(|newest| ask >= *newest)
+    }
+
     /// The server finished what the person last asked for, and the person is not saying more.
     fn close_if_finished(&mut self) {
-        if self.asked && !self.speaking && self.finished_ask == Some(self.ask) {
+        let finished = self.finished_ask.is_some_and(|ask| self.is_newest_wanted(ask));
+        if self.asked && !self.speaking && finished {
             self.close_request("task_finished");
         }
     }
@@ -195,15 +218,33 @@ impl Core {
 
     fn connection(&mut self, event: &Value) {
         let up = event.get("up") == Some(&Value::Bool(true));
+        // The computer may have slept, so that no tick could say how long the server was silent.
+        let silent = self.is_silent_too_long();
         // A second connection without news of a loss means that the first one was lost.
         if self.online && (!up || self.linked) {
             self.lose_connection();
         }
         if up {
+            self.close_if_offline_too_long();
             self.online = true;
             self.linked = true;
             self.say_hello(event.get("resume").and_then(Value::as_str));
         }
+        if silent {
+            // Only now, so that how the work ended goes to the new connection, and after the hello.
+            self.close_request("server_silent");
+        }
+    }
+
+    /// The screen must not come back on for something the person asked long ago.
+    fn close_if_offline_too_long(&mut self) {
+        let gone = self.now.saturating_sub(self.offline_since);
+        if self.online || !self.asked || gone <= self.settings.request_idle_ms {
+            return;
+        }
+        self.close_request("connection_lost");
+        self.ask_again = true;
+        self.forget_unsent_requests();
     }
 
     /// A server that kept nothing cannot continue the old task.
@@ -219,13 +260,14 @@ impl Core {
             self.close_request("not_resumed");
             self.ask_again = true;
         } else {
-            self.opened_ask = self.ask;
+            self.start_from_this_ask();
             self.drop_work("not_resumed");
         }
     }
 
     fn lose_connection(&mut self) {
         self.online = false;
+        self.offline_since = self.now;
         self.fresh_ask = None;
         self.drop_work("connection_lost");
         // Told on the next connection. If the person is still busy then, a new takeover follows.
@@ -241,7 +283,7 @@ impl Core {
                 self.send_asked();
                 self.start_speaking();
             }
-            "partial" if !self.speaking => self.start_speaking(),
+            // `partial` says nothing new: the speech either started before, or it is over.
             "ended" => {
                 self.speaking = false;
                 if self.answer_due.is_some() {
@@ -289,7 +331,13 @@ impl Core {
         let state = match message.get("state").and_then(Value::as_str) {
             Some("listening") => TaskState::Listening,
             Some("working" | "asking") => TaskState::Working,
-            Some("done" | "failed" | "ignored") => TaskState::Finished,
+            Some("done" | "failed") => TaskState::Finished,
+            Some("ignored") => {
+                if names_a_task(message) {
+                    self.ignore(ask);
+                }
+                return;
+            }
             _ => return,
         };
         let (Some(name), Some(rev)) = (action::name(message.get("task")), message.get("rev").and_then(Value::as_u64))
@@ -297,26 +345,55 @@ impl Core {
             return;
         };
         self.silent_ms = 0;
-        let title = shortened(message.get("title").and_then(Value::as_str).unwrap_or_default(), MAX_TITLE);
-        let newest = ask == self.ask;
-        let finished = state == TaskState::Finished;
         // News from before the server heard the rest of the request cannot end or replace what came of it.
-        let is_late = (finished && !newest) || self.task.as_ref().is_some_and(|t| ask < t.ask);
-        if is_late || !self.accepts_task(&name, rev) {
+        if self.task.as_ref().is_some_and(|t| ask < t.ask) {
             return;
         }
-        self.task = Some(Task { name, rev, ask, state, title });
-        if finished {
-            self.drop_work("task_finished");
-        }
-        if newest {
-            // A server that only listens has not answered yet.
-            if state != TaskState::Listening {
-                self.answer_due = None;
+        let newest = self.is_newest_wanted(ask);
+        if state == TaskState::Finished && !newest {
+            if self.task.as_ref().is_some_and(|t| t.name == name && t.rev == rev) {
+                self.finished_ask = Some(ask);
             }
-            self.finished_ask = finished.then_some(self.ask);
-            self.close_if_finished();
+            return;
         }
+        if !self.accepts_task(&name, rev) {
+            return;
+        }
+        let title = shortened(message.get("title").and_then(Value::as_str).unwrap_or_default(), MAX_TITLE);
+        let goes_on = self.task.as_ref().filter(|t| t.name == name && t.state != TaskState::Finished);
+        let began = goes_on.map_or(ask, |t| t.began);
+        self.task = Some(Task { name, rev, ask, began, state, title });
+        self.finished_ask = None;
+        // A server that only listens has not answered yet.
+        if newest && state != TaskState::Listening {
+            self.answer_due = None;
+        }
+        if state == TaskState::Finished {
+            self.finish_task(ask);
+        }
+    }
+
+    fn finish_task(&mut self, ask: u64) {
+        if let Some(task) = &mut self.task {
+            task.state = TaskState::Finished;
+        }
+        self.drop_work("task_finished");
+        self.finished_ask = Some(ask);
+        self.close_if_finished();
+    }
+
+    /// What the person said last was not meant for Maximus. That says nothing about work they asked for before.
+    fn ignore(&mut self, ask: u64) {
+        self.silent_ms = 0;
+        self.wanted.remove(&ask);
+        if ask != self.ask {
+            return;
+        }
+        self.answer_due = None;
+        if self.has_unfinished_task() && self.task.as_ref().is_some_and(|t| t.began < ask) {
+            return;
+        }
+        self.finish_task(ask);
     }
 
     /// Drops late news about an earlier request, and cancels waiting work when the request changed.
@@ -349,6 +426,7 @@ impl Core {
     }
 
     fn request_changed(&mut self) {
+        self.finished_ask = None;
         self.reply.clear();
         self.drop_work("request_changed");
     }
@@ -457,6 +535,10 @@ impl Core {
             task.rev = action.rev;
             task.state = TaskState::Working;
             self.request_changed();
+        }
+        if self.finished_ask.is_some_and(|finished| action.ask > Some(finished)) {
+            // The task carries on for the newer request.
+            self.finished_ask = None;
         }
         self.names.insert(short_hash(&action.id), None);
         if matches!(action.kind, Kind::Draw { .. } | Kind::Clear { .. }) {
