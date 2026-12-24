@@ -1,0 +1,98 @@
+"""``python -m bench``: compares action models on made-up screens. See ``bench/README.md``."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import os
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from maximus_server.models.vllm import VllmModel
+from maximus_server.testing.virtual import run_virtual
+
+from . import report, setup
+from .cases import CASES, Case
+from .fake import FAKES, FakeModel
+from .run import CaseResult, MakeModel, run_all
+
+KEY = "MAXIMUS_MODEL_KEY"
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="python -m bench", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="play the cases against one model")
+    run.add_argument("--fake", choices=sorted(FAKES), help="use a fake model instead of a server")
+    run.add_argument("--model", help="the model's name, as the server knows it")
+    run.add_argument("--revision", help="the full commit of the model repository that is served")
+    run.add_argument("--precision", help="such as BF16 or FP8")
+    run.add_argument("--hardware", help="such as '1x H200 141 GB'")
+    run.add_argument("--url", default="http://127.0.0.1:8000/v1", help="the server's address")
+    run.add_argument("--repeats", type=int, default=5)
+    run.add_argument("--case", action="append", choices=[c.name for c in CASES], help="only this case")
+    run.add_argument("--out", type=Path, required=True, help="a new results file")
+    compare = commands.add_parser("compare", help="put results files side by side")
+    compare.add_argument("files", nargs="+", type=Path)
+    return parser
+
+
+def _tell(result: CaseResult) -> None:
+    first = "none" if result.first_action_ms is None else f"{result.first_action_ms:.0f} ms"
+    print(f"{result.case:22} {result.why or 'ok':14} first action {first}", file=sys.stderr)
+
+
+def _run_fake(args: argparse.Namespace, cases: Sequence[Case]) -> dict[str, object]:
+    habits = FAKES[args.fake]
+
+    def make(case: Case, frames: object, seed: int) -> FakeModel:
+        return FakeModel(case, frames, habits, seed)  # type: ignore[arg-type]
+
+    results = run_virtual(run_all(cases, make, args.repeats, _tell))
+    return report.document(setup.fake(args.fake, args.repeats), results)
+
+
+async def _play_real(model: VllmModel, cases: Sequence[Case], repeats: int) -> list[CaseResult]:
+    make: MakeModel = lambda *_: model  # noqa: E731
+    try:
+        # Not measured: the first requests also load code paths and fill the cache with the prompt.
+        await run_all(cases[:2], make, 1)
+        return await run_all(cases, make, repeats, _tell)
+    finally:
+        await model.close()
+
+
+def _run_real(args: argparse.Namespace, cases: Sequence[Case]) -> dict[str, object]:
+    key = os.environ.get(KEY)
+    facts = {k: getattr(args, k) or "" for k in ("model", "revision", "precision", "hardware")}
+    setup.real({**facts, "server": "not asked yet"}, args.repeats, 0)  # before anything is sent
+    server = setup.ask_server(args.url, args.model, key)
+    described = setup.real({**facts, "server": server}, args.repeats, 0)
+    model = VllmModel(args.model, args.url, api_key=key, temperature=0)
+    return report.document(described, asyncio.run(_play_real(model, cases, args.repeats)))
+
+
+def main(arguments: Sequence[str] | None = None) -> int:
+    """Runs a command and returns the exit code."""
+    args = _parser().parse_args(arguments)
+    try:
+        if args.command == "compare":
+            print(report.compare([report.read(path) for path in args.files]), end="")
+            return 0
+        if args.repeats < 1:
+            raise setup.Unfit("repeats must be at least 1")
+        if args.out.exists():
+            raise setup.Unfit(f"{args.out} exists already")
+        cases = [c for c in CASES if not args.case or c.name in args.case]
+        content = _run_fake(args, cases) if args.fake else _run_real(args, cases)
+        report.write(args.out, content)
+        print(report.compare([content]), end="")
+    except (ValueError, OSError) as bad:
+        print(f"bench: {bad}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
