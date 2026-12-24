@@ -101,14 +101,23 @@ impl Core {
         self.control("stop");
     }
 
+    /// A request that closed after a long silence shows that nobody is there. Called whenever one may have closed.
+    pub(super) fn note_silence(&mut self) {
+        self.unreachable |= !self.asks.is_open() && self.is_silent();
+    }
+
     /// Something new was asked for, so the server may propose steps. The request that was open before stays open.
-    fn before_asking(&mut self) {
-        // Nothing the person does hides that the server went silent.
-        if !self.asks.is_open() {
+    fn before_asking(&mut self, on_purpose: bool) {
+        self.note_silence();
+        // Words do not hide that the server went silent. They have no part in the silence if they show no screen.
+        let shows_none = self.unreachable && !self.shows_screen();
+        if shows_none || (on_purpose && !self.silence_counts()) {
             self.silent_ms = 0;
         }
         self.ask_again = false;
-        self.denied.clear();
+        if on_purpose {
+            self.denied.clear();
+        }
         if self.names_used_up() {
             // The app may have put something else in the place of this notice.
             self.shown_bar = None;
@@ -119,7 +128,7 @@ impl Core {
         if text.trim().is_empty() {
             return;
         }
-        self.before_asking();
+        self.before_asking(true);
         // Without a connection, the text waits and is sent on the next one.
         self.asks.typed(self.now);
         self.send_typed(text);
@@ -144,7 +153,7 @@ impl Core {
     }
 
     fn resume(&mut self) {
-        self.before_asking();
+        self.before_asking(true);
         self.asks.resumed(self.now, self.online);
         self.last_input = None;
         self.end_takeover();
@@ -169,7 +178,7 @@ impl Core {
             }
             // A no also counts if the question went away at that moment, to look again.
             Some(Value::Bool(false)) => {
-                self.denied.push_back(approval.shown.clone());
+                self.denied.push_back((self.asks.newest(), approval.shown.clone()));
                 if self.denied.len() > MAX_DENIED {
                     self.denied.pop_front();
                 }
@@ -237,7 +246,7 @@ impl Core {
     fn speech(&mut self, state: &str) {
         match state {
             "started" => {
-                self.before_asking();
+                self.before_asking(false);
                 self.asks.start_speaking(self.now, self.online);
                 self.send_asked(self.asks.newest());
                 self.take_back_a_yes();
@@ -282,8 +291,15 @@ impl Core {
         let wanted = self.asks.is_unsettled(ask);
         if wanted {
             self.silent_ms = 0;
+            self.unreachable = false;
         }
         wanted
+    }
+
+    /// The server took up this request. Whoever said no before they made it may have changed their mind since.
+    fn answered(&mut self, ask: u64) {
+        self.asks.answer(ask);
+        self.denied.retain(|(newest, _)| *newest >= ask);
     }
 
     fn task_message(&mut self, message: &Value) {
@@ -305,7 +321,7 @@ impl Core {
         }
         // A server that only listens has not answered yet. A noise it ignores says nothing about what was asked before.
         if !matches!(state, "listening" | "ignored") {
-            self.asks.answer(ask);
+            self.answered(ask);
         }
         match state {
             "ignored" => self.asks.settle(ask),
@@ -405,7 +421,9 @@ impl Core {
         if !self.is_current(message) {
             return;
         }
-        self.silent_ms = 0;
+        if self.silence_counts() {
+            self.silent_ms = 0;
+        }
         if self.task.as_ref().is_some_and(|t| t.name == task) {
             self.reply = shortened(reply, MAX_REPLY);
             // The same answer can come twice, and is then shown twice.
@@ -422,7 +440,7 @@ impl Core {
             && action.epoch == self.epoch
             && self.is_wanted(action.ask)
         {
-            self.asks.answer(action.ask.unwrap_or_default());
+            self.answered(action.ask.unwrap_or_default());
         }
         if let Some(known) =
             action::name(message.get("id")).and_then(|id| Some((self.names.get(&short_hash(&id))?, id)))

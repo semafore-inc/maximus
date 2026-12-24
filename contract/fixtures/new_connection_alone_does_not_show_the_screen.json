@@ -1,0 +1,116 @@
+{
+ "name": "new_connection_alone_does_not_show_the_screen",
+ "why": "After a silence, a new connection does not prove that anybody answers there.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 60010,
+   "in": {
+    "event": "tick"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 61000,
+   "in": {
+    "event": "connection",
+    "up": false
+   }
+  },
+  {
+   "at": 62000,
+   "in": {
+    "event": "connection",
+    "up": true
+   }
+  },
+  {
+   "at": 63000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "event": "asked",
+      "ask": 2
+     }
+    }
+   ],
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 63100,
+   "in": {
+    "event": "say",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "text": "Hello"
+    }
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 63200,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 2,
+     "state": "working",
+     "title": "Chart"
+    }
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  }
+ ]
+}
