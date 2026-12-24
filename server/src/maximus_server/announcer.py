@@ -4,15 +4,26 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+from typing import NamedTuple
 
 from . import messages as m
 from .asks import Asks
 from .hearing import Transcript
+from .refusals import How, Said, still_refused
 from .runtime import Options, Publish, Runtime
 from .tasks import Task, TaskLog
 
 #: States that close a request on the device.
 CLOSING = frozenset({"done", "failed", "ignored"})
+
+
+class _End(NamedTuple):
+    """The last message about a request that is over."""
+
+    task: Task
+    ask: int | None
+    reply: m.Reply | None
+    at: float
 
 
 class Announcer:
@@ -31,8 +42,13 @@ class Announcer:
         self._answer_by: float | None = None
         self._repeat_timer: asyncio.TimerHandle | None = None
         #: How the last request ended, and when. The message may have been lost with the connection.
-        self._ended: tuple[Task, m.Reply | None, float] | None = None
+        self._ended: _End | None = None
         self._reply: m.Reply | None = None  # the last one for the current request
+        self._old_noes: frozenset[str] = frozenset()  # verbs refused in work that is over
+        self._yeses: frozenset[str] = frozenset()  # utterances that say yes and nothing else
+        #: Work that nobody wants any more, but that the device still shows. It could not be ended yet.
+        self._left: Task | None = None
+        self._shown_ask: int | None = None  # the number that the device last saw with a task
         self._news = 0.0  # when the device was last told something that it did not know
 
     def _now(self) -> float:
@@ -45,13 +61,27 @@ class Announcer:
         heard = (self._transcript.get(name) for name in self.task.utterances)
         return ". ".join(u.text for u in heard if u is not None and not u.aside)
 
-    def _limits(self) -> str:
-        """As ``_request``, with every "don't" that the model took for side talk. It may not erase one."""
-        if self.task is None:
-            return ""
-        return ". ".join(self._transcript.texts({*self.task.utterances, *self.task.noes}))
+    def _refused_verbs(self) -> tuple[frozenset[str], frozenset[str]]:
+        """What the person said not to do in this request, and the same with every "no" from earlier work.
 
-    def _announce(self, publish: Publish | None = None, state: m.TaskState | None = None) -> None:
+        Also in words that the model took for side talk: it may not erase one.
+        """
+        if self.task is None:
+            return frozenset(), self._old_noes
+        aside, yes = set(self.task.noes), self._yeses
+        said = [
+            Said(text, How.ASIDE if name in aside else How.YES if name in yes else How.OURS)
+            for name, text in self._transcript.texts({*self.task.utterances, *aside})
+        ]
+        return still_refused(said), still_refused(said, self._old_noes)
+
+    def _keep_noes(self) -> None:
+        """The work is over. A "no" goes on until the person asks for the same thing."""
+        self._old_noes, self._yeses = self._refused_verbs()[1], frozenset()
+
+    def _announce(
+        self, publish: Publish | None = None, state: m.TaskState | None = None, *, ends: int | None = None
+    ) -> None:
         if self.task is None:
             return
         if not self.task.announced and not self.task.named and state != "ignored":
@@ -59,16 +89,20 @@ class Announcer:
         began = self.task.began if self.task.announced else self._asks.current
         self.task = replace(self.task, announced=True, began=began, state=state or self.task.state)
         self._news = self._now()
-        self._send_task(self.task, publish or self.runtime.publish)
+        self._send_task(self.task, publish or self.runtime.publish, ends)
 
-    def _send_task(self, task: Task, publish: Publish) -> None:
+    def _send_task(self, task: Task, publish: Publish, ends: int | None = None) -> None:
         closes = task.state in CLOSING
-        ask = self._asks.closing if closes else self._asks.current
+        ask = ends or (self._asks.closing if closes else self._asks.current)
+        if ask is None:  # nothing certain, but the device takes no news without a number
+            self._asks.accept(task.utterances)
+            ask = self._asks.closing if closes else self._asks.current
         publish(m.TASK, m.task_message(self.epoch, task.id, task.rev, task.state, task.title, ask))
         self._asks.sent(ask)
+        self._shown_ask = ask
         if task.state in ("done", "failed"):
             self._asks.ended(ask)
-        self._ended = (task, self._reply, self._now()) if closes else None
+        self._ended = _End(task, ask, self._reply, self._now()) if closes else None
         self._reply = None if closes else self._reply
         if task.state != "listening":  # which the device does not take for an answer
             self._asks.told()
@@ -103,6 +137,11 @@ class Announcer:
             publish(m.SAY, m.say_message(self.epoch, self.task.id, reply))
             self._reply = reply
 
+    def _leave_shown(self) -> None:
+        """The device keeps this task until it hears of an end or of another one."""
+        if self.task is not None and self.task.announced:
+            self._left = replace(self.task, began=self._shown_ask)
+
     def _dismiss(self) -> None:
         """Ends the request on the device because nobody wants it, without showing anything.
 
@@ -114,10 +153,11 @@ class Announcer:
         began = self.task.began
         alone = self._asks.is_newest(began)
         ends = began if alone else self._asks.closing
-        if ends is not None and not self._asks.is_over(ends):
-            return  # it is answered once the person has finished
+        if self._shown_ask is not None and not self._asks.is_over(ends):
+            self._leave_shown()  # it is answered once the person has finished
+            return
         self.task = replace(self.task, title="")
-        self._announce(state="ignored" if alone else "failed")
+        self._announce(state="ignored" if alone else "failed", ends=ends)
         if alone and began is not None:
             self._asks.ignored(began)
 
@@ -132,11 +172,12 @@ class Announcer:
         """Says again how the last request ended. The device ignores it if it has heard it before."""
         if self._ended is None:
             return
-        task, reply, at = self._ended
+        task, ask, reply, at = self._ended
         if reply is not None and reply.shown and self._now() - at < self.options.reply_again:
             self.runtime.publish(m.SAY, m.say_message(self.epoch, task.id, reply))
-        self._send_task(task, self.runtime.publish)
-        self._ended = (task, reply, at)
+        self.runtime.publish(
+            m.TASK, m.task_message(self.epoch, task.id, task.rev, task.state, task.title, ask)
+        )
 
     def _answer_asks(self) -> None:
         """Answers what was heard to its end, or sets a time by which to do so."""
@@ -146,7 +187,7 @@ class Announcer:
         self._not_for_us(*self._asks.not_ours)
         if self._asks.due:
             if self.task is None:
-                self._not_for_us(self._asks.heard or 0)
+                self._not_for_us(*self._asks.unanswered)
             elif self.task.announced and not self._asks.undecided:
                 self._answer()
             else:
@@ -165,7 +206,7 @@ class Announcer:
     def _patience(self, now: float) -> float:
         """How long speech may stay without words. The end of work waits for the answer, on the device."""
         alone = max(self.options.no_words, self.options.no_words_alone)
-        just_ended = self._ended is not None and now - self._ended[2] < alone
+        just_ended = self._ended is not None and now - self._ended.at < alone
         return self.options.no_words if self.task is not None or just_ended else alone
 
     def _answer(self) -> None:

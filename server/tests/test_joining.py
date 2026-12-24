@@ -358,9 +358,7 @@ def test_words_do_not_outlive_their_request(end, cut):
         s.show()
         s.session.spoken(part(2, "open notes", "final"))
 
-    # A question that was forgotten has no end, because its words had none. The next request replaces it.
-    replaced = int(end == "clear_memory" and cut == "lost")
-    s = play(scene, then=OPEN + "done", breaks=replaced)
+    s = play(scene, then=OPEN + "done")
     assert len(s.model.asked) > s.before
     assert all("drafts" not in s.heard_by_model(i) for i in range(s.before, len(s.model.asked)))
     assert tasks(s)[-1] == ("done", 3)
@@ -504,3 +502,30 @@ def test_clear_memory_during_speech_ends_nothing_before_its_end():
 
     s = play(scene, [BAR], obey=False)
     assert tasks(s)[-1] == ("ignored", 1)
+
+
+def test_an_end_without_words_is_a_missing_end():
+    speech = OneSpeech()
+    speech.take(part(1, "wait"), 0.0)
+    assert speech.take(part(1, "", "final"), 0.0).update == m.WordUpdate("speech-1", "wait", False)
+    assert speech.cut
+
+
+def test_a_given_up_sentence_that_only_ends_stays_given_up():
+    speech = OneSpeech()
+    speech.take(part(1, "open the mail"), 0.0)
+    speech.give_up()
+    assert speech.take(part(1, "open the mail", "final"), 0.0) is None
+    again = speech.take(part(1, "open the mail now", "final"), 0.0)
+    assert (again.update.utterance, again.again) == ("speech-2", "speech-1")
+
+
+def test_speech_after_the_end_of_a_request_is_new():
+    speech = OneSpeech()
+    speech.take(part(1, "the blue one"), 0.0)
+    speech.outlive()
+    assert speech.name is None
+    assert speech.take(part(1, "the blue one but"), 0.0).update.utterance == "speech-1"
+    assert speech.take(part(2, "open notes", "final"), 0.0).update == m.WordUpdate(
+        "speech-2", "open notes", True
+    )

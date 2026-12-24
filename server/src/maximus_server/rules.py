@@ -26,6 +26,7 @@ CONTROL_WORDS: dict[str, frozenset[str]] = {
     "publish": frozenset({"publish", "post"}),
     "install": frozenset({"install"}),
     "print": frozenset({"print"}),
+    "confirm": frozenset({"confirm", "ok", "okay", "yes", "accept", "agree", "continue", "proceed", "allow"}),
 }
 CONTROL_WORDS |= dict.fromkeys(("trash", "erase", "discard"), CONTROL_WORDS["delete"])
 CONTROL_WORDS |= dict.fromkeys(("purchase", "order"), CONTROL_WORDS["buy"])
@@ -117,6 +118,9 @@ _LIMITS = re.compile(
     r"forget|nevermind|scratch|leave|skip|ignore|careful|slow|slowly|"
     r"only|just|except|unless|until|till|before|instead|rather|but|not yet|later|"
     r"actually|sorry|oops|wrong|mean|meant|mistake|"
+    r"second thought|changed? my mind|drop (?:it|that)|hands off|cease|(?:kill|end) it|knock it off|"
+    r"let (?:it be|me think)|nuh|negative|"
+    r"(?:go|back|take it|take that) (?:back|off)|let go|"
     r"one (?:sec|second|moment|minute)|a (?:sec|second|moment|minute))\b"
 )
 

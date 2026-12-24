@@ -81,7 +81,7 @@ results ------------------------- -+                                            
 | [`briefing.py`](src/maximus_server/briefing.py), [`conversation.py`](src/maximus_server/conversation.py) | Tell the model only what is new, and never change what it was told |
 | [`lines.py`](src/maximus_server/lines.py) | Reads the model's answer. See [LINE_FORMAT.md](LINE_FORMAT.md) |
 | [`gate.py`](src/maximus_server/gate.py), [`rules.py`](src/maximus_server/rules.py), [`refusals.py`](src/maximus_server/refusals.py) | Hold back or block a proposal, such as closing a window after "don't close it" |
-| [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after, or looks at it once when no step ran |
+| [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after, also when no step ran |
 | [`shorten.py`](src/maximus_server/shorten.py) | Prepares a shorter conversation in a quiet moment |
 | [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, and a scripted model |
 | [`speech.py`](src/maximus_server/speech.py), [`joining.py`](src/maximus_server/joining.py) | The interface for speech to text, and one sentence made from its pieces |
@@ -99,15 +99,20 @@ Messages between the server and the device follow the [contract](../contract/REA
   the person says next, lets it go on. No timer does, and no list of side-talk phrases. The word list may only add
   caution.
 - **Only the person takes back a "no".** After a refusal on the device, or a "don't", the model cannot propose that step
-  again, whatever it answers. The person has to say yes or name the step again.
+  again, whatever it answers. The person has to say yes or name the step again. That "no" also counts in later requests,
+  until the person asks for it or uses `clear_memory`. The quick rules for this read English word by word. They block too
+  much rather than too little, and are only a backstop behind the model and the question on the device.
 - **Half a sentence never becomes a whole one.** If the end does not come, the server asks for it again. If the words so
-  far may have meant "stop", the work waits until the person speaks.
+  far may have meant "stop", the work waits until the person speaks. What an unfinished sentence named, such as
+  deleting, has to be asked for again.
+- **Side talk covers only what the model has read.** If the sentence goes on, or gets a "wait", it is read again as a
+  whole.
 - **Some steps wait for the end of the sentence,** such as sending, closing or deleting, and everything that presses
   Return or Space.
 - **A step is never repeated on a guess.** If it may have run, the server looks at a newer picture first.
 - **`done` needs proof.** It is said only after the person has finished, and only when a picture taken after the last
-  step shows it. If no step ran, the check looks at the screen as it is now and at what the person was told. If a step of
-  that answer was not sent, its `done` does not count. If the check cannot confirm it, or does not answer, the request
+  step shows it. If no step ran, the check looks at the screen as it was and as it is now, and at what the person was
+  told. If a step of that answer was not sent, or a newer one was, its `done` does not count. If the check cannot confirm it, or does not answer, the request
   ends as `failed`.
 - **Nobody waits for ever.** A finished request gets an answer within seconds, even if the model is slow or unsure. While
   a request is open, the server says every 15 seconds that it is still there.
@@ -139,6 +144,9 @@ it is sent.
 
 The tests in `tests/test_live_speech.py` that need a newer semafore are skipped with 0.1.1, and say so. With any other
 release they fail instead.
+
+`tests/test_random_sessions.py` plays a thousand made-up sessions with an erratic model and an erratic device, and checks
+what must hold in all of them.
 
 Most tests run on a clock that jumps ahead, so they are quick and give the same result every time. The ones in
 `tests/test_end_to_end.py` use the real runtime over a real connection.

@@ -7,14 +7,13 @@ The model has the last word on meaning: it can still answer ``ignore`` or ``chan
 from __future__ import annotations
 
 import re
-from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from enum import Enum
 
 from .messages import Word, WordUpdate
-from .rules import RISKY_VERBS, has_negation, limits, may_limit, plain
+from .rules import RISKY_VERBS, has_negation, may_limit, plain
 
 #: How many utterances one request can have. A "don't" must not be forgotten while the work goes on.
 KEEP = 200
@@ -53,6 +52,7 @@ class Utterance:
     typed: bool = False
     words: tuple[Word, ...] = ()
     corrected: bool = False
+    stopped_at: int | None = None  # this many of its words belong to a request that is over
 
 
 _CUES: tuple[tuple[str, ...], ...] = (
@@ -157,7 +157,8 @@ _GREETING = re.compile(
     r"(?:,| can | could | are | do | did | is |$)"
 )
 _ASIDE = re.compile(
-    r"\b(?:i'm on a call|on the phone|(?:i'll )?call you(?: back)?|talk to you later|be right there|"
+    r"\b(?:(?:i'm|i am|we're|we are) (?:still )?on (?:a call|the phone)|"
+    r"(?:i'll )?call you(?: back)?|talk to you later|be right there|"
     r"i'll be there)\b"
 )
 _NOT_NAMES = frozenset({"Maximus", "There", "Please", "Can", "Could", "Open", "Now", "So", "Let", "The"})
@@ -174,11 +175,6 @@ def _is_aside(text: str) -> bool:
 
 def _gives_up(tokens: tuple[str, ...]) -> bool:
     return tuple(word for word in tokens if word not in _POLITE) in _GIVE_UP
-
-
-def _limits_more(old: str, new: str) -> bool:
-    """Whether words that may stop or limit the work were added."""
-    return bool(Counter(limits(new)) - Counter(limits(old)))
 
 
 def _cue_at(tokens: tuple[str, ...], start: int) -> tuple[int, int] | None:
@@ -277,6 +273,12 @@ def _ready(tokens: tuple[str, ...], text: str) -> bool:
     return len(tokens) >= 2 and tokens[-1] not in _DANGLING and not must_finish(text)
 
 
+def _stopped(said: Utterance) -> Utterance:
+    """An utterance that belongs to work that ends now. An unfinished one may go on after that."""
+    so_far = said.stopped_at if said.final else (said.stopped_at or 0) + len(said.text.split())
+    return Utterance(said.id, "", (), True, 0, aside=True, stopped_at=so_far)
+
+
 class Transcript:
     """Everything heard, by utterance, and how each update relates to what came before."""
 
@@ -292,10 +294,10 @@ class Transcript:
         """One utterance."""
         return self._utterances.get(utterance)
 
-    def texts(self, names: Iterable[str]) -> list[str]:
-        """What was said in these utterances, in the order in which they began."""
+    def texts(self, names: Iterable[str]) -> list[tuple[str, str]]:
+        """Name and text of these utterances, in the order in which they began."""
         wanted = set(names)
-        return [said.text for name, said in self._utterances.items() if name in wanted]
+        return [(name, said.text) for name, said in self._utterances.items() if name in wanted]
 
     def mark_aside(self, utterance: str) -> None:
         """Notes that an utterance was not meant for us."""
@@ -303,8 +305,32 @@ class Transcript:
             self._utterances = {**self._utterances, utterance: replace(found, aside=True)}
 
     def close(self) -> None:
-        """Ends every utterance. What is still being said belongs to what was just stopped."""
-        self._utterances = {name: Utterance(name, "", (), True, 0, aside=True) for name in self._utterances}
+        """Ends every utterance. What is still being said belongs to what was just stopped.
+
+        Only the number of its words is kept, so that newer ones can be told from them.
+        """
+        self._utterances = {name: _stopped(said) for name, said in self._utterances.items()}
+
+    def stop(self, utterance: str) -> None:
+        """The same for one utterance."""
+        if found := self._utterances.get(utterance):
+            self._utterances = {**self._utterances, utterance: _stopped(found)}
+
+    def after_stop(self, update: WordUpdate, *, active: bool) -> WordUpdate | None:
+        """What was said since the request ended, in speech that had begun before it did.
+
+        ``None`` if that is nothing, or cannot stop or limit newer work. It is not a request of its own.
+        """
+        old = self._utterances.get(update.utterance)
+        if old is None or old.stopped_at is None:
+            return update
+        rest = replace(update, text=" ".join(update.text.split()[old.stopped_at :]), words=())
+        if old.final and not (active and may_limit(rest.text)):
+            return None
+        if old.final:
+            fresh = Utterance(old.id, "", (), False, 0, stopped_at=old.stopped_at)
+            self._utterances = {**self._utterances, old.id: fresh}
+        return rest
 
     def update(self, update: WordUpdate, *, active: bool, typed: bool = False) -> Judgement:
         """Takes in an update. ``active`` says whether there is a request that it may change."""
@@ -325,6 +351,7 @@ class Transcript:
                 typed,
                 update.words,
                 relation is Relation.CHANGED or (old is not None and old.corrected),
+                old.stopped_at if old is not None else None,
             ),
         }
         quiet = relation in (Relation.HOLD, Relation.ASIDE, Relation.ABANDONED)
@@ -340,7 +367,7 @@ class Transcript:
         typed: bool,
     ) -> tuple[Relation, int]:
         handled = old.handled if old else 0
-        was_aside = old is not None and old.aside and not _limits_more(old.text, update.text)
+        was_aside = old is not None and old.aside and (old.tokens == tokens or not may_limit(update.text))
         if not typed and (was_aside or _is_aside(update.text)):
             return Relation.ASIDE, handled
         if old is None and not active:

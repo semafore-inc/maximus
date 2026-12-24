@@ -510,3 +510,16 @@ def test_the_checker_may_be_silent_once():
 
     s = play(scene, [BAR + "done"], then="done", seconds=60)
     assert tasks(s)[-1][0] == "done"
+
+
+def test_a_checker_that_breaks_ends_in_failed(caplog):
+    async def scene(s):
+        async def broken(*_args, **_kwargs):
+            raise ValueError("private words")
+
+        s.session._checker.check = s.session._checker.look = broken
+        typed(s, "make it a bar chart", 1)
+
+    s = play(scene, then=BAR + "done", seconds=120)
+    assert tasks(s)[-1] == ("failed", 1)
+    assert "private words" not in caplog.text

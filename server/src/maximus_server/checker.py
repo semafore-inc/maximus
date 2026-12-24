@@ -56,14 +56,19 @@ class Checker:
         )
         return await self._answers(talk, verdicts)
 
-    async def look(self, now: Frame, goal: str, told: tuple[str, ...]) -> dict[str, Verdict]:
-        """A verdict for ``goal`` when no step ran, from the screen and what the person was told or shown."""
+    async def look(self, start: Frame, now: Frame, goal: str, told: tuple[str, ...]) -> dict[str, Verdict]:
+        """A verdict for ``goal`` when no step ran, from the screen and what the person was told or shown.
+
+        ``start`` is the picture when the request began. It may be the same one.
+        """
         talk = (
             Conversation()
             .add("system", CHECK_PROMPT)
             .add(
                 "user",
-                "now:",
+                "before:",
+                Picture(start.number, start.media_type, start.data),
+                "after:",
                 Picture(now.number, now.media_type, now.data),
                 "No step was carried out on the computer.",
                 *(f"The person was shown: {quoted(text)}" for text in told),

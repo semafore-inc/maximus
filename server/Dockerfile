@@ -12,6 +12,8 @@ COPY src ./src
 
 # Nothing is written to disk, so the container also runs with a read-only file system.
 USER 10001:10001
+# Python ends cleanly on SIGINT. As the first process of a container, it would not hear SIGTERM at all.
+STOPSIGNAL SIGINT
 EXPOSE 8765
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s CMD ["python", "-c", \
     "import os, urllib.request as r; r.urlopen('http://127.0.0.1:' + os.environ['PORT'] + '/health', timeout=2)"]

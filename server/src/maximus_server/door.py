@@ -23,7 +23,8 @@ log = logging.getLogger("maximus.door")
 
 HEAD_BYTES = 16 * 1024
 HEAD_SECONDS = 10.0
-#: Connections that have not shown a token yet. More than this at once is no person.
+#: Connections that have not shown a token yet. When there are more, the oldest has to go: whoever knows the
+#: token shows it at once.
 STRANGERS = 100
 _CHUNK = 64 * 1024
 
@@ -32,7 +33,6 @@ _NO = b"HTTP/1.1 %s\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
 _UNAUTHORIZED = _NO % b"401 Unauthorized\r\nwww-authenticate: Bearer"
 _BAD = _NO % b"400 Bad Request"
 _NOT_FOUND = _NO % b"404 Not Found"
-_BUSY = _NO % b"503 Service Unavailable"
 
 
 def is_only_here(host: str) -> bool:
@@ -87,7 +87,19 @@ class Doorkeeper:
     def __init__(self, token: str, port: int) -> None:
         self._expected = _digest(token)
         self._port = port
-        self._strangers = 0
+        self._strangers: tuple[asyncio.StreamWriter, ...] = ()  # the oldest first
+        self._all: frozenset[asyncio.StreamWriter] = frozenset()
+
+    def close(self) -> None:
+        """Ends every connection at once."""
+        for writer in self._all:
+            writer.transport.abort()
+
+    def _make_room(self) -> None:
+        for writer in self._strangers[: max(0, len(self._strangers) - STRANGERS + 1)]:
+            log.warning("dropped a connection that showed no token, because there are too many")
+            writer.transport.abort()
+        self._strangers = self._strangers[-(STRANGERS - 1) :] if STRANGERS > 1 else ()
 
     def _knows(self, head: _Head) -> bool:
         given = head.all("authorization")
@@ -98,15 +110,12 @@ class Doorkeeper:
 
     async def answer(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """One connection, from its first byte to its last."""
+        self._all = self._all | {writer}
+        self._make_room()
+        self._strangers = (*self._strangers, writer)
         try:
-            if self._strangers >= STRANGERS:
-                await _reply(writer, _BUSY)
-                return
-            self._strangers += 1
-            try:
-                raw, refusal = await self._first_request(reader)
-            finally:
-                self._strangers -= 1
+            raw, refusal = await self._first_request(reader)
+            self._strangers = tuple(w for w in self._strangers if w is not writer)
             if raw is None:
                 await _reply(writer, refusal)
             else:
@@ -114,6 +123,8 @@ class Doorkeeper:
         except (OSError, asyncio.IncompleteReadError):
             log.debug("a connection ended early")
         finally:
+            self._strangers = tuple(w for w in self._strangers if w is not writer)
+            self._all = self._all - {writer}
             writer.close()
 
     async def _first_request(self, reader: asyncio.StreamReader) -> tuple[bytes | None, bytes]:
@@ -186,7 +197,10 @@ async def serve(
             log.info("listening on %s port %d, for those who know the token", host, bound)
             if ready is not None:
                 ready(bound)
-            await serving
+            try:
+                await serving
+            finally:
+                keeper.close()  # or the end would wait for everybody who is still connected
     finally:
         serving.cancel()
         with contextlib.suppress(asyncio.CancelledError):

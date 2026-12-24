@@ -18,7 +18,7 @@ def click(label):
         ("never delete anything", {"delete"}),
         ("please don’t ever quit Mail", {"quit"}),
         ("close that", set()),
-        ("don't worry, close that", {"worry"}),
+        ("don't worry, close that", set()),
     ],
 )
 def test_what_the_person_said_not_to_do(text, verbs):

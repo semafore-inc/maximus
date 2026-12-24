@@ -15,7 +15,7 @@ from .hearing import must_finish
 from .lines import BadLine, Line, LineAssembler, parse_line
 from .models import End, ModelError
 from .proof import Prover
-from .rules import has_negation, may_limit, needs_finished_speech
+from .rules import may_limit, needs_finished_speech
 from .runtime import Publish
 from .seeing import Frame
 from .shorten import shorter
@@ -45,6 +45,7 @@ class Worker(Prover):
         self._replace_work("changed")
         if task.announced:
             self._announce()
+        self._maybe_check()  # a step may still wait for a look, and that check was cancelled just now
 
     # ---- work --------------------------------------------------------------------------------
 
@@ -104,11 +105,11 @@ class Worker(Prover):
         due: list[float] = []
         if words and self._ready:
             due.append(0.0)
-        elif words and self._speaking and not must_finish(self._transcript.text(self._speaking)):
+        elif words and self._speaking and not any(map(must_finish, map(self._transcript.text, self._open))):
             due.append(self._last_words + self.options.pause - now)
         if self._go_on and self._finishing is None and not self._undecided():
             due.append(self._until_seen(now))
-        if self._nudge_at is not None and self._speaking is None:
+        if self._nudge_at is not None and not self._speaking:
             due.append(self._nudge_at - now)
         if not due:
             return None
@@ -248,7 +249,7 @@ class Worker(Prover):
         elif turn.ended is None:
             self._after_open_end(turn)
         self._release()
-        if self._gate.queue and self._speaking is None and self._speech.cut and not self._speech.was_asked():
+        if self._gate.queue and not self._speaking and self._speech.cut and not self._speech.was_asked():
             self._ask_to_repeat()
         self._settle()
         self._maybe_tidy()
@@ -297,8 +298,10 @@ class Worker(Prover):
 
     def _must_decide(self) -> None:
         """The model waits. Once the person has finished, that must not go on for ever."""
-        if self.task is None or self._speaking is not None or self._undecided() or self._gate.queue:
+        if self.task is None or self._speaking or self._undecided() or self._gate.queue:
             return
+        if self.task.state == "asking":
+            return  # the model asked something, and it is the person's turn
         if self._mine() or self._nudged:
             self._briefing.note(DECIDE)
             self._try_again()
@@ -388,9 +391,11 @@ class Worker(Prover):
         if self.task is None:
             return
         if verb == "wait":
-            if not self.task.announced and self._speaking is not None:
+            if not self.task.announced and self._speaking:
                 self._announce(publish, state="listening")
         elif verb == "ask":
+            self._finishing = self._was_done = None  # not finished after all
+            self._question = True
             self._announce(publish, state="asking")
             self._say(m.Reply(text), publish)
         elif verb == "fail":
@@ -402,7 +407,10 @@ class Worker(Prover):
             self._poke()
 
     def _ignore(self) -> bool:
-        """The newest words were for someone else. Not so if they were typed."""
+        """The newest words were for someone else. Not so if they were typed.
+
+        That covers only what the model has read. If the sentence went on since, it decides again.
+        """
         task = self.task
         if task is None:
             return True
@@ -410,6 +418,10 @@ class Worker(Prover):
         last = self._transcript.get(told[-1]) if told else None
         if last is None or last.typed:
             return False
+        if self._briefing.unread(self._transcript, (last.id,)):
+            self.counters["ignored_early"] += 1
+            self._briefing.note("not ignored yet: that sentence went on. Read the rest first.")
+            return True
         self._transcript.mark_aside(last.id)
         self.counters["ignored"] += 1
         self._leave_out(last.id)
@@ -417,13 +429,13 @@ class Worker(Prover):
 
     def _leave_out(self, utterance: str) -> None:
         """Takes words that were not for us out of the request, and ends it if nothing is left."""
-        if self._speaking == utterance:
-            self._speaking = None
+        self._shut(utterance)
+        self._briefing.forget_utterance(utterance)
         self._asks.leave_out(utterance)
         if self.task is not None:
             rest = tuple(u for u in self.task.utterances if u != utterance)
             noes = self.task.noes
-            if utterance in self.task.utterances and has_negation(self._transcript.text(utterance)):
+            if utterance in self.task.utterances and may_limit(self._transcript.text(utterance)):
                 noes = (*noes, utterance)  # the model may be wrong about who "don't" was for
             self.task = replace(self.task, utterances=rest, noes=noes)
             if not rest:
@@ -456,7 +468,7 @@ class Worker(Prover):
         """Sends an action, keeps it for later, or blocks it."""
         if self.task is None:
             return
-        objection = self._gate.objection(action, turn.frame, self._limits())
+        objection = self._gate.objection(action, turn.frame, self._refused_verbs())
         frame = turn.frame or NO_PICTURE
         if objection is not None:
             self._block(action, *objection)
@@ -467,10 +479,13 @@ class Worker(Prover):
         elif self._repeats(action, turn):
             self.counters["blocked_repeat"] += 1
             self._go_on = not turn.queued  # once the first one can be seen
-        elif self._gate.must_wait(action, speaking=self._unfinished):
-            self._gate.queue.append((action, frame))
         else:
-            self._send(action, frame, publish)
+            if not action.draws:
+                self._finishing = self._was_done = None  # an earlier "done" did not count on this step
+            if self._gate.must_wait(action, speaking=self._unfinished):
+                self._gate.queue.append((action, frame))
+            else:
+                self._send(action, frame, publish)
 
     def _overtaken(self, action: m.Action) -> bool:
         """Whether the person said something, since the model was asked, that this step must not ignore.
@@ -479,14 +494,16 @@ class Worker(Prover):
         """
         if self.task is None:
             return False
+        if self._must_hear and not action.draws:
+            return True
         unread = self._briefing.unread(self._transcript, self.task.utterances)
-        risky = self._speaking is None and needs_finished_speech(action)
+        risky = not self._speaking and needs_finished_speech(action)
         return bool(unread) and (risky or may_limit(unread))
 
-    def _drop_queue(self) -> None:
+    def _drop_queue(self, why: str = "more was said") -> None:
         dropped, self._gate.queue = self._gate.queue, []
         for action, _ in dropped:
-            self._briefing.note(f"not sent, because more was said: {describe(action)}.")
+            self._briefing.note(f"not sent, because {why}: {describe(action)}.")
         if dropped:
             self._not_done()
 
@@ -504,12 +521,12 @@ class Worker(Prover):
         if self._turn is not None and self._turn.reread:
             return  # the model is reading newer words, and may drop them
         if self._briefing.has_new_text(self._transcript, self.task.utterances):
-            if self._speaking is None:
+            if not self._speaking:
                 self._drop_queue()
             return
         while (waiting := self._gate.take(speaking=self._unfinished)) is not None:
             action, frame = waiting
-            objection = self._gate.objection(action, frame, self._limits())
+            objection = self._gate.objection(action, frame, self._refused_verbs())
             if objection is not None:
                 self._block(action, *objection)
                 self._not_done()
@@ -519,7 +536,9 @@ class Worker(Prover):
     def _send(self, action: m.Action, frame: Frame, publish: Publish) -> None:
         if self.task is None:
             return
-        if not self.task.announced or self.task.state != "working":
+        still_asks = action.draws and self.task.state == "asking"  # a drawing does not answer the question
+        if not self.task.announced or not (still_asks or self.task.state == "working"):
+            self._question = False  # it went on without an answer
             self._announce(publish, state="working")
         name = self._ids.action()
         step = Step(name, m.Ids.short(name), self.task.id, self.task.rev, action, frame.number)
@@ -536,7 +555,6 @@ class Worker(Prover):
         self.counters["actions"] += 1
         self.log.add("step", self.task.id, self.task.rev, step=step.short, what=describe(action))
         if not action.draws:
-            self._was_done = None
             self._briefing.note(f"{step.short} is {describe(action)}")
         publish(m.ACTION, message)
         self._pin()

@@ -57,7 +57,7 @@ class Prover(State):
             self._look_again()
             note += ": it may have run. Do not repeat it before you have looked"
         elif step.status in ("denied", "refused"):
-            self._gate.refuse(step.action, during=self._speaking)
+            self._gate.refuse(step.action, during=self._open, by_person=step.status == "denied")
             who = "the person said no" if step.status == "denied" else "it is not allowed here"
             note += f": {who}. Do not try it again"
         elif step.status == "stale":
@@ -77,7 +77,7 @@ class Prover(State):
         if any(self._runs(s) for s in mine):
             goal = False
         else:
-            goal = self._finishing is not None and self._speaking is None and not self._gate.queue
+            goal = self._finishing is not None and not self._speaking and not self._gate.queue
             goal = goal and not self._briefing.has_new_text(self._transcript, self.task.utterances)
         done = [s for s in mine if s.status == "done"]
         if not goal and not (done and self.options.check_each_step):
@@ -132,7 +132,7 @@ class Prover(State):
         """What the checker says about these steps and the whole request. ``None`` if it said nothing."""
         after = self.frames.latest
         mine = [s for s in self._mine() if not s.action.draws]
-        ran = [s for s in mine if s.status == "done" or (s.status == "unknown" and s.verdict != "no")]
+        ran = self._that_ran(mine)
         first = ran[0].frame if goal and ran else (steps[0].frame if steps else 0)
         before = self.frames.get(first)
         what = {s.short: describe(s.action) for s in steps if s.status == "unknown" or self._shows(s)}
@@ -143,7 +143,11 @@ class Prover(State):
         try:
             async with asyncio.timeout(self.options.check):
                 if not ran:  # nothing was done on the computer, so only this picture and the answer can tell
-                    return await self._checker.look(after, self._request(), self._told_person())
+                    began = self.task.frame if self.task is not None else None
+                    start = self.frames.get(began) if began is not None else None
+                    return await self._checker.look(
+                        start or after, after, self._request(), self._told_person()
+                    )
                 if before is None:
                     return {}
                 return await self._checker.check(before, after, what, self._request() if proof else None)
@@ -153,6 +157,10 @@ class Prover(State):
             self.counters["check_errors"] += 1
             log.warning("check: %s", error)
             return {}
+        except Exception as error:
+            self.counters["check_errors"] += 1
+            log.error("check: %s", type(error).__name__)  # its text could hold what is on the screen
+            return None
 
     async def _check_now(self, turn: int, steps: list[Step], goal: bool, publish: Publish) -> None:
         task, finishing = self.task, self._finishing
@@ -235,9 +243,9 @@ class Prover(State):
 
     def _settle(self) -> None:
         """Has the request checked once the person has finished and nothing is left to do."""
-        if self._failure is not None and self._speaking is None:
+        if self._failure is not None and not self._speaking:
             self._give_up(self._failure, self.runtime.publish)
-        if self._finishing is not None and self._speaking is None and self.task is not None:
+        if self._finishing is not None and not self._speaking and self.task is not None:
             self._maybe_check()
 
     def _complete(self, reply: m.Reply, publish: Publish) -> None:
@@ -256,7 +264,7 @@ class Prover(State):
         self._fail(text, publish)
 
     def _fail(self, text: str, publish: Publish) -> None:
-        if self._speaking is not None:
+        if self._speaking:
             # What the person is still saying may change everything, and nothing is closed before its end.
             self._failure = text
             self._go_on = False
@@ -269,9 +277,10 @@ class Prover(State):
     def _end_task(self, how: str) -> None:
         if self.task is not None:
             self.log.add(how, self.task.id, self.task.rev)
+            self._keep_noes()
         self._set_repeat_timer(None)  # not the other one: newer speech may still need its answer
         self.task = None
-        self._gate.clear()
+        self._gate.end_work()
         self._go_on = False
         self._start_clean()
         self._seen_before = self.frames.arrivals
@@ -285,7 +294,7 @@ class Prover(State):
         self._failure = None
         self._alone = self._blind = self._silent_checks = 0
         self._said = ()
-        self._must_hear = False
+        self._must_hear = self._question = False
         self._change_told = self._nudged = False
         self._nudge_at = None
         self._errors = 0

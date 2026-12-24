@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import time
 
 import pytest
 from semafore.client import connect_agent
@@ -130,19 +131,36 @@ def test_a_session_works_through_the_door():
     assert asyncio.run(scene()) == m.READY
 
 
-def test_strangers_cannot_fill_the_server(monkeypatch):
+def test_strangers_cannot_keep_others_out(monkeypatch):
     monkeypatch.setattr(door, "STRANGERS", 2)
-    monkeypatch.setattr(door, "HEAD_SECONDS", 0.3)
 
     async def scene():
         async with open_door(Door(TOKEN)) as port:
-            idle = [await asyncio.open_connection("127.0.0.1", port) for _ in range(2)]
-            await asyncio.sleep(0.05)
-            full = await ask(port, "GET /health HTTP/1.1\r\n\r\n")
-            await asyncio.sleep(0.4)
-            later = await ask(port, "GET /health HTTP/1.1\r\n\r\n")
+            idle = [await asyncio.open_connection("127.0.0.1", port) for _ in range(3)]
+            async with asyncio.timeout(3):
+                dropped = await idle[0][0].read()  # the oldest one had to go
+            answer = await ask(port, "GET /health HTTP/1.1\r\n\r\n")
             for _, writer in idle:
                 writer.close()
-            return full, later
+            return dropped, answer
 
-    assert asyncio.run(scene()) == ("503 Service Unavailable", "200 OK")
+    assert asyncio.run(scene()) == (b"", "200 OK")
+
+
+def test_the_end_does_not_wait_for_those_who_are_connected():
+    async def scene():
+        async with open_door(Door(TOKEN)) as port:
+            head = f"GET /agent HTTP/1.1\r\nHost: x\r\n{SOCKET}\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
+            inside = await asyncio.open_connection("127.0.0.1", port)
+            inside[1].write(head.encode())
+            await inside[0].readline()
+            stranger = await asyncio.open_connection("127.0.0.1", port)
+            await asyncio.sleep(0.05)
+        for reader, writer in (inside, stranger):
+            with contextlib.suppress(ConnectionError):
+                await reader.read()
+            writer.close()
+
+    began = time.monotonic()
+    asyncio.run(scene())
+    assert time.monotonic() - began < door.HEAD_SECONDS / 2

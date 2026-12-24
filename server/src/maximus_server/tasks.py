@@ -23,6 +23,7 @@ class Task:
     state: TaskState = "listening"
     announced: bool = False
     began: int | None = None  #: The number under which the device first heard of it.
+    frame: int | None = None  #: The picture when it began.
     named: bool = False  #: Whether the model gave the title.
     utterances: tuple[str, ...] = ()
     noes: tuple[str, ...] = ()  #: Left out as side talk, but they hold a "don't".

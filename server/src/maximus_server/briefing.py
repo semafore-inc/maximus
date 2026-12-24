@@ -55,6 +55,10 @@ class Briefing:
         if utterance in self._told:
             self._told = {**self._told, utterance: (self._told[utterance][0], True)}
 
+    def forget_utterance(self, utterance: str) -> None:
+        """It was for somebody else. If it turns out to be for us, the model has to read all of it again."""
+        self._told = {name: told for name, told in self._told.items() if name != utterance}
+
     def restart(self, picture: Frame | None) -> None:
         """A new, shorter conversation holds only this picture."""
         self._pictures = set() if picture is None else {picture.number}
