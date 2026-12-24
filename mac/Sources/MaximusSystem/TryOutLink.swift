@@ -32,6 +32,7 @@ import Observation
     }
 
     public func connect() { onEvent?(.connection(up: true)) }
+    public func disconnect() { isBusy = false }
 
     private func run(_ step: TryOutStep) {
         guard !isBusy else { return }

@@ -79,19 +79,49 @@ struct WordsTests {
     }
 }
 
-/// The Rust core has no separate effect for an answer: it puts the words on the idle bar.
+/// The Rust core has no separate effect for an answer: it puts the words on the bar.
 @MainActor struct AnswerTests {
-    private final class AnsweringCore: Core {
-        func handle(_ eventJSON: String, nowMs: UInt64) -> String {
-            eventJSON.contains("typed") ? #"[{"effect":"bar","state":"idle","text":"Bookings rose"}]"# : "[]"
-        }
+    let rig = Rig()
+
+    private func say(_ text: String) {
+        rig.server.onEvent?(.say(["v": 1, "epoch": 1, "task": "t", "text": .string(text)]))
     }
 
-    @Test func wordsOnAnIdleBarAreShownAsTheAnswer() {
-        let rig = Rig(AnsweringCore())
-        rig.session.submit("What happened?")
-        #expect(rig.session.reply == "Bookings rose")
+    private func task(_ state: String, ask: Int, rev: Int) { rig.server.task(rev: rev, ask: ask, state: state) }
+
+    @Test(arguments: [true, false]) func anAnswerIsShownBeforeOrAfterTheWorkIsDone(sayFirst: Bool) {
+        task("working", ask: 1, rev: 1)
+        if sayFirst { say("Bookings rose") }
+        task("done", ask: 1, rev: 1)
+        if !sayFirst { say("Bookings rose") }
+        #expect(rig.session.bar == .idle && rig.session.reply == "Bookings rose")
         rig.session.clearReply()
         #expect(rig.session.reply.isEmpty)
+    }
+
+    @Test func theSameAnswerToAnotherRequestIsNew() {
+        task("done", ask: 1, rev: 1)
+        say("Bookings rose")
+        rig.session.submit("And now?")
+        #expect(rig.session.reply.isEmpty)
+        say("Bookings rose")
+        #expect(rig.session.reply == "Bookings rose", "said again, even if nothing else happened")
+        rig.session.submit("And now?")
+        task("working", ask: 3, rev: 2)
+        say("Bookings rose")
+        task("done", ask: 3, rev: 2)
+        #expect(rig.session.reply == "Bookings rose")
+    }
+
+    @Test(arguments: [true, false]) func anOldAnswerDoesNotComeBackWithTheConnection(asksAgain: Bool) {
+        task("done", ask: 1, rev: 1)
+        say("Bookings rose")
+        #expect(rig.session.reply == "Bookings rose")
+        rig.server.onEvent?(.connection(up: false))
+        if asksAgain { rig.session.submit("Something else") } else { rig.session.clearReply() }
+        rig.server.onEvent?(.connection(up: true))
+        #expect(rig.session.bar == .idle && rig.session.reply.isEmpty)
+        rig.server.onEvent?(.ready(["v": 1, "resumed": false]))
+        #expect(rig.session.reply != "Bookings rose")
     }
 }

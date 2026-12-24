@@ -2,8 +2,8 @@ import Foundation
 
 /// The safety core, as the C interface in contract/README.md describes it: JSON and the time in, a JSON array out.
 ///
-/// It decides; the app only carries out its effects. There are two: `RustCore`, and `StandInCore` for tests and the
-/// demo. Real input asks for a permit that only `RustCore` can give, so the stand-in can never reach it.
+/// It decides; the app only carries out its effects. `RustCore` is the only real one. Tests also use small ones that fail
+/// or write down what they are told.
 public protocol Core: AnyObject {
     func handle(_ eventJSON: String, nowMs: UInt64) -> String
 }

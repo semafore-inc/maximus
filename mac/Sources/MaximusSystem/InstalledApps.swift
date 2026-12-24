@@ -57,8 +57,11 @@ enum InstalledApps {
     static let compiled: Set<[UInt8]> = [[0xCF, 0xFA, 0xED, 0xFE], [0xCA, 0xFE, 0xBA, 0xBE], [0xCA, 0xFE, 0xBA, 0xBF]]
 
     private static func holdsScript(_ url: URL) -> Bool {
-        ["Contents/Resources/Scripts/main.scpt", "Contents/Resources/Scripts/main.scptd", "Contents/document.wflow"]
-            .contains { FileManager.default.fileExists(atPath: url.appendingPathComponent($0).path) }
+        // AppleScript, Automator, and Platypus, whose program is compiled and runs the script beside it.
+        [
+            "Contents/Resources/Scripts/main.scpt", "Contents/Resources/Scripts/main.scptd", "Contents/document.wflow",
+            "Contents/Resources/script",
+        ].contains { FileManager.default.fileExists(atPath: url.appendingPathComponent($0).path) }
     }
 
     /// What the core is told about it. Nothing is opened.

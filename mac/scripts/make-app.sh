@@ -5,11 +5,9 @@
 # every Apple silicon program. macOS ties a permission to that mark, so after a rebuild it may ask again.
 set -eu
 cd "$(dirname "$0")/.."
-if [ -f .core/libmaximus_core.a ]; then
-  export MAXIMUS_RUST_CORE=1
-  echo "With the Rust core: the real computer can be turned on in Settings."
-else
-  echo "Without the Rust core: practice window only. scripts/build-core.sh adds it."
+if [ ! -f .core/libmaximus_core.a ]; then
+  echo "The Rust safety core is missing. Run scripts/build-core.sh first." >&2
+  exit 1
 fi
 swift build -c release --product Maximus
 app="dist/Maximus.app/Contents"

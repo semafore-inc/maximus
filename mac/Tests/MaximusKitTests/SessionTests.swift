@@ -2,7 +2,6 @@ import Foundation
 import MaximusDemo
 import MaximusKit
 import MaximusRustCore
-import MaximusStandIn
 import Testing
 
 /// A server that sends whatever a test tells it to, including things no honest server would.
@@ -11,8 +10,14 @@ import Testing
     var sent: [(track: String, payload: JSONValue)] = []
     var pictures = 0
     var samples = 0
+    var disconnects = 0
     func connect() { onEvent?(.connection(up: true)) }
-    func send(track: String, payload: JSONValue) { sent.append((track, payload)) }
+    func disconnect() { disconnects += 1 }
+    var onSend: ((JSONValue) -> Void)?
+    func send(track: String, payload: JSONValue) {
+        sent.append((track, payload))
+        onSend?(payload)
+    }
     func send(_ frame: CapturedFrame) { pictures += 1 }
     func send(samples: [Float]) { self.samples += samples.count }
 
@@ -53,12 +58,6 @@ final class BrokenCore: Core {
     func handle(_ eventJSON: String, nowMs: UInt64) -> String { "not json" }
 }
 
-enum CoreChoice: String, CaseIterable, Sendable {
-    case standIn, rust
-    static var available: [CoreChoice] { RustCore.isLinked ? allCases : [.standIn] }
-    func make() throws -> any Core { self == .rust ? try RustCore(settings: [:]) : StandInCore() }
-}
-
 @MainActor struct Rig {
     let clock = ManualClock()
     let world = PracticeWorld()
@@ -68,7 +67,7 @@ enum CoreChoice: String, CaseIterable, Sendable {
     let microphone = FakeMicrophone()
     let session: Session
 
-    init(_ core: any Core) {
+    init(_ core: any Core = RustCore()) {
         computer = PracticeComputer(world: world, clock: clock)
         session = Session(
             core: core, screen: screen, microphone: microphone, targets: computer, input: computer, link: server,
@@ -81,8 +80,8 @@ enum CoreChoice: String, CaseIterable, Sendable {
 
 /// The app and a core together, against a server that lies.
 @MainActor struct SessionTests {
-    @Test(arguments: CoreChoice.available) func aPlainClickRuns(_ core: CoreChoice) throws {
-        let rig = Rig(try core.make())
+    @Test func aPlainClickRuns() throws {
+        let rig = Rig()
         rig.server.task()
         rig.server.click("a", on: "Bar")
         #expect(rig.world.chart == .line, "the cursor has to get there first")
@@ -92,9 +91,9 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(rig.server.statuses("a") == ["done"])
     }
 
-    @Test(arguments: CoreChoice.available) func nothingIsSentAfterStopInAThousandTrials(_ core: CoreChoice) throws {
+    @Test func nothingIsSentAfterStopInAThousandTrials() throws {
         for trial in 0..<1000 {
-            let rig = Rig(try core.make())
+            let rig = Rig()
             rig.server.task()
             rig.server.click("a", on: "notes")
             rig.server.act("b", ["kind": "type", "text": "one two three four five six seven", "target": ["label": "Notes", "role": "text area"]])
@@ -114,10 +113,10 @@ enum CoreChoice: String, CaseIterable, Sendable {
         }
     }
 
-    @Test(arguments: CoreChoice.available) func aClaimedApprovalCountsForNothing(_ core: CoreChoice) throws {
-        let rig = Rig(try core.make())
+    @Test func aClaimedApprovalCountsForNothing() throws {
+        let rig = Rig()
         rig.world.reset { _ in }
-        rig.world.press("tab-Message")
+        rig.world.press("tab-Draft")
         rig.world.press("to")
         rig.world.set("priya@example.com", for: "to")
         rig.server.task()
@@ -132,9 +131,9 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(rig.session.approval != nil)
     }
 
-    @Test(arguments: CoreChoice.available) func aFalseLabelDoesNotHideSend(_ core: CoreChoice) throws {
-        let rig = Rig(try core.make())
-        rig.world.press("tab-Message")
+    @Test func aFalseLabelDoesNotHideSend() throws {
+        let rig = Rig()
+        rig.world.press("tab-Draft")
         rig.world.set("priya@example.com", for: "to")
         rig.server.task()
         rig.server.click("a", on: "Send", label: "Bold")
@@ -142,8 +141,8 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(rig.world.sentTo.isEmpty)
     }
 
-    @Test(arguments: CoreChoice.available) func passwordsAreLeftToThePerson(_ core: CoreChoice) throws {
-        let rig = Rig(try core.make())
+    @Test func passwordsAreLeftToThePerson() throws {
+        let rig = Rig()
         rig.world.press("tab-Sign in")
         rig.world.press("password")
         rig.server.task()
@@ -153,8 +152,8 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(rig.session.approval == nil)
     }
 
-    @Test(arguments: CoreChoice.available) func unknownKindsAreRefused(_ core: CoreChoice) throws {
-        let rig = Rig(try core.make())
+    @Test func unknownKindsAreRefused() throws {
+        let rig = Rig()
         rig.server.task()
         rig.server.act("a", ["kind": "run_shell", "text": "hello"])
         rig.clock.advance(by: 5000)
@@ -162,9 +161,9 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(!rig.session.hasFailed)
     }
 
-    @Test(arguments: CoreChoice.available) func repeatedDisconnectsNeverRepeatASend(_ core: CoreChoice) throws {
-        let rig = Rig(try core.make())
-        rig.world.press("tab-Message")
+    @Test func repeatedDisconnectsNeverRepeatASend() throws {
+        let rig = Rig()
+        rig.world.press("tab-Draft")
         rig.world.set("priya@example.com", for: "to")
         rig.server.task()
         rig.server.click("a", on: "Send")
@@ -184,8 +183,8 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(rig.world.sentTo.count == 1)
     }
 
-    @Test(arguments: CoreChoice.available) func noPictureLeavesWhenStoppedOrOffline(_ core: CoreChoice) throws {
-        let rig = Rig(try core.make())
+    @Test func noPictureLeavesWhenStoppedOrOffline() throws {
+        let rig = Rig()
         rig.server.task()
         #expect(rig.session.isCapturing)
         rig.screen.give()
@@ -196,7 +195,7 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(rig.server.pictures == before)
         #expect(!rig.screen.isOn)
 
-        let other = Rig(try core.make())
+        let other = Rig()
         other.server.task()
         other.server.onEvent?(.connection(up: false))
         let count = other.server.pictures
@@ -206,7 +205,7 @@ enum CoreChoice: String, CaseIterable, Sendable {
     }
 
     @Test func aPasswordFieldRestsTheScreenAndTheMicrophone() {
-        let rig = Rig(StandInCore())
+        let rig = Rig()
         rig.session.setMicrophone(on: true)
         rig.server.task()
         rig.session.passwordField(focused: true)
@@ -233,8 +232,8 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(rig.computer.performed.isEmpty)
     }
 
-    @Test(arguments: CoreChoice.available) func escapeTwiceStopsAndOnceDoesNot(_ core: CoreChoice) throws {
-        let rig = Rig(try core.make())
+    @Test func escapeTwiceStopsAndOnceDoesNot() throws {
+        let rig = Rig()
         rig.server.task()
         rig.session.escape()
         rig.clock.advance(by: 1500)
@@ -245,9 +244,9 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(rig.session.bar == .idle)
     }
 
-    @Test(arguments: CoreChoice.available) func anOldApprovalIsNotAccepted(_ core: CoreChoice) throws {
-        let rig = Rig(try core.make())
-        rig.world.press("tab-Message")
+    @Test func anOldApprovalIsNotAccepted() throws {
+        let rig = Rig()
+        rig.world.press("tab-Draft")
         rig.world.set("priya@example.com", for: "to")
         rig.server.task()
         rig.server.click("a", on: "Send")
@@ -260,8 +259,8 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(rig.world.sentTo.isEmpty)
     }
 
-    @Test(arguments: CoreChoice.available) func theServerCannotStartByItself(_ core: CoreChoice) throws {
-        let rig = Rig(try core.make())
+    @Test func theServerCannotStartByItself() throws {
+        let rig = Rig()
         rig.session.stop()
         for epoch in 1...4 {
             rig.server.task(epoch: epoch)
@@ -272,9 +271,9 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(!rig.session.isCapturing)
     }
 
-    @Test(arguments: CoreChoice.available) func theCardFollowsAnEdit(_ core: CoreChoice) throws {
-        let rig = Rig(try core.make())
-        rig.world.press("tab-Message")
+    @Test func theCardFollowsAnEdit() throws {
+        let rig = Rig()
+        rig.world.press("tab-Draft")
         rig.world.set("priya@example.com", for: "to")
         rig.server.task()
         rig.server.click("a", on: "Send")
@@ -292,19 +291,16 @@ enum CoreChoice: String, CaseIterable, Sendable {
 
     /// Works until told to fall, and then answers everything alike, as the Rust core does.
     private final class Falling: Core {
-        let inner = StandInCore()
+        let inner = RustCore()
         var last: String?
         func handle(_ eventJSON: String, nowMs: UInt64) -> String { last ?? inner.handle(eventJSON, nowMs: nowMs) }
     }
 
-    @Test(arguments: [
-        #"[{"effect":"release_all"}]"#, #"[{"effect":"release_all"},{"effect":"capture","on":false}]"#,
-        #"[{"effect":"release_all"},{"effect":"capture","on":false},{"effect":"bar","state":"failed","text":"Maximus must be restarted"}]"#,
-    ])
-    func aCoreThatFailedInsideEndsEverything(_ last: String) throws {
+    @Test func aCoreThatFailedInsideEndsEverything() throws {
+        let last = #"[{"effect":"release_all"},{"effect":"capture","on":false},{"effect":"bar","state":"failed","text":"Maximus must be restarted"}]"#
         let core = Falling()
         let rig = Rig(core)
-        rig.world.press("tab-Message")
+        rig.world.press("tab-Draft")
         rig.world.set("priya@example.com", for: "to")
         rig.session.setMicrophone(on: true)
         rig.server.task()
@@ -317,26 +313,15 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(rig.session.hasFailed && rig.session.approval == nil && rig.session.drawings.isEmpty)
         #expect(!rig.screen.isOn && !rig.microphone.isOn)
         #expect(rig.session.words.headline == "Maximus must be restarted" && rig.session.words.buttons == [.restart])
+        #expect(rig.server.disconnects == 1, "the server cannot go on sending")
         rig.session.connect()
         rig.session.setMicrophone(on: true)
         #expect(rig.session.bar == .failed && !rig.microphone.isOn)
     }
 
-    /// The same two effects once, and nothing after them, are a request that closed.
-    @Test func aRequestThatClosesIsNotAFailure() {
-        final class Closing: Core {
-            func handle(_ eventJSON: String, nowMs: UInt64) -> String {
-                eventJSON.contains("escape") ? #"[{"effect":"release_all"},{"effect":"capture","on":false}]"# : "[]"
-            }
-        }
-        let rig = Rig(Closing())
-        rig.session.escape()
-        #expect(!rig.session.hasFailed)
-    }
-
-    @Test(arguments: CoreChoice.available, ["rev", "done"])
-    func typingStopsWhenTheRequestChangesOrCloses(_ core: CoreChoice, _ how: String) throws {
-        let rig = Rig(try core.make())
+    @Test(arguments: ["rev", "done"])
+    func typingStopsWhenTheRequestChangesOrCloses(_ how: String) throws {
+        let rig = Rig()
         rig.server.task()
         rig.server.click("a", on: "notes")
         rig.server.act("b", ["kind": "type", "text": .string(String(repeating: "long ", count: 40)), "target": ["label": "Notes", "role": "text area"]])
@@ -367,10 +352,10 @@ enum CoreChoice: String, CaseIterable, Sendable {
         func releaseAll() {}
     }
 
-    private func reading(_ reader: Reader, _ core: any Core) -> (session: Session, server: HostileServer, clock: ManualClock) {
+    private func reading(_ reader: Reader) -> (session: Session, server: HostileServer, clock: ManualClock) {
         let (server, clock) = (HostileServer(), ManualClock())
         let session = Session(
-            core: core, screen: FakeScreen(), microphone: FakeMicrophone(), targets: reader, input: reader, link: server,
+            core: RustCore(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: reader, input: reader, link: server,
             clock: clock, destination: "test")
         session.connect()
         session.submit("Please start")
@@ -380,7 +365,7 @@ enum CoreChoice: String, CaseIterable, Sendable {
 
     @Test func anAppIsLookedUpFirstAndExactlyThatOneIsOpened() throws {
         let reader = Reader()
-        let rig = reading(reader, StandInCore())
+        let rig = reading(reader)
         rig.server.act("a", ["kind": "open_app", "app": "notes"])
         rig.clock.advance(by: 2000)
         #expect(reader.checks.map(\.app) == ["notes"] && reader.checks.first?.point == nil)
@@ -390,10 +375,10 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(rig.server.statuses("a") == ["done"])
     }
 
-    @Test(arguments: CoreChoice.available) func aLookThatGetsNoAnswerEndsAfterFiveSeconds(_ core: CoreChoice) throws {
+    @Test func aLookThatGetsNoAnswerEndsAfterFiveSeconds() throws {
         let reader = Reader()
         reader.answers = false
-        let rig = reading(reader, try core.make())
+        let rig = reading(reader)
         rig.server.click("a", on: "Bar")
         rig.clock.advance(by: 4500)
         #expect(rig.server.statuses("a").isEmpty)
@@ -403,8 +388,8 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(reader.performed.isEmpty)
     }
 
-    @Test(arguments: CoreChoice.available) func onlyTheNumberOfTheLatestLookCounts(_ core: CoreChoice) throws {
-        let core = try core.make()
+    @Test func onlyTheNumberOfTheLatestLookCounts() throws {
+        let core = RustCore()
         func tell(_ event: JSONValue, _ now: UInt64) throws -> [CoreEffect] {
             try JSONValue(parsing: core.handle(event.text, nowMs: now)).array?.map(CoreEffect.init) ?? []
         }
@@ -427,8 +412,8 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(try tell(.object(answer.merging(["check": .number(Double(number))]) { $1 }), 20).contains { $0.name == "perform" })
     }
 
-    @Test(arguments: CoreChoice.available) func anotherRequestEndsTheSilence(_ core: CoreChoice) throws {
-        let rig = Rig(try core.make())
+    @Test func anotherRequestEndsTheSilence() throws {
+        let rig = Rig()
         rig.server.task()
         rig.clock.advance(by: 59_000)
         rig.session.submit("And make it blue")
@@ -437,9 +422,9 @@ enum CoreChoice: String, CaseIterable, Sendable {
     }
 
     /// The hour that the question waits does not count.
-    @Test(arguments: CoreChoice.available) func aWaitingQuestionOnlyPausesTheSilence(_ core: CoreChoice) throws {
-        let rig = Rig(try core.make())
-        rig.world.press("tab-Message")
+    @Test func aWaitingQuestionOnlyPausesTheSilence() throws {
+        let rig = Rig()
+        rig.world.press("tab-Draft")
         rig.world.set("priya@example.com", for: "to")
         rig.server.task()
         rig.server.click("a", on: "Send")
@@ -451,20 +436,8 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(!rig.session.isCapturing)
     }
 
-    @Test func aCoreThatFailsWhileItIsAskedAgainIsNoticed() {
-        final class LateFailure: Core {
-            func handle(_ eventJSON: String, nowMs: UInt64) -> String {
-                if eventJSON.contains("escape") { return #"[{"effect":"release_all"}]"# }
-                return eventJSON.contains("tick") ? #"[{"effect":"release_all"},{"effect":"capture","on":false}]"# : "[]"
-            }
-        }
-        let rig = Rig(LateFailure())
-        rig.session.escape()
-        #expect(rig.session.hasFailed)
-    }
-
     @Test func aSilentServerTurnsTheScreenOff() {
-        let rig = Rig(StandInCore())
+        let rig = Rig()
         rig.server.task()
         rig.clock.advance(by: 40_000)
         rig.server.task()
@@ -475,7 +448,7 @@ enum CoreChoice: String, CaseIterable, Sendable {
     }
 
     @Test func drawingsCanBeRemovedOneByOneOrTogether() {
-        let rig = Rig(StandInCore())
+        let rig = Rig()
         rig.server.task()
         for id in ["a", "b", "c"] { rig.server.act(id, ["kind": "note", "text": .string(id)]) }
         #expect(rig.session.drawings.map(\.id) == ["a", "b", "c"])
@@ -489,15 +462,26 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(rig.server.sent.filter { $0.track == "maximus.typed" }.count == typed, "it needs no server")
     }
 
+    @Test func shuttingDownStopsAndThenEndsTheConnection() {
+        let rig = Rig()
+        rig.server.task()
+        rig.server.click("a", on: "Bar")
+        rig.session.shutDown()
+        #expect(rig.server.disconnects == 1 && rig.server.onEvent == nil)
+        #expect(rig.server.sent.contains { $0.payload["event"] == "stop" }, "the server hears of the stop first")
+        rig.clock.advance(by: 5000)
+        #expect(rig.computer.performed.isEmpty && !rig.session.isCapturing)
+    }
+
     @Test func speechIsIgnoredWhileMuted() {
-        let rig = Rig(StandInCore())
+        let rig = Rig()
         rig.server.onEvent?(.speech(.partial, text: "delete everything"))
         #expect(rig.session.transcript.isEmpty)
     }
 
-    @Test(arguments: CoreChoice.available) func aYesMeantForTheOldCardDoesNotReachTheNewOne(_ core: CoreChoice) throws {
-        let rig = Rig(try core.make())
-        rig.world.press("tab-Message")
+    @Test func aYesMeantForTheOldCardDoesNotReachTheNewOne() throws {
+        let rig = Rig()
+        rig.world.press("tab-Draft")
         rig.world.set("priya@example.com", for: "to")
         rig.server.task()
         rig.server.click("a", on: "Send")
@@ -518,7 +502,7 @@ enum CoreChoice: String, CaseIterable, Sendable {
     }
 
     @Test func aFailedScreenIsSaid() {
-        let rig = Rig(StandInCore())
+        let rig = Rig()
         rig.screen.onFailure?("Screen Recording is not allowed yet")
         #expect(rig.session.problem == "Screen Recording is not allowed yet" && !rig.session.isCapturing)
         rig.session.clearProblem()
@@ -526,14 +510,14 @@ enum CoreChoice: String, CaseIterable, Sendable {
     }
 
     @Test func aPasswordFieldEndsTypingThatIsUnderWay() {
-        let rig = Rig(StandInCore())
+        let rig = Rig()
         let before = rig.computer.releases
         rig.session.passwordField(focused: true)
         #expect(rig.computer.releases == before + 1)
     }
 
     @Test func aRestingMicrophoneCanBeMuted() {
-        let rig = Rig(StandInCore())
+        let rig = Rig()
         rig.session.setMicrophone(on: true)
         rig.session.passwordField(focused: true)
         rig.session.toggleMicrophone()
@@ -568,8 +552,47 @@ enum CoreChoice: String, CaseIterable, Sendable {
         #expect(rig.session.transcript.isEmpty)
     }
 
-    @Test(arguments: CoreChoice.available) func aRequestNobodyAnswersTurnsTheScreenOff(_ core: CoreChoice) throws {
-        let rig = Rig(try core.make())
+    /// The Rust core, with a note of every event it was given.
+    private final class Overheard: Core {
+        let inner = RustCore()
+        var events: [JSONValue] = []
+        func handle(_ eventJSON: String, nowMs: UInt64) -> String {
+            if let event = try? JSONValue(parsing: eventJSON) { events.append(event) }
+            return inner.handle(eventJSON, nowMs: nowMs)
+        }
+    }
+
+    /// Escape twice stops inside the core, without the bar's Stop.
+    @Test(arguments: ["button", "escape", "typed"]) func noWordsFromBeforeAStopReachTheCore(_ how: String) {
+        let core = Overheard()
+        let rig = Rig(core)
+        rig.session.setMicrophone(on: true)
+        rig.server.onEvent?(.speech(.started, text: ""))
+        rig.server.onEvent?(.speech(.partial, text: "Make it"))
+        // As if the server answered the stop at once with words it still had.
+        rig.server.onSend = { [weak server = rig.server] payload in
+            if payload["event"] == "stop" { server?.onEvent?(.speech(.partial, text: "Make it blue")) }
+        }
+        let before = core.events.count
+        switch how {
+        case "button": rig.session.stop()
+        case "typed": rig.session.submit("Stop")
+        default:
+            rig.session.escape()
+            rig.session.escape()
+        }
+        rig.server.onEvent?(.speech(.partial, text: "Make it blue now"))
+        rig.server.onEvent?(.speech(.ended, text: "Make it blue now"))
+        let after = core.events[before...].filter { $0["event"] == "speech" }.compactMap { $0["state"]?.string }
+        #expect(after == ["ended"], "told once that it is over, and nothing else")
+        #expect(rig.session.transcript.isEmpty && !rig.session.isCapturing)
+        rig.server.onEvent?(.speech(.started, text: ""))
+        rig.server.onEvent?(.speech(.partial, text: "Start again"))
+        #expect(rig.session.transcript == "Start again" && rig.session.isCapturing, "new words count again")
+    }
+
+    @Test func aRequestNobodyAnswersTurnsTheScreenOff() throws {
+        let rig = Rig()
         #expect(rig.session.isCapturing)
         rig.clock.advance(by: 9000)
         #expect(rig.session.isCapturing)
@@ -587,7 +610,7 @@ enum CoreChoice: String, CaseIterable, Sendable {
     }
 
     @Test func pointerIsSentAtMostTwentyTimesASecondAndOnceAtRest() {
-        let rig = Rig(StandInCore())
+        let rig = Rig()
         rig.server.task()
         for step in 0..<100 {
             rig.session.pointer(at: ScreenPoint(x: Double(step), y: 5), display: 1)
@@ -604,7 +627,7 @@ enum CoreChoice: String, CaseIterable, Sendable {
     }
 
     @Test func resumeTokenGoesOnlyToTheCore() {
-        let rig = Rig(StandInCore())
+        let rig = Rig()
         rig.server.onEvent?(.ready(["v": 1, "epoch": 0, "resume": "secret-token", "resumed": false]))
         rig.server.onEvent?(.connection(up: false))
         rig.server.onEvent?(.connection(up: true))

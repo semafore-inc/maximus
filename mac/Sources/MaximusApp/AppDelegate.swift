@@ -28,7 +28,7 @@ import SwiftUI
             store: isDemo ? MemorySettings() : SavedSettings(),
             permissions: isDemo ? FakePermissions() : SystemPermissions(), clock: SystemClock(),
             answersForPerson: options.autoplay,
-            liveObstacle: isDemo ? "This is a demo run, so it only has the practice window." : Live.obstacle
+            liveObstacle: isDemo ? "This is a demo run, so it only has the practice window." : nil
         ) { settings in
             let live = try Live(settings: settings) { Set(box.model?.settings.hiddenApps ?? settings.hiddenApps) }
             return LiveComputer(session: live.session, tryOut: live.link, start: live.start, end: live.end)

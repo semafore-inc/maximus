@@ -12,7 +12,15 @@ final class RecordedEvents: EventPosting, @unchecked Sendable {
     private let lock = NSLock()
     private var all: [InputStep] = []
     var steps: [InputStep] { lock.withLock { all } }
-    func post(_ step: InputStep) { lock.withLock { all.append(step) } }
+    /// Called on the input queue right after a step, with how many there are now.
+    var onPost: (@Sendable (Int) -> Void)?
+    func post(_ step: InputStep) {
+        let count = lock.withLock {
+            all.append(step)
+            return all.count
+        }
+        onPost?(count)
+    }
 }
 
 struct InputTests {
@@ -284,6 +292,7 @@ struct ReviewTests {
     @Test func scriptsDocumentsAndLinksOutsideAreNotApps() throws {
         let root = try folder([
             ("Script", "com.example.script", "Resources/Scripts/main.scpt"), ("Workflow", "com.example.flow", "document.wflow"),
+            ("Wrapped", "com.example.wrapped", "Resources/script"),
         ])
         let outside = try folder([("Tool", "com.example.tool", nil)])
         let shell = try folder([("Shell", "com.example.shell", nil)], program: Data("#!/bin/sh\n".utf8))
@@ -292,7 +301,7 @@ struct ReviewTests {
         try Data().write(to: URL(fileURLWithPath: root + "/Letter.pdf"))
         try Data().write(to: URL(fileURLWithPath: root + "/Plain.app"))
         #expect(InstalledApps.reading("Shell", in: [shell]) == .nothing)
-        for name in ["Script", "Workflow", "Tool", "Letter", "Letter.pdf", "Plain"] {
+        for name in ["Script", "Workflow", "Wrapped", "Tool", "Letter", "Letter.pdf", "Plain"] {
             #expect(InstalledApps.reading(name, in: [root]) == .nothing, "\(name)")
         }
     }

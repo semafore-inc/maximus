@@ -94,7 +94,9 @@ import Observation
                 return
             }
             do {
-                let next = try makeLive(settings)
+                var asked = settings
+                asked.useThisComputer = true
+                let next = try makeLive(asked)
                 session.shutDown()
                 demo?.server.halt()
                 demo = nil

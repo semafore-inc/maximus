@@ -8,7 +8,7 @@ public enum PersonMove: Sendable, Equatable {
     case stop
     case removeDrawing(String)
     case clearDrawings
-    /// Played only when nobody is there to answer. Otherwise the demo waits for a real press.
+    /// Played for every question when nobody is there to answer. Otherwise the story waits for a real press.
     case sayYes
 }
 
@@ -50,13 +50,16 @@ public struct Chapter: Sendable, Identifiable {
         Marta
         """
 
-    static func click(_ id: String, partial: Bool = false) -> Step {
+    /// `partial` is a step sent while the person is still speaking. `clear` says that this part of the sentence is settled,
+    /// which is enough to move around, never to change something.
+    static func click(_ id: String, partial: Bool = false, clear: Bool = false) -> Step {
         guard let control = PracticeWorld.find(id) else { preconditionFailure("The script names a missing control: \(id)") }
         return .act(
             "click \(id)",
             [
                 "kind": "click", "x": .number(control.centre.x), "y": .number(control.centre.y),
                 "target": Target(label: control.label, role: control.role).json, "from_partial": .bool(partial),
+                "clause_clear": .bool(clear),
             ])
     }
 
@@ -84,22 +87,25 @@ public struct Chapter: Sendable, Identifiable {
 
     public static let chapters: [Chapter] = [
         Chapter(
-            id: "chart", title: "While you speak", request: "Turn this into a bar chart and move the legend below it",
-            words: ["bar chart"], setUp: { _ in },
+            id: "chart", title: "While you speak", request: "Open the bookings, turn them into a bar chart and put the legend at the bottom",
+            words: ["bar chart"], setUp: { $0.tab = .draft },
             steps: [
-                .caption("You are still saying the second half when the chart has already changed."),
+                .caption("The right page opens while you are still speaking. Changes wait until you have finished."),
                 .person(.talk),
-                .hear("Turn this into a bar chart and move the legend below it", overMs: 5200),
-                .pause(1900),
-                .task("Changing the chart to bars"),
-                click("Bar", partial: true),
-                .until(["click Bar"]),
+                .hear("Open the bookings, turn them into a bar chart and put the legend at the bottom", overMs: 5200),
+                .pause(1300),
+                .task("Opening the bookings"),
+                click("tab-Bookings", partial: true, clear: true),
+                .until(["click tab-Bookings"]),
                 .untilHeard,
-                .task("Moving the legend below"),
-                click("Legend below"),
-                .until(["click Legend below"]),
+                .task("Changing the chart to bars"),
+                click("Bar"),
+                .until(["click Bar"]),
+                .task("Moving the legend to the bottom"),
+                click("Legend bottom"),
+                .until(["click Legend bottom"]),
                 .task("Chart changed", state: "done"),
-                .say("Bar chart, with the legend below."),
+                .say("Bar chart, with the legend at the bottom."),
                 .pause(1800),
             ]),
         Chapter(
@@ -107,7 +113,7 @@ public struct Chapter: Sendable, Identifiable {
             words: ["legend", "keep", "pie"],
             setUp: {
                 $0.chart = .bar
-                $0.legend = .below
+                $0.legend = .bottom
             },
             steps: [
                 .caption("There is no separate step for a correction. The pie never happens, and the bars stay."),
@@ -137,7 +143,7 @@ public struct Chapter: Sendable, Identifiable {
                 .task("Drawing the steps"),
                 draw("mark 1", "circle", "Line", "1. Pick a type"),
                 .pause(500),
-                draw("mark 2", "highlight", "Legend below", "2. Place the legend", pad: 6),
+                draw("mark 2", "highlight", "Legend bottom", "2. Place the legend", pad: 6),
                 .pause(500),
                 .act("mark 3", ["kind": "arrow", "x": 560, "y": 250, "x2": 700, "y2": 195, "text": "The choices are here"]),
                 .act("mark 4", ["kind": "note", "x": 90, "y": 900, "text": "The numbers in the sheet stay as they are"]),
@@ -227,26 +233,27 @@ public struct Chapter: Sendable, Identifiable {
             id: "email", title: "It asks first", request: "Email the chart to Priya",
             words: ["mail", "priya", "send"], setUp: withBars,
             steps: [
-                .caption("“Email the chart to Priya.” It writes the draft."),
+                .caption("“Email the chart to Priya.” It writes the draft, and asks before text with line breaks, which can send in some apps."),
                 .person(.talk),
                 .hear("Email the chart to Priya", overMs: 1500),
                 .untilHeard,
                 .task("Writing to Priya"),
-                click("tab-Message"),
+                click("tab-Draft"),
                 click("to"), type("priya@example.com", into: "to"),
                 click("subject"), type("Spring bookings chart", into: "subject"),
                 click("body"), type(message, into: "body"),
+                .until(["type body"]),
+                .caption("Attaching a file asks too."),
                 click("Attach chart"),
                 .until(["click Attach chart"]),
                 .caption("Sending waits for a clear yes from you. There is no countdown, and Maximus cannot press it."),
                 click("Send"),
-                .person(.sayYes),
                 .until(["click Send"]),
                 .ifDone(
                     "click Send",
                     then: [
                         .task("Email sent", state: "done"), .say("Sent to priya@example.com."),
-                        .caption("That yes covered this one email. The next one asks again."),
+                        .caption("Each yes covered one step. The next email asks again."),
                     ],
                     otherwise: [
                         .task("Not sent", state: "done"), .say("Not sent. The draft is still open."),
@@ -254,5 +261,11 @@ public struct Chapter: Sendable, Identifiable {
                     ]),
                 .pause(1800),
             ]),
+    ]
+
+    /// How any chapter ends when the person says no to a question, unless the chapter has its own ending for it.
+    static let saidNo: [Step] = [
+        .task("Not done", state: "done"), .say("I stopped there, as you said no."),
+        .caption("You said no, so that step and everything after it was left out."), .pause(1800),
     ]
 }

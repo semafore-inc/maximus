@@ -14,7 +14,7 @@ import Observation
     @ObservationIgnored public var onEvent: ((ServerEvent) -> Void)?
     /// Joined up by the demo, because the person's moves do not come from the server.
     @ObservationIgnored public var onPerson: ((PersonMove) -> Void)?
-    /// True when nobody is watching, so the script answers the approval too.
+    /// True when nobody is watching, so the script answers every question too.
     @ObservationIgnored public var answersForPerson = false
 
     @ObservationIgnored private let world: PracticeWorld
@@ -40,6 +40,7 @@ import Observation
     @ObservationIgnored private var proposals: [String: [String: JSONValue]] = [:]
     @ObservationIgnored private var waitingFor: Set<String> = []
     @ObservationIgnored private var isStopStep = false
+    @ObservationIgnored private var isAnswering = false
 
     /// For tests: what reached the server.
     @ObservationIgnored public private(set) var received: [(track: String, payload: JSONValue)] = []
@@ -129,42 +130,45 @@ import Observation
         case .until(let wanted):
             if !wanted.allSatisfy({ results[$0] != nil }) { return again(step) }
         case .say(let text): onEvent?(.say(marked(["text": .string(text)], epoch: epoch, rev: nil)))
-        case .person(let move): return play(move, step)
+        case .person(let move): play(move)
         case .connection(let up): onEvent?(.connection(up: up))
         case .ifDone(let name, let then, let otherwise): steps = (results[name] == "done" ? then : otherwise) + steps
         }
         return nil
     }
 
+    /// Tries the step again a little later. The core may be asking the person something, which takes as long as it takes.
     private func again(_ step: Step) -> UInt64 {
         steps.insert(step, at: 0)
+        answerForPerson()
         return 40
     }
 
-    private func play(_ move: PersonMove, _ step: Step) -> UInt64? {
+    /// Long enough to see the card first.
+    static let readingMs: UInt64 = 900
+
+    private func answerForPerson() {
+        guard answersForPerson, !isAnswering, isAsking() else { return }
+        isAnswering = true
+        let started = run
+        clock.at(clock.nowMs + Self.readingMs) { [weak self] in
+            guard let self else { return }
+            isAnswering = false
+            if run == started { onPerson?(.sayYes) }
+        }
+    }
+
+    private func play(_ move: PersonMove) {
         switch move {
         case .takeOver:
             let start = personPointer ?? ScreenPoint(x: 560, y: 560)
             personPointer = ScreenPoint(x: start.x - 60, y: start.y + 50)
         case .stop:
             isStopStep = true
-            defer { isStopStep = false }
-            onPerson?(move)
-            return nil
-        case .sayYes:
-            guard answersForPerson else { return nil }
-            guard isAsking() else { return again(step) }
-            // Long enough to see the card first.
-            let started = run
-            clock.at(clock.nowMs + 900) { [weak self] in
-                guard let self, run == started else { return }
-                onPerson?(.sayYes)
-            }
-            return 1000
         default: break
         }
         onPerson?(move)
-        return nil
+        isStopStep = false
     }
 
     /// So a scripted yes is never given before the question is on the screen.
@@ -237,6 +241,7 @@ import Observation
     }
 
     public func connect() { onEvent?(.connection(up: true)) }
+    public func disconnect() { halt() }
 
     public func send(track: String, payload: JSONValue) {
         received.append((track, payload))
@@ -261,11 +266,16 @@ import Observation
     private func finish(_ payload: JSONValue) {
         guard let id = payload["id"]?.string, let status = payload["status"]?.string, let name = names[id] else { return }
         waitingFor.remove(id)
+        if status == "denied", !hasOwnEnding(for: name) { steps = Story.saidNo }
         guard status == "unknown" else { return results[name] = status }
         // It may have run, so look before trying again: only what is missing is typed.
         guard let left = computer.unfinished[id], var fields = proposals[id] else { return results[name] = "done" }
         fields["text"] = .string(left)
         propose(name, fields, epoch: epoch)
+    }
+
+    private func hasOwnEnding(for name: String) -> Bool {
+        steps.contains { if case .ifDone(name, _, _) = $0 { true } else { false } }
     }
 
     /// A typed request plays the chapter it belongs to.

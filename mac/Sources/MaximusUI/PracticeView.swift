@@ -74,7 +74,7 @@ struct PracticeDesk: View {
                 Color.white
                 switch world.tab {
                 case .bookings: sheet(area.size)
-                case .message: message(area.size)
+                case .draft: draft(area.size)
                 case .signIn: signIn(area.size)
                 }
                 ForEach(world.controls) { control in
@@ -115,7 +115,7 @@ struct PracticeDesk: View {
             .offset(x: 0.04 * area.width, y: 0.42 * area.height)
     }
 
-    @ViewBuilder private func message(_ area: CGSize) -> some View {
+    @ViewBuilder private func draft(_ area: CGSize) -> some View {
         words("To", 40, 135, 110, area, .trailing)
         words("Subject", 40, 210, 110, area, .trailing)
         words("Message", 40, 290, 110, area, .trailing)
@@ -148,11 +148,14 @@ private struct PracticeControlView: View {
         } else if control.id == "body" || control.id == "notes" {
             TextEditor(text: typed).font(.system(size: 13)).scrollContentBackground(.hidden).padding(4)
         } else if control.role == "text field" {
-            TextField(control.label, text: typed, prompt: Text("")).textFieldStyle(.plain).font(.system(size: 13)).padding(.horizontal, 8)
+            TextField(control.label, text: typed, prompt: Text("")).textFieldStyle(.plain)
+                .font(.system(size: 13, weight: isTotal && world.isBold ? .bold : .regular))
+                .multilineTextAlignment(isTotal ? .center : .leading).padding(.horizontal, 8)
+                .frame(maxHeight: .infinity)
         } else {
             Button { demo.personPressed(control.id) } label: {
-                Text(control.role == "cell" ? world.text[control.id] ?? "" : control.label)
-                    .font(.system(size: 13, weight: isOn || (control.role == "cell" && world.isBold) ? .bold : .regular)).lineLimit(1)
+                Text(control.label)
+                    .font(.system(size: 13, weight: isOn ? .bold : .regular)).lineLimit(1)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(isOn ? Color.blue.opacity(0.18) : .clear, in: .rect(cornerRadius: 6))
                     .contentShape(.rect)
@@ -166,6 +169,8 @@ private struct PracticeControlView: View {
     private var typed: Binding<String> {
         Binding(get: { world.text[control.id] ?? "" }, set: { demo.personTyped($0, into: control.id) })
     }
+
+    private var isTotal: Bool { control.id.hasPrefix("total-") }
 
     private var isOn: Bool {
         control.id == world.chart.rawValue || control.id == world.legend.rawValue || control.id == "tab-\(world.tab.rawValue)"
@@ -207,7 +212,7 @@ private struct BookingsChart: View {
                 }
             }
         }
-        .chartLegend(position: legend == .top ? .top : legend == .below ? .bottom : .trailing)
+        .chartLegend(position: legend == .top ? .top : legend == .bottom ? .bottom : .trailing)
         .chartForegroundStyleScale(range: [Color(red: 0.15, green: 0.49, blue: 0.88), Color(red: 0.96, green: 0.45, blue: 0.19), Color(red: 0, green: 0.62, blue: 0.5)])
         .accessibilityLabel("Bookings by month, \(chart.rawValue.lowercased()) chart, \(legend.rawValue.lowercased())")
     }

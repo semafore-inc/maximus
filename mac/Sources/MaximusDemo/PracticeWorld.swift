@@ -16,14 +16,14 @@ public struct PracticeControl: Sendable, Equatable, Identifiable {
 
 public enum PracticeTab: String, Sendable, CaseIterable {
     case bookings = "Bookings"
-    case message = "Message"
+    case draft = "Draft"
     case signIn = "Sign in"
 }
 
 /// Everything in the practice window: a small sheet with a chart, a message and a sign-in page. All of it is made up.
 @MainActor @Observable public final class PracticeWorld {
     public enum Chart: String, Sendable { case line = "Line", bar = "Bar", pie = "Pie" }
-    public enum Legend: String, Sendable { case top = "Legend top", below = "Legend below", right = "Legend right" }
+    public enum Legend: String, Sendable { case top = "Legend top", bottom = "Legend bottom", right = "Legend right" }
 
     public static let months = ["March", "April", "May", "June"]
     public static let routes: [(name: String, values: [Int])] = [
@@ -85,23 +85,23 @@ public enum PracticeTab: String, Sendable, CaseIterable {
         case .bookings:
             let totals = months.enumerated().map { index, month in
                 PracticeControl(
-                    id: "total-\(index)", label: "\(month) total", role: "cell",
+                    id: "total-\(index)", label: "\(month) total", role: "text field",
                     place: CGRect(x: 230 + 110 * Double(index), y: 325, width: 110, height: 55))
             }
             return totals + [
                 button("Bold", 700, 20, 80), button("Line", 720, 170, 80), button("Bar", 805, 170, 80),
                 button("Pie", 890, 170, 80), button("Legend top", 720, 300, 250),
-                button("Legend below", 720, 365, 250), button("Legend right", 720, 430, 250),
+                button("Legend bottom", 720, 365, 250), button("Legend right", 720, 430, 250),
                 PracticeControl(
                     id: "notes", label: "Notes", role: "text area", place: CGRect(x: 720, y: 560, width: 250, height: 380)),
             ]
-        case .message:
-            func field(_ id: String, _ label: String, _ y: Double, _ height: Double) -> PracticeControl {
+        case .draft:
+            func field(_ id: String, _ label: String, _ y: Double, _ height: Double, _ role: String = "text field") -> PracticeControl {
                 PracticeControl(
-                    id: id, label: label, role: "text field", place: CGRect(x: 160, y: y, width: 680, height: height))
+                    id: id, label: label, role: role, place: CGRect(x: 160, y: y, width: 680, height: height))
             }
             return [
-                field("to", "To", 130, 60), field("subject", "Subject", 205, 60), field("body", "Message", 280, 420),
+                field("to", "To", 130, 60), field("subject", "Subject", 205, 60), field("body", "Message", 280, 420, "text area"),
                 button("Attach chart", 160, 730, 200), button("Send", 720, 860, 120),
             ]
         case .signIn:
@@ -117,7 +117,7 @@ public enum PracticeTab: String, Sendable, CaseIterable {
 
     public func press(_ id: String) {
         guard let control = control(id) else { return }
-        focus = control.role.hasPrefix("text") || control.role == "cell" ? id : nil
+        focus = control.role.hasPrefix("text") ? id : nil
         if let next = PracticeTab.allCases.first(where: { "tab-\($0.rawValue)" == id }) { tab = next }
         if let next = Chart(rawValue: id) { chart = next }
         if let next = Legend(rawValue: id) { legend = next }

@@ -1,35 +1,23 @@
 import Foundation
 import MaximusKit
 import MaximusRustCore
-import MaximusStandIn
 import Testing
 
-/// Replays `contract/fixtures/`, which every core must pass.
+/// Replays the contract's examples through the C interface.
 struct FixtureTests {
+    /// `scripts/build-core.sh` writes down where the examples of the core that it built are.
     static let fixtures: [URL] = {
-        let folder = URL(fileURLWithPath: #filePath)
+        let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("contract/fixtures")
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        return files.filter { $0.pathExtension == "json" }.sorted { $0.path < $1.path }
+        let noted = try? String(contentsOf: root.appendingPathComponent(".core/fixtures-folder"), encoding: .utf8)
+        let folder = noted.map { URL(fileURLWithPath: $0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let files = folder.flatMap { try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil) }
+        return (files ?? []).filter { $0.pathExtension == "json" }.sorted { $0.path < $1.path }
     }()
 
-    /// Stricter rules that only the Rust core has. The stand-in never drives anything but the practice window.
-    static let onlyForTheRealCore: Set<String> = [
-        "clear_clause_navigates_at_once", "drag_is_checked_at_both_ends", "edit_from_partial_waits", "reconnect_looks_again",
-        "send_never_starts_from_partial", "typed_line_break_asks",
-    ]
-    static let forTheStandIn = fixtures.filter { !onlyForTheRealCore.contains($0.deletingPathExtension().lastPathComponent) }
+    @Test func fixturesAreFound() { #expect(Self.fixtures.count >= 16, "Run scripts/build-core.sh again") }
 
-    @Test func fixturesAreFound() { #expect(Self.fixtures.count >= 5) }
-
-    @Test(arguments: forTheStandIn) func standInPasses(_ file: URL) throws {
-        try replay(file, with: StandInCore())
-    }
-
-    @Test(.enabled(if: RustCore.isLinked), arguments: fixtures) func rustCorePasses(_ file: URL) throws {
-        try replay(file, with: RustCore(settings: [:]))
-    }
+    @Test(arguments: fixtures) func theCorePasses(_ file: URL) throws { try replay(file, with: RustCore()) }
 
     /// A name matches the effect of that name. An object matches when every field it gives is equal, at any depth.
     static func matches(_ wanted: JSONValue, _ effect: JSONValue) -> Bool {
@@ -52,7 +40,6 @@ struct FixtureTests {
 
     private func replay(_ file: URL, with core: any Core) throws {
         let text = try String(contentsOf: file, encoding: .utf8)
-        let numbersLooks = text.contains("$check")
         let fixture = try JSONValue(parsing: text)
         var shown: (approval: JSONValue, digest: JSONValue)?
         var check: JSONValue?
@@ -61,8 +48,6 @@ struct FixtureTests {
             if fields["approval"] == "$approval" { fields["approval"] = shown?.approval }
             if fields["digest"] == "$digest" { fields["digest"] = shown?.digest }
             if fields["check"] == "$check" { fields["check"] = check }
-            // Older files leave the number out. Files that use it anywhere mean what they leave out.
-            if !numbersLooks, fields["event"] == "target_checked", fields["check"] == nil { fields["check"] = check }
             let event = JSONValue.object(fields)
             let at = UInt64(try #require(step["at"]?.number))
             let effects = try #require(JSONValue(parsing: core.handle(event.text, nowMs: at)).array)

@@ -27,13 +27,10 @@ jobs:
           persist-credentials: false
       - name: Swift version
         run: swift --version
+      - name: Build the safety core
+        run: scripts/build-core.sh
       # The tests use fakes only. Nothing here sees a screen, opens a microphone or sends input.
-      - name: Test with the stand-in core
+      - name: Test
         run: swift test
-      - name: Test with the Rust core
-        if: hashFiles('core/Cargo.toml') != ''
-        run: |
-          scripts/build-core.sh
-          MAXIMUS_RUST_CORE=1 swift test
       - name: Make the app, unsigned
         run: scripts/make-app.sh

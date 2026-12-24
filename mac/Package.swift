@@ -2,10 +2,11 @@
 import Foundation
 import PackageDescription
 
-// `scripts/build-core.sh` puts the Rust safety core in `.core/`. Set MAXIMUS_RUST_CORE=1 to link it.
-// Without it everything builds, but the app can only run its practice demo.
+// The Rust safety core decides everything, also in the practice window and the tests, so nothing is built without it.
 let coreFolder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent(".core").path
-let hasRustCore = Context.environment["MAXIMUS_RUST_CORE"] == "1"
+guard FileManager.default.fileExists(atPath: coreFolder + "/libmaximus_core.a") else {
+    fatalError("The Rust safety core is missing. Run scripts/build-core.sh first. See mac/README.md.")
+}
 
 let package = Package(
     name: "Maximus",
@@ -16,29 +17,25 @@ let package = Package(
     targets: [
         // Messages, the session, the bar's words, settings. No screen, input or network code.
         .target(name: "MaximusKit"),
-        // A small Swift core for tests and the demo. It can never reach real input.
-        .target(name: "MaximusStandIn", dependencies: ["MaximusKit"]),
         .target(name: "CMaximusCore"),
         .target(
             name: "MaximusRustCore",
             dependencies: ["MaximusKit", "CMaximusCore"],
-            swiftSettings: hasRustCore ? [.define("MAXIMUS_RUST_CORE")] : [],
-            linkerSettings: hasRustCore ? [.unsafeFlags(["-L\(coreFolder)"]), .linkedLibrary("maximus_core")] : []
+            linkerSettings: [.unsafeFlags(["-L\(coreFolder)"]), .linkedLibrary("maximus_core")]
         ),
-        // Real screen, microphone, Accessibility and input.
+        // Real screen, microphone, Accessibility and input. Only the app itself uses it: the practice window and the
+        // windows' code must never depend on it.
         .target(name: "MaximusSystem", dependencies: ["MaximusKit", "MaximusRustCore"]),
         // The practice window's world, the script and the fakes.
-        .target(name: "MaximusDemo", dependencies: ["MaximusKit", "MaximusStandIn"]),
-        .target(name: "MaximusUI", dependencies: ["MaximusKit", "MaximusDemo"]),
+        .target(name: "MaximusDemo", dependencies: ["MaximusKit", "MaximusRustCore"]),
+        .target(name: "MaximusUI", dependencies: ["MaximusKit", "MaximusRustCore", "MaximusDemo"]),
         .executableTarget(
-            name: "MaximusApp",
-            dependencies: ["MaximusKit", "MaximusStandIn", "MaximusRustCore", "MaximusSystem", "MaximusDemo", "MaximusUI"]
-        ),
-        .testTarget(name: "MaximusKitTests", dependencies: ["MaximusKit", "MaximusStandIn", "MaximusDemo", "MaximusRustCore"]),
-        .testTarget(name: "MaximusStandInTests", dependencies: ["MaximusStandIn", "MaximusRustCore"]),
-        .testTarget(name: "MaximusSystemTests", dependencies: ["MaximusSystem"]),
-        .testTarget(name: "MaximusDemoTests", dependencies: ["MaximusDemo", "MaximusStandIn", "MaximusRustCore"]),
-        .testTarget(name: "MaximusUITests", dependencies: ["MaximusUI", "MaximusDemo", "MaximusStandIn"]),
+            name: "MaximusApp", dependencies: ["MaximusKit", "MaximusSystem", "MaximusDemo", "MaximusUI"]),
+        .testTarget(name: "MaximusKitTests", dependencies: ["MaximusKit", "MaximusDemo", "MaximusRustCore"]),
+        .testTarget(name: "MaximusRustCoreTests", dependencies: ["MaximusRustCore"]),
+        .testTarget(name: "MaximusSystemTests", dependencies: ["MaximusSystem", "MaximusDemo"]),
+        .testTarget(name: "MaximusDemoTests", dependencies: ["MaximusDemo", "MaximusRustCore"]),
+        .testTarget(name: "MaximusUITests", dependencies: ["MaximusUI", "MaximusDemo", "MaximusRustCore"]),
     ],
     swiftLanguageModes: [.v6]
 )

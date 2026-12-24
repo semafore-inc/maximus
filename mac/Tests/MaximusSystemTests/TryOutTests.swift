@@ -1,0 +1,106 @@
+import CoreGraphics
+import MaximusDemo
+import MaximusKit
+import MaximusRustCore
+import Testing
+
+@testable import MaximusSystem
+
+/// "Try each part", with the practice window as the computer and the Rust core in between.
+@MainActor struct TryOutTests {
+    let clock = ManualClock()
+    let world = PracticeWorld()
+    let computer: PracticeComputer
+    let screen = FakeScreen()
+    let microphone = FakeMicrophone()
+    let link: TryOutLink
+    let session: Session
+
+    init() {
+        computer = PracticeComputer(world: world, clock: clock)
+        let bar = PracticeWorld.find("Bar")?.centre
+        link = TryOutLink(reader: computer, clock: clock) { bar }
+        session = Session(
+            core: RustCore(), screen: screen, microphone: microphone, targets: computer, input: computer, link: link,
+            clock: clock, destination: "test")
+        link.session = session
+        session.connect()
+    }
+
+    private func press(_ step: TryOutStep) { session.submit(step.words) }
+
+    @Test func lookingCountsPicturesAndThenStops() {
+        press(.look)
+        #expect(link.isBusy && session.isCapturing)
+        screen.give()
+        clock.advance(by: 3100)
+        #expect(link.outcome.hasPrefix("2 pictures") && link.picture != nil)
+        #expect(!link.isBusy && !session.isCapturing && !screen.isOn)
+    }
+
+    @Test func listeningCountsSamplesAndThenMutes() {
+        press(.listen)
+        #expect(microphone.isOn)
+        microphone.onSamples?([0.1, -0.5])
+        clock.advance(by: 5100)
+        #expect(link.outcome.hasPrefix("2 samples, loudest 50%"))
+        #expect(!microphone.isOn && !link.isBusy)
+    }
+
+    @Test func namingPressesNothing() {
+        press(.read)
+        press(.press)
+        clock.advance(by: 3100)
+        #expect(link.outcome == "“Bar”, button, in Practice window")
+        clock.advance(by: 3000)
+        #expect(world.chart == .line && computer.performed.isEmpty, "a second press while busy is ignored")
+    }
+
+    @Test func pressingGoesThroughTheCore() {
+        press(.press)
+        clock.advance(by: 6000)
+        #expect(world.chart == .bar && link.outcome == "The core's answer: done.")
+        #expect(!session.isCapturing)
+    }
+
+    @Test func circlingDrawsAndLeavesTheControlAlone() {
+        press(.circle)
+        clock.advance(by: 6000)
+        #expect(session.drawings.count == 1 && world.chart == .line)
+        #expect(link.outcome == "The core's answer: done.")
+    }
+
+    @Test func stopEndsATry() {
+        press(.press)
+        clock.advance(by: 1000)
+        session.stop()
+        clock.advance(by: 6000)
+        #expect(link.outcome == "Stopped." && computer.performed.isEmpty && !link.isBusy)
+    }
+
+    @Test func secretsAndEmptyPlacesAreSaid() {
+        for (tab, expected) in [("tab-Sign in", "left to you"), ("tab-Draft", "No control could be read")] {
+            let world = PracticeWorld()
+            world.press(tab)
+            let clock = ManualClock()
+            let computer = PracticeComputer(world: world, clock: clock)
+            let link = TryOutLink(reader: computer, clock: clock) { ScreenPoint(x: 500, y: tab == "tab-Draft" ? 990 : 450) }
+            link.send(track: "maximus.typed", payload: ["text": .string(TryOutStep.read.words)])
+            clock.advance(by: 3100)
+            #expect(link.outcome.contains(expected), "\(link.outcome)")
+        }
+        let nowhere = TryOutLink(reader: computer, clock: clock) { nil }
+        nowhere.send(track: "maximus.typed", payload: ["text": .string(TryOutStep.read.words)])
+        clock.advance(by: 3100)
+        #expect(nowhere.outcome.contains("not on the main display"))
+    }
+
+    @Test func anyOtherRequestGetsAPlainAnswer() {
+        session.submit("Book a flight")
+        #expect(session.reply.contains("no server yet") && !session.isCapturing)
+        press(.read)
+        link.disconnect()
+        clock.advance(by: 4000)
+        #expect(!link.isBusy && link.outcome.hasPrefix("Put the pointer"))
+    }
+}

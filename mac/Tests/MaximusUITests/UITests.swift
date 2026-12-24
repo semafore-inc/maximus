@@ -1,7 +1,7 @@
 import AppKit
 import MaximusDemo
 import MaximusKit
-import MaximusStandIn
+import MaximusRustCore
 import SwiftUI
 import Testing
 
@@ -55,14 +55,16 @@ import Testing
     private final class SilentLink: ServerLink {
         var onEvent: ((ServerEvent) -> Void)?
         var sent: [(track: String, payload: JSONValue)] = []
+        var disconnects = 0
         func connect() { onEvent?(.connection(up: true)) }
+        func disconnect() { disconnects += 1 }
         func send(track: String, payload: JSONValue) { sent.append((track, payload)) }
         func send(_ frame: CapturedFrame) {}
         func send(samples: [Float]) {}
     }
 
     private final class FailingCore: Core {
-        let inner = StandInCore()
+        let inner = RustCore()
         var hasFailed = false
         func handle(_ eventJSON: String, nowMs: UInt64) -> String {
             hasFailed ? #"[{"effect":"bar","state":"failed","text":""}]"# : inner.handle(eventJSON, nowMs: nowMs)
@@ -95,7 +97,7 @@ import Testing
         let old = model.session
         model.press(.restart)
         #expect(cores.count == 2 && ended == 1 && model.session !== old && !model.session.hasFailed)
-        #expect(links[0].onEvent == nil, "the old connection reaches nothing")
+        #expect(links[0].onEvent == nil && links[0].disconnects >= 1, "the old connection reaches nothing")
         #expect(links[1].sent.first { $0.track == "maximus.hello" } != nil)
         #expect(!links[1].sent.contains { $0.payload.text.contains("old-token") })
     }
@@ -183,13 +185,13 @@ import Testing
         #expect(model.session.microphone == .off && model.fieldRequests == 1)
     }
 
-    @Test func theRealComputerIsRefusedWithoutTheSafetyCore() {
+    @Test func theRealComputerIsRefusedWhereItIsNotOffered() {
         var settings = AppSettings()
         settings.useThisComputer = true
         let store = MemorySettings(settings)
-        let model = model(store: store, obstacle: "No safety core")
+        let model = model(store: store, obstacle: "Practice only")
         #expect(model.live == nil && model.demo != nil)
-        #expect(model.problem == "No safety core")
+        #expect(model.problem == "Practice only")
         #expect(!store.load().useThisComputer)
     }
 
@@ -219,7 +221,9 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         Snapshots(folder: folder).renderAll()
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        #expect(files.count == 2 * (Snapshots.moments.count + 1 + SetupStep.allCases.count + 1))
+        #expect(files.count == 2 * (Snapshots.moments.count + 1 + SetupStep.allCases.count + 2 + Snapshots.practiceMoments.count))
+        let different = try Set(files.map { try Data(contentsOf: $0) })
+        #expect(different.count == files.count, "every state looks different")
     }
 
     @Test func everyDrawingKeepsItsXInside() throws {
@@ -234,5 +238,110 @@ import Testing
                 #expect(CGRect(x: 10, y: 10, width: 780, height: 580).insetBy(dx: -0.1, dy: -0.1).contains(corner), "\(kind) at \(x), \(y)")
             }
         }
+    }
+
+    private func key(_ code: CGKeyCode, _ flags: CGEventFlags) throws -> NSEvent {
+        let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true))
+        event.flags = flags
+        return try #require(NSEvent(cgEvent: event))
+    }
+
+    /// The bar's window is made and moved here, but never put on the screen.
+    @Test func theBarSettlesInItsThreePlacesAndMovesWithTheArrows() throws {
+        let model = model()
+        let bar = BarWindow(model: model)
+        bar.fit()
+        let area = try #require((bar.panel.screen ?? NSScreen.main)?.visibleFrame)
+        for corner in BarCorner.allCases {
+            model.change { $0.corner = corner }
+            bar.settle()
+            let frame = bar.panel.frame
+            #expect(abs(frame.maxY - area.maxY) < 1, "at the top")
+            let wanted = corner == .left ? area.minX + 4 : corner == .right ? area.maxX - frame.width - 4 : area.midX - frame.width / 2
+            #expect(abs(frame.minX - wanted) < 1, "\(corner)")
+        }
+        model.change { $0.corner = .centre }
+        #expect(bar.panel.performKeyEquivalent(with: try key(123, [.maskControl, .maskAlternate])))
+        #expect(model.settings.corner == .left)
+        #expect(bar.panel.performKeyEquivalent(with: try key(124, [.maskControl, .maskAlternate])))
+        #expect(model.settings.corner == .centre)
+        #expect(!bar.panel.isVisible)
+    }
+
+    @Test func aRequestTypedInTheBarIsSentOnceAndTheFieldEmptied() {
+        let model = model()
+        model.fieldText = "turn this into a bar chart please"
+        model.submitField()
+        #expect(model.fieldText.isEmpty && model.demo?.server.chapter?.id == "chart")
+        model.submitField()
+        for _ in 0..<1500 { clock.advance(by: 20) }
+        #expect(model.demo?.world.chart == .bar)
+    }
+
+    @Test func turningTheRealComputerOnAndOffEndsWhatWasRunning() throws {
+        let clock = clock
+        var (started, ended) = (0, 0)
+        let model = AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, liveObstacle: nil) { settings in
+            #expect(settings.useThisComputer, "the person's yes comes along")
+            return LiveComputer(
+                session: Demo(clock: clock).session, tryOut: NothingToTry(), start: { started += 1 }, end: { ended += 1 })
+        }
+        let practice = model.session
+        model.demo?.server.play(try #require(Story.chapters.first))
+        model.useThisComputer(true)
+        #expect(started == 1 && model.demo == nil && model.live != nil && model.settings.useThisComputer)
+        #expect(practice.bar == .idle && practice.microphone == .off, "the story ended")
+        model.useThisComputer(false)
+        #expect(ended == 1 && model.demo != nil && model.live == nil && !model.settings.useThisComputer)
+        model.useThisComputer(true)
+        model.quit()
+        #expect(ended == 2)
+    }
+
+    @Test func everyBarButtonDoesItsPart() throws {
+        let model = model()
+        var opened = 0
+        model.onOpenSettings = { opened += 1 }
+        model.press(.settings)
+        model.press(.talk)
+        #expect(opened == 1 && model.session.microphone == .on)
+        model.press(.mute)
+        #expect(model.session.microphone == .off)
+        model.isMinimised = true
+        model.press(.review)
+        #expect(!model.isMinimised && model.reviewRequests == 1)
+        model.demo?.server.play(try #require(Story.chapters.first { $0.id == "takeover" }))
+        for _ in 0..<3000 where model.session.bar != .paused { clock.advance(by: 20) }
+        model.press(.resume)
+        #expect(model.session.bar == .working)
+        model.demo?.server.onEvent?(.connection(up: false))
+        #expect(model.session.bar == .offline)
+        model.press(.retry)
+        #expect(model.session.bar != .offline)
+    }
+
+    /// Every size of text, a chosen server, hidden apps and a problem, drawn without a window on the screen.
+    @Test func settingsDrawWhateverIsChosen() throws {
+        func size(_ settings: AppSettings, problem: Bool = false) -> NSSize {
+            let model = model(settings)
+            model.onShortcut = { _ in !problem }
+            model.useShortcut()
+            let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: VStack { SettingsView(model: model); DestinationPicker(model: model); BarRoot(model: model) })
+            window.contentView = host
+            settle(host)
+            return host.fittingSize
+        }
+        var chosen = AppSettings()
+        chosen.destination = .server(address: "my-server.local")
+        chosen.hiddenApps = ["com.example.bank"]
+        #expect(size(chosen, problem: true).height > size(AppSettings()).height, "the address has a field of its own")
+        for destination in [Destination.semafore, .thisMac] {
+            chosen.destination = destination
+            #expect(size(chosen).height > 0)
+        }
+        chosen.textSize = .larger
+        #expect(size(chosen).width > 0)
     }
 }

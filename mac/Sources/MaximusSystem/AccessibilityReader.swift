@@ -38,15 +38,22 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
         }
         // The app answered, and nothing has the keyboard. That is known, unlike an app that did not answer.
         guard let element else { return start == nil ? ControlReading(at: Place(found: false)) : .nothing }
+        return Self.reading(
+            of: element, isFocus: start == nil,
+            to: end.map { Element.at($0)?.control.place ?? Place(found: false, secure: nil) }, withContext: withContext)
+    }
+
+    /// `isFocus` is true for the control that has the keyboard, and false for one under a point.
+    nonisolated static func reading(of element: Element, isFocus: Bool, to: Place? = nil, withContext: Bool = true) -> ControlReading {
         let control = element.control
         let window = control.window
         let place = control.place
         return ControlReading(
-            at: place, to: end.map { Element.at($0)?.control.place ?? Place(found: false, secure: nil) },
+            at: place, to: to,
             window: window?.string(kAXTitleAttribute), value: control.openText,
             browserUI: BrowserParts.isBrowser(place.bundle) ? control.rolesUpward.flatMap(BrowserParts.isOwnPart) : nil,
             // Return in a message can send it, so for the focused control the message counts too.
-            context: withContext && (start == nil || control.isPressable) ? window.map(WindowReader.context) ?? [] : [])
+            context: withContext && (isFocus || control.isPressable) ? window.map(WindowReader.context) ?? [] : [])
     }
 }
 
@@ -77,8 +84,59 @@ enum Roles {
     ]
 }
 
-struct Element {
+/// One control as its app describes it. `RealNode` asks the app; tests build a small tree.
+protocol AccessibleNode {
+    /// A string, an `Element` or a list of them. Nothing means that the control has no such thing. An app that did not
+    /// answer is an error instead.
+    func read(_ name: String) throws -> Any?
+    /// Nothing when the control is gone.
+    var owner: Owner? { get }
+    /// macOS turns this on while someone types a password in any app.
+    var isSecureInputOn: Bool { get }
+}
+
+struct Owner { let name: String, bundle: String?, isMaximus: Bool }
+
+struct NoAnswer: Error {}
+
+struct RealNode: AccessibleNode {
     let ax: AXUIElement
+
+    func read(_ name: String) throws -> Any? {
+        var value: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(ax, name as CFString, &value) {
+        case .success: return Self.readable(value)
+        case .noValue, .attributeUnsupported: return nil
+        default: throw NoAnswer()
+        }
+    }
+
+    private static func readable(_ value: CFTypeRef?) -> Any? {
+        guard let value else { return nil }
+        if CFGetTypeID(value) == AXUIElementGetTypeID() { return Element(value as! AXUIElement) }
+        // Swift lets any list pass for a list of controls, so each entry is looked at.
+        if let list = value as? [AnyObject], list.allSatisfy({ CFGetTypeID($0) == AXUIElementGetTypeID() }) {
+            return list.map { Element($0 as! AXUIElement) }
+        }
+        return value
+    }
+
+    var owner: Owner? {
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(ax, &pid) == .success else { return nil }
+        let app = NSRunningApplication(processIdentifier: pid)
+        return Owner(
+            name: app?.localizedName ?? "", bundle: app?.bundleIdentifier, isMaximus: pid == ProcessInfo.processInfo.processIdentifier)
+    }
+
+    var isSecureInputOn: Bool { IsSecureEventInputEnabled() }
+}
+
+struct Element {
+    let node: any AccessibleNode
+
+    init(_ node: any AccessibleNode) { self.node = node }
+    init(_ ax: AXUIElement) { node = RealNode(ax: ax) }
 
     static func at(_ point: CGPoint) -> Element? {
         var found: AXUIElement?
@@ -90,41 +148,19 @@ struct Element {
         return found.map(Element.init)
     }
 
-    static func focused() -> Element? { try? focusedNow() }
-
     static func focusedNow() throws -> Element? {
         let everything = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(everything, 0.4)
-        guard let value = try Element(ax: everything).read(kAXFocusedUIElementAttribute),
-            CFGetTypeID(value) == AXUIElementGetTypeID()
-        else { return nil }
-        return Element(ax: value as! AXUIElement)
+        return try Element(everything).read(kAXFocusedUIElementAttribute) as? Element
     }
 
-    struct NoAnswer: Error {}
-
-    /// Nothing means that the control has no such thing. An app that did not answer is an error instead.
-    func read(_ name: String) throws -> CFTypeRef? {
-        var value: CFTypeRef?
-        switch AXUIElementCopyAttributeValue(ax, name as CFString, &value) {
-        case .success: return value
-        case .noValue, .attributeUnsupported: return nil
-        default: throw NoAnswer()
-        }
-    }
-
-    func value(_ name: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        return AXUIElementCopyAttributeValue(ax, name as CFString, &value) == .success ? value : nil
-    }
+    func read(_ name: String) throws -> Any? { try node.read(name) }
+    func value(_ name: String) -> Any? { try? node.read(name) }
     func string(_ name: String) -> String? {
         (value(name) as? String).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
     }
-    func element(_ name: String) -> Element? {
-        guard let value = value(name), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        return Element(ax: value as! AXUIElement)
-    }
-    var children: [Element] { (value(kAXChildrenAttribute) as? [AXUIElement])?.map(Element.init) ?? [] }
+    func element(_ name: String) -> Element? { value(name) as? Element }
+    var children: [Element] { value(kAXChildrenAttribute) as? [Element] ?? [] }
     var role: String { string(kAXRoleAttribute) ?? "" }
     var subrole: String { string(kAXSubroleAttribute) ?? "" }
     var window: Element? { element(kAXWindowAttribute) }
@@ -150,9 +186,8 @@ struct Element {
             guard let role = try? element.read(kAXRoleAttribute) as? String else { return nil }
             roles.append(role)
             if role == "AXWindow" { return roles }
-            guard let parent = try? element.read(kAXParentAttribute) else { return nil }
-            guard CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
-            next = Element(ax: parent as! AXUIElement)
+            guard let parent = try? element.read(kAXParentAttribute) as? Element else { return nil }
+            next = parent
         }
         return nil
     }
@@ -176,19 +211,15 @@ struct Element {
     /// Nothing when the app did not answer, which the core treats as a yes.
     private func hidesText(_ isText: Bool) -> Bool? {
         guard !role.isEmpty, let kind = try? read(kAXSubroleAttribute) as? String? else { return nil }
-        return kind == "AXSecureTextField" || (isText && IsSecureEventInputEnabled())
+        return kind == "AXSecureTextField" || (isText && node.isSecureInputOn)
     }
 
     var place: Place {
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(ax, &pid) == .success else { return Place(found: false, secure: nil) }
-        let app = NSRunningApplication(processIdentifier: pid)
+        guard let owner = node.owner else { return Place(found: false, secure: nil) }
         let isText = role.contains("Text") || role == "AXComboBox"
         return Place(
-            found: true, label: label, role: Roles.words(role: role, subrole: subrole),
-            secure: hidesText(isText),
-            app: app?.localizedName ?? "", bundle: app?.bundleIdentifier,
-            own: pid == ProcessInfo.processInfo.processIdentifier)
+            found: true, label: label, role: Roles.words(role: role, subrole: subrole), secure: hidesText(isText),
+            app: owner.name, bundle: owner.bundle, own: owner.isMaximus)
     }
 }
 
@@ -211,7 +242,7 @@ enum WindowReader {
         var length = 0
         while place < waiting.count {
             // Half a message must not look like all of it. Without any, the core says that it could not be read.
-            guard place < 4000, Date() < deadline else { throw Element.NoAnswer() }
+            guard place < 4000, Date() < deadline else { throw NoAnswer() }
             let next = waiting[place]
             place += 1
             if let detail = try detail(next) {
@@ -220,7 +251,10 @@ enum WindowReader {
                 // Already more than the core lets anyone approve, so it refuses.
                 if length > longest { return found }
             }
-            waiting += (try next.read(kAXChildrenAttribute) as? [AXUIElement] ?? []).map(Element.init)
+            if let children = try next.read(kAXChildrenAttribute) {
+                guard let children = children as? [Element] else { throw NoAnswer() }
+                waiting += children
+            }
         }
         return found
     }
@@ -239,9 +273,12 @@ enum WindowReader {
         let role = try element.read(kAXRoleAttribute) as? String ?? ""
         if Roles.parts.contains(role) || Roles.pressable.contains(role) {
             let name = element.label
-            return isFileName(name) ? Detail("File named here", name) : isAddress(name) ? Detail("Address here", name) : nil
+            // An address first: `priya@example.com` could also be the name of a file.
+            return isAddress(name) ? Detail("Address here", name) : isFileName(name) ? Detail("File named here", name) : nil
         }
-        guard ["AXTextField", "AXTextArea", "AXComboBox"].contains(role), element.subrole != "AXSecureTextField",
+        guard ["AXTextField", "AXTextArea", "AXComboBox"].contains(role),
+            // An error here is not a no: the field could hold a password.
+            try element.read(kAXSubroleAttribute) as? String != "AXSecureTextField",
             let value = try element.read(kAXValueAttribute) as? String,
             !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return nil }

@@ -1,6 +1,7 @@
 import AppKit
 import MaximusDemo
 import MaximusKit
+import MaximusRustCore
 import SwiftUI
 
 /// Pictures of Maximus's own windows. Each window draws itself into a bitmap, so the screen is never read.
@@ -68,42 +69,89 @@ import SwiftUI
 
     // MARK: Without showing anything
 
-    /// Draws the bar in every state, the setup pages and the settings, in light and dark.
+    /// Draws every window's states, in light and dark.
     public func renderAll() {
-        for dark in [false, true] {
-            let tail = dark ? "-dark" : ""
-            for (state, chapter) in Self.moments { save([bar(state, chapter, dark)].compactMap { $0 }, as: "bar-\(state)\(tail)") }
-            save([bar(.review, "email", dark, .larger)].compactMap { $0 }, as: "bar-review-larger-text\(tail)")
-            for step in SetupStep.allCases {
-                save([draw(SetupView(model: Self.model(), step: step) {}, NSSize(width: 680, height: 420), dark)].compactMap { $0 }, as: "setup-\(step)\(tail)")
-            }
-            save([draw(SettingsView(model: Self.model()), NSSize(width: 560, height: 900), dark)].compactMap { $0 }, as: "settings\(tail)")
+        for dark in [false, true] { drawings(dark).forEach { name, image in save([image], as: name + (dark ? "-dark" : "")) } }
+    }
+
+    private func drawings(_ dark: Bool) -> [(name: String, image: NSImage)] {
+        let bars = Self.moments.map { ("bar-\($0.state)", bar(Self.model(at: $0.state, in: $0.chapter), dark)) }
+        let larger = [("bar-review-larger-text", bar(Self.model(at: .review, in: "email", size: .larger), dark))]
+        let setup = SetupStep.allCases.map { step in
+            ("setup-\(step)", draw(SetupView(model: Self.model(), step: step) {}, NSSize(width: 680, height: 420), dark))
         }
+        let settings = [("settings", Self.model()), ("settings-this-computer", Self.pretendLive(core: RustCore()))].map { name, model in
+            (name, draw(SettingsView(model: model), NSSize(width: 560, height: 1500), dark))
+        }
+        let practice = Self.practiceMoments.map { name, chapter, isReached in
+            let model = Self.model(in: chapter, until: isReached)
+            if chapter == nil { model.demo?.world.press("tab-Sign in") }
+            return ("practice-\(name)", draw(PracticeView(model: model), NSSize(width: 980, height: 700), dark))
+        }
+        return (bars + larger + setup + settings + practice).compactMap { name, image in image.map { (name, $0) } }
     }
 
     /// Each state, and a chapter that reaches it.
     static let moments: [(state: BarState, chapter: String?)] = [
         (.idle, nil), (.listening, "chart"), (.working, "chart"), (.paused, "takeover"), (.offline, "offline"),
-        (.review, "email"),
+        (.review, "email"), (.failed, nil),
     ]
 
-    static func model(clock: ManualClock = ManualClock(), size: TextSize = .standard) -> AppModel {
+    static let practiceMoments: [(name: String, chapter: String?, isReached: @MainActor (Session) -> Bool)] = [
+        ("sign-in", nil, { _ in true }), ("drawings", "drawings", { $0.drawings.count == 4 }),
+        ("takeover", "takeover", { $0.bar == .paused }), ("email", "email", { $0.approval?.details.contains { $0.name == "To" } == true }),
+    ]
+
+    static func model(at state: BarState, in chapter: String?, size: TextSize = .standard) -> AppModel {
+        guard state != .failed else { return pretendLive(core: FailedCore()) }
+        // A little later while it works, so that there is something to read.
+        return model(size: size, in: chapter, laterMs: state == .listening || state == .working ? 500 : 0) { $0.bar == state }
+    }
+
+    static func model(
+        size: TextSize = .standard, in chapter: String? = nil, laterMs: UInt64 = 0, until isReached: (Session) -> Bool = { _ in true }
+    ) -> AppModel {
         var settings = AppSettings()
         settings.textSize = size
-        return AppModel(store: MemorySettings(settings), permissions: FakePermissions([.accessibility: .refused]), clock: clock, liveObstacle: "Practice only") { _ in
-            throw CocoaError(.featureUnsupported)
+        let clock = ManualClock()
+        let model = AppModel(
+            store: MemorySettings(settings), permissions: FakePermissions([.accessibility: .refused]), clock: clock,
+            liveObstacle: "Practice only"
+        ) { _ in throw CocoaError(.featureUnsupported) }
+        if let chapter = Story.chapters.first(where: { $0.id == chapter }) { model.demo?.server.play(chapter) }
+        for _ in 0..<6000 where !isReached(model.session) {
+            clock.advance(by: 20)
+            // Questions on the way to the one that is wanted.
+            if let card = model.session.approval, model.session.canSayYes, !isReached(model.session) { model.session.answer(card, yes: true) }
+        }
+        clock.advance(by: laterMs)
+        return model
+    }
+
+    /// Looks as if the real computer was turned on. Behind it is another practice window, never the computer.
+    static func pretendLive(core: any Core) -> AppModel {
+        let clock = ManualClock()
+        let model = AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, liveObstacle: nil) { _ in
+            LiveComputer(session: Demo(clock: clock, core: core).session, tryOut: NothingTried(), start: {}, end: {})
+        }
+        model.useThisComputer(true)
+        return model
+    }
+
+    /// Answers as the Rust core does after a fault inside it.
+    private final class FailedCore: Core {
+        func handle(_ eventJSON: String, nowMs: UInt64) -> String {
+            #"[{"effect":"release_all"},{"effect":"capture","on":false},{"effect":"bar","state":"failed","text":"Maximus must be restarted"}]"#
         }
     }
 
-    private func bar(_ state: BarState, _ chapter: String?, _ dark: Bool, _ size: TextSize = .standard) -> NSImage? {
-        let clock = ManualClock()
-        let model = Self.model(clock: clock, size: size)
-        if let chapter = Story.chapters.first(where: { $0.id == chapter }) { model.demo?.server.play(chapter) }
-        for _ in 0..<3000 where model.session.bar != state { clock.advance(by: 20) }
-        // A little later, so that there is something to read.
-        if state == .listening || state == .working { clock.advance(by: 500) }
-        return draw(BarRoot(model: model), nil, dark)
+    private final class NothingTried: TryingOut {
+        let outcome = "Nothing tried yet."
+        let picture = FakeScreen.picture(shade: 0.5, size: 160)
+        let isBusy = false
     }
+
+    private func bar(_ model: AppModel, _ dark: Bool) -> NSImage? { draw(BarRoot(model: model), nil, dark) }
 
     private func draw(_ view: some View, _ size: NSSize?, _ dark: Bool) -> NSImage? {
         let host = NSHostingView(rootView: view)
@@ -112,7 +160,9 @@ import SwiftUI
         let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        host.setFrameSize(size ?? host.fittingSize)
+        // A given size wins over what the view asks for, so that a long page is drawn to its end.
+        if size != nil { host.sizingOptions = [] }
+        window.setContentSize(size ?? host.fittingSize)
         host.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         return Self.picture(host)

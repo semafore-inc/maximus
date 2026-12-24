@@ -3,19 +3,23 @@ import CoreGraphics
 import MaximusKit
 import MaximusRustCore
 
+/// Proof that the person turned on the real computer. Real input cannot be created without one, and only this file can
+/// make one, so neither the practice window nor a test can reach the person's mouse and keyboard.
+public struct RealInputPermit: Sendable {
+    fileprivate init() {}
+}
+
+public enum LiveError: Error, Equatable { case notTurnedOn }
+
 /// Joins the real screen, microphone, Accessibility and input to the Rust core.
 @MainActor public final class Live {
     public let session: Session
     public let link: TryOutLink
     private let watcher: PersonWatcher
-    private let core: RustCore
-
-    public static var obstacle: String? {
-        RustCore.isLinked ? nil : "This build has no safety core, so it only has the practice window. See mac/README.md."
-    }
 
     public init(settings: AppSettings, hidden: @escaping @MainActor () -> Set<String>) throws {
-        let core = try RustCore(settings: settings.core)
+        guard settings.useThisComputer else { throw LiveError.notTurnedOn }
+        let core = RustCore(settings: settings.core)
         let clock = SystemClock()
         // Only the main display for now: the contract's display 1.
         let display: @MainActor (Int) -> CGRect? = { $0 == 1 ? CGDisplayBounds(CGMainDisplayID()) : nil }
@@ -26,7 +30,7 @@ import MaximusRustCore
         }
         let session = Session(
             core: core, screen: ScreenCapture(hidden: hidden), microphone: Microphone(), targets: reader,
-            input: RealInput(permit: core.permit, reader: reader, displays: display), link: link, clock: clock,
+            input: RealInput(permit: RealInputPermit(), reader: reader, displays: display), link: link, clock: clock,
             destination: "this Mac only", speed: settings.actionSpeed)
         link.session = session
         watcher = PersonWatcher(
@@ -44,7 +48,6 @@ import MaximusRustCore
                 session.pointer(at: DisplaySpace.point(point, in: area), display: 1)
             },
             onPassword: { [weak session] focused in session?.passwordField(focused: focused) })
-        self.core = core
         self.link = link
         self.session = session
     }

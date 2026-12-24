@@ -35,7 +35,7 @@ import MaximusKit
         ]
         // A global monitor sees other apps' events only, so using Maximus's own bar is not a takeover.
         let monitor = NSEvent.addGlobalMonitorForEvents(matching: kinds) { [weak self] event in
-            MainActor.assumeIsolated { self?.saw(event) }
+            MainActor.assumeIsolated { event.cgEvent.map { self?.saw($0) } }
         }
         monitors = [monitor].compactMap { $0 }
         secureTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
@@ -50,8 +50,7 @@ import MaximusKit
         secureTimer = nil
     }
 
-    private func saw(_ event: NSEvent) {
-        guard let event = event.cgEvent else { return }
+    func saw(_ event: CGEvent) {
         let notice = Self.classify(event, last: lastPoint)
         if event.type != .keyDown, !OwnEvents.isOwn(event) {
             if notice != .nothing || lastPoint == nil { lastPoint = event.location }

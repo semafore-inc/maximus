@@ -22,10 +22,12 @@ public final class InputRunner: @unchecked Sendable {
     public init(events: any EventPosting) { self.events = events }
 
     /// `isStillRight` is asked just before the first step, off the main thread. `mayGoOn` is asked before every later
-    /// one that presses or types, because the focus can move to another field half way through a sentence.
+    /// one that presses or types, because the focus can move to another field half way through a sentence. `last` comes
+    /// after the final step, and like a step it never happens once `cut` has returned.
     public func run(
         _ steps: [InputStep], if isStillRight: @escaping @Sendable () -> Bool,
         while mayGoOn: @escaping @Sendable () -> Bool = { true },
+        last: @escaping @Sendable () -> Void = {},
         done: @escaping @Sendable (InputRunner.End) -> Void
     ) {
         let started = lock.withLock { round }
@@ -47,6 +49,7 @@ public final class InputRunner: @unchecked Sendable {
                     return done(.cut(partial: sent > 0))
                 }
             }
+            lock.withLock { if round == started { last() } }
             done(.finished)
         }
     }

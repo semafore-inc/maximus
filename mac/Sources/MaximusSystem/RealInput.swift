@@ -3,7 +3,6 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 import MaximusKit
-import MaximusRustCore
 
 extension OwnEvents {
     /// Builds the events for a step, or none for a wait. Building one does not send it.
@@ -66,7 +65,7 @@ extension OwnEvents {
     }
 }
 
-/// The only code in Maximus that sends input to the computer. It cannot be made without the Rust core's permit.
+/// The only code in Maximus that sends input to the computer. It cannot be made without the live mode's permit.
 public final class RealEvents: EventPosting, @unchecked Sendable {
     private let source = CGEventSource(stateID: .privateState)
 
@@ -77,16 +76,66 @@ public final class RealEvents: EventPosting, @unchecked Sendable {
     }
 }
 
+/// What `RealInput` asks of macOS besides sending events. Tests answer for themselves.
+struct Surroundings: Sendable {
+    /// Someone may be typing a password, which also hides their keys from Maximus.
+    let isSecureInputOn: @Sendable () -> Bool
+    let read: @Sendable (_ start: CGPoint?, _ end: CGPoint?) -> ControlReading
+    /// Remembers what has the keyboard, and gives a check that it still does. Nothing if that could not be found out.
+    let holdFocus: @Sendable () -> (@Sendable () -> Bool)?
+    let pointer: @Sendable () -> CGPoint?
+    let putPointerBack: @Sendable (CGPoint) -> Void
+    let findApp: @Sendable (String?, ControlReading?) -> URL?
+    let openApp: @Sendable (URL, @escaping @Sendable ((any Error)?) -> Void) -> Void
+
+    static func real(permit: RealInputPermit, reader: AccessibilityReader) -> Surroundings {
+        Surroundings(
+            isSecureInputOn: { IsSecureEventInputEnabled() },
+            read: { reader.readNow($0, end: $1, withContext: false) },
+            holdFocus: {
+                focusCheck(
+                    { try (Element.focusedNow()?.node as? RealNode)?.ax }, isSame: { CFEqual($0, $1) })
+            },
+            pointer: { CGEvent(source: nil)?.location }, putPointerBack: { CGWarpMouseCursorPosition($0) },
+            findApp: { InstalledApps.checked($0, expecting: $1) },
+            openApp: { url, done in
+                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { @Sendable _, error in
+                    done(error)
+                }
+            })
+    }
+
+    /// Nothing having the keyboard is an answer. Not finding out is not, and typing needs an answer every time.
+    static func focusCheck<Field>(
+        _ find: @escaping @Sendable () throws -> Field?, isSame: @escaping @Sendable (Field, Field) -> Bool
+    ) -> (@Sendable () -> Bool)? {
+        // Only used on the input queue.
+        nonisolated(unsafe) let held: Field?
+        do { held = try find() } catch { return nil }
+        return {
+            guard let now = try? find() as Field?? else { return false }
+            guard let held, let now else { return held == nil && now == nil }
+            return isSame(held, now)
+        }
+    }
+}
+
 /// Carries out the core's `perform`, after one more look at the control.
 @MainActor public final class RealInput: InputPerforming {
     private let runner: InputRunner
-    private let reader: AccessibilityReader
+    private let around: Surroundings
     private var round = 0
     private let displays: @MainActor (Int) -> CGRect?
 
-    public init(permit: RealInputPermit, reader: AccessibilityReader, displays: @escaping @MainActor (Int) -> CGRect?) {
-        runner = InputRunner(events: RealEvents(permit: permit))
-        self.reader = reader
+    public convenience init(
+        permit: RealInputPermit, reader: AccessibilityReader, displays: @escaping @MainActor (Int) -> CGRect?
+    ) {
+        self.init(events: RealEvents(permit: permit), around: .real(permit: permit, reader: reader), displays: displays)
+    }
+
+    init(events: any EventPosting, around: Surroundings, displays: @escaping @MainActor (Int) -> CGRect?) {
+        runner = InputRunner(events: events)
+        self.around = around
         self.displays = displays
     }
 
@@ -109,22 +158,24 @@ public final class RealEvents: EventPosting, @unchecked Sendable {
         let start = action.point.map { DisplaySpace.point($0, on: display) }
         let end = action.kind == .drag ? action.end.map { DisplaySpace.point($0, on: display) } : nil
         let types = action.kind == .type || action.kind == .key
-        let pointer = types ? nil : CGEvent(source: nil)?.location
+        let pointer = types ? nil : around.pointer()
         let focus = Focus()
         runner.run(
             steps,
-            if: { [reader] in
-                // Someone may be typing a password, which also hides their keys from Maximus.
-                guard !IsSecureEventInputEnabled() else { return false }
-                if types { focus.remember() }
-                let now = reader.readNow(start, end: end, withContext: false)
+            if: { [around] in
+                guard !around.isSecureInputOn() else { return false }
+                if types {
+                    guard let isTheSame = around.holdFocus() else { return false }
+                    focus.isTheSame = isTheSame
+                }
+                let now = around.read(start, end)
                 guard !now.at.own else { return false }
                 return expecting.map { now.isSameControl(as: $0) } ?? true
             },
-            while: { !IsSecureEventInputEnabled() && focus.isTheSame() },
+            while: { [around] in !around.isSecureInputOn() && focus.isTheSame() },
+            // The click moved the person's pointer, so it is put back where they left it.
+            last: { [around] in if let pointer { around.putPointerBack(pointer) } },
             done: { result in
-                // The click moved the person's pointer, so it is put back where they left it.
-                if let pointer, result == .finished { CGWarpMouseCursorPosition(pointer) }
                 Task { @MainActor in
                     switch result {
                     case .finished: reply(.done)
@@ -137,11 +188,9 @@ public final class RealEvents: EventPosting, @unchecked Sendable {
 
     /// Opens exactly the app the core judged, never a document or whatever has the name by now.
     private func open(_ bundle: String?, _ expecting: ControlReading?, reply: @escaping @MainActor (Outcome) -> Void) {
-        guard let url = InstalledApps.checked(bundle, expecting: expecting) else {
-            return reply(.failed("not the app that was checked"))
-        }
+        guard let url = around.findApp(bundle, expecting) else { return reply(.failed("not the app that was checked")) }
         let started = round
-        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { @Sendable [weak self] _, error in
+        around.openApp(url) { [weak self] error in
             let outcome: Outcome = error.map { .failed($0.localizedDescription) } ?? .done
             // macOS cannot take an opening app back, but after Stop it does not count as done.
             Task { @MainActor in reply(self?.round == started ? outcome : .cut(partial: true)) }
@@ -157,12 +206,7 @@ extension ControlReading {
     }
 }
 
-/// The field that had the keyboard when typing began. Only used on the input queue.
+/// Whether the field that had the keyboard when typing began still has it. Only used on the input queue.
 private final class Focus: @unchecked Sendable {
-    private var element: AXUIElement?
-    func remember() { element = Element.focused()?.ax }
-    func isTheSame() -> Bool {
-        guard let element, let now = Element.focused()?.ax else { return element == nil }
-        return CFEqual(element, now)
-    }
+    var isTheSame: @Sendable () -> Bool = { true }
 }

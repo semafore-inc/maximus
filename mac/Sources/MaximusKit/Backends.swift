@@ -59,6 +59,8 @@ public enum ServerEvent: Sendable, Equatable {
 @MainActor public protocol ServerLink: AnyObject {
     var onEvent: ((ServerEvent) -> Void)? { get set }
     func connect()
+    /// Ends the connection for good. Nothing more needs to be said, and it may be called again.
+    func disconnect()
     func send(track: String, payload: JSONValue)
     func send(_ frame: CapturedFrame)
     func send(samples: [Float])

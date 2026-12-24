@@ -1,8 +1,8 @@
 import Foundation
 import MaximusKit
-import MaximusStandIn
+import MaximusRustCore
 
-/// The practice window's whole computer: a made-up world, a scripted server and the stand-in core.
+/// The practice window's whole computer: a made-up world, a scripted server and the real safety core.
 @MainActor public final class Demo {
     public let world = PracticeWorld()
     public let computer: PracticeComputer
@@ -12,14 +12,14 @@ import MaximusStandIn
     public let session: Session
     private let clock: any SessionClock
 
-    /// Uses the stand-in core unless it is given another one. It never needs the permit for real input.
+    /// Decides with the same Rust core as the real computer, but its input only reaches the made-up world.
     public init(clock: any SessionClock, answersForPerson: Bool = false, settings: AppSettings = AppSettings(), core: (any Core)? = nil) {
         self.clock = clock
         computer = PracticeComputer(world: world, clock: clock)
         server = ScriptedServer(world: world, computer: computer, clock: clock)
         server.answersForPerson = answersForPerson
         session = Session(
-            core: core ?? StandInCore(settings: settings.core), screen: screen, microphone: microphone, targets: computer,
+            core: core ?? RustCore(settings: settings.core), screen: screen, microphone: microphone, targets: computer,
             input: computer, link: server, clock: clock, destination: "practice window only", speed: .deliberate)
         server.onPerson = { [weak self] in self?.play($0) }
         server.isAsking = { [weak self] in self?.session.approval != nil }

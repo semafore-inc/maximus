@@ -36,17 +36,64 @@ import Testing
         #expect(demo.session.isCapturing)
     }
 
-    @Test func chartChangesWhileTheSentenceIsStillBeingSpoken() throws {
+    @Test func onlyMovingAroundHappensWhileTheSentenceIsStillBeingSpoken() throws {
         let demo = Demo(clock: clock)
         demo.server.play(try chapter("chart"))
-        var wordsWhenItChanged: String?
+        var (opened, changed): (String?, String?)
         play(demo) {
-            if wordsWhenItChanged == nil, demo.world.chart == .bar { wordsWhenItChanged = demo.session.transcript }
+            if opened == nil, demo.world.tab == .bookings { opened = demo.session.transcript }
+            if changed == nil, demo.world.chart == .bar { changed = demo.session.transcript }
         }
-        let words = try #require(wordsWhenItChanged)
-        #expect(words.hasPrefix("Turn this into a bar chart"))
-        #expect(!words.hasSuffix("below it"))
-        #expect(demo.world.legend == .below)
+        #expect(try #require(opened).hasPrefix("Open the bookings") && opened?.hasSuffix("bottom") == false)
+        #expect(changed == "", "the sentence was over")
+        #expect(demo.world.legend == .bottom)
+    }
+
+    /// Plays a chapter and gives the summary of each question, answered by `yes`.
+    private func questions(_ id: String, yes: (Int) -> Bool = { _ in true }) throws -> (asked: [Approval], demo: Demo) {
+        let demo = Demo(clock: clock)
+        demo.server.play(try chapter(id))
+        var asked: [Approval] = []
+        play(demo) {
+            guard let card = demo.session.approval, demo.session.canSayYes, card != asked.last else { return }
+            asked.append(card)
+            demo.session.answer(card, yes: yes(asked.count))
+        }
+        #expect(!demo.server.isPlaying, "the story went on after every answer")
+        return (asked, demo)
+    }
+
+    @Test func onlyTheEmailAsksAndItAsksThreeTimes() throws {
+        for part in Story.chapters {
+            let (asked, _) = try questions(part.id)
+            #expect(asked.count == (part.id == "email" ? 3 : 0), "\(part.id): \(asked.map(\.summary))")
+        }
+    }
+
+    @Test(arguments: [1, 2]) func aNoOnTheWayEndsTheChapter(_ at: Int) throws {
+        let (asked, demo) = try questions("email") { $0 != at }
+        #expect(asked.count == at)
+        #expect(demo.world.sentTo.isEmpty && !demo.world.isAttached)
+        #expect(demo.session.reply == "I stopped there, as you said no.")
+        #expect(demo.server.finished == ["email"] && demo.session.bar == .idle)
+    }
+
+    /// The story waits for as long as each question does, and never answers by itself.
+    @Test func everyQuestionWaitsForAsLongAsItTakes() throws {
+        let demo = Demo(clock: clock)
+        demo.server.play(try chapter("email"))
+        for expected in 1...3 {
+            play(demo, limitMs: 3_600_000)
+            #expect(demo.server.isPlaying && demo.world.sentTo.isEmpty)
+            let card = try #require(demo.session.approval, "question \(expected)")
+            if expected == 3 {
+                #expect(card.details.contains(Detail("To", "priya@example.com")))
+                #expect(card.details.contains(Detail("Subject", "Spring bookings chart")))
+            }
+            demo.session.answer(card, yes: true)
+        }
+        play(demo)
+        #expect(demo.world.sentTo == ["priya@example.com"])
     }
 
     @Test func correctionDropsThePie() throws {
@@ -55,7 +102,7 @@ import Testing
         var charts: Set<PracticeWorld.Chart> = []
         play(demo) { charts.insert(demo.world.chart) }
         #expect(charts == [.bar])
-        #expect(demo.server.results["click Pie"] == "stale")
+        #expect(demo.server.results["click Pie"] == "cancelled", "it never began")
         #expect(demo.world.legend == .right)
     }
 
@@ -89,24 +136,20 @@ import Testing
         #expect(demo.session.bar == .idle)
     }
 
-    @Test func emailWaitsForAsLongAsItTakes() throws {
-        let demo = Demo(clock: clock)
+    /// Says yes until the question about sending is open.
+    private func untilSending(_ demo: Demo) throws -> Approval {
         demo.server.play(try chapter("email"))
-        play(demo, limitMs: 3_600_000)
-        #expect(demo.world.sentTo.isEmpty)
-        let approval = try #require(demo.session.approval)
-        #expect(approval.details.contains(Detail("To", "priya@example.com")))
-        #expect(approval.details.contains(Detail("Subject", "Spring bookings chart")))
-        demo.session.answer(approval, yes: true)
-        play(demo)
-        #expect(demo.world.sentTo == ["priya@example.com"])
+        var card: Approval?
+        play(demo, limitMs: 120_000) {
+            guard card == nil, demo.session.canSayYes, let now = demo.session.approval else { return }
+            if demo.world.isAttached { card = now } else { demo.session.answer(now, yes: true) }
+        }
+        return try #require(card)
     }
 
     @Test func aNoSendsNothing() throws {
         let demo = Demo(clock: clock)
-        demo.server.play(try chapter("email"))
-        play(demo, limitMs: 120_000)
-        demo.session.answer(try #require(demo.session.approval), yes: false)
+        demo.session.answer(try untilSending(demo), yes: false)
         play(demo)
         #expect(demo.world.sentTo.isEmpty)
         #expect(demo.world.text["body"] == Story.message)
@@ -115,9 +158,7 @@ import Testing
 
     @Test func anEditWhileTheCardIsOpenAsksAgain() throws {
         let demo = Demo(clock: clock)
-        demo.server.play(try chapter("email"))
-        play(demo, limitMs: 120_000)
-        let first = try #require(demo.session.approval)
+        let first = try untilSending(demo)
         demo.world.set("someone.else@example.com", for: "to")
         demo.session.answer(first, yes: true)
         play(demo, limitMs: 10_000)
@@ -141,6 +182,7 @@ import Testing
         demo.server.play(try chapter("email"))
         var interrupted = false
         play(demo, limitMs: 120_000) {
+            if let card = demo.session.approval, !demo.world.isAttached { demo.session.answer(card, yes: true) }
             if !interrupted, let body = demo.world.text["body"], body.count > 30 {
                 interrupted = true
                 demo.session.personUsed(.key)
@@ -172,16 +214,45 @@ import Testing
         #expect(demo.world.chart == .line)
     }
 
-    /// The story is written for the stand-in. The Rust core asks more often, so here only its promise is tested.
-    @Test(.enabled(if: RustCore.isLinked))
-    func theRustCoreSendsNothingWithoutAYes() throws {
+    /// Yes to everything but the sending, so that the story gets that far.
+    @Test func theEmailIsNotSentWithoutAYesToThat() throws {
+        let demo = Demo(clock: clock)
+        demo.server.play(try chapter("email"))
+        var asked: Set<String> = []
+        play(demo) {
+            guard let question = demo.session.approval else { return }
+            asked.insert(question.summary)
+            if demo.session.canSayYes, !question.summary.contains("Send") { demo.session.answer(question, yes: true) }
+        }
+        #expect(asked.count == 3 && asked.contains { $0.contains("Send") })
+        #expect(demo.session.approval?.summary.contains("Send") == true && demo.world.sentTo.isEmpty)
+    }
+
+    @Test func nothingIsSentWithoutAYes() throws {
         for part in Story.chapters {
             let clock = ManualClock()
-            let demo = Demo(clock: clock, core: try RustCore(settings: AppSettings().core))
+            let demo = Demo(clock: clock)
             demo.server.play(part)
             for _ in 0..<3000 { clock.advance(by: 20) }
             #expect(demo.world.sentTo.isEmpty, "\(part.id)")
             #expect(!demo.session.hasFailed, "\(part.id)")
         }
+    }
+
+    /// The core still has the old words when the next request opens.
+    @Test func anOldAnswerDoesNotComeBackDuringTheNextRequest() throws {
+        let demo = Demo(clock: clock)
+        demo.server.play(try chapter("drawings"))
+        play(demo)
+        let old = demo.session.reply
+        #expect(!old.isEmpty)
+        demo.server.play(try chapter("takeover"))
+        var shown: [String] = []
+        play(demo) { if demo.session.transcript.isEmpty == false || shown.last != nil { shown.append(demo.session.reply) } }
+        #expect(!shown.isEmpty && !shown.contains(old))
+        #expect(demo.session.reply == "Total row added, in bold.")
+        demo.server.play(try chapter("takeover"))
+        play(demo)
+        #expect(demo.session.reply == "Total row added, in bold.", "the same answer to another request is new")
     }
 }
