@@ -133,7 +133,8 @@
     "label": "Bar",
     "role": "button",
     "secure": false,
-    "app": "Numbers"
+    "app": "Numbers",
+    "element": "el-a2"
    },
    "expect": [
     {

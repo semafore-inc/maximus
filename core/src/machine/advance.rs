@@ -26,13 +26,8 @@ impl Core {
         if !self.online {
             return;
         }
-        let silent = self.is_silent_too_long();
-        self.asks.settle_unanswered(self.now);
-        self.drop_settled("request_unanswered");
-        if silent {
-            self.asks.settle_all();
-            self.drop_settled("server_silent");
-        }
+        self.settle_overdue();
+        self.drop_settled("server_silent");
         if let Some(running) = self.running.take_if(|r| r.until <= self.now) {
             self.out.push(effect::release_all());
             self.finish_running(running, Ending::Unknown, "no_answer");
@@ -46,8 +41,27 @@ impl Core {
         }
     }
 
-    pub(super) fn is_silent_too_long(&self) -> bool {
-        self.silence_counts() && self.silent_ms >= self.settings.request_idle_ms
+    /// The server gave no sign of life for so long that earlier answers no longer count.
+    pub(super) fn is_silent(&self) -> bool {
+        self.silent_ms >= self.settings.request_idle_ms
+    }
+
+    /// However much the person says or does, the screen is not sent for longer than this to a server that says nothing.
+    pub(super) fn longest_silence(&self) -> u64 {
+        self.settings.request_idle_ms.saturating_add(self.settings.request_wait_ms)
+    }
+
+    /// Settles whatever the server should have reacted to by now.
+    pub(super) fn settle_overdue(&mut self) {
+        let was_open = self.asks.is_open();
+        // A noise often gets no answer either, but whoever typed is waiting for one.
+        let is_missed = self.is_silent() || self.asks.has_typed();
+        if self.silent_ms >= self.longest_silence() {
+            self.asks.settle_all();
+        } else {
+            self.asks.settle_overdue(self.now, self.settings.request_wait_ms, self.is_silent());
+        }
+        self.ask_again |= was_open && is_missed && !self.asks.is_open();
     }
 
     /// Notices that the person paused, or that they took over while there is work.
@@ -62,10 +76,9 @@ impl Core {
         }
     }
 
-    /// A request is open and the server has no reason to be silent.
+    /// A server that is there reports at least every 20 seconds, also while it waits for the person.
     pub(super) fn silence_counts(&self) -> bool {
-        let kept_waiting = self.asks.is_speaking() || self.takeover_sent || self.question().is_some();
-        self.online && self.asks.is_open() && !kept_waiting
+        self.online && self.asks.is_open()
     }
 
     /// The approval on the screen.
@@ -76,9 +89,12 @@ impl Core {
         }
     }
 
+    pub(super) fn has_steps(&self) -> bool {
+        self.running.is_some() || !self.queue.is_empty()
+    }
+
     pub(super) fn has_work(&self) -> bool {
-        let working = self.task.as_ref().is_some_and(|t| t.state == TaskState::Working);
-        working || self.running.is_some() || !self.queue.is_empty()
+        self.has_steps() || self.task.as_ref().is_some_and(|t| t.state == TaskState::Working)
     }
 
     /// Has the first action's target read, when it is due and nothing else is under way.
@@ -103,6 +119,9 @@ impl Core {
     /// Applies the safety rules to the first action, now that its real control is known.
     pub(super) fn decide(&mut self, seen: Observed) {
         let Some(item) = self.queue.front_mut() else { return };
+        if seen.has_bad_element() {
+            return self.finish_first(Ending::Refused, "bad_element");
+        }
         let level = match judge(&item.action, &seen) {
             Verdict::Refuse(reason) => return self.finish_first(Ending::Refused, reason),
             Verdict::Stale(reason) => return self.finish_first(Ending::Stale, reason),
@@ -134,10 +153,10 @@ impl Core {
     }
 
     fn ask(&mut self, seen: &Observed) {
-        if seen.too_much_context {
-            return self.finish_first(Ending::Refused, "too_much_to_review");
-        }
         let Some(item) = self.queue.front_mut() else { return };
+        if let Some(reason) = seen.reason_not_to_ask(matches!(item.action.kind, Kind::Drag { .. })) {
+            return self.finish_first(Ending::Refused, reason);
+        }
         self.approvals = self.approvals.saturating_add(1);
         let approval = Approval::new(self.approvals, &item.action, seen);
         let may_repeat = self.uncertain.contains(&approval::likeness(&item.action, seen));

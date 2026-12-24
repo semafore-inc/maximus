@@ -32,11 +32,16 @@ struct Witness {
     asked: HashMap<String, (String, String)>,
     agreed: HashMap<String, String>,
     questioned: HashSet<String>,
+    /// The control each question was about.
+    elements: HashMap<String, Value>,
     /// What the app last reported for each id.
     read: HashMap<String, Value>,
     /// The number of the latest look.
     look: u64,
     seeing: bool,
+    /// The request of every proposed step, and the steps that a `done` or `failed` covered.
+    proposed: HashMap<String, u64>,
+    covered: HashSet<String>,
 }
 
 impl Witness {
@@ -50,17 +55,43 @@ impl Witness {
             asked: HashMap::new(),
             agreed: HashMap::new(),
             questioned: HashSet::new(),
+            elements: HashMap::new(),
             read: HashMap::new(),
             look: 0,
             seeing: false,
+            proposed: HashMap::new(),
+            covered: HashSet::new(),
+        }
+    }
+
+    /// After the end of a task, none of the steps it covers may run, however late the news is.
+    fn remember_the_end(&mut self, event: &Value) {
+        let message = &event["message"];
+        let number = |name: &str| message[name].as_u64().unwrap_or(0);
+        if event["event"] == "action" && !self.asks.offline {
+            let id = message["id"].as_str().unwrap().to_owned();
+            self.proposed.entry(id).or_insert(number("ask"));
+        }
+        let ends = event["event"] == "task" && (message["state"] == "done" || message["state"] == "failed");
+        let current = self.asks.current_rev(message["task"].as_str().unwrap_or_default());
+        if ends
+            && !self.asks.offline
+            && message["epoch"] == self.asks.epoch
+            && (1..=self.asks.newest()).contains(&number("ask"))
+            && current.is_some_and(|rev| number("rev") >= rev)
+        {
+            let last = number("ask");
+            self.covered.extend(self.proposed.iter().filter(|(_, ask)| **ask <= last).map(|(id, _)| id.clone()));
         }
     }
 
     fn before(&mut self, event: &Value, now: u64) {
+        self.remember_the_end(event);
         self.asks.before(event, now);
         match event["event"].as_str().unwrap() {
             "stop" | "resume" => self.last_input = None,
             "speech" if event["state"] == "started" => self.agreed.clear(),
+            "typed" => self.agreed.clear(),
             "connection" => self.frame = 0,
             "frame" if !self.asks.offline => self.frame = self.frame.max(event["frame"].as_u64().unwrap()),
             "user_input" => self.last_input = Some(now),
@@ -100,6 +131,8 @@ impl Witness {
                     prop_assert!(self.asks.may_run(&id) && self.asks.speaking.is_none(), "{} was asked about", id);
                     self.agreed.remove(&id);
                     self.questioned.insert(id.clone());
+                    prop_assert!(event["element"] != "" && event["incomplete"] != true, "{} cannot be approved", id);
+                    self.elements.insert(id.clone(), event["element"].clone());
                     self.asked.insert(text("approval"), (id, text("digest")));
                 }
                 "send" => prop_assert!(!self.asks.offline, "sent while offline"),
@@ -116,6 +149,7 @@ impl Witness {
         PERFORMED.fetch_add(1, Ordering::Relaxed);
         let id = effect["id"].as_str().unwrap().to_owned();
         let action = &effect["action"];
+        prop_assert!(!self.covered.contains(&id), "{} ran after the end of its task", id);
         prop_assert!(self.asks.may_run(&id), "{} is over", id);
         prop_assert!(self.last_input.is_none_or(|at| now >= at + 1500), "input while the person was busy");
         prop_assert!(action["epoch"] == self.asks.epoch, "old epoch");
@@ -138,6 +172,7 @@ impl Witness {
         let matters = is_return || breaks || opens_unknown || (presses && MATTERS.contains(&label));
         if matters || self.questioned.contains(&id) {
             prop_assert!(self.agreed.remove(&id).is_some(), "{} ran without a yes: {}", id, effect);
+            prop_assert_eq!(&self.elements[&id], &read["element"], "another control");
         }
         Ok(())
     }
@@ -177,7 +212,7 @@ fn checked() -> impl Strategy<Value = Value> {
     let secure = prop_oneof![8 => Just(json!(false)), 1 => Just(json!(true)), 1 => Just(Value::Null)];
     let check = prop_oneof![4 => (0..6u64).prop_map(Value::from), 1 => Just(Value::Null)];
     (id(), label, role, app, secure, prop::bool::weighted(0.9), check).prop_map(|(id, label, role, app, secure, found, check)| {
-        json!({"event":"target_checked","id":id,"check":check,"found":found,"label":label,"role":role,"app":app,"secure":secure})
+        json!({"event":"target_checked","id":id,"check":check,"found":found,"element":"one","label":label,"role":role,"app":app,"secure":secure})
     })
 }
 
@@ -197,6 +232,8 @@ enum Move {
     Reply {
         label: &'static str,
         ok: bool,
+        element: &'static str,
+        incomplete: bool,
     },
     Answer(bool),
 }
@@ -210,12 +247,14 @@ fn a_move() -> impl Strategy<Value = Move> {
     let task = (1..4u64, 1..4u64, 0..6u64, state()).prop_map(|(epoch, rev, ask, state)| {
         json!({"event":"task","message":{"v":1,"epoch":epoch,"task":"t","rev":rev,"ask":ask,"state":state}})
     });
+    let element = prop_oneof![20 => Just("one"), 2 => Just("two"), 1 => Just("")];
     let speech = prop::sample::select(vec!["started", "partial", "ended", "ended", "ended"])
         .prop_map(|s| json!({"event":"speech","state":s}));
     prop_oneof![
         4 => action().prop_map(Move::Event),
         20 => action().prop_map(Move::Propose),
-        24 => (label, prop::bool::weighted(0.8)).prop_map(|(label, ok)| Move::Reply { label, ok }),
+        24 => (label, prop::bool::weighted(0.8), element, prop::bool::weighted(0.03))
+            .prop_map(|(label, ok, element, incomplete)| Move::Reply { label, ok, element, incomplete }),
         6 => prop::bool::weighted(0.8).prop_map(Move::Answer),
         2 => checked().prop_map(Move::Event),
         1 => task.prop_map(Move::Event),
@@ -248,9 +287,13 @@ fn to_event(a_move: Move, open: &Value, looked: &Value, witness: &Witness) -> Op
         }
         (Move::Event(event), _) => Some(event),
         // While a question is open, the app sometimes notices that the control changed.
-        (Move::Reply { label, ok }, Some(asks)) if asks == "check_target" || (asks == "approval_show" && !ok) => {
-            Some(json!({"event":"target_checked","id":looked["id"],"check":looked["check"],"found":true,
-                "label":label,"role":"button","app":"Mail","bundle":"com.apple.mail","secure":false}))
+        (Move::Reply { label, ok, element, incomplete }, Some(asks))
+            if asks == "check_target" || (asks == "approval_show" && !ok) =>
+        {
+            Some(
+                json!({"event":"target_checked","id":looked["id"],"check":looked["check"],"found":true,"element":element,"incomplete":incomplete,
+                "label":label,"role":"button","app":"Mail","bundle":"com.apple.mail","secure":false}),
+            )
         }
         (Move::Reply { ok, .. }, Some("perform")) => Some(json!({"event":"performed","id":open["id"],"ok":ok})),
         (Move::Answer(yes), Some("approval_show")) => {
@@ -382,6 +425,8 @@ fn field() -> impl Strategy<Value = String> {
         "label",
         "role",
         "found",
+        "element",
+        "incomplete",
         "secure",
         "to",
         "details",

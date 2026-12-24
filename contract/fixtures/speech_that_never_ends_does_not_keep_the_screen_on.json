@@ -1,0 +1,50 @@
+{
+ "name": "speech_that_never_ends_does_not_keep_the_screen_on",
+ "why": "The app never says that the speech ended, and the server says nothing.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 69999,
+   "in": {
+    "event": "tick"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 70000,
+   "in": {
+    "event": "tick"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 70010,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "never": [
+    "capture"
+   ]
+  }
+ ]
+}

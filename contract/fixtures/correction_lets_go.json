@@ -62,7 +62,8 @@
     "label": "Title",
     "role": "text field",
     "secure": false,
-    "app": "Numbers"
+    "app": "Numbers",
+    "element": "el-a1"
    },
    "expect": [
     {
@@ -151,7 +152,8 @@
     "label": "Title",
     "role": "text field",
     "secure": false,
-    "app": "Numbers"
+    "app": "Numbers",
+    "element": "el-a2"
    },
    "expect": [
     {

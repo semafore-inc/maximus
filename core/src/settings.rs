@@ -11,8 +11,8 @@ pub struct Settings {
     pub edit_wait_ms: u64,
     /// How long a request stays open without any answer from the server.
     pub request_wait_ms: u64,
-    /// How long an open request may go without any news from the server. Time in which the server has to wait for the
-    /// person does not count.
+    /// How long an open request may go without any news from the server. Nothing pauses this time, except that it stops
+    /// while there is no connection.
     pub request_idle_ms: u64,
 }
 

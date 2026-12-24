@@ -64,7 +64,8 @@
     "label": "Send",
     "role": "button",
     "secure": false,
-    "app": "Mail"
+    "app": "Mail",
+    "element": "el-a1"
    },
    "expect": [
     {

@@ -39,7 +39,6 @@ const PERFORM_LIMIT_PER_CHAR_MS: u64 = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TaskState {
-    Listening,
     Working,
     Finished,
 }
@@ -52,6 +51,15 @@ struct Task {
     ask: u64,
     state: TaskState,
     title: String,
+}
+
+/// Where the person's own pointer was when the app last told. No `Debug`, so that it cannot end up in a log.
+#[derive(Clone)]
+struct Pointer {
+    at: u64,
+    display: u64,
+    x: Value,
+    y: Value,
 }
 
 #[derive(Clone, Debug)]
@@ -102,6 +110,9 @@ pub struct Core {
     linked: bool,
     task: Option<Task>,
     past_tasks: VecDeque<String>,
+    /// What the server said it is listening to: the request and a title.
+    heard: Option<(u64, String)>,
+    pointer: Option<Pointer>,
     reply: String,
 
     /// The newest picture of each display.
@@ -122,7 +133,7 @@ pub struct Core {
 
     /// The request was lost with the connection, and the person has to repeat it.
     ask_again: bool,
-    /// How long the server has said nothing while a request was open and nothing kept it waiting.
+    /// How long the server has said nothing while a request was open.
     silent_ms: u64,
     last_input: Option<u64>,
     takeover_sent: bool,
@@ -164,6 +175,8 @@ impl Core {
             linked: false,
             task: None,
             past_tasks: VecDeque::new(),
+            heard: None,
+            pointer: None,
             reply: String::new(),
             frames: BTreeMap::new(),
             looked_again: None,

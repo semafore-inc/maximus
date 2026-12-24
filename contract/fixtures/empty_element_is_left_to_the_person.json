@@ -1,0 +1,184 @@
+{
+ "name": "empty_element_is_left_to_the_person",
+ "why": "No control has the focus. A yes needs something that it is for.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "please help"
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Reply"
+    }
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "key",
+     "keys": [
+      "return"
+     ]
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": false,
+    "element": "",
+    "label": "",
+    "role": "",
+    "secure": false,
+    "app": "Mail"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a1",
+      "status": "refused",
+      "reason": "element_unknown"
+     }
+    }
+   ],
+   "never": [
+    "approval_show",
+    "perform"
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a2",
+     "frame": 10,
+     "display": 1,
+     "kind": "key",
+     "keys": [
+      "cmd",
+      "c"
+     ]
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a2"
+    }
+   ]
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "target_checked",
+    "id": "a2",
+    "check": "$check",
+    "found": false,
+    "element": "",
+    "label": "",
+    "role": "",
+    "secure": false,
+    "app": "Mail"
+   },
+   "expect": [
+    {
+     "effect": "perform",
+     "id": "a2"
+    }
+   ]
+  },
+  {
+   "at": 50,
+   "in": {
+    "event": "performed",
+    "id": "a2",
+    "ok": true
+   }
+  },
+  {
+   "at": 60,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a3",
+     "frame": 10,
+     "display": 1,
+     "kind": "key",
+     "keys": [
+      "return"
+     ]
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a3"
+    }
+   ]
+  },
+  {
+   "at": 70,
+   "in": {
+    "event": "target_checked",
+    "id": "a3",
+    "check": "$check",
+    "found": false,
+    "element": "process-7",
+    "label": "",
+    "role": "",
+    "secure": false,
+    "app": "Mail"
+   },
+   "expect": [
+    "approval_show"
+   ],
+   "never": [
+    "perform"
+   ]
+  }
+ ]
+}
