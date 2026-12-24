@@ -438,3 +438,17 @@ fn every_text_has_its_own_time_while_the_person_speaks_on() {
         assert!(screen_goes_off(&tick(&mut app, start + 10_000)), "{n}");
     }
 }
+
+#[test]
+fn a_say_without_the_screen_is_no_sign_of_life() {
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    let start = app.now;
+    app.at(start + 40_000, json!({"event":"speech","state":"ended"}));
+    assert!(screen_goes_off(&tick(&mut app, start + 50_000)));
+    app.send(json!({"event":"say","message":{"v":1,"epoch":1,"task":"t","text":"Hello"}}));
+    assert!(screen_goes_on(&app.send(json!({"event":"speech","state":"started"}))));
+    let start = app.now;
+    assert!(!has(&tick(&mut app, start + 19_999), "capture"));
+    assert!(screen_goes_off(&tick(&mut app, start + 20_000)));
+}
