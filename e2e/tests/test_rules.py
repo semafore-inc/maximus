@@ -158,6 +158,13 @@ def test_a_screen_that_stays_on_for_a_silent_server_is_seen(server_speaks):
     assert broken(START, run, settings=SILENT) == (set() if server_speaks else {rules.SILENCE})
 
 
+def test_no_new_step_for_words_whose_end_is_known():
+    """The server ended the task while the person was still saying its last words."""
+    speaks = [UP, told("speech", state="started"), task(), task("failed")]
+    step = [ARRIVED, WORKS]
+    assert broken(speaks, step) == {rules.TASK_OVER}
+
+
 def test_a_new_connection_is_no_sign_of_life():
     run = [part for _ in range(6) for part in (told("tick", wait=900), DOWN, UP)]
     assert broken(START, run, settings=SILENT) == {rules.SILENCE}

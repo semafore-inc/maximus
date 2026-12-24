@@ -223,6 +223,8 @@ class Asks:
         ask, rev = step.get("ask"), step.get("rev")
         if type(ask) is not int or ask not in self.unsettled:
             return SETTLED_ASK
-        if step.get("task") != self.task or (self.ending is not None and ask <= self.ending):
+        # The contract does not say whether an action with a higher `rev` is turned down here, or ends the wait.
+        waits = self.ending is not None and ask <= self.ending and not (type(rev) is int and rev > self.rev)
+        if step.get("task") != self.task or waits:
             return TASK_OVER
         return CORRECTED if type(rev) is int and rev < self.rev else ""
