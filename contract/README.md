@@ -19,6 +19,21 @@ fixtures in the same change. Ignore unknown fields. Refuse unknown action kinds.
 2. Every action carries `epoch`, `task`, `rev` and `frame`. The core drops an action whose `epoch` or `rev` is old.
 3. Stop raises `epoch` on the device at once, without waiting for the server.
 4. The core runs one action `id` at most once, including after a reconnection.
+5. Only the person can start work. While no request is open, the core runs nothing from the server, whatever its
+   `epoch`. It answers such actions with `stale`.
+
+### When a request is open
+
+- It opens when new speech starts, or with `typed` or `resume`. Speech that was already under way at Stop does not open
+  one.
+- Each opening raises a number, `ask`, that the core sends to the server. The server repeats in `maximus.task` the newest
+  `ask` it has fully heard and taken into account. A late message about older work therefore cannot close a newer
+  request.
+- It closes with Stop. It also closes when a task is `done`, `failed` or `ignored`, its `ask` is the newest one, and the
+  person is not speaking.
+- It closes if the server has sent no `maximus.task` for the newest `ask` within `request_wait_ms`, counted from when the
+  person finished speaking or typing. The screen is not left on because of a noise or a silent server.
+- When it closes, the core sends `capture` off.
 
 ## Server to device
 
@@ -27,10 +42,12 @@ Sent as semafore-sdk app events.
 `maximus.task`: what is being worked on. The server raises `rev` when the request changes, not when it gains detail.
 
 ```json
-{"v": 1, "epoch": 3, "task": "t1", "rev": 2, "state": "working", "title": "Changing the chart to bars"}
+{"v": 1, "epoch": 3, "task": "t1", "rev": 2, "ask": 5, "state": "working", "title": "Changing the chart to bars"}
 ```
 
-`state` is one of `listening`, `working`, `asking`, `done`, `failed`. `done` is sent only after the result was checked.
+`state` is one of `listening`, `working`, `asking`, `done`, `failed`, `ignored`. `done` is sent only after the result was
+checked. `ignored` means the speech was not meant for Maximus; nothing is shown. Without `ask`, a message never closes a
+request.
 
 `maximus.action`: one proposed step.
 
@@ -69,7 +86,8 @@ Sent as JSON observations. The track name is in the first column.
 |---|---|---|
 | `maximus.result` | `{"v":1,"epoch":3,"id":"a17","status":"done","frame":483}` | An action ended |
 | `maximus.control` | `{"v":1,"epoch":4,"event":"stop"}` | Stop, `takeover`, `resume`, `clear_memory` |
-| `maximus.typed` | `{"v":1,"epoch":3,"text":"use blue"}` | The person typed to Maximus |
+| `maximus.control` | `{"v":1,"epoch":4,"event":"asked","ask":6}` | New speech or `resume` opened a request |
+| `maximus.typed` | `{"v":1,"epoch":3,"ask":5,"text":"use blue"}` | The person typed to Maximus |
 
 Result `status` is one of `done`, `denied`, `refused`, `stale`, `cancelled`, `failed`, `unknown`. `unknown` means it may have
 run: look at the screen before trying again.
@@ -82,10 +100,10 @@ Each one may be left out. The server then falls back to what the last column say
 
 | Track | Example | When | Without it |
 |---|---|---|---|
-| `maximus.pointer` | `{"v":1,"epoch":3,"at":8120,"display":1,"x":512,"y":340}` | The person's own pointer moved while there is a request. At most 20 a second, plus one when it comes to rest | "This one" is matched to the picture only |
+| `maximus.pointer` | `{"v":1,"epoch":3,"at":8120,"display":1,"x":512,"y":340}` | The person's own pointer moved while `capture` is on, and not over a hidden app. At most 20 a second, plus one when it comes to rest | "This one" is matched to the picture only |
 | `maximus.screen` | `{"v":1,"epoch":3,"frame":482,"display":2}` | Before a picture that is not of display 1 | The picture shows display 1 |
 | `maximus.words` | `{"v":1,"epoch":3,"utterance":"u4","text":"click this one","final":false,"words":[{"w":"click","at":8010}]}` | The device recognises speech itself, or a test plays a script. `text` is the whole utterance so far | The server turns `mic` into words |
-| `maximus.hello` | `{"v":1,"epoch":3,"resume":"<from maximus.ready>","waiting":["k3f9-a17"]}` | First, after connecting. `waiting` lists actions whose result was not delivered | The server starts with nothing remembered |
+| `maximus.hello` | `{"v":1,"epoch":3,"resume":"<from maximus.ready>","waiting":["k3f9-a17"]}` | First, after connecting. `waiting` lists actions the core had not finished, or finished while offline | The server starts with nothing remembered |
 
 The server answers `maximus.hello` with the app event `maximus.ready`:
 
@@ -95,8 +113,8 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
 
 - `resume` lets a new connection continue the same task for a short time. Treat it like a password: keep it in memory
   and never log it.
-- After resuming, the server treats every `waiting` action as `unknown`, and looks at a new picture before it proposes
-  anything.
+- After resuming, the server treats every `waiting` action as `unknown`, and any other action it has no result for. It
+  looks at a new picture before it proposes anything.
 - `at` is milliseconds on one device clock that never goes backwards. Pictures use the same clock for their capture
   time. This is how "this one" finds the place that was pointed at when the word was spoken.
 - The number of a picture, used as `frame`, is its sequence number on the `screen` track. Keep counting up after a
@@ -121,7 +139,7 @@ void maximus_core_free(maximus_core *core);
 |---|---|
 | `task`, `action`, `say` | `message`: the server message above |
 | `target_checked` | `id`, `found`, and `label`, `role`, `secure`, `app` as read from the real control. Optional `context`: what the action would affect, as `[{"name": "To", "value": "priya@example.com"}]` |
-| `performed` | `id`, `ok`, optional `reason` |
+| `performed` | `id`, `ok`, optional `reason`. Optional `partial`: true if some of it was already carried out. The result is then `unknown` |
 | `frame` | `frame`, `display` |
 | `user_input` | `source`: `mouse` or `key`. Never sent for the app's own input |
 | `speech` | `state`: `started`, `partial` or `ended` |
@@ -129,7 +147,8 @@ void maximus_core_free(maximus_core *core);
 | `clear_memory` | none. The person asked Maximus to forget |
 | `stop`, `resume`, `escape` | none |
 | `approval` | `approval`, `digest`, `yes`. Only from the app's own button |
-| `connection` | `up` |
+| `connection` | `up`. Optional `resume`: the value from the last `maximus.ready` |
+| `ready` | `message`: the `maximus.ready` message, without `resume` |
 | `settings` | `settings` |
 | `tick` | none. Sent when a `wake` time is reached |
 
@@ -138,16 +157,21 @@ void maximus_core_free(maximus_core *core);
 | `check_target` | `id`, `display`, `x`, `y`, `target`. Read the control under the point |
 | `perform` | `id`, `action`. Carry it out now |
 | `draw`, `clear` | `action`, or `ids` |
-| `release_all` | none. Let go of every key and button |
+| `release_all` | none. Let go of every key and button, and abandon the action being carried out, including the rest of a long `type`. Then report `performed` with `ok` false |
 | `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs |
 | `approval_hide` | `approval` |
 | `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused` or `offline`, and `text` |
 | `capture` | `on` |
 | `send` | `track`, `payload` |
 | `wake` | `at_ms` |
+| `epoch` | `epoch`. Sent when the core starts and whenever the number changes |
 
 The core answers `typed` with `send` on `maximus.typed` and `capture` on. It answers `clear_memory` with `send` on
-`maximus.control`. Only the core knows the current `epoch`, so the app never writes these messages itself.
+`maximus.control`. When a connection comes up it answers with `send` on `maximus.hello`, because only the core knows what
+is unfinished. The app never writes these messages itself.
+
+The app sends `maximus.pointer`, `maximus.screen` and `maximus.words` directly, marked with the number from the latest
+`epoch` effect. The app keeps `resume` in memory and never shows it to anything but the core.
 
 ### Approvals
 
@@ -171,6 +195,7 @@ These are starting points to adjust in testing. Named ones are sent to the core 
 |---|---|---|
 | Carry on after the person stops using the mouse or keyboard | `resume_after_ms` | 1500 |
 | Wait before an edit that came from unfinished speech | `edit_wait_ms` | 400 |
+| Close a request that gets no answer | `request_wait_ms` | 10000 |
 | Approval | | The button only, not voice |
 | Send the screen | | Only while there is a request |
 | Where it runs | | Nothing chosen in advance |

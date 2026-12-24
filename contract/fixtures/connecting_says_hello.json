@@ -1,0 +1,19 @@
+{
+ "name": "connecting_says_hello",
+ "why": "The core introduces itself, so the server knows what is unfinished.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    "send"
+   ],
+   "never": [
+    "perform"
+   ]
+  }
+ ]
+}
