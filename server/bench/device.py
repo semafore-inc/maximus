@@ -88,6 +88,9 @@ class Device:
     _rev: int = 1
     _ask: int = 0
     _opened: int = 0  #: The number that opened the current request.
+    _wanted: frozenset[int] = frozenset()  #: Numbers that were not answered with ``ignored``.
+    _began: dict[str, int] = field(default_factory=dict)  #: Unfinished tasks, and the number they began with.
+    _ends: int = 0  #: The number of a ``done`` or ``failed`` that waits for newer speech to be ignored.
     _open: bool = False
     _talking: bool = False
     _zero: float = 0.0
@@ -115,10 +118,12 @@ class Device:
     def _speak_up(self) -> None:
         """New speech opens a request, and the screen is sent only while one is open."""
         self._ask += 1
+        self._wanted |= {self._ask}
         self._talking = True
         self._live().control(m.Control(1, "asked", self._ask))
         if not self._open:
-            self._open, self._opened = True, self._ask
+            self._open, self._opened, self._ends = True, self._ask, 0
+            self._wanted, self._began = frozenset({self._ask}), {}
             self._show()
 
     def _hear(self, update: m.WordUpdate) -> None:
@@ -137,11 +142,25 @@ class Device:
         elif topic == m.TASK:
             self._rev = data["rev"]
             self.states.append(data["state"])
-            closes = data["state"] in ("done", "failed", "ignored") and data["ask"] == self._ask
-            if closes and not self._talking:
-                self._open = False
+            self._note(data["task"], data["state"], data["ask"])
         elif topic == m.ACTION:
             self._start(data)
+
+    def _note(self, task: str, state: str, ask: int) -> None:
+        """When a request closes. See "When a request is open" in the contract."""
+        if state == "ignored":
+            self._wanted -= {ask}
+            earlier = any(began < ask for name, began in self._began.items() if name != task)
+            closes = ask == self._ask and not earlier
+        elif state in ("done", "failed"):
+            self._began.pop(task, None)
+            self._ends, closes = ask, False
+        else:
+            self._began.setdefault(task, ask)
+            self._ends, closes = 0, False
+        closes = closes or (self._ends > 0 and self._ends >= max(self._wanted, default=0))
+        if closes and not self._talking:
+            self._open = False
 
     def _start(self, data: dict[str, Any]) -> None:
         action, rev, at = _action(data), data["rev"], self.now()

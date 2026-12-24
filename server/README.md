@@ -33,6 +33,25 @@ sf.run(agent, port=8765)
 
 To use a real model and to run it for yourself, read [SELF_HOSTING.md](SELF_HOSTING.md).
 
+## Speech from the microphone
+
+Words can come from the device, as `maximus.words`. Or the server listens to the microphone itself. **Live words need a
+newer semafore than the released 0.1.1.** With 0.1.1 the server installs and runs as usual, but `LiveSpeech` stops with
+an error that says so.
+
+```python
+from maximus_server.speech import LiveSpeech
+
+agent = build_agent(model, speech=LiveSpeech(my_transcriber))  # any sf.models.StreamingTranscriber
+```
+
+With 0.1.1, `FinishedSpeech` gives the text of a sentence once the person has stopped speaking. Nothing starts early then.
+
+Sound can stop in the middle of a sentence, for example when the connection is lost. What comes after the gap is read
+together with what came before it, so "do not", a gap, "delete the files" is one request. If a piece stays missing, the
+server asks the person to say it again. Until then it says neither `done`, `failed` nor `ignored`, and proposes no step
+that could do harm.
+
 ## How it works
 
 ```
@@ -55,7 +74,8 @@ results ------------------------- -+                                            
 | [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after |
 | [`shorten.py`](src/maximus_server/shorten.py) | Prepares a shorter conversation in a quiet moment |
 | [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, and a scripted model |
-| [`speech.py`](src/maximus_server/speech.py) | The interface for speech to text |
+| [`speech.py`](src/maximus_server/speech.py), [`joining.py`](src/maximus_server/joining.py) | The interface for speech to text, and one sentence made from its pieces |
+| [`newer.py`](src/maximus_server/newer.py) | What only a newer semafore than 0.1.1 can do |
 | [`bench/`](bench) | [Compares action models](bench/README.md) |
 
 Messages between the server and the device follow the [contract](../contract/README.md).
@@ -74,11 +94,12 @@ Messages between the server and the device follow the [contract](../contract/REA
 
 ### What it does not do yet
 
-- **Live speech from the microphone.** Partial words must come from the device as `maximus.words`. semafore 0.1.1 turns
-  speech into text only after the person stops.
+- **"This one" with speech from the microphone.** semafore counts the time of a word from the start of the sound, and
+  nothing ties that to the clock of the pictures and the pointer. It works with `maximus.words`.
+- **A real speech service.** Live speech was tested with sound and a scripted recogniser only.
 - **Other languages.** The quick rules know English only. In another language the model alone decides.
-- **More than one picture a second.** semafore 0.1.1 accepts no more, and no picture above 256 KiB. Send a smaller
-  picture rather than a sharper one.
+- **More than one picture a second with semafore 0.1.1.** It accepts no more, and no picture above 256 KiB. A newer one
+  takes 4 a second, of 1 MiB at most. The device reads the limits when it connects.
 
 ## Privacy
 
@@ -95,6 +116,8 @@ it is sent.
 .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy
 .venv/bin/pytest -n 4 --cov
 ```
+
+The tests in `tests/test_live_speech.py` that need a newer semafore are skipped without it, and say so.
 
 Most tests run on a clock that jumps ahead, so they are quick and give the same result every time. The ones in
 `tests/test_end_to_end.py` use the real runtime over a real connection.

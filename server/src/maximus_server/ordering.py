@@ -3,6 +3,9 @@
 semafore 0.1.1 starts one handler per update, and updates that arrive close together can reach
 handlers in any order. Results and typed text must all arrive, in order. For pictures and the pointer
 only the newest one matters.
+
+A newer semafore delivers in order by itself, as ``test_ordered_delivery_needs_no_guard_of_ours`` shows.
+This module can go once the server no longer supports 0.1.1, except for :class:`AfterHello`.
 """
 
 from __future__ import annotations

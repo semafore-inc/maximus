@@ -385,10 +385,13 @@ def test_words_for_someone_else_do_not_move_the_work_to_their_number():
     asks = Asks()
     asks.complete(1)
     asks.opened(2, 0.0)
-    asks.words("u2", 0.1, ours=False)
-    assert asks.current == 1
+    asks.words("u2", 0.1)
+    assert asks.current == 1  # it is not clear yet who they are for
     asks.finished("u2")
-    assert (asks.current, asks.heard) == (2, 2)
+    assert (asks.current, asks.heard, asks.undecided) == (1, 2, True)
+    asks.leave_out("u2")
+    asks.accept(["u2"])  # too late
+    assert (asks.current, asks.heard, asks.not_ours) == (1, 1, (2,))
 
 
 def test_after_stop_no_old_number_is_used():
@@ -626,7 +629,7 @@ def test_side_talk_after_the_work_does_not_keep_the_request_open():
         await s.say("yes mum I will be home by nine", utterance="u2")
 
     s = play(scene, [BAR + "done", "ignore"], seconds=8)
-    assert closed(s) == [("done", 2)]
+    assert closed(s) == [("ignored", 2), ("done", 1)]
 
 
 def test_a_message_that_is_handled_after_the_connection_closed_breaks_nothing():
@@ -643,3 +646,59 @@ def test_a_message_that_is_handled_after_the_connection_closed_breaks_nothing():
     runtime.start_check(1)
     runtime.start_tidy()
     assert runtime.lost == 5
+
+
+# ---- found by the test of the whole system
+
+
+def test_a_resume_that_was_lost_with_the_connection_does_not_pause_for_ever():
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+        s.session.control(m.Control(1, "takeover"))
+        s.session.disconnected()  # and "resume" with it
+        await asyncio.sleep(1)
+        s.session.reconnected(s.runtime, m.Hello(1, None, ()))
+        s.show()
+
+    s = play(scene, [BAR + "done"])
+    assert closed(s) == [("done", 1)]
+
+
+@pytest.mark.parametrize("late", [2.5, 8])
+def test_a_message_is_not_sent_again_because_its_picture_comes_late(late):
+    async def scene(s):
+        typed(s, "send it", 1)
+        await asyncio.sleep(0.2)
+        s.finish(s.actions[0]["id"], picture=False)
+        await asyncio.sleep(late)
+        assert len(s.actions) == 1
+        s.show()
+
+    def model(talk):
+        return 'done "Sent."' if "picture 2:" in talk.messages[-1].text else SEND
+
+    s = play(scene, then=model, obey=False, seconds=1)
+    assert s.labels == ["Send"]
+
+
+def test_a_harmless_step_may_be_repeated_on_a_screen_that_stands_still():
+    async def scene(s):
+        typed(s, "go two pages on", 1)
+        await asyncio.sleep(0.2)
+        s.finish(s.actions[0]["id"], picture=False)
+        await asyncio.sleep(2)
+        assert len(s.actions) == 1
+        await asyncio.sleep(2)
+
+    s = play(scene, ['click 5 5 button "Next"\n'] * 3, obey=False, seconds=1)
+    assert s.labels == ["Next", "Next"]
+
+
+def test_unfinished_words_do_not_hold_up_others_that_are_ready():
+    async def scene(s):
+        typed(s, "make it a bar chart", 1)
+        s.session.heard(m.WordUpdate("u9", "and close the", False))  # must be finished first
+        await asyncio.sleep(1)
+
+    s = play(scene, [BAR], obey=False, seconds=0.1)
+    assert s.labels == ["Bar"]

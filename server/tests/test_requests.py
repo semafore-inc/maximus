@@ -62,8 +62,10 @@ def test_a_noise_has_no_words():
     asks.opened(1, 0.0)
     asks.opened(2, 5.0)
     asks.expire(1.0)
-    assert asks.heard == 1
+    assert (asks.heard, asks.not_ours) == (None, (1,))
     assert asks.oldest_silent() == 5.0
+    asks.ignored(1)
+    assert asks.not_ours == ()
 
 
 # ---- in a session
@@ -123,8 +125,70 @@ def test_side_talk_during_work_keeps_the_work():
         asked(s, 2)
         await s.say("Hey Sam, did you eat yet")
 
-    s = play(scene, [BAR], obey=False, seconds=0.5)
+    s = play(scene, [BAR], obey=False, seconds=20)
+    assert tasks(s)[-2:] == [("ignored", 2), ("working", 1)]  # the second is the sign of life
+    by_ask = {t["ask"]: t["task"] for t in s.of(m.TASK)}
+    assert by_ask[1] != by_ask[2]
+
+
+def test_side_talk_that_only_the_model_recognises_keeps_the_work():
+    async def scene(s):
+        s.session.typed(m.Typed(1, "make it a bar chart", 1))
+        await asyncio.sleep(0.2)
+        asked(s, 2)
+        await s.say("I like the red one")
+        await asyncio.sleep(1)
+        s.finish(s.actions[0]["id"])
+
+    s = play(scene, [BAR, "ignore", BLUE + "done"], obey=False, seconds=0.5)
+    assert ("ignored", 2) in tasks(s)
+    assert ("working", 2) not in tasks(s)
+    assert [a["ask"] for a in s.actions] == [1, 1]
+
+
+def test_work_that_went_on_under_a_number_keeps_it_when_those_words_were_not_for_us():
+    """The device refuses a task whose number went down."""
+
+    async def scene(s):
+        s.session.typed(m.Typed(1, "make it a bar chart", 1))
+        await asyncio.sleep(0.2)
+        asked(s, 2)
+        s.model._first = 6  # so slow that the words are answered before it has read them
+        await s.say("I like the red one")
+        await asyncio.sleep(5)
+        assert tasks(s)[-1] == ("working", 2)
+
+    s = play(scene, [BAR], then="ignore", obey=False, seconds=20)
+    assert ("ignored", 2) in tasks(s)
     assert tasks(s)[-1] == ("working", 2)
+
+
+def test_giving_up_with_new_words_ends_the_earlier_work():
+    """``ignored`` would only answer the new words, and the work would go on."""
+
+    async def scene(s):
+        s.session.typed(m.Typed(1, "make it a bar chart", 1))
+        await asyncio.sleep(0.2)
+        asked(s, 2)
+        await s.say("never mind")
+
+    s = play(scene, [BAR], obey=False)
+    assert tasks(s)[-1] == ("failed", 2)
+    assert s.of(m.TASK)[-1]["title"] == ""
+
+
+def test_what_was_ignored_is_told_again_after_a_reconnection():
+    async def scene(s):
+        s.session.typed(m.Typed(1, "make it a bar chart", 1))
+        await asyncio.sleep(0.2)
+        asked(s, 2)
+        await s.say("Hey Sam, did you eat yet")
+        s.events.clear()  # lost with the connection
+        s.session.disconnected()
+        s.session.reconnected(s.runtime, m.Hello(1, None, ()))
+
+    s = play(scene, [BAR], obey=False, seconds=0.5)
+    assert tasks(s) == [("working", 1), ("ignored", 2)]
 
 
 def test_a_noise_is_answered_in_time():
@@ -143,7 +207,7 @@ def test_a_noise_during_work_keeps_the_work():
         asked(s, 2)
 
     s = play(scene, [BAR], obey=False, seconds=9)
-    assert tasks(s)[-1] == ("working", 2)
+    assert tasks(s) == [("working", 1), ("ignored", 2)]
     assert len(s.actions) == 1
 
 

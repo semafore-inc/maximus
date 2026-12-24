@@ -8,6 +8,7 @@ import pytest
 from maximus_server import __main__ as command
 from maximus_server.app import build_agent
 from maximus_server.demo import demo_model
+from maximus_server.joining import OneSpeech
 from maximus_server.settings import BadSettings, Settings
 from maximus_server.speech import FinishedSpeech
 
@@ -83,11 +84,13 @@ def test_finished_speech_becomes_one_final_update():
     agent = SimpleNamespace(transcriber=attached.append)
     heard = []
     FinishedSpeech(transcribe).attach(agent, lambda _ctx, update: heard.append(update))
-    utterance = SimpleNamespace(track_id="mic", start=1.5)
-    asyncio.run(attached[0](None, utterance))
+    ctx, utterance = SimpleNamespace(session_id="s"), SimpleNamespace(track_id="mic", start=1.5)
+    asyncio.run(attached[0](ctx, utterance))
     said[0] = " "
-    asyncio.run(attached[0](None, utterance))
-    assert [(u.text, u.final, len(u.words)) for u in heard] == [("make it blue", True, 3)]
+    asyncio.run(attached[0](ctx, utterance))
+    speech = OneSpeech()
+    updates = [speech.take(part).update for part in heard]
+    assert [(u.text, u.final) for u in updates] == [("make it blue", True)]
 
 
 def test_an_agent_can_be_built_with_finished_speech():

@@ -130,10 +130,18 @@ class Worker(State):
             turn.again = (*turn.again, action)
             return True
         often = action.kind in ("key", "scroll")
-        return any(
-            same_step(action, s.action) and (s.id in turn.unseen or (self._runs(s) and not often))
-            for s in self._mine()
-        )
+        same = [s for s in self._mine() if same_step(action, s.action)]
+        if any(s.status == "done" and s.id in turn.unseen and not self._shows(s) for s in same):
+            self._wait_for_picture(action)
+            return True
+        return any(s.id in turn.unseen or (self._runs(s) and not often) for s in same)
+
+    def _wait_for_picture(self, action: m.Action) -> None:
+        """The model cannot see yet that a step is done. It is asked again later, but not for ever."""
+        self._blind += 1
+        self._briefing.note(f"not sent again: {describe(action)} is done, but no picture shows it yet.")
+        if self._blind > self.options.max_model_errors:
+            self._give_up("I cannot see whether it worked. Please have a look.", self.runtime.publish)
 
     async def _ask(self, turn: int, publish: Publish) -> None:
         task = self.task
@@ -161,9 +169,10 @@ class Worker(State):
         parts = self._briefing.compose(self._transcript, task.utterances, self.frames, self._trail)
         self.conversation = self.conversation.add("user", *parts)
         queued = tuple(action for action, _ in self._gate.queue)
-        current = Turn(self.frames.latest, self._go_on, [], queued, reread, unseen=self._unseen())
+        read = tuple(u for u in task.utterances if self._briefing.knows(u))
+        current = Turn(self.frames.latest, self._go_on, [], read, queued, reread, unseen=self._unseen())
         self._turn = current
-        self._ready = self._go_on = False
+        self._ready, self._go_on = frozenset(), False
         self.counters["asked"] += 1
         lines = LineAssembler()
         try:
@@ -221,6 +230,8 @@ class Worker(State):
         if not turn.ignored:
             if self.task and not self._briefing.has_new_text(self._transcript, self.task.utterances):
                 self._was_done = None  # the newer words were for us
+                self._asks.accept(turn.read)
+                self._answer_asks()
             if turn.reread:
                 self._keep_named(turn)
         self._last_end = "wait" if nothing else turn.ended
@@ -307,6 +318,7 @@ class Worker(State):
         turn.lines.append(raw)
         self.counters["lines"] += 1
         if line.action is not None:
+            self._asks.accept(turn.read)  # it would have said that they were not for us
             self._propose(line.action, turn, publish)
             return
         self._say_or_end(line, turn, publish)
@@ -378,13 +390,12 @@ class Worker(State):
         """Takes words that were not for us out of the request, and ends it if nothing is left."""
         if self._speaking == utterance:
             self._speaking = None
+        self._asks.leave_out(utterance)
         if self.task is not None:
             rest = tuple(u for u in self.task.utterances if u != utterance)
             self.task = replace(self.task, utterances=rest)
             if not rest:
-                if self.task.announced or self._asks.due:
-                    self.task = replace(self.task, title="")
-                    self._announce(state="ignored")
+                self._dismiss()
                 self._end_task("left_out")
             else:
                 self._finishing, self._was_done = self._finishing or self._was_done, None
@@ -477,10 +488,12 @@ class Worker(State):
         if action.ids is not None:
             known = {s.short: s.id for s in self.steps.values()}
             action = replace(action, ids=tuple(known.get(i, i) for i in action.ids))
+        ask = self._asks.current
         message = m.action_message(
             self.epoch, self.task.id, self.task.rev, name, frame.number, frame.display, action,
-            from_partial=self._speaking is not None, ask=self._asks.current,
+            from_partial=self._speaking is not None, ask=ask,
         )  # fmt: skip
+        self._asks.sent(ask)
         self.steps = {**self.steps, name: step}
         self.counters["actions"] += 1
         self.log.add("step", self.task.id, self.task.rev, step=step.short, what=describe(action))
@@ -690,7 +703,7 @@ class Worker(State):
         """Nothing of a request that is over may count for the next one."""
         self._finishing = self._was_done = None
         self._failure = None
-        self._alone = 0
+        self._alone = self._blind = 0
         self._change_told = self._nudged = False
         self._nudge_at = None
         self._errors = 0
