@@ -27,9 +27,9 @@ impl BarState {
     }
 }
 
-pub(crate) fn check_target(action: &Action) -> Value {
+pub(crate) fn check_target(action: &Action, number: u64) -> Value {
     let mut effect = json!({
-        "effect": "check_target", "id": action.id, "display": action.display,
+        "effect": "check_target", "id": action.id, "check": number, "display": action.display,
         "target": action.target().map(crate::action::Target::to_json),
     });
     let points = match &action.kind {
@@ -74,6 +74,10 @@ pub(crate) fn capture(on: bool) -> Value {
 
 pub(crate) fn send(track: &str, payload: Value) -> Value {
     json!({"effect": "send", "track": track, "payload": payload})
+}
+
+pub(crate) fn epoch(epoch: u64) -> Value {
+    json!({"effect": "epoch", "epoch": epoch})
 }
 
 pub(crate) fn wake(at_ms: u64) -> Value {

@@ -24,6 +24,12 @@ impl Core {
     /// Records how an accepted action ended, and reports it.
     pub(super) fn settle(&mut self, id: &str, ending: Ending, reason: &str) {
         self.names.insert(short_hash(id), Some(ending));
+        if !self.online {
+            self.ended_offline.push_back(id.to_owned());
+            if self.ended_offline.len() > MAX_UNSENT {
+                self.ended_offline.pop_front();
+            }
+        }
         self.send_result(id, ending, reason);
     }
 
@@ -57,8 +63,31 @@ impl Core {
         }
     }
 
-    pub(super) fn send_unsent(&mut self) {
+    pub(super) fn send_typed(&mut self, text: &str) {
+        self.send("maximus.typed", json!({"v": 1, "epoch": self.epoch, "text": text}));
+    }
+
+    /// Introduces the core on a new connection, then sends what could not be sent before.
+    /// `resume` works like a password: it goes into this one message and is not kept.
+    pub(super) fn say_hello(&mut self, resume: Option<&str>) {
+        self.tell_epoch();
+        let ended = std::mem::take(&mut self.ended_offline);
+        let under_way = self.running.iter().map(|r| &r.action).chain(self.queue.iter().map(|i| &i.action));
+        let waiting: Vec<String> = ended.into_iter().chain(under_way.map(|a| a.id.clone())).collect();
+        let mut payload = json!({"v": 1, "epoch": self.epoch, "waiting": waiting});
+        if let (Some(fields), Some(resume)) = (payload.as_object_mut(), resume) {
+            fields.insert("resume".to_owned(), json!(resume));
+        }
+        self.send("maximus.hello", payload);
         self.out.extend(std::mem::take(&mut self.unsent));
+    }
+
+    /// The app marks its own messages with this number, so it comes before anything sent under it.
+    pub(super) fn tell_epoch(&mut self) {
+        if self.told_epoch != Some(self.epoch) {
+            self.told_epoch = Some(self.epoch);
+            self.out.push(effect::epoch(self.epoch));
+        }
     }
 
     pub(super) fn end_takeover(&mut self) {
@@ -86,9 +115,6 @@ impl Core {
         if !self.online {
             return (BarState::Offline, "Connection lost. Nothing is running".to_owned());
         }
-        if self.stopped {
-            return (BarState::Idle, String::new());
-        }
         if let Some(Stage::Asking { approval }) = self.queue.front().map(|item| &item.stage) {
             return (BarState::Review, approval.summary.clone());
         }
@@ -97,7 +123,8 @@ impl Core {
         }
         let title = self.task.as_ref().filter(|t| t.state != TaskState::Finished).map_or("", |t| t.title.as_str());
         let text = if self.reply.is_empty() { title } else { &self.reply };
-        let listening = self.speaking || self.task.as_ref().is_some_and(|t| t.state == TaskState::Listening);
+        let listening =
+            (self.asked && self.speaking) || self.task.as_ref().is_some_and(|t| t.state == TaskState::Listening);
         let state = match (self.has_work(), listening) {
             (true, _) => BarState::Working,
             (false, true) => BarState::Listening,
@@ -110,7 +137,7 @@ impl Core {
     fn wants_pictures(&self) -> bool {
         let task = self.task.as_ref().is_some_and(|t| t.state != TaskState::Finished);
         let just_spoke = self.look_until.is_some_and(|until| self.now < until);
-        self.online && !self.stopped && (task || self.speaking || just_spoke)
+        self.online && self.asked && (task || self.speaking || just_spoke)
     }
 
     fn schedule(&mut self) {

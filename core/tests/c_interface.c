@@ -24,7 +24,7 @@ int main(void) {
     const char *seen = "{\"event\":\"target_checked\",\"id\":\"a\",\"found\":true,\"label\":\"Bar\","
                        "\"role\":\"button\",\"secure\":false,\"app\":\"Numbers\"}";
 
-    maximus_core *core = maximus_core_new("{\"edit_hold_ms\":300}");
+    maximus_core *core = maximus_core_new("{\"edit_wait_ms\":300}");
     expect(core, task, 0, "\"working\"", NULL);
     expect(core, action, 1, "check_target", "perform");
     expect(core, seen, 2, "perform", NULL);

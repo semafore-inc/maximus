@@ -41,7 +41,8 @@ core/scripts/test-c.sh
 
 ## How it decides
 
-1. An action is reduced to the fields the contract names. Anything else the server sent is dropped.
+1. Nothing the server proposes counts until the person speaks, types or presses Resume. An action is then reduced to the
+   fields the contract names. Anything else the server sent is dropped.
 2. An old `epoch` or `rev`, an unknown task, a repeated `id` or a picture the server cannot have seen ends it.
 3. When its turn comes, the app reads the real control. The level comes from that reading alone.
 4. A consequential action is asked about. The approval holds a digest of the action and everything the app read. After
@@ -57,7 +58,9 @@ If a step does not finish, the steps planned after it are cancelled.
 - **Links, rows, tabs and text** can say anything, so they ask when a word warns. The warning list covers several
   languages, and is not complete.
 - **Keys** run without asking only if the shortcut means the same nearly everywhere. Return asks, except in a search
-  field, in a document, or in a browser's address bar holding a plain address.
+  field, in a document, or in a browser's address bar holding a search or a short address without a query.
+- **Drags** are read at both ends, and count as at least a click on any button there.
+- **Files** open without asking only in the file manager, and only if the name ends like a document.
 - **Terminals and code editors** ask about all typing and most keys, because text there can run at once.
 
 ### Limits
@@ -65,4 +68,5 @@ If a step does not finish, the steps planned after it are cancelled.
 - A web page chooses its own labels and roles. A "Buy" button that calls itself "Show more" is not noticed.
 - The rules are only as good as the app's reading. The role must come from the control's fixed role, never from a
   description that a page can write.
-- An approval shows a recipient or a price only if the app sends it in `details`.
+- An approval shows a recipient or a price only if the app sends it in `context`. Without it, the approval says so.
+- Text typed into a page is visible to that page at once, before Return. That counts as an edit.

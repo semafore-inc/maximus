@@ -53,6 +53,11 @@ const OFF_LIMITS: Family = Family {
         "strongbox",
         "nordpass",
         "roboform",
+        "keeper",
+        "authy",
+        "google authenticator",
+        "microsoft authenticator",
+        "yubico authenticator",
     ],
     bundles: &[
         "com.apple.systempreferences",
@@ -72,14 +77,23 @@ const OFF_LIMITS: Family = Family {
         "org.keepassxc",
         "in.sinew.enpass",
         "me.proton.pass",
+        "com.callpod.keepermac",
+        "com.keepersecurity",
+        "com.authy",
         "com.markmcguill.strongbox",
     ],
 };
 
 /// Everything in these has lasting effects.
 const ALWAYS_ASK: Family = Family {
-    names: &["installer", "disk utility", "app store", "migration assistant", "wallet"],
-    bundles: &["com.apple.installer", "com.apple.diskutility", "com.apple.appstore", "com.apple.migrateassistant"],
+    names: &["installer", "disk utility", "app store", "migration assistant", "wallet", "open and save panel service"],
+    bundles: &[
+        "com.apple.installer",
+        "com.apple.diskutility",
+        "com.apple.appstore",
+        "com.apple.migrateassistant",
+        "com.apple.appkit.xpc.openandsavepanelservice",
+    ],
 };
 
 /// Text and shortcuts in these can run programs at once.
@@ -118,6 +132,13 @@ const RUNS_COMMANDS: Family = Family {
         "windows powershell",
         "x11",
         "xquartz",
+        "putty",
+        "termius",
+        "securecrt",
+        "secure shellfish",
+        "royal tsx",
+        "teamviewer",
+        "anydesk",
         "screen sharing",
         "microsoft remote desktop",
         "windows app",

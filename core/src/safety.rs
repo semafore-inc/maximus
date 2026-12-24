@@ -4,7 +4,7 @@
 //! read counts as consequential. Pages can lie about their own controls, so this is one layer of several, and the
 //! approval shows the person what the control says.
 
-use crate::action::{Action, Kind, Target};
+use crate::action::{Action, Kind, Point, Target};
 use crate::apps::{self, Opening};
 use crate::keys::Chord;
 use crate::observed::{Observed, Place};
@@ -108,7 +108,7 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     }
     let judged = match &action.kind {
         Kind::Click { name, .. } => judge_click(name, &seen.at),
-        Kind::Drag { .. } => return judge_drag(seen),
+        Kind::Drag { from, to, .. } => return judge_drag(*from, *to, seen),
         Kind::Scroll { .. } => judge_scroll(&seen.at),
         Kind::Type { text, .. } => return judge_typing(text, seen),
         Kind::Key { chord } => judge_key(chord, seen),
@@ -175,7 +175,11 @@ fn judge_click(name: &str, place: &Place) -> Level {
         return if apps::runs_commands(place) { Consequential } else { Navigate };
     }
     let label = &place.label;
+    if name == "double_click" && opens_something_unclear(kind, place) {
+        return Consequential;
+    }
     match kind {
+        Role::Press if apps::is_file_manager(place) && opens_a_selection(label) => Consequential,
         Role::Field | Role::Area | Role::Search => Navigate,
         Role::WindowPart => Edit,
         Role::Press => press_level(label),
@@ -183,7 +187,7 @@ fn judge_click(name: &str, place: &Place) -> Level {
         Role::Opener => Navigate,
         Role::Value if label.trim().is_empty() || words::warns(label) => Consequential,
         Role::Value => Edit,
-        Role::Content | Role::Cell | Role::Link => content_level(name, kind, place),
+        Role::Content | Role::Cell | Role::Link => content_level(kind, place),
         Role::Container | Role::Unknown => Consequential,
     }
 }
@@ -192,14 +196,46 @@ fn press_level(label: &str) -> Level {
     if words::is_harmless(label) { Edit } else { Consequential }
 }
 
-fn content_level(name: &str, kind: Role, place: &Place) -> Level {
+/// In a file manager only a known sort of document may be opened, since a program can have any name. Elsewhere a double
+/// click on a file may choose it for sending.
+fn opens_something_unclear(kind: Role, place: &Place) -> bool {
+    let label = &place.label;
+    if apps::is_file_manager(place) {
+        return kind != Role::WindowPart && !words::names_a_document(label);
+    }
+    words::names_a_program_file(label) || (matches!(kind, Role::Content | Role::Cell) && words::names_a_file(label))
+}
+
+/// `Open` in a file manager starts whatever is selected, which was not read.
+fn opens_a_selection(label: &str) -> bool {
+    text::words(label).iter().any(|w| w == "open")
+}
+
+/// Rows, tabs and cells list titles, which may be whole sentences. Other text on a page can have a click tied to it.
+fn is_a_title(place: &Place) -> bool {
+    const TITLES: [&str; 11] = [
+        "row",
+        "outline row",
+        "list item",
+        "listitem",
+        "tree item",
+        "treeitem",
+        "tab",
+        "tab button",
+        "cell",
+        "gridcell",
+        "table cell",
+    ];
+    TITLES.contains(&place.role.as_str())
+}
+
+fn content_level(kind: Role, place: &Place) -> Level {
     let label = &place.label;
     let short = text::words(label).len() <= LONGEST_CONTROL_NAME;
     // An empty spreadsheet cell is only an empty cell.
     let blank = label.trim().is_empty() && !(kind == Role::Cell && apps::is_spreadsheet(place));
-    let warns = (kind == Role::Link || short || text::is_disguised(label)) && words::warns(label);
-    let starts_a_program = words::names_a_program_file(label)
-        || (name == "double_click" && apps::is_file_manager(place) && !words::has_document_ending(label));
+    let warns = (!is_a_title(place) || short || text::is_disguised(label)) && words::warns(label);
+    let starts_a_program = words::names_a_program_file(label);
     let off_limits_app = place.role == "dock item" && apps::opening(label) != Opening::Plain;
     if blank || warns || starts_a_program || off_limits_app { Consequential } else { Navigate }
 }
@@ -211,7 +247,10 @@ fn judge_scroll(place: &Place) -> Level {
     }
 }
 
-fn judge_drag(seen: &Observed) -> Verdict {
+/// A drag this short is a click.
+const SMALLEST_DRAG: f64 = 4.0;
+
+fn judge_drag(start: Point, end: Point, seen: &Observed) -> Verdict {
     let Some(to) = seen.to.as_ref().filter(|to| to.found) else {
         // Where it would be dropped was not read.
         let own = seen.to.as_ref().and_then(forbidden);
@@ -225,7 +264,16 @@ fn judge_drag(seen: &Observed) -> Verdict {
     let unclear = [from, to]
         .iter()
         .any(|p| role(p) == Role::Unknown || words::warns(&p.label) || apps::always_asks(p) || apps::runs_commands(p));
-    Verdict::Level(if same_app && !unclear { Edit } else { Consequential })
+    if !same_app || unclear {
+        return Verdict::Level(Consequential);
+    }
+    // Letting go on a button may press it, so a drag is never judged more lightly than a click there.
+    let is_click = (start.x - end.x).abs() < SMALLEST_DRAG && (start.y - end.y).abs() < SMALLEST_DRAG;
+    let as_clicks = [from, to]
+        .into_iter()
+        .filter(|p| is_click || matches!(role(p), Role::Press | Role::Link | Role::Opener))
+        .map(|p| judge_click("click", p));
+    Verdict::Level(as_clicks.fold(Edit, Level::max))
 }
 
 /// Return and Tab stay inside the text here, instead of sending it or moving on.
@@ -303,12 +351,22 @@ fn is_address_bar(label: &str) -> bool {
     LABELS.contains(&text::words(label).join(" ").as_str())
 }
 
-/// A web address or a search. Anything with another scheme, such as `javascript:`, could run code.
+/// Longer addresses have room to carry away what is on the screen.
+const LONGEST_PLAIN_ADDRESS: usize = 100;
+
+/// A search, or a short web address. Anything with another scheme, such as `javascript:`, could run code, and a query
+/// could send data or do something on the site.
 fn is_plain_address(value: &str) -> bool {
     let value = value.trim().to_lowercase();
     let rest = value.strip_prefix("https://").or(value.strip_prefix("http://")).unwrap_or(&value);
-    let head = rest.split(['/', '?', '#', ' ']).next().unwrap_or_default();
-    !value.is_empty() && !head.contains(':') && !text::is_disguised(&value)
+    let first_word = rest.split_whitespace().next().unwrap_or_default();
+    if value.is_empty() || first_word.contains(':') || text::is_disguised(&value) {
+        return false;
+    }
+    let is_address = rest.len() != value.len() || first_word.contains(['.', '/', '@', '\\']);
+    let is_short = value.chars().count() <= LONGEST_PLAIN_ADDRESS;
+    let is_bare = !rest.contains(|c: char| matches!(c, '?' | '#' | '@' | '&' | '=' | '%' | '\\') || c.is_whitespace());
+    !is_address || (is_short && is_bare)
 }
 
 fn is_arrow(chord: &Chord) -> bool {

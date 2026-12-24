@@ -56,6 +56,7 @@ impl App {
     /// A core that is working on task `t`, version 1.
     pub fn working() -> Self {
         let mut app = Self::new();
+        app.typed("please");
         app.task(1, 1, "working");
         app
     }
@@ -71,6 +72,10 @@ impl App {
 
     pub fn event(&mut self, name: &str) -> Vec<Value> {
         self.send(json!({"event": name}))
+    }
+
+    pub fn typed(&mut self, text: &str) -> Vec<Value> {
+        self.send(json!({"event":"typed","text":text}))
     }
 
     pub fn task(&mut self, epoch: u64, rev: u64, state: &str) -> Vec<Value> {

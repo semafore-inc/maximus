@@ -14,12 +14,12 @@ use serde_json::Value;
 
 use crate::action::Action;
 use crate::approval::Approval;
-use crate::effect::BarState;
+use crate::effect::{self, BarState};
 use crate::settings::Settings;
 
 /// Waiting input actions. More than this means the server is not looking at what it does.
 const MAX_WAITING: usize = 64;
-/// Action names remembered for "at most once". When they are used up, everything new is refused.
+/// Action names remembered for "at most once". When they are used up, the core stops, which makes them all old.
 const MAX_NAMES: usize = 200_000;
 const MAX_DISPLAYS: usize = 64;
 const MAX_PAST_TASKS: usize = 256;
@@ -32,8 +32,8 @@ const CHECK_LIMIT_MS: u64 = 5_000;
 /// How long the app may take to carry out an action, plus some time for every character typed.
 const PERFORM_LIMIT_MS: u64 = 30_000;
 const PERFORM_LIMIT_PER_CHAR_MS: u64 = 50;
-/// How long the screen is still sent after the person spoke, when no task came of it.
-const LOOK_AFTER_SPEECH_MS: u64 = 10_000;
+/// How long the screen is still sent after the person asked, when no task came of it.
+const LOOK_AFTER_ASKING_MS: u64 = 10_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TaskState {
@@ -55,7 +55,7 @@ enum Stage {
     /// Not due yet, or its target is not read yet.
     Waiting { until: u64, for_silence: bool },
     /// The app is reading the target. The answer is thrown away when `void`, because the person moved something.
-    Checking { until: u64, void: bool },
+    Checking { until: u64, void: bool, number: u64 },
     /// The person is being asked.
     Asking { approval: Approval },
 }
@@ -81,15 +81,17 @@ struct Running {
     likeness: Option<String>,
 }
 
-/// The whole state. It lives for as long as the app runs.
-#[derive(Debug)]
+/// The whole state. It lives for as long as the app runs. It has no `Debug`, so nothing in it can end up in a log.
 pub struct Core {
     settings: Settings,
     now: u64,
     epoch: u64,
-    /// After Stop, nothing from the server counts until the person asks for something again.
-    stopped: bool,
+    told_epoch: Option<u64>,
+    /// A request is open. Only the person can open one, and nothing the server proposes counts without it.
+    asked: bool,
     online: bool,
+    /// A connection came up at least once.
+    linked: bool,
     task: Option<Task>,
     past_tasks: VecDeque<String>,
     reply: String,
@@ -104,6 +106,7 @@ pub struct Core {
     queue: VecDeque<Item>,
     running: Option<Running>,
     approvals: u64,
+    checks: u64,
     /// Consequential actions that may or may not have happened.
     uncertain: VecDeque<String>,
 
@@ -114,6 +117,8 @@ pub struct Core {
     last_escape: Option<u64>,
 
     unsent: VecDeque<Value>,
+    /// Actions that ended while the connection was down.
+    ended_offline: VecDeque<String>,
     shown_bar: Option<(BarState, String)>,
     capturing: bool,
     wake_at: Option<u64>,
@@ -141,8 +146,10 @@ impl Core {
             settings: Settings::default().changed_by(&given),
             now: 0,
             epoch: 1,
-            stopped: false,
+            told_epoch: None,
+            asked: false,
             online: true,
+            linked: false,
             task: None,
             past_tasks: VecDeque::new(),
             reply: String::new(),
@@ -152,6 +159,7 @@ impl Core {
             queue: VecDeque::new(),
             running: None,
             approvals: 0,
+            checks: 0,
             uncertain: VecDeque::new(),
             speaking: false,
             look_until: None,
@@ -159,6 +167,7 @@ impl Core {
             takeover_sent: false,
             last_escape: None,
             unsent: VecDeque::new(),
+            ended_offline: VecDeque::new(),
             shown_bar: None,
             capturing: false,
             wake_at: None,
@@ -174,6 +183,10 @@ impl Core {
         // A clock that jumps back must not make a wait look finished or an old Escape look new.
         self.now = self.now.max(now_ms);
         if self.apply(&event) {
+            if self.told_epoch.is_none() {
+                self.out.insert(0, effect::epoch(self.epoch));
+                self.told_epoch = Some(self.epoch);
+            }
             self.advance();
             self.refresh();
         }

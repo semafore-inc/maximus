@@ -19,7 +19,7 @@ enum Next {
 
 impl Core {
     pub(super) fn advance(&mut self) {
-        if self.stopped || !self.online {
+        if !self.online {
             return;
         }
         self.follow_the_person();
@@ -61,8 +61,10 @@ impl Core {
             Next::Open => self.decide(Observed::default()),
             Next::CheckAgain => self.set_stage(READY),
             Next::Check => {
-                self.out.extend(self.queue.front().map(|item| effect::check_target(&item.action)));
-                self.set_stage(Stage::Checking { until, void: false });
+                self.checks = self.checks.saturating_add(1);
+                let number = self.checks;
+                self.out.extend(self.queue.front().map(|item| effect::check_target(&item.action, number)));
+                self.set_stage(Stage::Checking { until, void: false, number });
             }
         }
         true
@@ -71,7 +73,7 @@ impl Core {
     fn next_for_first(&self) -> Next {
         let Some(item) = self.queue.front() else { return Next::Nothing };
         match &item.stage {
-            Stage::Checking { until, void } if *until <= self.now => {
+            Stage::Checking { until, void, .. } if *until <= self.now => {
                 if *void {
                     Next::CheckAgain
                 } else {
@@ -122,7 +124,7 @@ impl Core {
             };
         }
         let clear = level == Level::Navigate && item.action.clause_clear;
-        let until = item.arrived.saturating_add(self.settings.edit_hold_ms);
+        let until = item.arrived.saturating_add(self.settings.edit_wait_ms);
         if (from_partial || self.speaking) && !clear && self.now < until {
             self.set_stage(Stage::Waiting { until, for_silence: false });
         } else {
@@ -131,6 +133,9 @@ impl Core {
     }
 
     fn ask(&mut self, seen: &Observed) {
+        if seen.too_much_context {
+            return self.finish_first(Ending::Refused, "too_much_to_review");
+        }
         let Some(item) = self.queue.front_mut() else { return };
         self.approvals = self.approvals.saturating_add(1);
         let approval = Approval::new(self.approvals, &item.action, seen);

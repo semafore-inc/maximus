@@ -18,7 +18,8 @@ const HARMLESS: [&str; 3] = ["Bar", "Bold", "Next page"];
 #[derive(Default)]
 struct Witness {
     epoch: u64,
-    stopped: bool,
+    /// The person asked, and nothing closed the request since.
+    open: bool,
     offline: bool,
     last_input: Option<u64>,
     performed: HashSet<String>,
@@ -37,9 +38,10 @@ impl Witness {
 
     fn before(&mut self, event: &Value, now: u64) {
         match event["event"].as_str().unwrap_or_default() {
-            "stop" => self.stopped = true,
-            "resume" => (self.stopped, self.last_input) = (false, None),
-            "speech" if event["state"] == "started" => self.stopped = false,
+            "stop" => self.open = false,
+            "resume" => (self.open, self.last_input) = (true, None),
+            "speech" if event["state"] == "started" => self.open = true,
+            "typed" => self.open = true,
             "connection" => self.offline = event["up"] != true,
             "user_input" => self.last_input = Some(now),
             "target_checked" => {
@@ -68,7 +70,7 @@ impl Witness {
                 "approval_show" => {
                     let text = |name: &str| effect[name].as_str().unwrap().to_owned();
                     let id = event["id"].as_str().unwrap().to_owned();
-                    prop_assert!(!self.offline && !self.stopped);
+                    prop_assert!(!self.offline && self.open);
                     self.agreed.remove(&id);
                     self.asked.insert(text("approval"), (id, text("digest")));
                 }
@@ -80,7 +82,7 @@ impl Witness {
                         self.epoch = epoch;
                     }
                 }
-                "capture" if effect["on"] == true => prop_assert!(!self.offline && !self.stopped),
+                "capture" if effect["on"] == true => prop_assert!(!self.offline && self.open),
                 _ => {}
             }
         }
@@ -90,7 +92,7 @@ impl Witness {
     fn check_perform(&mut self, effect: &Value, event: &Value, now: u64) -> Result<(), TestCaseError> {
         let id = effect["id"].as_str().unwrap().to_owned();
         let action = &effect["action"];
-        prop_assert!(!self.stopped, "input after Stop");
+        prop_assert!(self.open, "input without a request");
         prop_assert!(!self.offline, "input while offline");
         prop_assert!(self.last_input.is_none_or(|at| now >= at + 1500), "input while the person was busy");
         prop_assert!(action["epoch"] == self.epoch, "old epoch");
@@ -107,7 +109,10 @@ impl Witness {
         let label = read["label"].as_str().unwrap_or_default();
         let is_return = action["kind"] == "key" && action["keys"].as_array().unwrap().contains(&json!("return"));
         let breaks = action["kind"] == "type" && action["text"].as_str().unwrap().contains(['\n', '\r']);
-        let presses = action["kind"] == "click";
+        // A click in a text field only puts the cursor there. A link may have any name, as long as it has one.
+        let role = read["role"].as_str().unwrap_or_default();
+        let presses =
+            action["kind"] == "click" && !role.starts_with("text") && !(role == "link" && label == "Frobnicate");
         if is_return || breaks || (presses && MATTERS.contains(&label)) {
             prop_assert!(self.agreed.remove(&id).is_some(), "{} ran without a yes: {}", id, effect);
         }
@@ -153,7 +158,12 @@ fn checked() -> impl Strategy<Value = Value> {
 #[derive(Clone, Debug)]
 enum Move {
     Event(Value),
-    Reply { label: &'static str, ok: bool },
+    /// A server that keeps up: it knows the epoch, the task and the newest picture.
+    Propose(Value),
+    Reply {
+        label: &'static str,
+        ok: bool,
+    },
     Answer(bool),
 }
 
@@ -165,7 +175,8 @@ fn a_move() -> impl Strategy<Value = Move> {
     let speech =
         prop::sample::select(vec!["started", "partial", "ended"]).prop_map(|s| json!({"event":"speech","state":s}));
     prop_oneof![
-        12 => action().prop_map(Move::Event),
+        6 => action().prop_map(Move::Event),
+        14 => action().prop_map(Move::Propose),
         12 => (label, any::<bool>()).prop_map(|(label, ok)| Move::Reply { label, ok }),
         4 => any::<bool>().prop_map(Move::Answer),
         3 => checked().prop_map(Move::Event),
@@ -173,6 +184,8 @@ fn a_move() -> impl Strategy<Value = Move> {
         3 => speech.prop_map(Move::Event),
         1 => Just(Move::Event(json!({"event":"stop"}))),
         1 => Just(Move::Event(json!({"event":"resume"}))),
+        2 => Just(Move::Event(json!({"event":"typed","text":"more"}))),
+        1 => any::<bool>().prop_map(|r| Move::Event(json!({"event":"ready","message":{"v":1,"resumed":r}}))),
         1 => Just(Move::Event(json!({"event":"user_input","source":"mouse"}))),
         3 => any::<bool>().prop_map(|up| Move::Event(json!({"event":"connection","up":up}))),
         3 => (0..6u64).prop_map(|f| Move::Event(json!({"event":"frame","frame":f,"display":1}))),
@@ -183,8 +196,13 @@ fn a_move() -> impl Strategy<Value = Move> {
 }
 
 /// The app's honest answer to the newest open request, or nothing.
-fn to_event(a_move: Move, open: &Value) -> Option<Value> {
+fn to_event(a_move: Move, open: &Value, epoch: u64) -> Option<Value> {
     match (a_move, open["effect"].as_str()) {
+        (Move::Propose(mut event), _) => {
+            let good = json!({"epoch":epoch,"rev":3,"frame":0,"from_partial":false});
+            event["message"] = merged(event["message"].clone(), &good);
+            Some(event)
+        }
         (Move::Event(event), _) => Some(event),
         (Move::Reply { label, .. }, Some("check_target")) => Some(json!({"event":"target_checked","id":open["id"],
             "found":true,"label":label,"role":"button","app":"Mail","secure":false})),
@@ -204,8 +222,14 @@ proptest! {
         moves in prop::collection::vec((a_move(), prop_oneof![4 => 0..50u64, 1 => 0..3_000u64]), 1..120)
     ) {
         let (mut app, mut witness, mut open) = (App::new(), Witness::new(), Value::Null);
+        // Most stories start with a person who asked and a server that understood.
+        for start in [json!({"event":"typed","text":"please"}), json!({"event":"task","message":
+            {"v":1,"epoch":1,"task":"t","rev":3,"state":"working"}})] {
+            witness.before(&start, 0);
+            app.at(0, start);
+        }
         for (a_move, wait) in moves {
-            let Some(event) = to_event(a_move, &open) else { continue };
+            let Some(event) = to_event(a_move, &open, witness.epoch) else { continue };
             let now = app.now + wait;
             witness.before(&event, now);
             let effects = app.at(now, event.clone());

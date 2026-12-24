@@ -69,6 +69,14 @@ const WARNING_PHRASES: [&str; 14] = [
 const UNCLEAR: &str = "ok okay yes no continue proceed finish done go start begin got it understood
 weiter ja oui sí si continuer continuar continua fortfahren да далее продолжить はい 次へ 是 确定 確定 예";
 
+/// These say what happens only together with a word for the thing, as in `Add chart`. Alone they may pick a file to upload
+/// or a person to share with.
+const VERBS: &str = "open add select insert edit";
+const FILLERS: &str =
+    "a an and as at by for from in into of on or per the to up down all none this that your my more less with";
+
+const CURRENCY_CODES: &str = "usd eur gbp jpy cny inr aud cad chf krw brl mxn sek nok dkk pln try rub zar sgd hkd nzd";
+
 /// Every word must be here before a button, switch or menu item runs without asking.
 const HARMLESS: &str = "
 a an and as at by for from in into of on or per the to up down with all none this that your my more less
@@ -156,11 +164,44 @@ pub(crate) fn warns(label: &str) -> bool {
     let words = text::words(label);
     let lower = label.to_lowercase();
     text::is_disguised(label)
+        || label.chars().any(is_currency)
+        || words.iter().any(|w| listed(CURRENCY_CODES, w))
         || words.iter().any(|w| listed(WARNING, w))
         || WARNING_ANYWHERE.split_whitespace().any(|w| lower.contains(w))
         || WARNING_PHRASES.iter().any(|p| has_phrase(&words, p))
         || (!words.is_empty() && words.iter().all(|w| listed(UNCLEAR, w)))
         || spells_out(&words)
+}
+
+fn is_currency(c: char) -> bool {
+    matches!(
+        c,
+        '$' | '¢'
+            | '£'
+            | '¤'
+            | '¥'
+            | '\u{058F}'
+            | '\u{060B}'
+            | '\u{09F2}'
+            | '\u{09F3}'
+            | '\u{0E3F}'
+            | '\u{17DB}'
+            | '\u{20A0}'..='\u{20CF}' | '\u{FDFC}' | '\u{FF04}' | '\u{FFE0}' | '\u{FFE1}' | '\u{FFE5}'
+    )
+}
+
+/// A number that may be a price, such as `9.99` or a bare `100`. Days, sizes and page numbers are short or named.
+fn may_be_a_price(label: &str, words: &[String]) -> bool {
+    let is_number = |w: &String| w.chars().all(|c| c.is_ascii_digit());
+    let chars: Vec<char> = label.chars().collect();
+    let has_fraction =
+        chars.windows(3).any(|w| matches!(w, [a, '.' | ',', b] if a.is_ascii_digit() && b.is_ascii_digit()));
+    has_fraction || (words.iter().all(is_number) && (words.len() > 1 || words.iter().any(|w| w.len() > 2)))
+}
+
+/// Only a verb, with nothing that says what it acts on.
+fn is_vague(words: &[String]) -> bool {
+    words.iter().any(|w| listed(VERBS, w)) && words.iter().all(|w| listed(VERBS, w) || listed(FILLERS, w))
 }
 
 /// Letters set apart, as in `S e n d`.
@@ -173,7 +214,8 @@ pub(crate) fn is_harmless(label: &str) -> bool {
     let words = text::words(label);
     let single_letter = words.len() == 1 && label.trim().chars().count() == 1;
     let known = |w: &String| listed(HARMLESS, w) || w.chars().all(|c| c.is_ascii_digit()) || single_letter;
-    !words.is_empty() && !warns(label) && words.iter().all(known)
+    let unclear = words.is_empty() || warns(label) || is_vague(&words) || may_be_a_price(label, &words);
+    !unclear && words.iter().all(known)
 }
 
 pub(crate) fn names_a_password(label: &str) -> bool {
@@ -194,47 +236,33 @@ pub(crate) fn names_a_security_setting(label: &str) -> bool {
 
 /// A file that runs or installs something when it is opened.
 pub(crate) fn names_a_program_file(label: &str) -> bool {
-    const ENDINGS: [&str; 27] = [
-        "app",
-        "pkg",
-        "mpkg",
-        "dmg",
-        "command",
-        "tool",
-        "sh",
-        "zsh",
-        "bash",
-        "scpt",
-        "scptd",
-        "applescript",
-        "workflow",
-        "terminal",
-        "jar",
-        "py",
-        "exe",
-        "msi",
-        "bat",
-        "cmd",
-        "ps1",
-        "vbs",
-        "lnk",
-        "mobileconfig",
-        "prefpane",
-        "webloc",
-        "inetloc",
-    ];
+    const ENDINGS: &str =
+        "app pkg mpkg dmg command tool sh zsh bash csh fish scpt scptd applescript osax workflow terminal
+        jar jnlp py pl rb js exe msi bat cmd ps1 vbs lnk url shortcut mobileconfig prefpane saver service webloc inetloc
+        fileloc ftploc afploc qlgenerator xpi";
     label.split_whitespace().any(|part| {
         let part = part.trim_end_matches(|c: char| !c.is_alphanumeric());
-        part.rsplit_once('.')
-            .is_some_and(|(stem, end)| !stem.is_empty() && ENDINGS.contains(&end.to_lowercase().as_str()))
+        part.rsplit_once('.').is_some_and(|(stem, end)| !stem.is_empty() && listed(ENDINGS, &end.to_lowercase()))
     })
 }
 
-/// A file name that says what sort of document it is.
-pub(crate) fn has_document_ending(label: &str) -> bool {
-    label.trim().rsplit_once('.').is_some_and(|(stem, end)| {
-        !stem.is_empty() && (1..=8).contains(&end.len()) && end.chars().all(|c| c.is_ascii_alphanumeric())
-    })
+fn ending(label: &str) -> Option<String> {
+    let (stem, end) = label.trim().rsplit_once('.')?;
+    let looks_right = (1..=8).contains(&end.len()) && end.chars().all(|c| c.is_ascii_alphanumeric());
+    let named = end.chars().any(|c| c.is_ascii_alphabetic());
+    (!stem.is_empty() && looks_right && named).then(|| end.to_lowercase())
+}
+
+pub(crate) fn names_a_file(label: &str) -> bool {
+    ending(label).is_some()
+}
+
+/// A file that only opens to be read or edited.
+pub(crate) fn names_a_document(label: &str) -> bool {
+    const DOCUMENTS: &str =
+        "txt rtf rtfd md pdf doc docx pages xls xlsx csv tsv numbers ppt pptx key odt ods odp epub png
+        jpg jpeg gif heic tif tiff bmp webp mov mp4 m4v mp3 m4a wav aiff flac json xml yaml yml log";
+    ending(label).is_some_and(|end| listed(DOCUMENTS, &end))
 }
 
 #[cfg(test)]

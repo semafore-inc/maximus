@@ -34,8 +34,25 @@ pub struct Observed {
     pub window: Option<String>,
     /// What the control holds now.
     pub value: Option<String>,
-    /// Facts to show in an approval, such as the recipient and the subject.
-    pub details: Vec<(String, String)>,
+    /// What the action would affect, such as the recipient and the message, as read from the window. `None` when it
+    /// could not be read. It is text from the screen: it is shown and covered by the digest, and never lowers a level.
+    pub context: Option<Vec<(String, String)>>,
+    /// There was more context than anyone could review.
+    pub too_much_context: bool,
+}
+
+const MAX_CONTEXT_ENTRIES: usize = 200;
+const MAX_CONTEXT_CHARS: usize = 200_000;
+
+/// All of the context, or nothing. A list that is only partly readable must not look complete.
+fn context(event: &Value) -> Option<Vec<(String, String)>> {
+    let entries = event.get("context")?.as_array()?;
+    entries.iter().map(|entry| Some((string(entry, "name")?, string(entry, "value")?))).collect()
+}
+
+fn is_too_much(context: &[(String, String)]) -> bool {
+    let chars = context.iter().map(|(n, v)| n.chars().count().saturating_add(v.chars().count()));
+    context.len() > MAX_CONTEXT_ENTRIES || chars.fold(0, usize::saturating_add) > MAX_CONTEXT_CHARS
 }
 
 fn string(value: &Value, name: &str) -> Option<String> {
@@ -67,16 +84,14 @@ impl Place {
 impl Observed {
     /// Reads a `target_checked` event. Whatever is missing stays unknown, and unknown is never treated as safe.
     pub(crate) fn parse(event: &Value) -> Self {
-        let details = event.get("details").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        let context = context(event);
         Self {
             at: Place::parse(event),
             to: event.get("to").filter(|v| v.is_object()).map(Place::parse),
             window: string(event, "window"),
             value: string(event, "value"),
-            details: details
-                .iter()
-                .map(|d| (string(d, "name").unwrap_or_default(), string(d, "value").unwrap_or_default()))
-                .collect(),
+            too_much_context: context.as_deref().is_some_and(is_too_much),
+            context,
         }
     }
 
@@ -87,7 +102,7 @@ impl Observed {
             "to": self.to.as_ref().map(Place::to_json),
             "window": self.window,
             "value": self.value,
-            "details": self.details,
+            "context": self.context,
         })
     }
 }

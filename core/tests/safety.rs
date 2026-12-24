@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 /// Asks the core about one action on one control and returns what it did: `run`, `ask`, `refused` or `stale`.
 fn decision(action: Value, seen: Value) -> String {
     let mut core = Core::new("{}");
+    core.handle(r#"{"event":"typed","text":"please"}"#, 0);
     core.handle(r#"{"event":"task","message":{"v":1,"epoch":1,"task":"t","rev":1,"state":"working","title":""}}"#, 0);
     let mut message = json!({"v":1,"epoch":1,"task":"t","rev":1,"id":"a","frame":1,"display":1});
     for (k, v) in action.as_object().unwrap() {
@@ -291,4 +292,93 @@ fn a_drag_is_judged_at_both_ends() {
 fn levels_are_ordered() {
     assert!(Level::Show < Level::Navigate && Level::Edit < Level::Consequential);
     assert!(!Observed::default().at.found);
+}
+
+#[test]
+fn a_drag_is_no_way_around_the_button_rule() {
+    let drag = |x2: u64, from: Value, to: Value| {
+        decision(json!({"kind":"drag","x":1,"y":1,"x2":x2,"y2":1,"target":{}}), merged(from, json!({"to":to})))
+    };
+    let button = |label: &str| json!({"found":true,"secure":false,"label":label,"role":"button","app":"Safari"});
+    let mut rows = Vec::new();
+    for label in ["Get", "Place it", "Choose", "", "Frobnicate"] {
+        rows.push((label, drag(1, button(label), button(label))));
+        rows.push((label, drag(900, button(label), button(label))));
+    }
+    // Pressing and letting go in one place is a click, whatever is there.
+    let text = json!({"found":true,"secure":false,"label":"Legend","role":"web area","app":"Safari"});
+    rows.push(("on a page", drag(2, text.clone(), text)));
+    check(&rows, "ask");
+}
+
+#[test]
+fn prices_and_bare_verbs_ask() {
+    for label in [
+        "$9.99",
+        "$9.99 per month",
+        "Add for $4.99",
+        "9.99",
+        "€5",
+        "100",
+        "5 USD",
+        "Open",
+        "Open with",
+        "Add",
+        "Select all this",
+        "₹499",
+    ] {
+        assert_eq!(click(json!({"label":label,"role":"button","app":"Safari"})), "ask", "{label}");
+    }
+    for label in ["Add chart", "12", "Page 2", "Open folder"] {
+        assert_eq!(click(json!({"label":label,"role":"button","app":"Numbers"})), "run", "{label}");
+    }
+    let sentence = json!({"label":"Place your order now for $5 only today","role":"static text","app":"Safari"});
+    assert_eq!(click(sentence), "ask");
+}
+
+#[test]
+fn opening_files_that_could_be_programs_asks() {
+    let double = |label: &str, role: &str, app: &str| {
+        decision(json!({"kind":"double_click","x":1,"y":1,"target":{}}), json!({"label":label,"role":role,"app":app}))
+    };
+    let mut rows = vec![("menu", click(json!({"label":"Open folder","role":"menu item","app":"Finder"})))];
+    for role in ["text field", "row", "cell", "static text", "image"] {
+        for label in ["setup.command", "x.fileloc", "Python 3.12", "Calculator", "a.html", "a.pdf.app"] {
+            rows.push((label, double(label, role, "Finder")));
+        }
+    }
+    rows.push(("choosing a file to upload", double("salary.pdf", "row", "Safari")));
+    check(&rows, "ask");
+    assert_eq!(double("Budget.numbers", "text field", "Finder"), "run");
+    assert_eq!(double("Total", "cell", "Numbers"), "run");
+}
+
+#[test]
+fn an_address_that_could_carry_data_asks() {
+    let go = |value: &str| {
+        key(&["return"], json!({"role":"text field","app":"Safari","label":"Smart search field","value":value}))
+    };
+    let long = format!("example.org/{}", "a".repeat(200));
+    for value in [
+        "https://a.example/?d=secret",
+        "a.example/?d=my secret words",
+        "a.example/#x",
+        "http://u@a.example",
+        "data:text/html,x",
+        "file:///etc",
+        "https://a.example/x y",
+        long.as_str(),
+    ] {
+        assert_eq!(go(value), "ask", "{value}");
+    }
+    for value in ["example.org", "https://example.org/docs", "how do bar charts work?"] {
+        assert_eq!(go(value), "run", "{value}");
+    }
+}
+
+fn merged(mut base: Value, extra: Value) -> Value {
+    for (name, value) in extra.as_object().unwrap() {
+        base[name] = value.clone();
+    }
+    base
 }

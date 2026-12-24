@@ -1,0 +1,50 @@
+{
+ "name": "server_cannot_start_by_itself",
+ "why": "Nothing runs until the person asks.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "state": "working",
+     "title": "Bar chart"
+    }
+   },
+   "never": [
+    "check_target",
+    "perform"
+   ]
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Bar",
+      "role": "button"
+     }
+    }
+   },
+   "never": [
+    "check_target",
+    "perform"
+   ]
+  }
+ ]
+}

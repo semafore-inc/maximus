@@ -123,9 +123,10 @@ fn a_missed_step_cancels_the_ones_planned_after_it() {
 fn a_repeated_name_only_repeats_its_result() {
     let mut app = App::working();
     app.act("a", json!({}));
+    assert!(app.act("a", json!({})).is_empty(), "while it is being checked");
     app.seen("a", "Bar", json!({}));
-    assert!(app.act("a", json!({})).is_empty());
-    app.done("a");
+    assert!(app.act("a", json!({})).is_empty(), "while it runs");
+    assert!(!has(&app.done("a"), "check_target"), "a copy was waiting");
     let effects = app.act("a", json!({"kind":"open_app","app":"Notes"}));
     assert_eq!(results(&effects), [ended("a", "done", "already_ended")]);
     assert_eq!(names(&effects), ["send"]);
@@ -232,7 +233,7 @@ fn only_the_exact_answer_counts() {
 
 #[test]
 fn a_change_after_the_yes_asks_again() {
-    let recipient = |who: &str| json!({"app":"Mail","details":[{"name":"To","value":who}]});
+    let recipient = |who: &str| json!({"app":"Mail","context":[{"name":"To","value":who}]});
     let mut app = App::working();
     app.act("a", json!({}));
     let effects = app.seen("a", "Send", recipient("ana@example.com"));
@@ -255,7 +256,8 @@ fn a_change_while_asking_replaces_the_question() {
     let shown = asking(&mut app);
     assert!(app.seen("a", "Send", json!({"app":"Mail"})).is_empty());
     let effects = app.seen("a", "Send", json!({"app":"Mail","window":"Other"}));
-    assert!(has(&effects, "approval_hide") && has(&effects, "approval_show"));
+    assert!(has(&effects, "approval_hide") && has(&effects, "check_target") && !has(&effects, "perform"));
+    assert!(has(&app.seen("a", "Send", json!({"app":"Mail","window":"Other"})), "approval_show"));
     assert!(!has(&app.answer(&shown, true), "check_target"));
 }
 
@@ -348,7 +350,9 @@ fn stop_ends_everything_at_once() {
 fn after_stop_the_server_waits_for_the_person() {
     let mut app = App::working();
     app.event("stop");
-    // A hostile server knows the new epoch and starts again by itself.
+    // A hostile server knows the new epoch and starts again by itself. Words that were under way do not count.
+    app.send(json!({"event":"speech","state":"partial"}));
+    app.send(json!({"event":"speech","state":"ended"}));
     assert!(app.task(2, 1, "working").is_empty());
     let effects = app.act("a", json!({"epoch":2}));
     assert!(!has(&effects, "check_target") && !has(&effects, "capture"));
@@ -379,7 +383,9 @@ fn a_lost_connection_repeats_nothing() {
     assert_eq!(find(&effects, "bar").unwrap()["state"], "offline");
     assert_eq!(find(&effects, "capture").unwrap()["on"], false);
     app.send(json!({"event":"performed","id":"a","ok":false}));
-    let effects = app.send(json!({"event":"connection","up":true}));
+    let effects = app.send(json!({"event":"connection","up":true,"resume":"pass"}));
+    let hello = json!({"v":1,"epoch":1,"resume":"pass","waiting":["b","a"]});
+    assert_eq!(find(&effects, "send").unwrap(), &json!({"effect":"send","track":"maximus.hello","payload":hello}));
     assert_eq!(results(&effects), [ended("b", "cancelled", "connection_lost"), ended("a", "unknown", "")]);
 
     // The same step, a new step from before, and a step from a picture taken before all wait for a new look.
@@ -437,8 +443,13 @@ fn the_screen_is_sent_only_while_there_is_a_request() {
     let effects = app.at(app.now + 10_000, json!({"event":"tick"}));
     assert_eq!(find(&effects, "capture").unwrap()["on"], false);
     assert_eq!(find(&app.task(1, 1, "working"), "capture").unwrap()["on"], true);
+    app.send(json!({"event":"connection","up":true}));
     assert_eq!(find(&app.task(1, 1, "done"), "capture").unwrap()["on"], false);
     assert!(!has(&app.task(1, 1, "working"), "capture"), "late news must not turn it on again");
+    assert!(!has(&app.task(1, 2, "working"), "capture"), "the server cannot open a request");
+    assert_eq!(find(&app.typed("more"), "capture").unwrap()["on"], true);
+    app.task(1, 1, "working");
+    assert!(has(&app.act("a", json!({})), "check_target"), "the person asked for more of the same");
 }
 
 #[test]
@@ -458,4 +469,179 @@ fn unreadable_input_changes_nothing() {
     for text in ["", "{", "null", "[]", "3", "\"stop\"", "{\"event\":7}", "{\"event\":\"none\"}", long.as_str()] {
         assert_eq!(app.core.handle(text, 5), "[]", "{:.20}", text);
     }
+}
+
+#[test]
+fn a_changed_question_during_takeover_waits_for_the_person() {
+    let mut app = App::working();
+    asking(&mut app);
+    app.send(json!({"event":"user_input","source":"mouse"}));
+    let effects = app.seen("a", "Bold", json!({"app":"Mail"}));
+    assert!(has(&effects, "approval_hide"));
+    assert!(!has(&effects, "perform") && !has(&effects, "check_target"));
+}
+
+#[test]
+fn an_answer_to_an_older_look_does_not_count() {
+    let mut app = App::working();
+    let effects = app.act("a", json!({}));
+    let first = find(&effects, "check_target").unwrap()["check"].clone();
+    let effects = app.seen("a", "Send", json!({"app":"Mail","check":first}));
+    let shown = find(&effects, "approval_show").unwrap().clone();
+    let effects = app.answer(&shown, true);
+    let second = find(&effects, "check_target").unwrap()["check"].clone();
+    assert_ne!(first, second);
+    assert!(app.seen("a", "Send", json!({"app":"Mail","check":first})).is_empty());
+    assert!(has(&app.seen("a", "Send", json!({"app":"Mail","check":second})), "perform"));
+}
+
+#[test]
+fn the_epoch_is_told_first_and_when_it_changes() {
+    let mut app = App::new();
+    assert_eq!(app.event("tick")[0], json!({"effect":"epoch","epoch":1}));
+    assert!(!has(&app.typed("please"), "epoch"));
+    let told = names(&app.event("stop"));
+    assert_eq!(told[..3], ["release_all", "epoch", "send"]);
+    let mut fresh = App::new();
+    assert_eq!(names(&fresh.event("stop"))[..2], ["release_all", "epoch"]);
+}
+
+#[test]
+fn typing_opens_a_request_and_clearing_memory_does_not() {
+    let mut app = App::new();
+    app.event("clear_memory");
+    app.task(1, 1, "working");
+    assert_eq!(results(&app.act("a", json!({}))), [ended("a", "stale", "no_request")]);
+    assert!(!has(&app.typed("  "), "send"));
+    let effects = app.typed("use blue");
+    let payload = json!({"v":1,"epoch":1,"text":"use blue"});
+    assert_eq!(find(&effects, "send").unwrap(), &json!({"effect":"send","track":"maximus.typed","payload":payload}));
+    assert_eq!(find(&effects, "capture").unwrap()["on"], true);
+}
+
+#[test]
+fn a_finished_task_closes_the_request_unless_the_person_is_speaking() {
+    let mut app = App::working();
+    app.task(1, 1, "done");
+    app.send(json!({"event":"task","message":{"v":1,"epoch":1,"task":"t2","rev":1,"state":"working"}}));
+    assert_eq!(results(&app.act("a", json!({"task":"t2"}))), [ended("a", "stale", "no_request")]);
+
+    let mut app = App::working();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.task(1, 1, "done");
+    app.send(json!({"event":"speech","state":"ended"}));
+    app.task(1, 1, "done");
+    app.send(json!({"event":"task","message":{"v":1,"epoch":1,"task":"t2","rev":1,"state":"working"}}));
+    assert!(has(&app.act("a", json!({"task":"t2"})), "check_target"), "the new words were a new request");
+}
+
+#[test]
+fn a_reply_may_follow_the_end_of_a_task_but_not_a_stop() {
+    let say = json!({"event":"say","message":{"v":1,"epoch":1,"task":"t","text":"It is on the right now"}});
+    let mut app = App::working();
+    app.task(1, 1, "done");
+    assert_eq!(find(&app.send(say.clone()), "bar").unwrap()["text"], "It is on the right now");
+    app.event("stop");
+    assert!(app.send(say).is_empty());
+}
+
+#[test]
+fn a_server_that_forgot_starts_clean() {
+    let mut app = App::working();
+    let shown = asking(&mut app);
+    let ready = |resumed: Value| json!({"event":"ready","message":{"v":1,"epoch":1,"resumed":resumed}});
+    assert!(!has(&app.send(ready(json!(true))), "approval_hide"));
+    let effects = app.send(ready(json!(false)));
+    assert!(has(&effects, "approval_hide"));
+    assert_eq!(results(&effects), [ended("a", "cancelled", "not_resumed")]);
+    assert!(!has(&app.answer(&shown, true), "check_target"));
+    app.task(1, 5, "working");
+    assert_eq!(results(&app.act("b", json!({"rev":5}))), [ended("b", "stale", "unknown_task")]);
+}
+
+#[test]
+fn coming_back_does_not_open_a_request() {
+    let mut app = App::new();
+    app.send(json!({"event":"connection","up":true}));
+    app.send(json!({"event":"ready","message":{"v":1,"epoch":1,"resumed":true}}));
+    app.task(1, 1, "working");
+    assert!(!has(&app.act("a", json!({})), "check_target"));
+}
+
+#[test]
+fn a_connection_that_replaces_another_counts_as_a_loss() {
+    let mut app = App::new();
+    app.send(json!({"event":"connection","up":true}));
+    app.typed("please");
+    app.task(1, 1, "working");
+    app.act("a", json!({}));
+    app.seen("a", "Bar", json!({}));
+    let effects = app.send(json!({"event":"connection","up":true}));
+    assert_eq!(names(&effects)[0], "release_all");
+    assert_eq!(find(&effects, "send").unwrap()["payload"]["waiting"], json!(["a"]));
+    assert_eq!(results(&app.act("b", json!({}))), [ended("b", "stale", "look_again")]);
+}
+
+#[test]
+fn part_of_a_step_makes_it_unknown() {
+    for (ok, partial, status) in [(false, true, "unknown"), (true, true, "unknown"), (false, false, "failed")] {
+        let mut app = App::working();
+        app.act("a", json!({}));
+        app.seen("a", "Bar", json!({}));
+        let effects = app.send(json!({"event":"performed","id":"a","ok":ok,"partial":partial}));
+        assert_eq!(results(&effects)[0].1, status);
+    }
+}
+
+#[test]
+fn an_approval_says_what_could_not_be_read() {
+    let mut app = App::working();
+    let shown = asking(&mut app);
+    assert!(shown["details"].as_array().unwrap().iter().any(|d| d["name"] == "Not read"));
+    // Half a list must not look like a whole one.
+    let half = json!({"app":"Mail","window":"W","context":[{"name":"To","value":"a"},{"name":"Cc"}]});
+    app.seen("a", "Send", half.clone());
+    let effects = app.seen("a", "Send", half);
+    let shown = find(&effects, "approval_show").unwrap();
+    assert!(shown["details"].as_array().unwrap().iter().any(|d| d["name"] == "Not read"));
+}
+
+#[test]
+fn moving_a_boundary_in_the_context_changes_the_digest() {
+    let digest = |context: Value| {
+        let mut app = App::working();
+        app.act("a", json!({}));
+        let effects = app.seen("a", "Send", json!({"app":"Mail","context":context}));
+        find(&effects, "approval_show").unwrap()["digest"].clone()
+    };
+    let one = digest(json!([{"name":"To","value":"ab"}]));
+    for other in [
+        json!([{"name":"Toa","value":"b"}]),
+        json!([{"name":"To","value":"a"},{"name":"","value":"b"}]),
+        json!([{"name":"To\",\"value","value":"ab"}]),
+        json!([]),
+    ] {
+        assert_ne!(one, digest(other));
+    }
+}
+
+#[test]
+fn more_than_anyone_could_review_is_refused() {
+    let many: Vec<Value> = (0..201).map(|n| json!({"name":"To","value":n.to_string()})).collect();
+    for context in [json!(many), json!([{"name":"Body","value":"x".repeat(200_001)}])] {
+        let mut app = App::working();
+        app.act("a", json!({}));
+        let effects = app.seen("a", "Send", json!({"app":"Mail","context":context}));
+        assert_eq!(results(&effects), [ended("a", "refused", "too_much_to_review")]);
+        app.act("b", json!({}));
+        assert!(has(&app.seen("b", "Bar", json!({"context":context})), "perform"), "nothing to approve here");
+    }
+}
+
+#[test]
+fn an_approval_names_a_scroll() {
+    let mut app = App::working();
+    app.act("a", json!({"kind":"scroll","dy":3}));
+    let effects = app.seen("a", "Items", json!({"role":"list","app":""}));
+    assert_eq!(find(&effects, "approval_show").unwrap()["summary"], "Scroll “Items” in an unknown app?");
 }

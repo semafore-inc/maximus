@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, LOOK_AFTER_SPEECH_MS, MAX_DISPLAYS, MAX_NAMES, MAX_PAST_TASKS};
+use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, LOOK_AFTER_ASKING_MS, MAX_DISPLAYS, MAX_NAMES, MAX_PAST_TASKS};
 use super::{MAX_WAITING, READY, Stage, Task, TaskState};
 use crate::action::{self, Action, Kind};
 use crate::effect;
@@ -26,7 +26,7 @@ impl Core {
             "user_input" => self.user_input(),
             "resume" => self.resume(),
             "approval" => self.answer(event),
-            "connection" => self.connection(event.get("up") == Some(&Value::Bool(true))),
+            "connection" => self.connection(event),
             "speech" => self.speech(event.get("state").and_then(Value::as_str).unwrap_or_default()),
             "task" => self.task_message(message),
             "action" => self.action_message(message),
@@ -37,6 +37,9 @@ impl Core {
             "settings" => {
                 self.settings = self.settings.changed_by(event.get("settings").unwrap_or(&Value::Null));
             }
+            "typed" => self.typed(event.get("text").and_then(Value::as_str).unwrap_or_default()),
+            "clear_memory" => self.control("clear_memory"),
+            "ready" => self.ready(message),
             "tick" => self.wake_at = None,
             _ => return false,
         }
@@ -51,7 +54,7 @@ impl Core {
         }
         self.cancel_waiting("stopped");
         self.epoch = self.epoch.saturating_add(1);
-        self.stopped = true;
+        self.asked = false;
         self.task = None;
         self.past_tasks.clear();
         self.reply.clear();
@@ -59,7 +62,22 @@ impl Core {
         self.takeover_sent = false;
         self.last_escape = None;
         self.look_until = None;
+        self.tell_epoch();
         self.control("stop");
+    }
+
+    /// The person asked for something, so the server may propose steps.
+    fn open_request(&mut self) {
+        self.asked = true;
+        self.look_until = Some(self.now.saturating_add(LOOK_AFTER_ASKING_MS));
+    }
+
+    fn typed(&mut self, text: &str) {
+        if text.trim().is_empty() {
+            return;
+        }
+        self.open_request();
+        self.send_typed(text);
     }
 
     fn escape(&mut self) {
@@ -88,7 +106,7 @@ impl Core {
     }
 
     fn resume(&mut self) {
-        self.stopped = false;
+        self.open_request();
         self.last_input = None;
         self.end_takeover();
     }
@@ -115,15 +133,33 @@ impl Core {
         }
     }
 
-    fn connection(&mut self, up: bool) {
-        if up == self.online {
-            return;
+    fn connection(&mut self, event: &Value) {
+        let up = event.get("up") == Some(&Value::Bool(true));
+        // A second connection without news of a loss means that the first one was lost.
+        if self.online && (!up || self.linked) {
+            self.lose_connection();
         }
-        self.online = up;
         if up {
-            self.send_unsent();
+            self.online = true;
+            self.linked = true;
+            self.say_hello(event.get("resume").and_then(Value::as_str));
+        }
+    }
+
+    /// A server that kept nothing cannot continue the old task.
+    fn ready(&mut self, message: &Value) {
+        if message.get("resumed") == Some(&Value::Bool(true)) {
             return;
         }
+        if let Some(task) = self.task.take() {
+            self.leave_behind(task.name);
+        }
+        self.cancel_waiting("not_resumed");
+        self.reply.clear();
+    }
+
+    fn lose_connection(&mut self) {
+        self.online = false;
         self.interrupt_running();
         self.cancel_waiting("connection_lost");
         self.takeover_sent = false;
@@ -134,14 +170,13 @@ impl Core {
     fn speech(&mut self, state: &str) {
         match state {
             "started" => {
-                // Speaking is a new request, so it also ends the quiet after a Stop.
-                self.stopped = false;
+                self.open_request();
                 self.speaking = true;
             }
             "partial" => self.speaking = true,
             "ended" => {
                 self.speaking = false;
-                self.look_until = Some(self.now.saturating_add(LOOK_AFTER_SPEECH_MS));
+                self.look_until = Some(self.now.saturating_add(LOOK_AFTER_ASKING_MS));
             }
             _ => {}
         }
@@ -163,11 +198,11 @@ impl Core {
 
     fn is_current(&self, message: &Value) -> bool {
         let epoch = message.get("epoch").and_then(Value::as_u64);
-        self.online && !self.stopped && is_version_1(message) && epoch == Some(self.epoch)
+        self.online && is_version_1(message) && epoch == Some(self.epoch)
     }
 
     fn task_message(&mut self, message: &Value) {
-        if !self.is_current(message) {
+        if !self.asked || !self.is_current(message) {
             return;
         }
         let state = match message.get("state").and_then(Value::as_str) {
@@ -181,21 +216,24 @@ impl Core {
             return;
         };
         let title = shortened(message.get("title").and_then(Value::as_str).unwrap_or_default(), MAX_TITLE);
-        if !self.accepts_task(&name, rev, state) {
+        if !self.accepts_task(&name, rev) {
             return;
         }
         if state == TaskState::Finished {
             self.cancel_waiting("task_finished");
+            let news = self.task.as_ref().is_none_or(|t| t.name != name || t.state != TaskState::Finished);
+            if news && !self.speaking {
+                self.asked = false;
+            }
         }
         self.task = Some(Task { name, rev, state, title });
     }
 
     /// Drops late news about an earlier request, and cancels waiting work when the request changed.
-    fn accepts_task(&mut self, name: &str, rev: u64, state: TaskState) -> bool {
-        let Some(current) = &self.task else { return true };
-        if current.name == name {
-            let reopens = current.state == TaskState::Finished && state != TaskState::Finished;
-            if rev < current.rev || (rev == current.rev && reopens) {
+    fn accepts_task(&mut self, name: &str, rev: u64) -> bool {
+        let current = self.task.as_ref().filter(|t| t.name == name);
+        if let Some(current) = current {
+            if rev < current.rev {
                 return false;
             }
             if rev > current.rev {
@@ -206,12 +244,18 @@ impl Core {
         if self.past_tasks.iter().any(|past| past == name) {
             return false;
         }
-        self.past_tasks.push_back(current.name.clone());
-        if self.past_tasks.len() > MAX_PAST_TASKS {
-            self.past_tasks.pop_front();
+        if let Some(old) = self.task.take() {
+            self.leave_behind(old.name);
         }
         self.request_changed();
         true
+    }
+
+    fn leave_behind(&mut self, task: String) {
+        self.past_tasks.push_back(task);
+        if self.past_tasks.len() > MAX_PAST_TASKS {
+            self.past_tasks.pop_front();
+        }
     }
 
     fn request_changed(&mut self) {
@@ -258,8 +302,11 @@ impl Core {
     }
 
     fn reason_to_drop(&self, action: &Action) -> Option<(Ending, &'static str)> {
-        if self.stopped || action.epoch != self.epoch {
+        if action.epoch != self.epoch {
             return Some((Ending::Stale, "old_epoch"));
+        }
+        if !self.asked {
+            return Some((Ending::Stale, "no_request"));
         }
         let Some(task) = self.task.as_ref().filter(|t| t.name == action.task) else {
             return Some((Ending::Stale, "unknown_task"));
@@ -272,9 +319,6 @@ impl Core {
         }
         if !self.has_seen(action) {
             return Some((Ending::Stale, "look_again"));
-        }
-        if self.names.len() >= MAX_NAMES {
-            return Some((Ending::Refused, "too_many_actions"));
         }
         let waits = !matches!(action.kind, Kind::Draw { .. } | Kind::Clear { .. });
         (waits && self.queue.len() >= MAX_WAITING).then_some((Ending::Refused, "queue_full"))
@@ -292,6 +336,13 @@ impl Core {
     }
 
     fn accept(&mut self, action: Action) {
+        if self.names.len() >= MAX_NAMES {
+            // Forgetting a name must not make it usable again, so everything proposed so far becomes old.
+            self.send_result(&action.id, Ending::Refused, "too_many_actions");
+            self.stop();
+            self.names.clear();
+            return;
+        }
         if let Some(task) = self.task.as_mut().filter(|t| action.rev > t.rev) {
             // The news of a correction can arrive after the first action that follows from it.
             task.rev = action.rev;
@@ -311,17 +362,20 @@ impl Core {
         let id = event.get("id").and_then(Value::as_str);
         let Some(item) = self.queue.front_mut().filter(|item| Some(item.action.id.as_str()) == id) else { return };
         let seen = Observed::parse(event);
+        let number = event.get("check").filter(|v| !v.is_null());
         match &item.stage {
             Stage::Waiting { .. } => {}
+            // An answer that says which look it belongs to must belong to the latest one.
+            Stage::Checking { number: latest, .. } if number.is_some_and(|n| n.as_u64() != Some(*latest)) => {}
             Stage::Checking { void: true, .. } => item.stage = READY,
             Stage::Checking { .. } => self.decide(seen),
             Stage::Asking { approval } => {
-                // The app noticed a change while the question was on the screen.
+                // The app noticed a change while the question was on the screen. Look again when the person's hands are
+                // still, and ask again from there.
                 if approval.digest != crate::approval::digest(&item.action, &seen) {
                     let name = approval.name.clone();
                     item.stage = READY;
                     self.out.push(effect::approval_hide(&name));
-                    self.decide(seen);
                 }
             }
         }
@@ -330,7 +384,9 @@ impl Core {
     fn performed(&mut self, event: &Value) {
         let id = event.get("id").and_then(Value::as_str);
         let Some(running) = self.running.take_if(|r| Some(r.action.id.as_str()) == id) else { return };
+        let partly = event.get("partial").is_some_and(|v| v != &Value::Bool(false) && !v.is_null());
         let ending = match event.get("ok") {
+            _ if partly => Ending::Unknown,
             Some(Value::Bool(true)) => Ending::Done,
             Some(Value::Bool(false)) if !running.interrupted => Ending::Failed,
             _ => Ending::Unknown,

@@ -55,6 +55,7 @@ fn summary(action: &Action, seen: &Observed) -> String {
                 end.map_or("a place that could not be read".to_owned(), |to| named(&to.label))
             )
         }
+        Kind::Scroll { .. } => format!("Scroll {control}"),
         Kind::Type { .. } => format!("Type into {control}"),
         Kind::Key { chord } => format!("Press {} in {control}", chord.names().join("+")),
         Kind::OpenApp { app } => return format!("Open {}?", named(app)),
@@ -87,7 +88,10 @@ fn details(action: &Action, seen: &Observed, may_repeat: bool) -> Vec<Value> {
     if let Some(value) = seen.value.as_ref().filter(|v| !v.is_empty()) {
         rows.push(row("Contains", value));
     }
-    rows.extend(seen.details.iter().map(|(name, value)| row(name, value)));
+    match seen.context.as_deref() {
+        None | Some([]) => rows.push(row("Not read", "What this would affect could not be read. Look at it first.")),
+        Some(context) => rows.extend(context.iter().map(|(name, value)| row(name, value))),
+    }
     rows
 }
 
