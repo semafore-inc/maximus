@@ -1,0 +1,352 @@
+{
+ "name": "pause_stops_every_picture_and_the_work",
+ "why": "Whoever pauses expects that nothing is sent and nothing happens.",
+ "settings": {
+  "view": "live"
+ },
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true,
+    "to": "maximus.example.com"
+   },
+   "never": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "live": true
+    }
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.view",
+     "payload": {
+      "view": "live"
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "live",
+     "to": "maximus.example.com",
+     "rate": 10
+    }
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "frame",
+    "frame": 1,
+    "display": 1
+   }
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "seen",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "frame": 1
+    }
+   }
+  },
+  {
+   "at": 1000,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   }
+  },
+  {
+   "at": 1100,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 1200,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 1,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Bar",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    "check_target"
+   ]
+  },
+  {
+   "at": 1300,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": true,
+    "element": "one",
+    "label": "Bar",
+    "role": "button",
+    "secure": false,
+    "app": "Numbers"
+   },
+   "expect": [
+    {
+     "effect": "perform",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 1400,
+   "in": {
+    "event": "screen",
+    "paused": true
+   },
+   "expect": [
+    "release_all",
+    {
+     "effect": "capture",
+     "on": false,
+     "why": "paused"
+    },
+    {
+     "effect": "send",
+     "track": "maximus.view",
+     "payload": {
+      "view": "off"
+     }
+    }
+   ]
+  },
+  {
+   "at": 1410,
+   "in": {
+    "event": "performed",
+    "id": "a1",
+    "ok": false
+   },
+   "results": {
+    "a1": "unknown"
+   }
+  },
+  {
+   "at": 1420,
+   "in": {
+    "event": "frame",
+    "frame": 2,
+    "display": 1
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 1430,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a2",
+     "frame": 1,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Bar",
+      "role": "button"
+     }
+    }
+   },
+   "never": [
+    "check_target"
+   ],
+   "results": {
+    "a2": "stale"
+   }
+  },
+  {
+   "at": 2000,
+   "in": {
+    "event": "typed",
+    "text": "what is this"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 2100,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 2,
+     "state": "working",
+     "title": "Chart"
+    }
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 2200,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 2,
+     "id": "a3",
+     "frame": 1,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Bar",
+      "role": "button"
+     }
+    }
+   },
+   "never": [
+    "check_target"
+   ],
+   "results": {
+    "a3": "stale"
+   }
+  },
+  {
+   "at": 3000,
+   "in": {
+    "event": "screen",
+    "paused": false
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.view",
+     "payload": {
+      "view": "live"
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "live"
+    }
+   ]
+  },
+  {
+   "at": 3100,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 2,
+     "id": "a4",
+     "frame": 1,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Bar",
+      "role": "button"
+     }
+    }
+   },
+   "never": [
+    "check_target"
+   ],
+   "results": {
+    "a4": "stale"
+   }
+  },
+  {
+   "at": 3200,
+   "in": {
+    "event": "frame",
+    "frame": 3,
+    "display": 1
+   }
+  },
+  {
+   "at": 3300,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 2,
+     "id": "a5",
+     "frame": 3,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Bar",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    "check_target"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,212 @@
+{
+ "name": "only_an_answer_brings_the_live_view_back",
+ "why": "After a silence, a noise, a new connection or a picture that was seen shows nothing.",
+ "settings": {
+  "view": "live"
+ },
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true,
+    "to": "maximus.example.com"
+   },
+   "never": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "live": true
+    }
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.view",
+     "payload": {
+      "view": "live"
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "live",
+     "to": "maximus.example.com",
+     "rate": 10
+    }
+   ]
+  },
+  {
+   "at": 15010,
+   "in": {
+    "event": "tick"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false,
+     "why": "silent"
+    }
+   ]
+  },
+  {
+   "at": 16000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 16500,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 16600,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "ignored",
+     "title": "Chart"
+    }
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 17000,
+   "in": {
+    "event": "connection",
+    "up": false
+   },
+   "never": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 17100,
+   "in": {
+    "event": "connection",
+    "up": true,
+    "to": "maximus.example.com"
+   },
+   "never": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 17200,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "live": true
+    }
+   },
+   "never": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 18000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "request",
+     "why": "silent"
+    }
+   ]
+  },
+  {
+   "at": 18500,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 18600,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 2,
+     "state": "working",
+     "title": "Chart"
+    }
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "live"
+    }
+   ]
+  },
+  {
+   "at": 19000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 2,
+     "state": "done",
+     "title": "Chart"
+    }
+   },
+   "never": [
+    "capture"
+   ]
+  }
+ ]
+}

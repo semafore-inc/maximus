@@ -1,0 +1,154 @@
+{
+ "name": "live_view_runs_before_between_and_during_requests",
+ "why": "The person chose it, so a request neither starts nor ends it.",
+ "settings": {
+  "view": "live"
+ },
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true,
+    "to": "maximus.example.com"
+   },
+   "never": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "live": true
+    }
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.view",
+     "payload": {
+      "view": "live"
+     }
+    },
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "live",
+     "to": "maximus.example.com",
+     "rate": 10
+    }
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "frame",
+    "frame": 1,
+    "display": 1
+   }
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "seen",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "frame": 1
+    }
+   }
+  },
+  {
+   "at": 1000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 2000,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 2100,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 3000,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "done",
+     "title": "Chart"
+    }
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 3100,
+   "in": {
+    "event": "frame",
+    "frame": 2,
+    "display": 1
+   }
+  },
+  {
+   "at": 3200,
+   "in": {
+    "event": "seen",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "frame": 2
+    }
+   }
+  },
+  {
+   "at": 12000,
+   "in": {
+    "event": "tick"
+   },
+   "never": [
+    "capture"
+   ]
+  }
+ ]
+}
