@@ -378,6 +378,19 @@ def test_a_command_right_after_clear_memory_is_carried_out():
     assert tasks(s)[-1] == ("done", 2)
 
 
+def test_very_late_words_during_work_use_a_number_that_is_not_settled():
+    async def scene(s):
+        s.session.typed(m.Typed(1, "make it a bar chart", 1))
+        await asyncio.sleep(0.2)
+        asked(s, 2)
+        await asyncio.sleep(7)
+        assert ("ignored", 2) in tasks(s)
+        s.session.spoken(part(1, "no make it a pie chart", "final"))
+
+    s = play(scene, [BAR, 'click 5 5 button "Pie"\n'], obey=False)
+    assert [(a["target"]["label"], a["ask"]) for a in s.actions] == [("Bar", 1), ("Pie", 1)]
+
+
 def test_slow_words_without_other_work_are_never_ignored_first():
     async def scene(s):
         asked(s, 1)

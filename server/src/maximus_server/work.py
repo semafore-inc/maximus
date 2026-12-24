@@ -398,6 +398,8 @@ class Worker(State):
             self._speaking = None
         self._asks.leave_out(utterance)
         if self.task is not None:
+            if utterance in self.task.utterances and self._last_end == "wait":
+                self._go_on = True  # the model may have waited only for the rest of these words
             rest = tuple(u for u in self.task.utterances if u != utterance)
             self.task = replace(self.task, utterances=rest)
             if not rest:
