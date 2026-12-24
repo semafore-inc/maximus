@@ -200,6 +200,8 @@ public struct ApprovalCard: View {
     let answer: (Bool) -> Void
     /// A long message has to be seen to its end before a yes counts.
     @State private var sawEnd = false
+    /// For tests.
+    var onEnd: () -> Void = {}
     @FocusState private var onNo: Bool
     @Environment(\.textScale) private var scale
 
@@ -268,7 +270,11 @@ public struct ApprovalCard: View {
             .coordinateSpace(name: "details")
             .frame(maxHeight: height).fixedSize(horizontal: false, vertical: true)
             .onPreferenceChange(EndKey.self) { end in
-                MainActor.assumeIsolated { if end > 0, end <= height + 4 { sawEnd = true } }
+                MainActor.assumeIsolated { 
+                    guard !sawEnd, end > 0, end <= height + 4 else { return }
+                    sawEnd = true
+                    onEnd()
+                }
             }
             if !sawEnd {
                 Button { scroller.scrollTo("end", anchor: .bottom) } label: { Label("There is more. Go to the end", systemImage: "arrow.down") }

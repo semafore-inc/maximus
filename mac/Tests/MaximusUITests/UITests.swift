@@ -45,6 +45,49 @@ import Testing
         #expect(!panel.canBecomeKey)
     }
 
+    /// Lays the card out in a window that is never shown.
+    private func card(lines: Int, onEnd: @escaping () -> Void) -> NSWindow {
+        let text = (1...lines).map { "Line \($0)" }.joined(separator: "\n")
+        var card = ApprovalCard(approval: Approval(id: "a", digest: "d", summary: "Send?", details: [Detail("Message", text)])) { _ in }
+        card.onEnd = onEnd
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: card.frame(width: 400))
+        window.contentView = host
+        host.setFrameSize(host.fittingSize)
+        settle(host)
+        return window
+    }
+
+    private func settle(_ view: NSView) {
+        view.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    }
+
+    private func scroller(in view: NSView) -> NSScrollView? {
+        (view as? NSScrollView) ?? view.subviews.lazy.compactMap { self.scroller(in: $0) }.first
+    }
+
+    @Test func aShortMessageCanBeApprovedAtOnce() {
+        var seen = false
+        _ = card(lines: 3) { seen = true }
+        #expect(seen)
+    }
+
+    @Test func aLongMessageHasToBeSeenToItsEnd() throws {
+        var seen = false
+        let window = card(lines: 200) { seen = true }
+        #expect(!seen, "most of it is still out of sight")
+        let host = try #require(window.contentView)
+        let scroll = try #require(scroller(in: host))
+        let page = try #require(scroll.documentView)
+        #expect(page.frame.height > scroll.contentView.bounds.height * 2)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: page.frame.height - scroll.contentView.bounds.height))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        settle(host)
+        #expect(seen)
+    }
+
     @Test func aDemoRunNeverTakesTheKeyboard() {
         let panel = OwnPanel(content: Text("Demo"))
         panel.neverTakesKeyboard = true
