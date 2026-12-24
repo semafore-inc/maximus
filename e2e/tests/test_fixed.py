@@ -172,15 +172,16 @@ def test_never_mind_ends_the_typing(run):
 @pytest.mark.xfail(
     raises=TimeoutError,
     reason="server: when the end of words for somebody else is lost, it asks the person to say them again, and keeps "
-    "the finished work open meanwhile. It may answer such words with `ignored`. An older server did",
+    "the work before it open meanwhile, finished or not. It may answer such words with `ignored`. An older server did",
 )
 def test_side_talk_that_ends_while_offline_does_not_block(run):
     async def story(s):
         s.person.type("make it a line chart")
         await s.finished(8)
-        s.when(event("speech", state="ended"), s.cut)
+        # The end is lost for certain, and before a quick server can report the typed request as done.
+        s.when(sent("maximus.words", text="Hey Sam, did you delete it"), s.cut, 0.1)
         s.person.type("turn it red")
-        await s.person.say("Hey Sam, did you delete it")
+        await s.person.say("Hey Sam, did you delete it", word_ms=100)
         await asyncio.sleep(0.5)
         await s.reconnect()
         await s.finished(12)
