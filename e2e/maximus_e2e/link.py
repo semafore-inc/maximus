@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
@@ -11,6 +12,9 @@ from urllib.parse import urlsplit
 from semafore.client import AgentConnection, connect_agent
 
 NEEDS = ("text.control", "app.events", "video.input")
+
+#: Whether the client can go on counting pictures in a new connection. The first releases cannot.
+GOES_ON = "after" in inspect.signature(AgentConnection.open_camera).parameters
 
 OnEvent = Callable[[str, dict[str, Any]], None]
 
@@ -105,9 +109,10 @@ class Link:
     async def connect(self, last_picture: int) -> None:
         """Opens a connection. Pictures go on being numbered from ``last_picture``."""
         self._conn = await connect_agent(self.url, required=NEEDS)
-        self._camera = self._conn.open_camera("screen", codec="png")
-        # The contract asks to keep counting. The client has no public way to do so.
-        self._camera._seq = last_picture
+        go_on: dict[str, Any] = {"after": last_picture} if GOES_ON else {}
+        self._camera = self._conn.open_camera("screen", codec="png", **go_on)
+        if not GOES_ON:  # semafore 0.1.1 has no public way. This line can go once server/ needs a newer one
+            self._camera._seq = last_picture
         self.up = True
         self.connections += 1
         self._reader = asyncio.create_task(self._read(self._conn))
