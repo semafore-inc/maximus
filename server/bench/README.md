@@ -69,6 +69,10 @@ Either way, the model will take nearly all of the time.
 | Dropped lines | Lines that were not in [the format](../LINE_FORMAT.md) |
 | Prompt read from cache | How much earlier work the model server could reuse. `unknown` means that it did not say |
 
+The results file also has `misread` for every case: the answers of the [check](../src/maximus_server/checker.py) that left
+out something that was asked, word for word. A model that never writes the labels it is given shows up there, and as
+"gave up". The server itself never logs such an answer, because it can hold what is on the screen.
+
 p50 is the middle value: half were faster. 95% were at least as fast as p95. Failed cases count in the times, because
 leaving them out would make a careless model look fast. A right step that never came counts as the slowest of all, and
 is shown as `never`.

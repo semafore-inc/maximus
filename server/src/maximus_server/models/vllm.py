@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
+from contextlib import aclosing
 from typing import Any
 
 import httpx
@@ -11,9 +13,15 @@ import httpx
 from ..conversation import Conversation
 from . import End, ModelError, as_openai
 
+log = logging.getLogger("maximus.model")
+
 #: Both are needed. The first turns thinking off. The second keeps earlier answers in the prompt exactly
 #: as they were written, without which the Qwen3.6 template rewrites them and prompt reuse is lost.
 NO_THINKING = {"enable_thinking": False, "preserve_thinking": True}
+
+
+class _Refused(ModelError):
+    """The model server did not take the question as it was."""
 
 
 class VllmModel:
@@ -41,6 +49,7 @@ class VllmModel:
         self._timeout = httpx.Timeout(timeout, connect=5.0)
         self._transport = transport
         self._http: httpx.AsyncClient | None = None
+        self._patterns = True  # until the model server refuses one
 
     def _client(self) -> httpx.AsyncClient:
         # Made on first use, because it belongs to the loop that uses it.
@@ -64,12 +73,40 @@ class VllmModel:
 
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """See :class:`~maximus_server.models.ActionModel`."""
+        async with aclosing(self._answer(self._body(conversation, max_tokens, True))) as pieces:
+            async for piece in pieces:
+                yield piece
+
+    async def stream_matching(
+        self, conversation: Conversation, *, max_tokens: int, pattern: str
+    ) -> AsyncGenerator[str | End, None]:
+        """See :class:`~maximus_server.models.TakesPattern`. Without one if the server takes none."""
         body = self._body(conversation, max_tokens, True)
+        refused = False
+        if self._patterns:
+            held = {**body, "structured_outputs": {"regex": pattern}}
+            try:
+                async with aclosing(self._answer(held)) as pieces:
+                    async for piece in pieces:
+                        yield piece
+                return
+            except _Refused:
+                refused = True
+        async with aclosing(self._answer(body)) as pieces:
+            async for piece in pieces:
+                if refused and self._patterns:  # the same question works without one
+                    self._patterns = False
+                    log.warning("the model server takes no patterns. It is asked without them from now on")
+                yield piece
+
+    async def _answer(self, body: Mapping[str, Any]) -> AsyncGenerator[str | End, None]:
         reason: str | None = None
         thought = False
         usage: Mapping[str, Any] = {}
         try:
             async with self._client().stream("POST", self._url, json=body) as response:
+                if response.status_code in (400, 422):
+                    raise _Refused(f"the model server answered {response.status_code}")
                 if response.status_code != 200:
                     raise ModelError(f"the model server answered {response.status_code}")
                 async for event in _events(response):

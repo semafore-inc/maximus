@@ -500,7 +500,7 @@ def test_the_checker_may_be_silent_once():
     async def scene(s):
         ask = s.session._checker.check
 
-        async def check(*args):
+        async def check(*args, **more):
             if silent:
                 silent.clear()
                 await asyncio.Event().wait()

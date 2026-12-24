@@ -110,5 +110,8 @@ unsure goal
 ```
 
 `goal` is the whole request. Anything that is not clearly `yes` or `no` counts as `unsure`. A request is reported as
-done only after `yes goal`. When both pictures are identical, the model is not asked and the answer is `unsure`.
+done only after `yes goal`. The question shows the labels apart from the text, `[a1] click "Bar"`, and ends with the lines to
+be filled in. Where the model server takes a pattern, the answer can only be one line for each label, in order. Without
+one, a line that repeats the text of an item and not its label says nothing. What is missing is asked for once more, and
+then it is `unsure`. When both pictures are identical, the model is not asked and the answer is `unsure`.
 Requests that only show something need no check.

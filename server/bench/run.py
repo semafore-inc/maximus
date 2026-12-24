@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
 from contextlib import aclosing
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from typing import Any
 
 from maximus_server.checker import Checker
@@ -61,6 +61,7 @@ class CaseResult:
     model_errors: int
     thought: int
     steps: tuple[str, ...]
+    misread: tuple[str, ...] = ()  #: Answers of the check that left something out, as they came.
 
 
 class Watched:
@@ -139,7 +140,9 @@ async def run_case(
     model = make(case, device.frames, repeat)
     watched = Watched(model, device.now)
     runtime = DirectRuntime(device.on_event)
-    session = LiveSession(watched, runtime, checker=Checker(model), options=options)
+    misread: list[str] = []
+    checker = Checker(model, on_misread=misread.append)
+    session = LiveSession(watched, runtime, checker=checker, options=options)
     runtime.session = device.session = session
     try:
         await device.play()
@@ -150,7 +153,7 @@ async def run_case(
         await watched.finish()
     if runtime.failures:
         raise runtime.failures[0]
-    return _judge(case, repeat, device, watched, session, ended)
+    return replace(_judge(case, repeat, device, watched, session, ended), misread=tuple(misread))
 
 
 async def _settle(session: LiveSession) -> bool:
