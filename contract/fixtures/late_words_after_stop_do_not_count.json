@@ -1,0 +1,67 @@
+{
+ "name": "late_words_after_stop_do_not_count",
+ "why": "A piece of speech that arrives after Stop does not keep the next request open.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 500,
+   "in": {
+    "event": "stop"
+   },
+   "expect": [
+    "release_all",
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 510,
+   "in": {
+    "event": "speech",
+    "state": "partial"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 1000,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ]
+  },
+  {
+   "at": 11000,
+   "in": {
+    "event": "tick"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  }
+ ]
+}

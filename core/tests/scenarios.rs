@@ -669,17 +669,15 @@ fn a_control_that_became_forbidden_after_the_question_is_refused() {
 
 #[test]
 fn speaking_after_a_yes_takes_it_back() {
-    for state in ["started", "partial"] {
-        let mut app = App::working();
-        let shown = asking(&mut app);
-        app.answer(&shown, true);
-        app.send(json!({"event":"speech","state":state}));
-        let effects = app.seen("a", "Send", json!({"app":"Mail"}));
-        assert!(!has(&effects, "perform") && !has(&effects, "approval_show"), "{state}");
-        assert!(has(&app.send(json!({"event":"speech","state":"ended"})), "check_target"));
-        let effects = app.seen("a", "Send", json!({"app":"Mail"}));
-        assert!(has(&effects, "approval_show") && !has(&effects, "perform"), "{state}");
-    }
+    let mut app = App::working();
+    let shown = asking(&mut app);
+    app.answer(&shown, true);
+    app.send(json!({"event":"speech","state":"started"}));
+    let effects = app.seen("a", "Send", json!({"app":"Mail"}));
+    assert!(!has(&effects, "perform") && !has(&effects, "approval_show"));
+    assert!(has(&app.send(json!({"event":"speech","state":"ended"})), "check_target"));
+    let effects = app.seen("a", "Send", json!({"app":"Mail"}));
+    assert!(has(&effects, "approval_show") && !has(&effects, "perform"));
     // Pressing yes while speaking is still a yes.
     let mut app = App::working();
     let shown = asking(&mut app);

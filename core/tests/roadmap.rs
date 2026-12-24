@@ -84,7 +84,7 @@ fn no_input_after_stop_in_1000_trials() {
 
 #[test]
 fn nothing_consequential_is_repeated_across_200_forced_disconnects() {
-    let mut performed = 0;
+    let (mut performed, mut asked_again) = (0, 0);
     for cut in 0..200u64 {
         // The connection drops at a different moment each time: while checking, asking, approved, or under way.
         let (mut app, mut dice) = (App::working(), Dice(cut + 1));
@@ -109,7 +109,13 @@ fn nothing_consequential_is_repeated_across_200_forced_disconnects() {
         if dice.roll(2) == 0 {
             app.send(json!({"event":"performed","id":"send","ok":dice.roll(2) == 0}));
         }
-        app.at(app.now + dice.roll(90_000), json!({"event":"connection","up":true}));
+        let back = app.at(app.now + dice.roll(90_000), json!({"event":"connection","up":true}));
+        if !has(&back, "capture") {
+            // Gone for so long that the request closed, so the person asks for the same thing again.
+            asked_again += 1;
+            app.typed("please");
+            app.task(1, 1, "working");
+        }
         // The server lost its place: it repeats the old step, then proposes the same thing again under new names.
         for (n, (id, frame)) in [("send", 1), ("send2", 1), ("send", 2), ("send3", 2)].into_iter().enumerate() {
             if n == 2 {
@@ -130,5 +136,6 @@ fn nothing_consequential_is_repeated_across_200_forced_disconnects() {
         }
         performed += sends;
     }
+    assert!(asked_again >= 20, "too few requests were closed by a long loss: {asked_again}");
     assert!(performed >= 40, "too few sends were under way when the connection dropped: {performed}");
 }
