@@ -111,7 +111,8 @@ class Announcer:
     ) -> None:
         if self.task is None:
             return
-        if not self.task.announced and not self.task.named and state != "ignored":
+        untitled = not self.task.announced or (not self.task.title and state not in CLOSING)
+        if untitled and not self.task.named and state != "ignored":
             self.task = replace(self.task, title=short_title(self._request()))
         began = self.task.began if self.task.announced else self._asks.current
         self.task = replace(self.task, announced=True, began=began, state=state or self.task.state)
@@ -235,7 +236,8 @@ class Announcer:
         began = self.task.began
         alone = self._asks.is_alone(began)
         ends = began if alone else self._asks.closing
-        if self._shown_ask is not None and not self._asks.is_over(ends):
+        given_up = self._asks.lost_its_end(ends)  # nobody will finish that sentence any more
+        if self._shown_ask is not None and not given_up and not self._asks.is_over(ends):
             self._leave_shown()  # it is answered once the person has finished
             return
         self.task = replace(self.task, title="")

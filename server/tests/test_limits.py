@@ -64,7 +64,7 @@ def test_a_lost_connection_does_not_finish_a_sentence():
 def test_device_words_after_the_silence_are_read_with_the_words_before_it():
     async def scene(s):
         await s.say("do not", final=False)
-        await asyncio.sleep(14)
+        await asyncio.sleep(16)
         await s.say("delete the files", utterance="u2")
 
     s = play(scene, then=DELETE + "done")
@@ -500,7 +500,7 @@ def test_the_checker_may_be_silent_once():
     async def scene(s):
         ask = s.session._checker.check
 
-        async def check(*args):
+        async def check(*args, **more):
             if silent:
                 silent.clear()
                 await asyncio.Event().wait()

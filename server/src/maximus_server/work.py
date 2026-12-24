@@ -472,6 +472,7 @@ class Worker(Prover):
         """Takes words that were not for us out of the request, and ends it if nothing is left."""
         self._put_aside(utterance)
         self._gate.not_for_us(utterance)
+        self._speech.not_for_us(utterance)
         self._way_out.not_for_us(utterance)
         self._briefing.forget_utterance(utterance)
         self._asks.leave_out(utterance)
@@ -674,9 +675,10 @@ class Worker(Prover):
         from it too, so the model has to write them again.
         """
         self._drop_queue()
-        self._question = ""
+        self._question, self._said = "", ()
         self.log.take_out(utterance)
         self._briefing.forget_notes()
+        self._briefing.forget_utterance(utterance)
         self.conversation = self._shorter()
         self._briefing.restart(self.frames.latest)
         for step in self._doubtful():

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from ..conversation import Conversation, Message, Picture
 
@@ -41,6 +41,17 @@ class ActionModel(Protocol):
         ...
 
 
+@runtime_checkable
+class TakesPattern(Protocol):
+    """A model that can be held to a form. Not every model server can do that."""
+
+    def stream_matching(
+        self, conversation: Conversation, *, max_tokens: int, pattern: str
+    ) -> AsyncGenerator[str | End, None]:
+        """As ``stream``, but the answer can only be what this regular expression matches."""
+        ...
+
+
 def as_openai(conversation: Conversation) -> list[dict[str, Any]]:
     """The conversation as OpenAI chat messages."""
     return [_message(m) for m in conversation.messages]
@@ -58,4 +69,4 @@ def _message(message: Message) -> dict[str, Any]:
     return {"role": message.role, "content": parts}
 
 
-__all__ = ["ActionModel", "End", "ModelError", "as_openai"]
+__all__ = ["ActionModel", "End", "ModelError", "TakesPattern", "as_openai"]

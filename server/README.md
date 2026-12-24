@@ -59,15 +59,19 @@ so. Once a newer semafore is out, CI fails until it is used.
 
 With 0.1.1, `FinishedSpeech` gives the text of a sentence once the person has stopped speaking. Nothing starts early then.
 
-Sound can stop in the middle of a sentence, for example when the connection is lost. What comes after the gap is read
-together with what came before it, so "do not", a gap, "delete the files" is one request. If a piece stays missing, the
-server asks the person to say it again, and holds back every step that could do harm. Words that come sooner than three
-seconds after that question may be the rest of the sentence, so it asks once more. Later ones count as the answer. Timing
-alone cannot tell an answer from somebody who simply goes on, so the question on the device before a risky step matters
-here too.
+Sound can stop in the middle of a sentence, for example when the connection is lost. If the
+recogniser vouches for every word on both sides of a `gap`, both parts are one sentence. Otherwise nobody knows what was
+said in between, so the server asks the person to say it again, and nothing is done until then. Words that come before that
+question, or sooner than three seconds after it, may be the rest of the sentence: "do not", a gap, "delete the files".
+Nothing is done with them either, and the server asks once more. Later ones count as the answer, and as a request of their
+own: the model is given only those, and no word from before the cut. Whoever repeats the whole sentence at once is heard,
+too: if the words begin with everything that is known of it, and that is at least three words, they are no rest of it. Any
+other quick answer has to be said twice.
+Timing alone cannot tell an answer from somebody who simply goes on, so the question on the device before a risky step
+matters here too.
 
-A "do not" whose sentence was cut off is kept for the next spoken words, even after Stop, "never mind" or
-`clear_memory`. No other word outlives them.
+A "do not" at the very end of the words that were cut off is kept for the next spoken words, even after Stop, "never mind" or
+`clear_memory`. If those were for somebody else, it is kept once more. No other word outlives them.
 
 ## How it works
 
@@ -95,7 +99,7 @@ results ------------------------- -+                                            
 | [`briefing.py`](src/maximus_server/briefing.py), [`conversation.py`](src/maximus_server/conversation.py) | Tell the model only what is new, and never change what it was told |
 | [`lines.py`](src/maximus_server/lines.py) | Reads the model's answer. See [LINE_FORMAT.md](LINE_FORMAT.md) |
 | [`gate.py`](src/maximus_server/gate.py), [`rules.py`](src/maximus_server/rules.py), [`refusals.py`](src/maximus_server/refusals.py), [`phrases.py`](src/maximus_server/phrases.py) | Hold back or block a proposal, such as closing a window after "don't close it" |
-| [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after, also when no step ran |
+| [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after, also when no step ran. Only a line with the exact label of a question counts |
 | [`shorten.py`](src/maximus_server/shorten.py) | Prepares a shorter conversation in a quiet moment |
 | [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, and a scripted model |
 | [`recognisers/`](src/maximus_server/recognisers) | The interface for a speech recogniser that you run, and a client for vLLM |
@@ -132,8 +136,12 @@ Messages between the server and the device follow the [contract](../contract/REA
   short answer sometimes has to be said again as a sentence. What follows "don't" or "stop" asks for nothing either, so
   "stop sharing" waits too, while "click stop sharing" does not. Words that may stop the work still count at once. One place
   checks this for everything that is sent. What an unfinished sentence named, such as deleting, has to be asked for again.
-- **A sentence that nobody finished is forgotten.** Once the question about it has run out, or a whole sentence has taken
-  its place, it is taken out of what the model knows, and so is all that the model made of it. What was really done stays.
+- **A sentence that was cut never becomes a request again.** Once new words let the work go on, they are all that the model
+  is given. The cut sentence is taken out of what it knows, with all that it made of it. The same holds once the question
+  has run out, and after "never mind" or Stop. The model is only told that an earlier sentence was lost, and that nothing may
+  be done because of it. What was really done stays. So it does no harm if words that say no in a language without a list let
+  the work go on: "ne fais pas ça" has nothing before it that could be carried out. "And click General" has to be said again
+  in full, too. Only if the device itself sends the rest of the same utterance is the sentence whole after all.
 - **Side talk covers only what the model has read.** If the sentence goes on, or gets a "wait", it is read again as a
   whole.
 - **Some steps wait for the end of the sentence,** such as sending, closing or deleting, and everything that presses

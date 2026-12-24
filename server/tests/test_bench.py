@@ -11,7 +11,7 @@ from bench import report, setup
 from bench.__main__ import main
 from bench.cases import CASES
 from bench.fake import FAKES, FakeModel
-from bench.run import run_all, run_case
+from bench.run import as_dict, run_all, run_case
 from maximus_server.testing.virtual import run_virtual
 
 BY_NAME = {c.name: c for c in CASES}
@@ -233,7 +233,7 @@ class _Says:
     async def stream(self, conversation, *, max_tokens):
         from maximus_server.models import End
 
-        if {"after:"} & {p for p in conversation.messages[-1].parts if isinstance(p, str)}:
+        if "after:" in conversation.messages[1].parts:
             yield self.verdict
         else:
             self.asked.append(conversation)
@@ -264,6 +264,13 @@ def test_every_step_that_a_goal_needs_can_be_seen():
         states = list(frames["all"].values())
         for one, two in pairwise(states):
             assert one == two or draw(case.app, one) != draw(case.app, two), case.name
+
+
+def test_answers_of_the_check_that_were_not_understood_are_in_the_results():
+    raw = 'yes the whole request is finished: "make it a bar chart"'
+    result, _ = told("correct_chart", verdict=raw)
+    assert set(result.misread) == {raw}
+    assert json.loads(json.dumps(as_dict(result)))["misread"][0] == raw
 
 
 def test_a_correction_that_was_not_followed_has_no_time():

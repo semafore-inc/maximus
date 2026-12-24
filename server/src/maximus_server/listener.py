@@ -12,14 +12,19 @@ from dataclasses import replace
 from types import MappingProxyType
 
 from . import messages as m
+from .announcer import short_title
 from .asking import adds_nothing, asks_for_something, only_warns, says_the_same
 from .hearing import Utterance, is_side_talk
 from .joining import Joined, Part
 from .noises import says_nothing_yet
-from .refusals import is_no, is_yes, negated_verbs
+from .refusals import is_no, is_yes, named_verbs, negated_verbs
 from .rules import plain
 from .work import Worker
 
+LOST = (
+    "The end of an earlier sentence was lost, so all of it is left out here. Do nothing because of it. "
+    "If the words after it make no sense alone, or only say no or wait, do nothing, or ask."
+)
 UNHEARD = "I did not hear all of that. Please say it again."
 
 
@@ -29,6 +34,8 @@ class Listener(Worker):
     _others: Mapping[str, float] = MappingProxyType({})  # unfinished talk with somebody else, like ``_open``
     _began: tuple[str, float] = ("", -1.0)  # the newest sentence, and when its first word came
     _whole: tuple[str, float] = ("", -1.0)  # the same for the last one that was heard to its end
+
+    _answered: str | None = None  # the cut sentence that the newest one answers our question about
 
     def sound_began(self, source: str, number: int, *, ago: float = 0.0) -> None:
         """Somebody begins to speak into the microphone. The first word comes later, as a :class:`Part`."""
@@ -59,6 +66,64 @@ class Listener(Worker):
         elif joined.goes_on:
             self._asks.goes_on(joined.update.utterance, self._now())
 
+    def _starts_anew(self, name: str, part: Part | None, text: str) -> None:
+        """Once the person was asked, the first real words are an answer, and no rest of the cut sentence.
+
+        Unless they come at once. Then only the same sentence, said again from its first word, is one.
+        """
+        if self._speech.says_again(part, text):
+            self._speech.leave_out(part)
+            cut = self._speech.name
+            self._leave_cut_words()
+            self._answered = cut
+            return
+        if not self._speech.waits or not plain(text) or not self._speech.answered(self._now()):
+            return
+        if part is None or not self._speech.goes_on_in(part):
+            cut = self._speech.name
+            self._leave_cut_words()
+            self._answered = cut
+
+    def _leave_lost(self, name: str) -> str | None:
+        """Leaves out every open sentence that lost its end, but not ``name``. Returns the newest one instead,
+        if nothing else is being joined: the next words may be the rest of it.
+        """
+        lost = [n for n in self._open if n != name and self._way_out.misses(n) and not self._speech.holds(n)]
+        newest = lost.pop() if lost and self._speech.name is None else None
+        for other in lost:
+            self._shut(other)
+            self._old_noes = self._old_noes | named_verbs(self._transcript.text(other))
+            self._leave_unheard(other)
+        return newest
+
+    def _leave_cut_words(self) -> None:
+        """Takes words that were never finished out of the request."""
+        name, self._answered = self._speech.name, None
+        self._shut(name)
+        # Whoever wants that has to ask for it again, in whole.
+        self._old_noes = self._old_noes | named_verbs(self._speech.text)
+        self._speech.give_up()
+        if name is not None and self.task is not None and name in self.task.utterances:
+            self._leave_unheard(name)
+        else:
+            self._drop_queue()  # what waited for the end of those words may have come from them
+
+    def _leave_unheard(self, name: str) -> None:
+        """The work goes on without this sentence, and nobody shows or reads a word of it any more."""
+        if self.task is None:
+            return
+        rest = tuple(u for u in self.task.utterances if u != name)
+        self.task = replace(self.task, utterances=rest)
+        self.task = replace(self.task, title=short_title(self._request()), named=False)
+        self._unlearn(name)
+        self._briefing.note(LOST)
+
+    def _not_whole(self) -> tuple[str, ...]:
+        """The sentences of this request that nobody heard to their end."""
+        names = self.task.utterances if self.task is not None else ()
+        heard = {name: self._transcript.get(name) for name in names}
+        return tuple(name for name, said in heard.items() if said is None or not said.final)
+
     def _known_words(self, part: Part | None, update: m.WordUpdate) -> str | None:
         """What is known of these words, if they come after an end that is missing. ``None`` if they do not.
 
@@ -67,7 +132,8 @@ class Listener(Worker):
         known = self._speech.own_words(part) if part is not None else None
         if known is None and self._way_out.misses(update.utterance):
             known = self._transcript.text(update.utterance)
-        if known is None and (self._speech.cut or self._way_out.needs_words(update.utterance)):
+        waits = self._speech.cut and not self._speech.answered(self._now())
+        if known is None and (waits or self._way_out.needs_words(update.utterance)):
             known = ""
         return known
 
@@ -119,7 +185,14 @@ class Listener(Worker):
         if not update.final:  # its end may go missing too, or be nothing but a "Thank you."
             self._way_out.goes_on(update.utterance, ours=ours)
             return
+        cut, self._answered = self._answered, None
+        if cut is not None and not self._asks.knows(update.utterance) and not self._asks.is_closed(cut):
+            self._asks.inherit(cut, update.utterance)  # the device took the answer for the same speech
+        grew = before is None or plain(update.text).startswith(plain(before.text))
+        replaced = not grew and self._way_out.misses(update.utterance)
         self._hear_more(update.utterance, ours=ours, new=not same)
+        if replaced and self.task is not None and update.utterance in self.task.utterances:
+            self._unlearn(update.utterance)  # other words came in its place
         if ours and self._began[0] == update.utterance:
             self._whole = self._began
 
@@ -188,6 +261,8 @@ class Listener(Worker):
     def _ask_about(self, name: str) -> None:
         """Asks to say it again, under the number of these words if they have one of their own."""
         self._asks.unclear(name)
+        if self._speech.cut:
+            self._speech.asked(self._now())
         self._announce(state="asking")
         self._say(m.Reply(UNHEARD), self.runtime.publish)
 

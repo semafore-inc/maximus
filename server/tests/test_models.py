@@ -149,3 +149,65 @@ def test_the_scripted_model_takes_the_time_it_is_told_to():
     assert took == pytest.approx(0.12)
     assert (second[0], third[0]) == ("2", "wait")
     assert len(model.asked) == 3
+
+
+def ask_with_a_pattern(statuses, times=1):
+    """What is sent when a pattern is asked for, and the server answers with these codes in turn."""
+    bodies, left = [], list(statuses)
+
+    def handler(request):
+        bodies.append(json.loads(request.content))
+        status = left.pop(0)
+        return httpx.Response(
+            status, content=sse(delta("yes goal", "stop"), "[DONE]") if status == 200 else b""
+        )
+
+    async def main():
+        model = client(handler)
+        got = [await collect(model.stream_matching(TALK, max_tokens=9, pattern="yes")) for _ in range(times)]
+        await model.close()
+        return got
+
+    return asyncio.run(main()), [body.get("structured_outputs") for body in bodies]
+
+
+def test_vllm_is_held_to_a_pattern():
+    got, held = ask_with_a_pattern([200])
+    assert got[0][0] == "yes goal"
+    assert held == [{"regex": "yes"}]
+
+
+@pytest.mark.parametrize("status", [400, 422])
+def test_a_server_that_refuses_patterns_is_asked_without_one_from_then_on(status):
+    got, held = ask_with_a_pattern([status, 200, 200], times=2)
+    assert [text for text, _ in got] == ["yes goal", "yes goal"]
+    assert held == [{"regex": "yes"}, None, None]
+
+
+def test_a_server_that_fails_is_not_asked_again():
+    with pytest.raises(ModelError, match="503"):
+        ask_with_a_pattern([503])
+
+
+def test_a_question_that_is_refused_without_a_pattern_too():
+    with pytest.raises(ModelError, match="400"):
+        ask_with_a_pattern([400, 400])
+
+
+def test_a_bad_question_says_nothing_about_patterns():
+    async def main():
+        left = [400, 400, 200]
+        seen = []
+
+        def handler(request):
+            seen.append("structured_outputs" in json.loads(request.content))
+            return httpx.Response(left.pop(0), content=sse(delta("yes goal", "stop"), "[DONE]"))
+
+        model = client(handler)
+        with pytest.raises(ModelError):
+            await collect(model.stream_matching(TALK, max_tokens=9, pattern="yes"))
+        await collect(model.stream_matching(TALK, max_tokens=9, pattern="yes"))
+        await model.close()
+        return seen
+
+    assert asyncio.run(main()) == [True, False, True]

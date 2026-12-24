@@ -147,11 +147,16 @@ class Prover(State):
                     began = self.task.frame if self.task is not None else None
                     start = self.frames.get(began) if began is not None else None
                     return await self._checker.look(
-                        start or after, after, self._request(), self._told_person()
+                        start or after,
+                        after,
+                        self._request(),
+                        self._told_person(),
+                        seconds=self.options.check,
                     )
                 if before is None:
                     return {}
-                return await self._checker.check(before, after, what, self._request() if proof else None)
+                goal_text = self._request() if proof else None
+                return await self._checker.check(before, after, what, goal_text, seconds=self.options.check)
         except TimeoutError:
             return None
         except ModelError as error:

@@ -106,8 +106,14 @@ class FakeModel:
             shown = "The person was shown: " in conversation.messages[1].text
             fine = shown if self._case.show else self._case.goal(self._frames[after.number])
             return "yes goal" if fine else 'no goal "nothing happened"'
-        items = [line.split(":")[0] for line in str(conversation.messages[1].parts[-1]).splitlines()]
+        items = [line[4:] for line in conversation.messages[-1].text.splitlines() if line.startswith("___ ")]
         # Only what shows on the pictures counts, as for a real model.
+        if len(conversation.messages) == 2 and self._random.random() < self._habits.bad_lines:
+            return "\n".join(  # some models repeat the text of an item, and not its label
+                re.sub(r"^\[\w+\]", "yes", line)
+                for line in conversation.messages[1].text.splitlines()
+                if line.startswith("[")
+            )
         moved = "yes" if before.data != after.data else "unsure"
         reached = self._case.goal(self._frames[after.number])
         goal = f"{moved} goal" if reached else 'no goal "something is missing"'

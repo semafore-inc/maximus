@@ -401,7 +401,8 @@ async def gaps_session(seed):
     stage = Broken(dice)
     stage.overlapping, number, part, text = True, 0, 0, ""
     stage.show()
-    lost_piece, since, last = False, 0.0, 0.0
+    started = -1
+    lost_piece, since, last, known, first_at = False, 0.0, 0.0, "", 0.0
     for _ in range(dice.randint(3, 10)):
         now = asyncio.get_running_loop().time()
         if not text:
@@ -418,13 +419,18 @@ async def gaps_session(seed):
         asked = [at for at, topic, d in stage.events if topic == m.SAY and "did not hear" in d["text"]]
         since = since if lost_piece else now
         asked_at = next((at for at in asked if at >= since), None)
-        if lost_piece and asked_at is not None and now >= asked_at + 3:
+        first_at = first_at if part == started else now
+        started = part
+        again = len(known.split()) >= 3 and text.startswith(known) and "not" not in known.split()[-2:]
+        if lost_piece and asked_at is not None and (now >= asked_at + 3 or (again and first_at >= asked_at)):
             lost_piece, since = False, now  # these words are the answer
         if now >= last + 31:
             lost_piece = False  # nobody was asked, because it was for somebody else. These words are new
         last = now
         # Words after a lost piece count only if they are the answer to our question.
         lost_piece = state == "lost" or lost_piece
+        if state != "live":
+            known = f"{known} {text}".strip() if lost_piece else ""
         stage.held = state in ("gap", "lost") or lost_piece
         stage.lost = {number} if stage.held else set()
         stage.session.spoken(Part("mic", part, text, state))

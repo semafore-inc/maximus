@@ -74,6 +74,9 @@ def test_after_a_missing_piece_only_what_was_said_again_counts():
     speech.asked(1.5)
     assert not speech.take(part(3, "and the notes", "final"), 3.4).update.final  # too soon to be an answer
     speech.asked(4.4)
+    assert not speech.answered(4.0)
+    assert speech.answered(7.0)
+    speech.give_up()
     assert speech.take(part(4, "delete the notes", "final"), 7.0).update.final
 
 
@@ -109,6 +112,9 @@ def test_nothing_happens_on_the_part_after_a_gap_alone(cut):
 
     s = play(scene, then=DELETE + "done")
     assert "Delete files" not in s.labels
+    if cut == "live":  # nobody knows what was said in between
+        assert s.said[-1] == "I did not hear all of that. Please say it again."
+        return
     assert "do not delete the files" in s.heard_by_model(0)
     assert s.session.counters["blocked_forbidden"] >= 1
 
@@ -234,8 +240,7 @@ def test_typing_does_not_release_the_words_before_a_gap():
 
     s = play(scene, then=OPEN + DELETE + "done", seconds=8)
     assert [a["kind"] for a in s.actions] == ["open_app"]
-    assert s.said == ["I did not hear all of that. Please say it again."]
-    assert "done" not in {t[0] for t in tasks(s)}
+    assert not any("delete the files" in message.text for message in s.model.asked[-1].messages)
 
 
 def test_an_answer_in_writing_settles_it():
