@@ -1,7 +1,8 @@
 import pytest
 
 from maximus_server.messages import Action, Target
-from maximus_server.rules import forbidden, needs_finished_speech, negated_verbs
+from maximus_server.refusals import forbidden, negated_verbs
+from maximus_server.rules import needs_finished_speech
 
 
 def click(label):
@@ -17,7 +18,7 @@ def click(label):
         ("never delete anything", {"delete"}),
         ("please don’t ever quit Mail", {"quit"}),
         ("close that", set()),
-        ("don't worry, close that", {"worry"}),
+        ("don't worry, close that", set()),
     ],
 )
 def test_what_the_person_said_not_to_do(text, verbs):

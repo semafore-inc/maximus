@@ -1,10 +1,11 @@
-# The live server behind an encrypted, password-protected address. See SELF_HOSTING.md.
+# The live server behind an encrypted address that needs a token. See SELF_HOSTING.md.
 name: maximus
 
 services:
   maximus:
     build: .
     environment:
+      MAXIMUS_TOKEN: ${MAXIMUS_TOKEN:?a long random token, see SELF_HOSTING.md}
       MAXIMUS_MODEL: ${MAXIMUS_MODEL:?the name of the model, as its server knows it}
       MAXIMUS_MODEL_URL: ${MAXIMUS_MODEL_URL:-http://model:8000/v1}
       MAXIMUS_MODEL_KEY: ${MAXIMUS_MODEL_KEY:-}
@@ -21,7 +22,7 @@ services:
     image: caddy:2.11.2-alpine@sha256:834468128c7696cec0ceea6172f7d692daf645ae51983ca76e39da54a97c570d
     environment:
       MAXIMUS_ADDRESS: ${MAXIMUS_ADDRESS:?the name that people connect to, such as maximus.example.com}
-      MAXIMUS_TOKEN: ${MAXIMUS_TOKEN:?a long random password}
+      MAXIMUS_TOKEN: ${MAXIMUS_TOKEN:?a long random token, see SELF_HOSTING.md}
     ports: ["80:80", "443:443"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro

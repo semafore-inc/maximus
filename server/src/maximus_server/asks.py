@@ -1,9 +1,11 @@
 """Which of the person's numbered requests a message belongs to. See "When a request is open" in the contract.
 
-The device gives a number to everything that opens a request. Every task and action names the newest number it
-belongs to, also while the person is still speaking. A number that turns out to be a noise or side talk is
-answered on its own with ``ignored``, and earlier work goes on under its own number. ``done``, ``failed`` and
-``ignored`` may only name a number that was heard to its end.
+The device gives a number to everything that opens a request. Every task and action names the newest
+number it belongs to, also while the person is still speaking. A number that turns out to be a noise or
+side talk is answered on its own with ``ignored``, and earlier work goes on under its own number.
+``ignored`` may only name a number that was heard to its end. The end of work names the newest number
+that it was reported under. If that sentence was never finished, the device settles it once the person
+has stopped speaking.
 """
 
 from __future__ import annotations
@@ -46,15 +48,17 @@ class Asks:
     """Matches numbers to utterances. Times are in seconds."""
 
     def __init__(self) -> None:
+        self._used = False  # whether this device numbers its requests at all
         self._reset()
 
     def _reset(self) -> None:
         self._numbers: dict[int, _Ask] = {}
         self._ignored: frozenset[int] = frozenset()  # the device was told
+        self._again: frozenset[int] = frozenset()  # of those, the ones it may not have heard
         self._sent = 0  # the newest number that a task or step named
         self._carried: frozenset[int] = frozenset()  # all of those. The end of the work settles them
         self._ended = 0  # this number and all before it are settled, because the work ended
-        self._told = 0
+        self._told: frozenset[int] = frozenset()  # the device knows that these were heard
         self._unnumbered: _Unnumbered | None = None
 
     # ---- questions ---------------------------------------------------------------------------
@@ -68,8 +72,13 @@ class Asks:
     @property
     def heard(self) -> int | None:
         """The newest number that was heard to its end, and that is or may be for us."""
-        over = (n for n, ask in self._numbers.items() if ask.over and ask.ours is not False)
-        return max(over, default=None)
+        return max(self._heard, default=None)
+
+    @property
+    def _heard(self) -> frozenset[int]:
+        """All of those that the device still wants news of."""
+        over = {n for n, ask in self._numbers.items() if ask.over and ask.ours is not False}
+        return frozenset(n for n in over - self._ignored if n > self._ended)
 
     @property
     def undecided(self) -> bool:
@@ -79,12 +88,17 @@ class Asks:
     @property
     def closing(self) -> int | None:
         """The number with which the work ends."""
-        return max(self.heard or 0, self._sent) or None
+        return max((self._heard | self._carried) - self._ignored, default=None)
 
     @property
     def due(self) -> bool:
         """Whether something was heard to its end that the device has not been answered."""
-        return (self.heard or 0) > self._told
+        return bool(self.unanswered)
+
+    @property
+    def unanswered(self) -> tuple[int, ...]:
+        """All of those."""
+        return tuple(sorted(self._heard - self._told))
 
     @property
     def not_ours(self) -> tuple[int, ...]:
@@ -93,7 +107,8 @@ class Asks:
         Not those that work was reported under: the device would take no more news of it.
         """
         over = (n for n, ask in self._numbers.items() if ask.over and ask.ours is False)
-        return tuple(sorted(n for n in over if n > self._ended and n not in self._ignored | self._carried))
+        answered = (self._ignored - self._again) | self._carried
+        return tuple(sorted(n for n in over if n > self._ended and n not in answered))
 
     def is_newest(self, number: int | None) -> bool:
         """Whether the device has given no newer number."""
@@ -110,7 +125,17 @@ class Asks:
     def wait_for_number(self, now: float) -> float:
         """How many seconds a step should still wait for the number of the newest words."""
         early = self._unnumbered
-        return max(0.0, early.since + NUMBER_S - now) if early and early.ours is not False else 0.0
+        wait = OVERTAKEN_S if self._used and self.current is None else NUMBER_S
+        return max(0.0, early.since + wait - now) if early and early.ours is not False else 0.0
+
+    def is_hopeless(self, utterances: Iterable[str]) -> bool:
+        """Whether the device would refuse all that comes of these words, because no open number is theirs.
+
+        That happens when speech goes on after Stop, for example. The person has to start again.
+        """
+        names = set(utterances)
+        mine = (n for n, ask in self._numbers.items() if ask.ours or ask.utterance in names)
+        return self._used and self.current is None and all(map(self.is_settled, mine))
 
     # ---- what the person does ----------------------------------------------------------------
 
@@ -141,6 +166,7 @@ class Asks:
     def opened(self, number: int, now: float) -> None:
         """New speech started. Its words come later, or have just begun to."""
         early, self._unnumbered = self._unnumbered, None
+        self._used = True
         if number in self._numbers:
             return
         if early is None or now - early.since > OVERTAKEN_S:
@@ -164,6 +190,28 @@ class Asks:
         """An utterance was not meant for us."""
         self._judge(utterance, ours=False)
 
+    def is_settled(self, number: int) -> bool:
+        """Whether the device takes no more news of this number."""
+        return number in self._ignored or number <= self._ended
+
+    def is_closed(self, utterance: str) -> bool:
+        """Whether every number of these words is settled. The device then refuses all that comes of them."""
+        mine = [n for n, ask in self._numbers.items() if ask.utterance == utterance]
+        return bool(mine) and all(map(self.is_settled, mine))
+
+    def reconsider(self, utterance: str) -> None:
+        """What looked like side talk may be for us after all. Not if the device was told otherwise."""
+        mine = {n: ask for n, ask in self._numbers.items() if ask.utterance == utterance}
+        self._put({n: replace(ask, ours=None) for n, ask in mine.items() if not self.is_settled(n)})
+        if self._unnumbered is not None and self._unnumbered.utterance == utterance:
+            self._unnumbered = replace(self._unnumbered, ours=None)
+
+    def inherit(self, old: str, new: str) -> None:
+        """A sentence that was given up goes on after all, under another name."""
+        mine = {n: replace(a, utterance=new) for n, a in self._numbers.items() if a.utterance == old}
+        self._put({n: a if self.is_settled(n) else replace(a, over=False) for n, a in mine.items()})
+        self.reconsider(new)
+
     def accept(self, utterances: Iterable[str]) -> None:
         """The work is about these utterances too."""
         for utterance in utterances:
@@ -176,8 +224,13 @@ class Asks:
         if self._unnumbered is not None and self._unnumbered.utterance == utterance:
             self._unnumbered = replace(self._unnumbered, finished=True)
 
+    def without_number(self) -> None:
+        """Something was typed without a number, so this device does not use them."""
+        self._used = False
+
     def complete(self, number: int) -> None:
         """Everything up to this number was heard: it was typed, or needs no words."""
+        self._used = True
         self._numbers = {n: ask for n, ask in self._numbers.items() if n > number or not ask.silent}
         self._put({number: _Ask(0.0, ours=True, over=True)})
 
@@ -205,16 +258,17 @@ class Asks:
 
     def told(self) -> None:
         """The device was answered about ``heard``."""
-        self._told = max(self._told, self.heard or 0)
+        newest = self.heard or 0
+        self._told = frozenset(n for n in {*self._told, *self._numbers} if n <= newest)
 
     def ignored(self, number: int) -> None:
         """The device was told that this number was not for us."""
         self._ignored = frozenset(sorted({*self._ignored, number})[-KEEP:])
-        self._told = max(self._told, number if self.heard == number else 0)
+        self._again = self._again - {number}
 
     def ignored_again(self) -> None:
         """The device may have missed the last of these answers, with the connection."""
-        self._ignored = frozenset(n for n in self._ignored if n <= self._sent)
+        self._again = frozenset(n for n in self._ignored if n > self._sent)
 
     def close(self) -> None:
         """The person pressed Stop. The device expects no answer to anything from before."""

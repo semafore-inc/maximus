@@ -149,9 +149,10 @@ def test_finished_speech_is_always_worth_a_look():
     "text",
     [
         "Hey Sam, can you grab lunch",
-        "Hi Priya can we talk later",
-        "sorry I'm on a call",
+        "Hi Priya can we talk tomorrow",
+        "I'm on a call",
         "I'll call you back",
+        "Hey Sam, did you eat yet",
     ],
 )
 def test_side_conversation(text):

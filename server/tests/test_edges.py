@@ -543,7 +543,7 @@ def test_even_steps_that_work_do_not_go_on_for_ever():
     assert closed(s) == [("failed", 1)]
 
 
-def test_speech_whose_end_was_lost_with_the_connection_is_finished():
+def test_speech_whose_end_was_lost_with_the_connection_is_asked_for_again():
     async def scene(s):
         await s.say("make it a bar chart", final=False, gap=0.4)
         s.session.disconnected()
@@ -551,7 +551,9 @@ def test_speech_whose_end_was_lost_with_the_connection_is_finished():
         s.show()
 
     s = play(scene, [BAR + "done"], then=BAR + "done", seconds=20)
-    assert closed(s) == [("done", 1)]
+    assert s.labels == ["Bar"]  # harmless, so it may start early
+    assert closed(s) == []
+    assert s.said == ["I did not hear all of that. Please say it again."]
 
 
 @pytest.mark.parametrize(

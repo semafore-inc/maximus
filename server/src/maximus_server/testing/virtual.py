@@ -12,6 +12,9 @@ from typing import Any, TypeVar
 
 T = TypeVar("T")
 
+#: No script takes a day. One that does waits for something that will never happen.
+LIMIT_S = 24 * 3600.0
+
 
 class _JumpingSelector(selectors.SelectSelector):
     def __init__(self) -> None:
@@ -22,6 +25,8 @@ class _JumpingSelector(selectors.SelectSelector):
         if timeout is None:
             raise RuntimeError("nothing is scheduled: the script would wait for ever")
         self.now += max(0.0, timeout)
+        if self.now > LIMIT_S:
+            raise RuntimeError("the script has waited for a day: what it waits for never happens")
         return super().select(0)
 
 

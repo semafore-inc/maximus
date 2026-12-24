@@ -86,9 +86,12 @@ def rule_breaks(events):
 
     An unfinished task must not be replaced by another one either, because that cancels its steps.
     """
-    breaks, settled, running, last_end, epoch = [], set(), None, None, 0
+    breaks, settled, running, last_end, epoch, numbered = [], set(), None, None, 0, False
     for at, topic, data in events:
         ask, state = data.get("ask"), data.get("state")
+        numbered = numbered or ask is not None
+        if numbered and ask is None and topic in (m.TASK, m.ACTION):
+            breaks.append(f"{at:.1f} s: {state or data['kind']} without a number")
         if topic not in (m.TASK, m.ACTION) or ask is None or data == last_end:
             continue  # an end is said again after a lost connection
         if data["epoch"] > epoch:

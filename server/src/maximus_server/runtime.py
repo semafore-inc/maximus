@@ -38,7 +38,6 @@ class Options:
     """Times are in seconds."""
 
     pause: float = 0.6  #: Silence after which unfinished speech is worth a look.
-    hold: float = 0.7  #: How long "no..." alone holds actions back.
     first_picture: float = 1.0  #: Wait for a picture before asking without one.
     after_step: float = 1.0  #: Wait for the screen to change after a step.
     idle: float = 1.5  #: Quiet time before a shorter conversation is prepared.
@@ -62,10 +61,16 @@ class Options:
     shorten_now: int = 48_000  #: Rough prompt size at which not to wait for a quiet moment.
     check_each_step: bool = True
     max_failed_checks: int = 3
+    check: float = 8.0  #: How long the checker has to answer.
+    check_late: float = 2.0  #: How much longer until a check counts as stuck.
+    max_silent_checks: int = 2  #: Checks in a row without an answer before giving up.
     max_model_errors: int = 3
+    stalled: float = (
+        40.0  #: How long the model may stay silent within an answer. Longer than its client waits.
+    )
     max_alone: int = 80  #: Questions to the model without a word from the person before giving up.
-    #: Speech that stops without an end counts as finished after this long. semafore needs up to 10 s to say
-    #: that the sound has stopped, and that is better news.
+    #: Speech that stops without an end counts as cut off after this long, never as finished. semafore needs
+    #: up to 10 s to say that the sound has stopped, and that is better news.
     silence: float = 12.0
     unheard: float = 1.0  #: How long speech with a missing piece has to clear up before we ask again.
     say_again: float = 30.0  #: How long the person has to say it again. Then those words are left out.

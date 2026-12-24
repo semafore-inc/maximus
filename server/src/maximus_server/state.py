@@ -37,9 +37,14 @@ class Turn:
     shown: int = 0  # drawings and replies
     blocked: int = 0
     late: int = 0  # steps that newer words overtook
+    twice: int = 0  # steps that it wrote more than once
+    held: int = 0  # steps of earlier answers that it wrote again before it could see what they did
+    wrote: tuple[m.Action, ...] = ()  # steps sent, or waiting to be
     dropped: int = 0
     ignored: bool = False
     ended: str | None = None
+    reply: str = ""  # the text of the last line
+    complete: bool = False
 
 
 class State(Announcer):
@@ -72,7 +77,7 @@ class State(Announcer):
         self._tidying = False
         self._turn: Turn | None = None
         self._paused = False
-        self._speaking: str | None = None
+        self._open: dict[str, float] = {}  # utterances that are still being said, and when each last grew
         self._speech = OneSpeech()
         self._ready: frozenset[str] = frozenset()  # utterances with words worth asking about now
         self._blind = 0  # times that a step was proposed again before a picture showed it
@@ -89,13 +94,30 @@ class State(Announcer):
         self._failure: str | None = None  # said once the person has finished speaking
         self._alone = 0  # questions to the model since the person last said something
         self._errors = 0
+        self._check_timer: asyncio.TimerHandle | None = None
+        self._silent_checks = 0  # in a row
+        self._said: tuple[str, ...] = ()  # replies shown for this request
+        self._question = ""  # what the model asked the person last, until they say something
+        self._told_no = False  # the last step was blocked because the person had said no to it
+        self._past: dict[str, Step] = {}  # steps of work that is over. The person may still say no to one
+        #: A sentence that may have said "stop" was cut off. Only the person's next words let the work go on.
+        self._must_hear = False
         self._change_told = False
         self._last_end: str | None = "wait"
 
     @property
+    def _speaking(self) -> bool:
+        """Whether the person is in the middle of a sentence. Two can overlap."""
+        return bool(self._open)
+
+    def _shut(self, utterance: str | None) -> None:
+        """This utterance is not being said any more."""
+        self._open = {name: at for name, at in self._open.items() if name != utterance}
+
+    @property
     def _unfinished(self) -> bool:
         """Whether a sentence is still being said, or was cut off. Its end may change what it means."""
-        return self._speaking is not None or self._speech.cut
+        return self._speaking or self._speech.cut
 
     def _mine(self) -> list[Step]:
         task = self.task
@@ -143,7 +165,10 @@ class State(Announcer):
         )
 
     def _shows(self, step: Step) -> bool:
-        return step.seen_after or self.frames.arrivals > step.arrivals
+        latest = self.frames.latest
+        if step.after is not None:  # pictures from before the step ended may still be on their way
+            return latest is not None and latest.number > step.after
+        return self.frames.arrivals > step.arrivals
 
     def _not_shown(self) -> list[Step]:
         """Steps that ran or may have run, and that no picture shows yet."""
@@ -155,4 +180,11 @@ class State(Announcer):
     def _pin(self) -> None:
         mine = [s for s in self._mine() if not s.action.draws]
         open_steps = {s.frame for s in mine if s.verdict is None}
-        self.frames.keep_for_check(open_steps | {s.frame for s in mine[:1]})
+        first = (self._that_ran(mine) or mine)[:1]
+        began = {self.task.frame} if self.task is not None and self.task.frame is not None else set()
+        self.frames.keep_for_check(open_steps | began | {s.frame for s in first})
+
+    @staticmethod
+    def _that_ran(steps: list[Step]) -> list[Step]:
+        """Those that ran or may have run."""
+        return [s for s in steps if s.status == "done" or (s.status == "unknown" and s.verdict != "no")]

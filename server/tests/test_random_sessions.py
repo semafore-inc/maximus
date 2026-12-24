@@ -1,0 +1,169 @@
+"""Many made-up sessions with an erratic model, an erratic device and people who talk over themselves.
+
+Nobody can guess what the right steps would be, so this only checks what must hold in every session.
+"""
+
+import asyncio
+import random
+
+import pytest
+from stage import Stage, rule_breaks
+
+from maximus_server import messages as m
+from maximus_server.models import ModelError
+from maximus_server.rules import limits, may_limit
+from maximus_server.testing.virtual import run_virtual
+
+WORDS = [
+    "make it a bar chart", "send it to Bob", "open the mail", "delete the old one", "Hey Sam", "wait", "no",
+    "Hey Sam are you there", "don't send it", "only the first", "stop", "please stop", "um", "the blue one",
+    "yes", "go ahead", "thanks", "and", "then print it", "hold on", "but not that", "never mind",
+    "I'm on a call", "not yet",
+]  # fmt: skip
+LINES = [
+    'click 500 300 button "Bar"', 'click 5 5 button "Send"', 'click 5 50 button "Delete"', "key enter",
+    "key cmd+s", 'click 700 700 button "Blue"', 'type field "To" "Bob"', 'point 5 5 "x"', 'say "hi"',
+    'title "T"', "click bad", "scroll 5 5 0 100",
+]  # fmt: skip
+ENDS = ["done", 'done "Ok."', "wait", "ignore", 'ask "Which?"', 'change "new"', 'fail "no"', ""]
+RESULTS = ["done"] * 8 + ["denied", "refused", "stale", "failed", "cancelled", "unknown", None]
+
+
+class Erratic(Stage):
+    """A stage on which everything is drawn from ``dice``, and that notes what must not happen."""
+
+    def __init__(self, dice):
+        self.dice, self.wrong, self.heard, self.asked_at, self.yes_at = dice, [], {}, -1.0, set()
+        self.unfinished = {}  # sentences that may still go on
+        super().__init__(then=self.answer, then_check=self.verdict, first=dice.choice([0.05, 0.4, 1, 2.5]))
+        self.sure = dice.random() < 0.3
+        stream = self.model.stream
+
+        async def watched(talk, *, max_tokens):
+            self.asked_at = asyncio.get_running_loop().time()
+            if dice.random() < 0.04:
+                await asyncio.sleep(0.1)
+                raise ModelError("gone")
+            async for piece in stream(talk, max_tokens=max_tokens):
+                yield piece
+
+        self.model.stream = watched
+
+    def answer(self, _talk):
+        lines = [self.dice.choice(LINES) for _ in range(self.dice.choice([0, 1, 1, 1, 2, 3]))]
+        return "\n".join([*lines, self.dice.choice(ENDS)])
+
+    def verdict(self, _talk):
+        answer = "yes goal" if self.sure else self.dice.choice(["yes goal", "no goal", "unsure goal", ""])
+        if answer == "yes goal":
+            self.yes_at.add(len(self.steps_sent()))
+        return answer
+
+    def steps_sent(self):
+        return [d for d in self.actions if d["kind"] in m.INPUT_KINDS]
+
+    def on_event(self, topic, data):
+        if topic == m.ACTION and data["kind"] in m.INPUT_KINDS:
+            self.wrong += [
+                f"sent before {text!r} was read"
+                for at, text in self.heard.values()
+                if at > self.asked_at + 1e-9
+            ]
+            status = self.dice.choice(RESULTS)
+            if status is not None:
+                delay = self.dice.choice([0.03, 0.3, 1.5])
+                asyncio.get_running_loop().call_later(delay, self.finish, data["id"], status)
+        is_new = not any(data == old for _, _, old in self.events)
+        if (
+            topic == m.TASK
+            and data["state"] == "done"
+            and is_new
+            and len(self.steps_sent()) not in self.yes_at
+        ):
+            self.wrong.append("done, but no check said so since the last step")
+        self.events.append((asyncio.get_running_loop().time(), topic, data))
+
+    def hear(self, name, text, final):
+        """``heard`` keeps when an utterance last got words that may stop or limit the work."""
+        at, old = self.heard.get(name, (-1.0, ""))
+        if may_limit(text) and limits(text) != limits(old):
+            at = asyncio.get_running_loop().time()
+        self.heard[name] = (at, text)
+        self.session.heard(m.WordUpdate(name, text, final, epoch=self.session.epoch))
+
+    async def live(self, *, overlap, breaks, stops):
+        dice, name, text, ask = self.dice, None, "", 0
+        control = lambda event, number=None: self.session.control(  # noqa: E731
+            m.Control(self.session.epoch + (event == "stop"), event, number)
+        )
+        for turn in range(dice.randint(2, 9)):
+            what = dice.random()
+            if what < 0.75:
+                if name is not None and dice.random() < overlap / 2:
+                    name = dice.choice(list(self.unfinished))  # an earlier sentence goes on
+                    text = self.unfinished[name]
+                elif name is None or dice.random() < overlap:
+                    name, text, ask = f"u{turn}", "", ask + 1
+                    control("asked", ask)
+                    await asyncio.sleep(0.3)
+                text = f"{text} {dice.choice(WORDS)}".strip()
+                final = dice.random() < 0.45
+                self.hear(name, text, final)
+                self.unfinished = {**self.unfinished, name: text}
+                if final:
+                    del self.unfinished[name]
+                name = next(reversed(self.unfinished), None)
+                text = self.unfinished.get(name, "")
+            elif what < 0.85:
+                ask += 1
+                self.session.typed(m.Typed(self.session.epoch, dice.choice(WORDS), ask))
+            elif what < 0.9 and breaks:
+                self.session.disconnected()
+                await asyncio.sleep(dice.choice([0.1, 3]))
+                self.session.reconnected(self.runtime, m.Hello(self.session.epoch, None, ()))
+                self.show()
+            elif what < 0.92 and stops:
+                control(dice.choice(["stop", "clear_memory"]))
+                self.show()
+            elif what < 0.95:
+                control("takeover")
+                await asyncio.sleep(1)
+                ask += 1
+                control("resume")
+                control("asked", ask)
+                await asyncio.sleep(0.3)
+            else:
+                self.show()
+            await asyncio.sleep(dice.choice([0, 0.05, 0.2, 0.5, 1, 2, 4, *([14, 45] if breaks else [])]))
+        if name is not None and dice.random() < 0.8:
+            self.hear(name, text, True)
+
+    def left_open(self):
+        """Whether the request goes on for ever. A question may, and so may a step without a result."""
+        unanswered = any(step.status == "sent" for step in self.session.steps.values())
+        return self.session.task is not None and self.session.task.state != "asking" and not unanswered
+
+
+async def session(seed, *, overlap, breaks, stops):
+    stage = Erratic(random.Random(seed))
+    stage.show()
+    await stage.live(overlap=overlap, breaks=breaks, stops=stops)
+    await asyncio.sleep(900)
+    # Speech that was ignored is answered again after a lost connection.
+    wrong = [b for b in rule_breaks(stage.events) if not (breaks and ": ignored for" in b)]
+    wrong += stage.wrong + stage.runtime.failures + ["left open"] * stage.left_open()
+    stage.runtime.close()
+    return wrong
+
+
+@pytest.mark.parametrize("stops", [False, True])
+@pytest.mark.parametrize(("overlap", "breaks"), [(0, False), (0.5, False), (0, True), (0.4, True)])
+def test_what_must_hold_in_every_session(overlap, breaks, stops):
+    how = {"overlap": overlap, "breaks": breaks, "stops": stops}
+    found = {seed: wrong for seed in range(250) if (wrong := run_virtual(session(seed, **how)))}
+    assert found == {}
+
+
+def test_a_failure_does_not_wait_for_ever_for_an_old_sentence():
+    """Found among many more sessions: the end of an old sentence never came, and "fail" waited for it."""
+    assert run_virtual(session(232684, overlap=0.5, breaks=False, stops=False)) == []

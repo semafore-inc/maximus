@@ -7,15 +7,18 @@ the model comparison connect it to a script. Every method runs on one event loop
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import replace
+from types import MappingProxyType
 
 from . import messages as m
 from .announcer import short_title
 from .conversation import Conversation
-from .hearing import Judgement, Relation
-from .joining import Part
+from .hearing import KEEP, Judgement, Relation, wants_nothing
+from .joining import Joined, Part
 from .prompt import ACTION_PROMPT
-from .rules import has_negation
+from .refusals import is_no, is_yes, named_verbs, negated_verbs
+from .rules import may_limit
 from .runtime import Runtime
 from .seeing import Frame
 from .tasks import Task
@@ -30,36 +33,91 @@ class LiveSession(Worker):
     _resumed: float = -1.0  # when the person last let us go on
     _stopped: bool = False  # until the device numbers a new request
     _silence_timer: asyncio.TimerHandle | None = None
+    #: Numbers for the device's utterances that were joined to speech that was cut off.
+    _joined: Mapping[str, int] = MappingProxyType({})
+    _joined_count: int = 0
+    _asked_for: str | None = None  # the cut speech that the person was asked to say again
+    _words_before: tuple[m.Word, ...] = ()
+    _late: frozenset[str] = frozenset()  # utterances that go on although the device has closed their number
 
     # ---- what the device sends ---------------------------------------------------------------
 
     def heard(self, update: m.WordUpdate) -> None:
-        """Speech, finished or not."""
-        self._take_words(update, typed=False)
+        """Speech that the device recognised, finished or not."""
+        speech, name = self._speech, update.utterance
+        alone = name in self._open or not (speech.cut or speech.is_from(m.WORDS_TRACK))
+        if alone and name not in self._joined:
+            if update.final and not update.text.strip() and name in self._open:
+                self._end_speech(name)  # there were words, and their end is missing
+            else:
+                self._take_words(update, typed=False)
+            return
+        # Something was cut off. Words after that are read together with it, as from the microphone.
+        cut = self._transcript.get(speech.name or "")
+        part = self._as_part(update)
+        joined = speech.take(part, self._now(), active=self.task is not None)
+        if joined is None:
+            self._keep_late_no(part)
+            return
+        self._goes_on(joined)
+        if joined.goes_on:
+            self._words_before = cut.words if cut is not None else ()
+        elif joined.again is not None:
+            self._words_before = ()
+        words = (*self._words_before, *update.words)
+        self._take_words(replace(joined.update, words=words, epoch=update.epoch), typed=False)
+
+    def _keep_late_no(self, part: Part) -> None:
+        """A sentence that is over got its own end now. It asks for nothing, but it may say what not to do."""
+        if part.state == "final" and self._speech.is_late(part):
+            self._old_noes = self._old_noes | negated_verbs(part.text)
+
+    def _goes_on(self, joined: Joined) -> None:
+        """Speech that was cut off goes on. The device may have taken that for new speech."""
+        if joined.again is not None:
+            self._asks.inherit(joined.again, joined.update.utterance)
+        elif joined.goes_on:
+            self._asks.goes_on(joined.update.utterance, self._now())
+
+    def _as_part(self, update: m.WordUpdate) -> Part:
+        number = self._joined.get(update.utterance)
+        if number is None:
+            self._joined_count += 1
+            number = self._joined_count
+            self._joined = {**dict(list(self._joined.items())[-20:]), update.utterance: number}
+        return Part(m.WORDS_TRACK, number, update.text, "final" if update.final else "live")
 
     def spoken(self, part: Part) -> None:
         """Speech from the microphone. Parts of one sentence are only ever judged together."""
         cut = self._transcript.get(self._speech.name or "")
-        if self._speech.cut and not self._speech.lost and cut and cut.aside and not has_negation(cut.text):
+        if self._speech.cut and not self._speech.lost and cut and cut.aside and not may_limit(cut.text):
             self._speech.close()  # what follows talk with somebody else may well be for us
-        joined = self._speech.take(part, self._now())
+        joined = self._speech.take(part, self._now(), active=self.task is not None)
         if joined is None:
+            self._keep_late_no(part)
             return
-        if joined.goes_on:
-            self._asks.goes_on(joined.update.utterance, self._now())
+        self._goes_on(joined)
         self._take_words(joined.update, typed=False)
         if self._speech.cut and self._speech.lost:
+            said = self._transcript.get(joined.update.utterance)
+            if self.task is None and said is not None and said.aside:
+                return  # talk with somebody else, and there is no work that the missing piece could stop
+            self._wait_for_the_rest()
             self._ask_after(self.options.unheard)
 
     def typed(self, typed: m.Typed) -> None:
         """Text typed to Maximus. It counts as a finished sentence that is certainly for us."""
         if self._speech.cut:
-            self._speaking = None  # the person goes on in writing. Speech after the gap is still joined
+            self._shut(
+                self._speech.name
+            )  # the person goes on in writing. Speech after the gap is still joined
             if self._speech.answered(self._now()):
                 self._leave_cut_words()  # this is the answer
         self.counters["typed"] += 1
         name = f"typed-{self.counters['typed']}"
-        if typed.ask is not None and typed.epoch >= self.epoch:
+        if typed.ask is None:
+            self._asks.without_number()
+        elif typed.epoch >= self.epoch:
             self.adopt_epoch(typed.epoch)
             self._stopped = False
             self._asks.complete(typed.ask)
@@ -90,16 +148,18 @@ class LiveSession(Worker):
 
     def result(self, result: m.Result) -> None:
         """How an action ended."""
-        step = self.steps.get(result.id)
+        step = self.steps.get(result.id) or self._past.get(result.id)
         if result.epoch < self.epoch or step is None or not (step.status == "sent" or step.assumed):
             self.counters["result_ignored"] += 1
             return
-        latest = self.frames.latest
-        # The device names the newest picture it had when the step ended. Only a later one shows the effect.
-        seen_after = latest is not None and result.frame is not None and latest.number > result.frame
-        self.steps[step.id] = step.ends(
-            result.status, self.frames.arrivals, self._now(), seen_after=seen_after
-        )
+        over = self.task is None or step.task != self.task.id
+        if over and result.status == "denied":  # the person's "no" counts all the same
+            self._gate.refuse(step.action, during=self._open, by_person=True, old=1)
+        ended = step.ends(result.status, self.frames.arrivals, self._now(), after=result.frame)
+        if step.id in self._past:
+            self._past = {name: past for name, past in self._past.items() if name != step.id}
+            return
+        self.steps[step.id] = ended
         self._gate.doubtful = {k: v for k, v in self._gate.doubtful.items() if k != step.id}
         self.log.add("result", step.task, step.rev, step=step.short, status=result.status)
         if self.task is None or step.task != self.task.id:
@@ -144,7 +204,7 @@ class LiveSession(Worker):
             self._asked(control.ask)
         elif control.event == "takeover":
             self._paused = True
-            self._gate.queue = []
+            self._drop_queue("the person used the computer")
             self._replace_work("takeover")
         elif control.event == "resume":
             self._paused = False
@@ -163,10 +223,12 @@ class LiveSession(Worker):
             return
         self._stopped = False
         if self._now() - self._resumed <= 0.2:
+            self._resumed = -1.0  # only the first one belongs to that
             self._asks.complete(number)
         else:
             self._asks.opened(number, self._now())
         self._answer_asks()
+        self._poke()  # a step may have waited for the number
 
     def adopt_epoch(self, epoch: int) -> None:
         """A higher epoch means that Stop was pressed, even if its own message is still on the way."""
@@ -178,10 +240,12 @@ class LiveSession(Worker):
         """The person pressed Stop. The device has already dropped everything; so do we."""
         self.epoch = max(self.epoch, epoch)
         self._stopped = True
+        self._left, self._late = None, frozenset()
         self._ended = self._reply = None
         busy = self.task is not None
         if self.task is not None:
             self.log.add("stopped", self.task.id, self.task.rev)
+            self._refuse_the_rest()
         self._drop_request()
         self._asks.close()
         self._stop_timers()
@@ -198,7 +262,15 @@ class LiveSession(Worker):
     def forget(self) -> None:
         """Forgets the conversation, the pictures and the log, and ends the request."""
         self._dismiss()
+        speech = self._speech.name
         self._drop_request()
+        if speech is not None and self._speech.name not in (None, speech):
+            self._asks.inherit(speech, self._speech.name)  # its number is still open
+        self._gate.forget()
+        self._speech.forget()
+        self._old_noes, self._past, self._words_before = frozenset(), {}, ()
+        if self._left is not None:
+            self._left = replace(self._left, title="")
         self._ended = self._reply = None
         self._paused = False
         self.log.clear()
@@ -219,7 +291,7 @@ class LiveSession(Worker):
             return
         for step in list(self.steps.values()):
             if step.waiting or step.id in hello.waiting:
-                ended = step.ends("unknown", self.frames.arrivals, self._now(), seen_after=False)
+                ended = step.ends("unknown", self.frames.arrivals, self._now())
                 self.steps[step.id] = replace(ended, assumed=True)
                 self._note_result(self.steps[step.id])
         self._look_again()
@@ -232,7 +304,9 @@ class LiveSession(Worker):
         self._asks.ignored_again()
         self._answer_asks()
         self._speech.interrupt()
+        self._open = dict.fromkeys(self._open, self._now())
         self._listen_until(self.options.silence if self._speech.cut else self.options.patience)
+        self._maybe_check()
         self._poke()
 
     def disconnected(self) -> None:
@@ -242,7 +316,7 @@ class LiveSession(Worker):
         self._stop_timers()
         self._listen_until(None)
         self._working = self._checking = self._tidying = False
-        self._gate.queue = []
+        self._drop_queue("the connection was lost")
 
     # ---- words -------------------------------------------------------------------------------
 
@@ -251,10 +325,16 @@ class LiveSession(Worker):
         if self._silence_timer is not None:
             self._silence_timer.cancel()
         self._silence_timer = None
-        name, loop = self._speaking, asyncio.get_running_loop()
-        if delay is not None and name is not None:
-            self._silence_timer = loop.call_later(delay, self._end_speech, name)
-        elif delay is not None and self._speech.cut:
+        if delay is None:
+            return
+        loop, now = asyncio.get_running_loop(), self._now()
+        # Two sentences can overlap. The one that has been silent for longest comes first.
+        being_said = {name: at for name, at in self._open.items() if name != self._asked_for}
+        if being_said:
+            name = min(being_said, key=being_said.__getitem__)
+            wait = max(0.0, being_said[name] + delay - now)
+            self._silence_timer = loop.call_later(wait, self._end_speech, name)
+        elif self._speech.cut:
             self._silence_timer = loop.call_later(self.options.say_again, self._forget_cut)
 
     def _ask_after(self, delay: float) -> None:
@@ -264,11 +344,37 @@ class LiveSession(Worker):
 
     def _end_speech(self, name: str) -> None:
         said = self._transcript.get(name)
+        if said is not None and (said.aside or (self.task is None and wants_nothing(said.text))):
+            self._shut(name)
+            self._listen_until(self.options.silence)  # it is for somebody else. Something may still be open
+            self._release()
+            self._settle()  # what waited for its end
+            self._maybe_check()
+            self._poke()
+            return
         if self._speech.holds(name):
             self._ask_to_repeat()
-        elif self._speaking == name and said is not None:
+        elif name in self._open and said is not None:
+            other = self._transcript.get(self._speech.name or "")
+            if other is not None and other.aside and not self._speech.cut:
+                self._speech.give_up()  # nobody waits for the end of talk with somebody else
+            if self._speech.name is not None and not self._speech.cut:
+                self._open = {**self._open, name: self._now()}  # after what is being said now
+                self._listen_until(self.options.silence)
+                return
+            if self._speech.cut:
+                self._must_hear = self._may_have_stopped() or self._must_hear
+                self._leave_cut_words()
             self.counters["speech_lost"] += 1
-            self._take_words(m.WordUpdate(name, said.text, True, said.words), typed=False)
+            self._words_before = ()
+            self._speech.adopt(name, self._as_part(m.WordUpdate(name, said.text, False)))
+            self._ask_to_repeat()
+
+    def _wait_for_the_rest(self) -> None:
+        """Does nothing new until the person speaks, because a piece is missing. Other work may go on."""
+        alone = self.task is not None and set(self.task.utterances) <= {self._speech.name}
+        if alone or self._may_have_stopped():
+            self._must_hear = True
 
     def _ask_to_repeat(self) -> None:
         """The end of a sentence is missing. It may have said the opposite, so nothing is taken from it.
@@ -278,31 +384,50 @@ class LiveSession(Worker):
         self.counters["speech_cut"] += 1
         self._listen_until(None)
         self._silence_timer = asyncio.get_running_loop().call_later(self.options.say_again, self._forget_cut)
+        self._asked_for = self._speech.name
         if self.task is None:
             if self._stopped or self._speech.name is None:
                 return
+            said = self._transcript.get(self._speech.name)
+            if said is not None and said.aside:
+                return  # it was for somebody else, and there is no work that the rest could change
+            if self._asks.is_hopeless((self._speech.name,)):
+                self._leave_cut_words()
+                return
             self._open_task(m.WordUpdate(self._speech.name, self._speech.text, False))
+        elif not self.task.announced and self._asks.is_hopeless(self.task.utterances):
+            self._refuse_unnumbered()
+            return
+        self._wait_for_the_rest()
         self._speech.asked(self._now())
+        self._asked_for = self._speech.name
         self._briefing.note("The end of the last sentence was not heard. The person was asked to repeat it.")
         self._announce(state="asking")
         self._say(m.Reply(UNHEARD), self.runtime.publish)
 
+    def _may_have_stopped(self) -> bool:
+        """Whether speech that was cut off may have stopped or limited the work."""
+        return self._speech.lost or may_limit(self._speech.text)
+
     def _forget_cut(self) -> None:
-        """Nobody said it again. Earlier work goes on without those words.
+        """Nobody said it again. Earlier work goes on without those words, unless they may have meant "stop".
 
         Without earlier work, the device closes the request by itself when it hears no more from us. We may
         not end it, because it was never heard to its end.
         """
-        name = self._speech.name
-        if self._gate.queue:
-            self._finishing = None  # the model said it was done with a step that is now left out
+        unsafe = self._may_have_stopped() or self._must_hear
         self._leave_cut_words()
-        if self._speaking == name:
-            self._speaking = None
+        self._listen_until(self.options.silence)  # something else may still be open
         if self.task is None:
             return
         if not self.task.utterances:
+            self._leave_shown()
             self._drop_request()
+            return
+        if unsafe:
+            self._must_hear = True
+            if self.task.state != "asking":  # a step was sent since. The question has to stay on the screen
+                self._announce(state="asking")
             return
         if self.task.state == "asking":
             self._announce(state="working")
@@ -314,6 +439,9 @@ class LiveSession(Worker):
     def _leave_cut_words(self) -> None:
         """Takes words that were never finished out of the request."""
         name = self._speech.name
+        self._shut(name)
+        # Whoever wants that has to ask for it again, in whole.
+        self._old_noes = self._old_noes | named_verbs(self._speech.text)
         self._speech.give_up()
         self._drop_queue()  # what waited for the end of those words may have come from them
         if self.task is not None and name in self.task.utterances:
@@ -329,25 +457,50 @@ class LiveSession(Worker):
             self.adopt_epoch(update.epoch)
         elif self._stopped:
             self.counters["words_ignored"] += 1  # the end of what was being said at Stop
+            if update.final:
+                self._old_noes = self._old_noes | negated_verbs(update.text)
             return
+        later = self._transcript.after_stop(update, active=self.task is not None)
+        if later is None and update.final:
+            self._old_noes = self._old_noes | negated_verbs(update.text)
+        update = later or update
         before = self._transcript.get(update.utterance)
         if before is not None and before.final:
-            if update.final:  # it was forgotten while the person was speaking
+            if update.final and update.utterance in self._late:
+                self._say_too_late(update.utterance)
+            elif update.final and before.aside:  # it was forgotten while the person was speaking
                 self._asks.finished(update.utterance)
                 self._asks.leave_out(update.utterance)
                 self._answer_asks()
             return
         judged = self._transcript.update(update, active=self.task is not None, typed=typed)
         self._last_words = self._now()
-        if judged.relation is not Relation.ASIDE:
+        if before is not None and before.aside and judged.relation is Relation.SAME:
+            judged = Judgement(Relation.ASIDE, False)  # an update without words
+        ours = judged.relation is not Relation.ASIDE
+        if ours and before is not None and before.aside:
+            self._asks.reconsider(update.utterance)
+        if ours and self.task is None and self._asks.is_closed(update.utterance):
+            # They ask for something, but the device has closed their number and refuses every step.
+            self._transcript.stop(update.utterance)
+            self._late = self._late | {update.utterance}
+            if update.final:
+                self._say_too_late(update.utterance)
+            return
+        self._late = self._late - {update.utterance}
+        if ours:
             self._nudge_at, self._nudged = None, False
+            self._must_hear = False
+            if self._asked_for == update.utterance:
+                self._asked_for = None
+            if update.final:
+                self._hear_yes(update)
         if not typed:
             self._asks.words(update.utterance, self._last_words)
-        ended = update.final and self._speaking == update.utterance
         if update.final:
-            self._speaking = None if ended else self._speaking
-        elif judged.relation is not Relation.ASIDE:
-            self._speaking = update.utterance
+            self._shut(update.utterance)
+        elif ours:
+            self._open = {**self._open, update.utterance: self._last_words}
         if update.final:
             self._asks.finished(update.utterance)
         self._listen_until(self.options.silence)
@@ -359,30 +512,51 @@ class LiveSession(Worker):
             self._answer_asks()
         self._poke()
 
+    def _hear_yes(self, update: m.WordUpdate) -> None:
+        """Finished words can take back a "no". A yes only does if that is what the model asked about."""
+        self._gate.heard(update.utterance, update.text, question=self._question)
+        if self._question and is_yes(update.text, asked=True):
+            self._yeses = {**self._yeses, update.utterance: self._question}
+        elif self._question and is_no(update.text):
+            self._answered_no = {**self._answered_no, update.utterance: self._question}
+        self._question = ""
+
+    def _refuse_unnumbered(self) -> None:
+        """The device takes nothing that comes of these words, so there is no use in working on them."""
+        if self.task is None:
+            return
+        names = self.task.utterances
+        speaking = [name for name in names if name in self._open]
+        self._drop_request()
+        self._late = self._late | set(speaking)
+        if not speaking:
+            self._say_too_late(names[-1] if names else "")
+
+    def _say_too_late(self, utterance: str) -> None:
+        self._late = self._late - {utterance}
+        self.counters["too_late"] += 1
+        task = self.task.id if self.task is not None else self._ids.task()
+        self.runtime.publish(m.SAY, m.say_message(self.epoch, task, m.Reply(UNHEARD)))
+
     def _respond(self, judged: Judgement, update: m.WordUpdate) -> None:
         relation = judged.relation
         self.counters[f"words_{relation.value}"] += 1
         if relation is Relation.ASIDE:
             self._leave_out(update.utterance)
             return
-        if relation is Relation.HOLD:
-            self._gate.held_until = self._now() + self.options.hold
-            self._doubt_done()
-            return
         if relation is Relation.ABANDONED:
             self._abandon()
             return
         if relation is Relation.SAME and not update.final:
             return
-        self._gate.held_until = None
         self._ready = self._ready - {update.utterance} | ({update.utterance} if judged.ready else set())
         if self.task is None:
-            if self._transcript.get(update.utterance) is None or relation is Relation.SAME:
+            if self._transcript.get(update.utterance) is None or relation in (Relation.SAME, Relation.HOLD):
                 return
             self._open_task(update)
             return
         if update.utterance not in self.task.utterances:
-            self.task = replace(self.task, utterances=(*self.task.utterances, update.utterance)[-20:])
+            self.task = replace(self.task, utterances=(*self.task.utterances, update.utterance)[-KEEP:])
         if relation is Relation.CHANGED:
             self._asks.accept((update.utterance,))
             self._change(update.text)
@@ -393,36 +567,55 @@ class LiveSession(Worker):
             self._briefing.know_finished(update.utterance)
 
     def _open_task(self, update: m.WordUpdate) -> None:
-        self.task = Task(
-            self._ids.task(), short_title(update.text), self._now(), utterances=(update.utterance,)
+        latest = self.frames.latest if self.frames.arrivals > self._seen_before else None
+        left, self._left = self._left, None
+        task = Task(
+            self._ids.task(),
+            short_title(update.text),
+            self._now(),
+            frame=latest.number if latest is not None else None,
+            utterances=(update.utterance,),
         )
+        if left is not None and left.began is not None and not self._asks.is_settled(left.began):
+            # The device still has that one. Another name would mean that its steps were for something else.
+            task = replace(task, id=left.id, rev=left.rev + 1, announced=True, began=left.began)
+        self.task = task
         self._asks.accept((update.utterance,))
         self._finishing = None
         self._go_on = False
-        self.steps = {}
+        self._put_away_steps()
         self._last_end = "wait"
-        self.log.add("request", self.task.id, 1, text=update.text)
+        self._pin()
+        self.log.add("request", self.task.id, self.task.rev, text=update.text)
         self._replace_work("request")
 
     def _abandon(self) -> None:
         if self.task is None:
             return
         self.log.add("abandoned", self.task.id, self.task.rev)
+        self._refuse_the_rest()
         self.task = replace(self.task, rev=self.task.rev + 1)
         self._dismiss()
         self._drop_request()
         self._briefing.note("The person gave up the earlier request.")
 
+    def _put_away_steps(self) -> None:
+        """The person may still be looking at a question about one of them."""
+        waiting = {name: step for name, step in self.steps.items() if step.waiting}
+        self._past = dict(list({**self._past, **waiting}.items())[-KEEP:])
+        self.steps = {}
+
     def _drop_request(self) -> None:
         self._stop_timers()
         self._asks.dropped()
+        self._keep_noes()
         self._speech.outlive()  # "do not", Stop, "delete the files" must not delete them
         self.task = None
-        self.steps = {}
-        self._gate.clear()
+        self._put_away_steps()
+        self._gate.end_work()
         self._start_clean()
         self._go_on, self._ready = False, frozenset()
-        self._speaking = None
+        self._open = {}
         self._listen_until(self.options.say_again if self._speech.cut else None)
         self._transcript.close()
         self._seen_before = self.frames.arrivals

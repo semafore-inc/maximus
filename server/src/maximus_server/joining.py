@@ -9,8 +9,9 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from .hearing import count_words, what_follows
 from .messages import WordUpdate
-from .rules import open_negation
+from .rules import limits, open_negation
 
 #: ``live``: more may come. ``final``: this part is complete. ``gap``: the audio stopped, and everything up to
 #: there is known. ``lost``: some of what was said is not known. ``over``: no more words. The recogniser knows
@@ -31,6 +32,15 @@ class Part:
 
 
 @dataclass(frozen=True)
+class _Merged:
+    """A part whose sentence ended before the part itself did."""
+
+    part: tuple[str, int]
+    limits: int  # a hash of its words that may stop or limit the work
+    words: int  # how many it had
+
+
+@dataclass(frozen=True)
 class _Speech:
     name: str
     source: str
@@ -40,7 +50,9 @@ class _Speech:
     cut: bool = False  # the newest part ended, but the speech did not
     lost: bool = False
     asked: float | None = None  # when the person was asked to say it again
+    ended: bool = False  # so did the request it belonged to. Only this part itself can still go on
     carried: bool = False  # it began in a request that is over, and nothing was said since
+    earlier: tuple[_Merged, ...] = ()  # the parts before this one
 
 
 @dataclass(frozen=True)
@@ -49,6 +61,14 @@ class Joined:
 
     update: WordUpdate
     goes_on: bool = False
+    again: str | None = None  # it was given up under this name, and goes on after all
+
+
+@dataclass(frozen=True)
+class _GivenUp:
+    name: str
+    part: tuple[str, int]
+    said: int  # a hash of what that part said. Its words are not kept
 
 
 class OneSpeech:
@@ -58,6 +78,9 @@ class OneSpeech:
         self._count = 0
         self._open: _Speech | None = None
         self._closed: tuple[tuple[str, int], ...] = ()  # the last parts that are over
+        self._given_up: tuple[_GivenUp, ...] = ()  # the last ones
+        self._merged: tuple[_Merged, ...] = ()  # the last ones
+        self._skip: dict[tuple[str, int], int] = {}  # words of a part that belong to an earlier sentence
         self._no = ""  # a "do not" that was cut off long ago. It belongs to whatever is said next
 
     @property
@@ -78,7 +101,7 @@ class OneSpeech:
     @property
     def name(self) -> str | None:
         """The utterance that is still open."""
-        return self._open.name if self._open is not None else None
+        return self._open.name if self._open is not None and not self._open.ended else None
 
     def asked(self, now: float) -> None:
         """The person was asked to say it again. Only words from after that can make up for a lost piece.
@@ -100,30 +123,79 @@ class OneSpeech:
 
     def holds(self, name: str | None) -> bool:
         """Whether this utterance is the speech that is still open."""
-        return self._open is not None and self._open.name == name
+        return name is not None and self.name == name
 
-    def take(self, part: Part, now: float) -> Joined | None:
-        """The whole speech with this part, or ``None`` if the part changes nothing."""
-        if (part.source, part.number) in self._closed:
+    def adopt(self, name: str, part: Part) -> None:
+        """Speech that needed no joining so far was cut off. What is said next belongs to it."""
+        self._open = _Speech(name, part.source, part.number, text=part.text, cut=True)
+
+    def is_from(self, source: str) -> bool:
+        """Whether the open speech came from there."""
+        return self.name is not None and self._open is not None and self._open.source == source
+
+    def is_late(self, part: Part) -> bool:
+        """Whether the sentence of this part was over before the part itself was."""
+        return any(merged.part == (part.source, part.number) for merged in self._merged)
+
+    def take(self, part: Part, now: float, *, active: bool = False) -> Joined | None:
+        """The whole speech with this part, or ``None`` if the part changes nothing.
+
+        ``active`` says whether there is work that it could still stop or limit.
+        """
+        given_up = self._goes_on_after_all(part)
+        self._reopen(part, active)
+        if skip := self._skip.get((part.source, part.number)):
+            part = replace(part, text=what_follows(part.text.split(), skip))
+        if given_up is None and (part.source, part.number) in self._closed:
             return None
         if part.state == "over":
             return self._over(part)
         if not part.text.strip() and part.state != "lost" and not self._is_open(part):
             return None  # a noise. It must neither finish what was cut off nor use up a "do not"
+        if self._is_open(part) and self._open is not None and part.state == "final" and not part.text.strip():
+            # It ends with nothing, but there were words. They may have said "wait", so the end is missing.
+            self._open = replace(self._open, cut=True)
+            return Joined(WordUpdate(self._open.name, self._open.text, False))
         speech, goes_on = self._place(part, now)
         text = _join(speech.before, part.text)
         lost = speech.lost or part.state == "lost"
         final = part.state == "final" and not lost
         self._open = replace(speech, text=text, lost=lost, cut=part.state != "live")
         if final:
-            self.close()
-        return Joined(WordUpdate(speech.name, text, final), goes_on)
+            self.close(over=True)
+        return Joined(WordUpdate(speech.name, text, final), goes_on, given_up)
+
+    def _reopen(self, part: Part, active: bool) -> None:
+        """The late end of a part whose sentence was finished without it asks for nothing new.
+
+        Unless it may stop or limit work that still goes on.
+        """
+        key = (part.source, part.number)
+        found = next((m for m in self._merged if m.part == key), None)
+        now = limits(part.text)
+        if active and found is not None and now and hash(now) != found.limits:
+            self._merged = tuple(m for m in self._merged if m is not found)
+            self._closed = tuple(k for k in self._closed if k != key)
+            self._skip = {**dict(list(self._skip.items())[-20:]), key: found.words}
+
+    def _goes_on_after_all(self, part: Part) -> str | None:
+        """The name of a sentence that was given up, if this part has something new for it."""
+        key, text = (part.source, part.number), _join("", part.text)
+        found = next((g for g in self._given_up if g.part == key), None)
+        if found is None or part.state == "over" or not text or hash(text) == found.said:
+            return None
+        self._given_up = tuple(g for g in self._given_up if g is not found)
+        self._closed = tuple(k for k in self._closed if k != key)
+        self._no = ""  # this part has those words itself
+        return found.name
 
     def _is_open(self, part: Part) -> bool:
         return self._open is not None and (self._open.source, self._open.number) == (part.source, part.number)
 
     def _place(self, part: Part, now: float) -> tuple[_Speech, bool]:
         """The speech this part belongs to, and whether it goes on after a cut."""
+        if self._open is not None and self._open.ended and not self._is_open(part):
+            self.close()
         speech = self._open
         if speech is None:
             self._count += 1
@@ -132,7 +204,9 @@ class OneSpeech:
         if self._is_open(part):
             return speech, False
         lost, asked = (False, None) if self.answered(now) else (speech.lost, speech.asked)
+        earlier = (*speech.earlier, _left_behind(speech))
         speech = replace(speech, source=part.source, number=part.number, before=speech.text, carried=False)
+        speech = replace(speech, earlier=earlier)
         return replace(speech, lost=lost, asked=asked), True
 
     def _over(self, part: Part) -> Joined | None:
@@ -146,12 +220,14 @@ class OneSpeech:
             self.close()  # it ended with the request it belonged to
             return None
         self._open = replace(speech, number=part.number)
-        self.close()
+        self.close(over=True)
         return Joined(WordUpdate(speech.name, speech.text, True))
 
     def interrupt(self) -> None:
         """The connection was lost, or nothing came for a long time. The next words still belong to this."""
-        if self._open is not None:
+        if self._open is not None and self._open.ended:
+            self.close()
+        elif self._open is not None:
             self._open = replace(self._open, cut=True)
 
     def outlive(self) -> None:
@@ -160,6 +236,9 @@ class OneSpeech:
         That is a "do not" at its end, and the fact that a piece is missing. No other word is kept.
         """
         speech = self._open
+        if speech is not None and not speech.cut:
+            self._open = replace(speech, ended=True)
+            return
         left = open_negation(speech.text) if speech is not None else ""
         if speech is None or not speech.cut or not (speech.lost or left):
             self.close()
@@ -171,14 +250,38 @@ class OneSpeech:
     def give_up(self) -> None:
         """Nobody finished the speech. Only a "do not" at its end is kept, for the next words."""
         left = open_negation(self.text)
-        self.close()
+        if self._open is not None:
+            own = self._open.text.removeprefix(self._open.before).strip()
+            key = (self._open.source, self._open.number)
+            self._given_up = (*self._given_up, _GivenUp(self._open.name, key, hash(own)))[-20:]
+        self.close(over=True)
         self._no = left
 
-    def close(self) -> None:
-        """Nothing more belongs to this speech."""
+    def close(self, *, over: bool = False) -> None:
+        """Nothing more belongs to this speech. ``over`` if its last part has ended too."""
         if self._open is not None:
-            self._closed = (*self._closed, (self._open.source, self._open.number))[-20:]
+            parts = (*self._open.earlier, _left_behind(self._open))
+            self._merged = (*self._merged, *(parts[:-1] if over else parts))[-20:]
+            self._closed = (*self._closed, *(merged.part for merged in parts))[-40:]
         self._open = None
+
+    def forget(self) -> None:
+        """Forgets the words, but not how many there were: more may come of the same sentence."""
+        if self._open is None:
+            return
+        before, text = _blank(self._open.before), _blank(self._open.text)
+        self._open = replace(self._open, before=before, text=text)
+
+
+def _left_behind(speech: _Speech) -> _Merged:
+    own = speech.text.removeprefix(speech.before)
+    return _Merged((speech.source, speech.number), hash(limits(own)), count_words(own.split()))
+
+
+def _blank(text: str) -> str:
+    """As many words that mean nothing, and a "do not" at the end."""
+    left = open_negation(text).split()
+    return " ".join([*["x"] * (count_words(text.split()) - len(left)), *left])
 
 
 def _join(before: str, after: str) -> str:

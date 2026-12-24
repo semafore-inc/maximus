@@ -170,7 +170,7 @@ def test_typing_during_a_gap_works_and_keeps_the_gap():
 
     s = play(scene, [OPEN + "done"], then=DELETE + "done")
     assert len(s.actions) == 1
-    assert "do not delete the files" in s.heard_by_model(-1)
+    assert any("do not delete the files" in talk.messages[-1].text for talk in s.model.asked)
 
 
 def test_work_from_typed_text_is_not_dropped_with_an_old_gap():
@@ -358,9 +358,7 @@ def test_words_do_not_outlive_their_request(end, cut):
         s.show()
         s.session.spoken(part(2, "open notes", "final"))
 
-    # A question that was forgotten has no end, because its words had none. The next request replaces it.
-    replaced = int(end == "clear_memory" and cut == "lost")
-    s = play(scene, then=OPEN + "done", breaks=replaced)
+    s = play(scene, then=OPEN + "done")
     assert len(s.model.asked) > s.before
     assert all("drafts" not in s.heard_by_model(i) for i in range(s.before, len(s.model.asked)))
     assert tasks(s)[-1] == ("done", 3)
@@ -478,7 +476,7 @@ def test_a_command_after_cut_side_talk_is_heard():
         asked(s, 2)
         s.session.spoken(part(2, "open notes", "final"))
 
-    s = play(scene, [OPEN + "done"])
+    s = play(scene, then=lambda talk: OPEN + "done" if "open notes" in talk.messages[-1].text else "wait")
     assert [a["kind"] for a in s.actions] == ["open_app"]
     assert tasks(s)[-1] == ("done", 2)
 
@@ -504,3 +502,30 @@ def test_clear_memory_during_speech_ends_nothing_before_its_end():
 
     s = play(scene, [BAR], obey=False)
     assert tasks(s)[-1] == ("ignored", 1)
+
+
+def test_an_end_without_words_is_a_missing_end():
+    speech = OneSpeech()
+    speech.take(part(1, "wait"), 0.0)
+    assert speech.take(part(1, "", "final"), 0.0).update == m.WordUpdate("speech-1", "wait", False)
+    assert speech.cut
+
+
+def test_a_given_up_sentence_that_only_ends_stays_given_up():
+    speech = OneSpeech()
+    speech.take(part(1, "open the mail"), 0.0)
+    speech.give_up()
+    assert speech.take(part(1, "open the mail", "final"), 0.0) is None
+    again = speech.take(part(1, "open the mail now", "final"), 0.0)
+    assert (again.update.utterance, again.again) == ("speech-2", "speech-1")
+
+
+def test_speech_after_the_end_of_a_request_is_new():
+    speech = OneSpeech()
+    speech.take(part(1, "the blue one"), 0.0)
+    speech.outlive()
+    assert speech.name is None
+    assert speech.take(part(1, "the blue one but"), 0.0).update.utterance == "speech-1"
+    assert speech.take(part(2, "open notes", "final"), 0.0).update == m.WordUpdate(
+        "speech-2", "open notes", True
+    )

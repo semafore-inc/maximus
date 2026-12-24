@@ -464,13 +464,16 @@ def test_asking_and_the_answer():
     assert s.states[-1] == ("done", 1)
 
 
-def test_showing_something_needs_no_check():
+def test_showing_something_is_checked_with_what_was_shown():
     async def scene(s):
         await s.say("where is the legend")
 
     s = play(scene, ['point 10 20 "Here"\ndone "Top left."'])
     assert s.states[-1] == ("done", 1)
-    assert s.check_model.asked == []
+    question = s.check_model.asked[0].messages[-1].text
+    assert "Here" in question
+    assert "Top left." in question
+    assert "No step was carried out" in question
 
 
 def test_clear_names_the_drawing_by_its_full_id():

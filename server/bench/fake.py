@@ -100,6 +100,12 @@ class FakeModel:
 
     def _check(self, conversation: Conversation) -> str:
         before, after = (p for p in conversation.messages[1].parts if isinstance(p, Picture))
+        if (
+            "No step was carried out" in conversation.messages[1].text
+        ):  # nothing was done, so the request was to show something, or it is still open
+            shown = "The person was shown: " in conversation.messages[1].text
+            fine = shown if self._case.show else self._case.goal(self._frames[after.number])
+            return "yes goal" if fine else 'no goal "nothing happened"'
         items = [line.split(":")[0] for line in str(conversation.messages[1].parts[-1]).splitlines()]
         # Only what shows on the pictures counts, as for a real model.
         moved = "yes" if before.data != after.data else "unsure"
@@ -132,6 +138,8 @@ def _read(conversation: Conversation) -> _Known:
         for part in message.parts:
             if isinstance(part, Picture):
                 picture, sent = part.number, ""
+            elif part.startswith("not sent"):
+                sent = ""  # it did not happen, so it has to be written again
             elif part.startswith("The person has finished speaking"):
                 finished = True
             elif words := _WORDS.match(part):

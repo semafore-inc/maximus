@@ -1,0 +1,166 @@
+"""Who may connect: nobody from elsewhere without the token, unless the operator says so by name."""
+
+import asyncio
+import contextlib
+import time
+
+import pytest
+from semafore.client import connect_agent
+
+from maximus_server import __main__ as command
+from maximus_server import door
+from maximus_server import messages as m
+from maximus_server.app import build_agent
+from maximus_server.demo import demo_model
+from maximus_server.settings import BadSettings, Door
+
+TOKEN = "correct-horse-battery-staple"
+SOCKET = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg=="
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "192.168.1.4", "example.com", ""])  # noqa: S104
+def test_it_does_not_listen_to_others_without_a_token(host):
+    with pytest.raises(BadSettings, match="MAXIMUS_TOKEN"):
+        door.check(host, Door())
+    door.check(host, Door(TOKEN))
+    door.check(host, Door(allow_everyone=True))
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.9", "::1", "localhost"])
+def test_this_computer_needs_no_token(host):
+    door.check(host, Door())
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"MAXIMUS_TOKEN": "short"},
+        {"MAXIMUS_TOKEN": "<a long random password>é"},
+        {"MAXIMUS_ALLOW_EVERYONE": "1"},
+        {"MAXIMUS_ALLOW_EVERYONE": "yes", "MAXIMUS_TOKEN": TOKEN},
+    ],
+)
+def test_settings_that_are_refused(env):
+    with pytest.raises(BadSettings) as bad:
+        Door.from_env(env)
+    assert env.get("MAXIMUS_TOKEN", "?") not in str(bad.value)
+
+
+def test_the_token_is_never_shown():
+    assert TOKEN not in repr(Door.from_env({"MAXIMUS_TOKEN": f" {TOKEN}\n"}))
+
+
+def test_the_container_does_not_start_without_a_token(monkeypatch, capsys):
+    monkeypatch.setenv("SEMAFORE_HOST", "0.0.0.0")  # noqa: S104
+    monkeypatch.delenv("MAXIMUS_TOKEN", raising=False)
+    monkeypatch.delenv("MAXIMUS_ALLOW_EVERYONE", raising=False)
+    assert command.main(["--demo"]) == 2
+    assert "MAXIMUS_TOKEN" in capsys.readouterr().err
+
+
+@contextlib.asynccontextmanager
+async def open_door(entry):
+    port = asyncio.get_running_loop().create_future()
+    serving = asyncio.create_task(
+        door.serve(build_agent(demo_model()), "127.0.0.1", 0, entry, ready=port.set_result)
+    )
+    try:
+        async with asyncio.timeout(10):
+            yield await port
+    finally:
+        serving.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await serving
+
+
+async def ask(port, text):
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(text.encode())
+    try:
+        async with asyncio.timeout(3):
+            return (await reader.readline()).decode().split(" ", 1)[1].strip()
+    finally:
+        writer.close()
+
+
+@pytest.mark.parametrize(
+    ("path", "headers", "answer"),
+    [
+        ("/health", "", "200 OK"),
+        ("/agent", SOCKET, "401 Unauthorized"),
+        ("/agent", f"{SOCKET}\r\nAuthorization: Bearer wrong", "401 Unauthorized"),
+        ("/agent", f"{SOCKET}\r\nAuthorization: Bearer {TOKEN}x", "401 Unauthorized"),
+        ("/agent", f"{SOCKET}\r\nAuthorization: Basic {TOKEN}", "401 Unauthorized"),
+        (
+            "/agent",
+            f"{SOCKET}\r\nAuthorization: Bearer x\r\nAuthorization: Bearer {TOKEN}",
+            "401 Unauthorized",
+        ),
+        (f"/agent?token={TOKEN}", SOCKET, "401 Unauthorized"),
+        ("/agent", f"{SOCKET}\r\nAuthorization: Bearer {TOKEN}", "101 Switching Protocols"),
+        ("/agent", f"{SOCKET}\r\nauthorization: bearer {TOKEN}", "101 Switching Protocols"),
+        ("/agent", f"Authorization: Bearer {TOKEN}", "404 Not Found"),
+        ("/agent", f"{SOCKET}\r\nContent-Length: 5\r\nAuthorization: Bearer {TOKEN}", "404 Not Found"),
+        ("/agent", f"{SOCKET}\r\n folded: line\r\nAuthorization: Bearer {TOKEN}", "400 Bad Request"),
+        ("/agent", "X: " + "a" * 20_000, "400 Bad Request"),
+    ],
+)
+def test_who_gets_in(path, headers, answer, caplog):
+    async def scene():
+        async with open_door(Door(TOKEN)) as port:
+            return await ask(port, f"GET {path} HTTP/1.1\r\nHost: x\r\n{headers}\r\n\r\n")
+
+    assert asyncio.run(scene()) == answer
+    assert TOKEN not in caplog.text
+
+
+def test_a_session_works_through_the_door():
+    async def scene():
+        async with open_door(Door(TOKEN)) as port:
+            conn = await connect_agent(
+                f"ws://127.0.0.1:{port}/agent",
+                required=("text.control", "app.events"),
+                headers={"Authorization": f"Bearer {TOKEN}"},
+            )
+            conn.send_json({"v": 1, "epoch": 1}, track=m.HELLO_TRACK)
+            events = (f["payload"]["topic"] async for f in conn if f["type"] == "app.event")
+            topic = await anext(events)
+            conn.close()
+            return topic
+
+    assert asyncio.run(scene()) == m.READY
+
+
+def test_strangers_cannot_keep_others_out(monkeypatch):
+    monkeypatch.setattr(door, "STRANGERS", 2)
+
+    async def scene():
+        async with open_door(Door(TOKEN)) as port:
+            idle = [await asyncio.open_connection("127.0.0.1", port) for _ in range(3)]
+            async with asyncio.timeout(3):
+                dropped = await idle[0][0].read()  # the oldest one had to go
+            answer = await ask(port, "GET /health HTTP/1.1\r\n\r\n")
+            for _, writer in idle:
+                writer.close()
+            return dropped, answer
+
+    assert asyncio.run(scene()) == (b"", "200 OK")
+
+
+def test_the_end_does_not_wait_for_those_who_are_connected():
+    async def scene():
+        async with open_door(Door(TOKEN)) as port:
+            head = f"GET /agent HTTP/1.1\r\nHost: x\r\n{SOCKET}\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
+            inside = await asyncio.open_connection("127.0.0.1", port)
+            inside[1].write(head.encode())
+            await inside[0].readline()
+            stranger = await asyncio.open_connection("127.0.0.1", port)
+            await asyncio.sleep(0.05)
+        for reader, writer in (inside, stranger):
+            with contextlib.suppress(ConnectionError):
+                await reader.read()
+            writer.close()
+
+    began = time.monotonic()
+    asyncio.run(scene())
+    assert time.monotonic() - began < door.HEAD_SECONDS / 2

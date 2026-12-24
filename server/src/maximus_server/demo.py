@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import re
 
+from .checker import GOAL
 from .conversation import Conversation
 from .models.scripted import ScriptedModel
+from .prompt import CHECK_PROMPT
 
 _HEARD = re.compile(r"^(?:heard|typed)[^:]*: (\".*\")$", re.MULTILINE)
 
 
 def _answer(talk: Conversation) -> str:
+    if talk.messages[0].text == CHECK_PROMPT:
+        return f"yes {GOAL}"  # all it does is show words, and that needs no proof
     said = _HEARD.findall(talk.messages[-1].text)
     if not said:
         return "done"

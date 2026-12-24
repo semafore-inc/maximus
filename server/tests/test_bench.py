@@ -233,7 +233,7 @@ class _Says:
     async def stream(self, conversation, *, max_tokens):
         from maximus_server.models import End
 
-        if "after:" in [p for p in conversation.messages[-1].parts if isinstance(p, str)]:
+        if {"after:"} & {p for p in conversation.messages[-1].parts if isinstance(p, str)}:
             yield self.verdict
         else:
             self.asked.append(conversation)

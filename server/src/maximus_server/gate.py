@@ -5,14 +5,92 @@ This only keeps poor proposals from being sent. Whether a step is safe is decide
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
 
 from .messages import Action
-from .rules import forbidden, needs_finished_speech
+from .refusals import allows, does, is_refused, repeats
+from .rules import needs_finished_speech, plain
 from .seeing import Frame
-from .tasks import same_step
+from .tasks import near, same_step
 
 NO_PICTURE = Frame(0, 0, 1, "", b"")
+#: More than this many are not kept. A person who says no that often has long said it in words.
+KEEP = 50
+
+
+@dataclass(frozen=True)
+class Refusal:
+    """A "no" to a step. What was being said ``during`` it began too early to take it back."""
+
+    action: Action
+    during: frozenset[str] = frozenset()
+    by_person: bool = True  #: Not if the device turned the step down. Another place may then be right.
+    old: int = 0  #: How many requests have ended since.
+
+    def covers(self, action: Action) -> bool:
+        """Whether an action is that step, or another way to do the same."""
+        if self.old:
+            return self._covers_later(action)
+        if same_step(action, self.action) or _nearly_same(action, self.action):
+            return True
+        if does(action) & does(self.action):
+            return True
+        if not self.by_person:
+            return False
+        both = _control(self.action) is not None and _control(action) is not None
+        if both and _starts_near(self.action, action):
+            return True
+        return self._same_control(action) or self._pressed_by(action)
+
+    def _covers_later(self, action: Action) -> bool:
+        """The same in later work. That may need Return, "Continue", or something else at that place."""
+        if (does(action, surely=True) & does(self.action)) - {"confirm"}:
+            return True
+        if action.keys is not None:
+            return len(action.keys) > 1 and action.keys == self.action.keys
+        if does(self.action) == {"confirm"}:
+            return False
+        return self._same_control(action) or _nearly_same(action, self.action)
+
+    def _same_control(self, action: Action) -> bool:
+        """Whether both use the same control, or open the same app, in whatever way."""
+        mine = _control(self.action)
+        return bool(mine) and mine == _control(action)
+
+    def _pressed_by(self, action: Action) -> bool:
+        """Whether a key may press the control that the person said no to, because it has the focus."""
+        return _control(self.action) is not None and (action.keys or ("",))[-1] in PRESSING
+
+
+PRESSING = frozenset({"enter", "space"})
+
+
+def _control(action: Action) -> str | None:
+    """The control or app that a step uses, or ``None`` for other kinds of step."""
+    if action.kind == "open_app":
+        return plain(action.app or "")
+    if action.kind in ("click", "double_click", "right_click"):
+        return plain(action.target.label) if action.target is not None else ""
+    return None
+
+
+def _starts_near(a: Action, b: Action) -> bool:
+    """Whether both begin at the same place."""
+    if a.x is None or b.x is None:
+        return False
+    return near(replace(a, x2=None, y2=None), replace(b, x2=None, y2=None))
+
+
+def _nearly_same(a: Action, b: Action) -> bool:
+    """Whether two steps type or drag the same, but for a detail that nobody would notice."""
+    if a.kind != b.kind or a.target is None or b.target is None:
+        return False
+    if plain(a.target.label) != plain(b.target.label):
+        return False
+    if a.kind == "type":
+        return (a.text or "").split() == (b.text or "").split()
+    return a.kind == "drag" and near(replace(a, x=b.x, y=b.y), b)
 
 
 @dataclass
@@ -21,33 +99,78 @@ class Gate:
 
     queue: list[tuple[Action, Frame]] = field(default_factory=list)
     doubtful: dict[str, Action] = field(default_factory=dict)  # by step id: may have run
-    refused: list[Action] = field(default_factory=list)
-    held_until: float | None = None  # after "no...", until more is said
+    refusals: tuple[Refusal, ...] = ()
+    #: What the words of each utterance took back. They may turn out to be for somebody else.
+    taken_back: dict[str, tuple[tuple[Refusal, ...], dict[str, Action]]] = field(default_factory=dict)
 
-    def clear(self) -> None:
-        """Forgets all of it."""
+    def end_work(self) -> None:
+        """The work is over. What the person said no to stays refused until they say otherwise."""
         self.queue = []
         self.doubtful = {}
-        self.refused = []
-        self.held_until = None
+        self.taken_back = {}
+        self.refusals = tuple(replace(r, old=r.old + 1) for r in self.refusals if r.by_person)
 
-    def objection(self, action: Action, frame: Frame | None, request: str) -> tuple[str, str] | None:
-        """Why a step must not be sent: a word for the counters, and a reason for the model."""
+    def forget(self) -> None:
+        """Forgets all of it."""
+        self.end_work()
+        self.refusals = ()
+
+    def refuse(self, action: Action, *, during: Iterable[str], by_person: bool, old: int = 0) -> None:
+        """The person or the device said no to a step. ``old`` is 1 if the work it was for has just ended."""
+        self.refusals = (*self.refusals, Refusal(action, frozenset(during), by_person, old))[-KEEP:]
+
+    def heard(self, utterance: str, words: str, *, question: str) -> None:
+        """The person finished saying something, perhaps to answer a question.
+
+        Only that can take back a "no", and only one from before.
+        """
+        back = tuple(
+            r
+            for r in self.refusals
+            if utterance not in r.during and allows(r.action, words, question=question, old=r.old > 1)
+        )
+        again = repeats(words, question=question)
+        # "Send it" is no reason to send twice. The person has to say "again", or to answer that question.
+        ran = {
+            k: a
+            for k, a in self.doubtful.items()
+            if again or (question and allows(a, words, question=question, old=True))
+        }
+        if back or ran:
+            self.refusals = tuple(r for r in self.refusals if r not in back)
+            self.doubtful = {k: a for k, a in self.doubtful.items() if k not in ran}
+            self.taken_back = {**self.taken_back, utterance: (back, ran)}
+
+    def not_for_us(self, utterance: str) -> None:
+        """These words were for somebody else, so they took nothing back."""
+        refusals, doubtful = self.taken_back.pop(utterance, ((), {}))
+        self.refusals = (*self.refusals, *refusals)[-KEEP:]
+        self.doubtful = {**self.doubtful, **doubtful}
+
+    def objection(
+        self, action: Action, frame: Frame | None, noes: tuple[frozenset[str], frozenset[str]]
+    ) -> tuple[str, str] | None:
+        """Why a step must not be sent: a word for the counters, and a reason for the model.
+
+        ``noes`` are the verbs that are refused in this request, and those with earlier ones. The earlier ones
+        do not stop Return, which later work may need for something else.
+        """
         if frame is None and action.kind != "note":
             return "no_picture", "there is no picture yet"
-        if forbidden(action, request):
-            return "forbidden", "the person said not to"
-        if any(same_step(action, a) for a in self.refused):
-            return "refused", "it was refused before"
+        if is_refused(action, noes[0]) or is_refused(action, noes[1], surely=True):
+            return (
+                "forbidden",
+                "the person said not to, or never finished asking for it. Ask, and name the step",
+            )
+        if any(r.covers(action) for r in self.refusals):
+            return "refused", "it was refused before. Ask, and name the step"
         if any(same_step(action, a) for a in self.doubtful.values()):
             return "may_have_run", "it may already have run. Ask the person"
         return None
 
     def must_wait(self, action: Action, *, speaking: bool) -> bool:
         """Whether a step has to wait for more words. Later steps then wait behind it."""
-        if self.queue or self.held_until is not None:
-            return True
-        return speaking and needs_finished_speech(action)
+        return bool(self.queue) or (speaking and needs_finished_speech(action))
 
     def take(self, *, speaking: bool) -> tuple[Action, Frame] | None:
         """The next waiting step that may go now."""

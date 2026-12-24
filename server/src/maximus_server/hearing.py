@@ -7,12 +7,16 @@ The model has the last word on meaning: it can still answer ``ignore`` or ``chan
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from enum import Enum
 
 from .messages import Word, WordUpdate
-from .rules import RISKY_VERBS, has_negation, plain
+from .rules import RISKY_VERBS, has_negation, may_limit, open_negation, plain
+
+#: How many utterances one request can have. A "don't" must not be forgotten while the work goes on.
+KEEP = 200
 
 
 class Relation(Enum):
@@ -48,6 +52,8 @@ class Utterance:
     typed: bool = False
     words: tuple[Word, ...] = ()
     corrected: bool = False
+    stopped_at: int | None = None  # this many of its words belong to a request that is over
+    grown: int = 0  # rises with every change of any utterance, to tell which words are the newest
 
 
 _CUES: tuple[tuple[str, ...], ...] = (
@@ -58,6 +64,9 @@ _GIVE_UP: frozenset[tuple[str, ...]] = frozenset(
     {("never", "mind"), ("nevermind",), ("forget", "it"), ("forget", "that"), ("cancel", "that")}
     | {("cancel", "it"), ("stop",), ("stop", "it"), ("stop", "that"), ("cancel",)}
 )
+#: Around the words above, these change nothing: "please stop", "okay, cancel that now".
+_POLITE = frozenset({"please", "ok", "okay", "now", "maximus", "hey", "just", "thanks", "um", "uh", "oh"})
+_HESITATES = frozenset({"no", "nope", "wait", "actually", "sorry", "oops", "hold", "on", "and", "um", "uh"})
 #: "with no border" and "there is no rush" are not corrections.
 _NO_BEFORE = frozenset(
     {"with", "has", "have", "is", "are", "there's", "there", "or", "means", "say", "says", "yes"}
@@ -150,19 +159,43 @@ _GREETING = re.compile(
     r"(?:,| can | could | are | do | did | is |$)"
 )
 _ASIDE = re.compile(
-    r"\b(?:i'm on a call|on the phone|i'll call you|call you back|talk to you later|be right there|"
-    r"one sec|give me a (?:sec|second|minute)|i'll be there)\b"
+    r"\b(?:(?:i'm|i am|we're|we are) (?:still )?on (?:a call|the phone)|"
+    r"(?:i'll )?call you(?: back)?|talk to you later|be right there|"
+    r"i'll be there)\b"
 )
 _NOT_NAMES = frozenset({"Maximus", "There", "Please", "Can", "Could", "Open", "Now", "So", "Let", "The"})
 
 
 def _is_aside(text: str) -> bool:
-    if "maximus" in text.lower():
-        return False
+    if "maximus" in text.lower() or may_limit(text):
+        return False  # "Sam, wait": only the model can tell who was meant
     greeting = _GREETING.match(text.strip())
     if greeting and greeting.group(1) not in _NOT_NAMES:
         return True
     return _ASIDE.search(plain(text)) is not None
+
+
+def _gives_up(tokens: tuple[str, ...]) -> bool:
+    """Whether this says nothing but "stop" or the like, also as "no wait, stop, stop"."""
+    words = tuple(word for word in tokens if word not in _POLITE)
+    at, gave_up = 0, False
+    while at < len(words):
+        size = next((n for n in (2, 1) if words[at : at + n] in _GIVE_UP), 0)
+        if not size and words[at] not in _HESITATES:
+            return False
+        gave_up = size > 0
+        at += size or 1
+    return gave_up
+
+
+def wants_nothing(text: str) -> bool:
+    """Whether these words are only a "stop" or the like, said while there is no work."""
+    return _wants_nothing(tuple(plain(text).split()))
+
+
+def _wants_nothing(tokens: tuple[str, ...]) -> bool:
+    """The same without work that it could end. "Cancel" may then be about something on the screen."""
+    return _gives_up(tokens) and "cancel" not in tokens
 
 
 def _cue_at(tokens: tuple[str, ...], start: int) -> tuple[int, int] | None:
@@ -261,11 +294,32 @@ def _ready(tokens: tuple[str, ...], text: str) -> bool:
     return len(tokens) >= 2 and tokens[-1] not in _DANGLING and not must_finish(text)
 
 
+def count_words(words: Iterable[str]) -> int:
+    """How many words these are, however the recogniser writes numbers."""
+    return len(with_digits(tuple(plain(" ".join(words)).split())))
+
+
+def what_follows(words: list[str], count: int) -> str:
+    """What follows the first ``count`` words. A "don't" just before that goes on in what follows."""
+    at = max(i for i in range(len(words) + 1) if count_words(words[:i]) <= count)
+    if not words[at:]:
+        return ""
+    return " ".join(filter(None, (open_negation(" ".join(words[:at])), *words[at:])))
+
+
 class Transcript:
     """Everything heard, by utterance, and how each update relates to what came before."""
 
     def __init__(self) -> None:
         self._utterances: dict[str, Utterance] = {}
+        self._lengths: dict[str, int] = {}  # all words of an utterance, also those from before a stop
+        self._changes = 0
+
+    def _stopped(self, said: Utterance) -> Utterance:
+        """An utterance that belongs to work that ends now. An unfinished one may go on after that."""
+        length = self._lengths.get(said.id, count_words(said.text.split()))
+        so_far = said.stopped_at if said.final else length
+        return Utterance(said.id, "", (), True, 0, aside=True, stopped_at=so_far)
 
     def text(self, utterance: str) -> str:
         """The latest text of one utterance."""
@@ -276,14 +330,52 @@ class Transcript:
         """One utterance."""
         return self._utterances.get(utterance)
 
+    def texts(self, names: Iterable[str]) -> list[tuple[str, str]]:
+        """Name and text of these utterances, in the order in which they began."""
+        wanted = set(names)
+        return [(name, said.text) for name, said in self._utterances.items() if name in wanted]
+
+    def newest_last(self, names: Iterable[str]) -> list[str]:
+        """Those of these utterances that are known, in the order in which they got their last words."""
+        known = [self._utterances[name] for name in names if name in self._utterances]
+        return [said.id for said in sorted(known, key=lambda said: said.grown)]
+
     def mark_aside(self, utterance: str) -> None:
         """Notes that an utterance was not meant for us."""
         if found := self._utterances.get(utterance):
             self._utterances = {**self._utterances, utterance: replace(found, aside=True)}
 
     def close(self) -> None:
-        """Ends every utterance. What is still being said belongs to what was just stopped."""
-        self._utterances = {name: Utterance(name, "", (), True, 0, aside=True) for name in self._utterances}
+        """Ends every utterance. What is still being said belongs to what was just stopped.
+
+        Only the number of its words is kept, so that newer ones can be told from them.
+        """
+        self._utterances = {name: self._stopped(said) for name, said in self._utterances.items()}
+
+    def stop(self, utterance: str) -> None:
+        """The same for one utterance."""
+        if found := self._utterances.get(utterance):
+            self._utterances = {**self._utterances, utterance: self._stopped(found)}
+
+    def after_stop(self, update: WordUpdate, *, active: bool) -> WordUpdate | None:
+        """What was said since the request ended, in speech that had begun before it did.
+
+        ``None`` if that is nothing, or cannot stop or limit newer work. It is not a request of its own.
+        """
+        old = self._utterances.get(update.utterance)
+        words = update.text.split()
+        if words:
+            lengths = {**self._lengths, update.utterance: count_words(words)}
+            self._lengths = dict(list(lengths.items())[-KEEP:])
+        if old is None or old.stopped_at is None:
+            return update
+        rest = replace(update, text=what_follows(words, old.stopped_at), words=())
+        if old.final and not (active and may_limit(rest.text)):
+            return None
+        if old.final:
+            fresh = Utterance(old.id, "", (), False, 0, stopped_at=old.stopped_at)
+            self._utterances = {**self._utterances, old.id: fresh}
+        return rest
 
     def update(self, update: WordUpdate, *, active: bool, typed: bool = False) -> Judgement:
         """Takes in an update. ``active`` says whether there is a request that it may change."""
@@ -292,18 +384,21 @@ class Transcript:
         if not tokens or (old and old.final):
             return Judgement(Relation.SAME, False)
         relation, handled = self._relate(old, tokens, update, active, typed)
+        self._changes += 1
         self._utterances = {
-            **dict(list(self._utterances.items())[-20:]),
+            **dict(list(self._utterances.items())[-KEEP:]),
             update.utterance: Utterance(
                 update.utterance,
                 update.text,
                 tokens,
                 update.final,
                 handled,
-                relation is Relation.ASIDE or (old is not None and old.aside),
+                relation is Relation.ASIDE,
                 typed,
                 update.words,
                 relation is Relation.CHANGED or (old is not None and old.corrected),
+                old.stopped_at if old is not None else None,
+                old.grown if old is not None and old.tokens == tokens else self._changes,
             ),
         }
         quiet = relation in (Relation.HOLD, Relation.ASIDE, Relation.ABANDONED)
@@ -319,14 +414,18 @@ class Transcript:
         typed: bool,
     ) -> tuple[Relation, int]:
         handled = old.handled if old else 0
-        if not typed and ((old and old.aside) or _is_aside(update.text)):
+        was_aside = old is not None and old.aside and (old.tokens == tokens or not may_limit(update.text))
+        nothing = update.final and not tokens and (old is None or not old.tokens)  # a noise
+        if not typed and (was_aside or nothing or _is_aside(update.text)):
             return Relation.ASIDE, handled
+        if not active and _wants_nothing(tokens):
+            return (Relation.ABANDONED if update.final else Relation.HOLD), 0
         if old is None and not active:
             return Relation.NEW, len(tokens)
         if old and old.tokens == tokens and not update.final:
             return Relation.SAME, handled
         tail = tokens[handled:]
-        if tail in _GIVE_UP:
+        if _gives_up(tail):
             return (Relation.ABANDONED if update.final else Relation.HOLD), handled
         was, now = with_digits(old.tokens if old else ()), with_digits(tokens)
         if old and not _grew(was, now):

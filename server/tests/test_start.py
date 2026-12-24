@@ -9,7 +9,7 @@ from maximus_server import __main__ as command
 from maximus_server.app import build_agent
 from maximus_server.demo import demo_model
 from maximus_server.joining import OneSpeech
-from maximus_server.settings import BadSettings, Settings
+from maximus_server.settings import BadSettings, Door, Settings
 from maximus_server.speech import FinishedSpeech
 
 ACTION = {"MAXIMUS_MODEL": "org/m", "MAXIMUS_MODEL_URL": "http://127.0.0.1:8000/v1"}
@@ -51,15 +51,20 @@ def test_bad_settings(env):
 @pytest.fixture
 def started(monkeypatch):
     calls = []
-    monkeypatch.setattr(command.sf, "run", lambda agent, **where: calls.append(where))
-    for name in ("MAXIMUS_MODEL", "MAXIMUS_MODEL_URL", "MAXIMUS_CHECK_MODEL"):
+
+    async def serve(_agent, host, port, door):
+        calls.append((host, port, door))
+
+    monkeypatch.setattr(command.door, "serve", serve)
+    for name in ("MAXIMUS_MODEL", "MAXIMUS_MODEL_URL", "MAXIMUS_CHECK_MODEL", "MAXIMUS_TOKEN", "SEMAFORE_HOST",
+                 "MAXIMUS_ALLOW_EVERYONE", "PORT"):  # fmt: skip
         monkeypatch.delenv(name, raising=False)
     return calls
 
 
 def test_the_demo_needs_no_settings(started):
     assert command.main(["--demo", "--port", "9000"]) == 0
-    assert started == [{"host": None, "port": 9000}]
+    assert started == [("127.0.0.1", 9000, Door())]
 
 
 def test_without_a_model_it_says_what_is_missing(started, capsys):
