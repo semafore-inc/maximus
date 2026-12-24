@@ -244,8 +244,14 @@ class Worker(State):
         elif turn.ended is None:
             self._after_open_end(turn)
         self._release()
+        if self._gate.queue and self._speaking is None and self._speech.cut and not self._speech.was_asked():
+            self._ask_to_repeat()
         self._settle()
         self._maybe_tidy()
+
+    def _ask_to_repeat(self) -> None:
+        """Asks for the missing part of a sentence. :class:`~maximus_server.session.LiveSession` does it."""
+        raise NotImplementedError
 
     def _keep_named(self, turn: Turn) -> None:
         """Drops the waiting steps that the model did not name again after it had read newer words."""
@@ -429,7 +435,7 @@ class Worker(State):
         elif self._repeats(action, turn):
             self.counters["blocked_repeat"] += 1
             self._go_on = not turn.queued  # once the first one can be seen
-        elif self._gate.must_wait(action, speaking=self._speaking is not None):
+        elif self._gate.must_wait(action, speaking=self._unfinished):
             self._gate.queue.append((action, frame))
         else:
             self._send(action, frame, publish)
@@ -470,7 +476,7 @@ class Worker(State):
             if self._speaking is None:
                 self._drop_queue()
             return
-        while (waiting := self._gate.take(speaking=self._speaking is not None)) is not None:
+        while (waiting := self._gate.take(speaking=self._unfinished)) is not None:
             action, frame = waiting
             objection = self._gate.objection(action, frame, self._request())
             if objection is not None:
@@ -491,7 +497,7 @@ class Worker(State):
         ask = self._asks.current
         message = m.action_message(
             self.epoch, self.task.id, self.task.rev, name, frame.number, frame.display, action,
-            from_partial=self._speaking is not None, ask=ask,
+            from_partial=self._unfinished, ask=ask,
         )  # fmt: skip
         self._asks.sent(ask)
         self.steps = {**self.steps, name: step}

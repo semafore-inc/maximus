@@ -95,7 +95,7 @@ class Announcer:
             publish(m.SAY, m.say_message(self.epoch, self.task.id, reply))
             self._reply = reply
 
-    def _dismiss(self, *, at_once: bool = False) -> None:
+    def _dismiss(self) -> None:
         """Ends the request on the device because nobody wants it, without showing anything.
 
         ``ignored`` answers only its own number. Work that began under an earlier one goes on, so that
@@ -105,8 +105,9 @@ class Announcer:
             return  # the device does not know of it, and only needs an answer to its numbers
         began = self.task.began
         alone = self._asks.is_newest(began)
-        if alone and not at_once and began is not None and not self._asks.is_over(began):
-            return  # it is ignored once the person has finished
+        ends = began if alone else self._asks.closing
+        if ends is not None and not self._asks.is_over(ends):
+            return  # it is answered once the person has finished
         self.task = replace(self.task, title="")
         self._announce(state="ignored" if alone else "failed")
         if alone and began is not None:

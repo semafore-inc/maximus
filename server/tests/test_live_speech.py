@@ -175,11 +175,33 @@ def test_a_recogniser_that_fails_makes_us_ask_again():
         await d.talk(800)
         await d.until(m.SAY)
         assert d.of(m.TASK)[-1]["state"] == "asking"
+        await asyncio.sleep(1.2)  # to read it. Words that come sooner were not said in answer
         await d.talk(800)
         await d.until(m.SAY, 2)
 
     d = run(server, scene)
     assert [s["text"][:21] for s in d.of(m.SAY)] == ["I did not hear all of", "It is a bar chart now"]
+
+
+@needs_live
+def test_what_follows_a_piece_that_was_never_recognised_is_not_done():
+    delete = 'click 5 5 button "Delete files"\ndone'
+    scripts = [[{"at_ms": 300, "fail": "out of order"}], [{"at_ms": 300, "settled": "delete the files"}]]
+    server, _ = listening(scripts, then=delete)
+
+    async def scene(d):
+        d.ask += 1
+        d.send(m.CONTROL_TRACK, event="asked", ask=d.ask)
+        await d.sound(800)
+        await d.sound(900, speech=False)
+        await d.sound(800)
+        await d.sound(1_500, speech=False)
+        await d.until(m.SAY)
+        await asyncio.sleep(1)
+
+    d = run(server, scene)
+    assert d.of(m.ACTION) == []
+    assert d.of(m.TASK)[-1]["state"] == "asking"
 
 
 @needs_live

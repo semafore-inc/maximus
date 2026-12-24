@@ -13,6 +13,8 @@ from dataclasses import dataclass, replace
 
 #: Words can overtake the message that numbers them, because they travel on another track.
 OVERTAKEN_S = 1.0
+#: Speech that looked like a noise can still turn out to have words, when recognising them takes long.
+LATE_S = 30.0
 #: How long the first step waits for such a number. The device refuses a step without one.
 NUMBER_S = 0.15
 KEEP = 50
@@ -148,7 +150,16 @@ class Asks:
         known = any(ask.utterance == utterance for ask in self._numbers.values())
         waiting = self._unnumbered is not None and self._unnumbered.utterance == utterance
         if not known and not waiting and not self._claim(utterance):
+            self._take_back(utterance, now)
             self._unnumbered = _Unnumbered(utterance, now)
+
+    def _take_back(self, utterance: str, now: float) -> None:
+        """Gives an utterance the newest number, if that was taken for a noise a moment ago."""
+        newest = max(self._numbers, default=0)
+        ask = self._numbers.get(newest)
+        if ask is not None and ask.utterance is None and ask.ours is False and now - ask.opened < LATE_S:
+            self._put({newest: _Ask(ask.opened, utterance)})
+            self._ignored -= {newest}
 
     def goes_on(self, utterance: str, now: float) -> None:
         """An utterance was cut off and goes on. The device may have taken that for new speech."""

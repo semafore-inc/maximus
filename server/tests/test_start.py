@@ -89,7 +89,7 @@ def test_finished_speech_becomes_one_final_update():
     said[0] = " "
     asyncio.run(attached[0](ctx, utterance))
     speech = OneSpeech()
-    updates = [speech.take(part).update for part in heard]
+    updates = [speech.take(part, 0.0).update for part in heard]
     assert [(u.text, u.final) for u in updates] == [("make it blue", True)]
 
 

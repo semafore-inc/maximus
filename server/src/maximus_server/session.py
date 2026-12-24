@@ -8,14 +8,14 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-from typing import Any
 
 from . import messages as m
 from .announcer import short_title
 from .conversation import Conversation
 from .hearing import Judgement, Relation
-from .joining import OneSpeech, Part
+from .joining import Part
 from .prompt import ACTION_PROMPT
+from .rules import has_negation
 from .runtime import Runtime
 from .seeing import Frame
 from .tasks import Task
@@ -26,10 +26,6 @@ UNHEARD = "I did not hear all of that. Please say it again."
 
 class LiveSession(Worker):
     """See the module text."""
-
-    def __init__(self, *args: Any, **options: Any) -> None:
-        super().__init__(*args, **options)
-        self._speech = OneSpeech()
 
     _resumed: float = -1.0  # when the person last let us go on
     _stopped: bool = False  # until the device numbers a new request
@@ -43,7 +39,10 @@ class LiveSession(Worker):
 
     def spoken(self, part: Part) -> None:
         """Speech from the microphone. Parts of one sentence are only ever judged together."""
-        joined = self._speech.take(part)
+        cut = self._transcript.get(self._speech.name or "")
+        if self._speech.cut and not self._speech.lost and cut and cut.aside and not has_negation(cut.text):
+            self._speech.close()  # what follows talk with somebody else may well be for us
+        joined = self._speech.take(part, self._now())
         if joined is None:
             return
         if joined.goes_on:
@@ -56,6 +55,9 @@ class LiveSession(Worker):
         """Text typed to Maximus. It counts as a finished sentence that is certainly for us."""
         if self._speech.cut:
             self._speaking = None  # the person goes on in writing. Speech after the gap is still joined
+            if self._speech.answered(self._now()):
+                self._leave_cut_words()
+                self._speech.outlive(words=False)  # this is the whole answer
         self.counters["typed"] += 1
         name = f"typed-{self.counters['typed']}"
         if typed.ask is not None and typed.epoch >= self.epoch:
@@ -196,7 +198,8 @@ class LiveSession(Worker):
 
     def forget(self) -> None:
         """Forgets the conversation, the pictures and the log, and ends the request."""
-        self._dismiss(at_once=True)
+        self._dismiss()
+        self._speech.outlive(words=False)
         self._drop_request()
         self._ended = self._reply = None
         self._paused = False
@@ -254,7 +257,7 @@ class LiveSession(Worker):
         if delay is not None and name is not None:
             self._silence_timer = loop.call_later(delay, self._end_speech, name)
         elif delay is not None and self._speech.cut:
-            self._silence_timer = loop.call_later(self.options.away, self._forget_cut)
+            self._silence_timer = loop.call_later(self.options.say_again, self._forget_cut)
 
     def _end_speech(self, name: str) -> None:
         said = self._transcript.get(name)
@@ -270,8 +273,9 @@ class LiveSession(Worker):
         The speech stays open: what the person says next is read together with it.
         """
         self.counters["speech_cut"] += 1
-        self._speech.interrupt()
-        self._silence_timer = asyncio.get_running_loop().call_later(self.options.away, self._forget_cut)
+        self._speech.asked(self._now())
+        self._listen_until(None)
+        self._silence_timer = asyncio.get_running_loop().call_later(self.options.say_again, self._forget_cut)
         if self.task is None:
             return
         self._briefing.note("The end of the last sentence was not heard. The person was asked to repeat it.")
@@ -279,10 +283,35 @@ class LiveSession(Worker):
         self._say(m.Reply(UNHEARD), self.runtime.publish)
 
     def _forget_cut(self) -> None:
-        """Nobody said it again. The device closes the request by itself when it hears no more from us."""
-        if self._speech.holds(self._speaking):
+        """Nobody said it again. Earlier work goes on without those words.
+
+        Without earlier work, the device closes the request by itself when it hears no more from us. We may
+        not end it, because it was never heard to its end.
+        """
+        name = self._speech.name
+        self._leave_cut_words()
+        if self._speaking == name:
+            self._speaking = None
+        if self.task is None:
+            return
+        if not self.task.utterances:
             self._drop_request()
-        self._speech.close()
+            return
+        if self.task.state == "asking":
+            self._announce(state="working")
+        self._go_on = self._finishing is None
+        self._settle()
+        self._maybe_check()
+        self._poke()
+
+    def _leave_cut_words(self) -> None:
+        """Takes words that were never finished out of the request."""
+        name = self._speech.name
+        self._speech.give_up()
+        if self.task is not None and name in self.task.utterances:
+            rest = tuple(u for u in self.task.utterances if u != name)
+            self.task = replace(self.task, utterances=rest)
+            self._briefing.note("The sentence that was cut off was never finished. Do nothing because of it.")
 
     def _take_words(self, update: m.WordUpdate, *, typed: bool) -> None:
         if update.epoch is not None:
@@ -295,6 +324,10 @@ class LiveSession(Worker):
             return
         before = self._transcript.get(update.utterance)
         if before is not None and before.final:
+            if update.final:  # it was forgotten while the person was speaking
+                self._asks.finished(update.utterance)
+                self._asks.leave_out(update.utterance)
+                self._answer_asks()
             return
         judged = self._transcript.update(update, active=self.task is not None, typed=typed)
         self._last_words = self._now()
@@ -374,14 +407,14 @@ class LiveSession(Worker):
 
     def _drop_request(self) -> None:
         self._stop_timers()
-        self._speech.close()
+        self._speech.outlive()  # "do not", Stop, "delete the files" is still one sentence
         self.task = None
         self.steps = {}
         self._gate.clear()
         self._start_clean()
-        self._listen_until(None)
         self._go_on, self._ready = False, frozenset()
         self._speaking = None
+        self._listen_until(self.options.say_again if self._speech.cut else None)
         self._transcript.close()
         self._seen_before = self.frames.arrivals
         self.frames.keep_for_check(set())
