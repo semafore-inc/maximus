@@ -40,7 +40,9 @@ struct DrawingShape {
         self.note = CGPoint(
             x: min(max(note.x, half), max(area.width - half, half)), y: min(note.y, area.height - 14 * scale))
         let isNote = path.isEmpty
-        self.corner = isNote ? CGPoint(x: self.note.x - half + 2, y: self.note.y - 13 * scale) : corner
+        let x = isNote ? CGPoint(x: self.note.x - half + 2, y: self.note.y - 13 * scale) : corner
+        // The whole X stays inside, or it could not be pressed.
+        self.corner = CGPoint(x: min(max(x.x, 10), max(area.width - 10, 10)), y: min(max(x.y, 10), max(area.height - 10, 10)))
     }
 
     private static func arrow(from start: CGPoint, to end: CGPoint) -> Path {

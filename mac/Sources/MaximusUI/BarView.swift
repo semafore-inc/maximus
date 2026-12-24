@@ -59,15 +59,18 @@ public struct BarView: View {
         .padding(.horizontal, 7).padding(.vertical, 5)
     }
 
+    /// The field often has the keyboard while Maximus works. What is happening still has to show.
+    private var showsHeadline: Bool { !isTyping || words.state != "Ready" }
+
     private var field: some View {
         ZStack(alignment: .leading) {
-            TextField("Ask Maximus", text: $model.fieldText, prompt: Text(isTyping ? "Type to Maximus" : ""))
+            TextField("Ask Maximus", text: $model.fieldText, prompt: Text(showsHeadline ? "" : "Type to Maximus"))
                 .textFieldStyle(.plain)
                 .focused($isTyping)
                 .onSubmit { model.submitField() }
                 .accessibilityLabel("Ask Maximus")
                 .accessibilityHint(words.headline)
-            if !isTyping, model.fieldText.isEmpty {
+            if showsHeadline, model.fieldText.isEmpty {
                 // The end of a long sentence matters most, so the start is what gets cut.
                 Text(words.headline).lineLimit(1).truncationMode(session.transcript.isEmpty ? .tail : .head)
                     .fontWeight(session.bar == .idle ? .regular : .semibold)
@@ -163,7 +166,7 @@ public struct BarView: View {
             .fixedSize()
             Button("Clear all") { session.clearDrawings() }
         }
-        .controlSize(.small).frame(maxWidth: .infinity)
+        .controlSize(.small).padding(6).panelShape(radius: 9).frame(maxWidth: .infinity)
     }
 }
 

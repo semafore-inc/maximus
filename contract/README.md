@@ -45,6 +45,7 @@ Sent as semafore-sdk app events.
 
 - `x` and `y` run from 0 to 1000 across the display that `frame` shows.
 - `from_partial` is true when the person had not finished speaking.
+- For `highlight` and `circle`, `x` and `y` are the centre, and `w` and `h` the full size.
 
 | Kind | Extra fields |
 |---|---|

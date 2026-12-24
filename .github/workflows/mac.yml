@@ -1,0 +1,39 @@
+name: mac
+
+on:
+  push:
+    paths: [mac/**, core/**, contract/**, .github/workflows/mac.yml]
+  pull_request:
+    paths: [mac/**, core/**, contract/**, .github/workflows/mac.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: mac
+
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Swift version
+        run: swift --version
+      # The tests use fakes only. Nothing here sees a screen, opens a microphone or sends input.
+      - name: Test with the stand-in core
+        run: swift test
+      - name: Test with the Rust core
+        if: hashFiles('core/Cargo.toml') != ''
+        run: |
+          scripts/build-core.sh
+          MAXIMUS_RUST_CORE=1 swift test
+      - name: Make the app, unsigned
+        run: scripts/make-app.sh
