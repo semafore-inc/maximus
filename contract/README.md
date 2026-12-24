@@ -224,7 +224,9 @@ them. Stop settles that `ask`, so they are no part of the next request:
 - Dropped words ask for nothing and change nothing. The server may still take a "do not" in them as a reason to ask
   before a step.
 
-Pictures and the microphone use semafore-sdk's own media tracks, named `screen` and `mic`.
+Pictures and the microphone use semafore-sdk's own media tracks, named `screen` and `mic`. If the server's runtime
+offers `video.areas`, the app may send only the areas of `screen` that changed, as semafore-sdk describes. Such an
+update counts as a picture like any other: it has a number and a capture time of its own, also if nothing changed.
 
 ### Optional additions
 

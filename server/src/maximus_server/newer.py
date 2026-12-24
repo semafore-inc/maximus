@@ -14,6 +14,7 @@ PICTURE_BYTES = 1024 * 1024
 
 HAS_LIVE_SPEECH = hasattr(sf.models, "StreamingTranscriber")
 HAS_LIMITS = hasattr(sf, "InputLimits")
+HAS_AREAS = hasattr(sf.Context, "picture")
 
 
 class NeedsNewerSemafore(RuntimeError):
@@ -29,9 +30,25 @@ def on(agent: sf.Agent, pattern: str, keep: Literal["all", "latest"]) -> Callabl
     return agent.on(pattern, **options)
 
 
-def picture_limits() -> dict[str, Any]:
-    """Options for the agent that let a device send its screen more often."""
+def picture_options() -> dict[str, Any]:
+    """Options for the agent that let a device send its screen more often, and only what changed of it."""
     if not HAS_LIMITS:
         return {}
     limits: Any = vars(sf)["InputLimits"]
-    return {"input_limits": limits(images_per_second=PICTURES_PER_SECOND, image_bytes=PICTURE_BYTES)}
+    often = {"input_limits": limits(images_per_second=PICTURES_PER_SECOND, image_bytes=PICTURE_BYTES)}
+    return {**often, "changed_areas": True} if HAS_AREAS else often
+
+
+def whole_picture(ctx: sf.Context, track: str) -> sf.Image | None:
+    """The newest picture, if the device sent it whole. Otherwise see :func:`picture_in_parts`."""
+    try:
+        return ctx.image(track)
+    except RuntimeError:
+        if HAS_AREAS:
+            return None  # it would have to be put together first
+        raise
+
+
+def picture_in_parts(ctx: sf.Context, track: str) -> Any:
+    """The newest picture as a ``semafore.Picture``, or ``None``."""
+    return ctx.picture(track) if HAS_AREAS else None  # type: ignore[attr-defined]

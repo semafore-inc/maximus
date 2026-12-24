@@ -187,12 +187,13 @@ class LiveSession(Listener):
             self._asks.complete(typed.ask)
         self._take_words(m.WordUpdate(name, typed.text, True, epoch=typed.epoch), typed=True)
 
-    def picture(self, frame: Frame) -> None:
-        """A new picture of the screen."""
+    def picture(self, frame: Frame, *, arrival: int | None = None) -> None:
+        """A new picture of the screen. ``arrival`` is from ``frames.arrive()``, if it came some time ago."""
         display = self._displays.pop(frame.number, frame.display)
-        self.frames.add(replace(frame, display=display))
+        if not self.frames.add(replace(frame, display=display), arrival):
+            return
         self._blind = 0
-        if self._look_after is not None and self.frames.arrivals > self._look_after:
+        if self._look_after is not None and self.frames.seen > self._look_after:
             self._look_after = None
         self._maybe_check()
         self._wake.set()
@@ -740,7 +741,7 @@ class LiveSession(Listener):
             self._briefing.know_finished(update.utterance)
 
     def _open_task(self, update: m.WordUpdate) -> None:
-        latest = self.frames.latest if self.frames.arrivals > self._seen_before else None
+        latest = self.frames.latest if self.frames.seen > self._seen_before else None
         left, self._left = self._left, None
         task = Task(
             self._ids.task(),

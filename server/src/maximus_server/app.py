@@ -25,6 +25,7 @@ from .guests import Guests
 from .joining import Part
 from .models import ActionModel
 from .ordering import AfterHello, InOrder, Newest
+from .pictures import Assembler
 from .runtime import Options
 from .seeing import Frame
 from .session import LiveSession
@@ -59,6 +60,7 @@ class _Connection:
     newest: dict[str, Newest] = field(default_factory=dict)
     refused: int = 0
     early: AfterHello = field(default_factory=AfterHello)
+    assembler: Assembler = field(default_factory=Assembler)
 
 
 @dataclass
@@ -173,6 +175,8 @@ class Connections:
             ):
                 connection.token = None
                 live = connection.live
+                connection.assembler.close()  # its pictures are from before the new connection
+                connection.assembler = Assembler()
                 live.disconnected()
                 connection.live = LiveSession(
                     self._model, live.runtime, checker=self._checker, options=self._options
@@ -185,6 +189,7 @@ class Connections:
         connection = self._open.pop(session_id, None)
         if connection is None:
             return
+        connection.assembler.close()
         connection.live.disconnected()
         log.info("session ended: %s", dict(connection.live.counters))
         if connection.token is None:
@@ -247,7 +252,7 @@ def build_agent(
         if connection is not None:
             connection.early.run(lambda: connection.live.sound_began(session_id, number, ago=ago))
 
-    extra = {**newer.picture_limits(), **(speech.options(heard, began) if speech is not None else {})}
+    extra = {**newer.picture_options(), **(speech.options(heard, began) if speech is not None else {})}
     agent = MaximusAgent("maximus", PythonModel(_NoChat()), **extra)
     agent.guests = guests
 
@@ -308,12 +313,18 @@ def build_agent(
     @newer.on(agent, f"obs.{m.SCREEN_TRACK}", keep="all")
     async def on_picture(ctx: sf.Context, change: sf.Change) -> None:
         connection = connections.get(ctx)
-        image = ctx.image(m.SCREEN_TRACK)
-        if image is None or connection is None:
+        if connection is None:
             return
-        if connection.newest.setdefault(m.SCREEN_TRACK, Newest()).is_new(image.seq):
+        image = newer.whole_picture(ctx, m.SCREEN_TRACK)
+        picture = newer.picture_in_parts(ctx, m.SCREEN_TRACK) if image is None else None
+        found = image or picture
+        if found is None or not connection.newest.setdefault(m.SCREEN_TRACK, Newest()).is_new(found.seq):
+            return
+        if image is not None:
             frame = Frame(image.seq, image.captured_at_ms, 1, image.media_type, image.data)
             connection.early.run(lambda: connection.live.picture(frame))
+        else:
+            connection.early.run(lambda: connection.assembler.take(picture, connection.live))
 
     if speech is not None:
         speech.attach(agent, heard, began)

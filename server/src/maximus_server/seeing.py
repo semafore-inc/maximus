@@ -32,17 +32,29 @@ class Frames:
         self._frames: dict[int, Frame] = {}
         self._pinned: frozenset[int] = frozenset()
         self.latest: Frame | None = None
-        #: How many pictures have arrived. Unlike numbers, this never restarts.
+        #: How many pictures have arrived, seen or not. Unlike numbers, this never restarts.
         self.arrivals = 0
+        #: Which of them ``latest`` was.
+        self.seen = 0
+        self._forgotten = 0
 
-    def add(self, frame: Frame) -> None:
-        """Takes in a newer picture and forgets the oldest."""
+    def arrive(self) -> int:
+        """Counts a picture that has just arrived. :meth:`add` can follow later, once it can be seen."""
+        self.arrivals += 1
+        return self.arrivals
+
+    def add(self, frame: Frame, arrival: int | None = None) -> bool:
+        """Takes in a newer picture and forgets the oldest. ``False`` if a newer one was faster."""
+        arrival = self.arrive() if arrival is None else arrival
+        if arrival <= max(self.seen, self._forgotten):
+            return False
+        self.seen = arrival
         self._frames.pop(frame.number, None)
         self._frames[frame.number] = frame
         self.latest = frame
-        self.arrivals += 1
         recent = set(list(self._frames)[-self._keep :])
         self._frames = {n: f for n, f in self._frames.items() if n in recent or n in self._pinned}
+        return True
 
     def set_display(self, number: int, display: int) -> None:
         """Corrects which display a picture shows, when that is learned after the picture."""
@@ -68,7 +80,8 @@ class Frames:
         return max(seen, key=lambda f: f.at, default=None)
 
     def clear(self) -> None:
-        """Forgets every picture."""
+        """Forgets every picture that has arrived."""
+        self._forgotten = self.arrivals
         self._frames = {}
         self._pinned = frozenset()
         self.latest = None

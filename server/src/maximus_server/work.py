@@ -121,7 +121,7 @@ class Worker(Prover):
         if not due:
             return None
         delay = max(0.0, min(due), self._asks.wait_for_number(now))
-        if self.frames.arrivals <= self._seen_before:
+        if self.frames.seen <= self._seen_before:
             delay = max(delay, self.task.started + self.options.first_picture - now)
         return delay
 

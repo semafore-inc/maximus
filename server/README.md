@@ -88,6 +88,8 @@ results ------------------------- -+                                            
 | [`proof.py`](src/maximus_server/proof.py) | What a result means, when to check, and how a request ends |
 | [`hearing.py`](src/maximus_server/hearing.py) | Tells more detail from a correction, giving up and side conversation |
 | [`seeing.py`](src/maximus_server/seeing.py) | Matches "this one" to the picture and the pointer at the moment the word was spoken |
+| [`leftovers.py`](src/maximus_server/leftovers.py) | Tells speech from before a Stop, whose words can come after it |
+| [`pictures.py`](src/maximus_server/pictures.py) | Puts pictures together of which the device sends only the changed areas. Needs a newer semafore than 0.1.1 |
 | [`asks.py`](src/maximus_server/asks.py), [`announcer.py`](src/maximus_server/announcer.py) | Answer every numbered request in time |
 | [`briefing.py`](src/maximus_server/briefing.py), [`conversation.py`](src/maximus_server/conversation.py) | Tell the model only what is new, and never change what it was told |
 | [`lines.py`](src/maximus_server/lines.py) | Reads the model's answer. See [LINE_FORMAT.md](LINE_FORMAT.md) |
@@ -158,6 +160,8 @@ Messages between the server and the device follow the [contract](../contract/REA
 - **Other languages.** The quick rules know English only. In another language the model alone decides.
 - **More than one picture a second with semafore 0.1.1.** It accepts no more, and no picture above 256 KiB. A newer one
   takes 4 a second, of 1 MiB at most. The device reads the limits when it connects.
+- **Only the changed areas of a picture with semafore 0.1.1.** The device then sends whole pictures. A newer one also
+  takes just the areas, and tells the device so when it connects. The model always gets the whole screen.
 
 ## Privacy
 
@@ -176,7 +180,7 @@ it is sent.
 ```
 
 The tests in `tests/test_live_speech.py` that need a newer semafore are skipped with 0.1.1, and say so. With any other
-release they fail instead.
+release they fail instead. The last two in `tests/test_pictures.py` are skipped when semafore takes no changed areas.
 
 `tests/test_random_sessions.py` plays two thousand made-up sessions with an erratic model and an erratic device, and checks
 what must hold in all of them.

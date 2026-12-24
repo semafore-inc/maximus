@@ -206,6 +206,14 @@ def test_a_burst_of_results_is_all_counted():
     assert len({a["id"] for a in d.of(m.ACTION)}) == 8
 
 
+def count_on(camera, last):
+    """Numbers go on after ``last``. semafore 0.1.1 has no public way to say that."""
+    if hasattr(camera, "_numbers"):
+        camera._numbers.last = last
+    else:
+        camera._seq = last
+
+
 def test_a_lost_connection_is_continued_without_repeating_anything():
     server, model = serve(['click 5 5 button "Add row"\n', 'click 5 5 button "Add row"\ndone', "done"],
                           checks=["yes a1"])  # fmt: skip
@@ -222,7 +230,7 @@ def test_a_lost_connection_is_continued_without_repeating_anything():
         async with device(url, obey=False, greet=False) as again:
             again.pictures = 10
             again.queued = False
-            again.camera._seq = 10
+            count_on(again.camera, 10)
             again.send(m.HELLO_TRACK, resume=ready["resume"], waiting=[first["id"]])
             back = (await again.until(m.READY))[0]
             assert back["resumed"] is True

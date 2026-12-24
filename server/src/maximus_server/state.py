@@ -170,7 +170,7 @@ class State(Announcer):
         # none on this connection yet, and the ones that we have are from an earlier one.
         if step.after:
             return latest is not None and latest.number > step.after
-        return self.frames.arrivals > step.arrivals
+        return self.frames.seen > step.arrivals
 
     def _not_shown(self) -> list[Step]:
         """Steps that ran or may have run, and that no picture shows yet."""
