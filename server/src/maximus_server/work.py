@@ -32,6 +32,7 @@ class _Turn:
     frame: Frame | None
     had_steps_to_go: bool
     lines: list[str]
+    unseen: frozenset[str] = frozenset()  # earlier steps whose effect the model cannot know yet
     inputs: int = 0  # steps that change something, sent or waiting to be sent
     shown: int = 0  # drawings and replies
     blocked: int = 0
@@ -206,6 +207,27 @@ class Worker:
         ]
         return max(waits, default=0.0)
 
+    def _unseen(self) -> frozenset[str]:
+        """Steps that are still running, or whose effect no picture shows yet."""
+        now = self._now()
+        return frozenset(
+            s.id
+            for s in self._mine()
+            if self._runs(s)
+            or (s.status == "done" and not self._shows(s) and now < s.ended + self.options.after_step)
+        )
+
+    def _repeats(self, action: m.Action, turn: _Turn) -> bool:
+        """Whether the model asks for a step again only because it has not seen the first one work.
+
+        A key or a scroll may come several times in one answer. That is on purpose.
+        """
+        often = action.kind in ("key", "scroll")
+        return any(
+            same_step(action, s.action) and (s.id in turn.unseen or (self._runs(s) and not often))
+            for s in self._mine()
+        )
+
     def _shows(self, step: Step) -> bool:
         return step.seen_after or self.frames.arrivals > step.arrivals
 
@@ -217,7 +239,7 @@ class Worker:
             self.conversation = self._shorter()
         parts = self._briefing.compose(self._transcript, task.utterances, self.frames, self._trail)
         self.conversation = self.conversation.add("user", *parts)
-        current = _Turn(self.frames.latest, self._go_on, [])
+        current = _Turn(self.frames.latest, self._go_on, [], self._unseen())
         self._turn = current
         self._ready = self._go_on = False
         self.counters["asked"] += 1
@@ -392,13 +414,18 @@ class Worker:
             return
         rest = tuple(u for u in self.task.utterances if u != utterance)
         self.task = replace(self.task, utterances=rest)
-        if not rest and not self.task.announced:
-            self.task = None
-            self._wake.set()
+        if rest:
+            return
+        if self.task.announced:
+            # A higher rev makes the device drop steps that have not run yet.
+            waiting = any(self._runs(s) for s in self._mine())
+            self.task = replace(self.task, rev=self.task.rev + waiting, title="")
+            self._announce(state="listening")
+        self._end_task("left_out")
 
     def _propose(self, action: m.Action, turn: _Turn, publish: Publish) -> None:
         blocked = self.counters["blocked"]
-        self._consider(action, turn.frame, publish)
+        self._consider(action, turn, publish)
         if self.counters["blocked"] > blocked:
             turn.blocked += 1
         elif action.draws:
@@ -406,16 +433,17 @@ class Worker:
         else:
             turn.inputs += 1
 
-    def _consider(self, action: m.Action, frame: Frame | None, publish: Publish) -> None:
+    def _consider(self, action: m.Action, turn: _Turn, publish: Publish) -> None:
         """Sends an action, keeps it for later, or blocks it."""
         if self.task is None:
             return
-        objection = self._gate.objection(action, frame, self._request())
-        frame = frame or NO_PICTURE
+        objection = self._gate.objection(action, turn.frame, self._request())
+        frame = turn.frame or NO_PICTURE
         if objection is not None:
             self._block(action, *objection)
-        elif any(self._runs(s) and same_step(action, s.action) for s in self._mine()):
+        elif self._repeats(action, turn):
             self.counters["blocked_repeat"] += 1
+            self._go_on = True  # once the first one can be seen
         elif self._gate.must_wait(action, speaking=self._speaking is not None):
             self._gate.queue.append((action, frame))
         else:

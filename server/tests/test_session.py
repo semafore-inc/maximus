@@ -565,3 +565,38 @@ def test_frames_hold_no_copy_after_forgetting():
         assert s.session.frames.latest is None
 
     play(scene, seconds=0)
+
+
+def test_words_that_turn_out_not_to_be_for_us_end_the_request():
+    async def scene(stage):
+        await stage.say(
+            "yes the red", "yes the red ones look great", "yes the red ones look great on you", gap=0.4
+        )
+
+    stage = play(scene, ["wait", "wait", "ignore"])
+    assert stage.session.task is None
+    assert stage.actions == []
+    last = stage.of(m.TASK)[-1]
+    assert (last["state"], last["title"]) == ("listening", "")
+
+
+def test_an_answer_from_an_old_picture_does_not_repeat_a_finished_step():
+    """The model is slow: when it repeats the step, the first one is done, but it had not seen that."""
+
+    async def scene(stage):
+        stage.type("make this a bar")
+        await asyncio.sleep(0.31)
+        stage.session.heard(m.WordUpdate("u2", "and blue", False))
+
+    s = play(scene, [BAR, BAR, "done"], first=0.3, per_piece=0.0)
+    assert s.labels == ["Bar"]
+    assert s.session.counters["blocked_repeat"] == 1
+    assert s.session.task is None or len(s.model.asked) >= 3  # it is asked again with a new picture
+
+
+def test_a_key_may_be_pressed_several_times_in_one_answer():
+    async def scene(stage):
+        stage.type("go down three")
+
+    s = play(scene, ["key down\nkey down\nkey down\ndone"])
+    assert s.labels == ["key", "key", "key"]
