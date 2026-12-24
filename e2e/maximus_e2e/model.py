@@ -152,6 +152,10 @@ def _wanted(said: list[str]) -> list[Move]:
     return [m for m in MOVES if still(m) and not re.search(m.unless, text)]
 
 
+#: An item of the check: ``[a1] click "Bar"``. An older server writes ``a1: click "Bar"``.
+_ITEM = re.compile(r"^\[?(a\d+|goal)(?:\]|:) (.*)$", re.M)
+
+
 class DeskModel(FakeModel):
     """See the module text."""
 
@@ -212,8 +216,7 @@ class DeskModel(FakeModel):
         message = conversation.messages[1]
         before, after = (desktop.seen(p.data) for p in message.parts if isinstance(p, Picture))
         lines = []
-        for line in str(message.parts[-1]).splitlines():
-            item, _, what = line.partition(": ")
+        for item, what in _ITEM.findall(message.text):
             if item == "goal":
                 request = json.loads(what.partition(": ")[2])
                 finished = all(m.done(after) for m in _wanted([request]))
