@@ -1,4 +1,5 @@
 # What the server needs, installed beside the engine's own packages. Versions follow ../requirements.lock.
 semafore>=0.1.1,<0.3
 httpx>=0.28,<1
+websockets>=15,<18
 pyjwt[crypto]>=2.10,<3
