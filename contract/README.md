@@ -238,7 +238,8 @@ place of the WebSocket.
 - `ready_in_s` is a rough number of seconds until the server is ready. `null` means that nobody can say, for example
   because it already takes longer than usual. Show it in whole minutes, never as a countdown of seconds.
 - `ask_again_s` is how long to wait before asking again. Wait up to a fifth longer, at random, so that not all apps ask
-  at once. Without the field, use `Retry-After`, and without that 10 seconds.
+  at once. Without the field, use `Retry-After`, and without that 10 seconds. After `cannot_start`, ask at most once a
+  minute, whatever the answer says.
 - **The app keeps asking for as long as it wants a connection**, however long that takes. These answers never count as a
   failed attempt, make no wait longer, and use up nothing of the time of a day. If the app stops asking, the server may
   stop starting.
