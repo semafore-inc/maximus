@@ -159,7 +159,9 @@ Messages between the server and the device follow the [contract](../contract/REA
 - **`done` needs proof.** It is said only after the person has finished, and only when a picture taken after the last
   step shows it. Pictures that were on their way before the step ended do not count. If no step ran, the check looks at
   the screen as it was and as it is now, and at what the person was told. If a step of that answer was not sent, or a
-  newer one was, its `done` does not count. If the check cannot confirm it, or does not answer, the request ends as
+  newer one was, its `done` does not count. Copying and the like change nothing on the
+  screen. The request then ends once, and the reply names the step and says that the screen shows no change. Such a step
+  is not sent a second time. If the check cannot confirm it, or does not answer, the request ends as
   `failed`.
 - **New words get `listening` at once,** before the model or a picture. After a silence the device shows no screen until
   the server has said something. It claims nothing: the words are not shown, and can still be `ignored`. A noise, "um" or

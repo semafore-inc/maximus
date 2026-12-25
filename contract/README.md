@@ -155,7 +155,9 @@ Sent as semafore-sdk app events.
 ```
 
 `state` is one of `listening`, `working`, `asking`, `done`, `failed`, `ignored`. `done` is sent only after the result was
-checked. `ignored` means the speech was not meant for Maximus; nothing is shown.
+checked. If the last steps ran and changed nothing on the screen, as with copying, that cannot be checked: `done` then
+comes with a `maximus.say` that names them, says that the screen shows no change, and does not claim that they worked.
+`ignored` means the speech was not meant for Maximus; nothing is shown.
 
 `maximus.action`: one proposed step.
 

@@ -16,7 +16,7 @@ from .models import ModelError
 from .prompt import quoted
 from .runtime import Publish
 from .state import State
-from .tasks import Step, describe
+from .tasks import Step, describe, told
 
 log = logging.getLogger("maximus.session")
 
@@ -177,6 +177,9 @@ class Prover(State):
         task, finishing = self.task, self._finishing
         if task is None:
             return
+        waited = bool(
+            self._not_shown()
+        )  # then the whole request is not checked. A picture may come meanwhile
         found = await self._verdicts(steps, goal)
         self.counters["checks"] += 1
         if turn != self._turns or self.task is None or self.task.id != task.id:
@@ -188,7 +191,11 @@ class Prover(State):
         else:
             self._silent_checks = 0
         if goal and finishing is self._finishing and finishing is not None:
-            self._judge_goal((found or {}).get(GOAL, UNSURE), finishing, publish)
+            unseen = self._not_shown()
+            if unseen and all(s.status == "done" for s in unseen):
+                self._end_unseen(unseen, publish)
+            elif unseen or not waited:
+                self._judge_goal((found or {}).get(GOAL, UNSURE), finishing, publish)
         self._pin()
         self._poke()
 
@@ -251,6 +258,17 @@ class Prover(State):
         state = "not finished" if verdict.answer == "no" else "the pictures do not show that it is finished"
         self._briefing.note(f"check: {state}{because}")
         self._go_on = True
+
+    def _end_unseen(self, steps: list[Step], publish: Publish) -> None:
+        """The last steps ran and changed nothing on the screen, so nobody can say whether they worked.
+
+        Asking the model again would not help: it sees the same picture.
+        """
+        if self._way_out.closed:
+            return
+        self.counters["ended_unseen"] += 1
+        did = " and ".join(told(s.action) for s in steps[-3:])
+        self._complete(m.Reply(f"I {did}. The screen shows no change, so please check."), publish)
 
     def _settle(self) -> None:
         """Has the request checked once the person has finished and nothing is left to do."""

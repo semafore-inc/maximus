@@ -16,7 +16,6 @@ from .joining import OneSpeech
 from .leftovers import Leftovers
 from .models import ActionModel
 from .prompt import ACTION_PROMPT
-from .rules import needs_finished_speech
 from .runtime import Options, Runtime
 from .seeing import Frame, Frames, PointerTrail
 from .tasks import Step
@@ -168,21 +167,13 @@ class State(Announcer):
         return max(waits, default=0.0)
 
     def _unseen(self) -> frozenset[str]:
-        """Steps that are still running, or whose effect no picture shows yet.
+        """Steps that are still running, or whose effect no picture shows yet, however long ago they ended.
 
-        A harmless step may be tried again after a while, because a screen that stands still sends no
-        pictures. One that could do harm twice may not.
+        Copying changes nothing on the screen. Neither may a click on a switch, and a second one undoes it.
         """
-        now = self._now()
+        mine = self._mine()
         return frozenset(
-            s.id
-            for s in self._mine()
-            if self._runs(s)
-            or (
-                s.status == "done"
-                and not self._shows(s)
-                and (now < s.ended + self.options.proof - 0.002 or needs_finished_speech(s.action))
-            )
+            s.id for s in mine if self._runs(s) or (s.status == "done" and not self._shows_effect(s))
         )
 
     def _shows(self, step: Step) -> bool:
@@ -193,12 +184,18 @@ class State(Announcer):
             return latest is not None and latest.number > step.after
         return self.frames.seen > step.arrivals
 
+    def _shows_effect(self, step: Step) -> bool:
+        """Whether a newer picture came, and looks different."""
+        before, latest = self.frames.get(step.frame), self.frames.latest
+        if before is None or latest is None or before is latest:
+            return self._shows(step)
+        return self._shows(step) and before.data != latest.data
+
     def _not_shown(self) -> list[Step]:
         """Steps that ran or may have run, and that no picture shows yet."""
         mine = self._mine()
-        return [
-            s for s in mine if s.status in ("done", "unknown") and not s.action.draws and not self._shows(s)
-        ]
+        done = [s for s in mine if s.status == "done" and not s.action.draws and not self._shows_effect(s)]
+        return done + [s for s in mine if s.status == "unknown" and not self._shows(s)]
 
     def _pin(self) -> None:
         mine = [s for s in self._mine() if not s.action.draws]

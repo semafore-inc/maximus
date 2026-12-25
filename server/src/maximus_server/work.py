@@ -174,7 +174,7 @@ class Worker(Prover):
         if self._older_runs():
             return False  # it is held, and planned again if that one ran
         same = [s for s in self._mine() if same_place(action, s.action) and not self._was_dropped(s)]
-        if any(s.status == "done" and s.id in turn.unseen and not self._shows(s) for s in same):
+        if any(s.status == "done" and s.id in turn.unseen and not self._shows_effect(s) for s in same):
             self._wait_for_picture(action)
             return True
         return any(s.id in turn.unseen or (self._runs(s) and not often) for s in same)

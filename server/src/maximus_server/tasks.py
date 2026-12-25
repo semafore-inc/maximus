@@ -88,6 +88,24 @@ def describe(action: Action) -> str:
     return kind
 
 
+def told(action: Action) -> str:
+    """What was done, for the person. Without the text, and without a claim that it worked."""
+    label = quoted(action.target.label) if action.target else quoted(action.app or "")
+    into = f" {label}" if action.target or action.app else ""
+    match action.kind:
+        case "key":
+            return f"pressed {'+'.join(action.keys or ())}"
+        case "type":
+            return f"typed into{into}" if into else "typed"
+        case "open_app":
+            return f"asked to open{into}"
+        case "scroll":
+            return "scrolled"
+        case "drag":
+            return f"dragged{into}"
+    return f"clicked{into}"
+
+
 def same_step(a: Action, b: Action) -> bool:
     """Whether two actions would do the same thing in the same place."""
     if a.kind != b.kind or a.text != b.text or a.keys != b.keys or a.app != b.app:
