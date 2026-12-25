@@ -7,6 +7,7 @@ nothing here edits an earlier message. A shorter conversation is a new one, prep
 from __future__ import annotations
 
 import base64
+import json
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import Literal
@@ -27,9 +28,10 @@ class Picture:
     data: bytes = field(repr=False)
 
     @cached_property
-    def url(self) -> str:
-        """The picture as a data URL, made once."""
-        return f"data:{self.media_type};base64,{base64.b64encode(self.data).decode()}"
+    def json(self) -> bytes:
+        """The picture as a part of an OpenAI chat message. Made once, because it takes milliseconds."""
+        url = json.dumps(f"data:{self.media_type};base64,").encode()[:-1]
+        return b'{"type":"image_url","image_url":{"url":%b%b"}}' % (url, base64.b64encode(self.data))
 
 
 Part = str | Picture

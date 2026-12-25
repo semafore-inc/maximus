@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Mapping
 from contextlib import aclosing
 from typing import Any
 
@@ -62,18 +63,21 @@ class VllmModel:
             )
         return self._http
 
-    def _body(self, conversation: Conversation, max_tokens: int, stream: bool) -> dict[str, Any]:
-        body = {
-            **self._fixed,
-            "messages": as_openai(conversation),
-            "max_tokens": max_tokens,
-            "stream": stream,
-        }
-        return {**body, "stream_options": {"include_usage": True}} if stream else body
+    def _question(
+        self, conversation: Conversation, max_tokens: int, *, stream: bool = True, **more: Any
+    ) -> dict[str, Any]:
+        """What to send, in pieces, so that others get their turn in between."""
+        settings = {**self._fixed, "max_tokens": max_tokens, "stream": stream, **more}
+        if stream:
+            settings = {**settings, "stream_options": {"include_usage": True}}
+        pieces = (json.dumps(settings).encode()[:-1], b',"messages":', *as_openai(conversation), b"}")
+        length = sum(map(len, pieces))
+        headers = {"Content-Type": "application/json", "Content-Length": str(length)}
+        return {"content": _one_by_one(pieces), "headers": headers}
 
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """See :class:`~maximus_server.models.ActionModel`."""
-        async with aclosing(self._answer(self._body(conversation, max_tokens, True))) as pieces:
+        async with aclosing(self._answer(self._question(conversation, max_tokens))) as pieces:
             async for piece in pieces:
                 yield piece
 
@@ -81,10 +85,9 @@ class VllmModel:
         self, conversation: Conversation, *, max_tokens: int, pattern: str
     ) -> AsyncGenerator[str | End, None]:
         """See :class:`~maximus_server.models.TakesPattern`. Without one if the server takes none."""
-        body = self._body(conversation, max_tokens, True)
         refused = False
         if self._patterns:
-            held = {**body, "structured_outputs": {"regex": pattern}}
+            held = self._question(conversation, max_tokens, structured_outputs={"regex": pattern})
             try:
                 async with aclosing(self._answer(held)) as pieces:
                     async for piece in pieces:
@@ -92,19 +95,19 @@ class VllmModel:
                 return
             except _Refused:
                 refused = True
-        async with aclosing(self._answer(body)) as pieces:
+        async with aclosing(self._answer(self._question(conversation, max_tokens))) as pieces:
             async for piece in pieces:
                 if refused and self._patterns:  # the same question works without one
                     self._patterns = False
                     log.warning("the model server takes no patterns. It is asked without them from now on")
                 yield piece
 
-    async def _answer(self, body: Mapping[str, Any]) -> AsyncGenerator[str | End, None]:
+    async def _answer(self, question: Mapping[str, Any]) -> AsyncGenerator[str | End, None]:
         reason: str | None = None
         thought = False
         usage: Mapping[str, Any] = {}
         try:
-            async with self._client().stream("POST", self._url, json=body) as response:
+            async with self._client().stream("POST", self._url, **question) as response:
                 if response.status_code in (400, 422):
                     raise _Refused(f"the model server answered {response.status_code}")
                 if response.status_code != 200:
@@ -131,7 +134,7 @@ class VllmModel:
     async def warm(self, conversation: Conversation) -> None:
         """Asks for a single token, so that the server has read the conversation."""
         try:
-            response = await self._client().post(self._url, json=self._body(conversation, 1, False))
+            response = await self._client().post(self._url, **self._question(conversation, 1, stream=False))
         except httpx.HTTPError as error:
             raise ModelError(f"the model server failed: {type(error).__name__}") from None
         if response.status_code != 200:
@@ -142,6 +145,12 @@ class VllmModel:
         if self._http is not None:
             await self._http.aclose()
             self._http = None
+
+
+async def _one_by_one(pieces: Iterable[bytes]) -> AsyncIterator[bytes]:
+    for piece in pieces:
+        yield piece
+        await asyncio.sleep(0)
 
 
 async def _events(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator
+import json
+from collections.abc import AsyncGenerator, Iterator
 from dataclasses import dataclass
-from typing import Any, Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable
 
-from ..conversation import Conversation, Message, Picture
+from ..conversation import Conversation, Picture
 
 
 class ModelError(RuntimeError):
@@ -52,21 +53,28 @@ class TakesPattern(Protocol):
         ...
 
 
-def as_openai(conversation: Conversation) -> list[dict[str, Any]]:
-    """The conversation as OpenAI chat messages."""
-    return [_message(m) for m in conversation.messages]
+def as_openai(conversation: Conversation) -> Iterator[bytes]:
+    """The conversation as a JSON list of OpenAI chat messages, in pieces. Each picture is one of its own.
 
-
-def _message(message: Message) -> dict[str, Any]:
-    if all(isinstance(p, str) for p in message.parts):
-        return {"role": message.role, "content": message.text}
-    parts = [
-        {"type": "image_url", "image_url": {"url": p.url}}
-        if isinstance(p, Picture)
-        else {"type": "text", "text": p}
-        for p in message.parts
-    ]
-    return {"role": message.role, "content": parts}
+    A question holds many megabytes of pictures, nearly all the same as in the last one. Written at once,
+    they would hold up everybody on the server.
+    """
+    text = "["
+    for number, message in enumerate(conversation.messages):
+        text += f'{"," if number else ""}{{"role":{json.dumps(message.role)},"content":'
+        if all(isinstance(p, str) for p in message.parts):
+            text += json.dumps(message.text) + "}"
+            continue
+        for place, part in enumerate(message.parts):
+            text += "," if place else "["
+            if isinstance(part, Picture):
+                yield text.encode()
+                yield part.json
+                text = ""
+            else:
+                text += json.dumps({"type": "text", "text": part})
+        text += "]}"
+    yield f"{text}]".encode()
 
 
 __all__ = ["ActionModel", "End", "ModelError", "TakesPattern", "as_openai"]
