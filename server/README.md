@@ -166,7 +166,7 @@ Messages between the server and the device follow the [contract](../contract/REA
   step shows it. Pictures that were on their way before the step ended do not count. If no step ran, the check looks at
   the screen as it was and as it is now, and at what the person was told. If a step of that answer was not sent, or a
   newer one was, its `done` does not count. Copying and the like change nothing on the
-  screen. The request then ends once, and the reply names the step and says that the screen shows no change. Such a step
+  screen. The request then ends once, and the reply names the step and says that the screen shows no change, or that no newer picture came. Such a step
   is not sent a second time. If the check cannot confirm it, or does not answer, the request ends as
   `failed`.
 - **New speech gets `listening` at once,** before its first word, the model or a picture. After a silence the device shows

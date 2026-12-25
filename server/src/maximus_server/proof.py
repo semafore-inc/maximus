@@ -281,7 +281,7 @@ class Prover(State):
         self._go_on = True
 
     def _end_unseen(self, steps: list[Step], publish: Publish) -> None:
-        """The last steps ran and changed nothing on the screen, so nobody can say whether they worked.
+        """The last steps ran, and no picture shows a change, so nobody can say whether they worked.
 
         Asking the model again would not help: it sees the same picture.
         """
@@ -289,7 +289,9 @@ class Prover(State):
             return
         self.counters["ended_unseen"] += 1
         did = " and ".join(told(s.action) for s in steps[-3:])
-        self._complete(m.Reply(f"I {did}. The screen shows no change, so please check."), publish)
+        looked = all(map(self._shows, steps))  # otherwise not even that is known
+        seen = "The screen shows no change" if looked else "I could not see whether that worked"
+        self._complete(m.Reply(f"I {did}. {seen}, so please check."), publish)
 
     def _settle(self) -> None:
         """Has the request checked once the person has finished and nothing is left to do."""

@@ -22,14 +22,22 @@ async def still(s, words="copy this", again=False):
         s.show(STILL)
 
 
-@pytest.mark.parametrize("again", [False, True])
-def test_copying_ends_once_and_claims_nothing(again):
+@pytest.mark.parametrize(
+    ("again", "end"),
+    [
+        (False, "I could not see whether that worked, so please check."),
+        (True, "The screen shows no change, so please check."),
+    ],
+)
+def test_copying_ends_once_and_claims_nothing(again, end):
+    """Without a newer picture, not even that nothing has changed."""
+
     async def scene(s):
         await still(s, again=again)
 
     s = play(scene, [f'{COPY}\ndone "Copied."'], seconds=30)
     assert s.states[-1] == ("done", 1)
-    assert s.said == ["I pressed cmd+c. The screen shows no change, so please check."]
+    assert s.said == [f"I pressed cmd+c. {end}"]
     assert len(s.model.asked) == 1
     assert len(s.actions) == 1
     assert s.check_model.asked == []
@@ -66,7 +74,7 @@ def test_only_the_steps_that_changed_nothing_are_named():
             await asyncio.sleep(0.1)
 
     s = play(scene, [f'key cmd+a\n{COPY}\ndone "Copied."'], seconds=10)
-    assert s.said == ["I pressed cmd+c. The screen shows no change, so please check."]
+    assert s.said == ["I pressed cmd+c. I could not see whether that worked, so please check."]
     assert s.states[-1][0] == "done"
 
 
@@ -88,7 +96,7 @@ def test_what_was_typed_is_not_repeated():
         await still(s, "write my number into the field")
 
     s = play(scene, ['type field "Phone" "555 0100"\ndone "Written."'])
-    assert s.said == ['I typed into "Phone". The screen shows no change, so please check.']
+    assert s.said == ['I typed into "Phone". I could not see whether that worked, so please check.']
 
 
 def test_a_step_that_may_have_run_is_not_called_done():
