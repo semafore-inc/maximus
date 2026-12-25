@@ -1,8 +1,8 @@
 #!/bin/sh
 # Puts Maximus in dist/Maximus.app, for trying it on your own Mac.
 #
-# It is not signed with a developer certificate, not notarised and not for sharing. scripts/release.sh makes the app for
-# others. macOS ties a permission to one exact build of this app, so after a rebuild it may ask again.
+# It is not signed with our certificate and not for sharing. scripts/release.sh makes the app for others.
+# macOS ties a permission to one exact build of this app, so after a rebuild it may ask again.
 set -eu
 cd "$(dirname "$0")/.."
 if [ ! -f .core/libmaximus_core.a ]; then

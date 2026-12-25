@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<!-- The download page. scripts/release.sh fills in the names between @ signs and puts the result next to the image.
+     It loads nothing from anywhere else. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download Maximus for Mac</title>
+<style>
+  :root { color-scheme: light dark; --line: color-mix(in srgb, currentColor 18%, transparent); }
+  body { max-width: 40rem; margin: 0 auto; padding: 3rem 1.25rem 4rem; font: 1rem/1.6 -apple-system, system-ui, sans-serif; }
+  h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 .5rem; }
+  h2 { font-size: 1.25rem; margin: 2.5rem 0 .5rem; }
+  .get { display: inline-block; margin: 1rem 0 .25rem; padding: .7rem 1.4rem; border-radius: .6rem; background: #0a5cc2; color: #fff; font-weight: 600; text-decoration: none; }
+  .get:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+  .small { font-size: .9rem; opacity: .8; margin: 0; }
+  .note { border: 1px solid var(--line); border-radius: .6rem; padding: .9rem 1.1rem; margin: 1.5rem 0; }
+  .note p { margin: 0; }
+  li { margin: .5rem 0; }
+  code { font: .875rem/1.5 ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
+  .sum { display: block; border: 1px solid var(--line); border-radius: .4rem; padding: .6rem .8rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Maximus for Mac</h1>
+  <p>Maximus sees your screen, clicks and types for you when you ask it to. It is open source.</p>
+  <a class="get" href="@REPOSITORY@/releases/download/v@VERSION@/Maximus-@VERSION@.dmg">Download Maximus @VERSION@</a>
+  <p class="small">About @SIZE@ MB. For macOS 14 or later, on Apple silicon and Intel.</p>
+
+  <div class="note">
+    <p><strong>Apple has not checked this app.</strong> We do not take part in Apple’s program for developers, so macOS stops Maximus the
+    first time and warns you. The warning is right: macOS cannot tell you who made it. Open it only if you trust us. You can read
+    <a href="@REPOSITORY@">all of its source code</a>.</p>
+  </div>
+
+  <h2>Open it the first time</h2>
+  <p>If you can, <a href="#check">check what you downloaded</a> before you open it.</p>
+  <ol>
+    <li>Open the downloaded file and drag Maximus onto the Applications folder.</li>
+    <li>Open Maximus from your Applications folder. macOS says that it did not open it. Click <strong>Done</strong>.</li>
+    <li>Open System Settings, click <strong>Privacy &amp; Security</strong> and scroll down to Security. Click <strong>Open Anyway</strong>
+      next to the line about Maximus. The button is there for about an hour after you tried to open the app.</li>
+    <li>macOS warns you once more. Click <strong>Open Anyway</strong> or <strong>Open</strong>, and enter your password if macOS asks for it.</li>
+  </ol>
+  <p>After that, Maximus opens like any other app. Apple describes
+    <a href="https://support.apple.com/en-us/102445">the same steps</a>.</p>
+  <p>Nothing else is needed. Never switch off the protection of your Mac for Maximus, and never type a command that somebody gives you to get
+    it open. If macOS says that it is damaged or contains malware, do not open it. If there is no “Open Anyway”, your Mac may belong to
+    a company or a school that does not allow such apps.</p>
+
+  <h2 id="check">Check what you downloaded</h2>
+  <p>This is the SHA-256 checksum of Maximus-@VERSION@.dmg:</p>
+  <code class="sum">@SHA256@</code>
+  <p>Open the app Terminal, type <code>shasum -a 256</code> and a space, drag the downloaded file onto the window and press Return. The number
+    must be the same as here, and the same as on <a href="@REPOSITORY@/releases/tag/v@VERSION@">GitHub</a>. If a single letter differs,
+    throw the file away and tell us.</p>
+  <p>The same number shows that you have the file that we published. It does not show that anybody else has checked the app.</p>
+
+  <h2>Updates</h2>
+  <p>Maximus looks for a new version once a day and installs it when you say so. It accepts only versions that carry our own
+    signature. You can turn this off in its settings.</p>
+</main>
+</body>
+</html>

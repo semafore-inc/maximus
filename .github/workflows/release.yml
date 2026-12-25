@@ -1,12 +1,19 @@
 name: release
 
-# A tag such as v0.1.0 builds, signs and notarises the app and leaves a draft release for a person to publish.
-# Everything else only makes an unsigned image, to show that it still works. No keys are used for that.
+# A tag such as v0.1.0 builds and signs the app and leaves a draft release for a person to publish. It needs nothing from
+# Apple, only our own two keys. Everything else makes a trial copy, to show that it still works. No keys are used for that.
 on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: [mac/App/**, mac/scripts/**, mac/VERSION, mac/Package.*, core/Cargo.*, .github/workflows/release.yml]
+    paths:
+      - mac/App/**
+      - mac/scripts/**
+      - mac/Sources/MaximusUpdate/**
+      - mac/VERSION
+      - mac/Package.*
+      - core/Cargo.*
+      - .github/workflows/release.yml
   workflow_dispatch:
 
 permissions:
@@ -44,6 +51,11 @@ jobs:
           rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update \
             --target aarch64-apple-darwin,x86_64-apple-darwin
           rustup default "$RUST_VERSION"
+      # Checked against Package.resolved. The tests update a small app for real.
+      - name: Get Sparkle's tools
+        run: |
+          mkdir -p .core && touch .core/libmaximus_core.a
+          swift package resolve --force-resolved-versions
       - name: Test the scripts
         run: python3 -m unittest discover scripts/tests
       - name: Build for Apple silicon and Intel
@@ -51,7 +63,7 @@ jobs:
         env:
           # Stops here, and not after the approval, if the app could not connect to a server.
           MAXIMUS_REQUIRE_SIGNED: ${{ github.ref_type == 'tag' && '1' || '' }}
-      - name: Make an unsigned image
+      - name: Make a trial copy
         if: github.ref_type != 'tag'
         run: scripts/release.sh finish
       # An artifact does not keep links and rights, and the app needs both.
@@ -59,18 +71,33 @@ jobs:
         run: tar -C dist/release -cf dist/app.tar Maximus.app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ github.ref_type == 'tag' && 'app' || 'unsigned-image' }}
+          name: ${{ github.ref_type == 'tag' && 'app' || 'trial-copy' }}
           path: ${{ github.ref_type == 'tag' && 'mac/dist/app.tar' || 'mac/dist/release/*.dmg*' }}
           if-no-files-found: error
           retention-days: 7
 
+  # macOS guards the app's libraries in another way there, and Rosetta cannot stand in for it.
+  intel:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get Sparkle's tools
+        run: |
+          mkdir -p .core && touch .core/libmaximus_core.a
+          swift package resolve --force-resolved-versions
+      - name: Sign and update a small app on an Intel Mac
+        run: python3 -m unittest discover scripts/tests
+
   # The only job with keys. It runs this repository's scripts, Apple's tools and Sparkle's, and builds nothing.
   sign:
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [build, intel]
     runs-on: macos-26
-    timeout-minutes: 150
-    # Set this environment up so that a person has to approve each run. See mac/RELEASING.md.
+    timeout-minutes: 30
+    # scripts/release/keys.sh makes this environment. A person has to approve each run. See mac/RELEASING.md.
     environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,24 +112,20 @@ jobs:
         with:
           name: app
           path: mac/dist
-      # Only the app itself is taken out. Anything else in there would otherwise end up in the release, unsigned.
+      # Only the app itself is taken out. Anything else in there would otherwise end up in the release.
       - name: Unwrap the app
         run: |
           mkdir -p dist/release dist/unwrapped
           tar -C dist/unwrapped -xf dist/app.tar Maximus.app
           mv dist/unwrapped/Maximus.app dist/release/
-      - name: Sign, notarise and pack
+      - name: Sign and pack
         run: scripts/release.sh finish
         env:
           MAXIMUS_REQUIRE_SIGNED: "1"
           MAXIMUS_TAG: ${{ github.ref_name }}
-          MAXIMUS_CERTIFICATE_P12: ${{ secrets.MAXIMUS_CERTIFICATE_P12 }}
-          MAXIMUS_CERTIFICATE_PASSWORD: ${{ secrets.MAXIMUS_CERTIFICATE_PASSWORD }}
-          MAXIMUS_NOTARY_KEY: ${{ secrets.MAXIMUS_NOTARY_KEY }}
+          MAXIMUS_SIGNING_P12: ${{ secrets.MAXIMUS_SIGNING_P12 }}
+          MAXIMUS_SIGNING_PASSWORD: ${{ secrets.MAXIMUS_SIGNING_PASSWORD }}
           MAXIMUS_UPDATE_KEY: ${{ secrets.MAXIMUS_UPDATE_KEY }}
-          MAXIMUS_NOTARY_KEY_ID: ${{ vars.MAXIMUS_NOTARY_KEY_ID }}
-          MAXIMUS_NOTARY_ISSUER: ${{ vars.MAXIMUS_NOTARY_ISSUER }}
-          MAXIMUS_UPDATE_PUBLIC_KEY: ${{ vars.MAXIMUS_UPDATE_PUBLIC_KEY }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
@@ -110,6 +133,7 @@ jobs:
             mac/dist/release/*.dmg
             mac/dist/release/*.sha256
             mac/dist/release/appcast.xml
+            mac/dist/release/download.html
           if-no-files-found: error
           retention-days: 7
 

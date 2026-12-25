@@ -47,8 +47,8 @@ practice window's code cannot even name the type, because it does not depend on 
 
 ## What the app may do
 
-One entitlement, `com.apple.security.device.audio-input`: without it, macOS blocks the microphone in a signed app, and people could not talk to
-Maximus. Seeing the screen and clicking need no entitlement, only the person's yes in System Settings. [RELEASING.md](RELEASING.md) lists the words
+It has two entitlements. Without `com.apple.security.device.audio-input`, macOS blocks the microphone in the released app, and people could not talk to
+Maximus. The other one lets it load Sparkle, and a stricter rule of our own takes its place. Seeing the screen and clicking need no entitlement, only the person's yes in System Settings. [RELEASING.md](RELEASING.md) lists the words
 that people see, and what is left out on purpose.
 
 ## Setup
