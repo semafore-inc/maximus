@@ -187,3 +187,41 @@ async def session(seed, *, pauses):
 def test_what_must_hold_in_every_session_with_the_live_view(pauses):
     found = {seed: wrong for seed in range(200) if (wrong := run_virtual(session(seed, pauses=pauses)))}
     assert found == {}
+
+
+def test_a_watch_over_a_real_connection():
+    watches_for(5)
+
+
+def watches_for(seconds):
+    server, model = serve(['wait "the download is finished"'] * 2 + ['done "It is finished."'], checks=[YES])
+
+    async def scene(url):
+        async with device(url, make=LiveDevice) as d:
+            await d.until(m.READY)
+            d.look("live")
+            d.show()
+            d.type("tell me when the download is finished")
+            await d.until(m.TASK)
+            await asyncio.sleep(seconds / 2)
+            d.show()
+            await asyncio.sleep(seconds / 2)
+            waiting = d.of(m.TASK)
+            assert d.of(m.SAY) == []
+            d.show()
+            begin = d.now()
+            said = await d.until(m.SAY)
+            took = d.now() - begin
+            async with asyncio.timeout(3):
+                while d.of(m.TASK)[-1]["state"] == "working":  # noqa: ASYNC110
+                    await asyncio.sleep(0.01)
+            return waiting, said, took, d.of(m.TASK)[-1]["state"]
+
+    with server as url:
+        waiting, said, took, end = asyncio.run(scene(url))
+    assert waiting[-1]["title"] == "Waiting: the download is finished"
+    assert {t["state"] for t in waiting[1:]} <= {"working"}
+    assert [x["text"] for x in said] == ["It is finished."]
+    assert took < 2000
+    assert end == "done"
+    assert len(model.asked) == 3
