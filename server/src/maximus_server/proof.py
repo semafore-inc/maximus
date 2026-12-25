@@ -1,7 +1,8 @@
 """The end of a request: what a step's result means, the check of what was done, and how it is closed.
 
 ``done`` is never taken from the model alone. A second question about the pictures must confirm it. If nobody
-answers that, the request ends as ``failed``.
+can tell whether the last step worked, the person is told what was done and asked to check. If the pictures
+say no, or if there was no step, the request ends as ``failed``.
 """
 
 from __future__ import annotations
@@ -91,7 +92,7 @@ class Prover(State):
             return None
         now = self._now()
         wait = max((s.ended + self.options.proof - now for s in self._not_shown()), default=0.0)
-        return done, goal, max(0.0, wait if goal else self._until_seen(now))
+        return done, goal, max(0.0, wait if goal else self._until_seen(now), self._until_newer())
 
     def _check_must_wait(self) -> bool:
         """Whether the model server has something more important to do."""
@@ -191,6 +192,7 @@ class Prover(State):
             return
         # Then the whole request is not checked. A picture may come meanwhile.
         waited = bool(self._not_shown())
+        saw = self.frames.seen
         looking = self._looking = asyncio.ensure_future(self._verdicts(steps, goal))
         try:
             found = await looking
@@ -206,7 +208,7 @@ class Prover(State):
         if turn != self._turns or self.task is None or self.task.id != task.id:
             return
         for step in steps:
-            self._judge_step(step, (found or {}).get(step.short, UNSURE))
+            self._judge_step(step, (found or {}).get(step.short, UNSURE), saw)
         if found is None:
             self._no_answer(publish)
         else:
@@ -216,7 +218,7 @@ class Prover(State):
             if unseen and all(s.status == "done" for s in unseen):
                 self._end_unseen(unseen, publish)
             elif unseen or not waited:
-                self._judge_goal((found or {}).get(GOAL, UNSURE), finishing, publish)
+                self._judge_goal((found or {}).get(GOAL, UNSURE), finishing, publish, saw)
         self._pin()
         self._poke()
 
@@ -230,9 +232,12 @@ class Prover(State):
         last = self._finishing.shown if self._finishing is not None else ""
         return (*self._said, *drawn, *((last,) if last else ()))
 
-    def _judge_step(self, step: Step, verdict: Verdict) -> None:
+    def _judge_step(self, step: Step, verdict: Verdict, saw: int) -> None:
         now = self.steps.get(step.id)
         if now is None or now.status != step.status:
+            return
+        if verdict.answer != "yes" and self._has_time(now):
+            self._wait_for_newer(saw)
             return
         self.steps = {**self.steps, step.id: replace(now, verdict=verdict.answer)}
         self.log.add("checked", step.task, step.rev, step=step.short, answer=verdict.answer)
@@ -264,11 +269,14 @@ class Prover(State):
         """More was said. It may be for somebody else, and then the request is finished after all."""
         self._finishing, self._was_done = None, self._finishing or self._was_done
 
-    def _judge_goal(self, verdict: Verdict, reply: m.Reply, publish: Publish) -> None:
+    def _judge_goal(self, verdict: Verdict, reply: m.Reply, publish: Publish, saw: int) -> None:
         if self.task is None or self._way_out.closed:
             return  # the end of a sentence went missing meanwhile. What the person says next is checked again
         if verdict.answer == "yes":
             self._complete(reply, publish)
+            return
+        if self._may_still_show():
+            self._wait_for_newer(saw)
             return
         self.task = replace(self.task, failed_checks=self.task.failed_checks + 1)
         self._finishing = None
@@ -281,7 +289,7 @@ class Prover(State):
         self._go_on = True
 
     def _end_unseen(self, steps: list[Step], publish: Publish) -> None:
-        """The last steps ran, and no picture shows a change, so nobody can say whether they worked.
+        """The last steps ran, and no picture shows whether they worked.
 
         Asking the model again would not help: it sees the same picture.
         """
@@ -289,14 +297,19 @@ class Prover(State):
             return
         self.counters["ended_unseen"] += 1
         did = " and ".join(told(s.action) for s in steps[-3:])
-        looked = all(map(self._shows, steps))  # otherwise not even that is known
-        seen = "The screen shows no change" if looked else "I could not see whether that worked"
+        if all(map(self._shows_effect, steps)):
+            seen = "I cannot tell whether that worked"
+        elif all(map(self._shows, steps)):
+            seen = "The screen shows no change"
+        else:
+            seen = "I could not see whether that worked"
         self._complete(m.Reply(f"I {did}. {seen}, so please check."), publish)
 
     def _settle(self) -> None:
         """Has the request checked once the person has finished and nothing is left to do."""
         if self._failure is not None and not self._speaking:
-            self._give_up(self._failure, self.runtime.publish)
+            text, about_step = self._failure
+            self._give_up(text, self.runtime.publish, about_step=about_step)
         if self._finishing is not None and not self._speaking and self.task is not None:
             self._maybe_check()
 
@@ -305,20 +318,42 @@ class Prover(State):
         self._announce(publish, state="done")
         self._end_task("done")
 
-    def _give_up(self, text: str, publish: Publish) -> None:
-        """Fails, unless the person has just said something that the model has not read yet."""
+    def _give_up(self, text: str, publish: Publish, *, about_step: bool = True) -> None:
+        """Fails, unless the person has just said something that the model has not read yet.
+
+        A step that has just run gets its time first. If nobody can tell whether it worked, the person hears
+        that, and no ``failed``: they would do it again. ``about_step`` is false if the reason is another one.
+        """
         task = self.task
         if task is not None and self._briefing.has_new_text(self._transcript, task.utterances):
             self.task = replace(task, failed_checks=0, setbacks=0, misses=0)
             self._errors = 0
             self._failure = None
             return
-        self._fail(text, publish)
+        if about_step and self._may_still_show():
+            self._ask_with_newer()
+            return
+        last = self._last_ended()
+        if about_step and last is not None and self._may_have_worked(last) and not self._speaking:
+            self._end_unseen([last], publish)
+            return
+        self._fail(text, publish, about_step=about_step)
 
-    def _fail(self, text: str, publish: Publish) -> None:
+    def _ask_with_newer(self) -> None:
+        """Asks the model again once there is more to see, or the last step has had its time."""
+        self._wait_for_newer(self._asked_with)
+        self._failure = None
+        self._go_on = True
+
+    def _may_have_worked(self, step: Step) -> bool:
+        """Whether a step ran and nobody can say what came of it. Doing a scroll again would hurt nobody."""
+        unclear = step.verdict in (None, "unsure") and step.action.kind != "scroll"
+        return step.status == "done" and unclear and not self._way_out.closed
+
+    def _fail(self, text: str, publish: Publish, *, about_step: bool = False) -> None:
         if self._speaking:
             # What the person is still saying may change everything, and nothing is closed before its end.
-            self._failure = text
+            self._failure = (text, about_step)
             self._go_on = False
             self._last_end = "wait"
             return
@@ -344,6 +379,7 @@ class Prover(State):
         """Nothing of a request that is over may count for the next one."""
         self._finishing = self._was_done = None
         self._failure = None
+        self._saw_too_early = None
         self._alone = self._blind = self._silent_checks = 0
         self._said = ()
         self._told_no = False

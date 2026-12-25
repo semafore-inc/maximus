@@ -218,7 +218,11 @@ class Watcher(Reader):
     def _watch_is_over(self) -> None:
         minutes = max(1, round(self.options.watch / 60))
         time = f"{minutes} minute{'' if minutes == 1 else 's'}"
-        self._give_up(f"I have stopped watching after {time}. I did not see it happen.", self.runtime.publish)
+        self._give_up(
+            f"I have stopped watching after {time}. I did not see it happen.",
+            self.runtime.publish,
+            about_step=False,
+        )
 
     async def _pieces(self) -> AsyncGenerator[str | End, None]:
         with self._traffic.look() if self._look is not None else self._traffic.question():
@@ -296,7 +300,7 @@ class Watcher(Reader):
             live = view.view == m.LIVE and self.options.watch > 0
             self._use_prompt(ACTION_PROMPT + LIVE_RULE if live else ACTION_PROMPT)
         if view.view == m.REQUEST and self._watch is not None:
-            self._give_up(NO_LIVE_VIEW, self.runtime.publish)
+            self._give_up(NO_LIVE_VIEW, self.runtime.publish, about_step=False)
 
     def _use_prompt(self, prompt: str) -> None:
         if prompt != self._prompt:

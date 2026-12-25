@@ -80,6 +80,9 @@ class Erratic(Stage):
             and data["state"] == "done"
             and is_new
             and len(self.steps_sent()) not in self.yes_at
+            and not (
+                self.said and self.said[-1].endswith("I cannot tell whether that worked, so please check.")
+            )
         ):
             self.wrong.append("done, but no check said so since the last step")
         self.events.append((asyncio.get_running_loop().time(), topic, data))

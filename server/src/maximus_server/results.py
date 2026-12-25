@@ -164,4 +164,4 @@ class Results(Worker):
         """Ends the request, and with it every step on the device. The person decides about them."""
         did = " and ".join(told(s.action) for s in steps[-3:])
         text = f"I do not know whether I {did}. Please have a look, and tell me if I should do it again."
-        self._give_up(text, self.runtime.publish)
+        self._give_up(text, self.runtime.publish, about_step=False)

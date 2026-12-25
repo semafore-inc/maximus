@@ -87,6 +87,8 @@ class State(Announcer):
         self._open: dict[str, float] = {}  # utterances that are still being said, and when each last grew
         self._speech = OneSpeech()
         self._ready: frozenset[str] = frozenset()  # utterances with words worth asking about now
+        self._asked_with = 0  # the newest picture when the model was asked last
+        self._saw_too_early: int | None = None  # the newest picture then, see :meth:`_wait_for_newer`
         self._blind = 0  # times that a step was proposed again before a picture showed it
         self._go_on = False
         self._last_words = 0.0
@@ -100,7 +102,7 @@ class State(Announcer):
         self._gate = Gate()
         self._finishing: m.Reply | None = None
         self._was_done: m.Reply | None = None  # until it is clear whether newer words were for us
-        self._failure: str | None = None  # said once the person has finished speaking
+        self._failure: tuple[str, bool] | None = None  # said once the person has finished speaking
         self._alone = 0  # questions to the model since the person last said something
         self._errors = 0
         self._check_timer: asyncio.TimerHandle | None = None
@@ -178,6 +180,37 @@ class State(Announcer):
             and not (s.action.draws or self._shows(s) or (typed and s.action.kind != "type"))
         ]
         return max(waits, default=0.0)
+
+    def _has_time(self, step: Step) -> bool:
+        """Whether this step has just run, and nobody has seen it work yet.
+
+        The program may take a moment to react. So a picture without the effect proves nothing until then.
+        """
+        just_ran = step.status == "done" and self._now() < step.ended + self.options.proof - 0.002
+        return just_ran and step.verdict != "yes" and not step.action.draws
+
+    def _may_still_show(self) -> bool:
+        """Whether a later picture may show what the last step did."""
+        last = self._last_ended()
+        return last is not None and last.status == "done" and any(map(self._has_time, self._mine()))
+
+    def _last_ended(self) -> Step | None:
+        """The step whose result came last."""
+        ended = [s for s in self._mine() if s.ended and not s.action.draws]
+        return max(reversed(ended), key=lambda s: s.ended, default=None)  # the later one of two at once
+
+    def _wait_for_newer(self, seen: int) -> None:
+        """What was decided with the picture ``seen`` came too early. The next picture or the time decides."""
+        self._saw_too_early = max(seen, self._saw_too_early or 0)
+
+    def _until_newer(self) -> float:
+        """Seconds until it makes sense to look again."""
+        if self._saw_too_early is None or self.frames.seen > self._saw_too_early:
+            return 0.0
+        now = self._now()
+        return max(
+            (s.ended + self.options.proof - now for s in self._mine() if self._has_time(s)), default=0.0
+        )
 
     def _unseen(self) -> frozenset[str]:
         """Steps that are still running, or whose effect no picture shows yet, however long ago they ended.
