@@ -179,7 +179,8 @@ is the name that the model server has to know the model by. If it is another one
 | `temperature` | Leave it at 0, so that the same screen gives the same step |
 | `places` | `thousandths` of the picture, or `pixels`. A model that misses everything probably needs the other one |
 | `held` | `true` lets vLLM allow only [the line format](LINE_FORMAT.md) while the model writes |
-| `tested_with` | For the comparison only. The live server never uses it |
+| `providers` | Who is asked there, the first choice first, if not who it was tested with |
+| `tested_with` | The service, provider and thinking of the comparison. The live server uses them only if [you choose a hosted model](#a-hosted-model) |
 
 A mistake in the file stops the start with a sentence that says what is wrong. Then
 [play the same cases](bench/README.md#quality-first-behind-a-hosted-service) as for all the others, with the same file:
@@ -188,8 +189,47 @@ A mistake in the file stops the start with a sentence that says what is wrong. T
 .venv/bin/python -m bench run --hosted --file deploy/models/NAME.json --limit 1 --out bench/results/hosted/NAME.jsonl
 ```
 
-**A hosted service is only for that test,** which has made-up screens. The live server never turns to one by itself, not
-even when your own model server is down, because it would send your screen to somebody you did not choose.
+**The live server never turns to a hosted service by itself,** not even when your own model server is down, because it
+would send your screen to somebody you did not choose. It also refuses the address of a known one in `MAXIMUS_MODEL_URL`
+alone. You choose one with a setting of its own:
+
+## A hosted model
+
+> **Your words and the pictures of your screen go to the service, and each request costs money there.** So far this was
+> only tried against a made-up service.
+
+Without a GPU, the model can run at a hosted service. [OpenRouter](https://openrouter.ai) is the first. On your own Mac:
+
+1. At the service, make a key **with a limit for a day**, and turn on "ZDR only" in the privacy settings of the account.
+2. Run `server/try-hosted.sh` and paste the key. Nothing of it is shown or stored.
+3. In the app's Settings, choose "This Mac" at "Maximus runs on", and turn on "Use my real screen, microphone and input".
+4. Type a request in the bar. Speech does not work yet.
+5. End it with Control+C, or with `server/try-hosted.sh stop` from another window. Its log says how fast each answer was
+   and what it did cost.
+
+**All tries together may cost 4.80 USD.** `MAXIMUS_MODEL_USD_IN_ALL` changes that. What was spent stands in
+`~/.local/state/maximus/spent.json`, so the limit also holds after a new start.
+
+To run it in another way (not with `compose.yaml`, which is for a model of your own), set `MAXIMUS_MODEL_SERVICE=openrouter`, `MAXIMUS_MODEL_FILE` and the key. To go back to a model
+of your own, leave out `MAXIMUS_MODEL_SERVICE` and set `MAXIMUS_MODEL_URL`.
+
+- **Two providers.** `MAXIMUS_MODEL_PROVIDER` can name several, with commas, the first choice first. After a fault, such as
+  an empty answer, the next question goes to the next one, and the first is tried again after a minute. An answer that broke
+  off after it had begun is never repeated elsewhere: the server goes on from there at the same provider.
+- **Privacy.** Each question names one provider and forbids any other. It demands that nothing is kept (`zdr`) and that
+  nothing is used for training (`data_collection: deny`). If the provider cannot do that, the service refuses the
+  question, and the server says so. If the answer names another provider all the same, the server asks nothing more. What the
+  service promises is still a promise. OpenRouter also counts providers as `zdr` that keep what their safety filter
+  finds, unless the account is set to "ZDR only". And it looks for pictures of child abuse itself, and may keep those.
+- **Costs.** Before each question, the most that it can cost is set aside, and written down if there is a file. If that
+  does not fit into the limit for the day, the session or all together, it is not asked, and the app says why. Afterwards, what the service reports counts. If it reports
+  nothing, all that was set aside does. The day begins at midnight UTC. Without a file, the server reads at its start, and
+  about once an hour, what the key has spent today, so a new start does not begin at zero. Several servers with one key can go over the limit
+  together. **The limit of the key at the service is the one that always holds.**
+- **Nothing is sent while nobody asks for anything.** Pictures are not read ahead, unless you set
+  `MAXIMUS_READ_AHEAD=yes` and pay for each. "Tell me when ..." does ask again and again while the screen changes.
+- **Failures.** A question that failed is asked again a few times, and never the steps that were already sent. After a
+  refused key, or when the money is used up, nothing is asked again, and the request ends with the reason.
 
 The other keys in these files are for [running the model](deploy/README.md).
 
@@ -274,10 +314,16 @@ docker build -t maximus-server .
 | `MAXIMUS_MODEL_FILE` | What is special about that model: [a file](#another-model). Its name is the model's name, unless `MAXIMUS_MODEL` is set |
 | `MAXIMUS_MODEL_URL` | The address of its server, ending in `/v1` |
 | `MAXIMUS_MODEL_KEY` | The key for that server, if it has one |
+| `MAXIMUS_MODEL_KEY_FILE` | A file with that key instead, for platforms that give secrets as files |
+| `MAXIMUS_MODEL_SERVICE` | `openrouter` if the model runs there: [a hosted model](#a-hosted-model). It needs `MAXIMUS_MODEL_FILE` and a key. The next six belong to it |
+| `MAXIMUS_MODEL_PROVIDER`, `MAXIMUS_MODEL_THINKING` | Who runs the model there, such as `deepinfra/fp8`, or several with commas, and how much it thinks: `none`, `minimal`, `low` and so on. Default: `providers` and `tested_with` in the model's file, as well as for `MAXIMUS_MODEL` |
+| `MAXIMUS_MODEL_USD_PER_DAY`, `MAXIMUS_MODEL_USD_PER_SESSION` | The most that may be spent. Default: `5` and `2` |
+| `MAXIMUS_MODEL_USD_IN_ALL` | The most that may ever be spent. It needs the file. Default: no limit |
+| `MAXIMUS_MODEL_SPENT_FILE` | A file that remembers what was spent today and in all |
 | `MAXIMUS_CHECK_MODEL` | Another model for the check after each step. Without it, the action model checks |
 | `MAXIMUS_CHECK_MODEL_FILE` | The same kind of file for that model |
 | `MAXIMUS_CHECK_MODEL_URL`, `MAXIMUS_CHECK_MODEL_KEY` | Where that model is |
-| `MAXIMUS_READ_AHEAD` | `no` does without reading the newest picture before words come. Default: `yes` |
+| `MAXIMUS_READ_AHEAD` | `no` does without reading the newest picture before words come. Default: `yes`, and `no` with a hosted model |
 | `MAXIMUS_WATCH_MINUTES` | How long "tell me when ..." watches the screen, in minutes. `0` does not watch. Default: `30`. The model is asked again up to every 2 to 10 seconds while the screen changes |
 | `MAXIMUS_TOKEN` | What each connection must bring. Required on every address but `127.0.0.1`. At least 24 letters, digits, `-`, `.`, `_` or `~` |
 | `MAXIMUS_SPEECH_URL` | The address of your speech recogniser, ending in `/v1`. Without it, people can only type |

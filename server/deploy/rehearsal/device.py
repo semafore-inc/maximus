@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import struct
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -13,7 +14,8 @@ from semafore.client import AgentConnection, connect_agent
 from maximus_server import messages as m
 
 NEEDS = ("text.control", "app.events", "video.input")
-PICTURE = b"\x89PNG\r\n\x1a\n picture"
+#: Only the start of a picture, but with a size: some models give places in pixels.
+PICTURE = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", 1280, 800) + b"\x08\x02\x00\x00\x00 picture"
 
 
 class Device:

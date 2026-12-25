@@ -5,19 +5,25 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import getpass
 import logging
 import os
 import sys
+from collections.abc import Mapping
 
 from . import door
 from .app import MaximusAgent, build_agent
 from .demo import demo_model
-from .models.making import model_from
+from .models import ModelError
+from .models.hosted import HostedModel
+from .models.making import HostedInPixels, hosted_from, model_from
+from .models.places import InPixelsHeld
 from .models.profile import DEFAULT, read_profile
+from .models.vllm import VllmModel
 from .newer import NeedsNewerSemafore
 from .recognisers import recogniser_from
 from .runtime import Options
-from .settings import BadSettings, Door, Settings, SpeechSettings, is_only_here
+from .settings import BadSettings, Door, Hosted, Settings, SpeechSettings, is_only_here
 from .speech import LiveSpeech, SpeechSource, transcriber_of
 
 PORT = 8765
@@ -39,10 +45,53 @@ def speech_from(settings: SpeechSettings | None) -> SpeechSource | None:
         return None
 
 
+def action_model(settings: Settings) -> VllmModel | InPixelsHeld | HostedModel | HostedInPixels:
+    """The model for these settings: on a machine of our own, or at a service."""
+    profile = read_profile(settings.model_file) if settings.model_file else DEFAULT
+    if settings.hosted is None:
+        return model_from(profile, settings.model, settings.model_url, api_key=settings.model_key)
+    key = settings.model_key or ""
+    return hosted_from(profile, settings.hosted, settings.model_url, key, reads_ahead=settings.read_ahead)
+
+
+def _with_key(env: Mapping[str, str]) -> Mapping[str, str]:
+    """Asks for the key of the model server, unless it is set. So no list of programs shows it."""
+    if any(env.get(f"MAXIMUS_MODEL_KEY{end}", "").strip() for end in ("", "_FILE")):
+        return env
+    ask = "The key of the service (nothing is shown while you paste it): "
+    key = getpass.getpass(ask) if sys.stdin.isatty() else sys.stdin.readline()
+    return {**env, "MAXIMUS_MODEL_KEY": key.strip()}
+
+
+def _tell_about(hosted: Hosted, model: HostedModel | HostedInPixels) -> None:
+    """Who gets the pictures, and what may be spent."""
+    asked = model.hosted if isinstance(model, HostedInPixels) else model
+    limits = f"{hosted.usd_per_day:g} USD a day, {hosted.usd_per_session:g} a session"
+    if hosted.usd_in_all is not None:
+        limits += f", {hosted.usd_in_all:g} in all, of which {asked.spending.in_all:.4f} are spent"
+    log.warning("pictures of the screen go to a hosted service: %s", hosted.service)
+    log.info("asked there: %s. Limits: %s", ", then ".join(asked.service.rules.providers), limits)
+
+
+async def _look_at_service(settings: Settings) -> None:
+    """Before the start: whether the key is good, and what the model costs. Asks no question."""
+    model = action_model(settings)
+    if settings.hosted is None or not isinstance(model, HostedModel | HostedInPixels):
+        return
+    _tell_about(settings.hosted, model)
+    try:
+        await model.check()
+    except ModelError as error:
+        if not error.again:
+            raise BadSettings(error.tell or str(error)) from None
+        log.warning("the model service does not answer yet: %s", error)
+    finally:
+        await model.close()
+
+
 def agent_from(settings: Settings, speech: SpeechSource | None = None) -> MaximusAgent:
     """The agent for these settings."""
-    profile = read_profile(settings.model_file) if settings.model_file else DEFAULT
-    model = model_from(profile, settings.model, settings.model_url, api_key=settings.model_key)
+    model = action_model(settings)
     check = None
     if settings.check_model and settings.check_model_url:
         special = read_profile(settings.check_model_file) if settings.check_model_file else DEFAULT
@@ -59,6 +108,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--demo", action="store_true", help="use a stand-in instead of a model")
     parser.add_argument("--host", help="default: SEMAFORE_HOST, or 127.0.0.1")
     parser.add_argument("--port", type=int, help="default: PORT, or 8765")
+    parser.add_argument("--ask-for-key", action="store_true", help="ask for the key of the model server")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -67,12 +117,17 @@ def main(argv: list[str] | None = None) -> int:
         port = args.port if args.port is not None else _port(os.environ.get("PORT", ""))
         entry = Door.from_env(os.environ)
         door.check(host, entry)
-        settings = None if args.demo else Settings.from_env(os.environ)
+        env = _with_key(os.environ) if args.ask_for_key else os.environ
+        settings = None if args.demo else Settings.from_env(env)
         speech = speech_from(SpeechSettings.from_env(os.environ))
         agent = agent_from(settings, speech) if settings else build_agent(demo_model(), speech=speech)
+        if settings is not None and settings.hosted is not None:
+            asyncio.run(_look_at_service(settings))
     except BadSettings as bad:
         print(f"maximus-server: {bad}", file=sys.stderr)
         return 2
+    except KeyboardInterrupt:  # instead of a key
+        return 130
     if entry.allow_everyone and not is_only_here(host):
         log.warning("everybody who can reach this server can use it")
     with contextlib.suppress(KeyboardInterrupt):

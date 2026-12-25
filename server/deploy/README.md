@@ -27,6 +27,17 @@ python3 server/deploy/release.py                     # puts the app together and
 python3 server/deploy/release.py --deploy-and-pay    # deploys it, and rents a GPU while it runs
 ```
 
+**Without a GPU,** the model can run at a hosted service instead. The image then has no vLLM and no weights:
+
+```bash
+python3 server/deploy/release.py --service openrouter --usd-per-day 5 --usd-per-session 2
+```
+
+The key is a secret of the platform with the name `model-key`. It is never in the image, in `app.json` or in a log. The limits
+count for each copy, and there are two for a while during a deployment. For the first deployment, `release.py` says how to add it. Leave out `--service` to go back to a GPU. Read
+[what goes to the service](PRIVACY.md#with-a-hosted-model) first. While a copy holds a secret, Semafore keeps back all of its
+output, so the speeds and costs in the log can only be read when the server runs somewhere else.
+
 The deployment waits until a copy is ready. With `--warm 1`, the default, that copy and its GPU stay until you delete
 the app or deploy again with `--warm 0`. After that, a GPU is rented only from the first session until a while after the
 last, and the first person waits for a cold start. `--model` takes another file of `models/`, and `--places` sets how
@@ -62,7 +73,8 @@ docker compose up --build
 | `MAXIMUS_HOSTED_MODEL` | A file of `models/`, or `demo` for none |
 | `MAXIMUS_WEIGHTS` | The folder with the files of the model |
 | `MAXIMUS_PLACES` | Sessions at once. Default: 8, a guess until it is measured |
-| `MAXIMUS_SLOW_SECONDS` | Nobody new gets in while answers take longer than this to begin. Default: 0.8 |
+| `MAXIMUS_SLOW_SECONDS` | Nobody new gets in while answers take longer than this to begin. Default: 0.8, and 60 with a hosted model |
+| `MAXIMUS_MODEL_SERVICE`, `MAXIMUS_MODEL_...`, `MAXIMUS_READ_AHEAD` | [A hosted model](../SELF_HOSTING.md#a-hosted-model) instead of vLLM. `MAXIMUS_HOSTED_MODEL` still names the file, which says how to ask it |
 | `MAXIMUS_STOP_SECONDS` | From the signal to stop until the end. Default: 4.5, because Semafore gives 5 |
 | `MAXIMUS_IDLE_SECONDS` | A session in which neither side says anything ends after this. Default: 600. On Semafore, `app.json` sets it |
 | `MAXIMUS_REST_MINUTES` | Who has had no open request for this long makes room when every place is taken. Default: 30 |

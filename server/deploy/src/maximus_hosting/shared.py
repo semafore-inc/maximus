@@ -9,15 +9,18 @@ import secrets
 import statistics
 import time
 from collections import deque
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import aclosing
-from typing import Any
+from typing import Any, TypeVar
 
 from maximus_server.controls import Controls
 from maximus_server.conversation import Conversation, Picture
-from maximus_server.models import ActionModel, End, ModelError
+from maximus_server.models import ActionModel, End, ModelError, PerSession, TakesPattern
+from maximus_server.models.places import InPixelsHeld
+from maximus_server.models.profile import PIXELS, Profile
 from maximus_server.models.vllm import VllmModel
 
+_T = TypeVar("_T")
 SCHEMA = "semafore_engine_load_v1"
 
 
@@ -47,6 +50,12 @@ class SaltedVllm(VllmModel):
             data = text.data if isinstance(text, Picture) else text.encode("utf-8", "surrogatepass")
             told.update(len(data).to_bytes(8, "big") + data)
         return told.hexdigest()
+
+
+def salted(profile: Profile, name: str, base_url: str, **options: Any) -> SaltedVllm | InPixelsHeld:
+    """What ``model_from`` of the live server makes, but for people who do not know each other."""
+    model = SaltedVllm(name, base_url, profile=profile, **options)
+    return InPixelsHeld(model) if profile.places == PIXELS else model
 
 
 class SharedModel:
@@ -83,33 +92,63 @@ class SharedModel:
         for waiting in self._waiting:
             waiting.reschedule(now)
 
+    def for_session(self) -> ActionModel:
+        """See :class:`~maximus_server.models.PerSession`. What one session costs is counted apart."""
+        return _OneSession(self, self._model.for_session()) if isinstance(self._model, PerSession) else self
+
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """See :class:`~maximus_server.models.ActionModel`."""
+        async with aclosing(self.watched(self._model.stream(conversation, max_tokens=max_tokens))) as pieces:
+            async for piece in pieces:
+                yield piece
+
+    async def stream_matching(
+        self, conversation: Conversation, *, max_tokens: int, pattern: str
+    ) -> AsyncGenerator[str | End, None]:
+        """See :class:`~maximus_server.models.TakesPattern`. Without the pattern if the model takes none."""
+        if isinstance(self._model, TakesPattern):
+            answer = self._model.stream_matching(conversation, max_tokens=max_tokens, pattern=pattern)
+        else:
+            answer = self._model.stream(conversation, max_tokens=max_tokens)
+        async with aclosing(self.watched(answer)) as pieces:
+            async for piece in pieces:
+                yield piece
+
+    async def watched(self, answer: AsyncGenerator[str | End, None]) -> AsyncGenerator[str | End, None]:
+        """Passes an answer on, sees how long it takes, and ends it when the server has to stop."""
         asked, begun = self._clock(), False
         self._running += 1
         try:
-            async with aclosing(self._model.stream(conversation, max_tokens=max_tokens)) as pieces:
+            async with aclosing(answer) as pieces:
                 while True:
                     try:
-                        piece = await self._unless_stopped(pieces)
+                        piece = await self._unless_stopped(anext(pieces))
                     except StopAsyncIteration:
                         return
                     if not begun:
                         begun = True
                         self._firsts.append((self._clock(), self._clock() - asked))
                     yield piece
+        except ModelError as error:
+            if not error.again or not error.after:
+                raise
+            # A service that is busy says when to come back. That is waited for here, so that a stop can end it.
+            await self._unless_stopped(asyncio.sleep(error.after))
+            raise ModelError(str(error), tell=error.tell) from None
         finally:
             self._running -= 1
             self._last = self._clock()
 
-    async def _unless_stopped(self, pieces: AsyncGenerator[str | End, None]) -> str | End:
+    async def _unless_stopped(self, coming: Awaitable[_T]) -> _T:
         if self._stopped:
+            if isinstance(coming, Coroutine):
+                coming.close()
             raise ModelError("the server is stopping")
         try:
             async with asyncio.timeout(None) as waiting:
                 self._waiting.add(waiting)
                 try:
-                    return await anext(pieces)
+                    return await coming
                 finally:
                     self._waiting.discard(waiting)
         except TimeoutError:
@@ -117,9 +156,31 @@ class SharedModel:
 
     async def warm(self, conversation: Conversation) -> None:
         """See :class:`~maximus_server.models.ActionModel`."""
+        await self.have_read(self._model, conversation)
+
+    async def have_read(self, model: ActionModel, conversation: Conversation) -> None:
+        """Has this model read something, unless the server is stopping."""
         if self._stopped:
             raise ModelError("the server is stopping")
-        await self._model.warm(conversation)
+        await model.warm(conversation)
+
+
+class _OneSession:
+    """The shared model for one session, which has a limit of its own."""
+
+    def __init__(self, shared: SharedModel, model: ActionModel) -> None:
+        self.name = model.name
+        self._shared, self._model = shared, model
+
+    async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
+        """See :class:`~maximus_server.models.ActionModel`."""
+        async with aclosing(self._shared.watched(self._model.stream(conversation, max_tokens=max_tokens))) as pieces:
+            async for piece in pieces:
+                yield piece
+
+    async def warm(self, conversation: Conversation) -> None:
+        """See :class:`~maximus_server.models.ActionModel`."""
+        await self._shared.have_read(self._model, conversation)
 
 
 class Places:

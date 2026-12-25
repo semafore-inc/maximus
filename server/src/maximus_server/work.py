@@ -26,6 +26,7 @@ from .tasks import Step, describe, same_place
 log = logging.getLogger("maximus.session")
 
 REFUSED = "You said no to that before. Ask for it by its name if you want it now."
+NO_MODEL = "I cannot reach the model right now."
 #: After this long without news of a request, the device closes it by itself.
 DEVICE_GIVES_UP = 75.0
 DECIDE = (
@@ -272,7 +273,7 @@ class Worker(Prover):
                         break
         except ModelError as error:
             if turn == self._turns:
-                await self._model_failed(str(error), publish)
+                await self._model_failed(error, publish)
             return
         self._drop(current, "too_long", lines.too_long)
         self._drop(current, "cut_off", lines.cut_off)
@@ -459,16 +460,16 @@ class Worker(Prover):
                 self.runtime.publish,
             )
 
-    async def _model_failed(self, why: str, publish: Publish) -> None:
+    async def _model_failed(self, error: ModelError, publish: Publish) -> None:
         self._close_turn()
         self._errors += 1
         self.counters["model_errors"] += 1
-        log.warning("%s", why)
-        if self._errors >= self.options.max_model_errors:
-            self._fail("I cannot reach the model right now.", publish)
+        log.warning("%s", error)
+        if not error.again or self._errors >= self.options.max_model_errors:
+            self._fail(error.tell or NO_MODEL, publish)
             return
         self._go_on = True
-        await asyncio.sleep(0.2 * 2**self._errors)
+        await asyncio.sleep(max(error.after, 0.2 * 2**self._errors))
 
     # ---- what the model answers --------------------------------------------------------------
 

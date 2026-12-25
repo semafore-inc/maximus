@@ -13,7 +13,7 @@ from maximus_server.lines import parse_line
 from maximus_server.models import End, ModelError, TakesPattern
 from maximus_server.models.held import IN_PIXELS, IN_THOUSANDTHS
 from maximus_server.models.making import model_from
-from maximus_server.models.places import size_of
+from maximus_server.models.places import InPixelsHeld, size_of
 from maximus_server.models.profile import DEFAULT, NO_THINKING, Profile, profile_from, read_live, read_profile
 from maximus_server.prompt import ACTION_PROMPT
 from maximus_server.recognisers import recogniser_from
@@ -124,10 +124,14 @@ def test_a_file_that_cannot_be_read_is_named(tmp_path):
         read_profile(broken)
 
 
-def test_what_is_only_for_tests_is_checked_but_never_used():
-    """A hosted service sees the screen, so the live server must not even know about it."""
+def test_the_service_of_the_exam_is_known_but_never_used_by_itself():
+    """A hosted service sees the screen, so only MAXIMUS_MODEL_SERVICE may choose one."""
     live = {"places": "pixels", "tested_with": {"model": "a/b", "provider": "p/fp8"}}
-    assert profile_from(live) == Profile(places="pixels")
+    profile = profile_from(live)
+    assert profile == Profile(places="pixels", tested_with=live["tested_with"])
+    model = model_from(profile, "small", "http://model:8000/v1")
+    assert isinstance(model, InPixelsHeld)
+    assert "a/b" not in repr(vars(model))
 
 
 @pytest.mark.parametrize(

@@ -8,7 +8,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from maximus_server.settings import BadSettings, Door
+from maximus_server.models.openrouter import rules_from
+from maximus_server.models.profile import DEFAULT, Profile, read_profile
+from maximus_server.settings import BadSettings, Door, Hosted, hosted_address, model_key
 
 from .engines import Command
 from .entry import read_public_key
@@ -16,7 +18,37 @@ from .entry import read_public_key
 ENTRIES = ("semafore", "grants", "token")
 DEMO = "demo"
 _FALSE = frozenset({"", "0", "off", "false", "no"})
+#: With a hosted model, a slow answer says nothing about this copy, and fewer sessions would not make it faster.
+NEVER_SLOW = 60.0
 _NAME = re.compile(r"[a-z0-9][a-z0-9.-]{0,62}")
+
+
+@dataclass(frozen=True)
+class ModelService:
+    """The model runs at a hosted service instead of beside this server, so no GPU is needed here."""
+
+    hosted: Hosted
+    url: str
+    key: str = field(repr=False)
+    reads_ahead: bool = False
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str], model: str, profile: Profile) -> ModelService | None:
+        """``None`` if ``MAXIMUS_MODEL_SERVICE`` is not set."""
+        hosted = Hosted.from_env(env)
+        if hosted is None:
+            if env.get("MAXIMUS_MODEL_URL", "").strip():
+                raise BadSettings("MAXIMUS_MODEL_URL needs MAXIMUS_MODEL_SERVICE here")
+            return None
+        if model == DEMO:
+            raise BadSettings("MAXIMUS_MODEL_SERVICE needs a model of models/ in MAXIMUS_HOSTED_MODEL")
+        key = model_key(env)
+        url = hosted_address(env, hosted, key)
+        rules_from(profile, hosted)  # stops the start if nobody says how to ask it
+        ahead = env.get("MAXIMUS_READ_AHEAD", "").strip().lower() or "no"
+        if ahead not in ("yes", "no"):
+            raise BadSettings("MAXIMUS_READ_AHEAD can only be yes or no")
+        return cls(hosted, url, key or "", ahead == "yes")
 
 
 @dataclass(frozen=True)
@@ -37,6 +69,8 @@ class Hosting:
     ready: float = 1700.0  #: How long the models may take to load.
     engines: tuple[Command, ...] = ()
     speech: str | None = None
+    profile: Profile = DEFAULT  #: How the model has to be asked.
+    service: ModelService | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Hosting:
@@ -56,6 +90,8 @@ class Hosting:
         model = env.get("MAXIMUS_HOSTED_MODEL", "").strip()
         if not _NAME.fullmatch(model):
             raise BadSettings("set MAXIMUS_HOSTED_MODEL to the name of a file in models/, or to demo")
+        profile = DEFAULT if model == DEMO else read_profile(_file(env, model))
+        service = ModelService.from_env(env, model, profile)
         return cls(
             entry=entry,
             model=model,
@@ -64,14 +100,16 @@ class Hosting:
             token=token,
             grant_key=key,
             places=int(_number(env, "MAXIMUS_PLACES", cls.places, 1, 256)),
-            slow=_number(env, "MAXIMUS_SLOW_SECONDS", cls.slow, 0.05, 60),
+            slow=_number(env, "MAXIMUS_SLOW_SECONDS", NEVER_SLOW if service else cls.slow, 0.05, 60),
             stop=_number(env, "MAXIMUS_STOP_SECONDS", cls.stop, 1, 600),
             # Behind a gateway, the gateway watches this.
             idle=None if entry == "semafore" else _number(env, "MAXIMUS_IDLE_SECONDS", 600, 5, 86400),
             rest=_number(env, "MAXIMUS_REST_MINUTES", cls.rest / 60, 1, 1440) * 60,
             ready=_number(env, "MAXIMUS_READY_SECONDS", cls.ready, 1, 7200),
-            engines=_engines(env, model),
+            engines=_engines(env, None if model == DEMO or service else model),
             speech=env.get("MAXIMUS_SPEECH", "").strip() or None,
+            profile=profile,
+            service=service,
         )
 
 
@@ -100,13 +138,19 @@ def _number(env: Mapping[str, str], name: str, default: float, low: float, high:
     return number
 
 
-def _engines(env: Mapping[str, str], model: str) -> tuple[Command, ...]:
+def _file(env: Mapping[str, str], model: str) -> Path:
+    file = Path(env.get("MAXIMUS_MODELS", "").strip() or "/opt/maximus/models") / f"{model}.json"
+    if not file.is_file():
+        raise BadSettings(f"there is no model {model}")
+    return file
+
+
+def _engines(env: Mapping[str, str], model: str | None) -> tuple[Command, ...]:
     """The programs that run beside the server: the model, and speech recognition if it is one."""
     beside: list[Command] = []
-    if model != DEMO:
-        folder = Path(env.get("MAXIMUS_MODELS", "").strip() or "/opt/maximus/models")
+    if model is not None:
         weights = env.get("MAXIMUS_WEIGHTS", "").strip() or "/semaphore/artifacts/model"
-        beside.append(vision(folder / f"{model}.json", weights))
+        beside.append(vision(_file(env, model), weights))
     if text := env.get("MAXIMUS_SPEECH_ENGINE", "").strip():
         beside.append(_helper(text))
     return tuple(beside)
@@ -117,8 +161,6 @@ def vision(file: Path, weights: str) -> Command:
     try:
         about = json.loads(file.read_text("utf-8"))
         extra, gpus = about["serve"], about.get("gpus", 1)
-    except FileNotFoundError:
-        raise BadSettings(f"there is no model {file.stem}") from None
     except (OSError, ValueError, KeyError, TypeError):
         raise BadSettings(f"the file of the model {file.stem} cannot be read") from None
     if not isinstance(extra, list) or not all(isinstance(word, str) for word in extra):

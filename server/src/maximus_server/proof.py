@@ -147,7 +147,10 @@ class Prover(State):
             self._checking = False
 
     async def _verdicts(self, steps: list[Step], goal: bool) -> dict[str, Verdict] | None:
-        """What the checker says about these steps and the whole request. ``None`` if it said nothing."""
+        """What the checker says about these steps and the whole request. ``None`` if it said nothing.
+
+        Raises :class:`ModelError` if it could not be asked.
+        """
         after = self.frames.latest
         mine = [s for s in self._mine() if not s.action.draws]
         ran = self._that_ran(mine)
@@ -179,7 +182,7 @@ class Prover(State):
         except ModelError as error:
             self.counters["check_errors"] += 1
             log.warning("check: %s", error)
-            return {}
+            raise
         except Exception as error:
             self.counters["check_errors"] += 1
             log.error("check: %s", type(error).__name__)  # its text could hold what is on the screen
@@ -192,8 +195,12 @@ class Prover(State):
         # Then the whole request is not checked. A picture may come meanwhile.
         waited = bool(self._not_shown())
         looking = self._looking = asyncio.ensure_future(self._verdicts(steps, goal))
+        failed: ModelError | None = None
+        found: dict[str, Verdict] | None = None
         try:
             found = await looking
+        except ModelError as error:
+            failed = error
         except asyncio.CancelledError:
             current = asyncio.current_task()
             if not looking.cancelled() or (current is not None and current.cancelling()):
@@ -207,6 +214,9 @@ class Prover(State):
             return
         for step in steps:
             self._judge_step(step, (found or {}).get(step.short, UNSURE))
+        if failed is not None:
+            await self._not_checked(failed, publish)
+            return
         if found is None:
             self._no_answer(publish)
         else:
@@ -219,6 +229,18 @@ class Prover(State):
                 self._judge_goal((found or {}).get(GOAL, UNSURE), finishing, publish)
         self._pin()
         self._poke()
+
+    async def _not_checked(self, error: ModelError, publish: Publish) -> None:
+        """Says nothing about the work, so the model must not hear that it failed: it would do it again."""
+        self._pin()
+        self._poke()
+        if not error.again:
+            self._fail(error.tell or UNCHECKED, publish)
+            return
+        self._no_answer(publish)
+        if self._finishing is not None:
+            self._watch_check()
+            await asyncio.sleep(min(error.after, self.options.check))
 
     def _told_person(self) -> tuple[str, ...]:
         """What was said and drawn for this request. For a question, that is all that was asked for."""

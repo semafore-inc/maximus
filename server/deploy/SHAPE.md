@@ -18,6 +18,29 @@ model and the speech recogniser, and they talk over the machine's own loopback. 
 | A shared model service | as above | Not our choice of model or cache, and pictures would leave our app |
 | One session for each GPU | as chosen | A person speaks to Maximus for a few seconds a minute. The GPU would mostly wait, and be paid for |
 
+## Without a GPU
+
+The other shape is for few people, for whom a GPU of their own would mostly wait. `release.py --service openrouter` makes it
+from the same parts:
+
+```
+ Mac ── wss ──> gateway ──> front ──> live server ── https ──> hosted service ──> one provider
+                              └ one small container, with a way out to the internet
+```
+
+| | With a GPU | With a hosted model |
+|---|---|---|
+| Image | vLLM, 11 GB | Python alone |
+| What costs money | Each hour that a copy is there | A small machine for each hour, and each question |
+| A cold start | Minutes | Seconds, once the machine is there |
+| Pictures and words | Stay on one machine | Go to the service and the provider |
+| Way out | None | The whole internet. The platform cannot allow a single address |
+| Limits | The number of copies | USD for a day and for a session |
+
+Everything about the front, the places, the sign-in and the end of a copy is the same. The start asks the model nothing. It
+only checks the key and reads the prices, and a service that is away for a moment does not stop it. A refused key does.
+`rehearse.sh` runs this shape, too, with a made-up service.
+
 ## Sharing a GPU
 
 - vLLM works on the questions of all sessions at once. `MAXIMUS_PLACES` says how many sessions may be there. **8 is a

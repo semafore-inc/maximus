@@ -22,6 +22,9 @@ SETTINGS = {
 }
 HOSTED = ("maximus_hosting",)
 ALONE = ("maximus_server", "--demo")
+#: With a hosted model. In a container the made-up service runs beside the server, on this port.
+BESIDE = 9100
+SECRET = "/run/semaphore/secrets/model-key"
 BARE = {"SEMAFORE_HOST": "0.0.0.0", "MAXIMUS_ALLOW_EVERYONE": "yes"}  # noqa: S104 - only its own port is open
 
 
@@ -35,6 +38,11 @@ class Running:
         self._process = process
         self._container = container
         self._reading = asyncio.create_task(self._read())
+
+    @property
+    def runs(self) -> bool:
+        """Whether it has not ended yet."""
+        return self._process.returncode is None
 
     async def _read(self) -> None:
         assert self._process.stdout is not None  # noqa: S101 - it was started with a pipe
@@ -82,12 +90,24 @@ class Copies:
         self._folder = Path(tempfile.mkdtemp(prefix="maximus-rehearsal-"))
         self.all: list[Running] = []
 
-    async def start(self, *, bare: bool = False, **settings: str) -> Running:
-        """One more copy. It is not ready yet. A ``bare`` one is the live server alone, without anything of ours."""
+    @property
+    def in_containers(self) -> bool:
+        """Whether the copies run in containers."""
+        return self._image is not None
+
+    async def start(self, *, bare: bool = False, key: str = "", **settings: str) -> Running:
+        """One more copy. It is not ready yet. A ``bare`` one is the live server alone, without anything of ours.
+
+        With a ``key``, the model is a hosted one. The key comes as a file, as from a platform.
+        """
         folder = self._folder / str(len(self.all))
         folder.mkdir()
         port = await _free_port()
         env = {**SETTINGS, **settings}
+        if key:
+            (folder / "model-key").write_text(key)
+            (folder / "model-key").chmod(0o644)  # in a container, another user reads it
+            env["MAXIMUS_MODEL_KEY_FILE"] = SECRET if self._image else str(folder / "model-key")
         container = f"{self._folder.name}-{len(self.all)}" if self._image else None
         words, own = self._program(BARE if bare else env, port, folder, container, HOSTED if not bare else ALONE)
         process = await asyncio.create_subprocess_exec(
@@ -105,14 +125,19 @@ class Copies:
             limits += ["--security-opt", "no-new-privileges", "--memory", "2g", "--pids-limit", "512"]
             given = [word for name, value in env.items() for word in ("--env", f"{name}={value}")]
             words = ["docker", "run", "--rm", "--init", "--name", container, *limits, *given]
-            return [*words, "--publish", f"127.0.0.1:{port}:8765", self._image, "python3", "-m", *module], dict(
-                os.environ
-            )
+            words += ["--publish", f"127.0.0.1:{port}:8765"]
+            command = ["python3", "-m", *module]
+            if "MAXIMUS_MODEL_KEY_FILE" in env:
+                words += ["--volume", f"{folder / 'model-key'}:{SECRET}:ro"]
+                made_up = f"--port {BESIDE} --model {env['MAXIMUS_MODEL']} --provider {env['MAXIMUS_MODEL_PROVIDER']}"
+                beside = f"python3 -m maximus_server.testing.service {made_up}"
+                command = ["sh", "-c", f"{beside} & exec {' '.join(command)}"]
+            return [*words, self._image, *command], dict(os.environ)
         path = os.pathsep.join((str(HERE / "bin"), "/usr/bin", "/bin"))
         places = {"HOME": str(folder), "TMPDIR": str(folder), "PATH": path}
         own = {"PORT": str(port), "MAXIMUS_LISTEN": "127.0.0.1", "MAXIMUS_MODELS": str(HERE / "models")}
         code = {"PYTHONPATH": os.pathsep.join(p for p in sys.path if p), "PYTHONDONTWRITEBYTECODE": "1"}
-        return [sys.executable, "-m", *module], {**env, **places, **own, **code}
+        return [sys.executable, "-m", *module], {**places, **own, **code, **env}
 
     def traces(self, secrets: tuple[bytes, ...]) -> list[str]:
         """Where one of ``secrets`` was printed or written, in plain or as base64."""

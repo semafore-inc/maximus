@@ -8,14 +8,14 @@ from dataclasses import replace
 from . import messages as m
 from .runtime import Publish
 from .seeing import Frame
+from .speed import Timed
 from .tasks import Step, told
-from .work import Worker
 
 #: The device says so only of a step that did nothing.
 DID_NOTHING = frozenset({"cancelled", "stale", "refused", "denied"})
 
 
-class Results(Worker):
+class Results(Timed):
     """Takes in results. :class:`~maximus_server.listener.Listener` adds the words."""
 
     _late_timer: asyncio.TimerHandle | None = None
