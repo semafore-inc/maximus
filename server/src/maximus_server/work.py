@@ -609,6 +609,7 @@ class Worker(Prover):
         self.counters["blocked"] += 1
         self.counters[f"blocked_{reason}"] += 1
         self._told_no = reason in ("forbidden", "refused")
+        self._gate.turned_down(action)
         self._briefing.note(f"not done: {describe(action)}: {why}.")
 
     def _hold_doubtful(self, action: m.Action) -> bool:
@@ -677,6 +678,7 @@ class Worker(Prover):
             from_partial=self._unfinished, ask=ask,
         )  # fmt: skip
         self._asks.sent(ask)
+        self._gate.sent(action)
         self.steps = {**self.steps, name: step}
         self.counters["actions"] += 1
         self.log.add("step", self.task.id, self.task.rev, step=step.short, what=describe(action))

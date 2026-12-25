@@ -119,7 +119,9 @@ Messages between the server and the device follow the [contract](../contract/REA
   caution.
 - **Only the person takes back a "no".** After a refusal on the device, or a "don't", the model cannot propose that
   step again, whatever it answers. The person has to name the step again, or say yes to a question about it. A yes to
-  another question does not count, and neither do words that were for somebody else. That "no" also counts in later
+  another question does not count, and neither do words that were for somebody else. "Should I try again?" names no step,
+  so a yes to it is about the one that was just turned down, or that may have run, and only if no other went out since.
+  That "no" also counts in later
   requests, until the person asks for it or uses `clear_memory`. A plain "no" refuses what the question offered, "don't
   press the blue button" refuses that button, and what was given up with "never mind" or Stop has to be asked for
   again. A key such as Return is free again in the next request. The quick rules for this read English word by word.

@@ -53,7 +53,7 @@ class Prover(State):
     def _note_result(self, step: Step, reason: str | None = None) -> None:
         note = f"{step.short} {step.status}"
         if step.status == "unknown":
-            self._gate.doubtful = {**self._gate.doubtful, step.id: step.action}
+            self._gate.doubt(step.id, step.action)
             self._look_again()
             note += ": it may have run. Do not repeat it before you have looked"
         elif step.status in ("denied", "refused"):

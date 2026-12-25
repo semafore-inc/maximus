@@ -154,6 +154,28 @@ _BY_THE_WAY = re.compile(r"\b(?:before|after|when|whenever|unless|until)\b")
 _YES = re.compile(
     r"\b(?:yes|yeah|yep|yup|go ahead|do it|do that|do so|try (?:it |that )?again|you (?:can|may))\b"
 )
+#: Without any other word, "again" is about the step before. With one, it may be about something else.
+_NOTHING_NAMED = frozenset(
+    {"again", "anyway", "once", "more", "repeat", "retry", "try", "do", "go", "ahead", "it", "that", "this"}
+    | {"should", "shall", "can", "may", "could", "i", "we", "you", "me", "want", "like", "would", "to", "the"}
+    | {
+        "a",
+        "an",
+        "step",
+        "same",
+        "thing",
+        "just",
+        "now",
+        "then",
+        "please",
+        "yes",
+        "yeah",
+        "yep",
+        "ok",
+        "okay",
+    }
+    | {"sure", "or", "and", "so", "on", "with", "one", "time", "still", "press", "click", "um", "uh"}
+)
 _AGREES = re.compile(r"\b(?:ok|okay|sure|fine|right|correct|absolutely|definitely|of course)\b")
 _YES_WORDS = frozenset(
     {"yes", "yeah", "yep", "yup", "go", "ahead", "do", "it", "that", "so", "this", "try", "again", "you"}
@@ -556,25 +578,47 @@ def _is_named(action: Action, text: str) -> bool:
     )
 
 
-def _is_about(question: str, action: Action) -> bool:
+def says_again(text: str) -> bool:
+    """Whether this asks for something once more, or all the same."""
+    return _AGAIN.search(plain(text)) is not None
+
+
+def _only_says_again(text: str) -> bool:
+    """The same, without saying what: "Should I try again?", not "Should I load the page again?"."""
+    said = (plain(sentence) for sentence, _ in _sentences(text))
+    return any(_AGAIN.search(one) and set(one.split()) <= _NOTHING_NAMED for one in said)
+
+
+def _is_about(question: str, action: Action, *, latest: bool) -> bool:
     """Whether a yes to this question is a yes to this step."""
-    text = plain(question)
-    return bool(
-        _is_named(action, text) or does(action) & _taken_back(offered(question)) or _AGAIN.search(text)
-    )
+    named = _is_named(action, plain(question)) or does(action) & _taken_back(offered(question))
+    return bool(named) or (latest and _only_says_again(question))
 
 
-def allows(action: Action, words: str, *, question: str = "", old: bool = False) -> bool:
+def allows(
+    action: Action,
+    words: str,
+    *,
+    question: str = "",
+    old: bool = False,
+    latest: bool = True,
+    ran: bool = False,
+) -> bool:
     """Whether new words of the person take back a "no" to this step.
 
-    They name it, or say yes to a ``question`` about it. A yes to nothing in particular is about what was
-    turned down a moment ago, not about an ``old`` step from before that.
+    They name it, or say yes to a ``question`` about it. A yes to nothing in particular, or to trying again,
+    is about the ``latest`` step that was turned down, and not if that is ``old``, from work before the last.
+    For a step that may have ``ran`` already, a yes has to be to trying again.
     """
     if forbidden(action, words):
         return False
     doubt = any(_DOUBT.search(plain(sentence)) for sentence, _ in _sentences(words))
-    meant = _is_about(question, action) if question else not old
-    if meant and not doubt and is_yes(words, asked=bool(question)):
+    latest = latest and not old
+    if question:
+        meant = _is_about(question, action, latest=latest)
+    else:
+        meant = latest and (not ran or _only_says_again(words))
+    if meant and not doubt and (is_yes(words, asked=bool(question)) or _only_says_again(words)):
         return True
     for sentence, is_question in _sentences(words):
         text = plain(sentence)
@@ -585,11 +629,3 @@ def allows(action: Action, words: str, *, question: str = "", old: bool = False)
         if "send" in does(action) and _ASKS_TO_SEND.search(text):
             return True
     return False
-
-
-def repeats(words: str, *, question: str = "") -> bool:
-    """Whether the person wants a step again that may have run already."""
-    if any(_DOUBT.search(plain(sentence)) for sentence, _ in _sentences(words)):
-        return False
-    again = any(_AGAIN.search(plain(s)) and not is_question for s, is_question in _sentences(words))
-    return again or (bool(question) and is_yes(words, asked=True) and bool(_AGAIN.search(plain(question))))
