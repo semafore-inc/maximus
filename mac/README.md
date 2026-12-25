@@ -157,7 +157,11 @@ has the rules, and the core keeps them. This is what the app adds:
   same words. While neither is on the screen, no picture is taken.
 - **Pause** also holds for requests, and stays when Maximus starts again. The menu bar and Command+P have it too. If macOS ends the pictures, for example
   because you pressed its own button for that, Maximus pauses and does not begin again by itself.
-- **Lock and sleep** end it at once, also when another person uses the Mac. It comes back by itself.
+- **Lock and sleep** end it at once, also when another person uses the Mac. It comes back by itself. What you said just before is dropped, and what the
+  server has to know, such as that you deleted its memory, goes out on the next connection.
+- **How Maximus knows of a lock.** Apple documents no notice for it. macOS sends one, `com.apple.screenIsLocked`, and `Away.swift` asks to hear it at
+  once, because macOS otherwise keeps such notices back from every app that is not the active one. Maximus also reads the state itself, every two
+  seconds and before each picture, and does not use the picture if the screen is locked. Sleep and a change of user have documented notices.
 - **A still screen sends nothing.** Pictures leave no faster than you and the server want, 10 a second at most. The newest one is never left out.
 - **After Stop and after hiding an app** a new full picture follows, because on a still screen the server would go on with the old one.
 - **Without a server**, and in the practice window, there is no live view.
@@ -333,7 +337,12 @@ Nothing here happens by itself, and no automated test covers it. Without a serve
 9. The live view needs a server that has it. Connect to one, and choose "All the time while it is open" in Settings under Privacy.
    - The bar must say that your screen is being sent, and where to, before you ask for anything. Minimise it: a strip must say the same.
    - Press Pause. The purple dot or icon that macOS shows for screen recording must go away after a moment. Quit and open Maximus: it is still paused. Press Continue.
-   - Lock the Mac with Control+Command+Q, unlock it, and let it sleep once. The live view must be back each time without a press.
+   - **Lock, with another app in front.** Ask for something that takes a while, such as "Write a long text about whales in TextEdit". Click in another app, so
+     that Maximus is not the active one. Lock the Mac with Control+Command+Q while Maximus is working, and wait ten seconds with the display still on. Unlock it.
+     The bar must say "The screen was locked or went to sleep, so Maximus stopped. Please ask again.", nothing may have been typed after the lock, and the
+     live view must be back without a press. If it went on typing, please report that with your version of macOS: then neither way to notice the lock works there.
+   - Do the same with the Apple menu > Sleep, and once by letting the display turn off by itself.
+   - Lock and unlock once more while nothing is asked for, then ask "What did you just see?". The answer must not name the lock screen.
    - Hide an app while nothing else moves on the screen, and ask what Maximus sees. It must not name that app.
    - Connect or remove a display, and ask what is on the screen.
    - Use the button in the menu bar with which macOS ends screen recording. Maximus must say so and stay paused.

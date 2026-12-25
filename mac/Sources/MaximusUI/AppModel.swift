@@ -149,6 +149,9 @@ public struct LiveWish: Sendable {
 
     private func stay() { live?.stay(given.isLive && !session.isPaused && !session.hasFailed) }
 
+    /// Called before each picture is used, to find out about a lock that nobody told of.
+    @ObservationIgnored public var onPicture: () -> Void = {}
+
     /// The screen was locked or fell asleep, or is back.
     public func screen(isAway: Bool) {
         self.isAway = isAway
@@ -250,6 +253,7 @@ public struct LiveWish: Sendable {
                 demo = nil
                 live = next
                 session = next.session
+                session.onPicture = { [weak self] in self?.onPicture() }
                 session.pauseScreen(settings.screenPaused)
                 session.screen(isAway: isAway)
                 session.sendingIsShown(isBarShown)

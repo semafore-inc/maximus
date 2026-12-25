@@ -136,6 +136,20 @@ import Testing
         #expect(made.stays.last == false)
     }
 
+    /// A lock that nobody told of is noticed with the first picture after it, and that one does not leave.
+    @Test func eachPictureAsksWhetherTheScreenIsLocked() {
+        let model = start()
+        var isLocked = false
+        model.onPicture = { [unowned model] in if isLocked { model.screen(isAway: true) } }
+        ready()
+        made.screens.last?.give()
+        let before = made.links.last?.pictures ?? 0
+        #expect(before > 0)
+        isLocked = true
+        made.screens.last?.give()
+        #expect(made.links.last?.pictures == before && !isOn)
+    }
+
     @Test func noPictureLeavesBeforeTheBarIsThere() {
         let model = start(waitsForBar: true)
         ready()

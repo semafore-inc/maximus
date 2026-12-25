@@ -123,6 +123,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var names = ControlNames()
     /// Called when a password pauses the looking and listening.
     @ObservationIgnored public var onPassword: (() -> Void)?
+    /// Called before each picture is used. It may say that the screen is locked, and then the picture is not used.
+    @ObservationIgnored public var onPicture: (() -> Void)?
     /// The step the last question was about, and what it said. A core may give every card a new name.
     @ObservationIgnored private var lastQuestion: (step: String?, digest: String)?
     @ObservationIgnored private var settling = 0
@@ -508,6 +510,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func receive(_ frame: CapturedFrame) {
+        onPicture?()
         guard isCapturing, !isAway, isShown, mayLookAndListen(), !hasFailed else { return }
         var frame = frame
         let now = clock.nowMs

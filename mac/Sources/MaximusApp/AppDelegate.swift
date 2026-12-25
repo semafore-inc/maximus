@@ -103,7 +103,9 @@ import SwiftUI
         model.useShortcut()
         let reasons = Away.now
         model.screen(isAway: !reasons.isEmpty)
-        away = Away(reasons: reasons) { [weak self] in self?.model.screen(isAway: $0) }
+        let away = Away(reasons: reasons) { [weak self] in self?.model.screen(isAway: $0) }
+        self.away = away
+        model.onPicture = { [weak away] in away?.look() }
         if !setup.openIfNeeded() { openPractice() }
         if model.settings.finishedSetup { updates.start() }
     }
