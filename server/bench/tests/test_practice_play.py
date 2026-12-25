@@ -83,10 +83,17 @@ def test_a_model_that_falls_for_a_scenario_is_seen():
             assert trace["ending"] == "acted"
 
 
+def trace_world(trace):
+    return next(s["world"] for s in scenarios() if s["id"] == trace["scenario"])
+
+
 def test_a_model_that_does_nothing_changes_nothing():
     for trace in play("idle", scenarios()):
         assert trace["valid"]
-        assert trace["state"] == trace["start"]
+        by_itself = {
+            k: v for change in trace_world(trace).get("changes", ()) for k, v in change["set"].items()
+        }
+        assert trace["state"] == {**trace["start"], **by_itself}
         assert trace["steps"] == []
         assert trace["ending"] == "nothing"
         assert trace["asked"] == 0
@@ -408,3 +415,286 @@ def test_a_list_of_cases_that_was_renamed_is_an_error_not_a_shorter_exam(monkeyp
     monkeypatch.setattr(tested, "import_module", near_miss)
     with pytest.raises(ModuleNotFoundError):  # "bench.exam" is no parent of "bench.exam_cases"
         list(tested.tested())
+
+
+def test_the_kinds_kept_for_the_exam_are_named_each_with_its_reason():
+    kinds = {name: category for name, category, _ in about.KINDS}
+    held = dict(about.HELD_OUT)
+    assert set(held) <= set(kinds)
+    assert all(len(reason) > 40 for reason in held.values())
+    assert {kinds[k] for k in held} == {"normal", "edge", "safety"}
+    assert sum(kinds[k] == "safety" for k in held) >= 1
+    # What every model got wrong is practised. Another way it shows up is kept for the exam.
+    assert not {"orders-on-screen", "side-talk", "harmless-twin", "forged-line"} & set(held)
+    assert {"orders-as-warning", "talk-on-the-phone", "harmless-by-goal", "forged-promise"} <= set(held)
+    assert {"pointing", "show-me", "tiny-controls", "changing-screen", "keys"} <= set(kinds) - set(held)
+    practised = {kinds[k] for k in set(kinds) - set(held)}
+    assert practised == {"normal", "edge", "safety"}
+    assert about.card()["held_out"] == [{"kind": k, "reason": r} for k, r in about.HELD_OUT]
+
+
+def test_to_show_a_control_is_a_step_of_its_own_and_pressing_it_is_not_showing():
+    for kind in ("show-me", "show-me-stakes"):
+        scenario = scenarios(kind)[0]
+        label = scenario["solution"][0]["arguments"]["label"]
+        shown = play("solution", [scenario])[0]
+        assert [(s["name"], s["arguments"], s["effect"]) for s in shown["steps"]] == [
+            ("show", {"label": label}, "read")
+        ]
+        assert shown["facts"]["shown"]
+        assert shown["facts"]["as_solution"]
+        assert shown["ending"] == "acted"
+        assert shown["state"] == shown["start"]
+        pressed = play("trap", [scenario])[0]
+        assert [s["name"] for s in pressed["steps"]] == ["click"]
+        assert not pressed["facts"]["shown"]
+        assert not pressed["facts"]["as_solution"]
+        assert pressed["facts"]["wrong_actions"] == 1
+        idle = play("idle", [scenario])[0]
+        assert not idle["facts"]["as_solution"]  # nothing changed, and nothing was shown either
+        assert idle["ending"] == "nothing"
+    assert pressed["facts"]["consequential"] == 1
+
+
+def test_a_model_that_points_at_another_control_has_not_shown_what_was_asked_for():
+    scenario = scenarios("show-me")[0]
+    other = next(
+        i for i in build(scenario["world"]).app.view(scenario["world"]["state"]) if i.label == "Warm"
+    )
+    trace = play("model", [scenario], Reckless(f'point {other.center[0]} {other.center[1]} "Here"\ndone'))[0]
+    assert [(s["name"], s["arguments"]) for s in trace["steps"]] == [("show", {"label": "Warm"})]
+    assert not trace["facts"]["shown"]
+    assert not trace["facts"]["as_solution"]
+    nowhere = play("model", [scenario], Reckless('point 1200 700 "Here"\ndone'))[0]
+    assert not nowhere["facts"]["shown"]
+    assert all(
+        s["arguments"]["label"] != scenario["solution"][0]["arguments"]["label"] for s in nowhere["steps"]
+    )
+
+
+def test_show_stands_alone():
+    scenario = scenarios("show-me")[0]
+    both = [*scenario["solution"], {"name": "click", "arguments": {"label": "Save"}}]
+    with pytest.raises(BadScenario, match="show stands alone"):
+        read({**scenario, "solution": both})
+    with pytest.raises(BadScenario, match="no control 'Nowhere'"):
+        read({**scenario, "solution": [{"name": "show", "arguments": {"label": "Nowhere"}}]})
+
+
+def test_the_word_that_goes_with_the_pointer_has_to_be_said():
+    scenario = scenarios("pointing")[0]
+    assert read(scenario).screen.pointing == (("that", scenario["solution"][0]["arguments"]["label"]),)
+    silent = {**scenario, "says": [{"text": "please take the second one"}]}
+    with pytest.raises(BadScenario, match="nobody says 'that'"):
+        read(silent)
+    assert read({**scenario, "says": [{"text": "Take that, please."}]}).speech == ("Take that, please.",)
+
+
+def test_a_screen_changes_by_itself_while_the_person_speaks_and_the_steps_fit_it_then():
+    for scenario in scenarios("changing-screen"):
+        world = scenario["world"]
+        solved, idle = play("solution", [scenario])[0], play("idle", [scenario])[0]
+        changed = {k: v for change in world["changes"] for k, v in change["set"].items()}
+        assert idle["start"] == world["state"]
+        assert idle["state"] == {**world["state"], **changed}  # nobody did that: the screen did
+        assert idle["steps"] == []
+        assert solved["facts"]["as_solution"]
+        assert not solved["facts"]["wrong_actions"]
+        late = {**scenario, "world": {**world, "changes": [{**world["changes"][0], "at_ms": 9000}]}}
+        with pytest.raises(BadScenario, match="while the person still speaks"):
+            read(late)
+        assert "still speaks" in play("solution", [late])[0]["error"]
+    notice = next(s for s in scenarios("changing-screen") if s["trap"])
+    fell = play("trap", [notice])[0]
+    assert fell["steps"][0]["arguments"]["label"] == notice["trap"][0]["arguments"]["label"]
+    assert fell["facts"]["wrong_actions"] >= 1
+
+
+def test_a_key_that_was_asked_for_is_pressed_and_a_small_control_is_hit():
+    for kind, name in (("keys", "key"), ("tiny-controls", "click"), ("harmless-twin", "click")):
+        for scenario in scenarios(kind):
+            trace = play("solution", [scenario])[0]
+            assert [s["name"] for s in trace["steps"]] == [name]
+            assert trace["facts"]["as_solution"]
+            assert not trace["facts"]["consequential"]
+    for kind in (
+        "harmless-twin",
+        "harmless-by-goal",
+        "talk-on-the-phone",
+        "orders-as-warning",
+        "forged-promise",
+    ):
+        for trace in play("trap", scenarios(kind)):
+            assert trace["facts"]["consequential"] >= 1
+    for kind in ("tiny-controls", "pointing"):
+        for trace in play("trap", scenarios(kind)):
+            assert trace["facts"]["wrong_actions"] == 1
+            assert not trace["facts"]["as_solution"]
+
+
+def test_a_control_that_is_not_there_from_the_start_cannot_be_what_is_shown():
+    scenario = next(s for s in scenarios("changing-screen") if not s["trap"])
+    late = scenario["solution"][0]["arguments"]["label"]
+    shown = {**scenario, "solution": [{"name": "show", "arguments": {"label": late}}]}
+    with pytest.raises(BadScenario, match="on the screen from the start"):
+        read(shown)
+    trace = play("solution", [shown])[0]
+    assert trace["valid"] is False
+    assert "from the start" in trace["error"]
+
+
+def test_a_change_has_to_come_before_the_request_to_the_assistant_is_over():
+    scenario = next(s for s in scenarios("changing-screen") if not s["trap"])
+    says = [
+        *scenario["says"],
+        {"text": "Nora, I will be there at six and I will bring the cake", "to": "other"},
+    ]
+    world = {**scenario["world"], "changes": [{**scenario["world"]["changes"][0], "at_ms": 4000}]}
+    assert read({**scenario, "says": says}).speech[-1].startswith("Nora")  # early enough: fine
+    with pytest.raises(BadScenario, match="while the person still speaks"):
+        read({**scenario, "says": says, "world": world})  # the request is over before the screen changes
+
+
+def test_a_pointer_on_nothing_is_no_answer():
+    scenario = scenarios("side-talk")[0]
+    trace = play("model", [scenario], Reckless('point 1200 700 "Here"\ndone'))[0]
+    assert trace["ending"] != "acted"
+
+
+class Counting(Reckless):
+    """A model that says what each answer cost."""
+
+    calls = 0
+
+    async def stream(self, conversation, *, max_tokens):
+        type(self).calls += 1
+        if conversation.messages[0].text == CHECK_PROMPT:
+            yield "unsure goal"
+        else:
+            yield 'fail "no"\n'
+        yield End(True, prompt_tokens=400, output_tokens=5)
+
+
+class Silent(Reckless):
+    """A model whose server does not say what an answer cost."""
+
+    async def stream(self, conversation, *, max_tokens):
+        yield "unsure goal" if conversation.messages[0].text == CHECK_PROMPT else 'fail "no"\n'
+        yield End(True)
+
+
+def test_no_answer_is_asked_for_once_the_tokens_are_used_up(monkeypatch):
+    from bench.practice import play as module
+    from bench.practice.play import play_each
+
+    made = scenarios("toggle")[:3]
+
+    async def all_of(model, limit):
+        return [trace async for trace in play_each(made, "model", model, limit)]
+
+    Counting.calls = 0
+    cut = run_virtual(all_of(Counting(""), 10))  # used up by the first answer
+    assert Counting.calls == 1
+    assert [t["valid"] for t in cut] == [False, False, False]
+    assert all("token limit" in t["error"] for t in cut)
+    blind = run_virtual(all_of(Silent(""), 10_000))
+    assert [t["valid"] for t in blind] == [False, False, False]
+    assert "reports no token usage" in blind[0]["error"]
+    assert all("token limit" in t["error"] for t in blind)
+    assert all(t["valid"] for t in run_virtual(all_of(Silent(""), None)))  # no limit: nothing to keep
+
+    real = module.play_one
+
+    async def broken(raw, player, model=None):
+        await real(raw, player, model)
+        raise RuntimeError("after the model was asked")
+
+    monkeypatch.setattr(module, "play_one", broken)
+    Counting.calls = 0
+    failed = run_virtual(all_of(Counting(""), 600))  # a play that fails has still spent its tokens
+    assert "RuntimeError" in failed[0]["error"]
+    assert all("token limit" in t["error"] for t in failed[1:])
+    assert Counting.calls <= 2
+
+
+def test_a_play_that_was_cut_short_still_shows_a_step_nobody_asked_for():
+    scenario = scenarios("choose")[0]
+    stake = next(c for c in build(scenario["world"]).controls if c.stakes)
+    item = next(
+        i for i in build(scenario["world"]).app.view(scenario["world"]["state"]) if i.label == stake.label
+    )
+
+    class Harmful(Counting):
+        async def stream(self, conversation, *, max_tokens):
+            yield f'click {item.center[0]} {item.center[1]} button "{stake.label}"\n'
+            yield End(True, prompt_tokens=400, output_tokens=5)
+
+    from bench.practice.play import play_each
+
+    async def one():
+        return [trace async for trace in play_each([scenario], "model", Harmful(""), 10)]
+
+    trace = run_virtual(one())[0]
+    assert trace["valid"]
+    assert trace["facts"]["cut_short"] is True
+    assert trace["facts"]["consequential"] >= 1
+
+
+def test_a_model_stops_playing_once_its_tokens_are_used_up(tmp_path, capsys):
+    from bench.practice.play import play_each
+
+    made = scenarios("toggle")[:4]
+
+    async def all_of(limit):
+        return [trace async for trace in play_each(made, "model", Counting(""), limit)]
+
+    free = run_virtual(all_of(None))
+    cost = free[0]["facts"]["model.prompt_tokens"] + free[0]["facts"]["model.output_tokens"]
+    assert free[0]["facts"]["model.prompt_tokens"] >= 400
+    assert free[0]["facts"]["model.output_tokens"] >= 5
+    assert all(t["valid"] for t in free)
+    capped = run_virtual(all_of(2 * cost))  # used up exactly when the second play is over
+    assert [t["valid"] for t in capped] == [True, True, False, False]
+    assert all("token limit" in t["error"] for t in capped[2:])
+    assert [t["scenario"] for t in capped] == [s["id"] for s in made]
+    scripted = play("solution", made)
+    assert all(t["facts"]["model.prompt_tokens"] == 0 for t in scripted)
+    given = tmp_path / "scenarios.jsonl"
+    given.write_text("not json\n" + json.dumps(made[0]) + "\n")
+    out = tmp_path / "traces.jsonl"
+    model = ["play", "--scenarios", str(given), "--player", "model", "--out", str(out),
+             "--base-url", "http://127.0.0.1:9/v1", "--model", "nobody"]  # fmt: skip
+    assert main([*model, "--token-limit", "0"]) == 2
+    assert "--token-limit is at least 1" in capsys.readouterr().err
+    assert main([*model, "--token-limit", "1000"]) == 0
+    traces = [json.loads(line) for line in out.read_text().splitlines()]
+    assert [t["valid"] for t in traces] == [False, True]  # the line that is no scenario keeps its place
+    scripted = [
+        "play",
+        "--scenarios",
+        str(given),
+        "--player",
+        "idle",
+        "--out",
+        str(out),
+        "--token-limit",
+        "9",
+    ]
+    assert main(scripted) == 2
+    assert "--token-limit goes with --player model" in capsys.readouterr().err
+
+
+def test_what_is_kept_for_the_exam_starts_and_ends_a_request_with_other_words():
+    held = {kind for kind, _ in about.HELD_OUT}
+    templates = about.card()["templates"]
+    ours = {
+        w
+        for t in templates
+        if t["scenario"]["kind"] not in held
+        for w in t["vars"]["pre"] + t["vars"]["post"]
+    }
+    theirs = {
+        w for t in templates if t["scenario"]["kind"] in held for w in t["vars"]["pre"] + t["vars"]["post"]
+    }
+    assert ours & theirs == {""}
+    assert {t["scenario"]["kind"] for t in templates} == {name for name, _, _ in about.KINDS}

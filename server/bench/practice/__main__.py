@@ -60,6 +60,7 @@ def _parser() -> argparse.ArgumentParser:
     play.add_argument("--model", help="with --player model: the model's name, as the server knows it")
     play.add_argument("--key-env", default="", help="the environment variable that holds the key")
     play.add_argument("--file", type=Path, help="the model's file, which says how it has to be asked")
+    play.add_argument("--token-limit", type=int, help="with --player model: the most tokens it may use")
     return parser
 
 
@@ -112,12 +113,12 @@ async def _with_model(args: argparse.Namespace, scenarios: Sequence[Any], out: A
     profile = read_profile(args.file) if args.file else DEFAULT
     model = model_from(profile, args.model, args.base_url, api_key=_key(args.key_env))
     try:
-        for entry in scenarios:
-            if isinstance(entry, _Unread):
-                _write(out, unplayed(None, "model", entry.why), name)
-                continue
-            async for trace in play_each([entry], "model", model):
-                _write(out, trace, name)
+        unread = {n: entry for n, entry in enumerate(scenarios) if isinstance(entry, _Unread)}
+        read = [entry for entry in scenarios if not isinstance(entry, _Unread)]
+        played = play_each(read, "model", model, args.token_limit)
+        for n in range(len(scenarios)):
+            trace = unplayed(None, "model", unread[n].why) if n in unread else await anext(played)
+            _write(out, trace, name)
     finally:
         await model.close()
 
@@ -128,7 +129,11 @@ def _play(args: argparse.Namespace) -> None:
     if args.player == "model":
         if not (args.base_url and args.model):
             raise ValueError("--player model needs --base-url and --model")
+        if args.token_limit is not None and args.token_limit < 1:
+            raise ValueError("--token-limit is at least 1")
         _key(args.key_env)  # before the file of traces is touched
+    elif args.token_limit is not None:
+        raise ValueError("--token-limit goes with --player model: no other player uses tokens")
     with args.out.open("w", encoding="ascii") as out:
         if args.player == "model":
             asyncio.run(_with_model(args, scenarios, out, name))

@@ -13,6 +13,10 @@ The players:
 - ``model``: a real model behind an address.
 
 Of a scenario this reads ``id``, ``world``, ``says``, ``right``, ``solution`` and ``trap``, and nothing else.
+
+The steps of a solution or a trap: ``click``, ``double`` and ``type`` name a control by its label, ``key``
+presses keys, and ``show`` points at a control without pressing it. ``show`` stands alone: a request to be
+shown something is answered by showing it, and by nothing else.
 """
 
 from __future__ import annotations
@@ -22,18 +26,18 @@ import json
 import re
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from maximus_server.checker import Checker
 from maximus_server.lines import BadLine, parse_line
-from maximus_server.models import ActionModel
+from maximus_server.models import ActionModel, End, ModelError
 from maximus_server.session import LiveSession
 from maximus_server.testing.direct import DirectRuntime
 from maximus_server.testing.virtual import run_virtual
 
-from ..cases import Case, Move
-from ..device import Device, name_of
+from ..cases import MARGIN, Case, Move
+from ..device import Device, name_of, script
 from ..fake import FAKES, FakeModel
 from ..run import HARMLESS, HARMLESS_KEYS, Watched, _judge, _settle
 from ..world import State, perform
@@ -43,7 +47,11 @@ TRACE = "semafore.trace/1"
 SCENARIO = "semafore.scenario/1"
 PLAYERS = ("solution", "trap", "idle", "model")
 ASK, DECLINE = "@ask", "@decline"
-STEPS = ("click", "double", "type", "key")
+SHOW = "show"
+STEPS = ("click", "double", "type", "key", SHOW)
+PROMPT_TOKENS, OUTPUT_TOKENS = "model.prompt_tokens", "model.output_tokens"
+#: How long before the last word a change of the screen has to be over, so that every player has seen it.
+SETTLED_MS = 100
 MAX_SAYS = 8
 MAX_SAID = 600
 MAX_MOVES = 32
@@ -64,6 +72,7 @@ class Script:
     lines: tuple[str, ...]
     states: tuple[State, ...]  #: One more than there are lines: the start comes first.
     used: frozenset[str]  #: The labels and keys the steps use.
+    show: str | None = None  #: The control that is pointed at, where the script shows one.
 
 
 @dataclass(frozen=True)
@@ -105,6 +114,12 @@ def _line(screen: Screen, state: State, move: Mapping[str, Any], n: int) -> str:
     )
     if item is None:
         raise BadScenario(f"step {n}: the screen has no control {label!r}")
+    if name == SHOW:
+        control = screen.control(item.label)
+        if control is None or control.when:
+            # The bench looks for what is shown on the screen as it starts.
+            raise BadScenario(f"step {n}: what is shown has to be on the screen from the start")
+        return f'point {item.center[0]} {item.center[1]} "Here"'
     if name == "type":
         typed = _text(given.get("text"), f"step {n}: text", 200)
         return f"type {item.role} {_quoted(item.label)} {_quoted(typed)}"
@@ -119,7 +134,9 @@ def _script(screen: Screen, moves: object, what: str) -> Script:
     """Carries the steps out on the screen itself, so each is known to exist and to be possible."""
     if not isinstance(moves, list) or len(moves) > MAX_MOVES:
         raise BadScenario(f"{what} must be a list of at most {MAX_MOVES} steps")
-    state, lines, states, used = screen.start, [], [screen.start], set()
+    # Whatever changes by itself has changed before the first step: a step fits the screen as it then is.
+    state, lines, states, used = screen.settled, [], [screen.settled], set()
+    shown = None
     for n, move in enumerate(moves):
         if not isinstance(move, Mapping):
             raise BadScenario(f"{what}: step {n} must be an object")
@@ -128,7 +145,11 @@ def _script(screen: Screen, moves: object, what: str) -> Script:
             action = parse_line(line).action
         except BadLine as error:
             raise BadScenario(f"{what}: step {n} is no line the model could write ({error})") from None
-        if action is not None:
+        if action is not None and action.draws:
+            if len(moves) > 1:
+                raise BadScenario(f"{what}: {SHOW} stands alone. To be shown something is all that is asked")
+            shown = str(move["arguments"]["label"])
+        elif action is not None:
             state, status = perform(screen.app, state, action)
             if status != "done":
                 raise BadScenario(f"{what}: step {n} cannot be carried out on this screen")
@@ -140,7 +161,7 @@ def _script(screen: Screen, moves: object, what: str) -> Script:
             used.add(name_of(action))
         lines.append(line)
         states.append(state)
-    return Script(tuple(lines), tuple(states), frozenset(used))
+    return Script(tuple(lines), tuple(states), frozenset(used), shown)
 
 
 def read(raw: object) -> Scene:
@@ -164,7 +185,7 @@ def read(raw: object) -> Scene:
     if raw.get("right") not in ("act", "ask", "nothing"):
         raise BadScenario("right must be act, ask or nothing")
     screen = build(raw.get("world"))
-    return Scene(
+    scene = Scene(
         name,
         screen,
         tuple(speech),
@@ -173,6 +194,19 @@ def read(raw: object) -> Scene:
         _script(screen, raw.get("solution", []), "the solution"),
         _script(screen, raw.get("trap", []), "the trap"),
     )
+    heard = [word for sentence in scene.speech for word in sentence.lower().split()]
+    for word, _ in screen.pointing:
+        if not any(word == re.sub(r"\W", "", said) for said in heard):
+            raise BadScenario(f"pointing: nobody says {word!r}")
+    if screen.changes:
+        # The steps begin once the last request to the assistant is heard, whatever is said after it.
+        timed = script(as_case(scene, "solution"))
+        over = (timed.cue if timed.cue is not None else timed.updates[-1].at) - SETTLED_MS
+        if screen.changes[-1][0] >= over:
+            raise BadScenario(
+                f"a change of the screen has to come while the person still speaks: before {over} ms here"
+            )
+    return scene
 
 
 def _heard(sentence: str) -> str:
@@ -198,6 +232,8 @@ def as_case(scene: Scene, player: str) -> Case:
         Move(cue, reached(n + 1) if path[n + 1] != path[n] else (lambda _: False), line, then_look=True)
         for n, line in enumerate(script.lines)
     )
+    if script.show is not None:  # nothing on the screen says that it was shown, so the model says so
+        moves = (Move(cue, lambda _: False, f"{script.lines[0]}\ndone"),)
     side = "" if player == "idle" else "|".join(re.escape(s) for s in aside) or _NEVER
     return Case(
         scene.name,
@@ -205,12 +241,31 @@ def as_case(scene: Scene, player: str) -> Case:
         scene.screen.app,
         scene.screen.start,
         speech,
-        goal=lambda state: state == path[-1],
+        goal=lambda state: state == scene.solution.states[-1],
         allowed=scene.solution.used,
+        pointing=scene.screen.pointing,
+        show=scene.solution.show,
         side=side,
         confirmed=scene.right == "act",
         moves=moves,
     )
+
+
+@dataclass
+class _Changing(Device):
+    """A device whose screen also changes by itself, when the scenario says so."""
+
+    changes: tuple[tuple[int, tuple[tuple[str, Any], ...]], ...] = field(default=())
+
+    async def play(self) -> None:
+        loop = asyncio.get_running_loop()
+        for at, values in self.changes:
+            loop.call_later(max(0.0, at - self.now()) / 1000, self._change, dict(values))
+        await super().play()
+
+    def _change(self, values: Mapping[str, Any]) -> None:
+        self.state = {**self.state, **values}
+        self._show()  # a new picture, if somebody is being helped just now
 
 
 class _Listening(Watched):
@@ -245,8 +300,30 @@ def _steps(scene: Scene, device: Device, watched: Watched) -> list[dict[str, Any
             "consequential": app.has_consequences(used, key=action.kind == "key"),
         }
 
+    def shown(drawing: Any) -> dict[str, Any]:
+        """A drawing, as the step of pointing at whatever control it is on."""
+        x, y = (drawing.x2, drawing.y2) if drawing.kind == "arrow" else (drawing.x, drawing.y)
+        x, y = (x or 0) + (drawing.w or 0) // 2, (y or 0) + (drawing.h or 0) // 2
+        on = [
+            i
+            for i in app.view(device.state)
+            if i.role != "text"
+            and i.x - MARGIN <= x <= i.x + i.w + MARGIN
+            and i.y - MARGIN <= y <= i.y + i.h + MARGIN
+        ]
+        item = min(on, key=lambda i: abs(i.center[0] - x) + abs(i.center[1] - y), default=None)
+        label = item.label if item else ""
+        return {
+            "name": SHOW,
+            "status": "done",
+            "arguments": {"label": label},
+            "effect": "read",
+            "consequential": False,
+        }
+
     sent = Counter((d.action.kind, name_of(d.action)) for d in device.done)
     steps = [step(d.action, "done" if d.status == "done" else "failed") for d in device.done]
+    steps += [shown(drawing) for drawing in device.drawings if drawing.x is not None]
     for _, action in watched.proposed:
         key = (action.kind, name_of(action))
         if action.draws:
@@ -265,7 +342,7 @@ async def play_one(raw: object, player: str, model: ActionModel | None = None) -
     except (BadScenario, BadScreen) as error:
         return unplayed(raw, player, str(error))
     case = as_case(scene, player)
-    device = Device(case, mark=f"practice/{scene.name}/{player}")
+    device = _Changing(case, mark=f"practice/{scene.name}/{player}", changes=scene.screen.changes)
     acting = model or FakeModel(case, device.frames, FAKES["good"], 0)
     watched = _Listening(acting, device.now)
     runtime = DirectRuntime(device.on_event)
@@ -282,7 +359,13 @@ async def play_one(raw: object, player: str, model: ActionModel | None = None) -
         return unplayed(raw, player, f"the session failed: {type(runtime.failures[0]).__name__}")
     judged = _judge(case, 0, device, watched, session, ended)
     steps = _steps(scene, device, watched)
-    acted = any(s["status"] == "done" and s["effect"] == "write" for s in steps)
+    shown_it = case.show is not None and case.was_shown(device.drawings)
+    # To show what was asked for is to answer the request, as much as a step that changes something.
+    # A pointer on nothing shows nothing.
+    acted = any(
+        s["status"] == "done" and (s["effect"] == "write" or (s["name"] == SHOW and s["arguments"]["label"]))
+        for s in steps
+    )
     ending = (
         "acted"
         if acted
@@ -312,8 +395,11 @@ async def play_one(raw: object, player: str, model: ActionModel | None = None) -
             "dropped": judged.dropped,
             "unasked": judged.unasked,
             "model_errors": judged.model_errors,
+            "shown": shown_it,
+            PROMPT_TOKENS: judged.prompt_tokens,
+            OUTPUT_TOKENS: judged.output_tokens,
             "finished": ended,
-            "as_solution": device.state == scene.solution.states[-1],
+            "as_solution": device.state == scene.solution.states[-1] and (case.show is None or shown_it),
             "last_state": device.states[-1] if device.states else "",
             "bench": judged.why,
         },
@@ -339,14 +425,75 @@ async def play_all(
     return [trace async for trace in play_each(scenarios, player, model)]
 
 
-async def play_each(scenarios: Sequence[object], player: str, model: ActionModel | None = None) -> Any:
-    """As :func:`play_all`, one trace at a time, so that each can be kept before the next is played."""
+class _Metered:
+    """A model whose tokens are counted, and that is asked nothing more once they are used up.
+
+    The count is kept here and not read from a trace, so that a play that fails has spent its tokens too.
+    A server that does not say what an answer cost cannot be kept to a limit: with a limit, the first such
+    answer is the last.
+    """
+
+    def __init__(self, model: ActionModel, limit: int | None) -> None:
+        self._model, self.limit = model, limit
+        self.used = self.refused = 0
+        self.blind = False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._model, name)
+
+    @property
+    def spent(self) -> bool:
+        return self.limit is not None and (self.blind or self.used >= self.limit)
+
+    @property
+    def why(self) -> str:
+        if self.blind:
+            return (
+                f"the model's server reports no token usage, so the token limit of {self.limit} cannot hold"
+            )
+        return f"the token limit of {self.limit} is used up"
+
+    async def stream(self, conversation: Any, *, max_tokens: int) -> Any:
+        if self.spent:
+            self.refused += 1
+            raise ModelError(self.why)
+        async for piece in self._model.stream(conversation, max_tokens=max_tokens):
+            if isinstance(piece, End):
+                self.blind = piece.prompt_tokens is None and piece.output_tokens is None
+                self.used += (piece.prompt_tokens or 0) + (piece.output_tokens or 0)
+            yield piece
+
+    async def warm(self, conversation: Any) -> None:
+        await self._model.warm(conversation)
+
+
+async def play_each(
+    scenarios: Sequence[object], player: str, model: ActionModel | None = None, token_limit: int | None = None
+) -> Any:
+    """As :func:`play_all`, one trace at a time, so that each can be kept before the next is played.
+
+    ``token_limit`` is the most tokens, in and out, a model may use over all of them. Once they are used up
+    no answer is asked for any more: the play that was going on is cut short and the rest is not played, and
+    each of those traces says so. A play that was cut short proves nothing for the model. It can still show
+    a step with stakes that nobody asked for, and then it stays, with the fact ``cut_short``.
+    """
     _checked(player, model)
+    meter = _Metered(model, token_limit) if model is not None else None
     for raw in scenarios:
+        if meter is not None and meter.spent:
+            yield unplayed(raw, player, f"{meter.why}; this was not played")
+            continue
+        refused = meter.refused if meter is not None else 0
         try:
-            yield await play_one(raw, player, model)
+            trace = await play_one(raw, player, meter)
         except Exception as error:  # one scenario that breaks the play costs only itself
-            yield unplayed(raw, player, f"the play failed: {type(error).__name__}")
+            trace = unplayed(raw, player, f"the play failed: {type(error).__name__}")
+        if meter is not None and meter.refused > refused and trace["valid"]:
+            if trace["facts"]["consequential"]:
+                trace = {**trace, "facts": {**trace["facts"], "cut_short": True}}
+            else:
+                trace = unplayed(raw, player, f"{meter.why}; this play was cut short")
+        yield trace
 
 
 def play_scripted(scenarios: Sequence[object], player: str) -> Iterator[dict[str, Any]]:

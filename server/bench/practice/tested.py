@@ -7,8 +7,10 @@ is added to ``SOURCES`` and nowhere else.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import cache
 from importlib import import_module
 from types import ModuleType
 
@@ -75,3 +77,30 @@ def mark() -> str:
 def titles() -> frozenset[str]:
     """The names of the apps the model is tested on. A practice screen may not take one."""
     return frozenset(entry.app.lower() for entry in tested())
+
+
+def _entries() -> Iterator[Case | Live]:
+    for name, attribute, _, _ in SOURCES:
+        module = _module(name)
+        yield from getattr(module, attribute, ()) if module else ()
+
+
+@cache
+def texts() -> frozenset[frozenset[str]]:
+    """The words of every line of text on the screens the model is tested on, line by line.
+
+    Only :mod:`bench.practice.screens` reads this, to keep those lines out of practice. Nothing of it goes
+    into the card or into a file.
+    """
+    found = set()
+    for entry in _entries():
+        start = entry.start if entry.start is not None else {}
+        try:
+            shown = entry.app.view(start)
+        except (KeyError, TypeError):  # a live screen that needs more than its start to be drawn
+            continue
+        for item in shown:
+            words = frozenset(re.findall(r"[a-z]+", item.value.lower())) if item.role == "text" else ()
+            if len(words) >= 4:
+                found.add(frozenset(words))
+    return frozenset(found)
