@@ -1,0 +1,10 @@
+*
+!src/maximus_server
+!deploy/src
+!deploy/models/*.json
+!deploy/rehearsal/bin
+!deploy/rehearsal/models
+!deploy/requirements.lock
+!deploy/requirements-cuda12.lock
+!deploy/requirements-signin.lock
+**/__pycache__
