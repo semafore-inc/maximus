@@ -71,6 +71,7 @@ class LiveSession(Watcher):
                     self._way_out.sounds(name)
                     others = {other: at for other, at in self._others.items() if other != name}
                     self._others = others if update.final else {**others, name: self._now()}
+            self._leave_late(self._as_part(update) if name in self._joined else None, update.text)
             self._joins_lost(name, update.text)
             self._starts_anew(name, self._as_part(update) if name in self._joined else None, update.text)
         # Unless something was cut off, a new sentence is one of its own, even if another is still being said.
@@ -136,6 +137,7 @@ class LiveSession(Watcher):
                 if part.state == "gap":
                     self._end_speech(name)  # the sound stopped, so more words may be missing
                 return
+        self._leave_late(part, part.text)
         self._joins_lost("", part.text)
         self._starts_anew("", part, part.text)
         cut = self._transcript.get(self._speech.name or "")
@@ -156,6 +158,19 @@ class LiveSession(Watcher):
             self._asks.accept((joined.update.utterance,))
             self._ask_about(f"{part.source}-{part.number}")
         self._ask_for_the_rest(joined)
+
+    def _leave_late(self, part: Part | None, text: str) -> None:
+        """The device had closed the number of a sentence that went on, and then that was cut off.
+
+        What is said next has a number of its own, and that must get an answer. The old words are left out.
+        But a piece is missing right before the new ones, so the person is asked to say it again.
+        """
+        name = self._speech.name
+        late = name is not None and name in self._late and self._speech.waits
+        if not late or not plain(text) or (part is not None and self._speech.goes_on_in(part)):
+            return
+        self._late = self._late - {str(name)}
+        self._speech.outlive(missing=True)
 
     def _joins_lost(self, name: str, text: str) -> None:
         """A sentence lost its end, and nobody was asked yet. These words may be the rest of it."""
