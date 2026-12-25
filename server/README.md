@@ -163,9 +163,9 @@ Messages between the server and the device follow the [contract](../contract/REA
   screen. The request then ends once, and the reply names the step and says that the screen shows no change. Such a step
   is not sent a second time. If the check cannot confirm it, or does not answer, the request ends as
   `failed`.
-- **New words get `listening` at once,** before the model or a picture. After a silence the device shows no screen until
-  the server has said something. It claims nothing: the words are not shown, and can still be `ignored`. A noise, "um" or
-  "hey" gets it after 6 seconds, so that the device does not take the server for unreachable. Words whose end was lost get
+- **New speech gets `listening` at once,** before its first word, the model or a picture. After a silence the device shows
+  no screen until the server has said something. It claims nothing: words are not shown, and can still be `ignored`, as a
+  noise is. Words whose end was lost get
   none.
 - **Nobody waits for ever.** A finished request gets an answer within seconds, even if the model is slow or unsure. If the
   model breaks or falls silent, the request ends as `failed`. While

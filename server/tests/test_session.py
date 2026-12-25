@@ -54,7 +54,7 @@ def test_the_task_is_announced_before_its_first_action():
     s = play(scene, [BAR + "done"])
     topics = [topic for _, topic, _ in s.events]
     assert topics.index(m.TASK) < topics.index(m.ACTION)
-    assert s.actions[0]["task"] == s.of(m.TASK)[0]["task"]
+    assert s.actions[0]["task"] == s.of(m.TASK)[1]["task"]  # the first one only said "listening"
     assert s.actions[0]["frame"] == 1
 
 

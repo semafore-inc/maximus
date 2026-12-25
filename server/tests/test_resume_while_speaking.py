@@ -111,7 +111,7 @@ def test_a_noise_before_a_resume_takes_no_later_sentence():
     s = play(scene, [], then=models_choice, first=0.1, seconds=40)
     assert s.labels == ["Close"]
     assert answered(s, 3)[-1] == "done"
-    assert answered(s, 1) in ([], ["ignored"])
+    assert answered(s, 1) == ["listening"]
 
 
 def test_words_during_typed_work_get_their_own_number_after_a_noise():
@@ -128,7 +128,7 @@ def test_words_during_typed_work_get_their_own_number_after_a_noise():
 
     both = 'click 9 9 button "Mail"\nclick 700 700 button "Close"\ndone'
     s = play(scene, [], then=both, first=0.1, seconds=30, obey=False)
-    assert answered(s, 1) == ["ignored"]
+    assert answered(s, 1) == ["listening", "ignored"]
     assert answered(s, 3)[-1] == "working"
     assert "ignored" not in answered(s, 3)
 

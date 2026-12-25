@@ -29,7 +29,7 @@ def test_an_answer_without_a_step_names_its_task_first(answer):
 
     s = play(scene, then=answer)
     assert news(s) == [("working", 1), "It shows sales by month.", ("done", 1)]
-    assert len({d["task"] for d in s.of(m.TASK)}) == 1
+    assert len({d["task"] for d in s.of(m.TASK) if d["state"] != "listening"}) == 1
 
 
 def test_a_typed_question_is_answered_the_same_way():

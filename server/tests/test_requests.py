@@ -126,7 +126,7 @@ def test_side_talk_is_closed_with_its_number(answers):
         await s.say(words)
 
     s = play(scene, answers)
-    assert tasks(s) == [("listening", 3)] * len(answers) + [("ignored", 3)]
+    assert tasks(s) == [("listening", 3), ("ignored", 3)]
     assert {t["title"] for t in s.of(m.TASK)} == {""}  # what was said to someone else is not repeated
 
 
@@ -214,7 +214,7 @@ def test_a_noise_without_work_is_answered_late():
     s = play(scene, seconds=40)
     assert tasks(s)[-1] == ("ignored", 1)
     assert set(tasks(s)[:-1]) == {("listening", 1)}
-    assert s.events[0][0] < 8
+    assert s.events[0][0] == 0
     assert 20 < s.events[-1][0] < 30
 
 
@@ -225,7 +225,7 @@ def test_a_noise_during_work_keeps_the_work():
         asked(s, 2)
 
     s = play(scene, [BAR], obey=False, seconds=9)
-    assert tasks(s) == [("listening", 1), ("working", 1), ("ignored", 2)]
+    assert tasks(s) == [("listening", 1), ("working", 1), ("listening", 2), ("ignored", 2)]
     assert len(s.actions) == 1
 
 

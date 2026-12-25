@@ -260,7 +260,8 @@ def test_words_after_a_gap_release_nothing_by_themselves(state):
     s = play(scene, [], then=CLICK, first=0.1, seconds=60)
     assert s.actions == []
     states = [t["state"] for t in s.of(m.TASK)]
-    assert set(states[:-1]) == {"asking"}
+    assert states[0] == "listening"  # before a word was heard
+    assert set(states[1:-1]) == {"asking"}
     assert states[-1] == "failed"  # nobody answered in time
 
 

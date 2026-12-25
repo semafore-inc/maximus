@@ -199,7 +199,7 @@ class Broken(Erratic):
         if (
             topic == m.TASK
             and self.held
-            and data["state"] in ("working", "listening", "done")
+            and data["state"] in ("working", "done", *(() if self.session.task is None else ("listening",)))
             and not settled
         ):
             self.wrong.append(f"{data['state']} for {ask}, while the end of a sentence is missing")

@@ -263,6 +263,7 @@ class LiveSession(Listener):
             self._asks.opened(number, self._now(), again=again)
         self._answer_asks()
         self._notice()
+        self._notice_sound()
         self._poke()  # a step may have waited for the number
 
     def adopt_epoch(self, epoch: int) -> None:
