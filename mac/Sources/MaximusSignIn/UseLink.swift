@@ -21,6 +21,10 @@ import MaximusLink
     private var isJoined = false
     private var isUp = false
     private var isRefused = false
+    /// The server is starting or full. That can take longer than anybody would wait without doing something.
+    private var isWaiting = false
+    /// The person wanted more than to look at the bar.
+    private var isAsked = false
     /// The session hears that it is over, and what it says meanwhile is no new wish.
     private var isEnding = false
     /// Goes up with every change, so that only the newest wait counts.
@@ -47,6 +51,7 @@ import MaximusLink
     private func leave() {
         turn += 1
         (isJoined, isUp, isRefused, needed) = (false, false, false, .nothing)
+        (isWaiting, isAsked) = (false, false)
     }
 
     public func need(_ need: Need) {
@@ -55,8 +60,10 @@ import MaximusLink
         guard isUp else {
             guard need != .nothing else { return }
             lastUse = clock.nowMs
+            inner.need(need)
             // One that is being made, or made again, needs no help. After a refusal, only a real wish is a new try.
             if !isJoined || isRefused && need != .soon { join() }
+            if isJoined, need != .soon { isAsked = true }
             return watch()
         }
         guard need == .soon || need != needed else { return }
@@ -95,7 +102,8 @@ import MaximusLink
     /// Ends the connection, or the attempts to make one, if nothing changes for a while.
     private func watch() {
         turn += 1
-        guard isJoined, !isRefused, case .until(let end) = staying.answer(needed, lastUse: lastUse ?? clock.nowMs) else { return }
+        // Whoever asked for something waits until the server is there, presses Stop or locks the screen.
+        guard isJoined, !isRefused, !(isWaiting && isAsked), case .until(let end) = staying.answer(needed, lastUse: lastUse ?? clock.nowMs) else { return }
         let mine = turn
         clock.at(max(end, clock.nowMs + Self.soonMs)) { [weak self] in
             if let self, turn == mine { rest() }
@@ -126,12 +134,22 @@ import MaximusLink
         guard isJoined else { return }
         switch event {
         case .connection(up: true):
-            (isUp, needed) = (true, .nothing)
+            // The person could not use it before.
+            if isWaiting { lastUse = clock.nowMs }
+            (isUp, needed, isWaiting, isAsked) = (true, .nothing, false, false)
             watch()
         case .connection(up: false):
             // The inner link goes on trying. A task that was lost counts as a use, but nobody can finish it later than that.
             if isUp, needed == .task { lastUse = clock.nowMs }
             (isUp, needed) = (false, .nothing)
+            watch()
+        case .link(.waiting(let wait)):
+            isWaiting = wait.isForAll
+            watch()
+        case .link(.tryingAgain) where isWaiting:
+            // Such as when the network is gone for a moment. The wait was no idle time.
+            isWaiting = false
+            lastUse = clock.nowMs
             watch()
         case .link(.refused):
             isRefused = true

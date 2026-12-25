@@ -71,8 +71,8 @@ public struct BarWords: Sendable, Equatable {
         atPassword: Bool = false, link: LinkState = .none
     ) {
         // For the person this is no different from a connection where nothing is running.
-        let state = state == .offline && link == .resting ? .idle : state
-        let text = link == .resting ? "" : String(String.UnicodeScalarView(text.unicodeScalars.prefix(Self.longestHeadline)))
+        let state = state == .offline && (link == .resting || link == .moving) ? .idle : state
+        let text = link == .resting || link == .moving ? "" : String(String.UnicodeScalarView(text.unicodeScalars.prefix(Self.longestHeadline)))
         let hears = microphone == .on
         switch state {
         case .idle where hears, .listening:
@@ -104,11 +104,13 @@ public struct BarWords: Sendable, Equatable {
             let lost = text.isEmpty ? "Connection lost. Nothing is running" : text
             switch link {
             // For a moment after the server answered, until the core has heard of it.
-            case .none, .connected, .resting: (icon, self.state, headline, buttons) = ("wifi.slash", "Offline", lost, [.retry])
+            case .none, .connected, .resting, .moving: (icon, self.state, headline, buttons) = ("wifi.slash", "Offline", lost, [.retry])
             case .connecting:
                 (icon, self.state, headline, buttons) = ("wifi", "Connecting", hears ? "One moment. Speak when it says Listening" : "Connecting to your server", [.settings])
             case .tryingAgain:
                 (icon, self.state, headline, buttons) = ("arrow.clockwise", "Trying again", "No connection to your server", [.retry, .settings])
+            case .waiting(let wait):
+                (icon, self.state, headline, buttons) = ("hourglass", wait.state, wait.words, [wait.isForAll ? .stop : .talk, .settings])
             case .refused(let why):
                 (icon, self.state, headline, buttons) = ("wifi.slash", "Not connected", why, [.retry, .settings])
             }

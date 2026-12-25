@@ -14,6 +14,6 @@ extension Account {
     }
     private struct NoCarrier: Carrying {
         struct Nobody: Error {}
-        func carry(_ request: URLRequest) async throws -> (status: Int, body: Data) { throw Nobody() }
+        func carry(_ request: URLRequest) async throws -> Carried { throw Nobody() }
     }
 }

@@ -74,6 +74,8 @@ public struct BarView: View {
     /// The field often has the keyboard while Maximus works. What is happening still has to show.
     /// The words only invite the person to write here.
     private var isInvitation: Bool { (session.bar == .idle || session.linkState == .resting) && session.notice.isEmpty }
+    /// The end of these says what to do.
+    private var isWaiting: Bool { if case .waiting = session.linkState, session.bar == .offline { true } else { false } }
     private var showsHeadline: Bool { !isTyping || words.state != "Ready" }
 
     private var field: some View {
@@ -86,7 +88,7 @@ public struct BarView: View {
                 .accessibilityHint(words.headline)
             if showsHeadline, model.fieldText.isEmpty {
                 // The end of a long sentence matters most, so the start is what gets cut.
-                Text(words.headline).lineLimit(1).truncationMode(session.transcript.isEmpty ? .tail : .head)
+                Text(words.headline).lineLimit(isWaiting ? 2 : 1).truncationMode(session.transcript.isEmpty ? .tail : .head)
                     .fontWeight(isInvitation ? .regular : .semibold)
                     .foregroundStyle(isInvitation ? Look.quiet : .primary)
                     .minimumScaleFactor(0.8)

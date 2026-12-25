@@ -16,6 +16,7 @@ import MaximusKit
     static let waits: [UInt64] = [500, 1000, 2000, 4000, 8000, 15_000]
     /// A connection that ends sooner counts as a failed one.
     static let shortLifeMs: UInt64 = 10_000
+    static let movingMs: UInt64 = 2000
     /// How often to look whether something has left.
     static let lookMs: UInt64 = 5
     /// The system gives a picture at most every 100 ms. If none came for so long after a step, nothing has changed.
@@ -72,6 +73,8 @@ import MaximusKit
     private let spread: () -> Double
 
     private var isWanted = false
+    /// The server is starting or full. It stays known when nobody wants the connection for a moment.
+    private var pause: (why: ServerWait, until: UInt64)?
     private var wire: (any Wire)?
     /// Set while the connection is up.
     private var limits: WireLimits?
@@ -138,12 +141,64 @@ import MaximusKit
 
     public func connect() {
         guard wire == nil else { return }
+        // The server said when to ask again. It is asked no sooner, whoever presses what.
+        if let pause, pause.until > clock.nowMs {
+            onEvent?(.link(.waiting(pause.why)))
+            guard !isWanted else { return }
+            onEvent?(.connection(up: false))
+            isWanted = true
+            return askAgain(at: pause.until)
+        }
         onEvent?(.link(.connecting))
         // The core takes the connection as up until it is told.
         if !isWanted { onEvent?(.connection(up: false)) }
         isWanted = true
         failures = 0
         open()
+    }
+
+    /// The server has no place yet. That is no failure, so the waits after one do not grow.
+    private func mustWait(_ why: ServerWait, _ seconds: Double?) {
+        let wasUp = limits != nil
+        end()
+        // From 1 to 1.2.
+        let until = clock.nowMs + why.pauseMs(seconds, spread: 1 + (1 - spread()) * 0.8)
+        pause = (why, until)
+        onEvent?(.link(.waiting(why)))
+        if wasUp { onEvent?(.connection(up: false)) }
+        askAgain(at: until)
+    }
+
+    /// The person hears of a planned end only if the next connection takes a while.
+    private func moved() {
+        // Again and again is not as planned.
+        guard limits != nil, clock.nowMs >= openedAt + Self.shortLifeMs else { return lost("The server ended the connection") }
+        failures = 0
+        end()
+        onEvent?(.link(.moving))
+        onEvent?(.connection(up: false))
+        guard isWanted, wire == nil else { return }
+        open()
+        let mine = turn
+        clock.at(clock.nowMs + Self.movingMs) { [weak self] in
+            guard let self, turn == mine, limits == nil else { return }
+            onEvent?(.link(.connecting))
+        }
+    }
+
+    /// Only a place that was given to somebody else is there again as soon as the person wants it.
+    public func need(_ need: Need) {
+        guard need != .nothing, pause?.why == .madeRoom else { return }
+        pause = nil
+        if isWanted, wire == nil { connect() }
+    }
+
+    private func askAgain(at ms: UInt64) {
+        let mine = turn
+        clock.at(ms) { [weak self] in
+            guard let self, turn == mine, isWanted, wire == nil else { return }
+            open()
+        }
     }
 
     public func disconnect() {
@@ -192,6 +247,7 @@ import MaximusKit
 
     private func opened(_ limits: WireLimits) {
         self.limits = limits
+        pause = nil
         openedAt = clock.nowMs
         onEvent?(.link(.connected))
         onEvent?(.connection(up: true))
@@ -266,6 +322,8 @@ import MaximusKit
         case .opened(let limits): opened(limits)
         case .lost(let why): lost(why)
         case .ended(let why): giveUp(why)
+        case .moved: moved()
+        case .waiting(let why, let seconds): mustWait(why, seconds)
         case .refused(let why): refused(why)
         case .speech(let state, let text): onEvent?(.speech(state, text: text))
         case .needsWhole: showAgain()

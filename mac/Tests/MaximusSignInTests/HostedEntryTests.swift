@@ -91,6 +91,57 @@ struct HostedEntryTests {
         #expect(service.count("POST /v1/connect") == 11)
     }
 
+    // MARK: A server that is starting
+
+    private func answer(_ error: String, _ data: String = "null") -> FakeService.Answer { .raw(503, #"{"ok":false,"data":\#(data),"error":"\#(error)"}"#) }
+
+    /// Neither the ten attempts nor the waits that grow are for this, and nobody blames another Mac.
+    @Test func aStartIsNoFailure() async throws {
+        service.answer("POST /v1/connect", answer("starting", #"{"ask_again_s":10,"ready_in_s":480}"#))
+        let entry = entry()
+        for _ in 0..<300 {
+            await #expect(throws: EntryProblem(.waiting(.starting(minutes: 8), askAgain: 10))) { _ = try await entry.enter() }
+            time.pass(.seconds(10))
+        }
+        service.answer("POST /v1/connect", FakeService.grant())
+        _ = try await entry.enter()
+        #expect(time.slept.isEmpty)
+        #expect(heard.withLock { $0 }.isEmpty)
+    }
+
+    /// The server itself can still be starting when the service gave a grant already.
+    @Test func aGrantThatMetAStartIsNotCounted() async throws {
+        let entry = entry()
+        for _ in 0..<50 {
+            _ = try await entry.enter()
+            entry.hadToWait()
+        }
+        #expect(time.slept.isEmpty)
+        // What went wrong before still counts afterwards.
+        for _ in 0..<3 { _ = try await entry.enter() }
+        #expect(time.slept == [.seconds(1), .seconds(3)])
+    }
+
+    @Test func eachAnswerIsUnderstood() async {
+        let cases: [(FakeService.Answer, WireEvent)] = [
+            (answer("starting", #"{"ask_again_s":15,"ready_in_s":null}"#), .waiting(.starting(minutes: nil), askAgain: 15)),
+            (answer("starting", #"{"ask_again_s":15,"ready_in_s":1}"#), .waiting(.starting(minutes: 1), askAgain: 15)),
+            (answer("starting", #"{"ready_in_s":-5}"#), .waiting(.starting(minutes: nil), askAgain: 30)),
+            (answer("starting", #"{"ask_again_s":"soon","ready_in_s":"soon"}"#), .waiting(.starting(minutes: nil), askAgain: 30)),
+            (answer("starting"), .waiting(.starting(minutes: nil), askAgain: 30)),
+            (answer("full", #"{"ask_again_s":20,"ready_in_s":null}"#), .waiting(.full, askAgain: 20)),
+            (answer("cannot_start", #"{"ask_again_s":5,"ready_in_s":null}"#), .waiting(.cannotStart, askAgain: 5)),
+            (.raw(503, "<html>"), .waiting(.starting(minutes: nil), askAgain: 30)),
+            (.raw(503, ""), .waiting(.starting(minutes: nil), askAgain: 30)),
+            (answer("something_new", #"{"ask_again_s":5}"#), ServiceProblem.tryAgain.event),
+        ]
+        service.retryAfter = 30
+        for (answer, event) in cases {
+            service.answer("POST /v1/connect", answer)
+            await #expect(throws: EntryProblem(event)) { _ = try await entry().enter() }
+        }
+    }
+
     /// Between tasks the app ends the session itself, and many tasks take less than a minute.
     @Test func manyShortTasksAreNoFailures() async throws {
         let entry = entry()

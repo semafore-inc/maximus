@@ -133,6 +133,13 @@ Nobody has to sign in for the practice window, for "This Mac" or for a server of
   after sessions of less than three minutes, it waits 1, 3, 8, 20, 40 and then 60 seconds, counted from the last grant, because each grant uses up a
   part of the day. After ten such grants in a row it stops until the person tries again. That also ends the quarrel of two Macs over the only session
   of an account. When only the person can help, such as after a sign-in that has ended, it says so and stops asking.
+- **A server that is starting.** With a large model the first start can take more than half an hour. The bar says "Maximus is starting", with the rough
+  time if the service knows it, and asks again as often as the service says. None of this counts as a failure, and it uses up nothing of the day. It
+  goes on until the server is there, the screen is locked, or you press Stop. If you only opened the bar and asked for nothing, it ends after five
+  minutes, because a start costs whoever runs the server. With the live view on, it goes on. The microphone goes off meanwhile. What you typed more than a
+  minute before the server is ready is not sent: the bar asks you to say it again, since you may be doing something else by then.
+  The bar also says when all places are taken, when the server cannot start, and when somebody else needed your place. The last one comes back when
+  you use Maximus, or after five minutes. The section "Before a session is open" of the contract has the messages.
 - **Settings** shows the Macs that are signed in, removes them, signs out, and deletes everything at the service. Signing out works without the
   service too. Deleting does not, so the key stays until it has worked.
 
@@ -385,6 +392,8 @@ without a mouse.
 - An older server does not know the live view. Maximus says so, and sends the screen for requests only.
 - Without a server, asking for something in the real mode gets one fixed answer.
 - Model speed, keep focus and custom instructions are saved but do nothing yet. The server does not take them.
+- If the server itself says that it is not ready, and not the sign-in service, the bar can only say "Maximus is starting", without a time, even if all
+  places are taken or it cannot start. The client library hands on the status of that answer, but not its text.
 - After a lost connection in the middle of a task, a server with the live view cannot see whether the last step worked. It says so and ends the task. It does not
   repeat the step. A server with the live view deletes its pictures when a connection ends, so it has none from before the step to compare with.
 - An answer without any step may not be shown: the server sends it before it names the task, and the core shows only answers for a task it knows.

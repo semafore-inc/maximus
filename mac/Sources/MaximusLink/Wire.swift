@@ -46,6 +46,10 @@ public enum WireEvent: Sendable, Equatable {
     case lost(String)
     /// The app's own side ended it, so what was handed over last may not have left. Another one may work.
     case ended(String)
+    /// The server ended it as planned. The next one can be made at once.
+    case moved
+    /// There is no place yet. Another one will work later, and the server may say when to ask again, in seconds.
+    case waiting(ServerWait, askAgain: Double?)
     /// Trying again would not help: the person has to change something first.
     case refused(String)
 

@@ -79,6 +79,14 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     static let calmMs: UInt64 = 60_000
     @ObservationIgnored private var knowsScreen = false
     @ObservationIgnored private var waits = 0
+    /// The server was starting or full when it was asked last.
+    @ObservationIgnored private var hadToWait = false
+    /// When the person asked for the oldest thing that waits for the server.
+    @ObservationIgnored private var askedAt: UInt64?
+    /// What they said is not kept, because nobody can tell how long it takes.
+    @ObservationIgnored private var hasTalked = false
+    /// Somebody who asked longer ago may be doing something else by now.
+    static let freshMs: UInt64 = 60_000
     static let longestWaitMs: UInt64 = 70_000
     /// Whether the words about the pictures can be seen. Without them there are no pictures.
     @ObservationIgnored private var isShown = true
@@ -212,17 +220,30 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     // MARK: From the person
 
-    public func connect() { if !hasFailed { link.connect() } }
+    public func connect() {
+        // Retry is a use like any other.
+        if linkState == .waiting(.madeRoom) { return getReady() }
+        if !hasFailed { link.connect() }
+    }
 
     /// Works without the server, and even if the core gives no answer.
     public func stop() {
         letGo()
+        stopWaiting()
         transcript = ""
         note("You stopped it")
         tell(.stop)
         hush()
         // If the core did not answer, everything it would have ended is ended here.
         if hasFailed { endEverything() }
+    }
+
+    /// The server is starting or full, and the person does not want to wait for it any more.
+    private func stopWaiting() {
+        guard case .waiting(let wait) = linkState, wait.isForAll else { return }
+        link.rest()
+        // A link that makes a connection for each use has said so.
+        if case .waiting = linkState { show(.refused("You stopped waiting for the server. Press Retry to go on.")) }
     }
 
     public func escape() { tell(.escape) }
@@ -240,6 +261,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         default:
             clearReply()
             if !hasFailed { link.need(.task) }
+            if bar == .offline { askedAt = askedAt ?? clock.nowMs }
             tell(.typed(words))
             waitForAnswer()
         }
@@ -271,6 +293,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public func setMicrophone(on: Bool) {
         // It would be open for nobody, and the bar would say that Maximus is listening.
         if on, !isHeard { return problem = Self.cannotHear }
+        if on, case .waiting(let wait) = linkState, wait.isForAll {
+            hasTalked = true
+            return link.need(.listening)
+        }
         // Whatever the bar says, mute ends with the microphone off.
         if on { talk() } else { mic.stop() }
         // Resting counts as on: it would come back by itself after the password field.
@@ -362,7 +388,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// What the server is needed for, as far as the bar shows it. Without a connection, the bar knows nothing about it.
     private func sayNeed() {
-        guard bar != .offline, !hasFailed else { return }
+        // The core has not heard yet that somebody else has the place, and only the person may ask for it again.
+        guard bar != .offline, !hasFailed, linkState != .waiting(.madeRoom) else { return }
         link.need(isBusy ? .task : microphone == .on || microphone == .resting ? .listening : .nothing)
     }
 
@@ -530,9 +557,15 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     private func show(_ state: LinkState) {
         guard state != linkState else { return }
+        let before = linkState
         linkState = state
         switch state {
-        case .none: break
+        case .connected: endWait()
+        case .resting, .refused, .none: (hadToWait, askedAt, hasTalked) = (false, nil, false)
+        default: break
+        }
+        switch state {
+        case .none, .moving: break
         case .resting:
             note("Maximus is not used, so there is no connection")
             let wasListening = microphone == .on || microphone == .resting
@@ -547,8 +580,30 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .connecting: note("Connecting to the server")
         case .connected: note("Connected to the server")
         case .tryingAgain(let why): note("No connection. \(why). Trying again")
+        case .waiting(let wait):
+            if case .waiting = before {} else { note(wait.words) }
+            hadToWait = wait.isForAll
+            guard microphone == .on || microphone == .resting else { return }
+            guard wait.isForAll else {
+                setMicrophone(on: false)
+                return problem = "Somebody else needed the place, so the microphone is off. Press Talk to go on."
+            }
+            // Nobody hears it for minutes.
+            hasTalked = true
+            setMicrophone(on: false)
         case .refused(let why): note("Not connected. \(why)")
         }
+    }
+
+    /// What was asked for minutes ago must not begin now, when the person may be doing something else.
+    private func endWait() {
+        let isOld = askedAt.map { clock.nowMs >= $0 + Self.freshMs } ?? false
+        let (waited, talked) = (hadToWait, hasTalked)
+        (hadToWait, askedAt, hasTalked) = (false, nil, false)
+        guard waited, isOld || talked else { return }
+        // Before the core hears of the connection, or it would send what it kept.
+        if isOld { stop() }
+        problem = "Maximus is ready now. Please ask again."
     }
 
     private func receive(_ frame: CapturedFrame) {

@@ -326,8 +326,8 @@ private struct SignInNotice: View {
 extension LinkState {
     fileprivate var look: Notice<EmptyView>.Kind {
         switch self {
-        case .connected, .resting: .good
-        case .none, .connecting: .plain
+        case .connected, .moving, .resting: .good
+        case .none, .connecting, .waiting: .plain
         case .tryingAgain, .refused: .care
         }
     }
