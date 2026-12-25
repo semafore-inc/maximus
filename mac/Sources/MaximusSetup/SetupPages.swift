@@ -58,7 +58,7 @@ struct SetupPage: View {
 
     private var place: String {
         switch host.settings.destination {
-        case .semafore, .server: host.settings.destination.name
+        case .semafore, .ownApp, .server: host.settings.destination.name
         case .notChosen, .thisMac: "your server"
         }
     }
@@ -84,7 +84,7 @@ struct SetupPage: View {
             Point("eye", "The bar always says so", "It shows that your screen is sent, and where to, also while it is minimised.")
             Point("pause.circle", "It ends when you want", "Press Pause on the bar or quit Maximus. It also ends when you lock your Mac or let it sleep, and goes on when you are back.")
             Point("rectangle.on.rectangle", "It does nothing by itself", "A picture never starts a task. A screen on which nothing changes sends nothing.")
-            if host.settings.destination == .semafore {
+            if [.semafore, .ownApp].contains(host.settings.destination) {
                 Text("Maximus then stays connected to Semafore. The time that it is connected counts, whether or not you ask for something.").words(13)
             }
         }
@@ -289,6 +289,7 @@ private struct ServerPage: View {
         case .mac: "On this Mac"
         case .mine: "On a server of my own"
         case .semafore: "At Semafore"
+        case .ownApp: "In your own app at Semafore"
         }
     }
     private func text(_ choice: ServerChoice) -> String {
@@ -297,6 +298,7 @@ private struct ServerPage: View {
         case .mac: "For people who run the Maximus server on this Mac. Nothing goes further than that server."
         case .mine: "Your screen, voice and requests go to an address that you enter."
         case .semafore: "Semafore, the company behind Maximus, runs it for you. Your screen, voice and requests go there. You need to sign in."
+        case .ownApp: "Your screen, voice and requests go to the app that you have deployed. Its key is in Settings."
         }
     }
 }
@@ -390,6 +392,7 @@ private struct FirstTaskPage: View {
         case .server(let address): address
         case .thisMac: "This Mac"
         case .semafore: "Semafore"
+        case .ownApp: "Your app at Semafore"
         }
     }
 

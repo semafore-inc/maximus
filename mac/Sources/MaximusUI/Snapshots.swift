@@ -141,12 +141,16 @@ import SwiftUI
         let accounts = Self.accounts.map { name, account, state in
             (name, draw(SettingsView(model: Self.pretendServer(account: account, state: state).model), NSSize(width: 560, height: 1750), dark))
         }
+        let ownApps = Self.ownApps.map { name, app in
+            (name, draw(SettingsView(model: Self.pretendServer(ownApp: app, state: .resting).model), NSSize(width: 560, height: 1750), dark))
+        }
+        let reminder = [("bar-key-runs-out", bar(Self.pretendServer(ownApp: .pretend(endsIn: 4)).model, dark))]
         let practice = Self.practiceMoments.map { name, chapter, isReached in
             let model = Self.model(in: chapter, until: isReached)
             if chapter == nil { model.demo?.world.press("tab-Sign in") }
             return ("practice-\(name)", draw(PracticeView(model: model), NSSize(width: 980, height: 700), dark))
         }
-        return (bars + extra + connections + unheard + lives + strip + larger + settings + accounts + practice).compactMap { name, image in image.map { (name, $0) } }
+        return (bars + extra + connections + unheard + lives + strip + larger + settings + accounts + ownApps + reminder + practice).compactMap { name, image in image.map { (name, $0) } }
     }
 
     static var accounts: [(name: String, account: Account, state: LinkState)] {
@@ -160,6 +164,14 @@ import SwiftUI
             ("settings-hosted-signed-out", .pretend(), signIn), ("settings-hosted-signing-in", .pretend(.signingIn), signIn),
             ("settings-hosted-signed-in", .pretend(.signedIn, devices: devices), .resting),
             ("settings-hosted-daily-limit", .pretend(.signedIn, devices: devices), .refused(ServiceProblem.dailyLimit.words)),
+        ]
+    }
+
+    static var ownApps: [(name: String, app: OwnApp)] {
+        [
+            ("settings-own-app-without-a-key", .pretend()), ("settings-own-app", .pretend(endsIn: 29)),
+            ("settings-own-app-runs-out", .pretend(endsIn: 4)),
+            ("settings-own-app-refused", .pretend(endsIn: 20, problem: "Semafore does not take the key for your app any more.")),
         ]
     }
 
@@ -211,20 +223,20 @@ import SwiftUI
     }
 
     /// Looks as if it was connected to a server. The link in it reaches nothing.
-    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, state: LinkState = .connected, isLive: Bool = false) -> (model: AppModel, link: NoLink, clock: ManualClock) {
+    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, ownApp: OwnApp? = nil, state: LinkState = .connected, isLive: Bool = false) -> (model: AppModel, link: NoLink, clock: ManualClock) {
         let clock = ManualClock(), link = NoLink()
         var settings = AppSettings()
-        settings.destination = account == nil ? .server(address: "maximus.example.com") : .semafore
+        settings.destination = account != nil ? .semafore : ownApp != nil ? .ownApp : .server(address: "maximus.example.com")
         settings.textSize = size
         (settings.finishedSetup, settings.askedLiveScreen, settings.liveScreen) = (true, true, isLive)
         let model = AppModel(
-            store: MemorySettings(settings), permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: true, account: account
+            store: MemorySettings(settings), permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: true, account: account, ownApp: ownApp
         ) { wish in
             let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
             return LiveComputer(
                 session: Session(
                     core: core ?? RustCore(settings: wish.settings.core), screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer,
-                    input: computer, link: link, clock: clock, destination: wish.hosted == nil ? wish.server?.place.words ?? "nowhere" : Destination.semafore.name),
+                    input: computer, link: link, clock: clock, destination: wish.hosted == nil ? wish.server?.place.words ?? "nowhere" : wish.settings.destination.name),
                 tryOut: nil, start: {}, end: {})
         }
         model.useThisComputer(true)

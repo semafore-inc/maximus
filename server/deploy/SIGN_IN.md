@@ -2,7 +2,10 @@
 
 A person signs in once in the browser. From then on the Mac proves who it is with a key that it made itself, and gets a
 grant for each session. **The app contains no secret, there is no shared token, and access can be taken away within
-seconds.** Our side is built and tested with a made-up identity provider. The app's side is not built yet.
+seconds.** It is built on both sides, and tested with a made-up identity provider.
+
+This is for everybody but a single person who runs the server for themselves alone. They can do
+[without this service](../../mac/README.md#your-own-app-at-semafore), until somebody else joins.
 
 ```
  Mac                       Sign-in service              Identity provider       Semafore

@@ -152,6 +152,30 @@ export MAXIMUS_SERVER_PYTHON=/path/to/python
 swift test --filter MaximusSignInTests
 ```
 
+### Your own app at Semafore
+
+**For one person only.** Somebody who has [deployed the server to Semafore](../server/deploy/README.md#deploy-it-on-semafore) for themselves alone needs
+no sign-in service: the app asks the platform itself for a grant. As soon as anybody else is to use the same app, the sign-in service above takes the
+place of this. A key would let each of them in as the same person, for its whole life, and only all at once could be shut out.
+A copy with a `MaximusSignInAddress` therefore does not offer it, unless it is in use already.
+
+1. In Settings, choose "My own app at Semafore" at "Maximus runs on", and enter the address of the platform and the ID of your organisation.
+2. Run the command that Settings shows. It makes a key and puts it on the clipboard, without showing it.
+3. Press Paste. Maximus empties the clipboard. If a program on your Mac keeps a history of it, or shares it with your other devices, delete the key there.
+
+- **What the key can do.** It opens sessions of this one app, and nothing else. Maximus refuses any other: one with more scopes, one for all apps, and one
+  that can renew itself. It relies on what the command prints about the key. Only the platform enforces it.
+- **Where it is.** In your login Keychain, on this Mac only. It goes to the address that was saved with it, always encrypted, and to no other. No settings
+  file and no log holds it, and the app is shipped without one.
+- **It runs out** after 30 days at most. From seven days before, Settings says so, and the bar once a day when Maximus connects. Then do the steps again.
+- **To take it back,** run `sema-app org-key revoke`. Settings shows the whole command. "Forget the key" removes it from this Mac only. No new session
+  opens after that. One that is open ends within an hour, because Maximus asks for no longer ones.
+- **Connected only while it is used,** and waiting after failures, as with the hosted Maximus. Semafore counts the time of each session, and with the live
+  view on, there is one all the time.
+
+`AppKey.swift`, `AppKeys.swift` and `AppEntry.swift` do this. No automated test reaches Semafore or the Keychain. With the variables above and
+`MAXIMUS_CLIENT`, one test opens a session of the real server through a stand-in for the platform.
+
 ### The live view
 
 Maximus can see your screen all the time while it is open, and not only while it works on a request. The [contract](../contract/README.md#the-live-view)

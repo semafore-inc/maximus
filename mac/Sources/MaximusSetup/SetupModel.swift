@@ -16,6 +16,8 @@ enum Advice: Equatable {
 
 enum ServerChoice: String, CaseIterable, Identifiable {
     case later, mac, mine, semafore
+    /// Only for those who have chosen it in Settings, where its key belongs. Setup keeps it.
+    case ownApp
     var id: String { rawValue }
 }
 
@@ -267,6 +269,7 @@ enum ServerChoice: String, CaseIterable, Identifiable {
         case .notChosen: choice = .later
         case .thisMac: choice = .mac
         case .semafore: choice = .semafore
+        case .ownApp: choice = .ownApp
         case .server(let saved): (choice, address) = (.mine, saved)
         }
     }
@@ -276,13 +279,22 @@ enum ServerChoice: String, CaseIterable, Identifiable {
         let saved = host.settings.destination
         return saved == .semafore && host.account == nil ? .notChosen : saved
     }
-    var serverChoices: [ServerChoice] { ServerChoice.allCases.filter { $0 != .semafore || host.account != nil } }
+    var serverChoices: [ServerChoice] {
+        ServerChoice.allCases.filter { choice in
+            switch choice {
+            case .semafore: host.account != nil
+            case .ownApp: host.settings.destination == .ownApp
+            case .later, .mac, .mine: true
+            }
+        }
+    }
 
     private var chosenServer: Destination {
         switch choice {
         case .later: .notChosen
         case .mac: .thisMac
         case .semafore: .semafore
+        case .ownApp: .ownApp
         case .mine: .server(address: address.trimmingCharacters(in: .whitespacesAndNewlines))
         }
     }

@@ -8,10 +8,10 @@ public struct ServerAccess: Sendable, Equatable {
 }
 
 extension Destination {
-    /// The server that this stands for. There is none yet for "Semafore".
+    /// The server that this stands for. The two at Semafore have a ``ServerEntry`` instead.
     public func place() throws(ServerPlace.Problem) -> ServerPlace? {
         switch self {
-        case .notChosen, .semafore: nil
+        case .notChosen, .semafore, .ownApp: nil
         case .thisMac: .thisMac
         case .server(let address): try ServerPlace(address)
         }

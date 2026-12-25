@@ -35,6 +35,7 @@ public struct BarView: View {
             .compositingGroup()
             .shadow(color: .black.opacity(0.22), radius: 7, y: 3)
             if let problem = session.problem { NoteRow(text: problem, icon: "exclamationmark.triangle", hasKeys: model.fieldText.isEmpty, remove: session.clearProblem) }
+            if let notice = model.notice { NoteRow(text: notice, icon: "key", hasKeys: false) { model.ownApp?.clearNotice() } }
             if !session.reply.isEmpty, session.approval == nil { NoteRow(text: session.reply, icon: nil, hasKeys: model.fieldText.isEmpty, remove: session.clearReply) }
             if !session.drawings.isEmpty { drawingsRow }
         }
@@ -46,6 +47,7 @@ public struct BarView: View {
             if let new, old != nil || session.approvalChanged { announce("This changed. \(new.summary)") }
         }
         .onChange(of: session.problem) { _, problem in announce(problem ?? "") }
+        .onChange(of: model.notice) { _, notice in announce(notice ?? "") }
         .onChange(of: session.isPaused) { announce(session.looking.words) }
         .onChange(of: session.reply) { _, reply in announce(reply) }
         .onChange(of: session.notice) { _, notice in announce(notice) }
@@ -240,7 +242,7 @@ private struct NoteRow: View {
     var body: some View {
         let parts = TextParts.cut(text)
         HStack(alignment: .top, spacing: 8) {
-            if let icon { Image(systemName: icon).sized(12).foregroundStyle(.white).accessibilityLabel("Problem") }
+            if let icon { Image(systemName: icon).sized(12).foregroundStyle(.white).accessibilityLabel(icon == "key" ? "Reminder" : "Problem") }
             PartsView(count: parts.count, height: 330 * scale, name: "the message", hasKeys: hasKeys) { part in
                 Text(parts[part]).sized(13).foregroundStyle(.white).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }

@@ -64,6 +64,8 @@ It needs a `sema-app` that knows `load`, `startup` and `observe` in `app.json`, 
 does not.
 
 People can connect once the [sign-in service](SIGN_IN.md#running-the-service) runs too. It cannot run on Semafore.
+**For yourself alone, you can do without it:** the Mac app then opens the sessions with [a key of its own](../../mac/README.md#your-own-app-at-semafore).
+When a second person joins, start the sign-in service and revoke that key.
 
 ## Host it yourself
 

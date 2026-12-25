@@ -49,12 +49,12 @@ import SwiftUI
             liveObstacle: isDemo ? "This is a demo run, so it only has the practice window." : nil,
             canConnect: Self.canConnect, tokens: isDemo ? MemoryTokens() : KeychainTokens(),
             account: isDemo ? nil : HostedService.shipped().map { Account(service: $0, keys: KeychainKeys(for: $0), page: SystemPage()) },
-            isAway: !isDemo && !Away.now.isEmpty
+            ownApp: isDemo ? nil : OwnApp(keys: KeychainAppKeys()), isAway: !isDemo && !Away.now.isEmpty
         ) { wish in
             let hosted = wish.hosted.flatMap { Self.link(through: $0, wish.settings) }
             let live = try Live(
                 settings: wish.settings, keyboard: keyboard.keyboard,
-                server: hosted.map { ($0, Destination.semafore.name) }
+                server: hosted.map { ($0, wish.settings.destination.name) }
                     ?? wish.server.flatMap { server in Self.link(to: server).map { ($0, server.place.words) } })
             return LiveComputer(session: live.session, tryOut: live.tryOut, start: live.start, end: live.end, hide: live.hide, stay: { hosted?.stay(isLive: $0) })
         }
@@ -126,7 +126,7 @@ import SwiftUI
             // A question brings the bar back, but never takes the keyboard from what the person is typing.
             if isAsking, !hadApproval, model.isMinimised { model.isMinimised = false }
             hadApproval = isAsking
-            _ = (model.settings.corner, model.settings.textSize, model.session.reply, model.session.problem, model.session.drawings.count)
+            _ = (model.settings.corner, model.settings.textSize, model.session.reply, model.session.problem, model.notice, model.session.drawings.count)
             if model.isMinimised, !model.needsStrip { bar?.hide() } else { bar?.show(takingKeyboard: false) }
             _ = (model.fieldRequests, model.reviewRequests)
         } onChange: { [weak self] in
