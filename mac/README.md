@@ -160,9 +160,12 @@ has the rules, and the core keeps them. This is what the app adds:
 - **Lock and sleep** end it at once, also when another person uses the Mac. It comes back by itself. The microphone goes off as well, with every
   server, and stays off until you press Talk. What you said just before is dropped, and what the
   server has to know, such as that you deleted its memory, goes out on the next connection.
-- **How Maximus knows of a lock.** Apple documents no notice for it. macOS sends one, `com.apple.screenIsLocked`, and `Away.swift` asks to hear it at
-  once, because macOS otherwise keeps such notices back from every app that is not the active one. Maximus also reads the state itself, every two
-  seconds and before each picture, and does not use the picture if the screen is locked. Sleep and a change of user have documented notices.
+- **How Maximus knows of a lock.** Apple [documents](https://developer.apple.com/forums/thread/850327) no notice for it, so `Away.swift` uses several ways,
+  and each one is enough. macOS sends `com.apple.screenIsLocked`. Maximus asks to hear it at once, because macOS otherwise keeps such notices back from every app
+  that is not the active one. Maximus also reads the state itself, every two seconds and before each picture, and does not use the picture if the screen is
+  locked. The one documented way is that macOS seals protected data while the Mac is locked, though not on every Mac and perhaps a moment later. The
+  screen saver, sleep and a change of user count as well. If macOS no longer says whether the screen is locked, Maximus writes that once to the system log:
+  `log show --last 1h --predicate 'subsystem == "inc.semafore.maximus" && category == "screen"'`.
 - **A still screen sends nothing.** Pictures leave no faster than you and the server want, 10 a second at most. The newest one is never left out.
 - **After Stop, after hiding an app, after "Forget everything" and when the reason for the pictures changes** a new full picture follows, because on a still
   screen the server would go on with the old one, or have none.
@@ -343,7 +346,8 @@ Nothing here happens by itself, and no automated test covers it. Without a serve
      that Maximus is not the active one. Lock the Mac with Control+Command+Q while Maximus is working, and wait ten seconds with the display still on. Unlock it.
      The bar must say "The screen was locked or went to sleep, so Maximus stopped. Please ask again.", nothing may have been typed after the lock, and the
      live view must be back without a press. If it went on typing, please report that with your version of macOS: then neither way to notice the lock works there.
-   - Do the same with the Apple menu > Sleep, and once by letting the display turn off by itself.
+   - Do the same with the Apple menu > Sleep, once by letting the display turn off by itself, and once with the screen saver.
+   - Then run the `log show` command from "The live view". It should show nothing from Maximus.
    - Lock and unlock once more while nothing is asked for, then ask "What did you just see?". The answer must not name the lock screen.
    - Hide an app while nothing else moves on the screen, and ask what Maximus sees. It must not name that app.
    - Connect or remove a display, and ask what is on the screen.

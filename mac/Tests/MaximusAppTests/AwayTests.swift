@@ -8,15 +8,20 @@ import Testing
 @MainActor @Suite(.serialized) struct AwayTests {
     @MainActor private final class Desk {
         let center = NotificationCenter()
-        let names = Away.LockNames(begin: "org.example.maximus.locked.\(UUID())", end: "org.example.maximus.unlocked.\(UUID())")
-        var isLocked = false
+        let names = Away.Names(
+            locked: "org.example.maximus.locked.\(UUID())", unlocked: "org.example.maximus.unlocked.\(UUID())",
+            saverBegan: "org.example.maximus.began.\(UUID())", saverEnded: "org.example.maximus.ended.\(UUID())")
+        var isLocked: Bool? = false
+        var isSealed = false
         var changes: [Bool] = []
+        var said: [String] = []
         private(set) var away: Away!
 
         init(reasons: Set<Away.Reason> = []) {
-            away = Away(reasons: reasons, isLocked: { [unowned self] in isLocked }, workspace: center, names: names) { [unowned self] in
-                changes.append($0)
-            }
+            away = Away(
+                reasons: reasons, read: { [unowned self] in Away.Reading(isLocked: isLocked, isSealed: isSealed) }, workspace: center,
+                own: center, names: names, log: { [unowned self] in said.append($0) }
+            ) { [unowned self] in changes.append($0) }
         }
         func post(_ name: Notification.Name) { center.post(name: name, object: nil) }
         /// macOS brings it a moment later.
@@ -33,14 +38,72 @@ import Testing
         center.suspended = true
         defer { center.suspended = before }
         let desk = Desk()
-        try await desk.tell(desk.names.begin, until: [true])
+        try await desk.tell(desk.names.locked, until: [true])
         #expect(center.suspended)
-        try await desk.tell(desk.names.end, until: [true, false])
+        try await desk.tell(desk.names.unlocked, until: [true, false])
     }
 
     @Test func theNoticesAreThoseOfMacOS() {
-        #expect(Away.LockNames().begin == "com.apple.screenIsLocked" && Away.LockNames().end == "com.apple.screenIsUnlocked")
+        let names = Away.Names()
+        #expect(names.locked == "com.apple.screenIsLocked" && names.unlocked == "com.apple.screenIsUnlocked")
+        #expect(names.saverBegan == "com.apple.screensaver.didstart" && names.saverEnded == "com.apple.screensaver.didstop")
     }
+
+    // MARK: When macOS no longer says it there
+
+    /// The one way that Apple documents. It works without any of the others.
+    @Test func dataThatIsSealedMeansALock() {
+        let desk = Desk()
+        desk.isLocked = nil
+        desk.post(.NSApplicationProtectedDataWillBecomeUnavailable)
+        #expect(desk.changes == [true])
+        // It is said a moment before it is so.
+        desk.away.look()
+        #expect(desk.changes == [true])
+        desk.isSealed = true
+        desk.away.look()
+        desk.isSealed = false
+        desk.away.look()
+        #expect(desk.changes == [true, false])
+        desk.isSealed = true
+        desk.away.look()
+        desk.post(.NSApplicationProtectedDataDidBecomeAvailable)
+        #expect(desk.changes == [true, false, true, false])
+    }
+
+    @Test func aStateThatCannotBeReadIsSaidOnceAndEndsNoLock() async throws {
+        let desk = Desk()
+        desk.isLocked = true
+        desk.away.look()
+        desk.isLocked = nil
+        for _ in 0..<5 { desk.away.look() }
+        #expect(desk.changes == [true] && desk.said.count == 1)
+        try await desk.tell(desk.names.unlocked, until: [true, false])
+    }
+
+    /// The key is also missing while the screen is not locked, so only a notice shows that it is gone.
+    @Test func aReadingThatContradictsTheNoticeIsSaidOnce() async throws {
+        let desk = Desk()
+        for _ in 0..<5 { desk.away.look() }
+        #expect(desk.said.isEmpty)
+        try await desk.tell(desk.names.locked, until: [true])
+        desk.away.look()
+        #expect(desk.said.isEmpty, "the reading may come a moment later")
+        for _ in 0..<5 { desk.away.look() }
+        #expect(desk.said.count == 1 && desk.changes == [true])
+    }
+
+    /// Nobody looks at the screen then, and it often comes just before a lock.
+    @Test func theScreenSaverCountsAsALock() async throws {
+        let desk = Desk()
+        try await desk.tell(desk.names.saverBegan, until: [true])
+        try await desk.tell(desk.names.saverEnded, until: [true, false])
+        // Its end is not always told. An unlocked screen shows none.
+        try await desk.tell(desk.names.saverBegan, until: [true, false, true])
+        try await desk.tell(desk.names.unlocked, until: [true, false, true, false])
+    }
+
+    // MARK: All of it together
 
     @Test func theScreenIsBackOnlyWhenEveryReasonIsGone() async throws {
         let desk = Desk()
@@ -50,7 +113,7 @@ import Testing
         desk.post(NSWorkspace.screensDidWakeNotification)
         #expect(desk.changes == [true])
         desk.isLocked = false
-        try await desk.tell(desk.names.end, until: [true, false])
+        try await desk.tell(desk.names.unlocked, until: [true, false])
     }
 
     @Test func aLockThatNoNoticeToldOfIsReadAndSoIsItsEnd() {
@@ -76,10 +139,10 @@ import Testing
     /// Otherwise a macOS that no longer says it there would send a locked screen.
     @Test func aReadingThatNeverSawTheLockDoesNotEndIt() async throws {
         let desk = Desk()
-        try await desk.tell(desk.names.begin, until: [true])
+        try await desk.tell(desk.names.locked, until: [true])
         for _ in 0..<3 { desk.away.look() }
         #expect(desk.changes == [true])
-        try await desk.tell(desk.names.end, until: [true, false])
+        try await desk.tell(desk.names.unlocked, until: [true, false])
     }
 
     /// macOS says so before it sleeps. A screen that wakes before the lock is open changes nothing.
@@ -102,7 +165,7 @@ import Testing
         desk.isLocked = false
         desk.away.look()
         #expect(desk.changes == [false])
-        #expect(Away.reasons(isLocked: nil, isOnConsole: nil, isAsleep: false).isEmpty)
-        #expect(Away.reasons(isLocked: true, isOnConsole: false, isAsleep: true) == [.locked, .switched, .asleep])
+        #expect(Away.reasons(Away.Reading(isLocked: nil, isSealed: false), isOnConsole: nil, isAsleep: false).isEmpty)
+        #expect(Away.reasons(Away.Reading(isLocked: true, isSealed: true), isOnConsole: false, isAsleep: true) == [.locked, .sealed, .switched, .asleep])
     }
 }
