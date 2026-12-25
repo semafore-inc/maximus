@@ -193,6 +193,11 @@ has the rules, and the core keeps them. This is what the app adds:
   `maximus.ready`. No server does yet.
 - **Nothing old is sent again** after a lost connection. The core knows what is unfinished and says so itself. There is one exception, for
   connections that Maximus ends itself: see "Stop always arrives" below.
+- **The names of the controls** go to a server that asks for them, only while you have a request open, and only as a complete list for one
+  picture. Maximus reads them through Accessibility at most twice a second, away from the main thread, and stops for every step. If an app
+  does not answer, shows a large area that it says nothing about, or a window moves, there is no list for that picture. The same goes for a
+  picture with a password field. What a field holds is never read as a name: if the two share all their words, the control has no name. A hidden
+  app and Maximus's own windows are in no list. Nothing of it is written to a disk or a log.
 - **Dropping.** Stop, hiding an app, a password field, the end of a request and a screen that can no longer be read drop the picture that waits. Stop and a password field also drop
   sound. Whatever only waits is taken back, also from the client library, and the connection stays. What is already on its way to the
   network cannot be taken back: at most one picture and 100 ms of sound, and what macOS has taken to send. If that is stuck, or if a picture or sound could
@@ -330,6 +335,11 @@ Nothing here happens by itself, and no automated test covers it. Without a serve
      many parts there were, how long it took and whether it was read to its end. It presses nothing and shows nothing of what it read.
      Please try Mail, with the message list and with a new message, Finder with a large folder, and a browser with a long page. "Not read to
      its end" means that Maximus would leave steps there to you.
+   - **Count the controls for 30 seconds:** use your apps as usual once it has begun. Twice a second at most, Maximus tries to list every control on
+     the screen, and at the end it says how many lists were complete, how long one took and why the others were not. It shows only numbers: no
+     names, no apps and no picture. Please press it once for each of these, and write down the line: Mail, Finder with a large folder, System
+     Settings, a browser with a long page, a page with a film, a text editor, an app that is one large drawing (its lists must not be complete),
+     and a sign-in page with a password field (0 complete). If hardly any list is complete, the names are of no use yet, and the reasons say why.
    - **Circle the control under my pointer:** the drawing appears around the control. Click through it, then remove it with its X.
    - **Press the control under my pointer:** start with something harmless, such as a tab. A button the core does not know must ask first.
    - **Type into a scratch document:** open TextEdit with a new, empty document. Press the button, then click in the document
@@ -408,6 +418,9 @@ without a mouse.
 - A shortcut is only pressed if one key on your keyboard layout gives that letter.
 - Text size is chosen in Settings. It does not follow the text size in System Settings.
 - Escape twice in another app is only noticed with the Accessibility permission. Stop in the bar always works.
+- How often the list of the controls is complete in real apps is not known. On 12 made-up screens it was for 6, and the other 6 were made so that
+  it must not be. A small thing that an app draws and does not describe cannot be noticed, nor one large picture that has a name. A window
+  that can be seen through is only noticed if its middle lets a press through. "Count the controls" measures the rest.
 - Scrolling, dragging and shortcuts in real apps cannot be tried by hand yet, because "Try each part" has no
   button for them. They have only been tested without sending anything.
 - macOS ties permissions to one exact build, so it may ask again after a rebuild.

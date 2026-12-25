@@ -48,6 +48,7 @@ public enum LiveError: Error, Equatable { case notTurnedOn, noLink }
             link: link, clock: clock, destination: server?.name ?? "this Mac only", speed: settings.actionSpeed, keyboard: keyboard, controls: lister,
             isTypingPassword: { IsSecureEventInputEnabled() })
         tryOut?.session = session
+        if let tryOut { lister.onEnd = { [weak tryOut] in tryOut?.read($0) } }
         let pointer = PointerGate.real(hidden, clock: clock) { [weak session] point in
             guard let area = display(1) else { return }
             // On another display it is not over anything that Maximus sees.

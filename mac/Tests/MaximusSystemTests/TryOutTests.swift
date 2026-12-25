@@ -83,6 +83,54 @@ import Testing
         }
     }
 
+    /// As the real one: every reading answers, and the link hears how it ended.
+    @MainActor private final class Lister: ControlListing {
+        var ends: [ControlReadingEnd] = []
+        var link: TryOutLink?
+        let clock: ManualClock
+        init(_ clock: ManualClock) { self.clock = clock }
+        func list(display: Int, reply: @escaping @MainActor (ControlReadingEnd) -> Void) {
+            let began = clock.nowMs
+            clock.at(began + 80) { [self] in
+                let control = ListedControl(label: "Secret plan", role: "button", point: ScreenPoint(x: 1, y: 1))
+                let end = ends.isEmpty ? .whole(ControlList([control], began: began, ended: clock.nowMs)) : ends.removeFirst()
+                link?.read(end)
+                reply(end)
+            }
+        }
+        func stop() {}
+    }
+
+    @Test func countingTheControlsGivesOnlyNumbers() {
+        let screen = FakeScreen(), lister = Lister(clock)
+        let link = TryOutLink(reader: computer, clock: clock) { nil }
+        let session = Session(
+            core: RustCore(), screen: screen, microphone: FakeMicrophone(), targets: computer, input: computer, link: link,
+            clock: clock, destination: "test", controls: lister)
+        (link.session, lister.link) = (session, link)
+        lister.ends = [.none(.slow), .none(.undescribed), .none(.undescribed), .none(.stopped)]
+        session.connect()
+        session.submit(TryOutStep.controls.words)
+        clock.advance(by: 3100)
+        for _ in 0..<9 {
+            screen.give(takenAt: clock.nowMs)
+            clock.advance(by: 1000)
+        }
+        #expect(link.isBusy && screen.isOn && link.picture == nil)
+        clock.advance(by: 25_000)
+        #expect(!link.isBusy && !screen.isOn)
+        #expect(link.outcome == "6 of 9 lists were complete, and 6 fitted a picture. Usually 1 controls in 80 ms, at most 80 ms. "
+            + "Not complete: 1 too slow, 2 with something that no app describes.", "\(link.outcome)")
+        #expect(!session.log.joined().contains("Secret") && !session.transcript.contains("Secret"))
+        // Nobody asks for names any more.
+        session.submit(TryOutStep.look.words)
+        screen.give(takenAt: clock.nowMs)
+        clock.advance(by: 3100)
+        #expect(link.outcome.contains("pictures") && lister.ends.isEmpty)
+    }
+
+    @Test func aCountWithoutAnyReadingSaysSo() { #expect(ControlCount().words.hasPrefix("The controls were never read")) }
+
     @Test func pressingGoesThroughTheCore() {
         press(.press)
         clock.advance(by: 6000)
