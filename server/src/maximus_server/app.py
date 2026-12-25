@@ -116,6 +116,8 @@ class MaximusAgent(sf.Agent):
     """The agent, and which sessions it serves. The door has to know both."""
 
     guests: Guests
+    #: Whether a session has an open request, by its name at the runtime. For a host that counts that time.
+    is_open: Callable[[str], bool]
 
 
 class Connections:
@@ -138,6 +140,11 @@ class Connections:
         self._open: dict[str, _Connection] = {}
         self._lost: dict[str, tuple[LiveSession, asyncio.TimerHandle]] = {}
         self.jobs: dict[str, Callable[..., Any]] = {}
+
+    def is_open(self, session_id: str) -> bool:
+        """Whether this session has an open request, or uses the model for another reason."""
+        found = self._open.get(session_id)
+        return found is not None and found.live.is_open
 
     def find(self, session_id: str) -> _Connection | None:
         """The connection of a runtime session, if it is still open."""
@@ -279,6 +286,7 @@ def build_agent(
     extra = {**newer.picture_options(), **(speech.options(heard, began) if speech is not None else {})}
     agent = MaximusAgent("maximus", PythonModel(_NoChat()), **extra)
     agent.guests = guests
+    agent.is_open = connections.is_open
 
     async def work(ctx: sf.TaskContext, turn: int) -> None:
         if found := connections.find(ctx.session_id):

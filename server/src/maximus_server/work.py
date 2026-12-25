@@ -26,6 +26,8 @@ from .tasks import Step, describe, same_place
 log = logging.getLogger("maximus.session")
 
 REFUSED = "You said no to that before. Ask for it by its name if you want it now."
+#: After this long without news of a request, the device closes it by itself.
+DEVICE_GIVES_UP = 75.0
 DECIDE = (
     "The person has finished speaking, so do not wait. If everything is done, answer done. "
     "If not, go on, or answer ask or ignore."
@@ -51,6 +53,12 @@ class Worker(Prover):
         if task.announced:
             self._announce()
         self._maybe_check()  # a step may still wait for a look, and that check was cancelled just now
+
+    @property
+    def is_open(self) -> bool:
+        """Whether a request is open, or the model works for this session."""
+        at_work = self._working or self._checking or self._tidying
+        return self.task is not None or at_work or self._asks.is_any_open(self._now() - DEVICE_GIVES_UP)
 
     # ---- work --------------------------------------------------------------------------------
 
