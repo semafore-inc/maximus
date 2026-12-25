@@ -113,6 +113,10 @@ class Worker(Prover):
             return max(0.001, self._look_until - now)
         if self._sees_nothing_new():
             return None if self._failure is not None else max(0.001, self._until_unseen())
+        if self._failure is not None and not self._briefing.has_new_text(
+            self._transcript, self.task.utterances
+        ):
+            return None  # it is over once the person has finished. Only new words can change that
         words = self._briefing.has_words(self._transcript, self.task.utterances)
         due: list[float] = []
         if words and self._ready:
