@@ -113,7 +113,7 @@ def _run_real(args: argparse.Namespace, cases: Sequence[Case]) -> dict[str, obje
     setup.real({**facts, "server": "not asked yet"}, args.repeats, 0, cases)  # before anything is sent
     server = setup.ask_server(args.url, args.model, key)
     described = setup.real({**facts, "server": server}, args.repeats, 0, cases)
-    model = VllmModel(args.model, args.url, api_key=key, temperature=0)
+    model = VllmModel(args.model, args.url, api_key=key)
     results: list[CaseResult] = []
 
     def keep(result: CaseResult) -> None:

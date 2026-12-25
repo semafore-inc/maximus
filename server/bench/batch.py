@@ -17,6 +17,8 @@ from typing import Any
 import httpx
 
 from maximus_server.models import ActionModel
+from maximus_server.models.places import InPixelsHeld
+from maximus_server.models.profile import PIXELS, Profile
 from maximus_server.models.vllm import VllmModel
 
 from . import checks, points, setup
@@ -27,14 +29,12 @@ from .journal import Journal
 from .load import FEED, LEVELS, Level, prepare, run_level
 from .looks import LOOKS, placed
 from .more_cases import FULL
-from .places import InPixels
 from .points import TARGETS, Target
 from .run import try_case
 from .servers import Candidate, Running, ServerError, gpu, running
 from .speech.hear import PROTOCOLS, Recogniser
 from .speech.listen import listen, play_round, rounds
 from .speech.voices import Clip, describe, load
-from .strict import StrictPixels, StrictVllm
 
 IN_A_ROW = 5  #: So many errors one after another mean that the server is gone, and not that the model is bad.
 MOST_BAD_LINES = 0.03  #: Of the answers. With more than this, the model cannot be used.
@@ -192,11 +192,9 @@ class Vision:
         self._model: ActionModel = self._ask_in(Manner())
 
     def _ask_in(self, manner: Manner) -> ActionModel:
-        pixels = manner.places == "pixels"
-        kind = VllmModel if not manner.strict else StrictPixels if pixels else StrictVllm
-        model = kind(self._name, self._url)
+        model = VllmModel(self._name, self._url, profile=Profile(places=manner.places, held=manner.strict))
         self._open.append(model)
-        return InPixels(model) if pixels else model
+        return InPixelsHeld(model) if manner.places == PIXELS else model
 
     async def all(self) -> None:
         """Everything, in the order of what matters most."""
@@ -236,7 +234,7 @@ class Vision:
             Manner(places, strict): await self._point_at(self._first_targets(), Manner(places, strict))
             for places in ("thousandths", "pixels")
         }
-        # The first one wins a tie, because the server needs no change for it.
+        # The first one wins a tie, because nothing has to be turned for it.
         best = max(found, key=lambda m: found[m]["hits"])
         count = found[best]
         if count["no_line"] > MOST_BAD_LINES * count["targets"]:
@@ -254,7 +252,9 @@ class Vision:
             pixels = await points.ask(self._plan.targets[0], in_pixels, f"{run}/pixels")
             checked = await checks.run_check(CHECKS[0], self._model, run=run)
             if not (error := pointed.error or pixels.error or checked.error):
-                return True
+                if all(model.takes_patterns for model in self._open):
+                    return True
+                error = "the model server refused the format"
         _say(f"  cannot be held to the format: {error}")
         return False
 

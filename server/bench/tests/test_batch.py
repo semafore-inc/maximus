@@ -23,7 +23,8 @@ from bench.servers import ServerError
 from bench.stand_in import Actor, Ear, Knowledge, Manners, Server, from_openai, serve
 from maximus_server.conversation import Conversation
 from maximus_server.models import End, ModelError, as_openai
-from maximus_server.models.vllm import VllmModel
+from maximus_server.models.held import IN_PIXELS, IN_THOUSANDTHS
+from maximus_server.models.vllm import VllmModel, _Refused
 
 
 @pytest.fixture(scope="session")
@@ -127,14 +128,20 @@ def test_each_model_is_asked_in_the_way_that_it_understands(known, tmp_path, man
     assert asyncio.run(run()) == chosen
 
 
-@pytest.mark.parametrize("refused", ["StrictVllm", "StrictPixels"])
+@pytest.mark.parametrize("refused", ["thousandths", "pixels"])
 def test_a_server_that_takes_no_format_is_asked_without_one(known, tmp_path, monkeypatch, refused):
     """Also if it refuses only one of them. That must not cost the model its turn."""
 
-    def refuse(*_):
-        raise ModelError("the model server answered 400")
+    pattern = {"thousandths": IN_THOUSANDTHS, "pixels": IN_PIXELS}[refused]
+    answer = VllmModel._answer
 
-    monkeypatch.setattr(getattr(batch, refused), "_body", refuse)
+    async def picky(self, body):
+        if body.get("structured_outputs") == {"regex": pattern}:
+            raise _Refused("the model server answered 400")
+        async for piece in answer(self, body):
+            yield piece
+
+    monkeypatch.setattr(VllmModel, "_answer", picky)
     kept = journal(tmp_path)
     play(known, kept)
     assert kept.all("manner")["chosen"] == {"places": "thousandths", "strict": False}

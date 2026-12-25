@@ -1,12 +1,6 @@
-"""Holds a vLLM model to the line format while it writes, with vLLM's structured output."""
+"""The line format as a pattern, for model servers that can hold a model to one while it writes."""
 
 from __future__ import annotations
-
-from typing import Any
-
-from maximus_server.conversation import Conversation
-from maximus_server.models.vllm import VllmModel
-from maximus_server.prompt import CHECK_PROMPT
 
 _THOUSANDTHS = r"(0|[1-9][0-9]{0,2}|1000)"
 _PIXELS = r"(0|[1-9][0-9]{0,3})"
@@ -38,24 +32,5 @@ def _answer(n: str) -> str:
     return rf"({line})(\n({line}))*\n?"
 
 
-ANSWER = _answer(_THOUSANDTHS)
+IN_THOUSANDTHS = _answer(_THOUSANDTHS)
 IN_PIXELS = _answer(_PIXELS)
-
-
-class StrictVllm(VllmModel):
-    """As :class:`VllmModel`, but the model cannot write anything that is not in the format."""
-
-    #: What an answer must match. :data:`IN_PIXELS` is for a model behind :class:`~bench.places.InPixels`.
-    pattern = ANSWER
-
-    def _body(self, conversation: Conversation, max_tokens: int, stream: bool) -> dict[str, Any]:
-        body = super()._body(conversation, max_tokens, stream)
-        if conversation.messages[0].text == CHECK_PROMPT:
-            return body  # the checker brings a pattern of its own
-        return {**body, "structured_outputs": {"regex": self.pattern}}
-
-
-class StrictPixels(StrictVllm):
-    """The same for a model that answers in pixels."""
-
-    pattern = IN_PIXELS

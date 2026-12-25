@@ -15,7 +15,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from maximus_server.models.vllm import NO_THINKING
+from maximus_server.models.profile import NO_THINKING
 from maximus_server.prompt import ACTION_PROMPT, CHECK_PROMPT
 from maximus_server.runtime import Options
 

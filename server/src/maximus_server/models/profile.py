@@ -1,0 +1,100 @@
+"""What differs from model to model. It stands in the model's file, so that a new model needs no code.
+
+The files are in ``deploy/models/``. Everything there but ``live`` is for running the model. ``live`` is for
+whoever asks it: this server, and the comparison in ``bench/``.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any
+
+from ..settings import BadSettings
+
+#: Both are needed. The first turns thinking off. The second keeps earlier answers in the prompt exactly
+#: as they were written, without which the Qwen3.6 template rewrites them and prompt reuse is lost.
+NO_THINKING = {"enable_thinking": False, "preserve_thinking": True}
+THOUSANDTHS, PIXELS = "thousandths", "pixels"
+#: These belong to the question itself.
+_OURS = frozenset(
+    {"model", "messages", "max_tokens", "stream", "stream_options", "temperature", "structured_outputs"}
+)
+#: For the comparison only. It names a hosted service, and a person's screen must never go there by itself.
+TESTED_WITH = "tested_with"
+MOST_THINKING = 32_000
+
+
+@dataclass(frozen=True)
+class Profile:
+    """How a model has to be asked."""
+
+    request: Mapping[str, Any] = field(
+        default_factory=lambda: MappingProxyType({"chat_template_kwargs": NO_THINKING})
+    )  #: Sent along with every question: how to turn thinking down, or how large the model sees a picture.
+    think_tokens: int = 0  #: More room for an answer, for a model that cannot stop thinking.
+    temperature: float = 0
+    places: str = THOUSANDTHS  #: Or :data:`PIXELS`. How the model gives places.
+    held: bool = False  #: Whether the model server holds it to the line format while it writes.
+
+
+DEFAULT = Profile()
+
+
+def profile_from(live: object) -> Profile:
+    """Reads the object ``live`` of a model's file. Anything it does not know is a :class:`BadSettings`."""
+    if not isinstance(live, Mapping):
+        raise BadSettings("`live` must be an object")
+    known = {name: value for name, value in live.items() if name != TESTED_WITH}
+    if unknown := sorted(known.keys() - _CHECKS.keys()):
+        raise BadSettings(f"`live` has unknown keys: {', '.join(map(str, unknown))}")
+    for name, value in known.items():
+        fine, wanted = _CHECKS[name]
+        if not fine(value):
+            raise BadSettings(f"`live.{name}` must be {wanted}")
+    if not _is_names(live.get(TESTED_WITH, {})):
+        raise BadSettings(f"`live.{TESTED_WITH}` must be an object with texts")
+    return Profile(**known)
+
+
+def _is_number(value: object, low: float, high: float, kinds: type | tuple[type, ...]) -> bool:
+    return isinstance(value, kinds) and not isinstance(value, bool) and low <= value <= high  # type: ignore[operator]
+
+
+def _is_names(value: object) -> bool:
+    return isinstance(value, Mapping) and all(isinstance(text, str) for text in value.values())
+
+
+_CHECKS: Mapping[str, tuple[Any, str]] = MappingProxyType({
+    "request": (
+        lambda v: isinstance(v, Mapping) and not v.keys() & _OURS,
+        f"an object without {', '.join(sorted(_OURS))}",
+    ),
+    "think_tokens": (lambda v: _is_number(v, 0, MOST_THINKING, int), f"a whole number up to {MOST_THINKING}"),
+    "temperature": (lambda v: _is_number(v, 0, 2, (int, float)), "a number from 0 to 2"),
+    "places": (lambda v: v in (THOUSANDTHS, PIXELS), f"{THOUSANDTHS} or {PIXELS}"),
+    "held": (lambda v: isinstance(v, bool), "true or false"),
+})  # fmt: skip
+
+
+def read_live(file: Path) -> Mapping[str, Any]:
+    """The object ``live`` of a model's file. Without one, nothing about the model is special."""
+    try:
+        about = json.loads(file.read_text("utf-8"))
+    except (OSError, ValueError):
+        raise BadSettings(f"the file of the model {file.stem} cannot be read") from None
+    live = about.get("live", {}) if isinstance(about, dict) else None
+    if not isinstance(live, dict):
+        raise BadSettings(f"the file of the model {file.stem} makes no sense")
+    return live
+
+
+def read_profile(file: Path) -> Profile:
+    """How the model of this file has to be asked."""
+    try:
+        return profile_from(read_live(file))
+    except BadSettings as bad:
+        raise BadSettings(f"{file.name}: {bad}") from None

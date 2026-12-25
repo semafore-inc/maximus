@@ -6,6 +6,7 @@ import ipaddress
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import urlsplit
 
 
@@ -54,6 +55,10 @@ class Settings:
     check_model: str | None = None
     check_model_url: str | None = None
     check_model_key: str | None = field(default=None, repr=False)
+    model_file: Path | None = (
+        None  #: What is special about the model. See :mod:`maximus_server.models.profile`.
+    )
+    check_model_file: Path | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Settings:
@@ -62,10 +67,14 @@ class Settings:
         def get(name: str) -> str | None:
             return env.get(name, "").strip() or None
 
-        model, url = get("MAXIMUS_MODEL"), get("MAXIMUS_MODEL_URL")
+        file, check_file = _file(get("MAXIMUS_MODEL_FILE")), _file(get("MAXIMUS_CHECK_MODEL_FILE"))
+        model, url = get("MAXIMUS_MODEL") or (file.stem if file else None), get("MAXIMUS_MODEL_URL")
         if model is None or url is None:
-            raise BadSettings("set MAXIMUS_MODEL and MAXIMUS_MODEL_URL, or start with --demo")
-        check, check_url = get("MAXIMUS_CHECK_MODEL"), get("MAXIMUS_CHECK_MODEL_URL")
+            raise BadSettings(
+                "set MAXIMUS_MODEL_URL and MAXIMUS_MODEL or MAXIMUS_MODEL_FILE, or start with --demo"
+            )
+        check = get("MAXIMUS_CHECK_MODEL") or (check_file.stem if check_file else None)
+        check_url = get("MAXIMUS_CHECK_MODEL_URL")
         for found in filter(None, (url, check_url)):
             if not found.startswith(("http://", "https://")):
                 raise BadSettings("a model address must start with http:// or https://")
@@ -78,7 +87,18 @@ class Settings:
             check,
             check_url or (url if check else None),
             get("MAXIMUS_CHECK_MODEL_KEY") or (get("MAXIMUS_MODEL_KEY") if not check_url else None),
+            file,
+            check_file,
         )
+
+
+def _file(text: str | None) -> Path | None:
+    """A model's file. Its name without ``.json`` is the name of the model, unless another one is set."""
+    if text is None:
+        return None
+    if not text.endswith(".json"):
+        raise BadSettings("a model's file must end in .json")
+    return Path(text)
 
 
 @dataclass(frozen=True)
