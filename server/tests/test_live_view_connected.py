@@ -79,6 +79,18 @@ class Live(Erratic):
     def __init__(self, dice):
         self.view, self.came, self.off_until, self.last_seen = "live", {}, 0, None
         super().__init__(dice)
+        asks = self.model.stream
+
+        async def alone(talk, *, max_tokens):
+            checks = self.session._looking
+            checking = checks is not None and not (checks.done() or checks.cancelling())
+            if self.session._reading is not None or checking:
+                self.wrong.append("a question beside something else")
+            async for piece in asks(talk, max_tokens=max_tokens):
+                yield piece
+
+        self.model.stream = alone
+        self.model.warm = lambda _talk: asyncio.sleep(dice.choice([0.1, 0.4, 3]))
 
     def now(self):
         return asyncio.get_running_loop().time()
@@ -119,6 +131,8 @@ class Live(Erratic):
 
     def look_after(self):
         have = kept(self.session)
+        if self.view == "off" and self.session._reading is not None:
+            self.wrong.append("read while the screen is off")
         if self.view == "off" and have:
             self.wrong.append(f"{have} kept while the screen is off")
         if self.view == "live" and self.session.task is None:

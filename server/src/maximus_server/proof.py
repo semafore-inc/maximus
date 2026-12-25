@@ -73,7 +73,7 @@ class Prover(State):
 
     def _next_check(self) -> tuple[list[Step], bool, float] | None:
         """The steps to check, whether to check the whole request, and how long to wait first."""
-        if self.task is None or self._paused:
+        if self.task is None or self._paused or self._check_must_wait():
             return None
         mine = [s for s in self._mine() if not s.action.draws and s.verdict is None]
         doubtful = self._doubtful()
@@ -91,6 +91,15 @@ class Prover(State):
         now = self._now()
         wait = max((s.ended + self.options.proof - now for s in self._not_shown()), default=0.0)
         return done, goal, max(0.0, wait if goal else self._until_seen(now))
+
+    def _check_must_wait(self) -> bool:
+        """Whether the model server has something more important to do."""
+        return False
+
+    def _put_check_off(self) -> None:
+        """Ends a check that is under way. It is made again later."""
+        if self._looking is not None:
+            self._looking.cancel()
 
     def _maybe_check(self) -> None:
         if not self._checking and self._next_check() is not None:
@@ -177,7 +186,17 @@ class Prover(State):
         task, finishing = self.task, self._finishing
         if task is None:
             return
-        found = await self._verdicts(steps, goal)
+        looking = self._looking = asyncio.ensure_future(self._verdicts(steps, goal))
+        try:
+            found = await looking
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if not looking.cancelled() or (current is not None and current.cancelling()):
+                raise
+            self.counters["checks_put_off"] += 1
+            return
+        finally:
+            self._looking = None
         self.counters["checks"] += 1
         if turn != self._turns or self.task is None or self.task.id != task.id:
             return

@@ -54,6 +54,7 @@ class Settings:
     check_model: str | None = None
     check_model_url: str | None = None
     check_model_key: str | None = field(default=None, repr=False)
+    read_ahead: bool = True
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Settings:
@@ -71,6 +72,9 @@ class Settings:
                 raise BadSettings("a model address must start with http:// or https://")
         if check_url and not check:
             raise BadSettings("MAXIMUS_CHECK_MODEL_URL needs MAXIMUS_CHECK_MODEL")
+        read_ahead = (get("MAXIMUS_READ_AHEAD") or "yes").lower()
+        if read_ahead not in ("yes", "no"):
+            raise BadSettings("MAXIMUS_READ_AHEAD can only be yes or no")
         return cls(
             model,
             url,
@@ -78,6 +82,7 @@ class Settings:
             check,
             check_url or (url if check else None),
             get("MAXIMUS_CHECK_MODEL_KEY") or (get("MAXIMUS_MODEL_KEY") if not check_url else None),
+            read_ahead == "yes",
         )
 
 

@@ -185,6 +185,8 @@ class Worker(Prover):
             self._give_up("I cannot see whether it worked. Please have a look.", self.runtime.publish)
 
     async def _ask(self, turn: int, publish: Publish) -> None:
+        if await self._make_room():
+            return  # something may have changed meanwhile
         task = self.task
         if task is None:
             return
@@ -210,7 +212,9 @@ class Worker(Prover):
             self._nudged = True
             self._briefing.note(DECIDE)
         self._nudge_at = None
-        parts = self._briefing.compose(self._transcript, task.utterances, self.frames, self._trail)
+        parts = self._briefing.compose(
+            self._transcript, task.utterances, self.frames, self._trail, self._read_already()
+        )
         self.conversation = self.conversation.add("user", *parts)
         self._gate.told()
         queued = tuple(action for action, _ in self._gate.queue)
@@ -245,6 +249,15 @@ class Worker(Prover):
         self._drop(current, "too_long", lines.too_long)
         self._drop(current, "cut_off", lines.cut_off)
         self._after(current)
+        self._maybe_check()  # one may have waited for this answer
+
+    async def _make_room(self) -> bool:
+        """Ends what the model server does besides, before a question. ``True`` if that took time."""
+        return False
+
+    def _read_already(self) -> Frame | None:
+        """The newest picture, if the model server has read it right after this conversation."""
+        return None
 
     async def _pieces(self) -> AsyncGenerator[str | End, None]:
         """What the model writes. However it breaks or gets stuck, that becomes a ``ModelError``."""

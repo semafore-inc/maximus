@@ -190,6 +190,7 @@ docker build -t maximus-server .
 | `MAXIMUS_MODEL_KEY` | The key for that server, if it has one |
 | `MAXIMUS_CHECK_MODEL` | Another model for the check after each step. Without it, the action model checks |
 | `MAXIMUS_CHECK_MODEL_URL`, `MAXIMUS_CHECK_MODEL_KEY` | Where that model is |
+| `MAXIMUS_READ_AHEAD` | `no` does without reading the newest picture before words come. Default: `yes` |
 | `MAXIMUS_TOKEN` | What each connection must bring. Required on every address but `127.0.0.1`. At least 24 letters, digits, `-`, `.`, `_` or `~` |
 | `MAXIMUS_SPEECH_URL` | The address of your speech recogniser, ending in `/v1`. Without it, people can only type |
 | `MAXIMUS_SPEECH_MODEL` | The speech model's name, as its server knows it |

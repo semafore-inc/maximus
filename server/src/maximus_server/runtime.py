@@ -75,4 +75,12 @@ class Options:
     silence: float = 12.0
     unheard: float = 1.0  #: How long speech with a missing piece has to clear up before we ask again.
     say_again: float = 30.0  #: How long the person has to say it again. Then those words are left out.
+    #: Has the model server read the newest picture of the live view before words come, and checks only while
+    #: the model is not asked anything. ``False`` does neither.
+    read_ahead: bool = True
+    read_ahead_every: float = 1.0  #: At most this often, if the screen keeps changing.
+    read_ahead_for: float = (
+        120.0  #: For this long after somebody has spoken. Later, only once they speak again.
+    )
+    read_ahead_wait: float = 0.5  #: How long a question waits until its own picture has been read.
     max_setbacks: int = 4  #: Steps in a row that did not work before giving up.
