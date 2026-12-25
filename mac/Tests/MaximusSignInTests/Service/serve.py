@@ -1,8 +1,10 @@
 """The real sign-in service for the app's tests, with a made-up identity provider. Nothing leaves this computer.
 
 Its argument is a JSON object: ``limits``, and ``server`` to start a real Maximus server as well: ``own``, or
-``semafore`` for one behind the stand-in for Semafore's gateway. It writes JSON lines: first its address, then which sessions it ended. It reads JSON lines: ``open`` a session on the made-up platform, ``block``
-somebody, or move the clock with ``later``. It ends when its input closes, so it never outlives the test that started it.
+``semafore`` for one behind the stand-in for Semafore's gateway. It writes JSON lines: first its address, then which
+sessions it ended, and a ``problem`` if it cannot go on, such as a package that is missing. It reads JSON lines: ``open``
+a session on the made-up platform, ``block`` somebody, or move the clock with ``later``. It ends when its input closes, so
+it never outlives the test that started it.
 """
 
 import asyncio
@@ -14,21 +16,34 @@ import tempfile
 import time
 from pathlib import Path
 
-import uvicorn
-from maximus_signin.keeper import Limits
-from maximus_signin.platforms import Grant, OwnServer, Semafore
-from maximus_signin.provider import Provider
-from maximus_signin.service import Service
-from maximus_signin.store import Store
-from rehearsal.identity import CLIENT, Identity
-from starlette.applications import Starlette
-
 given = json.loads(sys.argv[1])
 moved = 0.0
 
 
 def tell(**what):
     print(json.dumps(what), flush=True)
+
+
+try:
+    import uvicorn
+    from maximus_signin.keeper import Limits
+    from maximus_signin.platforms import Grant, OwnServer, Seen, Semafore
+    from maximus_signin.provider import Provider
+    from maximus_signin.service import Service
+    from maximus_signin.store import Store
+    from rehearsal.identity import CLIENT, Identity
+    from starlette.applications import Starlette
+
+    if given.get("server"):
+        # The copies import it in a program of their own.
+        import maximus_hosting  # noqa: F401
+        import maximus_server.app  # noqa: F401
+except ImportError as error:
+    tell(
+        problem=f"{error}. MAXIMUS_SIGNIN_SOURCE has to be server/deploy of a checkout, with server/src beside it, and "
+        "MAXIMUS_SERVER_PYTHON needs the packages of requirements-signin.lock and requirements.lock from there."
+    )
+    sys.exit(1)
 
 
 def clock():
@@ -44,8 +59,8 @@ class MadeUp:
     async def grant(self, seconds):
         return Grant("ws://127.0.0.1:9/agent", f"sg_{secrets.token_urlsafe(24)}", "soon", None)
 
-    async def live(self):
-        return set(self.open)
+    async def look(self):
+        return Seen(frozenset(self.open))
 
     async def end(self, session):
         self.open.discard(session)
@@ -87,7 +102,7 @@ async def behind_the_gateway(copies, folder):
     listening = await gateway.serve()
     copy = await copies.start()
     await copy.ready()
-    gateway.copies.append(Copy(copy.port, 1))
+    gateway.copies.append(Copy(copy.port, 1, said=lambda: copy.said.decode()[-32_000:]))
     folder.mkdir()
     for name, key in KEYS.items():
         (folder / name).write_text(key)
@@ -144,4 +159,8 @@ async def main():
             await copies.close()
 
 
-asyncio.run(main())
+try:
+    asyncio.run(main())
+except Exception as error:
+    tell(problem=f"The service ended: {error!r}")
+    raise
