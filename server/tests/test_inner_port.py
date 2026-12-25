@@ -28,9 +28,9 @@ async def serving(monkeypatch, entry, *, agent=None):
     """A server, with its own port and the port of the runtime behind it."""
     inner, bind = [], door.Doorkeeper.__init__
 
-    def note(self, token, port, *rest):
+    def note(self, token, port, *rest, **options):
         inner.append(port)
-        bind(self, token, port, *rest)
+        bind(self, token, port, *rest, **options)
 
     monkeypatch.setattr(door.Doorkeeper, "__init__", note)
     port = asyncio.get_running_loop().create_future()
@@ -38,7 +38,7 @@ async def serving(monkeypatch, entry, *, agent=None):
     task = asyncio.create_task(door.serve(agent, "127.0.0.1", 0, entry, ready=port.set_result))
     try:
         async with asyncio.timeout(15):
-            yield await port, (inner or [None])[0]
+            yield await port, inner[0]
     finally:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -218,11 +218,11 @@ def test_a_runtime_that_names_sessions_itself_serves_nobody(monkeypatch, caplog)
     assert "does not let the door name a session" in caplog.text
 
 
-def test_without_a_token_there_is_no_door(monkeypatch):
+def test_without_a_token_every_program_comes_in_but_only_through_the_door(monkeypatch):
     async def main():
         async with serving(monkeypatch, Door()) as (port, inner):
-            assert inner is None
             assert await greeted(port)
+            assert not await greeted(inner)
 
     asyncio.run(main())
 

@@ -13,6 +13,7 @@ extension SetupStep {
         case .stop: "Stopping"
         case .server: "Where it runs"
         case .hiddenApps: "Hidden apps"
+        case .view: "When it looks"
         case .firstTask: "First task"
         }
     }
@@ -26,6 +27,7 @@ extension SetupStep {
         case .stop: "How to stop it"
         case .server: "Where should Maximus run?"
         case .hiddenApps: "Which apps should it never see?"
+        case .view: "When may Maximus see your screen?"
         case .firstTask: "Your first task"
         }
     }
@@ -42,7 +44,7 @@ struct SetupView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            side
+            if !model.isQuestion { side }
             VStack(alignment: .leading, spacing: 0) {
                 // Larger text makes a page longer than the window. It scrolls then, and nothing is cut off.
                 ScrollView {
@@ -107,7 +109,7 @@ struct SetupView: View {
 
     private var buttons: some View {
         HStack(spacing: 10) {
-            if model.step != .welcome {
+            if model.step != .welcome, !model.isQuestion {
                 SetupButton("Back") { model.goBack() }.keyboardShortcut("[", modifiers: .command)
             }
             Spacer()
@@ -118,6 +120,7 @@ struct SetupView: View {
 
     private var nextWords: String {
         if model.step == .firstTask { return "Finish" }
+        if model.isQuestion { return "Save" }
         guard let permission = model.step.permission else { return "Continue" }
         return model.states[permission] == .allowed ? "Continue" : "Continue without it"
     }

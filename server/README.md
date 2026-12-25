@@ -123,7 +123,9 @@ Messages between the server and the device follow the [contract](../contract/REA
   caution.
 - **Only the person takes back a "no".** After a refusal on the device, or a "don't", the model cannot propose that
   step again, whatever it answers. The person has to name the step again, or say yes to a question about it. A yes to
-  another question does not count, and neither do words that were for somebody else. That "no" also counts in later
+  another question does not count, and neither do words that were for somebody else. "Should I try again?" names no step,
+  so a yes to it is about the one that was just turned down, or that may have run, and only if no other went out since.
+  That "no" also counts in later
   requests, until the person asks for it or uses `clear_memory`. A plain "no" refuses what the question offered, "don't
   press the blue button" refuses that button, and what was given up with "never mind" or Stop has to be asked for
   again. A key such as Return is free again in the next request. The quick rules for this read English word by word.
@@ -163,12 +165,17 @@ Messages between the server and the device follow the [contract](../contract/REA
 - **`done` needs proof.** It is said only after the person has finished, and only when a picture taken after the last
   step shows it. Pictures that were on their way before the step ended do not count. If no step ran, the check looks at
   the screen as it was and as it is now, and at what the person was told. If a step of that answer was not sent, or a
-  newer one was, its `done` does not count. If the check cannot confirm it, or does not answer, the request ends as
+  newer one was, its `done` does not count. Copying and the like change nothing on the
+  screen. The request then ends once, and the reply names the step and says that the screen shows no change. Such a step
+  is not sent a second time. If the check cannot confirm it, or does not answer, the request ends as
   `failed`.
-- **New words get `listening` at once,** before the model or a picture. After a silence the device shows no screen until
-  the server has said something. It claims nothing: the words are not shown, and can still be `ignored`. A noise, "um" or
-  "hey" gets it after 6 seconds, so that the device does not take the server for unreachable. Words whose end was lost get
+- **New speech gets `listening` at once,** before its first word, the model or a picture. After a silence the device shows
+  no screen until the server has said something. It claims nothing: words are not shown, and can still be `ignored`, as a
+  noise is. Words whose end was lost get
   none.
+- **No text holds up the others.** All sessions share one event loop, so what is said is read in a time that grows with
+  its length only: a few milliseconds for 300 words. A request may have 16,000 characters. With more it ends as `failed`
+  and says so, because leaving out a part could leave out a "don't".
 - **Nobody waits for ever.** A finished request gets an answer within seconds, even if the model is slow or unsure. If the
   model breaks or falls silent, the request ends as `failed`. While
   a request is open, the server says every 15 seconds that it is still there.

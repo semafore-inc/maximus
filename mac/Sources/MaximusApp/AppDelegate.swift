@@ -3,6 +3,7 @@ import MaximusDemo
 import MaximusKit
 import MaximusLink
 import MaximusSetup
+import MaximusSignIn
 import MaximusSystem
 import MaximusUI
 import MaximusUpdate
@@ -23,6 +24,7 @@ import SwiftUI
     private var escapeMonitor: Any?
     private var hadApproval = false
     private var snapshots: Snapshots?
+    private var away: Away?
     /// Whether a demo run ever became the active app. It never should.
     private var tookKeyboard = false
     private lazy var updates = Updates { [model] in model.doing }
@@ -45,12 +47,16 @@ import SwiftUI
             permissions: isDemo ? FakePermissions() : SystemPermissions(), clock: SystemClock(),
             answersForPerson: options.autoplay,
             liveObstacle: isDemo ? "This is a demo run, so it only has the practice window." : nil,
-            canConnect: Self.canConnect, tokens: isDemo ? MemoryTokens() : KeychainTokens()
+            canConnect: Self.canConnect, tokens: isDemo ? MemoryTokens() : KeychainTokens(),
+            account: isDemo ? nil : HostedService.shipped().map { Account(service: $0, keys: KeychainKeys(for: $0), page: SystemPage()) },
+            isAway: !isDemo && !Away.now.isEmpty, waitsForBar: true
         ) { wish in
+            let hosted = wish.hosted.flatMap { Self.link(through: $0, wish.settings) }
             let live = try Live(
                 settings: wish.settings, keyboard: keyboard.keyboard,
-                server: wish.server.flatMap { server in Self.link(to: server).map { ($0, server.place.words) } })
-            return LiveComputer(session: live.session, tryOut: live.tryOut, start: live.start, end: live.end, hide: live.hide)
+                server: hosted.map { ($0, Destination.semafore.name) }
+                    ?? wish.server.flatMap { server in Self.link(to: server).map { ($0, server.place.words) } })
+            return LiveComputer(session: live.session, tryOut: live.tryOut, start: live.start, end: live.end, hide: live.hide, stay: { hosted?.stay(isLive: $0) })
         }
         super.init()
     }
@@ -60,9 +66,15 @@ import SwiftUI
         private static func link(to server: ServerAccess) -> (any ServerLink)? {
             ServerConnection.semafore(to: server.place, token: server.token, clock: SystemClock())
         }
+        private static func link(through entry: any ServerEntry, _ settings: AppSettings) -> UseLink? {
+            // Nothing is sent during a pause, so there is nothing to stay connected for.
+            let staying = Staying(isLive: settings.isLive && !settings.screenPaused, quietMs: UInt64(max(0, settings.stayConnectedMs)))
+            return UseLink(ServerConnection.semafore(through: entry, clock: SystemClock()), entry: entry, staying: staying, clock: SystemClock())
+        }
     #else
         private static let canConnect = false
         private static func link(to server: ServerAccess) -> (any ServerLink)? { nil }
+        private static func link(through entry: any ServerEntry, _ settings: AppSettings) -> UseLink? { nil }
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -89,6 +101,14 @@ import SwiftUI
         self.hotKey = hotKey
         model.onShortcut = { hotKey.use($0) }
         model.useShortcut()
+        let reasons = Away.now
+        model.screen(isAway: !reasons.isEmpty, why: Away.words(for: reasons))
+        let away = Away(reasons: reasons) { [weak self] in self?.model.screen(isAway: $0, why: $1) }
+        self.away = away
+        model.onPicture = { [weak away, weak bar] in
+            away?.look()
+            bar?.look()
+        }
         if !setup.openIfNeeded() { openPractice() }
         if model.settings.finishedSetup { updates.start() }
     }
@@ -110,11 +130,12 @@ import SwiftUI
             if isAsking, !hadApproval, model.isMinimised { model.isMinimised = false }
             hadApproval = isAsking
             _ = (model.settings.corner, model.settings.textSize, model.session.reply, model.session.problem, model.session.drawings.count)
-            if model.isMinimised { bar?.hide() } else { bar?.show(takingKeyboard: false) }
+            if model.isMinimised, !model.needsStrip { bar?.hide() } else { bar?.show(takingKeyboard: false) }
             _ = (model.fieldRequests, model.reviewRequests)
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
         }
+        bar?.look()
         // Counted even while minimised, so an old request never takes the keyboard later.
         let requests = model.fieldRequests + model.reviewRequests
         if requests > keyboardRequests, !model.isMinimised { bar?.show(takingKeyboard: true) }
@@ -162,6 +183,7 @@ import SwiftUI
     @objc func switchVoice() { model.switchVoiceAndTyping() }
     @objc func review() { if model.session.approval != nil { model.press(.review) } }
     @objc func resume() { model.press(.resume) }
+    @objc func pauseScreen() { model.pauseScreen(!model.session.isPaused) }
     @objc func toggleBar() { model.toggleBar() }
     @objc func retry() {
         switch model.session.bar {

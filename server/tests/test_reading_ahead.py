@@ -1,6 +1,7 @@
 """The model server reads the newest picture before words come, and never while it is asked something."""
 
 import asyncio
+import json
 
 import pytest
 from stage import Stage, play
@@ -101,7 +102,8 @@ def test_the_picture_is_read_when_somebody_begins_to_speak():
     assert s.times("read")[0] == 5.0
     assert read.messages[:-1] == asked.messages[:-1]
     assert shown(read.messages[-1]) == ["picture 1:", 1]
-    sent, later = as_openai(read), as_openai(asked)  # the model server can only reuse an equal beginning
+    # The model server can only reuse an equal beginning.
+    sent, later = (json.loads(b"".join(as_openai(talk))) for talk in (read, asked))
     assert later[:-1] == sent[:-1]
     assert later[-1]["content"][:2] == sent[-1]["content"]
     assert shown(asked.messages[-1]) == ["picture 1:", 1, 'heard (finished): "make it a bar chart"']

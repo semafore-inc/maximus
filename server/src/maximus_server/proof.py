@@ -16,7 +16,7 @@ from .models import ModelError
 from .prompt import quoted
 from .runtime import Publish
 from .state import State
-from .tasks import Step, describe
+from .tasks import Step, describe, told
 
 log = logging.getLogger("maximus.session")
 
@@ -53,7 +53,7 @@ class Prover(State):
     def _note_result(self, step: Step, reason: str | None = None) -> None:
         note = f"{step.short} {step.status}"
         if step.status == "unknown":
-            self._gate.doubtful = {**self._gate.doubtful, step.id: step.action}
+            self._gate.doubt(step.id, step.action)
             self._look_again()
             note += ": it may have run. Do not repeat it before you have looked"
         elif step.status in ("denied", "refused"):
@@ -73,7 +73,8 @@ class Prover(State):
 
     def _next_check(self) -> tuple[list[Step], bool, float] | None:
         """The steps to check, whether to check the whole request, and how long to wait first."""
-        if self.task is None or self._rests or self._check_must_wait():
+        waits = self._rests or self._check_must_wait() or self._sees_nothing_new()
+        if self.task is None or waits:
             return None
         mine = [s for s in self._mine() if not s.action.draws and s.verdict is None]
         doubtful = self._doubtful()
@@ -131,17 +132,19 @@ class Prover(State):
             self._give_up(UNCHECKED, publish)
 
     async def check(self, turn: int, publish: Publish) -> None:
-        """Compares before and after for every step that has ended, and for the whole request."""
-        try:
-            while turn == self._turns and (todo := self._next_check()) is not None:
-                self._watch_check()
-                if todo[2] > 0:
-                    await asyncio.sleep(min(todo[2], 0.05))
-                    continue
-                await self._check_now(turn, todo[0], todo[1], publish)
-        finally:
-            if turn == self._turns:
-                self._checking = False
+        """Compares before and after for every step that has ended, and for the whole request.
+
+        If this breaks off, by a fault of ours or because somebody cancels it, it counts as under way until
+        :meth:`_check_stuck` tries again.
+        """
+        while turn == self._turns and (todo := self._next_check()) is not None:
+            self._watch_check()
+            if todo[2] > 0:
+                await asyncio.sleep(min(todo[2], 0.05))
+                continue
+            await self._check_now(turn, todo[0], todo[1], publish)
+        if turn == self._turns:
+            self._checking = False
 
     async def _verdicts(self, steps: list[Step], goal: bool) -> dict[str, Verdict] | None:
         """What the checker says about these steps and the whole request. ``None`` if it said nothing."""
@@ -186,6 +189,8 @@ class Prover(State):
         task, finishing = self.task, self._finishing
         if task is None:
             return
+        # Then the whole request is not checked. A picture may come meanwhile.
+        waited = bool(self._not_shown())
         looking = self._looking = asyncio.ensure_future(self._verdicts(steps, goal))
         try:
             found = await looking
@@ -207,7 +212,11 @@ class Prover(State):
         else:
             self._silent_checks = 0
         if goal and finishing is self._finishing and finishing is not None:
-            self._judge_goal((found or {}).get(GOAL, UNSURE), finishing, publish)
+            unseen = self._not_shown()
+            if unseen and all(s.status == "done" for s in unseen):
+                self._end_unseen(unseen, publish)
+            elif unseen or not waited:
+                self._judge_goal((found or {}).get(GOAL, UNSURE), finishing, publish)
         self._pin()
         self._poke()
 
@@ -270,6 +279,17 @@ class Prover(State):
         state = "not finished" if verdict.answer == "no" else "the pictures do not show that it is finished"
         self._briefing.note(f"check: {state}{because}")
         self._go_on = True
+
+    def _end_unseen(self, steps: list[Step], publish: Publish) -> None:
+        """The last steps ran and changed nothing on the screen, so nobody can say whether they worked.
+
+        Asking the model again would not help: it sees the same picture.
+        """
+        if self._way_out.closed:
+            return
+        self.counters["ended_unseen"] += 1
+        did = " and ".join(told(s.action) for s in steps[-3:])
+        self._complete(m.Reply(f"I {did}. The screen shows no change, so please check."), publish)
 
     def _settle(self) -> None:
         """Has the request checked once the person has finished and nothing is left to do."""

@@ -87,6 +87,7 @@ def test_a_screen_that_stands_still_is_confirmed_too():
 
 def test_a_picture_that_comes_after_the_view_is_confirmed_at_once():
     async def scene(s):
+        s.shows_again = False
         s.session.disconnected()
         s.session.reconnected(s.runtime, m.Hello(1, None, ()))
         await looks(s, "live", 3.3)
@@ -139,6 +140,7 @@ def test_confirming_ends_with_the_live_view(then):
 def test_a_lost_connection_ends_the_live_view_until_the_device_chooses_it_again():
     async def scene(s):
         await looks(s, "live", 1)
+        s.shows_again = False
         s.session.disconnected()
         s.at = len(seen(s))
         await asyncio.sleep(20)

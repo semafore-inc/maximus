@@ -126,7 +126,7 @@ def test_side_talk_is_closed_with_its_number(answers):
         await s.say(words)
 
     s = play(scene, answers)
-    assert tasks(s) == [("listening", 3)] * len(answers) + [("ignored", 3)]
+    assert tasks(s) == [("listening", 3), ("ignored", 3)]
     assert {t["title"] for t in s.of(m.TASK)} == {""}  # what was said to someone else is not repeated
 
 
@@ -192,6 +192,7 @@ def test_giving_up_with_new_words_ends_the_earlier_work():
 
 def test_what_was_ignored_is_told_again_after_a_reconnection():
     async def scene(s):
+        s.shows_again = False
         s.session.typed(m.Typed(1, "make it a bar chart", 1))
         await asyncio.sleep(0.2)
         asked(s, 2)
@@ -213,7 +214,7 @@ def test_a_noise_without_work_is_answered_late():
     s = play(scene, seconds=40)
     assert tasks(s)[-1] == ("ignored", 1)
     assert set(tasks(s)[:-1]) == {("listening", 1)}
-    assert s.events[0][0] < 8
+    assert s.events[0][0] == 0
     assert 20 < s.events[-1][0] < 30
 
 
@@ -224,7 +225,7 @@ def test_a_noise_during_work_keeps_the_work():
         asked(s, 2)
 
     s = play(scene, [BAR], obey=False, seconds=9)
-    assert tasks(s) == [("listening", 1), ("working", 1), ("ignored", 2)]
+    assert tasks(s) == [("listening", 1), ("working", 1), ("listening", 2), ("ignored", 2)]
     assert len(s.actions) == 1
 
 

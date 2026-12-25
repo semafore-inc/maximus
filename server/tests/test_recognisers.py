@@ -1,12 +1,15 @@
 """Speech to text by a recogniser that the operator runs. Here it is always a made-up one."""
 
 import asyncio
+import contextlib
 import logging
 
 import pytest
 from made_up_vllm import KEY, MODEL, MadeUpVllm
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
 
-from maximus_server.recognisers import RecogniserError, recogniser_from
+from maximus_server.recognisers import RecogniserError, recogniser_from, wire
 from maximus_server.recognisers.vllm import VllmRecogniser
 from maximus_server.settings import BadSettings, SpeechSettings
 
@@ -294,3 +297,33 @@ def test_no_word_and_no_key_reaches_the_log(caplog):
             hear(MadeUpVllm(WORDS, hangs_up_after=640))
     ours = [record.getMessage() for record in caplog.records if record.name != "websockets.server"]
     assert not any("blue" in message or KEY in message for message in ours)
+
+
+@pytest.mark.parametrize("takes_sound", [True, False])
+def test_a_recogniser_that_is_stuck_is_left(monkeypatch, takes_sound):
+    """Its connection stays open, and it answers every ping."""
+    monkeypatch.setattr(wire, "STUCK_SECONDS", 0.2)
+    loud = b"\1\2" * 200_000
+
+    async def never(ws):
+        with contextlib.suppress(ConnectionClosed):
+            if takes_sound:
+                async for _ in ws:
+                    pass
+            else:
+                await asyncio.sleep(3)
+
+    async def scene():
+        async with serve(never, "127.0.0.1", 0, max_queue=1, close_timeout=0.1) as server:
+            url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
+            began = asyncio.get_running_loop().time()
+            with pytest.raises(RecogniserError, match="did not finish" if takes_sound else "does not take"):
+                async for _ in VllmRecogniser(MODEL, url).hear(sound() if takes_sound else pieces()):
+                    pass
+            return asyncio.get_running_loop().time() - began
+
+    async def pieces():
+        for _ in range(40):
+            yield loud
+
+    assert 0.15 < asyncio.run(scene()) < 2.5

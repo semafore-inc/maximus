@@ -10,8 +10,9 @@ from typing import NamedTuple
 from . import messages as m
 from .asks import Asks
 from .hearing import Transcript
+from .noes import Noes
 from .noises import says_nothing_yet
-from .refusals import How, Said, asked_for, for_later, still_refused
+from .refusals import How, Said, for_later
 from .runtime import Options, Publish, Runtime
 from .tasks import Task, TaskLog
 from .way_out import WayOut
@@ -50,6 +51,7 @@ class Announcer:
         self._reply: m.Reply | None = None  # the last one for the current request
         self._old_noes: frozenset[str] = frozenset()  # verbs refused in work that is over
         self._given_up: frozenset[str] = frozenset()  # what the work was to do that the person just gave up
+        self._noes = Noes()
         self._yeses: dict[str, str] = {}  # utterances that say yes, and to which question
         self._answered_no: dict[str, str] = {}  # the same for no
         #: Work that nobody wants any more, but that the device still shows. It could not be ended yet.
@@ -81,11 +83,7 @@ class Announcer:
             [self._meant(name, texts[name]) for name in order]
             for order in (list(texts), self._transcript.newest_last(names))
         ]
-        now, ever = (
-            frozenset().union(*(still_refused(said, before) for said in orders))
-            for before in (frozenset(), self._old_noes)
-        )
-        return now, ever
+        return self._noes.refused(orders, self._old_noes)
 
     def _meant(self, name: str, text: str) -> Said:
         no = self._answered_no.get(name, "")
@@ -104,7 +102,7 @@ class Announcer:
         """The person gave this work up. What it was to do, they have to ask for again."""
         if self.task is not None:
             texts = self._transcript.texts(self.task.utterances)
-            self._given_up = asked_for(self._meant(*pair) for pair in texts)
+            self._given_up = self._noes.asked_for(self._meant(*pair) for pair in texts)
 
     def _announce(
         self, publish: Publish | None = None, state: m.TaskState | None = None, *, ends: int | None = None
@@ -152,20 +150,15 @@ class Announcer:
         if words is None or not says_nothing_yet(words.text, final=False):
             self._say_listening(number)
 
-    def _notice_noise(self) -> None:
-        """Says ``listening`` for speech that has gone on for a while without words.
+    def _notice_sound(self) -> None:
+        """Says ``listening`` for speech as soon as it begins, before its first word.
 
-        Only the device knows whether somebody is still speaking. If they are not, it closes the request soon,
-        and too many without any answer make the server look unreachable.
+        The device may send no picture until then, and one that comes with the first word is too late. If it
+        was only a noise, the number is ignored later.
         """
-        while (quiet := self._quiet()) is not None and quiet[1] <= self._now():
-            self._say_listening(quiet[0])
-
-    def _quiet(self) -> tuple[int, float] | None:
-        """The next number that needs such an answer, and when."""
-        now = self._now()
-        found = None if self._way_out.held else self._asks.unexplained(now - self._patience(now))
-        return None if found is None else (found[0], found[1] + self.options.sign)
+        since = self._now() - self._patience(self._now())
+        while not self._way_out.held and (number := self._asks.unexplained(since)) is not None:
+            self._say_listening(number)
 
     def _say_listening(self, number: int) -> None:
         if self._way_out.state("listening", number) != "listening":
@@ -195,7 +188,7 @@ class Announcer:
         if task is None or not task.announced:
             self._asks.notice_again()
             self._notice()
-            self._notice_noise()
+            self._notice_sound()
             return
         if task.state == "working" or self._now() - self._news < self.options.away:
             self._send_task(task, self.runtime.publish)
@@ -272,7 +265,6 @@ class Announcer:
         patience = self._patience(now)
         self._asks.expire(now, patience, self.options.say_again)
         self._not_for_us(*self._asks.not_ours)
-        self._notice_noise()
         if self._asks.due:
             if self.task is None:
                 self._not_for_us(*self._asks.unanswered)
@@ -288,10 +280,8 @@ class Announcer:
                 self._set_answer_timer(self._answer_by - now)
                 return
         self._answer_by = None
-        silent, quiet = self._asks.next_noise(patience, self.options.say_again), self._quiet()
-        due = [silent] if silent is not None else []
-        due += [quiet[1]] if quiet is not None else []
-        self._set_answer_timer(min(due) - now + 0.01 if due else None)
+        silent = self._asks.next_noise(patience, self.options.say_again)
+        self._set_answer_timer(silent - now + 0.01 if silent is not None else None)
 
     def _patience(self, now: float) -> float:
         """How long speech may stay without words. The end of work waits for the answer, on the device."""

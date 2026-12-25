@@ -48,6 +48,7 @@ class _Device:
         self._events: list[tuple[float, str, dict[str, Any]]] = []
         self._arrived = asyncio.Event()
         self._numbered = False
+        self._out: dict[str, int] = {}  # steps without a result, and their ``rev``
         self._reader = asyncio.create_task(self._read())
 
     async def _read(self) -> None:
@@ -55,7 +56,16 @@ class _Device:
             if frame["type"] == "app.event":
                 payload = frame["payload"]
                 self._events.append((time.perf_counter(), payload["topic"], payload["data"]))
+                self._drop_older(payload["topic"], payload["data"])
                 self._arrived.set()
+
+    def _drop_older(self, topic: str, data: dict[str, Any]) -> None:
+        """Says at once that a change made it drop the steps that it had not begun."""
+        if topic == m.ACTION:
+            self._out = {**self._out, data["id"]: data["rev"]}
+        for name in [name for name, rev in self._out.items() if rev < data.get("rev", 0)]:
+            self._out = {other: rev for other, rev in self._out.items() if other != name}
+            self.send(m.RESULT_TRACK, id=name, status="cancelled")
 
     def send(self, track: str, **fields: Any) -> float:
         """Sends an observation and returns the moment just before."""

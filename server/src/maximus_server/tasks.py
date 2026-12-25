@@ -50,6 +50,7 @@ class Step:
     after: int | None = (
         None  #: The newest picture that the device had then. Only a later one shows the effect.
     )
+    sent: float = 0.0
     ended: float = 0.0
     verdict: str | None = None
     overdue: bool = False  #: No newer picture came in time. It is checked as soon as one does.
@@ -85,6 +86,24 @@ def describe(action: Action) -> str:
     if action.target:
         return f"{kind} {quoted(action.target.label)}"
     return kind
+
+
+def told(action: Action) -> str:
+    """What was done, for the person. Without the text, and without a claim that it worked."""
+    label = quoted(action.target.label) if action.target else quoted(action.app or "")
+    into = f" {label}" if action.target or action.app else ""
+    match action.kind:
+        case "key":
+            return f"pressed {'+'.join(action.keys or ())}"
+        case "type":
+            return f"typed into{into}" if into else "typed"
+        case "open_app":
+            return f"asked to open{into}"
+        case "scroll":
+            return "scrolled"
+        case "drag":
+            return f"dragged{into}"
+    return f"clicked{into}"
 
 
 def same_step(a: Action, b: Action) -> bool:

@@ -2,7 +2,7 @@ import Foundation
 import MaximusKit
 
 public enum SetupStep: String, CaseIterable, Codable, Sendable {
-    case welcome, screen, accessibility, microphone, data, stop, server, hiddenApps, firstTask
+    case welcome, screen, accessibility, microphone, data, stop, server, hiddenApps, view, firstTask
 
     var permission: Permission? {
         switch self {

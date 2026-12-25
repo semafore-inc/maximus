@@ -97,3 +97,9 @@ def test_ids_are_not_reused_by_another_connection():
     a, b = m.Ids(), m.Ids()
     assert a.action() != a.action()
     assert {a.action(), a.task()}.isdisjoint({b.action(), b.task()})
+
+
+@pytest.mark.parametrize("epoch", [10**400, -(10**400), 1e308, float("inf"), float("nan")])
+def test_a_number_that_is_far_too_large_is_refused(epoch):
+    with pytest.raises(m.BadMessage):
+        m.parse_control({"v": 1, "epoch": epoch, "event": "stop"})

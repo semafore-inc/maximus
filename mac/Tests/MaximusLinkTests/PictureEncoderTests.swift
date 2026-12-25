@@ -29,7 +29,7 @@ import Testing
     }
 
     @Test func aPictureBecomesAJPEGOfTheSameSize() throws {
-        let data = try #require(JPEGEncoder.jpeg(noise(320, 200), maxBytes: 1 << 20))
+        let data = try #require(JPEGEncoder.whole(noise(320, 200), maxBytes: 1 << 20)).data
         #expect(data.starts(with: [0xFF, 0xD8, 0xFF]))
         #expect(try size(data) == (320, 200))
     }
@@ -37,21 +37,21 @@ import Testing
     @Test func aBusyPictureIsMadeToFit() throws {
         let image = try noise(1600, 1000)
         for limit in [1 << 20, 256 << 10] {
-            let data = try #require(JPEGEncoder.jpeg(image, maxBytes: limit))
+            let data = try #require(JPEGEncoder.whole(image, maxBytes: limit)).data
             #expect(data.count <= limit)
         }
-        #expect(JPEGEncoder.jpeg(image, maxBytes: 1000) == nil)
+        #expect(JPEGEncoder.whole(image, maxBytes: 1000) == nil)
     }
 
     @Test func theAnswerComesBackToTheMainThread() async throws {
         let image = try #require(FakeScreen.picture(shade: 0.5, size: 64))
         let encoder = JPEGEncoder()
-        let data = await withCheckedContinuation { done in
-            encoder.encode(image, maxBytes: 1 << 20) { data in
+        let content = await withCheckedContinuation { done in
+            encoder.encode(image, PictureOrder(maxBytes: 1 << 20)) { made in
                 MainActor.preconditionIsolated()
-                done.resume(returning: data)
+                done.resume(returning: made?.content)
             }
         }
-        #expect(data != nil)
+        guard case .still = content else { return #expect(Bool(false), "nobody asked for areas") }
     }
 }

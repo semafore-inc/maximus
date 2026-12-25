@@ -70,8 +70,9 @@ def test_a_conversation_survives_the_way_over_http():
         .add("system", "a\nb")
         .add("user", 'heard (still speaking): "a"', 'heard more (finished): "b"')
     )
-    assert _read(from_openai(as_openai(talk))) == _read(talk)
-    assert from_openai(as_openai(talk)).messages[0].text == "a\nb"
+    sent = json.loads(b"".join(as_openai(talk)))
+    assert _read(from_openai(sent)) == _read(talk)
+    assert from_openai(sent).messages[0].text == "a\nb"
 
 
 @pytest.mark.parametrize("part", [0, 1, 2])
@@ -135,10 +136,11 @@ def test_a_server_that_takes_no_format_is_asked_without_one(known, tmp_path, mon
     pattern = {"thousandths": IN_THOUSANDTHS, "pixels": IN_PIXELS}[refused]
     answer = VllmModel._answer
 
-    async def picky(self, body):
-        if body.get("structured_outputs") == {"regex": pattern}:
+    async def picky(self, question):
+        body = b"".join([piece async for piece in question["content"]])
+        if json.loads(body).get("structured_outputs") == {"regex": pattern}:
             raise _Refused("the model server answered 400")
-        async for piece in answer(self, body):
+        async for piece in answer(self, {**question, "content": body}):
             yield piece
 
     monkeypatch.setattr(VllmModel, "_answer", picky)

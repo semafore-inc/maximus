@@ -1,4 +1,4 @@
-"""The door in front of the live server: it lets in only those who know the token.
+"""The door in front of the live server: it lets in only those who know the token, and no web page.
 
 semafore has no sign-in of its own. So it listens where only this computer can reach it, and this door listens
 in its place. It reads the first request of a connection. If the token is right, it asks the runtime for a
@@ -15,6 +15,7 @@ import contextlib
 import hashlib
 import hmac
 import logging
+from collections import Counter
 from collections.abc import AsyncGenerator, Callable, Coroutine
 from typing import Any
 
@@ -22,7 +23,7 @@ import semafore as sf
 
 from .app import MaximusAgent
 from .guests import Guests, answer_of
-from .settings import BadSettings, Door, is_only_here
+from .settings import MOST_SESSIONS, BadSettings, Door, is_only_here
 
 log = logging.getLogger("maximus.door")
 
@@ -37,8 +38,8 @@ CLOSING_SECONDS = 2.0
 PATH = "/agent"
 #: How the runtime lets whoever stands before it name a session.
 NAME_HEADER = "x-semaphore-resident-session"
-#: Connections that have not shown a token yet. When there are more, the oldest has to go: whoever knows the
-#: token shows it at once.
+#: Connections that have not sent their request yet. When there are more, one has to go: the oldest of whoever
+#: has the most, because an app sends it at once.
 STRANGERS = 100
 _CHUNK = 64 * 1024
 
@@ -46,6 +47,8 @@ _OK = b"HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 3\r\nconn
 _NO = b"HTTP/1.1 %s\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
 _UNAUTHORIZED = _NO % b"401 Unauthorized\r\nwww-authenticate: Bearer"
 _BAD = _NO % b"400 Bad Request"
+_FORBIDDEN = _NO % b"403 Forbidden"
+_FULL = _NO % b"503 Service Unavailable"
 _NOT_FOUND = _NO % b"404 Not Found"
 _NO_SESSION = _NO % b"502 Bad Gateway"
 
@@ -111,16 +114,24 @@ def _digest(text: str) -> bytes:
     return hashlib.sha256(text.encode("utf-8", "surrogateescape")).digest()
 
 
-class Doorkeeper:
-    """Answers new connections. ``token`` is kept only as a digest. Without one, everybody may come in."""
+def _whose(writer: asyncio.StreamWriter) -> str:
+    """The address that a connection comes from."""
+    peer = writer.get_extra_info("peername")
+    return str(peer[0]) if peer else ""
 
-    def __init__(self, token: str | None, port: int, guests: Guests) -> None:
+
+class Doorkeeper:
+    """Answers new connections. ``token`` is kept only as a digest. Without one, every program may come in."""
+
+    def __init__(self, token: str | None, port: int, guests: Guests, *, most: int = MOST_SESSIONS) -> None:
         self._expected = None if token is None else _digest(token)
         self._port = port
         self._guests = guests
         self._strangers: tuple[asyncio.StreamWriter, ...] = ()  # the oldest first
         self._all: frozenset[asyncio.StreamWriter] = frozenset()  # until they are really closed
         self._closed = False
+        self._most = most
+        self._sessions = 0
 
     def close(self) -> None:
         """Ends every connection at once, also one that comes only now."""
@@ -129,10 +140,12 @@ class Doorkeeper:
             writer.transport.abort()
 
     def _make_room(self) -> None:
-        for writer in self._strangers[: max(0, len(self._strangers) - STRANGERS + 1)]:
-            log.warning("dropped a connection that showed no token, because there are too many")
-            writer.transport.abort()
-        self._strangers = self._strangers[-(STRANGERS - 1) :] if STRANGERS > 1 else ()
+        while len(self._strangers) >= STRANGERS:
+            (crowd, _), *_ = Counter(map(_whose, self._strangers)).most_common(1)
+            oldest = next(w for w in self._strangers if _whose(w) == crowd)
+            log.warning("dropped a connection that sent nothing, because there are too many")
+            oldest.transport.abort()
+            self._strangers = tuple(w for w in self._strangers if w is not oldest)
 
     def _knows(self, head: _Head) -> bool:
         if self._expected is None:
@@ -156,8 +169,15 @@ class Doorkeeper:
             self._strangers = tuple(w for w in self._strangers if w is not writer)
             if head is None:
                 await _send(writer, refusal)
+            elif self._sessions >= self._most:
+                log.warning("refused a session, because %d are open", self._sessions)
+                await _send(writer, _FULL)
             else:
-                await self._pass_on(head, reader, writer)
+                self._sessions += 1
+                try:
+                    await self._pass_on(head, reader, writer)
+                finally:
+                    self._sessions -= 1
         except (OSError, asyncio.IncompleteReadError):
             log.debug("a connection ended early")
         finally:
@@ -175,6 +195,9 @@ class Doorkeeper:
             return None, _BAD
         if head.method == "GET" and head.path == "/health":
             return None, _OK  # says nothing but that the program runs
+        if head.all("origin"):  # every browser says so by itself, and no app does
+            log.warning("refused a web page")
+            return None, _FORBIDDEN
         if not self._knows(head):
             log.warning("refused a connection without the right token")
             return None, _UNAUTHORIZED
@@ -290,11 +313,8 @@ async def _carry_out(
 async def serve(
     agent: MaximusAgent, host: str, port: int, door: Door, *, ready: Callable[[int], None] | None = None
 ) -> None:
-    """Serves ``agent`` until cancelled. Behind the door, if others can reach it. ``ready`` gets the port."""
+    """Serves ``agent`` behind the door until cancelled. ``ready`` gets the port."""
     check(host, door)
-    if door.token is None and not door.allow_everyone:
-        await sf.serve(agent, host=host, port=port, ready=lambda s: ready(s.port) if ready else None)
-        return
     agent.guests.only_through_the_door()
     inside: asyncio.Future[int] = asyncio.get_running_loop().create_future()
     serving = asyncio.create_task(
@@ -308,10 +328,10 @@ async def serve(
             if serving.done():
                 await serving  # says why it could not start
             raise
-        keeper = Doorkeeper(door.token, await inside, agent.guests)
+        keeper = Doorkeeper(door.token, await inside, agent.guests, most=door.most_sessions)
         async with await asyncio.start_server(keeper.answer, host, port, limit=HEAD_BYTES) as outside:
             bound = outside.sockets[0].getsockname()[1]
-            whom = "everybody" if door.token is None else "those who know the token"
+            whom = "everybody who can reach it" if door.token is None else "those who know the token"
             log.info("listening on %s port %d, for %s", host, bound, whom)
             if ready is not None:
                 ready(bound)

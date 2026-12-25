@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 from collections import Counter
 from dataclasses import dataclass
 
@@ -16,7 +17,6 @@ from .joining import OneSpeech
 from .leftovers import Leftovers
 from .models import ActionModel
 from .prompt import ACTION_PROMPT
-from .rules import needs_finished_speech
 from .runtime import Options, Runtime
 from .seeing import Frame, Frames, PointerTrail
 from .tasks import Step
@@ -95,6 +95,8 @@ class State(Announcer):
         self._nudge_at: float | None = None  # when to ask again about a request that is still unclear
         self._nudged = False
         self._seen_before = 0  # pictures up to here are from before the request. The screen was off since
+        self._back = -math.inf  # when the device last came back on a new connection
+        self._old_view: int | None = None  # pictures up to here are from before the connection was lost
         self._gate = Gate()
         self._finishing: m.Reply | None = None
         self._was_done: m.Reply | None = None  # until it is clear whether newer words were for us
@@ -136,7 +138,8 @@ class State(Announcer):
 
     def _undecided(self) -> bool:
         """Whether a step is still running, or may have run and has not been looked at."""
-        return any(self._runs(s) for s in self._mine()) or bool(self._doubtful())
+        rev = self.task.rev if self.task is not None else 0
+        return any(self._runs(s) and s.rev == rev for s in self._mine()) or bool(self._doubtful())
 
     def _doubtful(self) -> list[Step]:
         """Steps that may have run and wait for a look. Not those that no picture shows after a long wait."""
@@ -144,8 +147,22 @@ class State(Announcer):
         return [s for s in mine if not s.overdue or self._shows(s)]
 
     def _runs(self, step: Step) -> bool:
-        """Whether the device may still carry this step out. Steps of an older ``rev`` are dropped there."""
-        return step.waiting and self.task is not None and step.rev == self.task.rev
+        """Whether the device may still carry this step out, or has done so without our knowing yet."""
+        return step.waiting
+
+    def _older_runs(self) -> bool:
+        """Whether a step from before the last change is still out.
+
+        The device drops those that it has not begun, and says so at once. But it may have done this one, with
+        the result on its way, or have typed half of a text. So nothing else is sent until it has answered.
+        """
+        rev = self.task.rev if self.task is not None else 0
+        return any(self._runs(s) and s.rev != rev for s in self._mine())
+
+    def _was_dropped(self, step: Step) -> bool:
+        """Whether a change came before the device began with this step, so that it did nothing."""
+        rev = self.task.rev if self.task is not None else 0
+        return step.rev != rev and step.status in ("cancelled", "stale")
 
     def _until_seen(self, now: float, *, typed: bool = False) -> float:
         """Seconds until the picture shows what the last steps did.
@@ -163,26 +180,27 @@ class State(Announcer):
         return max(waits, default=0.0)
 
     def _unseen(self) -> frozenset[str]:
-        """Steps that are still running, or whose effect no picture shows yet.
+        """Steps that are still running, or whose effect no picture shows yet, however long ago they ended.
 
-        A harmless step may be tried again after a while, because a screen that stands still sends no
-        pictures. One that could do harm twice may not.
+        Copying changes nothing on the screen. Neither may a click on a switch, and a second one undoes it.
         """
-        now = self._now()
+        mine = self._mine()
         return frozenset(
-            s.id
-            for s in self._mine()
-            if self._runs(s)
-            or (
-                s.status == "done"
-                and not self._shows(s)
-                and (now < s.ended + self.options.proof - 0.002 or needs_finished_speech(s.action))
-            )
+            s.id for s in mine if self._runs(s) or (s.status == "done" and not self._shows_effect(s))
         )
 
     def _has_current_picture(self) -> bool:
         """Whether the newest picture is from this request. Between two, the screen may have been off."""
         return self.frames.seen > self._seen_before
+
+    def _sees_nothing_new(self) -> bool:
+        """Whether the newest picture is from before the connection was lost."""
+        return self._old_view is not None and self.frames.seen <= self._old_view
+
+    def _until_unseen(self) -> float:
+        """Seconds until to give up waiting for a picture from the new connection."""
+        began = self.task.started if self.task is not None else 0.0
+        return max(self._back, began) + self.options.new_picture - self._now()
 
     def _shows(self, step: Step) -> bool:
         latest = self.frames.latest
@@ -192,12 +210,18 @@ class State(Announcer):
             return latest is not None and latest.number > step.after
         return self.frames.seen > step.arrivals
 
+    def _shows_effect(self, step: Step) -> bool:
+        """Whether a newer picture came, and looks different."""
+        before, latest = self.frames.get(step.frame), self.frames.latest
+        if before is None or latest is None or before is latest:
+            return self._shows(step)
+        return self._shows(step) and before.data != latest.data
+
     def _not_shown(self) -> list[Step]:
         """Steps that ran or may have run, and that no picture shows yet."""
         mine = self._mine()
-        return [
-            s for s in mine if s.status in ("done", "unknown") and not s.action.draws and not self._shows(s)
-        ]
+        done = [s for s in mine if s.status == "done" and not s.action.draws and not self._shows_effect(s)]
+        return done + [s for s in mine if s.status == "unknown" and not self._shows(s)]
 
     def _pin(self) -> None:
         mine = [s for s in self._mine() if not s.action.draws]

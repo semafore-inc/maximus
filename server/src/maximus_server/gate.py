@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 
 from .messages import Action
-from .refusals import allows, does, is_refused, may_be_refused, repeats
+from .refusals import allows, does, is_refused, may_be_refused, says_again
 from .rules import needs_finished_speech, plain
 from .seeing import Frame
 from .tasks import near, same_step
@@ -100,6 +100,8 @@ class Gate:
     queue: list[tuple[Action, Frame]] = field(default_factory=list)
     doubtful: dict[str, Action] = field(default_factory=dict)  # by step id: may have run
     refusals: tuple[Refusal, ...] = ()
+    #: The step that was turned down last, or that may have run, if none was sent since. "Again" means it.
+    latest: Action | None = None
     #: What the words of each utterance took back. They may turn out to be for somebody else.
     taken_back: dict[str, tuple[tuple[Refusal, ...], dict[str, Action]]] = field(default_factory=dict)
     #: What the person perhaps refused, and the model is told about with the next question.
@@ -125,6 +127,26 @@ class Gate:
     def refuse(self, action: Action, *, during: Iterable[str], by_person: bool, old: int = 0) -> None:
         """The person or the device said no to a step. ``old`` is 1 if the work it was for has just ended."""
         self.refusals = (*self.refusals, Refusal(action, frozenset(during), by_person, old))[-KEEP:]
+        self.turned_down(action)
+
+    def doubt(self, step_id: str, action: Action) -> None:
+        """This step may have run. Nobody knows."""
+        self.doubtful = {**self.doubtful, step_id: action}
+        self.turned_down(action)
+
+    def turned_down(self, action: Action) -> None:
+        """This step was not done, or perhaps. A question whether to try again is about it."""
+        self.latest = action
+
+    def sent(self, action: Action) -> None:
+        """A step went to the device. Unless it only looks, a question to try again is about this one now."""
+        if not (action.draws or action.kind == "scroll"):
+            self.latest = None
+
+    def _is_latest(self, action: Action) -> bool:
+        return self.latest is not None and (
+            same_step(action, self.latest) or _nearly_same(action, self.latest)
+        )
 
     def heard(self, utterance: str, words: str, *, question: str) -> None:
         """The person finished saying something, perhaps to answer a question.
@@ -135,14 +157,15 @@ class Gate:
         back = tuple(
             r
             for r in self.refusals
-            if utterance not in r.during and allows(r.action, words, question=question, old=r.old > 1)
+            if utterance not in r.during
+            and allows(r.action, words, question=question, old=r.old > 1, latest=self._is_latest(r.action))
         )
-        again = repeats(words, question=question)
         # "Send it" is no reason to send twice. The person has to say "again", or to answer that question.
         ran = {
             k: a
             for k, a in self.doubtful.items()
-            if again or (question and allows(a, words, question=question, old=True))
+            if (question or says_again(words))
+            and allows(a, words, question=question, latest=self._is_latest(a), ran=True)
         }
         if back or ran:
             self.refusals = tuple(r for r in self.refusals if r not in back)

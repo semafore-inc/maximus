@@ -256,7 +256,7 @@ def body_of(route: Route, conversation: Conversation, max_tokens: int) -> dict[s
     """The request. It has only fields of the service, and none of vLLM."""
     return {
         "model": route.model,
-        "messages": as_openai(conversation),
+        "messages": json.loads(b"".join(as_openai(conversation))),
         "max_tokens": max_tokens,
         "temperature": 0,
         "stream": False,

@@ -83,7 +83,7 @@ import MaximusKit
 /// Gives one small made-up picture when asked to look. The real screen is never touched.
 @MainActor public final class FakeScreen: ScreenCapturing {
     public var onFrame: ((CapturedFrame) -> Void)?
-    public var onFailure: ((String) -> Void)?
+    public var onFailure: ((CaptureFailure) -> Void)?
     public private(set) var isOn = false
     private var number = 0
     public init() {}

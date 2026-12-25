@@ -9,11 +9,15 @@ import Testing
 /// Writes down when each step would have gone to the computer, and takes a little time over it, as macOS does.
 private final class TimedEvents: EventPosting, @unchecked Sendable {
     private let lock = NSLock()
-    private var times: [UInt64] = []
+    private var times: [UInt64] = [], posted: [InputStep] = []
     var all: [UInt64] { lock.withLock { times } }
+    var steps: [InputStep] { lock.withLock { posted } }
     func post(_ step: InputStep) {
         usleep(200)
-        lock.withLock { times.append(DispatchTime.now().uptimeNanoseconds) }
+        lock.withLock {
+            times.append(DispatchTime.now().uptimeNanoseconds)
+            posted.append(step)
+        }
     }
 }
 
@@ -46,7 +50,7 @@ private final class TimedEvents: EventPosting, @unchecked Sendable {
 
 @MainActor private final class NoScreen: ScreenCapturing {
     var onFrame: ((CapturedFrame) -> Void)?
-    var onFailure: ((String) -> Void)?
+    var onFailure: ((CaptureFailure) -> Void)?
     func start() {}
     func stop() {}
 }
@@ -105,8 +109,10 @@ private final class TimedEvents: EventPosting, @unchecked Sendable {
 
     /// Calling off a drag or a press takes a few events more than letting go. They have to fit in the same time.
     @Test(arguments: ["drag", "click", "right_click"]) func aHeldButtonIsLetGoInTime(_ kind: String) async throws {
-        var slow = Double.infinity
-        for _ in 1...3 where slow >= Self.limitMs {
+        let place = kind == "drag" ? CGPoint(x: 900, y: 900) : CGPoint(x: 100, y: 100)
+        var times: [Double] = []
+        // A click takes 20 ms, so on a busy Mac it can be over before the test calls it off. Then no button was held.
+        for _ in 1...30 where times.count < 3 {
             let (mac, events) = (FakeMac(), TimedEvents())
             let input = RealInput(events: events, around: mac.surroundings) { _ in CGRect(x: 0, y: 0, width: 1000, height: 1000) }
             let action = try Action(.object([
@@ -117,12 +123,21 @@ private final class TimedEvents: EventPosting, @unchecked Sendable {
             while events.all.isEmpty { usleep(200) }
             let start = DispatchTime.now().uptimeNanoseconds
             input.releaseAll()
-            slow = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
-            let count = events.all.count
+            let slow = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+            let steps = events.steps
+            // Only the letting go has to be quick. The answer comes after the wait that the step was in.
+            for _ in 0..<2000 where outcome == nil { try await Task.sleep(for: .milliseconds(5)) }
             try await Task.sleep(for: .milliseconds(60))
-            #expect(events.all.count == count && outcome == .cut(partial: true))
+            #expect(events.steps == steps, "nothing comes after it has returned")
+            if case .release(_, place, _) = steps.last {
+                #expect(outcome == .done, "it was over, and nothing was called off")
+            } else {
+                #expect(outcome == .cut(partial: true))
+                times.append(slow)
+            }
         }
-        #expect(slow < Self.limitMs)
+        try #require(times.count == 3, "the button was never held")
+        #expect(times.min()! < Self.limitMs, "\(times)")
     }
 
     @Test(arguments: Way.allCases) func longTypingEndsWithinFiftyMilliseconds(_ way: Way) async throws {

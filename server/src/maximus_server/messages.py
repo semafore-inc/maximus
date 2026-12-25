@@ -290,7 +290,9 @@ def _envelope(value: Any) -> tuple[Mapping[str, Any], int]:
 
 def _whole(value: Mapping[str, Any], name: str, low: int = 0, high: int = 2**53) -> int:
     found = value.get(name)
-    if isinstance(found, bool) or not isinstance(found, int | float) or not math.isfinite(found):
+    if isinstance(found, bool) or not isinstance(found, int | float):
+        raise BadMessage(f"{name} is not a number")
+    if isinstance(found, float) and not math.isfinite(found):  # a whole number can be too long for this
         raise BadMessage(f"{name} is not a number")
     whole = int(found)
     if not low <= whole <= high:

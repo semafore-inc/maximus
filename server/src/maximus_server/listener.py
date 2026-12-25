@@ -18,28 +18,57 @@ from .hearing import Utterance, is_side_talk
 from .joining import Joined, Part
 from .noises import says_nothing_yet
 from .refusals import is_no, is_yes, named_verbs, negated_verbs
+from .results import Results
 from .rules import plain
-from .work import Worker
 
 LOST = (
     "The end of an earlier sentence was lost, so all of it is left out here. Do nothing because of it. "
     "If the words after it make no sense alone, or only say no or wait, do nothing, or ask."
 )
 UNHEARD = "I did not hear all of that. Please say it again."
+#: All of a request is read again with every step and every change, on the event loop that everybody shares.
+#: This is more than 15 minutes of speech without a pause.
+MAX_REQUEST_CHARS = 16_000
+TOO_MUCH = "That is too much for one request, so I have stopped. Please ask for one thing at a time."
 
 
-class Listener(Worker):
+class Listener(Results):
     """The part of a session that tells next words from noises, and from words that Stop has ended."""
 
     _others: Mapping[str, float] = MappingProxyType({})  # unfinished talk with somebody else, like ``_open``
     _began: tuple[str, float] = ("", -1.0)  # the newest sentence, and when its first word came
     _whole: tuple[str, float] = ("", -1.0)  # the same for the last one that was heard to its end
 
+    _too_much: frozenset[str] = frozenset()  # utterances that made a request too long, and may still go on
     _answered: str | None = None  # the cut sentence that the newest one answers our question about
 
     def sound_began(self, source: str, number: int, *, ago: float = 0.0) -> None:
         """Somebody begins to speak into the microphone. The first word comes later, as a :class:`Part`."""
         self._leftovers.begins(f"{source}-{number}", self._now() - ago)
+
+    def _overflows(self, update: m.WordUpdate) -> bool:
+        """Whether the request gets too long with these words. Then it ends, and what follows is ignored.
+
+        To leave out only some of the words could leave out a "don't".
+        """
+        name, task = update.utterance, self.task
+        if name not in self._too_much:
+            others = {*task.utterances, *task.noes} - {name} if task is not None else set[str]()
+            known = sum(len(text) for _, text in self._transcript.texts(others))
+            if task is None or known + len(update.text) <= MAX_REQUEST_CHARS:
+                return False
+            self.counters["too_much"] += 1
+            self._too_much = self._too_much | {name}
+            self._say(m.Reply(TOO_MUCH), self.runtime.publish, last=True)
+            self._announce(state="failed")
+            self._end_task("failed")
+        self._old_noes = self._old_noes | negated_verbs(update.text)
+        if update.final:
+            self._too_much = self._too_much - {name}
+            self._asks.finished(name)
+            self._asks.leave_out(name)
+            self._answer_asks()
+        return True
 
     def _is_left_over(self, name: str, text: str, *, old: bool = False) -> bool:
         """Whether this was being said when the person pressed Stop. Only a "no" in it still counts."""
@@ -204,14 +233,16 @@ class Listener(Worker):
 
     def _notice_long_silence(self) -> None:
         """The same when nobody speaks: sentences that have been open for too long lost their end."""
-        silent = self.options.silence - 0.002
-        # An "um" may be among the others. It adds nothing to a hold. A whole sentence since makes up for it.
-        others = {} if self._way_out.held else self._others
-        others = {name: at for name, at in others.items() if at >= self._whole[1]}
-        for name, at in [*self._open.items(), *others.items()]:
-            said = self._transcript.get(name)
-            if self._now() - at >= silent and not (said is not None and said.aside):
-                self._way_out.cut(name)
+        # An "um" may be among the others. It adds nothing to a hold.
+        for name in self._long_silent(others=not self._way_out.held):
+            self._way_out.cut(name)
+
+    def _long_silent(self, *, others: bool = True) -> list[str]:
+        """Sentences without an end that have long not grown. A whole one since makes up for others."""
+        since = self._now() - self.options.silence + 0.002
+        rest = {name: at for name, at in self._others.items() if others and at >= self._whole[1]}
+        found = [name for name, at in [*self._open.items(), *rest.items()] if at <= since]
+        return [name for name in found if (said := self._transcript.get(name)) is None or not said.aside]
 
     def _notice_own_silence(self, name: str | None) -> None:
         """The same for a sentence that goes on now. What comes so late may be the end of something else."""

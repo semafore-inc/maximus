@@ -20,6 +20,7 @@ public enum LiveError: Error, Equatable { case notTurnedOn, noLink }
     private let watcher: PersonWatcher
 
     private let hidden: HiddenApps
+    private var displays: (any NSObjectProtocol)?
 
     /// - Parameter server: the connection, and what the bar calls the place that the screen goes to.
     public init(settings: AppSettings, keyboard: OwnKeyboard, server: (link: any ServerLink, name: String)? = nil) throws {
@@ -67,8 +68,18 @@ public enum LiveError: Error, Equatable { case notTurnedOn, noLink }
         self.session = session
     }
 
-    public func start() { watcher.start() }
-    public func end() { watcher.stop() }
+    public func start() {
+        watcher.start()
+        // The pictures would go on showing a display that is no longer the main one.
+        displays = displays ?? NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak session] _ in MainActor.assumeIsolated { session?.lookAfresh() } }
+    }
+    public func end() {
+        watcher.stop()
+        displays.map(NotificationCenter.default.removeObserver)
+        displays = nil
+    }
 
     /// From now on, nothing in these apps is seen, read, clicked or typed into.
     public func hide(_ apps: Set<String>) {

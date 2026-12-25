@@ -143,16 +143,15 @@ class Asks:
         newest = max((n for n in said if not self.is_settled(n)), default=0)
         return newest if newest > max(self._sent, self._noticed) else None
 
-    def unexplained(self, since: float) -> tuple[int, float] | None:
-        """The oldest number that the device has heard nothing about, and when it was opened.
+    def unexplained(self, since: float) -> int | None:
+        """The oldest number that the device has heard nothing about.
 
         Not one whose end is missing, or that was heard to its end: those are answered in other ways.
         """
         after = max(self._sent, self._noticed, self._ended)
         open_ones = {n: a for n, a in self._numbers.items() if a.opened > since and not a.over}
         waiting = (n for n, a in open_ones.items() if not (a.lost or a.cut or a.ours is False))
-        first = min((n for n in waiting if n > after and n not in self._ignored), default=None)
-        return None if first is None else (first, self._numbers[first].opened)
+        return min((n for n in waiting if n > after and n not in self._ignored), default=None)
 
     def is_alone(self, number: int | None) -> bool:
         """Whether the device has given no newer number, and waits for nothing on an earlier one."""

@@ -7,7 +7,6 @@ the model comparison connect it to a script. Every method runs on one event loop
 from __future__ import annotations
 
 import asyncio
-import math
 from collections.abc import Mapping
 from dataclasses import replace
 from types import MappingProxyType
@@ -19,6 +18,7 @@ from .conversation import Conversation
 from .hearing import KEEP, Judgement, Relation, wants_nothing
 from .joining import Joined, Part, alone_if_it_stops
 from .listener import UNHEARD
+from .once import one_message
 from .refusals import named_verbs, negated_verbs
 from .rules import may_limit, plain
 from .runtime import Runtime
@@ -32,8 +32,6 @@ AGAIN_S = 0.5
 class LiveSession(Watcher):
     """See the module text."""
 
-    _resumed: float = -1.0  # when the person last let us go on
-    _back: float = -math.inf  # when the device last came back on a new connection
     _stopped: bool = False  # until the device numbers a new request
     _silence_timer: asyncio.TimerHandle | None = None
     #: Numbers for the device's utterances that were joined to speech that was cut off.
@@ -46,6 +44,7 @@ class LiveSession(Watcher):
 
     # ---- what the device sends ---------------------------------------------------------------
 
+    @one_message()
     def heard(self, update: m.WordUpdate) -> None:
         """Speech that the device recognised, finished or not."""
         speech, name, said = self._speech, update.utterance, update.text
@@ -117,6 +116,7 @@ class LiveSession(Watcher):
             self._joined = {**dict(list(self._joined.items())[-20:]), update.utterance: number}
         return Part(m.WORDS_TRACK, number, update.text, "final" if update.final else "live")
 
+    @one_message()
     def spoken(self, part: Part) -> None:
         """Speech from the microphone. Parts of one sentence are only ever judged together."""
         if self._is_left_over(f"{part.source}-{part.number}", part.text):
@@ -176,6 +176,7 @@ class LiveSession(Watcher):
             self._lose_end(joined.update.utterance)  # at once. The question can wait a moment
             self._ask_after(self.options.unheard)
 
+    @one_message()
     def typed(self, typed: m.Typed) -> None:
         """Text typed to Maximus. It counts as a finished sentence that is certainly for us."""
         self._joins_lost("", typed.text)
@@ -203,50 +204,6 @@ class LiveSession(Watcher):
         if point.epoch == self.epoch:
             self._trail.add(point)
 
-    def result(self, result: m.Result) -> None:
-        """How an action ended."""
-        step = self.steps.get(result.id) or self._past.get(result.id)
-        if result.epoch < self.epoch or step is None or not (step.status == "sent" or step.assumed):
-            self.counters["result_ignored"] += 1
-            return
-        over = self.task is None or step.task != self.task.id
-        if over and result.status == "denied":  # the person's "no" counts all the same
-            self._gate.refuse(step.action, during=self._open, by_person=True, old=1)
-        ended = step.ends(result.status, self.frames.arrivals, self._now(), after=result.frame)
-        if step.id in self._past:
-            self._past = {name: past for name, past in self._past.items() if name != step.id}
-            return
-        self.steps[step.id] = ended
-        self._gate.doubtful = {k: v for k, v in self._gate.doubtful.items() if k != step.id}
-        self.log.add("result", step.task, step.rev, step=step.short, status=result.status)
-        if self.task is None or step.task != self.task.id:
-            return
-        if step.action.draws and result.status == "done":
-            return
-        if step.rev != self.task.rev and result.status in ("cancelled", "stale"):
-            return
-        self._note_result(self.steps[step.id], result.reason)
-        self._go_on = True
-        if step.rev == self.task.rev:
-            self._count_setback(result.status)
-        if result.status == "unknown" and self._turn is not None:
-            self._replace_work("step_unknown")  # this answer was planned without knowing that
-        self._maybe_check()
-        self._poke()
-
-    def _count_setback(self, status: str) -> None:
-        """Stops a plan whose step did not work, and gives up when nothing works."""
-        if self.task is None or status == "cancelled":
-            return
-        self.task = replace(self.task, setbacks=0 if status == "done" else self.task.setbacks + 1)
-        if status == "done":
-            return
-        self._gate.queue = []
-        if self.task.setbacks >= self.options.max_setbacks:
-            self._give_up("It did not work. Please have a look.", self.runtime.publish)
-        if self._turn is not None and self._turn.inputs:
-            self._replace_work("step_failed")
-
     def control(self, control: m.Control) -> None:
         """Stop, takeover, resume or clear_memory."""
         if control.event == "stop":
@@ -270,6 +227,7 @@ class LiveSession(Watcher):
         elif control.event == "resume":
             self._paused = False
             self._resumed = self._now()
+            self._expect_results()
             if self._watch is None:
                 self._look_again()
                 self._briefing.note("The person used the computer themselves and gave it back. Look again.")
@@ -295,6 +253,7 @@ class LiveSession(Watcher):
             self._somebody_speaks()
         self._answer_asks()
         self._notice()
+        self._notice_sound()
         self._poke()  # a step may have waited for the number
 
     def adopt_epoch(self, epoch: int) -> None:
@@ -342,6 +301,7 @@ class LiveSession(Watcher):
             self._asks.inherit(speech, self._speech.name)  # its number is still open
         self._gate.forget()
         self._speech.forget()
+        self._noes.forget()
         self._old_noes, self._past, self._words_before = frozenset(), {}, ()
         if self._left is not None:
             self._left = replace(self._left, title="")
@@ -358,6 +318,7 @@ class LiveSession(Watcher):
         self.runtime, self._back = runtime, self._now()
         self._working = self._checking = self._tidying = False
         self._paused = False  # "resume" may have been lost. The device says it again if the person is busy
+        self._old_view = self.frames.arrivals
         self._turns += 1
         self._close_turn()
         if hello.epoch > self.epoch:
@@ -407,6 +368,10 @@ class LiveSession(Watcher):
         self._leave_view()
         self._working = self._checking = self._tidying = False
         self._drop_queue("the connection was lost")
+        self._pin()
+        self.frames.only_for_check()  # the device shows its screen again when it is back, if it comes back
+        self.conversation = self.conversation.without_pictures()
+        self._briefing.restart(None)
 
     # ---- words -------------------------------------------------------------------------------
 
@@ -567,6 +532,8 @@ class LiveSession(Watcher):
             if self.task.announced and self._asks.closing is not None:
                 self.task = replace(self.task, title="")  # what nobody finished is not shown as a failure
                 self._announce(state="failed")
+            for name in self._long_silent():
+                self._way_out.cut(name)  # nobody waits for its end from now on, but it may still go on
             self._drop_request()
             return
         if self._way_out.closed:
@@ -614,6 +581,8 @@ class LiveSession(Watcher):
             return
         if not self._says_more(update, before):
             self._notice_cut(update.utterance)
+            return
+        if self._overflows(update):
             return
         judged = self._transcript.update(update, active=self.task is not None, typed=typed)
         self._last_words = self._now()

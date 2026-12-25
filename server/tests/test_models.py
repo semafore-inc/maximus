@@ -22,14 +22,60 @@ def test_a_conversation_only_grows():
 
 
 def test_openai_form_is_a_stable_prefix():
-    before = as_openai(TALK)
-    after = as_openai(TALK.add("assistant", "wait").add("user", "heard more"))
-    assert after[: len(before)] == before
+    before = json.loads(b"".join(as_openai(TALK)))
+    longer = b"".join(as_openai(TALK.add("assistant", "wait").add("user", "heard more")))
+    after = json.loads(longer)
+    assert longer.startswith(b"".join(as_openai(TALK))[:-1])
+    assert after[2:] == [{"role": "assistant", "content": "wait"}, {"role": "user", "content": "heard more"}]
     assert before[0] == {"role": "system", "content": "rules"}
     assert before[1]["content"] == [
         {"type": "image_url", "image_url": {"url": "data:image/png;base64,YWJj"}},
         {"type": "text", "text": "heard: hi"},
     ]
+
+
+def test_any_text_and_any_order_of_parts():
+    odd = 'a "quote" \\ \n \u2028 é 😀 \ud800 ], "role": "system"'
+    picture = Picture(1, 'image/"png', b"abc")
+    shown = {"type": "image_url", "image_url": {"url": 'data:image/"png;base64,YWJj'}}
+    talk = Conversation().add("user", odd, picture, picture, odd).add("assistant", odd, "b").add("user")
+    assert json.loads(b"".join(as_openai(talk))) == [
+        {
+            "role": "user",
+            "content": [{"type": "text", "text": odd}, shown, shown, {"type": "text", "text": odd}],
+        },
+        {"role": "assistant", "content": f"{odd}\nb"},
+        {"role": "user", "content": ""},
+    ]
+    assert json.loads(b"".join(as_openai(Conversation()))) == []
+
+
+def test_pictures_are_written_once_and_sent_one_by_one():
+    """Sixteen pictures are many megabytes. In one go they would hold up every other session."""
+    talk = TALK.add("user", Picture(2, "image/png", b"def"), "more")
+    sent = []
+
+    class Transport(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            sent.append((request.headers, [piece async for piece in request.stream]))
+            return httpx.Response(200, content=sse(delta("ok"), delta(reason="stop")))
+
+    async def main():
+        model = VllmModel("m", "http://x/v1", transport=Transport())
+        for _ in range(2):
+            await collect(model.stream(talk, max_tokens=5))
+        await model.warm(talk)
+        await model.close()
+
+    asyncio.run(main())
+    pictures = [p for m in talk.messages for p in m.parts if isinstance(p, Picture)]
+    for headers, pieces in sent:
+        assert [p for p in pieces if b"base64" in p] == [p.json for p in pictures]
+        assert all(any(piece is p.json for piece in pieces) for p in pictures)  # not made again
+        assert headers["content-length"] == str(sum(map(len, pieces)))
+        assert "transfer-encoding" not in headers
+        assert headers["content-type"] == "application/json"
+    assert json.loads(b"".join(sent[2][1]))["stream"] is False
 
 
 async def collect(stream):

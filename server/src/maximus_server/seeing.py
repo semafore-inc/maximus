@@ -93,6 +93,12 @@ class Frames:
         """Keeps these pictures until they are no longer named here."""
         self._pinned = frozenset(numbers)
 
+    def only_for_check(self) -> None:
+        """Forgets every picture that has arrived, but for those that a check needs."""
+        kept = {n: f for n, f in self._frames.items() if n in self._pinned}
+        self.clear()
+        self._frames, self._pinned = kept, frozenset(kept)
+
     def get(self, number: int) -> Frame | None:
         """A picture by number, if it is still kept."""
         return self._frames.get(number)

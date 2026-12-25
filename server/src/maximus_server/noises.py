@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 
 from .hearing import with_digits
+from .once import once
 from .rules import plain
 
 _SOUNDS = frozenset(
@@ -42,6 +43,7 @@ _LAST = re.compile(rf"(?:^| )(?:{'|'.join((*_MADE_UP, _HUMS, *sorted(_SOUNDS | _
 _LONGEST = 80  # no phrase above has more letters
 
 
+@once
 def split_sounds(text: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """The words without any "um", and the sounds that follow them."""
     words = plain(MARK.sub(" ", text))

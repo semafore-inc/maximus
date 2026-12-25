@@ -260,7 +260,8 @@ def test_words_after_a_gap_release_nothing_by_themselves(state):
     s = play(scene, [], then=CLICK, first=0.1, seconds=60)
     assert s.actions == []
     states = [t["state"] for t in s.of(m.TASK)]
-    assert set(states[:-1]) == {"asking"}
+    assert states[0] == "listening"  # before a word was heard
+    assert set(states[1:-1]) == {"asking"}
     assert states[-1] == "failed"  # nobody answered in time
 
 
@@ -404,6 +405,25 @@ def test_a_sound_or_a_greeting_releases_nothing_yet(sound):
         assert not s.session._way_out.held
 
     play(scene, then=CLICK, seconds=5)
+
+
+def test_a_second_sentence_that_falls_silent_during_our_question_is_not_forgotten_with_it():
+    """The question runs out, and then the recogniser says the same unfinished words once more."""
+
+    async def scene(s):
+        await s.say("but not that", final=False)
+        await asyncio.sleep(24)
+        await s.say("and", utterance="u2", final=False)
+        await asyncio.sleep(45)
+        assert s.states[-1][0] == "failed"
+        before = len(s.events)
+        await s.say("and", utterance="u2", final=False)
+        await asyncio.sleep(5)
+        assert [
+            d for _, topic, d in s.events[before:] if topic == m.ACTION or d.get("state") == "working"
+        ] == []
+
+    play(scene, then=CLICK, seconds=0)
 
 
 def test_only_one_place_sends_steps_and_task_messages():

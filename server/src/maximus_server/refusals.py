@@ -11,10 +11,11 @@ held once, for the model to decide.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import Enum
 
+from .clauses import Clause
 from .messages import Action
 from .phrases import is_for_somebody_else, may_be_wanted, spell_out, starts_after_a_pause
 from .rules import CONTROL_WORDS, KEYS, RISKY_VERBS, plain
@@ -58,6 +59,7 @@ _EMPTY = frozenset(
 )
 #: After one of these comes something else that is wanted.
 _TURNS = frozenset({"but", "instead"})
+_LISTS = frozenset({"or", "nor"})
 #: The same, but only after a complete thought: "don't close it, just save it", not "what may just delete it".
 _SOFT_TURNS = frozenset({"just", "yes", "yeah", "no", "wait", "actually", "sorry"})
 _COMPLETE = frozenset(
@@ -121,6 +123,7 @@ _USES = frozenset({"press", "click", "hit", "push", "tap", "touch", "use", "sele
 _KINDS = frozenset(
     {"button", "key", "link", "icon", "field", "menu", "tab", "one", "on", "yet", "now", "it", "to"}
 )
+_NO_NAME = _EMPTY | _KINDS
 #: Later work may need these for something else.
 _EVERYDAY = frozenset({"enter", "return", "space", "esc", "escape", "ok", "okay", "yes", "continue", "next"})
 #: Before the name of a control in a noun phrase: "the X", "click go", "into the To field".
@@ -150,6 +153,28 @@ _BY_THE_WAY = re.compile(r"\b(?:before|after|when|whenever|unless|until)\b")
 #: A sentence is a yes only if it says nothing else.
 _YES = re.compile(
     r"\b(?:yes|yeah|yep|yup|go ahead|do it|do that|do so|try (?:it |that )?again|you (?:can|may))\b"
+)
+#: Without any other word, "again" is about the step before. With one, it may be about something else.
+_NOTHING_NAMED = frozenset(
+    {"again", "anyway", "once", "more", "repeat", "retry", "try", "do", "go", "ahead", "it", "that", "this"}
+    | {"should", "shall", "can", "may", "could", "i", "we", "you", "me", "want", "like", "would", "to", "the"}
+    | {
+        "a",
+        "an",
+        "step",
+        "same",
+        "thing",
+        "just",
+        "now",
+        "then",
+        "please",
+        "yes",
+        "yeah",
+        "yep",
+        "ok",
+        "okay",
+    }
+    | {"sure", "or", "and", "so", "on", "with", "one", "time", "still", "press", "click", "um", "uh"}
 )
 _AGREES = re.compile(r"\b(?:ok|okay|sure|fine|right|correct|absolutely|definitely|of course)\b")
 _YES_WORDS = frozenset(
@@ -192,25 +217,21 @@ def _wanted(text: str) -> set[str]:
     return {PLAIN[word] for word in asked.split() if word in PLAIN}
 
 
-def _ends_here(words: list[str], at: int) -> bool:
-    """Whether a comma after this word ends the refusal. Not in a list, and not before it says anything."""
-    rest = " ".join(words[at + 1 :])
-    ahead = re.split(r"\b(?:but|instead)\b", rest)[0]
-    listed = words[at].rstrip(",") in BASE or bool(re.search(r"\b(?:or|nor)\b", ahead))
-    said = [bare for word in words[: at + 1] if (bare := word.rstrip(",")) not in _EMPTY]
-    return bool(said) and not listed and words[0] not in ("in", "on", "at", "under", "with", "for", "from")
+def _ends_here(clause: Clause, at: int) -> bool:
+    """Whether a comma after this word ends the refusal. Not in a list."""
+    turn = clause.next_place(_TURNS, at + 1)
+    listed = clause.bare[at] in BASE or clause.next_place(_LISTS, at + 1) < turn
+    return not listed and clause.words[0] not in ("in", "on", "at", "under", "with", "for", "from")
 
 
-def _starts_anew(words: list[str], at: int, *, wants: bool) -> bool:
+def _starts_anew(clause: Clause, at: int, *, wants: bool, tied: bool) -> bool:
     """Whether a new command starts here, although nobody paused: "I don't need the draft delete it"."""
+    words = clause.words
     if words[at] not in PLAIN or at == 0:
         return False
     if words[at - 1] in _CLOSED or words[at - 1] == "so":  # "nobody answered so send it again"
         return True
-    tied = any(
-        word in ("to", "or", "and") or word.startswith(("any", "some", "every")) for word in words[:at]
-    )
-    return wants and at > 1 and not tied and words[at + 1 : at + 2] != [] and words[at + 1] in _OBJECTS
+    return wants and at > 1 and not tied and words[at + 1 : at + 2] != () and words[at + 1] in _OBJECTS
 
 
 def _refused(rest: str, no: str) -> tuple[set[str], str]:
@@ -222,44 +243,47 @@ def _refused(rest: str, no: str) -> tuple[set[str], str]:
     refused: set[str] = set()
     unsure: set[str] = set()
     named: list[str] = []
-    words = rest.split()
+    clause = Clause(rest)
     first, before = "", ""
+    asking = tied = False  # whether there was such a word so far
 
     def result(at: int) -> tuple[set[str], str]:
         control = {f"@{' '.join(named)}"} if first in _USES and named else set()
         writes = {"send"} if first in _WRITES else set()
-        return (refused - unsure) | {f"?{verb}" for verb in unsure} | control | writes, " ".join(words[at:])
+        after = " ".join(clause.words[at:])
+        return (refused - unsure) | {f"?{verb}" for verb in unsure} | control | writes, after
 
-    for at, word in enumerate(words):
-        bare = word.rstrip(",")
+    for at, (word, bare) in enumerate(zip(clause.words, clause.bare, strict=True)):
         leads_on = first in _LEADS_ON
-        complete = (before.rstrip(",") in _COMPLETE and not leads_on) or bool(_ASKING & set(words[:at]))
+        complete = (before.rstrip(",") in _COMPLETE and not leads_on) or asking
         if first and (bare in _TURNS or before == "alone" or (bare in _SOFT_TURNS and complete)):
             return result(at)
-        if first and not leads_on and _starts_anew(words, at, wants=wants):
+        if first and not leads_on and _starts_anew(clause, at, wants=wants, tied=tied):
             return result(at)
         found = verbs((bare,))
         again = bool(found & refused)
         if (
             found
             and first
-            and may_be_wanted(no, words, at, uses=first in _USES, leads_on=leads_on, again=again)
+            and may_be_wanted(no, clause, at, uses=first in _USES, leads_on=leads_on, again=again)
         ):
             unsure |= found
-        elif first in _USES and not unsure and bare not in _EMPTY | _KINDS:
+        elif first in _USES and not unsure and bare not in _NO_NAME:
             named.append(bare)
         if bare not in _EMPTY:
             refused |= found or (set() if first else {bare})
             first = first or bare
-        if word.endswith(",") and _ends_here(words, at) and first not in _LEADS_ON:
+        if first and word.endswith(",") and first not in _LEADS_ON and _ends_here(clause, at):
             return result(at + 1)
         before = word
-    return result(len(words))
+        asking = asking or word in _ASKING
+        tied = tied or word in ("to", "or", "and") or word.startswith(("any", "some", "every"))
+    return result(len(clause.words))
 
 
 def _read(sentence: str, *, question: bool = False) -> tuple[set[str], set[str]]:
     """What one sentence asks for, and what it refuses."""
-    text = re.sub(r"[^\w', ]+", " ", sentence.lower().replace("’", "'"))
+    text = " ".join(re.sub(r"[^\w', ]+", " ", sentence.lower().replace("’", "'")).split())
     text = spell_out(" ".join(re.sub(r"\s*,[\s,]*", ", ", text).split()))
     wanted: set[str] = set()
     refused: set[str] = set()
@@ -331,6 +355,11 @@ def offered(question: str) -> set[str]:
     return found
 
 
+def offer(question: str) -> Offer:
+    """Reads a question."""
+    return Offer(frozenset(offered(question)), frozenset(plain(question).split()))
+
+
 def _before_the_end(text: str) -> str | None:
     """What comes before a "don't" or a "stop" that takes all of it back. ``None`` without such an end."""
     words = plain(text).split()
@@ -352,51 +381,106 @@ def is_no(words: str) -> bool:
     return bool(_DOUBT.search(plain(words))) and not _WHY_NOT.search(plain(words))
 
 
-def _named_again(refused: Iterable[str], sentence: str) -> set[str]:
-    """The controls and keys that were refused by name, and that this sentence names."""
-    words = set(plain(sentence).split())
+@dataclass(frozen=True)
+class _Sentence:
+    """What one sentence asks for and refuses."""
+
+    wanted: frozenset[str]
+    refused: frozenset[str]
+    sends: bool  #: "forward it to Bob"
+    words: frozenset[str]
+
+
+@dataclass(frozen=True)
+class Meaning:
+    """What a text says about our verbs. Every text is read only once for that."""
+
+    sentences: tuple[_Sentence, ...]
+    taken_back: frozenset[str] | None  #: what it asked for before a "don't" at its end took all of that back
+
+
+@dataclass(frozen=True)
+class Offer:
+    """What a yes to a question asks for, and the words of the question."""
+
+    verbs: frozenset[str]
+    words: frozenset[str]
+
+
+@dataclass(frozen=True)
+class Reader:
+    """How texts are read. A session reads each of them only once, see ``noes.py``."""
+
+    text: Callable[[str], Meaning]
+    question: Callable[[str], Offer]
+
+
+def understand(text: str) -> Meaning:
+    """Reads a text."""
+    sentences = []
+    for sentence, question in _sentences(text):
+        wanted, refused = _read(sentence, question=question)
+        said = plain(sentence)
+        sends = _ASKS_TO_SEND.search(said) is not None
+        sentences.append(_Sentence(frozenset(wanted), frozenset(refused), sends, frozenset(said.split())))
+    before = _before_the_end(text)
+    taken = (
+        None
+        if before is None
+        else frozenset().union(*(_read(one, question=question)[0] for one, question in _sentences(before)))
+    )
+    return Meaning(tuple(sentences), taken)
+
+
+FRESH = Reader(understand, offer)
+
+
+def _named_again(refused: Iterable[str], words: frozenset[str]) -> set[str]:
+    """The controls and keys that were refused by name, and that these words name."""
     return {one for one in refused if one.startswith("@") and set(one[1:].split()) <= words}
 
 
-def _read_all(said: Iterable[Said], before: Iterable[str]) -> tuple[set[str], set[str]]:
+def _read_all(
+    said: Iterable[Said], before: Iterable[str], reader: Reader = FRESH
+) -> tuple[set[str], set[str]]:
     """What is refused after all of this, and what was asked for."""
     refused, asked = set(before), set[str]()
     for one in said:
         if one.how is How.YES:
-            back = _taken_back(offered(one.about))
-            refused = _without(refused, back | _named_again(refused, one.about))
-            asked |= offered(one.about)
+            question = reader.question(one.about)
+            back = _taken_back(question.verbs)
+            refused = _without(refused, back | _named_again(refused, question.words))
+            asked |= question.verbs
         if one.refuses:
-            refused |= offered(one.refuses)
-        for sentence, question in _sentences(one.text):
-            wanted, found = _read(sentence, question=question)
+            refused |= reader.question(one.refuses).verbs
+        text = reader.text(one.text)
+        for sentence in text.sentences:
+            found = sentence.refused
             if one.how is How.ASIDE:
                 refused |= found
                 continue
-            sends = {"send"} if _ASKS_TO_SEND.search(plain(sentence)) else set()
-            again = set() if found else _named_again(refused, sentence)
-            refused = _without(_without(refused, sends | again) | found, _taken_back(wanted))
-            asked |= sends | wanted | {verb[1:] for verb in found if verb.startswith("?")}
-        before_end = _before_the_end(one.text)
-        if before_end is not None:
-            for sentence, question in _sentences(before_end):
-                asked |= _read(sentence, question=question)[0]
+            sends = {"send"} if sentence.sends else set[str]()
+            again = set[str]() if found else _named_again(refused, sentence.words)
+            refused = _without(_without(refused, sends | again) | found, _taken_back(sentence.wanted))
+            asked |= sends | sentence.wanted | {verb[1:] for verb in found if verb.startswith("?")}
+        if text.taken_back is not None:
+            asked |= text.taken_back
             refused |= asked
     return refused, asked
 
 
-def still_refused(said: Iterable[Said], before: Iterable[str] = ()) -> frozenset[str]:
+def still_refused(said: Iterable[Said], before: Iterable[str] = (), reader: Reader = FRESH) -> frozenset[str]:
     """What is refused after all of this. A later sentence can take back an earlier "no".
 
     These are verbs, with a "?" if they may as well be wanted, and with an "@" the names of controls and keys.
     """
-    refused = _read_all(said, before)[0]
+    refused = _read_all(said, before, reader)[0]
     return frozenset(one for one in refused if one[:1] != "?" or one[1:] not in refused)
 
 
-def asked_for(said: Iterable[Said]) -> frozenset[str]:
+def asked_for(said: Iterable[Said], reader: Reader = FRESH) -> frozenset[str]:
     """The verbs that all of this asks for."""
-    return frozenset(_read_all(said, ())[1])
+    return frozenset(_read_all(said, (), reader)[1])
 
 
 def for_later(refused: Iterable[str]) -> frozenset[str]:
@@ -494,25 +578,47 @@ def _is_named(action: Action, text: str) -> bool:
     )
 
 
-def _is_about(question: str, action: Action) -> bool:
+def says_again(text: str) -> bool:
+    """Whether this asks for something once more, or all the same."""
+    return _AGAIN.search(plain(text)) is not None
+
+
+def _only_says_again(text: str) -> bool:
+    """The same, without saying what: "Should I try again?", not "Should I load the page again?"."""
+    said = (plain(sentence) for sentence, _ in _sentences(text))
+    return any(_AGAIN.search(one) and set(one.split()) <= _NOTHING_NAMED for one in said)
+
+
+def _is_about(question: str, action: Action, *, latest: bool) -> bool:
     """Whether a yes to this question is a yes to this step."""
-    text = plain(question)
-    return bool(
-        _is_named(action, text) or does(action) & _taken_back(offered(question)) or _AGAIN.search(text)
-    )
+    named = _is_named(action, plain(question)) or does(action) & _taken_back(offered(question))
+    return bool(named) or (latest and _only_says_again(question))
 
 
-def allows(action: Action, words: str, *, question: str = "", old: bool = False) -> bool:
+def allows(
+    action: Action,
+    words: str,
+    *,
+    question: str = "",
+    old: bool = False,
+    latest: bool = True,
+    ran: bool = False,
+) -> bool:
     """Whether new words of the person take back a "no" to this step.
 
-    They name it, or say yes to a ``question`` about it. A yes to nothing in particular is about what was
-    turned down a moment ago, not about an ``old`` step from before that.
+    They name it, or say yes to a ``question`` about it. A yes to nothing in particular, or to trying again,
+    is about the ``latest`` step that was turned down, and not if that is ``old``, from work before the last.
+    For a step that may have ``ran`` already, a yes has to be to trying again.
     """
     if forbidden(action, words):
         return False
     doubt = any(_DOUBT.search(plain(sentence)) for sentence, _ in _sentences(words))
-    meant = _is_about(question, action) if question else not old
-    if meant and not doubt and is_yes(words, asked=bool(question)):
+    latest = latest and not old
+    if question:
+        meant = _is_about(question, action, latest=latest)
+    else:
+        meant = latest and (not ran or _only_says_again(words))
+    if meant and not doubt and (is_yes(words, asked=bool(question)) or _only_says_again(words)):
         return True
     for sentence, is_question in _sentences(words):
         text = plain(sentence)
@@ -523,11 +629,3 @@ def allows(action: Action, words: str, *, question: str = "", old: bool = False)
         if "send" in does(action) and _ASKS_TO_SEND.search(text):
             return True
     return False
-
-
-def repeats(words: str, *, question: str = "") -> bool:
-    """Whether the person wants a step again that may have run already."""
-    if any(_DOUBT.search(plain(sentence)) for sentence, _ in _sentences(words)):
-        return False
-    again = any(_AGAIN.search(plain(s)) and not is_question for s, is_question in _sentences(words))
-    return again or (bool(question) and is_yes(words, asked=True) and bool(_AGAIN.search(plain(question))))

@@ -10,6 +10,7 @@ import re
 import unicodedata
 
 from .messages import Action
+from .once import once
 
 #: Verb -> words on a control that carry it out.
 CONTROL_WORDS: dict[str, frozenset[str]] = {
@@ -110,6 +111,7 @@ def _stays(letter: str) -> bool:
 _NO_LETTER = re.compile(r"(?:(?<=\s)|^)[^\w\s']+")  # a mark needs a letter. Emoji are written with some, too
 
 
+@once
 def plain(text: str) -> str:
     """Lower case, with one kind of apostrophe and without other punctuation.
 
@@ -142,6 +144,7 @@ _LIMITS = re.compile(
 )
 
 
+@once
 def limits(text: str) -> tuple[str, ...]:
     """The words in ``text`` that may stop, limit or change the work."""
     return tuple(_LIMITS.findall(plain(text)))

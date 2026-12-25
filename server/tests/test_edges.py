@@ -84,8 +84,8 @@ def test_without_any_newer_picture_it_admits_that_it_does_not_know():
         s.finish(s.actions[0]["id"], picture=False)
 
     s = play(scene, [BAR + "done"], then="done", obey=False, seconds=30)
-    assert closed(s) == [("failed", 1)]
-    assert "could not confirm" in s.said[-1]
+    assert closed(s) == [("done", 1)]
+    assert "The screen shows no change" in s.said[-1]
     assert s.check_model.asked == []
 
 
@@ -220,6 +220,7 @@ def test_a_picture_from_during_the_takeover_is_looked_at_afterwards():
 
 def test_a_running_step_that_a_change_stopped_is_looked_at_first():
     async def scene(s):
+        s.drops = False
         await s.say("make it a bar chart", final=False, gap=0.4)
         await s.say("make it a bar chart no a blue one", gap=0.1)
         assert s.states[-1][1] == 2
@@ -685,7 +686,9 @@ def test_a_message_is_not_sent_again_because_its_picture_comes_late(late):
     assert s.labels == ["Send"]
 
 
-def test_a_harmless_step_may_be_repeated_on_a_screen_that_stands_still():
+def test_no_step_is_repeated_on_a_screen_that_stands_still():
+    """It may be a switch, or have changed something that the screen does not show."""
+
     async def scene(s):
         typed(s, "go two pages on", 1)
         await asyncio.sleep(0.2)
@@ -695,7 +698,7 @@ def test_a_harmless_step_may_be_repeated_on_a_screen_that_stands_still():
         await asyncio.sleep(2)
 
     s = play(scene, ['click 5 5 button "Next"\n'] * 3, obey=False, seconds=1)
-    assert s.labels == ["Next", "Next"]
+    assert s.labels == ["Next"]
 
 
 def test_unfinished_words_do_not_hold_up_others_that_are_ready():
@@ -739,7 +742,7 @@ def test_a_repeated_result_does_not_take_an_old_picture_for_proof():
         s.session.result(m.Result(1, step.id, "done", 0))
         assert s.session._not_shown() == [s.session.steps[step.id]]
         s.shown = 0
-        s.show()
+        s.show(b"new")
         assert s.session._not_shown() == []
 
     play(scene, [BAR], then="wait", first=0.1)

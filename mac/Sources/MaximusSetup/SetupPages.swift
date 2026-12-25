@@ -1,4 +1,5 @@
 import MaximusKit
+import MaximusSignIn
 import SwiftUI
 
 struct SetupPage: View {
@@ -15,6 +16,7 @@ struct SetupPage: View {
         case .stop: StopPage(model: model)
         case .server: ServerPage(model: model)
         case .hiddenApps: hiddenApps
+        case .view: view
         case .firstTask: FirstTaskPage(model: model)
         }
     }
@@ -34,7 +36,7 @@ struct SetupPage: View {
 
     @ViewBuilder private var data: some View {
         Text("Maximus needs a server, which is the computer that does the thinking. You choose which one in a moment. This goes there, and nowhere else:").words()
-        Point("rectangle.on.rectangle", "Pictures of your screen", "Only while it works on something you asked for. Then it stops looking.")
+        Point("rectangle.on.rectangle", "Pictures of your screen", "While it works on something you asked for, or all the time while it is open. You choose that in a moment.")
         Point("mic", "What you say", "Only while the bar says “Mic on”. You turn the microphone on and off.")
         Point("keyboard", "What you type to Maximus", "Your requests and your answers.")
         Point("cursorarrow.rays", "What happens meanwhile", "Where your pointer is, whether a step worked, and when you stop it or step in.")
@@ -52,6 +54,41 @@ struct SetupPage: View {
                 isOn: looks
             ) { model.lookForUpdates(!looks) }
         }
+    }
+
+    private var place: String {
+        switch host.settings.destination {
+        case .semafore, .server: host.settings.destination.name
+        case .notChosen, .thisMac: "your server"
+        }
+    }
+
+    @ViewBuilder private var view: some View {
+        if model.isQuestion {
+            Text("New in Maximus: it can see your screen all the time, and not only while it works on a request. Nothing changes unless you choose it here.").words()
+        }
+        VStack(alignment: .leading, spacing: 2) {
+            ChoiceRow(
+                kind: .one, title: "All the time while Maximus is open",
+                text: "Pictures of your screen go to \(place) before, between and during your requests. So Maximus knows what you mean at once, also when you ask about something that just happened.",
+                isOn: model.looksAlways
+            ) { model.looksAlways = true }
+            ChoiceRow(
+                kind: .one, title: "Only while it works on a request",
+                text: "Maximus begins to look when you ask for something, and stops when that is over.", isOn: !model.looksAlways
+            ) { model.looksAlways = false }
+        }
+        .padding(6).background(Tone.box, in: .rect(cornerRadius: 10))
+        if model.looksAlways {
+            Notice(.care, "Everything on your main display can be in these pictures, such as messages and names of other people. Apps you hide are cut out, and Maximus does not look while you are in a password field.")
+            Point("eye", "The bar always says so", "It shows that your screen is sent, and where to, also while it is minimised.")
+            Point("pause.circle", "It ends when you want", "Press Pause on the bar or quit Maximus. It also ends when you lock your Mac or let it sleep, and goes on when you are back.")
+            Point("rectangle.on.rectangle", "It does nothing by itself", "A picture never starts a task. A screen on which nothing changes sends nothing.")
+            if host.settings.destination == .semafore {
+                Text("Maximus then stays connected to Semafore. The time that it is connected counts, whether or not you ask for something.").words(13)
+            }
+        }
+        Text("You can change this in Settings at any time.").words(13).foregroundStyle(Tone.quiet)
     }
 
     @ViewBuilder private var hiddenApps: some View {
@@ -110,7 +147,7 @@ private struct PermissionPage: View {
 
     private var why: String {
         switch permission {
-        case .screen: "To help, Maximus has to see the buttons and text in your apps. It looks only while it works on something you asked for. macOS calls this “Screen Recording”, but Maximus does not save a recording."
+        case .screen: "To help, Maximus has to see the buttons and text in your apps. You choose later when it may look. macOS calls this “Screen Recording”, but Maximus does not save a recording."
         case .accessibility: "This lets Maximus press buttons and type for you, and read the name of a button before it presses it. macOS calls this “Accessibility”."
         case .microphone: "This lets you speak instead of typing. Maximus listens only while the bar says “Mic on”."
         }
@@ -212,10 +249,10 @@ private struct ServerPage: View {
     @Environment(\.setupScale) private var scale
 
     var body: some View {
-        Text("The server sees your screen while it works for you, so choose one you trust.").words()
+        Text("The server sees your screen, so choose one you trust.").words()
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(ServerChoice.allCases) { choice in
-                ChoiceRow(kind: .one, title: title(choice), text: text(choice), isOn: model.choice == choice, isAvailable: choice != .semafore) {
+            ForEach(model.serverChoices) { choice in
+                ChoiceRow(kind: .one, title: title(choice), text: text(choice), isOn: model.choice == choice) {
                     model.choice = choice
                 }
             }
@@ -228,6 +265,7 @@ private struct ServerPage: View {
                 Text("The token is kept in your Mac's Keychain and only ever goes to this server. Leave it empty to keep the saved one.").words(12.5).foregroundStyle(Tone.quiet)
             }
         }
+        if model.choice == .semafore, let account = model.host.account { SignInNotice(account: account) }
         if let problem = model.serverProblem { Notice(.care, problem) }
         // Only for the server that is saved, and not for one that is being chosen here.
         if model.serverProblem == nil, !model.hasServerEdits, let state = model.host.connection {
@@ -250,7 +288,7 @@ private struct ServerPage: View {
         case .later: "Decide later"
         case .mac: "On this Mac"
         case .mine: "On a server of my own"
-        case .semafore: "At Semafore (not available yet)"
+        case .semafore: "At Semafore"
         }
     }
     private func text(_ choice: ServerChoice) -> String {
@@ -258,15 +296,37 @@ private struct ServerPage: View {
         case .later: "You can use the practice window. Nothing is sent anywhere."
         case .mac: "For people who run the Maximus server on this Mac. Nothing goes further than that server."
         case .mine: "Your screen, voice and requests go to an address that you enter."
-        case .semafore: "Semafore, the company behind Maximus, would run it for you."
+        case .semafore: "Semafore, the company behind Maximus, runs it for you. Your screen, voice and requests go there. You need to sign in."
         }
+    }
+}
+
+/// Signing in. The person can also go on without it, and sign in later in Settings.
+private struct SignInNotice: View {
+    let account: Account
+
+    var body: some View {
+        Group {
+            switch account.state {
+            case .signedOut:
+                Notice(account.problem == nil ? .plain : .care, account.problem ?? Account.promise + " You can also do this later in Settings.") {
+                    SetupButton("Sign in…", icon: "person.crop.circle", kind: .main) { Task { await account.signIn() } }
+                }
+            case .signingIn:
+                Notice(.plain, "Finish signing in in the window that opened.") {
+                    if !account.isBusy { SetupButton("Cancel") { account.cancel() } }
+                }
+            case .signedIn: Notice(.good, "This Mac is signed in. Settings shows your Macs, and lets you sign out.")
+            }
+        }
+        .onAppear { account.look() }
     }
 }
 
 extension LinkState {
     fileprivate var look: Notice<EmptyView>.Kind {
         switch self {
-        case .connected: .good
+        case .connected, .resting: .good
         case .none, .connecting: .plain
         case .tryingAgain, .refused: .care
         }
@@ -282,7 +342,7 @@ private struct FirstTaskPage: View {
         Text("How it is set up").words(15, .semibold).accessibilityAddTraits(.isHeader)
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Permission.allCases) { line(name($0), model.states[$0] == .allowed ? "Allowed" : "Not allowed", model.states[$0] == .allowed) }
-            line("Where it runs", place, host.settings.destination != .notChosen && (host.connection ?? .connected) == .connected)
+            line("Where it runs", place, host.settings.destination != .notChosen && (host.connection ?? .connected).isReady)
             line("Hidden apps", host.settings.hiddenApps.isEmpty ? "None" : "\(host.settings.hiddenApps.count)", !host.settings.hiddenApps.isEmpty)
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Tone.box, in: .rect(cornerRadius: 10))

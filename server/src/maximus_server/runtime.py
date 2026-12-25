@@ -48,10 +48,16 @@ class Options:
     no_words: float = 6.0  #: Speech during work that has no words after this long was a noise.
     #: The same without work. Until then nobody knows whether words are still to come.
     no_words_alone: float = 25.0
-    #: When to say "listening" for speech without words, so that the device does not take us for unreachable.
-    sign: float = 6.0
     patience: float = 3.0  #: How long a finished request may stay unclear before the model has to decide.
     proof: float = 3.0  #: How long to wait for a picture that shows the last step, before saying "done".
+    #: How long a sent step may go without a result, and how much longer for each character of a text. The
+    #: device gives its app 30 s and 0.05 s each. It may also ask the person first, without telling us.
+    result: float = 300.0
+    #: The same for a step from before a change. The device drops it at once, or lets go of it within 5 s.
+    result_dropped: float = 10.0
+    result_per_char: float = 0.05
+    #: How long to wait for a picture on a new connection. Nothing is planned on an older one.
+    new_picture: float = 10.0
     look: float = 3.0  #: How long to wait for a newer picture when a step may have run.
     #: The device closes a request after 60 s of silence, and expects a sign of life every 20 s.
     repeat: float = 15.0

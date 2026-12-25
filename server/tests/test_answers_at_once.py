@@ -37,11 +37,13 @@ def play_blind(scene, *args, seconds=5.0, **kwargs):
 
 
 @pytest.mark.parametrize("sound", ["um", "Hey", "Hey Sam", "thanks"])
-def test_a_sound_is_not_answered_with_listening_either(sound):
+def test_a_sound_is_answered_once(sound):
     async def scene(s):
         await s.say(sound, final=False)
 
-    assert tasks(play(scene, first=NEVER, seconds=3), 1) == []
+    s = play(scene, first=NEVER, seconds=3)
+    assert tasks(s, 1) == ["listening"]
+    assert s.events[0][0] == 0
 
 
 @pytest.mark.parametrize("player", [play, play_blind])
@@ -73,26 +75,41 @@ def test_a_new_request_during_work_is_answered_at_once_and_replaces_nothing():
 
     s = play(scene, [CLICK], then='ask "Which one?"', seconds=1)
     assert first_news(s, 2) == pytest.approx(s.at, abs=0.01)
-    assert len({t["task"] for t in s.of(m.TASK)}) == 1
+    assert len({t["task"] for t in s.of(m.TASK)[1:]}) == 1
     assert len({t["rev"] for t in s.of(m.TASK)}) == 1
 
 
-def test_a_noise_is_not_answered_at_once():
-    """After a silence that would show the screen, and nobody has said a word."""
+@pytest.mark.parametrize("busy", [False, True])
+def test_speech_is_answered_before_its_first_word(busy):
+    """After a silence the device sends no picture before that, and the first word must not wait for one."""
+
+    async def scene(s):
+        if busy:
+            await s.say("open the settings", utterance="u0")
+            await asyncio.sleep(60)
+        s.at = asyncio.get_running_loop().time()
+        s.session.control(m.Control(1, "asked", 2, "speech"))
+
+    s = play(scene, then='ask "Which one?"', seconds=1)
+    assert first_news(s, 2) == s.at
+    assert tasks(s, 2) == ["listening"]
+
+
+def test_a_noise_is_listened_to_and_then_ignored():
 
     async def scene(s):
         s.session.control(m.Control(1, "asked", 1))
 
     s = play(scene, seconds=60)
-    assert set(tasks(s, 1)) <= {"listening", "ignored"}
-    assert s.events[0][0] > 5
+    assert set(tasks(s, 1)[:-1]) == {"listening"}
+    assert tasks(s, 1)[-1] == "ignored"
 
 
-def test_talk_with_somebody_else_is_not_answered_with_listening():
+def test_talk_with_somebody_else_is_ignored_as_soon_as_it_is_known():
     async def scene(s):
         await s.say("Hey Sam", "Hey Sam are you there")
 
-    assert tasks(play(scene), 1) == ["ignored"]
+    assert tasks(play(scene), 1) == ["listening", "ignored"]
 
 
 def test_what_may_be_for_somebody_else_is_not_shown():

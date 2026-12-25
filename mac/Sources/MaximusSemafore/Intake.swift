@@ -41,6 +41,7 @@ enum Intake: Sendable, Equatable {
             }
         case .inputTranscript(let words) where words.trackID == "mic" && !words.isLast:
             return .event(.speech(.partial, text: String(String.UnicodeScalarView(words.text.unicodeScalars.suffix(mostWords)))))
+        case .videoRefresh(let refresh) where refresh.trackID == "screen": return .event(.needsWhole)
         case .observationGap(let gap): return .gap(track: gap.trackID, reason: gap.reason)
         case .runtimeError(let error): return .report(code: error.code)
         case .closed(let reason): return .closed(reason)
