@@ -20,6 +20,8 @@ public enum Dropping: Sendable, Equatable, CaseIterable {
     case appHidden
     /// A password is being typed. Pictures and sound.
     case password
+    /// The screen was locked or fell asleep. Pictures and sound.
+    case away
     /// The person stopped it. Pictures and sound.
     case stopped
 }

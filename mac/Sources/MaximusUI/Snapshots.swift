@@ -237,7 +237,8 @@ import SwiftUI
         func connect() {}
         func disconnect() {}
         func send(track: String, payload: JSONValue) {}
-        func send(_ frame: CapturedFrame) {}
+        private(set) var pictures = 0
+        func send(_ frame: CapturedFrame) { pictures += 1 }
         func send(samples: [Float]) {}
         func drop(_ why: Dropping) {}
     }

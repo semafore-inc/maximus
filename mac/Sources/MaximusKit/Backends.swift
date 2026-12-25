@@ -93,6 +93,8 @@ public enum Need: Sendable, Equatable {
     func connect()
     /// Ends the connection for good. Nothing more needs to be said, and it may be called again.
     func disconnect()
+    /// Ends the connection for now. What the core told as a fact and may not have arrived goes out if there is a next one.
+    func rest()
     func send(track: String, payload: JSONValue)
     func send(_ frame: CapturedFrame)
     func send(samples: [Float])
@@ -113,6 +115,7 @@ extension ServerLink {
     public func need(_ need: Need) {}
     public func screen(isAway: Bool) {}
     public func pace(_ rate: Int?) {}
+    public func rest() { disconnect() }
 }
 
 @MainActor public protocol SessionClock: AnyObject {

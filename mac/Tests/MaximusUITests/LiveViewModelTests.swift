@@ -14,7 +14,16 @@ import Testing
     private let clock = ManualClock()
     private let made: Made
 
+    /// The real one, until a test breaks it.
+    private final class FailingCore: Core {
+        private let core: RustCore
+        var fails = false
+        init(_ settings: JSONValue) { core = RustCore(settings: settings) }
+        func handle(_ eventJSON: String, nowMs: UInt64) -> String { fails ? "not json" : core.handle(eventJSON, nowMs: nowMs) }
+    }
+
     @MainActor private final class Made {
+        var cores: [FailingCore] = []
         var screens: [FakeScreen] = []
         var links: [Snapshots.NoLink] = []
         var stays: [Bool] = []
@@ -35,12 +44,14 @@ import Testing
             store: store, permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: true, isAway: isAway, waitsForBar: waitsForBar
         ) { [made, clock] wish in
             let computer = PracticeComputer(world: PracticeWorld(), clock: clock), screen = FakeScreen(), link = Snapshots.NoLink()
+            let core = FailingCore(wish.settings.core)
+            made.cores.append(core)
             made.screens.append(screen)
             made.links.append(link)
             made.wishes.append(wish)
             return LiveComputer(
                 session: Session(
-                    core: RustCore(settings: wish.settings.core), screen: screen, microphone: FakeMicrophone(), targets: computer, input: computer,
+                    core: core, screen: screen, microphone: FakeMicrophone(), targets: computer, input: computer,
                     link: link, clock: clock, destination: "maximus.example.com"),
                 tryOut: nil, start: {}, end: {}, stay: { made.stays.append($0) })
         }
@@ -112,6 +123,17 @@ import Testing
         #expect(model.session.isPaused && !store.load().screenPaused)
         model.pauseScreen(false)
         #expect(isOn && !model.session.isPaused)
+    }
+
+    @Test func afterAFailureNothingKeepsTheConnection() {
+        let model = start()
+        ready()
+        made.cores.last?.fails = true
+        model.session.escape()
+        #expect(model.session.hasFailed)
+        model.pauseScreen(true)
+        model.pauseScreen(false)
+        #expect(made.stays.last == false)
     }
 
     @Test func noPictureLeavesBeforeTheBarIsThere() {

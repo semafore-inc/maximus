@@ -57,12 +57,20 @@ private final class Door: ServerEntry {
     private let session: Session
     private let link: UseLink
 
+    /// The real one, until a test breaks it.
+    private final class FailingCore: Core {
+        private let core = RustCore()
+        var fails = false
+        func handle(_ eventJSON: String, nowMs: UInt64) -> String { fails ? "not json" : core.handle(eventJSON, nowMs: nowMs) }
+    }
+    private let core = FailingCore()
+
     init() { self.init(isLive: false) }
     private init(isLive: Bool) {
         let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
         link = UseLink(inner, entry: door, staying: Staying(isLive: isLive, quietMs: 300_000), clock: clock)
         session = Session(
-            core: RustCore(), screen: FakeScreen(), microphone: microphone, targets: computer, input: computer,
+            core: core, screen: FakeScreen(), microphone: microphone, targets: computer, input: computer,
             link: link, clock: clock, destination: "test")
     }
     private func pass(seconds: UInt64) { clock.advance(by: seconds * 1000) }
@@ -199,6 +207,40 @@ private final class Door: ServerEntry {
         #expect(inner.connects == 1)
         session.screen(isAway: false)
         #expect(inner.connects == (isLive ? 2 : 1))
+    }
+
+    /// What ended while the screen was locked is told on the next connection, and nothing goes to one that is ending.
+    @Test func theServerHearsLaterThatALockStoppedTheTask() throws {
+        let test = UseLinkTests(isLive: true)
+        let (session, inner) = (test.session, test.inner)
+        session.connect()
+        inner.comeUp()
+        session.submit("Make it a bar chart")
+        inner.task("working")
+        let bar = try #require(PracticeWorld.find("Bar"))
+        inner.onEvent?(.action([
+            "v": 1, "epoch": 1, "task": "t1", "rev": 1, "id": "a", "frame": 1, "display": 1, "ask": 1, "kind": "click",
+            "x": .number(bar.centre.x), "y": .number(bar.centre.y), "target": Target(label: bar.label, role: bar.role).json,
+        ]))
+        let before = inner.sent.count
+        session.screen(isAway: true)
+        #expect(inner.sent.count == before, "\(inner.sent.dropFirst(before)) would be lost")
+        test.pass(seconds: 1000)
+        session.screen(isAway: false)
+        inner.comeUp()
+        let later = inner.sent.dropFirst(before)
+        #expect(later.first == "maximus.hello" && later.contains("maximus.result") && later.contains("stop"), "\(later)")
+    }
+
+    @Test func aFailedCoreIsNeverConnectedAgain() {
+        let test = UseLinkTests(isLive: true)
+        test.session.connect()
+        test.inner.comeUp()
+        test.core.fails = true
+        test.session.escape()
+        test.session.screen(isAway: true)
+        test.session.screen(isAway: false)
+        #expect(test.session.hasFailed && test.inner.connects == 1)
     }
 
     @Test func withTheLiveScreenItStaysConnected() {

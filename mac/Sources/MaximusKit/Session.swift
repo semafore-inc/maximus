@@ -263,8 +263,20 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         guard isAway != self.isAway else { return }
         let wasBusy = isBusy
         self.isAway = isAway
-        tellScreen()
-        link.screen(isAway: isAway)
+        if isAway {
+            // Words from before must not go out when the Mac is back, nor the rest of a sentence without its beginning.
+            endSpeech()
+            voice.shut()
+            early = nil
+            // Before the core hears of it: if the connection ends here, the core keeps what it has to say for the next one.
+            link.screen(isAway: true)
+            link.drop(.away)
+            tellScreen()
+        } else {
+            tellScreen()
+            // Nothing connects again without a core that works.
+            if !hasFailed { link.screen(isAway: false) }
+        }
         if isAway, wasBusy { problem = "The screen was locked or went to sleep, so Maximus stopped. Please ask again." }
     }
 
@@ -480,7 +492,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .resting:
             note("Maximus is not used, so there is no connection")
             let wasListening = microphone == .on || microphone == .resting
-            if isBusy { stop() }
+            let wasBusy = isBusy
+            // First, so that the core keeps `stop` and how the steps ended for the next connection. This one is over.
+            receive(.connection(up: false))
+            if wasBusy { stop() }
             if wasListening { setMicrophone(on: false) }
             if wasListening {
                 problem = "Maximus was not used for a while, so the microphone is off. Press Talk to go on."
@@ -493,7 +508,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func receive(_ frame: CapturedFrame) {
-        guard isCapturing, isShown, mayLookAndListen(), !hasFailed else { return }
+        guard isCapturing, !isAway, isShown, mayLookAndListen(), !hasFailed else { return }
         var frame = frame
         let now = clock.nowMs
         pictures = (pictures + [(frame.number, min(frame.takenAt ?? now, now))]).suffix(Self.mostPictures)

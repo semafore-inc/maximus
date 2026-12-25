@@ -147,7 +147,7 @@ public struct LiveWish: Sendable {
     /// In Settings, where the choice has the same plain words as in setup.
     public func chooseLive(_ on: Bool) { change { ($0.liveScreen, $0.askedLiveScreen) = (on, true) } }
 
-    private func stay() { live?.stay(given.isLive && !session.isPaused) }
+    private func stay() { live?.stay(given.isLive && !session.isPaused && !session.hasFailed) }
 
     /// The screen was locked or fell asleep, or is back.
     public func screen(isAway: Bool) {

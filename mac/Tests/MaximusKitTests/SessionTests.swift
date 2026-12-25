@@ -234,7 +234,7 @@ private let extremes: [Double] = [
         #expect(rig.server.samples == 17_600 + EarlyWords.before)
     }
 
-    @Test(arguments: ["stop", "mute", "password", "another microphone", "failed core", "not used"]) func nothingIsKeptThatWasTakenBack(_ what: String) {
+    @Test(arguments: ["stop", "mute", "password", "another microphone", "failed core", "not used", "locked"]) func nothingIsKeptThatWasTakenBack(_ what: String) {
         let core = FailingCore(), rig = Rig(core)
         rig.server.onEvent?(.connection(up: false))
         rig.session.setMicrophone(on: true)
@@ -247,6 +247,9 @@ private let extremes: [Double] = [
             #expect(rig.session.hasFailed)
         case "not used": rig.server.onEvent?(.link(.resting))
         case "stop": rig.session.stop()
+        case "locked":
+            rig.session.screen(isAway: true)
+            rig.session.screen(isAway: false)
         case "mute":
             rig.session.setMicrophone(on: false)
             rig.session.setMicrophone(on: true)
@@ -257,6 +260,31 @@ private let extremes: [Double] = [
         rig.server.onEvent?(.connection(up: true))
         rig.microphone.hear(FakeMicrophone.hum(1600))
         #expect(rig.server.samples == 0)
+    }
+
+    /// The person's own server stays connected, so the end of a connection does not do it there.
+    @Test func ofASentenceThatALockCutOffTheRestIsNotSent() {
+        let rig = Rig()
+        rig.session.setMicrophone(on: true)
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        let before = rig.server.samples
+        #expect(before > 0)
+        rig.session.screen(isAway: true)
+        #expect(rig.server.dropped.contains(.away), "nor what still waits to leave")
+        rig.session.screen(isAway: false)
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        #expect(rig.server.samples == before)
+        rig.microphone.hear()
+        #expect(rig.server.samples > before, "a new sentence is heard after a second of quiet")
+    }
+
+    @Test func afterAFailureUnlockingDoesNotConnect() {
+        let core = FailingCore(), rig = Rig(core)
+        core.fails = true
+        rig.session.escape()
+        rig.session.screen(isAway: true)
+        rig.session.screen(isAway: false)
+        #expect(rig.session.hasFailed && rig.server.away == [true])
     }
 
     /// "Do not delete it" must not arrive as "delete it".

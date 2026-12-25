@@ -145,9 +145,15 @@ import MaximusKit
     }
 
     public func disconnect() {
-        isWanted = false
-        end()
+        rest()
         owed = []
+    }
+
+    /// The core told its facts to this connection, and does not say them again.
+    public func rest() {
+        isWanted = false
+        keepFacts(from: arrivedBefore)
+        end()
     }
 
     private func open() {
@@ -409,11 +415,11 @@ import MaximusKit
                 cut(from: doubt)
             }
         case .appHidden: if isPictureLeaving || isPictureStuck || isNumberSpent { cut(from: doubt) }
-        case .password, .stopped:
+        case .password, .away, .stopped:
             sound = []
             let isSoundLeaving = wire.takeBackSound()
             // After `stop` it makes no difference what the server did not hear. Otherwise it has to notice the hole.
-            let isHole = why == .password && soundWaits
+            let isHole = why != .stopped && soundWaits
             // Sound that waits behind sound means that nothing gets through.
             let isStuck = isPictureLeaving || isPictureStuck || isSoundStuck || isSoundLeaving && soundWaits
             if isStuck || isHole || isNumberSpent {

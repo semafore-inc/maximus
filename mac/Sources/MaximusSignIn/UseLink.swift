@@ -40,9 +40,13 @@ import MaximusLink
     }
 
     public func disconnect() {
+        leave()
+        inner.disconnect()
+    }
+
+    private func leave() {
         turn += 1
         (isJoined, isUp, isRefused, needed) = (false, false, false, .nothing)
-        inner.disconnect()
     }
 
     public func need(_ need: Need) {
@@ -98,11 +102,12 @@ import MaximusLink
         }
     }
 
-    private func rest() {
+    public func rest() {
         isEnding = true
         defer { isEnding = false }
         let wasUp = isUp
-        disconnect()
+        leave()
+        inner.rest()
         if wasUp { entry.rested() }
         tell(.resting)
     }
