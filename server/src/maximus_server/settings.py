@@ -16,10 +16,11 @@ class BadSettings(ValueError):
 
 #: Shorter ones can be guessed. ``openssl rand -hex 32`` gives 64 characters.
 TOKEN_CHARS = 24
+#: Of one server, and of one address, unless the operator says otherwise. A single GPU answers far fewer
+#: people at once, and several of them can share an address.
+MOST_SESSIONS, MOST_EACH = 50, 10
 #: These stay the same in a header, in the app, in ``.env`` files and in the door's own settings. Base64 does
 #: not: the app takes no ``/`` or ``=``, because the semafore client wants one word of RFC 9110.
-#: Of one server, unless the operator says otherwise. A single GPU answers far fewer people at once.
-MOST_SESSIONS = 50
 _TOKEN = re.compile(rf"[A-Za-z0-9._~-]{{{TOKEN_CHARS},}}")
 
 
@@ -31,10 +32,13 @@ class Door:
     allow_everyone: bool = False
     #: How many may be open at once. Each one keeps pictures in memory and asks the model.
     most_sessions: int = MOST_SESSIONS
+    most_each: int = MOST_EACH  #: The same for one address, so that nobody can take all of them.
+    #: Whether something in front of this server writes the address of the device into ``X-Forwarded-For``.
+    behind_proxy: bool = False
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Door:
-        """Reads ``MAXIMUS_TOKEN``, ``MAXIMUS_ALLOW_EVERYONE`` and ``MAXIMUS_MOST_SESSIONS``."""
+        """Reads ``MAXIMUS_TOKEN``, ``MAXIMUS_ALLOW_EVERYONE``, and how many may come from where."""
         token = env.get("MAXIMUS_TOKEN", "").strip() or None
         everyone = env.get("MAXIMUS_ALLOW_EVERYONE", "").strip().lower()
         if token is not None and _TOKEN.fullmatch(token) is None:
@@ -46,10 +50,19 @@ class Door:
             raise BadSettings("MAXIMUS_ALLOW_EVERYONE can only be yes, or not set")
         if token is not None and everyone:
             raise BadSettings("set MAXIMUS_TOKEN or MAXIMUS_ALLOW_EVERYONE, not both")
-        most = env.get("MAXIMUS_MOST_SESSIONS", "").strip() or str(MOST_SESSIONS)
-        if not re.fullmatch(r"[1-9][0-9]{0,4}", most):
-            raise BadSettings("MAXIMUS_MOST_SESSIONS must be a whole number from 1 to 99999")
-        return cls(token, bool(everyone), int(most))
+        proxy = env.get("MAXIMUS_BEHIND_PROXY", "").strip().lower() or "no"
+        if proxy not in ("yes", "no"):
+            raise BadSettings("MAXIMUS_BEHIND_PROXY can only be yes or no")
+        most = _count(env, "MAXIMUS_MOST_SESSIONS", MOST_SESSIONS)
+        each = _count(env, "MAXIMUS_MOST_SESSIONS_PER_ADDRESS", MOST_EACH)
+        return cls(token, bool(everyone), most, each, proxy == "yes")
+
+
+def _count(env: Mapping[str, str], name: str, usual: int) -> int:
+    text = env.get(name, "").strip() or str(usual)
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", text):
+        raise BadSettings(f"{name} must be a whole number from 1 to 99999")
+    return int(text)
 
 
 #: The longest watch that can be set, in minutes. Each one keeps a request open.

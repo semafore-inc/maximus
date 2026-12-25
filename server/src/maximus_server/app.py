@@ -172,7 +172,10 @@ class Connections:
             ctx.spawn(self.jobs["watch"], lane="perception", survives="detach")
             runtime = _SdkRuntime(ctx, self.jobs)
             live = self._session(runtime)
-            found = self._open[ctx.session_id] = _Connection(live)
+            found = _Connection(live)
+            if not self._guests.has_place(ctx.session_id):
+                found.early = AfterHello(patience=None)
+            self._open[ctx.session_id] = found
             ctx.commit(MARK, found.mark)
         return found
 
@@ -187,6 +190,10 @@ class Connections:
 
     def hello(self, ctx: sf.Context, connection: _Connection, hello: m.Hello) -> None:
         """Starts afresh, or continues the session whose connection was lost."""
+        before = self._still_open(hello.resume) if hello.resume else None
+        if not self._guests.may_stay(ctx.session_id, instead_of=before):
+            log.warning("ended a session, because there was no place for it")
+            return
         earlier = self._take(hello.resume) if hello.resume else None
         if earlier is not None:
             connection.live = earlier
@@ -199,24 +206,32 @@ class Connections:
         )
         connection.live.runtime.publish(m.READY, ready)
 
+    def _still_open(self, token: str) -> str | None:
+        """The name of the open session that a device calls its own."""
+        for name, connection in self._open.items():
+            if connection.token is not None and secrets.compare_digest(
+                connection.token.encode(), token.encode()
+            ):
+                return name
+        return None
+
     def _take(self, token: str) -> LiveSession | None:
         if token in self._lost:
             live, timer = self._lost.pop(token)
             timer.cancel()
             return live
         # The new connection can be faster than the news that the old one is gone.
-        for connection in self._open.values():
-            if connection.token is not None and secrets.compare_digest(
-                connection.token.encode(), token.encode()
-            ):
-                connection.token = None
-                live = connection.live
-                connection.assembler.close()  # its pictures are from before the new connection
-                connection.assembler = Assembler()
-                live.disconnected()
-                connection.live = self._session(live.runtime)
-                return live
-        return None
+        name = self._still_open(token)
+        if name is None:
+            return None
+        connection = self._open[name]
+        connection.token = None
+        live = connection.live
+        connection.assembler.close()  # its pictures are from before the new connection
+        connection.assembler = Assembler()
+        live.disconnected()
+        connection.live = self._session(live.runtime)
+        return live
 
     def ended(self, session_id: str) -> None:
         """The runtime ended a session. It is kept for a while only if the device can ask for it."""
@@ -340,7 +355,8 @@ def build_agent(
             return
         if track == m.HELLO_TRACK:
             _safely(connection, lambda v: connections.hello(ctx, connection, m.parse_hello(v)), change)
-            connection.early.open()
+            if guests.has_place(ctx.session_id):
+                connection.early.open()
             return
         connection.early.run(partial(in_turn, connection, track, change))
 

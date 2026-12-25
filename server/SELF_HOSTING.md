@@ -31,9 +31,21 @@ says only that the server runs. `/agent` is the only other address that answers,
 
 **Web pages cannot connect, with or without a token.** A browser lets every page open a WebSocket, and names the page in
 the header `Origin`. The server refuses each connection with that header, so a proxy in front of it must not add one.
+Only `GET /health` answers a web page as well, on purpose: it says no more than a refusal would, that a server runs here.
 
 At most 50 sessions are open at once, because each keeps pictures in memory. `MAXIMUS_MOST_SESSIONS` sets another number.
-The next one gets `503`. At most 100 connections may be silent, that is, not have sent their request yet. After that, the
+The next one gets `503`.
+
+**One address gets at most 10 of them**, so that nobody can take all. `MAXIMUS_MOST_SESSIONS_PER_ADDRESS` sets another
+number. With IPv6, the first 64 bits count as the address. Behind a proxy, every device seems to have the address of the
+proxy. If yours writes the real one to the end of `X-Forwarded-For`, as Caddy and nginx can, set `MAXIMUS_BEHIND_PROXY=yes`.
+Do not set it without such a proxy, because then everybody could write there what they like.
+
+A device whose network went away can come back before the server knows that its old connection is dead. It then takes the
+place of its own old session, and that one ends. If there is no free place, a connection from an address that has a session
+gets up to 10 seconds to show that it is such a device. Until then it is not served, and only one at a time gets the chance.
+
+At most 100 connections may be silent, that is, not have sent their request yet. After that, the
 address with the most of them loses its oldest. Somebody with very many addresses can still keep others out that way, so
 put a proxy that limits connections in front of a server that everybody can reach.
 
@@ -275,6 +287,8 @@ docker build -t maximus-server .
 | `MAXIMUS_SPEECH_FILE` | A file that says so instead, from [`deploy/speech/`](deploy/speech) |
 | `MAXIMUS_ALLOW_EVERYONE` | `yes` lets everybody in without a token. For servers behind another sign-in only |
 | `MAXIMUS_MOST_SESSIONS` | How many sessions may be open at once. 50 unless set |
+| `MAXIMUS_MOST_SESSIONS_PER_ADDRESS` | The same for one address. 10 unless set |
+| `MAXIMUS_BEHIND_PROXY` | `yes` if a proxy writes the address of the device to the end of `X-Forwarded-For` |
 | `SEMAFORE_HOST` | The address to listen on. `127.0.0.1` unless set, `0.0.0.0` in the container |
 | `PORT` | The port. 8765 unless set |
 
