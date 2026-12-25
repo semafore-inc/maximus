@@ -158,7 +158,7 @@ public struct BarView: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var isLooking: Bool { if case .yes = session.looking { true } else { false } }
+    private var isLooking: Bool { session.looking.isOn }
 
     /// The way to remove drawings without a mouse.
     private var drawingsRow: some View {

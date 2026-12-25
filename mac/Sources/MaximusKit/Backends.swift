@@ -68,6 +68,8 @@ public enum ServerEvent: Sendable, Equatable {
     case task(JSONValue)
     case action(JSONValue)
     case say(JSONValue)
+    /// The newest picture that the server has seen, by the app's own number.
+    case seen(JSONValue)
     case speech(SpeechState, text: String)
     case link(LinkState)
     /// Something that the person should know, in words for them.
@@ -101,12 +103,15 @@ public enum Need: Sendable, Equatable {
     func need(_ need: Need)
     /// The screen is locked or asleep, or no longer is.
     func screen(isAway: Bool)
+    /// The most pictures a second from now on, if there is a limit.
+    func pace(_ rate: Int?)
 }
 
 extension ServerLink {
     /// Most connections stay, whether they are needed or not.
     public func need(_ need: Need) {}
     public func screen(isAway: Bool) {}
+    public func pace(_ rate: Int?) {}
 }
 
 @MainActor public protocol SessionClock: AnyObject {

@@ -14,6 +14,12 @@ import Testing
     var disconnects = 0
     func connect() { onEvent?(.connection(up: true)) }
     func disconnect() { disconnects += 1 }
+    var needs: [Need] = []
+    func need(_ need: Need) { needs.append(need) }
+    var away: [Bool] = []
+    func screen(isAway: Bool) { away.append(isAway) }
+    var paces: [Int?] = []
+    func pace(_ rate: Int?) { paces.append(rate) }
     var onSend: ((JSONValue) -> Void)?
     func send(track: String, payload: JSONValue) {
         sent.append((track, payload))

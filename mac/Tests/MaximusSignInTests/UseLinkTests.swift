@@ -17,6 +17,8 @@ import os
         onEvent?(.link(.connecting))
         onEvent?(.connection(up: false))
     }
+    var paces: [Int?] = []
+    func pace(_ rate: Int?) { paces.append(rate) }
     func disconnect() { disconnects += 1 }
     func send(track: String, payload: JSONValue) { sent.append(payload["text"]?.string ?? payload["event"]?.string ?? track) }
     func send(_ frame: CapturedFrame) {}
@@ -53,13 +55,15 @@ private final class Door: ServerEntry {
     private let door = Door()
     private let microphone = FakeMicrophone()
     private let session: Session
+    private let link: UseLink
 
     init() { self.init(isLive: false) }
     private init(isLive: Bool) {
         let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+        link = UseLink(inner, entry: door, staying: Staying(isLive: isLive, quietMs: 300_000), clock: clock)
         session = Session(
             core: RustCore(), screen: FakeScreen(), microphone: microphone, targets: computer, input: computer,
-            link: UseLink(inner, entry: door, staying: Staying(isLive: isLive, quietMs: 300_000), clock: clock), clock: clock, destination: "test")
+            link: link, clock: clock, destination: "test")
     }
     private func pass(seconds: UInt64) { clock.advance(by: seconds * 1000) }
     private func oneTask() {
@@ -206,6 +210,34 @@ private final class Door: ServerEntry {
         test.oneTask()
         test.pass(seconds: 100_000)
         #expect(test.inner.connects == 1 && test.inner.disconnects == 0)
+    }
+
+    /// The time of a session is counted, so a pause does not keep one open. It comes back when the person goes on.
+    @Test func turningItOffAndOnCountsAtOnce() {
+        session.connect()
+        #expect(inner.connects == 0)
+        link.stay(isLive: true)
+        #expect(inner.connects == 1)
+        inner.comeUp()
+        pass(seconds: 100_000)
+        #expect(inner.disconnects == 0)
+        link.stay(isLive: false)
+        pass(seconds: 299)
+        #expect(inner.disconnects == 0, "a request may follow")
+        pass(seconds: 2)
+        #expect(inner.disconnects == 1 && session.linkState == .resting)
+        link.stay(isLive: false)
+        session.screen(isAway: true)
+        link.stay(isLive: true)
+        #expect(inner.connects == 1, "nobody can see it")
+        session.screen(isAway: false)
+        #expect(inner.connects == 2)
+    }
+
+    @Test func thePaceIsHandedOn() {
+        link.pace(5)
+        link.pace(nil)
+        #expect(inner.paces == [5, nil])
     }
 
     // MARK: When it does not work

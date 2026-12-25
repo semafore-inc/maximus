@@ -35,7 +35,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public private(set) var drawings: [Drawing] = []
     public private(set) var cursor: OwnCursor?
     public private(set) var microphone = MicrophoneState.off
+    /// The core allows pictures. The app may still hold them back.
     public private(set) var isCapturing = false
+    private var sending = Sending()
+    /// What the person typed was not answered yet. During the live view, nothing else shows this.
+    private var isWaiting = false
+    /// The person paused every picture, also those for a request.
+    public private(set) var isPaused: Bool
     public private(set) var atPassword = false
     public private(set) var problem: String?
     /// How it stands with the server, if there is one.
@@ -58,6 +64,15 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private let isTypingPassword: @MainActor () -> Bool
     /// Shut from a stop, or whatever else pauses the sound, until the person speaks again.
     @ObservationIgnored private var voice = VoiceGate()
+    /// Nobody can see the screen, because it is locked or asleep.
+    @ObservationIgnored private var isAway: Bool
+    @ObservationIgnored private var knowsScreen = false
+    @ObservationIgnored private var waits = 0
+    static let longestWaitMs: UInt64 = 70_000
+    /// Whether the words about the pictures can be seen. Without them there are no pictures.
+    @ObservationIgnored private var isShown = true
+    @ObservationIgnored private var isScreenOn = false
+    @ObservationIgnored private var looksAfresh = false
     /// When the microphone went off in the middle of a sentence.
     @ObservationIgnored private var sentenceCutAt: UInt64?
     /// Whether any sound came since the microphone went on. Without it, nothing is known that was not known before.
@@ -118,10 +133,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public init(
         core: any Core, screen: any ScreenCapturing, microphone: any MicrophoneCapturing, targets: any TargetReading,
         input: any InputPerforming, link: any ServerLink, clock: any SessionClock, destination: String,
-        speed: ActionSpeed = .balanced, keyboard: OwnKeyboard = OwnKeyboard(),
+        speed: ActionSpeed = .balanced, keyboard: OwnKeyboard = OwnKeyboard(), isPaused: Bool = false, isAway: Bool = false,
         isTypingPassword: @escaping @MainActor () -> Bool = { false }
     ) {
         self.keyboard = keyboard
+        self.isPaused = isPaused
+        self.isAway = isAway
         self.isTypingPassword = isTypingPassword
         self.core = core
         self.screen = screen
@@ -156,8 +173,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public var notice: String { CoreNotice.isOne(barText) ? barText : "" }
 
     public var looking: Looking {
-        guard isCapturing else { return .no }
-        return atPassword ? .resting : .yes(destination: destination)
+        // The core says it only to those who chose the live view.
+        if isPaused { return .off("Paused. Your screen is not being sent") }
+        guard isCapturing else { return sending.why == nil ? .no : .off(sending.text ?? "Your screen is not being sent") }
+        if atPassword { return .resting }
+        // Without a server nothing is sent, as in the practice window.
+        guard linkState != .none, let text = sending.text else { return .yes(destination: destination) }
+        return .sending(text)
     }
 
     // MARK: From the person
@@ -176,7 +198,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     public func escape() { tell(.escape) }
-    public func resume() { tell(.resume) }
+    public func resume() {
+        tell(.resume)
+        waitForAnswer()
+    }
 
     public func submit(_ text: String) {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -188,7 +213,20 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             clearReply()
             if !hasFailed { link.need(.task) }
             tell(.typed(words))
+            waitForAnswer()
         }
+    }
+
+    /// The core gives up sooner, and says so on the bar.
+    private func waitForAnswer() {
+        guard !hasFailed else { return }
+        isWaiting = true
+        waits += 1
+        let mine = waits
+        clock.at(clock.nowMs + Self.longestWaitMs) { [weak self] in
+            if let self, waits == mine { isWaiting = false }
+        }
+        sayNeed()
     }
 
     /// Only the approval card calls this, for the person's own press.
@@ -216,13 +254,65 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         sayNeed()
     }
 
-    private var isBusy: Bool { isCapturing || approval != nil || [.listening, .working, .review, .paused].contains(bar) }
+    /// The person asked for something, or Maximus works on it. The live view alone is neither.
+    public var isBusy: Bool { isCapturing && sending.view != .live || isWaiting || approval != nil || [.listening, .working, .review, .paused].contains(bar) }
 
     /// The person opened the bar or began to write. By the time they have said what they want, there is a connection.
     public func getReady() { if !hasFailed { link.need(.soon) } }
 
     /// The screen was locked or fell asleep, or is back.
-    public func screen(isAway: Bool) { link.screen(isAway: isAway) }
+    public func screen(isAway: Bool) {
+        guard isAway != self.isAway else { return }
+        let wasBusy = isBusy
+        self.isAway = isAway
+        tellScreen()
+        link.screen(isAway: isAway)
+        if isAway, wasBusy { problem = "The screen was locked or went to sleep, so Maximus stopped. Please ask again." }
+    }
+
+    /// No picture leaves until the person goes on, not even for a request.
+    public func pauseScreen(_ on: Bool) {
+        guard on != isPaused else { return }
+        isPaused = on
+        if !on { problem = nil }
+        note(on ? "You paused the pictures of your screen" : "The pictures of your screen go on")
+        tellScreen()
+    }
+
+    private func tellScreen() {
+        knowsScreen = true
+        tell(.screen(paused: isPaused, available: !isAway))
+    }
+
+    /// The bar, which says that the screen is sent, came or went.
+    public func sendingIsShown(_ isShown: Bool) {
+        guard isShown != self.isShown else { return }
+        self.isShown = isShown
+        turnScreen()
+        if !isShown { link.drop(.requestOver) }
+    }
+
+    /// The core decides whether pictures may be sent at all. The app can always send less.
+    private func turnScreen() {
+        let on = isCapturing && isShown && !atPassword
+        guard on != isScreenOn else { return }
+        isScreenOn = on
+        if on { screen.start() } else { screen.stop() }
+    }
+
+    /// Asks for a whole new picture, because the server may never get the last one, or should not have it any more. The system
+    /// gives none by itself while nothing changes.
+    public func lookAfresh() {
+        guard isScreenOn, !looksAfresh else { return }
+        looksAfresh = true
+        clock.at(clock.nowMs) { [weak self] in
+            guard let self else { return }
+            looksAfresh = false
+            guard isScreenOn else { return }
+            screen.stop()
+            screen.start()
+        }
+    }
 
     /// What the server is needed for, as far as the bar shows it. Without a connection, the bar knows nothing about it.
     private func sayNeed() {
@@ -263,6 +353,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         voice.shut()
         early = nil
         link.drop(.stopped)
+        lookAfresh()
     }
 
     private func endSpeech() {
@@ -280,7 +371,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         atPassword = focused
         if focused {
             // Before anything else, because dropping can end the connection, and that ends the looking.
-            screen.stop()
+            turnScreen()
             onPassword?()
             link.drop(.password)
             // The core would send the last place with the next request, also while the password is being typed.
@@ -292,7 +383,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
                 rest()
             }
         } else {
-            if isCapturing { screen.start() }
+            turnScreen()
             if microphone == .resting {
                 microphone = .on
                 // The person may have been speaking all the time.
@@ -305,6 +396,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// The person hid an app. The last picture may still show it, and the pointer may rest on it.
     public func appsHidden() {
         link.drop(.appHidden)
+        lookAfresh()
         pointer(at: nil, display: 1)
     }
 
@@ -342,7 +434,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
                 endSpeech()
                 if early == nil { voice.shut() }
             }
-            tell(.connection(up: up, resume: up ? resumeToken : nil))
+            if !knowsScreen { tellScreen() }
+            tell(.connection(up: up, resume: up ? resumeToken : nil, to: up ? destination : nil))
             if up, let words = early?.samples {
                 early = nil
                 if microphone == .on, bar != .offline, !words.isEmpty { link.send(samples: words) }
@@ -359,9 +452,11 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             }
             tell(.ready(.object(fields)))
         case .task(let message):
+            if ["done", "failed", "ignored"].contains(message["state"]?.string) { isWaiting = false }
             tell(.task(message))
         case .action(let message): tell(.action(message))
         case .say(let message): tell(.say(message))
+        case .seen(let message): tell(.seen(message))
         case .link(let state): if !hasFailed { show(state) }
         case .problem(let words): problem = words
         case .speech(let state, let text):
@@ -386,12 +481,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .none: break
         case .resting:
             note("Maximus is not used, so there is no connection")
-            let (wasBusy, wasListening) = (isBusy, microphone == .on || microphone == .resting)
-            if wasBusy { stop() }
+            let wasListening = microphone == .on || microphone == .resting
+            if isBusy { stop() }
             if wasListening { setMicrophone(on: false) }
-            if wasBusy {
-                problem = "The screen was locked or went to sleep, so Maximus stopped. Please ask again."
-            } else if wasListening {
+            if wasListening {
                 problem = "Maximus was not used for a while, so the microphone is off. Press Talk to go on."
             }
         case .connecting: note("Connecting to the server")
@@ -402,7 +495,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func receive(_ frame: CapturedFrame) {
-        guard isCapturing, mayLookAndListen(), !hasFailed else { return }
+        guard isCapturing, isShown, mayLookAndListen(), !hasFailed else { return }
         var frame = frame
         let now = clock.nowMs
         pictures = (pictures + [(frame.number, min(frame.takenAt ?? now, now))]).suffix(Self.mostPictures)
@@ -471,10 +564,15 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func captureFailed(_ reason: String) {
-        problem = reason
+        let wasLive = sending.view == .live
         isCapturing = false
+        turnScreen()
         // The connection may still have the last picture.
         link.drop(.requestOver)
+        // A request ends by itself, and the next one tries again. The live view would stay without pictures, and perhaps it was
+        // the person who ended them, with the button that macOS has for it.
+        if wasLive { pauseScreen(true) }
+        problem = reason
     }
 
     private func microphoneFailed(_ reason: String) {
@@ -530,21 +628,26 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             drawings = (drawings + [Drawing(action: action)]).suffix(Self.mostDrawings)
         case .clear(let ids):
             drawings.removeAll { ids?.contains($0.id) ?? true }
-        case .releaseAll: letGo()
+        case .releaseAll:
+            isWaiting = false
+            letGo()
         case .approvalShow(let approval):
             guard wasWindowRead(), !asksForEver(approval) else { return }
             show(approval)
             watchQuestion()
         case .approvalHide(let id): if approval?.id == id { approval = nil }
-        case .bar(let state, let text): show(state, text)
+        case .bar(let state, let text):
+            isWaiting = false
+            show(state, text)
         case .say(let text): reply = text
-        case .capture(let on): capture(on)
+        case .capture(let next): capture(next)
         case .send(let track, let payload):
             if track == "maximus.result" { explain(payload) }
             link.send(track: track, payload: payload)
         case .epoch(let number):
             // Every stop gives a new number, also one that the core decided on, such as Escape twice.
             if number != epoch {
+                isWaiting = false
                 hush()
                 names.forget()
             }
@@ -698,15 +801,14 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         tell(.performed(id: id, outcome, frame: pictures.last { $0.at <= ended }?.number))
     }
 
-    private func capture(_ on: Bool) {
+    private func capture(_ next: Sending) {
+        sending = next
+        link.pace(next.rate)
+        let on = next.view != nil
         guard on != isCapturing else { return }
         isCapturing = on
-        // Always, also at a password field: the core may end the looking in the middle of pausing it.
-        guard on else {
-            screen.stop()
-            return link.drop(.requestOver)
-        }
-        if !atPassword { screen.start() }
+        turnScreen()
+        if !on { link.drop(.requestOver) }
     }
 
     private func letGo() {
@@ -721,7 +823,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         approval = nil
         drawings = []
         cursor = nil
-        capture(false)
+        capture(Sending())
         setMicrophone(on: false)
         show(.failed, "Maximus must be restarted")
     }
