@@ -271,6 +271,17 @@ import Testing
         #expect(!store.load().screenPaused && !model.needsStrip)
     }
 
+    /// Whoever pauses wants nothing from the server, so a start that costs somebody money must not go on for it.
+    @Test(arguments: [ServerWait.starting(minutes: 12), .full, .cannotStart]) func aPauseEndsTheWaitForAServer(_ wait: ServerWait) {
+        let (model, link, _) = Snapshots.pretendServer(isLive: true)
+        link.onEvent?(.link(.waiting(wait)))
+        link.onEvent?(.connection(up: false))
+        #expect(model.session.canPause && model.session.words.buttons.contains(.stop))
+        model.pauseScreen(true)
+        #expect(model.session.isPaused && model.session.words.buttons == [.retry, .settings])
+        guard case .refused = model.session.linkState else { return #expect(Bool(false), "nobody asks any more") }
+    }
+
     /// The words have to be there in full, at every size, and also while the bar is minimised.
     @Test(arguments: TextSize.allCases) func theBarHasRoomForTheWords(_ size: TextSize) throws {
         let model = Snapshots.pretendServer(size: size, isLive: true).model

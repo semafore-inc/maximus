@@ -370,6 +370,24 @@ private final class Door: ServerEntry {
         #expect(!inner.sent.contains("Make it a bar chart") && session.problem == nil)
     }
 
+    /// Also with a request that would wait for as long as it takes. It does not go out later either.
+    @Test func aPauseEndsTheWait() {
+        let test = Self(isLive: true)
+        test.session.connect()
+        test.session.submit("Make it a bar chart")
+        test.inner.wait(.starting(minutes: 12))
+        test.session.pauseScreen(true)
+        test.link.stay(isLive: false)
+        #expect(test.inner.disconnects == 1 && test.session.linkState == .resting)
+        test.pass(seconds: 3600)
+        #expect(test.inner.connects == 1)
+        test.session.pauseScreen(false)
+        test.link.stay(isLive: true)
+        #expect(test.inner.connects == 2)
+        test.inner.comeUp()
+        #expect(!test.inner.sent.contains("Make it a bar chart"))
+    }
+
     /// Whoever only opened the bar may have done so by accident, and a server that starts costs somebody money.
     @Test func lookingAtTheBarWaitsForFiveMinutes() {
         session.connect()

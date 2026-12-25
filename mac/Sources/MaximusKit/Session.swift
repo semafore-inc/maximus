@@ -345,6 +345,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         guard on != isPaused else { return }
         isPaused = on
         if !on { problem = nil }
+        // Whoever pauses does not wait for a server either, and nothing that waited for it may begin later.
+        if on, case .waiting(let wait) = linkState, wait.isForAll { stop() }
         if knowsScreen { note(on ? "The pictures of your screen are paused" : "The pictures of your screen go on") }
         tellScreen()
     }

@@ -135,7 +135,7 @@ Nobody has to sign in for the practice window, for "This Mac" or for a server of
   of an account. When only the person can help, such as after a sign-in that has ended, it says so and stops asking.
 - **A server that is starting.** With a large model the first start can take more than half an hour. The bar says "Maximus is starting", with the rough
   time if the service knows it, and asks again as often as the service says. None of this counts as a failure, and it uses up nothing of the day. It
-  goes on until the server is there, the screen is locked, or you press Stop. If you only opened the bar and asked for nothing, it ends after five
+  goes on until the server is there, the screen is locked, or you press Stop or Pause. If you only opened the bar and asked for nothing, it ends after five
   minutes, because a start costs whoever runs the server. With the live view on, it goes on. The microphone goes off meanwhile. What you typed more than a
   minute before the server is ready is not sent: the bar asks you to say it again, since you may be doing something else by then.
   The bar also says when all places are taken, when the server cannot start, and when somebody else needed your place. The last one comes back when
