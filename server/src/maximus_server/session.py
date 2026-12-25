@@ -786,3 +786,4 @@ class LiveSession(Feed):
             self._unlearn(name)
         if self._is_live:
             self._delete_shown()
+            self._look_at_age()

@@ -263,9 +263,13 @@ def say_message(epoch: int, task: str, reply: Reply) -> dict[str, Any]:
     return message if reply.spoken is None else {**message, "speech": reply.spoken}
 
 
-def ready_message(epoch: int, resume: str, resumed: bool, *, voice: bool) -> dict[str, Any]:
-    """``maximus.ready``. ``voice`` says whether the server turns the microphone into words."""
-    return {"v": VERSION, "epoch": epoch, "resume": resume, "resumed": resumed, "voice": voice}
+def ready_message(epoch: int, resume: str, resumed: bool, *, voice: bool, rate: int) -> dict[str, Any]:
+    """``maximus.ready``. ``voice`` says whether the server turns the microphone into words.
+
+    ``live`` promises the rules of the live view, and ``rate`` is the most pictures a second to send there.
+    """
+    known = {"v": VERSION, "epoch": epoch, "resume": resume, "resumed": resumed, "voice": voice}
+    return {**known, "live": True, "rate": rate}
 
 
 def seen_message(epoch: int, frame: int) -> dict[str, Any]:

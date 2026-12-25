@@ -154,6 +154,22 @@ def test_everything_is_deleted_at_once(view, end, busy):
     assert play(scene, then=by_words, first=3 if busy else 0.05, seconds=5).left == []
 
 
+def test_a_question_that_outlived_its_request_ends_with_the_screen():
+    """The check said that all is done while the model was still being asked. Found in random sessions."""
+
+    async def scene(s):
+        await looks(s, "live")
+        await s.say("make it a bar chart", gap=0.02)
+        while s.session.task is None or s.session._turn is None:  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+        s.session._end_task("done")
+        assert kept(s.session) == [1]
+        await looks(s, "off")
+        s.left = kept(s.session)
+
+    assert play(scene, first=3, seconds=5, breaks=0).left == []
+
+
 def test_a_picture_that_comes_after_off_is_thrown_away():
     async def scene(s):
         await looks(s, "live", 1)

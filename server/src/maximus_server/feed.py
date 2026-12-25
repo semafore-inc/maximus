@@ -113,10 +113,9 @@ class Feed(Listener):
     def _screen_is_off(self) -> None:
         """The person paused or locked the screen, or no request is open. The device wants no work now."""
         self._newest = None
+        self._replace_work("screen_off")  # the last question of a finished request may still run
         if self.task is not None:
             self._drop_queue("the screen went away")
-            self._replace_work("screen_off")
-            self._go_on = False
             self._over_timer = asyncio.get_running_loop().call_later(OVERTAKEN_S, self._work_is_over)
         self._delete_pictures()
 
@@ -192,6 +191,7 @@ class Feed(Listener):
         if self._is_live:
             self._delete_shown()
         super()._end_task(how)
+        self._look_at_age()  # those for the check are not needed any more
 
     def _picture_to_keep(self) -> Frame | None:
         """Between two requests of the live view, no conversation holds a picture."""

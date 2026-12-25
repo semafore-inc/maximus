@@ -181,7 +181,7 @@ class Connections:
             connection.live.adopt_epoch(hello.epoch)
         connection.token = secrets.token_urlsafe(24)
         ready = m.ready_message(
-            connection.live.epoch, connection.token, earlier is not None, voice=self._voice
+            connection.live.epoch, connection.token, earlier is not None, voice=self._voice, rate=newer.RATE
         )
         connection.live.runtime.publish(m.READY, ready)
 
