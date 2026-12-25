@@ -1,0 +1,147 @@
+{
+ "name": "names_make_no_step_less_serious",
+ "why": "Only the real control under the point counts, whatever a list called it.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "names": true
+    }
+   }
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "typed",
+    "text": "send it"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "request",
+     "names": true
+    }
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working"
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "frame",
+    "frame": 482,
+    "display": 1
+   }
+  },
+  {
+   "at": 50,
+   "in": {
+    "event": "names",
+    "frame": 482,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Bold",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.names",
+     "payload": {
+      "v": 1,
+      "epoch": 1,
+      "frame": 482,
+      "controls": [
+       {
+        "label": "Bold",
+        "role": "button",
+        "x": 512,
+        "y": 340
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "at": 60,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 482,
+     "display": 1,
+     "kind": "click",
+     "x": 512,
+     "y": 340,
+     "target": {
+      "label": "Bold",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 70,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": true,
+    "element": "one",
+    "label": "Send",
+    "role": "button",
+    "secure": false,
+    "app": "Mail"
+   },
+   "never": [
+    "perform"
+   ],
+   "results": {
+    "a1": "stale"
+   }
+  }
+ ]
+}

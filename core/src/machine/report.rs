@@ -73,7 +73,7 @@ impl Core {
     }
 
     /// Keeps messages while the connection is down, so the server still learns how things ended.
-    fn send(&mut self, track: &str, payload: Value) {
+    pub(super) fn send(&mut self, track: &str, payload: Value) {
         let effect = effect::send(track, payload);
         if self.online {
             self.out.push(effect);

@@ -9,6 +9,7 @@
 mod action;
 mod approval;
 mod apps;
+mod controls;
 mod effect;
 #[allow(unsafe_code)]
 mod ffi;

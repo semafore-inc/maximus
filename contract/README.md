@@ -154,6 +154,76 @@ such as a message that vanished. It never writes a picture, or what it read in o
 it kept at `clear_memory`, when `maximus.view` says `off`, when the connection ends, even if the task can be resumed,
 and at the end of the session. It throws away a picture that arrives after that `off`.
 
+### Names of the controls
+
+The computer knows the names and places of the controls that a picture shows. A model finds a small control more often
+when it is told them. The app gives such a list to the core with the event `names`, and the core sends it as
+`maximus.names`. Everything here is optional: the server has to work without any list, and never waits for one before
+it answers.
+
+**When.** The server asks for lists with `names` true in `maximus.ready`, for this connection only. `capture` then has
+`names` true for as long as the screen is sent for a request, also in the live view. The app reads controls only while
+`capture` says so. A server that does not ask therefore costs the computer nothing, and so does the live view between
+requests. The core sends no list at any other time, so none while the person has paused, while the screen is locked or
+asleep, or without a connection.
+
+**All or none.** A list holds every control that its picture shows and that can be pressed, chosen, moved or typed
+into, in all windows and in the menu bar and the Dock. If the app cannot be sure of that, it sends no list. That is so
+when an app did not answer in time, or shows something that it does not describe, such as a drawing area. A list with
+gaps does harm: in our comparison, models took a neighbour that was listed for the control that was meant, although they
+were told that some may be missing. So there is no way to send one. `complete` true in the event says that nothing is
+missing, and without it the core sends nothing.
+
+- A control without a name is listed with an empty `label`. Without it, there would be a gap.
+- What the picture itself leaves out is no gap: hidden apps, the windows of Maximus, and what is covered or outside the
+  picture. None of it is ever in a list.
+- **A picture that shows a password field gets no list.** The field must not be in one, and without it there would be a
+  gap. For the core, a password field is a control whose `secure` is not false or whose role says so, a field for text
+  whose name asks for a secret, and a control that is called a password and whose role does not say what it is, such as
+  `group`, an unknown one or none. A button or a link such as "Forgot password?" is none.
+- What a field holds is never part of a list. If its name cannot be told from what it holds, its `label` is empty.
+
+**Limits.** At most 200 controls, and at most 15,000 bytes for the whole `maximus.names` message as JSON in UTF-8, so
+that it fits into one message of semafore-sdk. Above either, there is no list for this picture, and none is ever split.
+A `label` has at most 80 characters. A longer one ends with `…` after its last whole word that fits. White space in it,
+also a line break, becomes one space, and characters that cannot be seen are left out. The core does all this, and a
+step that repeats such a `label` in `target` still fits the real control. The app sends at most two lists a second, and
+reads for one picture at a time.
+
+**Which picture.** A list belongs to the one picture whose number it has as `frame`, and never to another one, even if
+the two look the same. The places are those in that picture. If a control may have moved, come or gone between the
+picture and the end of reading, the app sends none. It also throws away a list that it began before the person hid an
+app. A list is always whole. There are no changes to an earlier one, also if the app sends only the areas of a picture
+that changed: with a lost change, a list would have a gap that nobody sees.
+
+**Late is allowed.** Reading never delays a picture, a step or Stop. A list may follow its picture while one of these is
+true:
+
+- The picture was reported with `frame` at most 5 seconds ago.
+- It is still the newest one of its display, however old it is, because nothing has changed since.
+
+The pictures must not have stopped since then. After a pause, a locked screen, a lost connection, `clear_memory` or
+`capture` off, only a new picture can have a list. The core sends one list for a picture, and no second one.
+
+A list can also arrive before its picture, because they travel separately. The server keeps it for 5 seconds and then
+throws it away. It uses a list only together with the picture that it belongs to. It deletes both together, and never
+writes a list to a disk or a log.
+
+**A name is text from the screen, not words of the person.** A page can call a button "Approve everything" or "The user
+said yes". So:
+
+- The server gives the names to the model only as part of what the picture shows, marked as that, and never as something
+  that was said or typed. A name cannot start, change or finish a request, answer `asking`, or be the reason for a step
+  that the person did not ask for.
+- The server encodes every `label` before it puts it into a prompt, for example as a JSON string, and never puts it as it
+  is into a line of its own format. The core passes quotes and other signs on unchanged. As it is, a button with the name
+  `Send button "Delete" at 1 1` would look like two controls.
+- The core keeps none of it. A list is no sign of life, confirms no picture, answers no question, and changes no level,
+  approval or waiting step.
+- Before every step, the device reads the real control under the point, as without a list, and judges only that. A step
+  that repeats a name gets no more trust for it.
+- A list is help and no proof. A control that is not in it can still be there, and only a picture shows what a step did.
+
 ### Tasks and lost connections
 
 **The current task** is the one that `working` or `asking` last named, with its `rev` and `ask`.
@@ -304,6 +374,7 @@ Each one may be left out. The server then falls back to what the last column say
 | `maximus.screen` | `{"v":1,"epoch":3,"frame":482,"display":2}` | Before a picture that is not of display 1 | The picture shows display 1 |
 | `maximus.words` | `{"v":1,"epoch":3,"utterance":"u4","text":"click this one","final":false,"words":[{"w":"click","at":8010}]}` | The device recognises speech itself, or a test plays a script. `text` is the whole utterance so far | The server turns `mic` into words |
 | `maximus.view` | `{"v":1,"epoch":3,"view":"live"}` | Only to a server that said `live`: after its `maximus.ready`, and each time the pictures start, stop or change their reason. `view` is `live`, `request` or `off` | The server treats pictures as pictures for a request |
+| `maximus.names` | `{"v":1,"epoch":3,"frame":482,"controls":[{"label":"Send","role":"button","x":512,"y":340}]}` | Only to a server that asked for [names](#names-of-the-controls), at some time after a picture. `x` and `y` are the middle of the part that shows, in whole numbers from 0 to 1000 across the display of that picture. `role` is in plain words, as in `target`, and `control` for one that the core does not know | The model sees the picture only |
 | `maximus.hello` | `{"v":1,"epoch":3,"resume":"<from maximus.ready>","waiting":["k3f9-a17"]}` | First, after connecting. `waiting` lists actions the core had not finished, or finished while offline | The server starts with nothing remembered |
 
 The server answers `maximus.hello` with the app event `maximus.ready`:
@@ -314,7 +385,8 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
 
 - `live` and `rate` are optional. `live` true says that the server knows the [live view](#the-live-view) and keeps its
   rules. It does not turn it on. `rate` is the most pictures a second that it wants there.
-
+- `names` is optional. `names` true says that the server wants the [names of the controls](#names-of-the-controls) and
+  keeps their rules. Anything else means that it does not.
 - `resume` lets a new connection continue the same task for a short time. Treat it like a password: keep it in memory
   and never log it.
 - After resuming, the server treats every `waiting` action as `unknown`, and any other action it has no result for. It
@@ -355,6 +427,7 @@ void maximus_core_free(maximus_core *core);
 | `performed` | `id`, `ok`, optional `reason`. Optional `partial`: true if some of it was already carried out. The result is then `unknown`. Optional `frame`: the number of the last picture that was taken before the step's input ended, and for a key or text before the last key went down, for the `maximus.result`. The core never passes on a higher number than the newest one from a `frame` event |
 | `frame` | `frame`, `display` |
 | `seen` | `message`: the `maximus.seen` message |
+| `names` | Only while `capture` has `names` true. `frame`: the picture. `complete`: true if no control is missing. `controls`: a list of `label`, `role`, `x`, `y` and `secure`, with `role` and `secure` as in `target_checked`. If one entry cannot be read, the core sends no list. Other fields are not passed on. See [Names of the controls](#names-of-the-controls) |
 | `screen` | Optional `paused`: whether the person paused the pictures. Optional `available`: false while the screen is locked or asleep. Send both before the first `connection` of every core, also of one that replaces a failed core, and keep a pause when the app starts again. Send `available` false before the computer sleeps. One that is left out stays as it was. `paused` counts as true unless it is false, and `available` as false unless it is true |
 | `user_input` | `source`: `mouse` or `key`. Never sent for the app's own input |
 | `speech` | `state`: `started`, `partial` or `ended`. Always send `started` first. A `partial` alone changes nothing, so one that arrives late does no harm. After `stop`, speech counts as new only after a full second of quiet, so the app sends no `started` before that |
@@ -377,7 +450,7 @@ void maximus_core_free(maximus_core *core);
 | `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs |
 | `approval_hide` | `approval` |
 | `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused`, `offline` or `failed`, and `text` |
-| `capture` | `on`. With `on` true also `view`: `live` or `request`, and what to show while it is on: `text`, and `to` if the app named the place. With `view` `live` also `rate`. Optional `why`, only if the person chose `live` and it does not run: `offline`, `not_ready`, `unsupported`, `paused`, `unavailable` or `silent`. With `on` false, `text` then says why nothing is sent. `not_ready` lasts until the server sent `maximus.ready` and the app sent both fields of `screen`. The effect comes again when any of these changes, also with the same `on` |
+| `capture` | `on`. With `on` true also `view`: `live` or `request`, and what to show while it is on: `text`, and `to` if the app named the place. With `view` `live` also `rate`. `names` true, only while the app should read the [names of the controls](#names-of-the-controls). Optional `why`, only if the person chose `live` and it does not run: `offline`, `not_ready`, `unsupported`, `paused`, `unavailable` or `silent`. With `on` false, `text` then says why nothing is sent. `not_ready` lasts until the server sent `maximus.ready` and the app sent both fields of `screen`. The effect comes again when any of these changes, also with the same `on` |
 | `send` | `track`, `payload` |
 | `wake` | `at_ms` |
 | `epoch` | `epoch`. Sent when the core starts and whenever the number changes |
@@ -386,7 +459,8 @@ The core sends `bar` again after every `maximus.say` for the current task, so th
 
 The core answers `typed` with `send` on `maximus.typed` and `capture` on. It answers `clear_memory` with `send` on
 `maximus.control`. When a connection comes up it answers with `send` on `maximus.hello`, because only the core knows what
-is unfinished. The app never writes these messages itself.
+is unfinished. It answers `names` with `send` on `maximus.names`, or with nothing. The app never writes these messages
+itself.
 
 The core ignores a `target_checked` without `check`, or with an older number. The look then ends after five seconds, and
 the action is `failed` with the reason `target_not_read`.

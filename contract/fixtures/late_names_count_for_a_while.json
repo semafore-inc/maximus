@@ -1,0 +1,173 @@
+{
+ "name": "late_names_count_for_a_while",
+ "why": "Some apps take seconds to answer. After that the picture is old, unless nothing has changed since.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "names": true
+    }
+   }
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "typed",
+    "text": "send it"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "request",
+     "names": true
+    }
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working"
+    }
+   }
+  },
+  {
+   "at": 100,
+   "in": {
+    "event": "frame",
+    "frame": 1,
+    "display": 1
+   }
+  },
+  {
+   "at": 200,
+   "in": {
+    "event": "frame",
+    "frame": 2,
+    "display": 1
+   }
+  },
+  {
+   "at": 300,
+   "in": {
+    "event": "frame",
+    "frame": 3,
+    "display": 1
+   }
+  },
+  {
+   "at": 5100,
+   "in": {
+    "event": "names",
+    "frame": 1,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.names",
+     "payload": {
+      "v": 1,
+      "epoch": 1,
+      "frame": 1,
+      "controls": [
+       {
+        "label": "Send",
+        "role": "button",
+        "x": 512,
+        "y": 340
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "at": 5201,
+   "in": {
+    "event": "names",
+    "frame": 2,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.names"
+    }
+   ]
+  },
+  {
+   "at": 9000,
+   "in": {
+    "event": "names",
+    "frame": 3,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.names",
+     "payload": {
+      "v": 1,
+      "epoch": 1,
+      "frame": 3,
+      "controls": [
+       {
+        "label": "Send",
+        "role": "button",
+        "x": 512,
+        "y": 340
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -13,7 +13,7 @@ use crate::text::shortened;
 const MAX_TITLE: usize = 200;
 const MAX_REPLY: usize = 2_000;
 
-const EVENTS: [&str; 21] = [
+const EVENTS: [&str; 22] = [
     "stop",
     "escape",
     "user_input",
@@ -28,6 +28,7 @@ const EVENTS: [&str; 21] = [
     "performed",
     "frame",
     "seen",
+    "names",
     "screen",
     "settings",
     "typed",
@@ -68,6 +69,7 @@ impl Core {
             "performed" => self.performed(event),
             "frame" => self.frame(event),
             "seen" => self.seen(message),
+            "names" => self.controls_named(event),
             "screen" => self.screen(event),
             "settings" => {
                 self.settings = self.settings.changed_by(event.get("settings").unwrap_or(&Value::Null));
@@ -76,6 +78,7 @@ impl Core {
             "pointer" => self.pointer = pointer(event, self.now),
             "clear_memory" => {
                 self.pointer = None;
+                self.names_of_controls.forget_pictures();
                 self.control("clear_memory");
             }
             "ready" => self.ready(message),
@@ -214,6 +217,7 @@ impl Core {
             }
             self.online = true;
             self.linked = true;
+            self.names_of_controls.connect();
             self.live.connect(event.get("to").and_then(Value::as_str));
             self.say_hello(event.get("resume").and_then(Value::as_str));
         }
@@ -235,6 +239,7 @@ impl Core {
             return;
         }
         self.live.meet(message);
+        self.names_of_controls.meet(message);
         self.told_view = None;
         if message.get("resumed") == Some(&Value::Bool(true)) {
             return;
@@ -260,6 +265,7 @@ impl Core {
     /// Whatever the server saw before no longer counts, so it needs a new picture before the next step.
     pub(super) fn look_again(&mut self) {
         self.frames.clear();
+        self.names_of_controls.forget_pictures();
         self.looked_again = Some(std::collections::BTreeMap::new());
     }
 
@@ -297,8 +303,10 @@ impl Core {
         if self.frames.len() >= MAX_DISPLAYS && !self.frames.contains_key(&display) {
             return;
         }
-        let newest = self.frames.entry(display).or_insert(frame);
-        *newest = (*newest).max(frame);
+        if self.frames.get(&display).is_none_or(|newest| frame > *newest) {
+            self.frames.insert(display, frame);
+            self.names_of_controls.report(frame, display, self.now);
+        }
         if let Some(first) = &mut self.looked_again {
             first.entry(display).or_insert(frame);
         }
