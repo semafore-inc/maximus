@@ -155,6 +155,51 @@ import Testing
         #expect(test.screen.isOn)
     }
 
+    // MARK: A whole picture
+
+    /// The server has just deleted every picture, and a still screen brings no new one.
+    @Test func afterForgettingTheServerGetsANewPicture() {
+        start()
+        let before = server.pictures
+        session.clearMemory()
+        clock.advance(by: 1)
+        #expect(server.sent.last?.payload["event"]?.string == "clear_memory")
+        #expect(screen.isOn && server.pictures == before + 1)
+        clock.advance(by: 5000)
+        #expect(server.pictures == before + 1, "once")
+    }
+
+    @Test func forgettingDuringAPauseSendsNoPicture() {
+        start()
+        session.pauseScreen(true)
+        let before = server.pictures
+        session.clearMemory()
+        clock.advance(by: 1000)
+        #expect(!screen.isOn && server.pictures == before)
+    }
+
+    /// The server counts only pictures that come after it heard what they are for, also if they never stopped.
+    @Test func everyViewThatStartsBringsANewPicture() {
+        let test = LiveViewTests(view: "request")
+        test.start()
+        test.session.submit("Please start")
+        test.server.task()
+        test.clock.advance(by: 1)
+        #expect(test.views == ["off", "request"] && test.server.pictures == 1, "one is enough if the pictures just began")
+        var settings = AppSettings()
+        (settings.liveScreen, settings.askedLiveScreen, settings.finishedSetup) = (true, true, true)
+        test.session.apply(settings)
+        #expect(test.views == ["off", "request", "live"])
+        test.clock.advance(by: 1)
+        #expect(test.screen.isOn && test.server.pictures == 2)
+        test.session.pauseScreen(true)
+        test.clock.advance(by: 1)
+        #expect(test.views.last == "off" && test.server.pictures == 2)
+        test.session.pauseScreen(false)
+        test.clock.advance(by: 1)
+        #expect(test.views.last == "live" && test.server.pictures == 3)
+    }
+
     // MARK: Lock and sleep
 
     @Test func aLockedScreenEndsItAndItComesBackByItself() {

@@ -49,6 +49,17 @@ struct RealLiveViewTests {
         try await eventually { server.pictures.count > count }
     }
 
+    /// Nothing moves on the screen here, so the server would have no picture until something does.
+    @Test func afterForgettingTheServerSeesAStillScreenAgain() async throws {
+        let (server, app) = try await start()
+        defer { app.session.shutDown() }
+        guard server.hasLiveView else { return }
+        try await eventually { server.pictures.count == 1 }
+        app.session.clearMemory()
+        try await eventually(within: 10) { server.pictures.count == 2 }
+        #expect(app.session.isCapturing)
+    }
+
     /// The core gives up on a server that confirms nothing for 15 seconds. The real one has to confirm in time, with its own
     /// numbers for the pictures.
     @Test func theServersConfirmationsKeepItOn() async throws {

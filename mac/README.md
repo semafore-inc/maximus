@@ -164,7 +164,8 @@ has the rules, and the core keeps them. This is what the app adds:
   once, because macOS otherwise keeps such notices back from every app that is not the active one. Maximus also reads the state itself, every two
   seconds and before each picture, and does not use the picture if the screen is locked. Sleep and a change of user have documented notices.
 - **A still screen sends nothing.** Pictures leave no faster than you and the server want, 10 a second at most. The newest one is never left out.
-- **After Stop and after hiding an app** a new full picture follows, because on a still screen the server would go on with the old one.
+- **After Stop, after hiding an app, after "Forget everything" and when the reason for the pictures changes** a new full picture follows, because on a still
+  screen the server would go on with the old one, or have none.
 - **Without a server**, and in the practice window, there is no live view.
 
 ### What goes where

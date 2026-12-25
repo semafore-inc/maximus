@@ -421,7 +421,11 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         reply = ""
     }
     public func clearProblem() { problem = nil }
-    public func clearMemory() { tell(.clearMemory) }
+    public func clearMemory() {
+        tell(.clearMemory)
+        // The server has just deleted its pictures.
+        lookAfresh()
+    }
 
     public func apply(_ settings: AppSettings) {
         speed = settings.actionSpeed
@@ -662,6 +666,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .send(let track, let payload):
             if track == "maximus.result" { explain(payload) }
             link.send(track: track, payload: payload)
+            // From here on the server counts only new pictures, also if they never stopped. If they start now, one comes anyway.
+            if track == "maximus.view", payload["view"] != "off" { lookAfresh() }
         case .epoch(let number):
             // Every stop gives a new number, also one that the core decided on, such as Escape twice.
             if number != epoch {

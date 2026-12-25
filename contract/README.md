@@ -326,6 +326,8 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
   and whenever other apps are hidden. An area never shows anything that a full picture would leave out. If the server
   cannot use what it got, it asks as semafore-sdk describes. The app then sends the screen in full, also if nothing has
   changed since. That is a new number for a picture with the same time.
+- After `clear_memory`, and after each `maximus.view` with `live` or `request`, the app sends a new full picture, also if
+  nothing has changed on the screen. The server has deleted its pictures by then, or counts only those that come after.
 - `at` is milliseconds on one device clock that never goes backwards. Pictures use the same clock for their capture
   time. This is how "this one" finds the place that was pointed at when the word was spoken.
 - The number of a picture, used as `frame`, is its sequence number on the `screen` track. Keep counting up after a
