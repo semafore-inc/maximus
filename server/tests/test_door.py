@@ -38,6 +38,10 @@ def test_this_computer_needs_no_token(host):
         {"MAXIMUS_TOKEN": "<a long random password>é"},
         {"MAXIMUS_ALLOW_EVERYONE": "1"},
         {"MAXIMUS_ALLOW_EVERYONE": "yes", "MAXIMUS_TOKEN": TOKEN},
+        {"MAXIMUS_MOST_SESSIONS": "0"},
+        {"MAXIMUS_MOST_SESSIONS": "-1"},
+        {"MAXIMUS_MOST_SESSIONS": "many"},
+        {"MAXIMUS_MOST_SESSIONS": "9" * 5000},
     ],
 )
 def test_settings_that_are_refused(env):
@@ -173,6 +177,69 @@ def test_strangers_cannot_keep_others_out(monkeypatch):
             return dropped, answer
 
     assert asyncio.run(scene()) == (b"", "200 OK")
+
+
+def test_a_crowd_from_one_address_does_not_push_out_somebody_else(monkeypatch):
+    monkeypatch.setattr(door, "STRANGERS", 4)
+
+    async def scene():
+        async with open_door(Door(TOKEN)) as port:
+            mine = await asyncio.open_connection("127.0.0.1", port)  # the oldest, but the only one from here
+            reader = asyncio.create_task(mine[0].readline())
+            crowd = [await asyncio.open_connection("127.0.0.1", port) for _ in range(9)]
+            mine[1].write(b"GET /health HTTP/1.1\r\n\r\n")
+            async with asyncio.timeout(3):
+                answer = await reader
+            for _, writer in (mine, *crowd):
+                writer.close()
+            return answer
+
+    came = []  # the first one is from another address
+
+    def whose(writer):
+        came.extend([writer] if writer not in came else [])
+        return "here" if writer is came[0] else "there"
+
+    monkeypatch.setattr(door, "_whose", whose)
+    assert asyncio.run(scene()) == b"HTTP/1.1 200 OK\r\n"
+
+
+@pytest.mark.parametrize("entry", [Door(), Door(TOKEN), Door(allow_everyone=True)])
+@pytest.mark.parametrize("origin", ["https://example.com", "http://127.0.0.1:8765", "null", ""])
+def test_a_web_page_cannot_connect(entry, origin):
+    """A browser lets every page open a WebSocket to this computer, and says which page it is."""
+    headers = f"{SOCKET}\r\nAuthorization: Bearer {TOKEN}\r\noRiGin: {origin}"
+
+    async def scene():
+        async with open_door(entry) as port:
+            return await ask(port, f"GET /agent HTTP/1.1\r\nHost: x\r\n{headers}\r\n\r\n")
+
+    assert asyncio.run(scene()) == "403 Forbidden"
+
+
+def test_only_so_many_sessions_are_open_at_once(caplog):
+    async def join(port):
+        return await connect_agent(f"ws://127.0.0.1:{port}/agent", required=("text.control",))
+
+    async def scene():
+        async with open_door(Door(most_sessions=2)) as port:
+            first, second = await join(port), await join(port)
+            request = f"GET /agent HTTP/1.1\r\nHost: x\r\n{SOCKET}\r\n\r\n"
+            full = await ask(port, request)
+            health = await ask(port, "GET /health HTTP/1.1\r\n\r\n")
+            first.close()
+            await asyncio.sleep(0.3)
+            free = await ask(port, request)
+            second.close()
+            return full, health, free
+
+    assert asyncio.run(scene()) == ("503 Service Unavailable", "200 OK", "101 Switching Protocols")
+    assert "refused a session" in caplog.text
+
+
+def test_how_many_sessions_is_a_setting():
+    assert Door.from_env({}).most_sessions == 50
+    assert Door.from_env({"MAXIMUS_MOST_SESSIONS": " 3 "}).most_sessions == 3
 
 
 def test_the_end_does_not_wait_for_those_who_are_connected():

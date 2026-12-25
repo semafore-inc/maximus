@@ -27,8 +27,15 @@ Whoever can connect can use your GPU. So the server has a simple rule:
 
 Each connection must carry the header `Authorization: Bearer <token>`. The server reads the token from the environment
 only, never prints it, and compares it in a time that says nothing about it. `GET /health` answers without a token and
-says only that the server runs. Except on `127.0.0.1` without a token, `/agent` is the only other address that answers, and
-only to a request for a WebSocket.
+says only that the server runs. `/agent` is the only other address that answers, and only to a request for a WebSocket.
+
+**Web pages cannot connect, with or without a token.** A browser lets every page open a WebSocket, and names the page in
+the header `Origin`. The server refuses each connection with that header, so a proxy in front of it must not add one.
+
+At most 50 sessions are open at once, because each keeps pictures in memory. `MAXIMUS_MOST_SESSIONS` sets another number.
+The next one gets `503`. At most 100 connections may be silent, that is, not have sent their request yet. After that, the
+address with the most of them loses its oldest. Somebody with very many addresses can still keep others out that way, so
+put a proxy that limits connections in front of a server that everybody can reach.
 
 A token does not hide anything on the way. **Over a network, use encryption too:** the SSH tunnel or the door below. With
 plain `ws://`, others on the network can read the token and the pictures of your screen.
@@ -43,13 +50,11 @@ export MAXIMUS_MODEL=Qwen/Qwen4-35B-A3B MAXIMUS_MODEL_URL=http://127.0.0.1:8000/
 maximus-server
 ```
 
-It listens on `ws://127.0.0.1:8765/agent`. Other computers cannot reach that, but everything on this one can:
+It listens on `ws://127.0.0.1:8765/agent`. Other computers cannot reach that, but every program on this one can. On a
+computer that you share, so can every other person who is signed in. They cannot see your screen or click anything,
+because only the Maximus app can, but they can use your model.
 
-- **Web pages in your browser can connect too.** semafore 0.1.1 does not check which page asks. Such a page cannot see
-  your screen or click anything, because only the Maximus app can. It can use your model.
-- On a computer that you share, so can every other person who is signed in.
-
-`MAXIMUS_TOKEN` works here as well, and keeps both away from that address. Behind the door, semafore listens on a random
+`MAXIMUS_TOKEN` works here as well, and keeps them away from that address. Behind the door, semafore listens on a random
 port of `127.0.0.1` that other programs on this computer, and web pages, could find. The door gives every session a long
 random name, and Maximus answers no session without one, nor a second one with the same name. So they cannot use your
 model or get into your session. They can still keep Maximus from answering you, for example by opening very many
@@ -196,12 +201,14 @@ docker build -t maximus-server .
 | `MAXIMUS_SPEECH_KEY` | The key for that server, if it has one |
 | `MAXIMUS_SPEECH_PROVIDER` | What kind of server that is. Only `vllm` for now, which is also the default |
 | `MAXIMUS_ALLOW_EVERYONE` | `yes` lets everybody in without a token. For servers behind another sign-in only |
+| `MAXIMUS_MOST_SESSIONS` | How many sessions may be open at once. 50 unless set |
 | `SEMAFORE_HOST` | The address to listen on. `127.0.0.1` unless set, `0.0.0.0` in the container |
 | `PORT` | The port. 8765 unless set |
 
 ## Privacy
 
-- The live server keeps everything in memory and writes only counts and reasons to its log.
+- The live server keeps everything in memory and writes only counts and reasons to its log. When a connection is lost, it
+  drops the pictures at once, but for those that the check of an open request needs. It keeps the rest for two minutes.
 - vLLM does not log what it is asked unless you turn that on. Leave out `--enable-log-requests`: with it, and the
   `DEBUG` level, vLLM writes prompts to its log.
 - vLLM reports how it is used to its makers unless told not to. `compose.yaml` turns that off with
