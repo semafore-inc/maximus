@@ -348,11 +348,11 @@ without a mouse.
 - Only the main display is seen and used.
 - If a connection is made while you are in a password field and you stay there for 15 seconds, the live view goes off until you ask for something. The core
   then takes the server for silent, although it got no picture that it could confirm.
-- The server that is published today does not know the live view yet. Maximus says so, and sends the screen for requests only.
+- An older server does not know the live view. Maximus says so, and sends the screen for requests only.
 - Without a server, asking for something in the real mode gets one fixed answer.
 - Model speed, keep focus and custom instructions are saved but do nothing yet. The server does not take them.
-- After a lost connection in the middle of a task, the server cannot see whether the last step worked. It says so and ends the task. It does not
-  repeat the step. The client library counts pictures from 1 again on each connection, and the server takes them for old ones.
+- After a lost connection in the middle of a task, a server with the live view cannot see whether the last step worked. It says so and ends the task. It does not
+  repeat the step. A server with the live view deletes its pictures when a connection ends, so it has none from before the step to compare with.
 - An answer without any step may not be shown: the server sends it before it names the task, and the core shows only answers for a task it knows.
 - Speaking needs a server that turns sound into words. An older server does not say whether it does.
 - An approval lists the window's selected rows, fields, choices and all its text, as far as the app tells macOS about them. It says that it
