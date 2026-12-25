@@ -84,6 +84,7 @@ import MaximusKit
 @MainActor public final class FakeScreen: ScreenCapturing {
     public var onFrame: ((CapturedFrame) -> Void)?
     public var onFailure: ((CaptureFailure) -> Void)?
+    public var onMissing: (() -> Void)?
     public private(set) var isOn = false
     private var number = 0
     public init() {}

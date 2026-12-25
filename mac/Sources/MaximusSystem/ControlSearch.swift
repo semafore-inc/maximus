@@ -14,6 +14,7 @@ struct ControlSearch {
     let isStopped: () -> Bool
     /// The share of a window that may be left over. Only the tests change it, to compare.
     var mostBlank = Blankness.most
+    var mostBare = Blankness.mostBare
 
     /// The core sends no more than these.
     static let most = 200
@@ -34,6 +35,8 @@ struct ControlSearch {
         var isInPressed = false
         var isInWindow = false
         var isInPage = false
+        /// The names of the columns, which a table has without any row.
+        var isHeader = false
         /// The control that has no name yet, and takes the first words inside it.
         var unnamed: Int?
     }
@@ -50,17 +53,41 @@ struct ControlSearch {
 
     private struct Blank { let rect: CGRect, pane: Int, node: Int }
 
+    private struct Holder {
+        let place: Blank
+        /// Not in something that can be pressed or written into as a whole.
+        let isAlone: Bool
+        /// The empty space of a list of macOS is a part of it. A page says "list" for anything.
+        let tellsAll: Bool
+    }
+
+    /// What one part has in it.
+    private struct Content {
+        /// Whether the part itself shows anywhere.
+        let hasPlace: Bool
+        /// Something that takes up space, also if it is scrolled out of sight.
+        var isThere = false
+        /// Something that shows.
+        var isShown = false
+        /// The same without the names of columns.
+        var hasItems = false
+    }
+
     /// Front to back, without those that the picture leaves out.
     private var panes: [Pane] = []
     private var isExplained: [Bool] = []
     private var dock: CGRect?
     /// For each part that was read, the one that it is in.
     private var parents: [Int] = []
-    private var hasContent: [Bool] = []
+    private var contents: [Content] = []
     private var places: [AnyHashable: Int] = [:]
     private var found: [Found] = []
     private var secrets: [(rect: CGRect, pane: Int)] = []
     private var blanks: [Blank] = []
+    /// Pages, groups and the like, which hold what is in them and the space around it.
+    private var filled: [Blank] = []
+    /// Lists and bars. Their empty space is a part of them, but only if they tell of anything in them.
+    private var holders: [Holder] = []
     /// What the apps say is there, and the pages, which may not have loaded.
     private var told: [Int: [CGRect]] = [:]
     private var pages: [(rect: CGRect, pane: Int)] = []
@@ -211,6 +238,7 @@ struct ControlSearch {
         "AXSlider", "AXIncrementor", "AXColorWell", "AXDateField", "AXTimeField", "AXDateTimeArea", "AXScrollBar", "AXSplitter",
         "AXMenuBarItem", "AXDockItem", "AXSwitch", "AXToggle",
     ])
+    private static let scrolls: Set<String> = ["AXScrollArea", "AXWebArea"]
     private static let rows: Set<String> = ["AXRow", "AXCell"]
     /// What is inside shows only while it is open, and then in a window of its own.
     private static let openers: Set<String> = ["AXPopUpButton", "AXMenuButton", "AXMenuBarItem", "AXMenuItem", "AXDockItem"]
@@ -219,7 +247,9 @@ struct ControlSearch {
         "AXWindow", "AXSheet", "AXPopover", "AXGroup", "AXUnknown", "AXLayoutArea", "AXCanvas", "AXScrollArea", "AXWebArea",
         "AXSplitGroup", "AXImage", "AXTabGroup",
     ]
-    private static let bars: Set<String> = ["AXToolbar", "AXMenuBar", "AXProgressIndicator", "AXBusyIndicator", "AXLevelIndicator", "AXHeading"]
+    private static let bars: Set<String> = ["AXToolbar", "AXMenuBar"]
+    /// These have nothing in them.
+    private static let signs: Set<String> = ["AXProgressIndicator", "AXBusyIndicator", "AXLevelIndicator", "AXHeading"]
     private static let lists: Set<String> = ["AXTable", "AXOutline", "AXList", "AXBrowser", "AXGrid"]
     private static let frameButtons: Set<String> = ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"]
     static let minimised = "Minimized window"
@@ -255,10 +285,10 @@ struct ControlSearch {
         let rect = frame.map { $0.intersection(inside.clip) } ?? .null
         let node = parents.count
         parents.append(part.parent)
-        hasContent.append(false)
+        contents.append(Content(hasPlace: !rect.isNull && !rect.isEmpty))
         places[element.node.id] = node
-        if part.parent >= 0, role != "AXScrollBar", !Self.frameButtons.contains(kind), !(part.isInWindow && role == "AXStaticText") {
-            hasContent[part.parent] = true
+        if frame?.isEmpty == false, role != "AXScrollBar", !Self.frameButtons.contains(kind), !(part.isInWindow && role == "AXStaticText") {
+            fill(part.parent, isShown: contents[node].hasPlace, isHeader: part.isHeader)
         }
         // Also one without a place: it could be in the picture.
         if kind == "AXSecureTextField" {
@@ -272,8 +302,20 @@ struct ControlSearch {
             pages.append((rect, inside.pane))
             inside.isInPage = true
         }
-        if ["AXScrollArea", "AXWebArea"].contains(role), frame != nil { inside.clip = rect.isNull ? .zero : rect }
+        if Self.scrolls.contains(role), frame != nil { inside.clip = rect.isNull ? .zero : rect }
         return try children(of: element, role, node, inside)
+    }
+
+    /// What holds a thing has something in it. If that one has no place itself, so has the one around it.
+    private mutating func fill(_ holder: Int, isShown: Bool, isHeader: Bool) {
+        var next = holder
+        while next >= 0 {
+            contents[next].isThere = true
+            if isShown { contents[next].isShown = true }
+            if isShown, !isHeader { contents[next].hasItems = true }
+            guard !contents[next].hasPlace else { return }
+            next = parents[next]
+        }
     }
 
     private mutating func note(
@@ -288,6 +330,11 @@ struct ControlSearch {
                 part.unnamed = nil
             }
         }
+        let isAlone = !part.isInPressed && !part.isInField && hasFrame && !panes[part.pane].isDesktop
+        if try isHolder(element, role) {
+            holders.append(Holder(place: Blank(rect: rect, pane: part.pane, node: node), isAlone: isAlone, tellsAll: !part.isInPage || !Self.lists.contains(role)))
+        }
+        if Self.areas.contains(role), !Self.containers.contains(role), role != "AXSplitGroup" { filled.append(Blank(rect: rect, pane: part.pane, node: node)) }
         if isControl {
             guard hasFrame else { throw Gap.silent }
             let isPressed = !Self.rows.contains(role) && !Self.fields.contains(role)
@@ -303,7 +350,7 @@ struct ControlSearch {
             part.isInPressed = part.isInPressed || isPressed
             part.isInField = part.isInField || Self.fields.contains(role)
             part.isInRow = part.isInRow || role == "AXRow"
-        } else if Self.areas.contains(role), !part.isInPressed, !part.isInField, hasFrame, !panes[part.pane].isDesktop {
+        } else if Self.areas.contains(role), isAlone {
             // A picture with a name is only a picture.
             if try role != "AXImage" || element.text(kAXTitleAttribute) ?? element.text(kAXDescriptionAttribute) == nil {
                 blanks.append(Blank(rect: rect, pane: part.pane, node: node))
@@ -316,9 +363,14 @@ struct ControlSearch {
     private func tells(_ element: Element, _ role: String, _ rect: CGRect, _ part: Part, isControl: Bool) throws -> Bool {
         if role == "AXStaticText" { return true }
         if role == "AXImage" { return try element.text(kAXTitleAttribute) ?? element.text(kAXDescriptionAttribute) != nil }
-        if Self.areas.contains(role) { return isControl && rect.area < Self.blank }
-        // The empty space of a list of macOS is a part of it. A page says "list" for anything.
-        return isControl || Self.bars.contains(role) || Self.lists.contains(role) && !part.isInPage
+        if try Self.areas.contains(role) || isHolder(element, role) { return isControl && rect.area < Self.blank }
+        return isControl || Self.signs.contains(role)
+    }
+
+    /// A list, a bar or a heading that only says what kind of thing it is. An app may draw all that is in it.
+    private func isHolder(_ element: Element, _ role: String) throws -> Bool {
+        if role == "AXHeading" { return try element.text(kAXTitleAttribute) ?? element.text(kAXDescriptionAttribute) ?? element.text(kAXValueAttribute) == nil }
+        return Self.lists.contains(role) || Self.bars.contains(role)
     }
 
     /// A page can make a button of a group, a picture or plain words, and only its actions tell.
@@ -339,10 +391,12 @@ struct ControlSearch {
             if let empty = children as? [Any], empty.isEmpty { return [] }
             throw Gap.silent
         }
+        let header = Self.lists.contains(role) ? try element.read(kAXHeaderAttribute) as? Element : nil
         return children.map {
             Part(
                 element: $0, parent: node, pane: part.pane, clip: part.clip, isInField: part.isInField, isInRow: part.isInRow,
-                isInPressed: part.isInPressed, isInWindow: part.isInWindow, isInPage: part.isInPage, unnamed: part.unnamed)
+                isInPressed: part.isInPressed, isInWindow: part.isInWindow, isInPage: part.isInPage,
+                isHeader: header?.node.id == $0.node.id, unnamed: part.unnamed)
         }
     }
 
@@ -351,8 +405,8 @@ struct ControlSearch {
         guard !part.isInField else { return "" }
         var label = try element.text(kAXTitleAttribute) ?? element.text(kAXDescriptionAttribute)
         if label == nil, let title = try element.read(kAXTitleUIElementAttribute) as? Element,
-            try title.read(kAXRoleAttribute) as? String == "AXStaticText", let place = try title.frame(),
-            isShown(place.intersection(panes[part.pane].frame), in: part.pane)
+            try title.read(kAXRoleAttribute) as? String == "AXStaticText", let place = try visiblePlace(of: title, in: part.pane),
+            isShown(place, in: part.pane)
         {
             label = try title.text(kAXValueAttribute)
         }
@@ -362,6 +416,20 @@ struct ControlSearch {
         guard let label else { return "" }
         let held = try element.read(kAXValueAttribute) as? String ?? ""
         return Self.share(label, held) ? "" : label
+    }
+
+    /// Without what is scrolled out of sight.
+    private func visiblePlace(of title: Element, in pane: Int) throws -> CGRect? {
+        guard var place = try title.frame()?.intersection(panes[pane].frame) else { return nil }
+        var next = try title.read(kAXParentAttribute) as? Element
+        for _ in 0..<40 {
+            guard let element = next else { return place }
+            if let role = try element.read(kAXRoleAttribute) as? String, Self.scrolls.contains(role), let frame = try element.frame() {
+                place = place.intersection(frame)
+            }
+            next = try element.read(kAXParentAttribute) as? Element
+        }
+        return nil
     }
 
     /// One of them holds all the words of the other, in the same order.
@@ -378,15 +446,27 @@ struct ControlSearch {
 
     private func lookForBlanks() throws {
         for secret in secrets where !shown(secret.rect, in: secret.pane).isEmpty { throw Gap.password }
-        for blank in blanks where !hasContent[blank.node] {
+        let bare = blanks.filter { !contents[$0.node].isThere } + holders.filter { $0.isAlone && !contents[$0.place.node].isShown }.map(\.place)
+        for blank in bare {
             let size = blank.rect.isNull ? 0 : shown(blank.rect, in: blank.pane).reduce(0) { $0 + $1.area }
             guard size < Self.blank else { throw Gap.undescribed }
+        }
+        var told = told
+        for holder in holders where holder.tellsAll && contents[holder.place.node].hasItems && !holder.place.rect.isNull {
+            told[holder.place.pane, default: []].append(holder.place.rect)
         }
         // Also with something in it, if that is only a small part.
         let windows = panes.indices.filter { isExplained[$0] && panes[$0].isWindow }.map { (rect: panes[$0].frame, pane: $0) }
         for place in windows + pages where !place.rect.isNull && !panes[place.pane].isDesktop {
             try check()
             guard !Blankness(of: shown(place.rect, in: place.pane), told: told[place.pane] ?? []).isTooLarge(most: mostBlank) else { throw Gap.undescribed }
+        }
+        var held = told
+        for area in filled where contents[area.node].isShown && !area.rect.isNull { held[area.pane, default: []].append(area.rect) }
+        for place in windows {
+            try check()
+            let bare = Blankness(of: shown(place.rect, in: place.pane), told: held[place.pane] ?? [])
+            guard !bare.isTooLarge(most: mostBare) else { throw Gap.undescribed }
         }
     }
 

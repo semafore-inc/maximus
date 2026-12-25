@@ -7,6 +7,9 @@ struct Blankness {
     static let least: CGFloat = 40_000
     /// The largest share of what shows of a window that may be left over in one piece.
     static let most: CGFloat = 0.25
+    /// The same for what lies in nothing but the window itself: a side or a bar that the app draws without a word. An empty
+    /// margin mostly lies in a page or a group.
+    static let mostBare: CGFloat = 0.05
     /// Things stand this far apart without anything between them.
     static let space: CGFloat = 10
     /// The parts are laid on a grid of squares this wide.

@@ -123,10 +123,10 @@ final class MadeUpScreen: @unchecked Sendable {
             app: { Element(self.apps[$0] ?? FakeNode("AXApplication")) }, menuBarApp: { self.menuBarApp }, at: { self.hit($0, $1) })
     }
 
-    func read(hidden: Set<String> = [], seconds: TimeInterval = 5, mostBlank: CGFloat = Blankness.most, isStopped: @escaping () -> Bool = { false }) -> Result<[ListedControl], ControlReadingEnd.Gap> {
+    func read(hidden: Set<String> = [], seconds: TimeInterval = 5, mostBlank: CGFloat = Blankness.most, mostBare: CGFloat = Blankness.mostBare, isStopped: @escaping () -> Bool = { false }) -> Result<[ListedControl], ControlReadingEnd.Gap> {
         var search = ControlSearch(
             screen: screen, area: Self.area, hidden: hidden, own: Self.own, deadline: Date().addingTimeInterval(seconds), isStopped: isStopped)
-        search.mostBlank = mostBlank
+        (search.mostBlank, search.mostBare) = (mostBlank, mostBare)
         do { return .success(try search.run()) } catch { return .failure(error as? ControlReadingEnd.Gap ?? .silent) }
     }
 

@@ -68,6 +68,17 @@ struct ControlListTests {
         #expect(world.labels() == ["Out of the window"])
     }
 
+    /// It is in the window, but scrolled out of the part that shows.
+    @Test(arguments: ["AXScrollArea", "AXWebArea"]) func aTitleThatIsScrolledAwayIsNoName(_ role: String) {
+        let title = part("AXStaticText", 10, 150, 80, 20, nil, [kAXValueAttribute: "Scrolled away"])
+        let field = part("AXTextField", 10, 220, 80, 20, nil, [kAXTitleUIElementAttribute: Element(title), kAXPlaceholderValueAttribute: "Subject"])
+        let group = MadeUpScreen.part("AXGroup", CGRect(x: 0, y: 100, width: 400, height: 300), [title])
+        world.window(10, left, [MadeUpScreen.part(role, CGRect(x: 0, y: 200, width: 400, height: 200), [group, field])])
+        #expect(world.labels() == ["Subject"])
+        title.values[kAXPositionAttribute] = CGPoint(x: 10, y: 205)
+        #expect(world.labels() == ["Scrolled away"])
+    }
+
     /// The Dock shows a small picture of the window, and tells its whole title. The app can even be a hidden one.
     @Test func aMinimisedWindowHasNoTitle() throws {
         world.dock(["Mail", "Notes – my diary"], minimised: ["Notes – my diary"])
@@ -236,6 +247,34 @@ struct ControlListTests {
         world.pane(20, frame, layer: 3)
         world.window(10, frame, [button("Send", 10, 110)])
         #expect(world.gap == .undescribed, "\(world.labels() ?? [])")
+    }
+
+    /// An app can draw all of it, and tell macOS only what kind of thing it is.
+    @Test(arguments: ["AXTable", "AXOutline", "AXList", "AXGrid", "AXBrowser", "AXToolbar", "AXMenuBar", "AXHeading"])
+    func aListOrBarWithoutAnythingInItMeansNoList(_ role: String) {
+        let empty = part(role, 0, 200, 300, 60)
+        world.window(10, left, [button("Send", 10, 110), empty])
+        #expect(world.gap == .undescribed)
+        // What takes no place, cannot be seen, or only names a column tells nothing either.
+        empty.values[kAXChildrenAttribute] = [part("AXColumn", 0, 200, 300, 60), part("AXGroup", 10, 210, 0, 0), part("AXGroup", 10, 2000)].map(Element.init)
+        #expect(world.gap == .undescribed)
+        empty.can = [kAXPressAction]
+        #expect(world.gap == .undescribed, "one place to press says nothing about the rest")
+        empty.values[kAXChildrenAttribute] = [Element(button("Row", 10, 210))]
+        empty.can = []
+        #expect(world.labels() == ["Send", "Row"])
+    }
+
+    @Test func aSmallEmptyBarAndAHeadingWithAName() {
+        world.window(10, left, [button("Send", 10, 110), part("AXToolbar", 0, 200, 300, 20), part("AXHeading", 0, 300, 300, 60, "News")])
+        #expect(world.labels() == ["Send"])
+    }
+
+    /// The things inside have no place of their own, but what is in them has.
+    @Test func whatIsDeeperInsideCountsToo() {
+        let group = MadeUpScreen.part("AXGroup", nil, [button("Row", 10, 210)])
+        world.window(10, left, [MadeUpScreen.part("AXList", CGRect(x: 0, y: 200, width: 300, height: 200), [group])])
+        #expect(world.labels() == ["Row"])
     }
 
     @Test func aWindowThatMovesMeansNoList() {

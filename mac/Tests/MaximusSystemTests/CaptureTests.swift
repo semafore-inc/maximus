@@ -1,6 +1,7 @@
 import CoreMedia
 import CoreVideo
 import Foundation
+import MaximusDemo
 import MaximusKit
 import ScreenCaptureKit
 import Testing
@@ -105,6 +106,28 @@ struct CaptureTests {
         #expect(CaptureFailure("It ended", CocoaError(.featureUnsupported)).kind == .passing)
         // The same number from somebody else means something else.
         #expect(CaptureFailure("It ended", NSError(domain: "example", code: SCStreamError.Code.userStopped.rawValue)).kind == .passing)
+    }
+
+    /// Nothing is captured: the picture is made here, and there is no stream to refresh.
+    @MainActor @Test func aPictureThatIsHeldBackIsReported() throws {
+        let capture = ScreenCapture { [] }
+        var (given, missing) = (0, 0)
+        capture.onFrame = { _ in given += 1 }
+        capture.onMissing = { missing += 1 }
+        capture.received(try #require(FakeScreen.picture(shade: 0.5)), [], 5, 0)
+        #expect(given == 0 && missing == 1, "nothing is left out yet, so not even the first may go")
+        capture.received(try #require(FakeScreen.picture(shade: 0.5)), [], 5, 7)
+        #expect(missing == 1, "from another stream")
+    }
+
+    @MainActor @Test func aPictureThatCannotBeMadeIsReported() async throws {
+        let seen = Seen()
+        let receiver = Receiver { _, _, _ in } failed: { seen.problems.append($0.reason) } missed: { seen.problems.append("missed") }
+        receiver.receive(try sample(.idle, pixels: false))
+        receiver.receive(try sample(.complete, pixels: false))
+        receiver.stopped(CocoaError(.featureUnsupported))
+        for _ in 0..<100 where seen.problems.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(seen.problems.filter { $0 == "missed" }.count == 1)
     }
 
     @MainActor @Test func onlyCompletePicturesArePassedOn() async throws {

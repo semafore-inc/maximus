@@ -179,6 +179,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         link.onEvent = { [weak self] in self?.receive($0) }
         screen.onFrame = { [weak self] in self?.receive($0) }
         screen.onFailure = { [weak self] in self?.captureFailed($0) }
+        // The last picture is not the newest any more, and a list would tell places that it does not show.
+        screen.onMissing = { [weak self] in self?.lists?.forget() }
         mic.onSamples = { [weak self] in self?.receive(samples: $0) }
         mic.onFailure = { [weak self] in self?.microphoneFailed($0) }
         mic.onGap = { [weak self] in

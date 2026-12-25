@@ -44,8 +44,18 @@ public struct CaptureFailure: Equatable, Sendable {
 @MainActor public protocol ScreenCapturing: AnyObject {
     var onFrame: ((CapturedFrame) -> Void)? { get set }
     var onFailure: ((CaptureFailure) -> Void)? { get set }
+    /// The screen changed, and no picture of that comes: it was held back or could not be made.
+    var onMissing: (() -> Void)? { get set }
     func start()
     func stop()
+}
+
+extension ScreenCapturing {
+    /// For one that gives every picture it takes.
+    public var onMissing: (() -> Void)? {
+        get { nil }
+        set {}
+    }
 }
 
 @MainActor public protocol MicrophoneCapturing: AnyObject {

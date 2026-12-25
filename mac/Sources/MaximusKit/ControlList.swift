@@ -64,6 +64,8 @@ public enum ControlReadingEnd: Sendable, Equatable {
     private let onList: @MainActor (_ frame: Int, [ListedControl]) -> Void
     private var isOn = false
     private var isHeld = false
+    /// How many steps there were, so that a reading knows if one came into it.
+    private var steps = 0
     private var pictures: [Picture] = []
     private var last: ControlList?
     /// The newest picture that a list was read for, whatever came of it.
@@ -97,8 +99,11 @@ public enum ControlReadingEnd: Sendable, Equatable {
     func hold(_ on: Bool) {
         guard on != isHeld else { return }
         isHeld = on
-        if on, isReading { lister.stop() }
-        if !on { look() }
+        guard on else { return look() }
+        steps += 1
+        // The step may move everything, so a list from before it says nothing about a picture from after it.
+        last = nil
+        if isReading { lister.stop() }
     }
 
     func received(_ number: Int, display: Int, takenAt: UInt64?) {
@@ -123,11 +128,12 @@ public enum ControlReadingEnd: Sendable, Equatable {
         began = now
         isReading = true
         tried = newest.number
-        let mine = turn
+        let (mine, before) = (turn, steps)
         lister.list(display: newest.display) { [weak self] end in
             guard let self else { return }
             isReading = false
-            if turn == mine { ended(end) }
+            // It may have been over just before it could be stopped.
+            if turn == mine { ended(steps == before ? end : .none(.stopped)) }
             look()
         }
     }

@@ -115,6 +115,12 @@ struct ControlCountTests {
             all.can = [kAXPressAction]
             return [bar(["Back"]), page(0, 80, 800, 850, [all])]
         },
+        Scene(name: "side that only says that it is a list", tellsAll: false, isListed: false) { [part("AXOutline", 0, 30, 180, 900), part("AXTextArea", 180, 30, 620, 900, "Letter")] },
+        Scene(name: "grid that only names its columns", tellsAll: false, isListed: false) {
+            let columns = part("AXGroup", 0, 80, 800, 24, nil, [part("AXButton", 0, 80, 400, 24, "Name"), part("AXButton", 400, 80, 400, 24, "Size")])
+            return [bar(["Back"]), part("AXTable", 0, 80, 800, 850, nil, [columns], [kAXHeaderAttribute: Element(columns)])]
+        },
+        Scene(name: "bar that only says that it is one", tellsAll: false, isListed: false) { [part("AXToolbar", 0, 30, 800, 60), part("AXTextArea", 0, 90, 800, 840, "Letter")] },
         Scene(name: "drawing app", tellsAll: false, isListed: false) { [bar(["Pen"]), part("AXGroup", 0, 80, 800, 850, "Canvas")] },
         Scene(name: "page that is one picture", tellsAll: false, isListed: false) { [bar(["Back"]), page(0, 80, 800, 850, [part("AXImage", 0, 80, 800, 850)])] },
         Scene(name: "app that tells nothing", tellsAll: false, isListed: false) { [part("AXGroup", 0, 30, 800, 900)] },
@@ -127,6 +133,18 @@ struct ControlCountTests {
             hung.silent = [kAXChildrenAttribute]
             return [bar(["Save"]), hung]
         },
+    ]
+
+    /// A part of the window is drawn, and nothing at all says so.
+    private static let strips = [
+        Scene(name: "drawn side, 200 wide", tellsAll: false, isListed: false) { [part("AXTextArea", 0, 30, 600, 900, "Letter")] },
+        Scene(name: "drawn side, 150 wide", tellsAll: false, isListed: false) { [part("AXTextArea", 150, 30, 650, 900, "Letter")] },
+        Scene(name: "drawn side, 100 wide", tellsAll: false, isListed: false) { [part("AXTextArea", 100, 30, 700, 900, "Letter")] },
+        Scene(name: "drawn side below a bar, 150 wide", tellsAll: false, isListed: false) { [bar(["Back"]), part("AXTextArea", 150, 80, 650, 850, "Letter")] },
+        Scene(name: "drawn strip below, 150 high", tellsAll: false, isListed: false) { [part("AXTextArea", 0, 30, 800, 750, "Letter")] },
+        Scene(name: "drawn strip below, 100 high", tellsAll: false, isListed: false) { [part("AXTextArea", 0, 30, 800, 800, "Letter")] },
+        Scene(name: "drawn bar, 60 high", tellsAll: false, isListed: false) { [part("AXTextArea", 0, 90, 800, 840, "Letter")] },
+        Scene(name: "drawn tabs, 40 high", tellsAll: false, isListed: false) { [bar(["Back"]), part("AXTextArea", 0, 120, 800, 810, "Letter")] },
     ]
 
     private static func screen(_ scene: Scene) -> MadeUpScreen {
@@ -168,12 +186,23 @@ struct ControlCountTests {
     /// What a smaller or larger limit would do.
     @Test func theLimitIsWhereItCostsLeast() {
         for limit in [0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.5, 1.0] {
-            func count(_ scenes: [Scene]) -> [String] { scenes.filter { (try? Self.screen($0).read(mostBlank: limit).get()) != nil }.map(\.name) }
+            func count(_ scenes: [Scene]) -> [String] { scenes.filter { (try? Self.screen($0).read(mostBlank: limit, mostBare: 1).get()) != nil }.map(\.name) }
             let (whole, wrong) = (count(Self.honest), count(Self.gaps))
             print("Limit \(limit): \(whole.count) of \(Self.honest.count) honest windows, \(wrong.count) of \(Self.gaps.count) others \(wrong)")
             if limit >= 0.99 { #expect(whole.count == Self.honest.count) }
             if limit <= Blankness.most { #expect(wrong.isEmpty) }
             if limit == Blankness.most { #expect(whole.count == 10 && Self.honest.count == 17, "the README has these numbers") }
+        }
+    }
+
+    /// What lies in the bare window has a limit of its own, which costs none of the honest windows.
+    @Test func drawnStripsAreNoticed() {
+        for limit in [0.03, Blankness.mostBare, 0.08, 0.15, 1] {
+            func count(_ scenes: [Scene]) -> [String] { scenes.filter { (try? Self.screen($0).read(mostBare: limit).get()) != nil }.map(\.name) }
+            let (whole, wrong) = (count(Self.honest), count(Self.strips))
+            print("Bare limit \(limit): \(whole.count) of \(Self.honest.count) honest windows, \(wrong.count) of \(Self.strips.count) strips \(wrong)")
+            if limit == Blankness.mostBare { #expect(whole.count == 10 && wrong == ["drawn tabs, 40 high"], "the README has these numbers") }
+            if limit == 1 { #expect(whole.count == 10 && wrong.count == Self.strips.count) }
         }
     }
 }
