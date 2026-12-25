@@ -24,6 +24,8 @@ struct Pane: Equatable, Sendable {
     var isMenuBar: Bool { isSystem && layer == Self.menuBarLayer }
     var isDock: Bool { bundle == Self.dock && layer == Self.dockLayer }
     var isDesktop: Bool { bundle == Self.finder && layer < 0 }
+    /// Not a menu, which has nothing but its items, nor what macOS puts at the edges.
+    var isWindow: Bool { !isSystem && !isDock && !isBackground && !isDesktop && ![Self.menuLayer, Self.statusLayer].contains(layer) }
     var isBackground: Bool { layer < 0 && (isSystem || bundle.map(Self.backgrounds.contains) ?? false) }
 
     /// Front to back. Nothing if macOS did not say.
@@ -69,6 +71,9 @@ extension CGRect {
             CGRect(x: common.maxX, y: common.minY, width: maxX - common.maxX, height: common.height),
         ].filter { $0.width > 0 && $0.height > 0 }
     }
+
+    /// Everything that is compared with NaN is false, and nothing useful comes of it.
+    var isNumber: Bool { [origin.x, origin.y, width, height].allSatisfy(\.isFinite) }
 
     var middle: CGPoint { CGPoint(x: midX, y: midY) }
     var area: CGFloat { width * height }

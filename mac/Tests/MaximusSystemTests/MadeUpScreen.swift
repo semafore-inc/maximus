@@ -27,9 +27,11 @@ final class MadeUpScreen: @unchecked Sendable {
     /// Each new one lies behind those before.
     @discardableResult func window(
         _ process: pid_t, _ frame: CGRect, _ parts: [FakeNode], bundle: String = "com.example.app", layer: Int = 0, top role: String = "AXWindow",
-        isListed: Bool = true
+        isListed: Bool = true, isFull: Bool = true
     ) -> FakeNode {
-        let top = Self.part(role, frame, parts)
+        // Words all over the window, behind everything else, unless the test is about what an app does not say.
+        let words = Self.part("AXStaticText", frame, [], [kAXValueAttribute: "Words"])
+        let top = Self.part(role, frame, (isFull ? [words] : []) + parts)
         own(top, Self.owner(process, bundle))
         let app = apps[process] ?? FakeNode("AXApplication", app: Self.owner(process, bundle))
         apps[process] = app
@@ -56,9 +58,9 @@ final class MadeUpScreen: @unchecked Sendable {
         menuBarApp = process
     }
 
-    func dock(_ names: [String]) {
+    func dock(_ names: [String], minimised: Set<String> = []) {
         let strip = CGRect(x: 300, y: 940, width: 60 * CGFloat(names.count), height: 60)
-        let items = names.enumerated().map { Self.part("AXDockItem", CGRect(x: 300 + 60 * $0, y: 940, width: 60, height: 60), name: $1) }
+        let items = names.enumerated().map { Self.part("AXDockItem", CGRect(x: 300 + 60 * $0, y: 940, width: 60, height: 60), name: $1, [kAXSubroleAttribute: minimised.contains($1) ? "AXMinimizedWindowDockItem" : "AXApplicationDockItem"]) }
         let list = Self.part("AXList", strip, items)
         let app = FakeNode("AXApplication", app: Self.owner(2, Pane.dock))
         own(list, Self.owner(2, Pane.dock))
@@ -121,9 +123,10 @@ final class MadeUpScreen: @unchecked Sendable {
             app: { Element(self.apps[$0] ?? FakeNode("AXApplication")) }, menuBarApp: { self.menuBarApp }, at: { self.hit($0, $1) })
     }
 
-    func read(hidden: Set<String> = [], seconds: TimeInterval = 5, isStopped: @escaping () -> Bool = { false }) -> Result<[ListedControl], ControlReadingEnd.Gap> {
+    func read(hidden: Set<String> = [], seconds: TimeInterval = 5, mostBlank: CGFloat = Blankness.most, isStopped: @escaping () -> Bool = { false }) -> Result<[ListedControl], ControlReadingEnd.Gap> {
         var search = ControlSearch(
             screen: screen, area: Self.area, hidden: hidden, own: Self.own, deadline: Date().addingTimeInterval(seconds), isStopped: isStopped)
+        search.mostBlank = mostBlank
         do { return .success(try search.run()) } catch { return .failure(error as? ControlReadingEnd.Gap ?? .silent) }
     }
 

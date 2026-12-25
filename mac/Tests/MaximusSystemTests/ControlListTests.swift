@@ -49,6 +49,32 @@ struct ControlListTests {
         #expect(world.labels() == ["Priya", "Opens the archive"])
     }
 
+    /// What the picture does not show stays on the Mac, also as the name of something that it does show.
+    @Test func wordsThatDoNotShowAreNoName() {
+        func words(_ text: String, _ y: CGFloat) -> FakeNode { part("AXStaticText", 10, y, 80, 20, nil, [kAXValueAttribute: text]) }
+        let card = MadeUpScreen.part("AXButton", CGRect(x: 0, y: 150, width: 400, height: 250), [words("Scrolled away", 150), words("Shown", 220)])
+        let half = MadeUpScreen.part("AXButton", CGRect(x: 0, y: 450, width: 400, height: 100), [words("Covered", 520)])
+        let nowhere = MadeUpScreen.part("AXButton", CGRect(x: 200, y: 110, width: 80, height: 20), [MadeUpScreen.part("AXStaticText", nil, [], [kAXValueAttribute: "Nowhere"])])
+        world.window(11, CGRect(x: 0, y: 500, width: 500, height: 100), [button("Front", 10, 550)])
+        world.window(10, left, [MadeUpScreen.part("AXScrollArea", CGRect(x: 0, y: 200, width: 400, height: 200), [card]), half, nowhere])
+        #expect(world.labels() == ["Front", "Shown", "", ""])
+    }
+
+    @Test func aTitleThatDoesNotShowIsNoName() {
+        let title = part("AXStaticText", 10, 900, 80, 20, nil, [kAXValueAttribute: "Out of the window"])
+        world.window(10, left, [part("AXTextField", 10, 200, 80, 20, nil, [kAXTitleUIElementAttribute: Element(title), kAXPlaceholderValueAttribute: "Subject"]), title])
+        #expect(world.labels() == ["Subject"])
+        title.values[kAXPositionAttribute] = CGPoint(x: 10, y: 180)
+        #expect(world.labels() == ["Out of the window"])
+    }
+
+    /// The Dock shows a small picture of the window, and tells its whole title. The app can even be a hidden one.
+    @Test func aMinimisedWindowHasNoTitle() throws {
+        world.dock(["Mail", "Notes – my diary"], minimised: ["Notes – my diary"])
+        world.desktop([])
+        #expect(try world.read().get().map(\.label) == ["Mail", "Minimized window"])
+    }
+
     @Test func wordsThatCanBePressedAreAControl() {
         let words = part("AXStaticText", 10, 110, 80, 20, nil, [kAXValueAttribute: "More"])
         words.can = [kAXPressAction]
@@ -156,6 +182,9 @@ struct ControlListTests {
     @Test func aControlWithoutAPlaceMeansNoList() {
         world.window(10, left, [button("Send", 10, 110), MadeUpScreen.part("AXButton", nil, name: "Somewhere")])
         #expect(world.gap == .silent)
+        let other = MadeUpScreen()
+        other.window(10, left, [button("Send", 10, 110), part("AXButton", .nan, 110, .nan, .infinity, "Somewhere")])
+        #expect(other.gap == .silent)
     }
 
     @Test(arguments: ["AXGroup", "AXImage", "AXCanvas", "AXUnknown", "AXWebArea"]) func aDrawingAreaMeansNoList(_ role: String) {
@@ -198,6 +227,15 @@ struct ControlListTests {
         world.pane(20, MadeUpScreen.area, layer: 3)
         world.panes = [world.panes[2], world.panes[1]]
         #expect(world.gap == .undescribed)
+    }
+
+    /// What answers in its middle is the window behind it, and that one hides nothing.
+    @Test(arguments: [CGRect(x: 0, y: 0, width: 1000, height: 1000), CGRect(x: 0, y: 100, width: 500, height: 500)]) func aWindowThatOnlyLooksLikeTheOneBehindItMeansNoList(_ frame: CGRect) {
+        // Its app is read because of this one.
+        world.window(10, CGRect(x: 600, y: 700, width: 100, height: 100), [button("Small", 610, 710)], layer: 5)
+        world.pane(20, frame, layer: 3)
+        world.window(10, frame, [button("Send", 10, 110)])
+        #expect(world.gap == .undescribed, "\(world.labels() ?? [])")
     }
 
     @Test func aWindowThatMovesMeansNoList() {

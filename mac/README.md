@@ -202,8 +202,9 @@ has the rules, and the core keeps them. This is what the app adds:
   connections that Maximus ends itself: see "Stop always arrives" below.
 - **The names of the controls** go to a server that asks for them, only while you have a request open, and only as a complete list for one
   picture. Maximus reads them through Accessibility at most twice a second, away from the main thread, and stops for every step. If an app
-  does not answer, shows a large area that it says nothing about, or a window moves, there is no list for that picture. The same goes for a
-  picture with a password field. What a field holds is never read as a name: if the two share all their words, the control has no name. A hidden
+  does not answer, a window moves, or an app says nothing about more than a quarter of a window or page in one piece, there is no list for that
+  picture. The same goes for a picture with a password field. Words count as a name only where they show, and a minimized window in the Dock
+  is only called "Minimized window". What a field holds is never read as a name: if the two share all their words, the control has no name. A hidden
   app and Maximus's own windows are in no list. Nothing of it is written to a disk or a log.
 - **Dropping.** Stop, hiding an app, a password field, the end of a request and a screen that can no longer be read drop the picture that waits. Stop and a password field also drop
   sound. Whatever only waits is taken back, also from the client library, and the connection stays. What is already on its way to the
@@ -427,9 +428,11 @@ without a mouse.
 - A shortcut is only pressed if one key on your keyboard layout gives that letter.
 - Text size is chosen in Settings. It does not follow the text size in System Settings.
 - Escape twice in another app is only noticed with the Accessibility permission. Stop in the bar always works.
-- How often the list of the controls is complete in real apps is not known. On 12 made-up screens it was for 6, and the other 6 were made so that
-  it must not be. A small thing that an app draws and does not describe cannot be noticed, nor one large picture that has a name. A window
-  that can be seen through is only noticed if its middle lets a press through. "Count the controls" measures the rest.
+- How often the list of the controls is complete in real apps is not known. "Count the controls" measures it. On made-up screens there is a list for 10
+  of 17 windows whose app tells everything, and for none of 12 others. The 7 are lost because an empty margin looks the same through
+  Accessibility as something that an app draws itself: a mail of two lines, a form with two fields, a short page of settings.
+  A drawing without a word that takes less than a quarter of its window cannot be noticed, nor one large picture that has a name. A window that can be
+  seen through is only noticed if its middle lets a press through.
 - Scrolling, dragging and shortcuts in real apps cannot be tried by hand yet, because "Try each part" has no
   button for them. They have only been tested without sending anything.
 - macOS ties permissions to one exact build, so it may ask again after a rebuild.

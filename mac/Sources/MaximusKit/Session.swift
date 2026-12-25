@@ -347,6 +347,11 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         if !on { problem = nil }
         // Whoever pauses does not wait for a server either, and nothing that waited for it may begin later.
         if on, case .waiting(let wait) = linkState, wait.isForAll { stop() }
+        if on {
+            // The core drops what was typed. It does not know of words that were said before there was a connection.
+            (askedAt, hasTalked) = (nil, false)
+            if bar == .offline, early?.isSpeech == true { hush() }
+        }
         if knowsScreen { note(on ? "The pictures of your screen are paused" : "The pictures of your screen go on") }
         tellScreen()
     }

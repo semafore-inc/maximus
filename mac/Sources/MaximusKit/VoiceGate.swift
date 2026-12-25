@@ -9,7 +9,7 @@ struct EarlyWords {
     static let before = 3_200
 
     private(set) var samples: [Float] = []
-    private var isSpeech = false
+    private(set) var isSpeech = false
 
     /// Says no if there are too many.
     mutating func keep(_ new: [Float], isSpeech: Bool) -> Bool {
