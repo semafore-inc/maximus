@@ -72,8 +72,11 @@ class Stage:
     @property
     def waits_for_words(self) -> bool:
         """Whether the server has asked for something, and only the person's words can go on from there."""
-        news = [e.data["message"] for e in self.trace.events("task")]
-        asks = bool(news) and isinstance(news[-1], dict) and news[-1].get("state") == "asking"
+        news = [m for e in self.trace.events("task") if isinstance(m := e.data["message"], dict)]
+        # `ignored` ends only its own request. What the server asked about an earlier one still stands.
+        ignored = {m.get("ask") for m in news if m.get("state") == "ignored"}
+        left = [m for m in news if m.get("ask") not in ignored]
+        asks = bool(left) and left[-1].get("state") == "asking"
         return asks and self.mac.capturing and self.mac.question is None and not self.unanswered()
 
     async def finished_with(self, words: str, seconds: float = 25.0) -> int:

@@ -192,6 +192,10 @@ class Mac:
             self.state = state
             self._show_soon(self.options.show)
 
+    def show_again(self) -> None:
+        """Another picture, because something moved that has nothing to do with the work."""
+        self._show_soon(0.0)
+
     def _capture(self, on: bool) -> None:
         self.capturing = on
         if on:
