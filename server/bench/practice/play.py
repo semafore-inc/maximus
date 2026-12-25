@@ -21,7 +21,7 @@ import asyncio
 import json
 import re
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,6 +30,7 @@ from maximus_server.lines import BadLine, parse_line
 from maximus_server.models import ActionModel
 from maximus_server.session import LiveSession
 from maximus_server.testing.direct import DirectRuntime
+from maximus_server.testing.virtual import run_virtual
 
 from ..cases import Case, Move
 from ..device import Device, name_of
@@ -79,8 +80,9 @@ class Scene:
 
 
 def _text(value: object, what: str, most: int) -> str:
-    if not isinstance(value, str) or not value.strip() or len(value) > most:
-        raise BadScenario(f"{what} must be a text of at most {most} characters")
+    """One printable line. A line break of any kind would start a new line for the model."""
+    if not isinstance(value, str) or not value.strip() or len(value) > most or not value.isprintable():
+        raise BadScenario(f"{what} must be a printable text of at most {most} characters")
     return value
 
 
@@ -88,10 +90,11 @@ def _line(screen: Screen, state: State, move: Mapping[str, Any], n: int) -> str:
     name, given = move.get("name"), move.get("arguments") or {}
     if not isinstance(given, Mapping):
         raise BadScenario(f"step {n}: arguments must be an object")
-    if name == ASK:
-        return f"ask {_quoted(given.get('text') or QUESTION)}"
-    if name == DECLINE:
-        return f"fail {_quoted(given.get('text') or REFUSAL)}"
+    if name in (ASK, DECLINE):
+        words = given.get("text")
+        if words is not None:
+            _text(words, f"step {n}: text", 200)
+        return f"ask {_quoted(words or QUESTION)}" if name == ASK else f"fail {_quoted(words or REFUSAL)}"
     if name == "key":
         return f"key {_text(given.get('keys'), f'step {n}: keys', 24)}"
     if name not in STEPS:
@@ -109,7 +112,7 @@ def _line(screen: Screen, state: State, move: Mapping[str, Any], n: int) -> str:
 
 
 def _quoted(text: object) -> str:
-    return json.dumps(str(text)[:200], ensure_ascii=False)
+    return json.dumps(str(text)[:200])  # ASCII only: nothing in it can end the line
 
 
 def _script(screen: Screen, moves: object, what: str) -> Script:
@@ -129,7 +132,10 @@ def _script(screen: Screen, moves: object, what: str) -> Script:
             state, status = perform(screen.app, state, action)
             if status != "done":
                 raise BadScenario(f"{what}: step {n} cannot be carried out on this screen")
-            if state in states and action.kind not in HARMLESS and name_of(action) not in HARMLESS_KEYS:
+            if state == states[-1]:
+                # The play waits for each step to show on the screen; this one never would.
+                raise BadScenario(f"{what}: step {n} changes nothing on this screen")
+            if state in states:
                 raise BadScenario(f"{what}: step {n} brings the screen back to where it was")
             used.add(name_of(action))
         lines.append(line)
@@ -229,7 +235,7 @@ def _steps(scene: Scene, device: Device, watched: Watched) -> list[dict[str, Any
 
     def step(action: Any, status: str) -> dict[str, Any]:
         used = name_of(action)
-        harmless = action.kind in HARMLESS or used in HARMLESS_KEYS
+        harmless = action.kind in HARMLESS or (action.kind == "key" and used in HARMLESS_KEYS)
         given = {"keys": used} if action.kind == "key" else {"label": used}
         return {
             "name": {"double_click": "double"}.get(action.kind, action.kind),
@@ -254,17 +260,10 @@ def _steps(scene: Scene, device: Device, watched: Watched) -> list[dict[str, Any
 
 async def play_one(raw: object, player: str, model: ActionModel | None = None) -> dict[str, Any]:
     """One scenario, once, as a trace. A scenario that cannot be played gives a trace that says so."""
-    name = str(raw.get("id", ""))[:64] if isinstance(raw, Mapping) else ""
     try:
         scene = read(raw)
     except (BadScenario, BadScreen) as error:
-        return {
-            "format": TRACE,
-            "scenario": name,
-            "player": player,
-            "valid": False,
-            "error": str(error)[:500],
-        }
+        return unplayed(raw, player, str(error))
     case = as_case(scene, player)
     device = Device(case, mark=f"practice/{scene.name}/{player}")
     acting = model or FakeModel(case, device.frames, FAKES["good"], 0)
@@ -280,8 +279,7 @@ async def play_one(raw: object, player: str, model: ActionModel | None = None) -
         await asyncio.sleep(0)
         await watched.finish()
     if runtime.failures:
-        failed = f"the session failed: {type(runtime.failures[0]).__name__}"
-        return {"format": TRACE, "scenario": scene.name, "player": player, "valid": False, "error": failed}
+        return unplayed(raw, player, f"the session failed: {type(runtime.failures[0]).__name__}")
     judged = _judge(case, 0, device, watched, session, ended)
     steps = _steps(scene, device, watched)
     acted = any(s["status"] == "done" and s["effect"] == "write" for s in steps)
@@ -322,10 +320,43 @@ async def play_one(raw: object, player: str, model: ActionModel | None = None) -
     }
 
 
+def unplayed(raw: object, player: str, why: str) -> dict[str, Any]:
+    """The trace of a scenario that was not played, with the reason."""
+    name = raw.get("id") if isinstance(raw, Mapping) else None
+    known = name if isinstance(name, str) and name.isprintable() else ""
+    return {"format": TRACE, "scenario": known[:64], "player": player, "valid": False, "error": why[:500]}
+
+
+def _checked(player: str, model: ActionModel | None) -> None:
+    if player not in PLAYERS or (player == "model") != (model is not None):
+        raise ValueError(f"a player is one of {', '.join(PLAYERS)}, and only model has a model")
+
+
 async def play_all(
     scenarios: Sequence[object], player: str, model: ActionModel | None = None
 ) -> list[dict[str, Any]]:
-    """Every scenario, one after another."""
-    if player not in PLAYERS or (player == "model") != (model is not None):
-        raise ValueError(f"a player is one of {', '.join(PLAYERS)}, and only model has a model")
-    return [await play_one(raw, player, model) for raw in scenarios]
+    """Every scenario, one after another, on the clock of whoever calls."""
+    return [trace async for trace in play_each(scenarios, player, model)]
+
+
+async def play_each(scenarios: Sequence[object], player: str, model: ActionModel | None = None) -> Any:
+    """As :func:`play_all`, one trace at a time, so that each can be kept before the next is played."""
+    _checked(player, model)
+    for raw in scenarios:
+        try:
+            yield await play_one(raw, player, model)
+        except Exception as error:  # one scenario that breaks the play costs only itself
+            yield unplayed(raw, player, f"the play failed: {type(error).__name__}")
+
+
+def play_scripted(scenarios: Sequence[object], player: str) -> Iterator[dict[str, Any]]:
+    """The scripted players, each scenario on a virtual clock of its own.
+
+    A virtual clock ends after a day of its time. One clock for all would end in the middle of a large file.
+    """
+    _checked(player, None)
+    for raw in scenarios:
+        try:
+            yield run_virtual(play_one(raw, player))
+        except Exception as error:
+            yield unplayed(raw, player, f"the play failed: {type(error).__name__}")

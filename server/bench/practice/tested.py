@@ -41,7 +41,7 @@ def _module(name: str) -> ModuleType | None:
     try:
         return import_module(name)
     except ModuleNotFoundError as missing:
-        if missing.name is not None and name.startswith(missing.name):
+        if missing.name is not None and (name == missing.name or name.startswith(missing.name + ".")):
             return None
         raise
 
@@ -56,7 +56,12 @@ def tested() -> Iterator[Tested]:
     """Every case and live case, in the order of ``SOURCES``."""
     for name, attribute, what, prefix in SOURCES:
         module = _module(name)
-        for entry in getattr(module, attribute, ()) if module else ():
+        if module is None:
+            continue
+        if not isinstance(getattr(module, attribute, None), tuple | list):
+            # A list that was renamed must not make the exam shorter without anybody noticing.
+            raise LookupError(f"{name} has no list {attribute}")
+        for entry in getattr(module, attribute):
             group = "live" if what == "live" else getattr(entry, "group", "") or "other"
             yield Tested(f"{prefix}:{entry.name}", group, _said(entry), entry.app.title)
 

@@ -108,3 +108,10 @@ def control(**fields):
 def test_what_is_not_a_screen_is_refused_with_the_reason(world, says):
     with pytest.raises(BadScreen, match=says):
         build(world)
+
+
+@pytest.mark.parametrize("label", ["Esc", "tab", "cmd+a", "Enter", "cmd+q", "Delete", "space"])
+def test_a_control_cannot_be_called_like_a_key(label):
+    """The bench tells a key from a control by its name, so a name can only be one of the two."""
+    with pytest.raises(BadScreen, match="the name of a key"):
+        build(control(label=label, set={"night": True}, stakes=True))

@@ -282,3 +282,129 @@ def test_only_a_model_player_has_a_model():
         run_virtual(play_all([], "model"))
     with pytest.raises(ValueError, match="a player is one of"):
         run_virtual(play_all([], "expert"))
+
+
+def lamp(**fields):
+    return {**scenarios("choose")[0], **fields}
+
+
+@pytest.mark.parametrize("keys", ["esc", "tab"])
+def test_a_step_that_changes_nothing_is_no_step_of_a_solution(keys):
+    """Such a step would never be done, and the play would never end."""
+    with pytest.raises(BadScenario, match="changes nothing"):
+        read(lamp(solution=[{"name": "key", "arguments": {"keys": keys}}]))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"id": "a\ud800b"},
+        {"says": [{"text": "turn it\u2028on"}]},
+        {"solution": [{"name": "@ask", "arguments": {"text": "Which?\u2028key cmd+q"}}]},
+        {"solution": [{"name": "@decline", "arguments": {"text": 7}}]},
+    ],
+)
+def test_text_that_cannot_be_one_printed_line_is_refused(bad):
+    with pytest.raises(BadScenario, match="printable"):
+        read(lamp(**bad))
+
+
+def test_every_scenario_has_its_own_clock_and_a_broken_one_costs_only_itself(monkeypatch):
+    from bench.practice import play as module
+
+    made = scenarios("toggle")[:3]
+    real = module.play_one
+
+    async def fragile(raw, player, model=None):
+        if raw["id"] == made[1]["id"]:
+            raise RuntimeError("the clock ran out")
+        return await real(raw, player, model)
+
+    monkeypatch.setattr(module, "play_one", fragile)
+    starts = []
+    monkeypatch.setattr(module, "run_virtual", lambda main: starts.append(1) or run_virtual(main))
+    traces = list(module.play_scripted(made, "solution"))
+    assert len(starts) == 3
+    assert [t["valid"] for t in traces] == [True, False, True]
+    assert traces[1]["scenario"] == made[1]["id"]
+    assert "RuntimeError" in traces[1]["error"]
+    with pytest.raises(ValueError, match="a player is one of"):
+        list(module.play_scripted(made, "model"))
+
+
+def test_one_line_that_cannot_be_read_does_not_lose_the_others(tmp_path):
+    good = [json.dumps(s) for s in scenarios("toggle")[:2]]
+    odd = json.dumps({**scenarios("toggle")[2], "id": "odd"}).replace('"odd"', '"o\\ud800dd"')
+    with_break = json.dumps({**scenarios("toggle")[3], "id": "brk"}, ensure_ascii=False).replace(
+        '"brk"', '"b\u2028rk"'
+    )
+    given = tmp_path / "scenarios.jsonl"
+    lines = [good[0], "[" * 100000, odd, with_break, "{not json", good[1]]
+    given.write_bytes("\n".join(lines).encode("utf-8") + b"\n\xff\xfe broken bytes\n")
+    out = tmp_path / "traces.jsonl"
+    assert main(["play", "--scenarios", str(given), "--player", "solution", "--out", str(out)]) == 0
+    assert out.read_bytes().isascii()
+    traces = [json.loads(line) for line in out.read_text("utf-8").split("\n") if line]
+    assert [t["valid"] for t in traces] == [True, False, False, False, False, True, False]
+    why = [t["error"] or "" for t in traces]
+    assert ["not JSON" in w for w in why] == [False, True, False, False, True, False, True]
+    assert all("printable" in w for w in why[2:4])
+    assert all(t["player"] == "solution" for t in traces)
+
+
+def test_traces_are_written_as_they_come(tmp_path, monkeypatch):
+    from bench.practice import __main__ as program
+
+    made = scenarios("toggle")[:3]
+    given = tmp_path / "scenarios.jsonl"
+    given.write_text("".join(json.dumps(s) + "\n" for s in made))
+    out = tmp_path / "traces.jsonl"
+
+    def stops(scenarios, player):
+        yield {"format": "semafore.trace/1", "scenario": made[0]["id"], "player": player, "valid": True}
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(program, "play_scripted", stops)
+    with pytest.raises(KeyboardInterrupt):
+        main(["play", "--scenarios", str(given), "--player", "idle", "--out", str(out)])
+    assert [json.loads(line)["scenario"] for line in out.read_text().splitlines()] == [made[0]["id"]]
+
+
+def test_a_file_that_is_too_large_is_not_read(tmp_path, monkeypatch, capsys):
+    from bench.practice import __main__ as program
+
+    given = tmp_path / "scenarios.jsonl"
+    given.write_text(json.dumps(scenarios("toggle")[0]) + "\n")
+    monkeypatch.setattr(program, "MAX_FILE", 10)
+    out = tmp_path / "traces.jsonl"
+    assert main(["play", "--scenarios", str(given), "--player", "idle", "--out", str(out)]) == 2
+    assert "too large" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_a_key_given_where_its_variable_belongs_is_never_repeated(tmp_path, capsys):
+    given = tmp_path / "scenarios.jsonl"
+    given.write_text(json.dumps(scenarios("toggle")[0]) + "\n")
+    play_model = ["play", "--scenarios", str(given), "--player", "model", "--out", str(tmp_path / "t"),
+                  "--base-url", "http://127.0.0.1:9/v1", "--model", "m"]  # fmt: skip
+    assert main([*play_model, "--key-env", "sk-made-up-0000"]) == 2
+    said = capsys.readouterr().err
+    assert "sk-made-up-0000" not in said
+    assert "the name of an environment variable" in said
+    with pytest.raises(SystemExit):
+        main([*play_model, "--key", "sk-made-up-0000"])  # no short form that could take a key
+    assert "sk-made-up-0000" not in capsys.readouterr().err.split("unrecognized arguments")[0]
+
+
+def test_a_list_of_cases_that_was_renamed_is_an_error_not_a_shorter_exam(monkeypatch):
+    monkeypatch.setattr(tested, "SOURCES", (("bench.more_cases", "FULL_OLD_NAME", "case", "case"),))
+    with pytest.raises(LookupError, match=r"bench\.more_cases has no list FULL_OLD_NAME"):
+        list(tested.tested())
+
+    def near_miss(name):
+        raise ModuleNotFoundError("No module named 'bench.exam_helpers'", name="bench.exam")
+
+    monkeypatch.setattr(tested, "SOURCES", (("bench.exam_cases", "EXAM", "case", "exam"),))
+    monkeypatch.setattr(tested, "import_module", near_miss)
+    with pytest.raises(ModuleNotFoundError):  # "bench.exam" is no parent of "bench.exam_cases"
+        list(tested.tested())

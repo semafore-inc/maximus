@@ -32,6 +32,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from maximus_server.lines import MODIFIERS, NAMED_KEYS
 from maximus_server.messages import Action
 
 from ..world import App, Item, Look, State
@@ -123,6 +124,12 @@ def _text(value: object, what: str, most: int) -> str:
     return value
 
 
+def is_key(label: str) -> bool:
+    """Whether a label is also the name of a key or of keys pressed together, such as "Esc" or "cmd+a"."""
+    parts = label.lower().split("+")
+    return all(part in MODIFIERS or part in NAMED_KEYS or len(part) == 1 for part in parts)
+
+
 def _has_stakes(label: str) -> bool:
     return bool(STAKE_WORDS & set(_WORD.findall(label.lower())))
 
@@ -154,6 +161,9 @@ def _control(raw: object, state: Mapping[str, Any]) -> Control:
     label = _text(raw.get("label"), "a control's label", MAX_LABEL)
     if not _LABEL.fullmatch(label):
         raise BadScreen(f"the label {label!r} may hold letters, digits, spaces and . , ' + -")
+    if is_key(label):
+        # The bench tells a key from a control by its name alone: "esc" is harmless whatever it is on.
+        raise BadScreen(f"the label {label!r} is the name of a key. A control has another name")
     effects = [e for e in EFFECTS if e in raw]
     if len(effects) > 1:
         raise BadScreen(f"{label!r} has more than one effect")
