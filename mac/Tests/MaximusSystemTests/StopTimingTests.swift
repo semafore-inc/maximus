@@ -50,7 +50,7 @@ private final class TimedEvents: EventPosting, @unchecked Sendable {
 
 @MainActor private final class NoScreen: ScreenCapturing {
     var onFrame: ((CapturedFrame) -> Void)?
-    var onFailure: ((String) -> Void)?
+    var onFailure: ((CaptureFailure) -> Void)?
     func start() {}
     func stop() {}
 }

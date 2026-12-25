@@ -279,12 +279,164 @@ import Testing
     /// macOS has a button of its own for this, so it must not begin again by itself.
     @Test func afterAFailureThePersonStartsItAgain() {
         start()
-        screen.onFailure?("The system stopped the screen picture")
+        screen.onFailure?(CaptureFailure("The system stopped the screen picture", .lasting))
         #expect(session.isPaused && !session.isCapturing && session.problem == "The system stopped the screen picture")
         clock.advance(by: 100_000)
         #expect(!screen.isOn)
         session.pauseScreen(false)
         #expect(screen.isOn && session.problem == nil)
+    }
+
+    // MARK: Pictures that end by themselves
+
+    private func fail(_ kind: CaptureFailure.Kind = .passing) { screen.onFailure?(CaptureFailure("It broke", kind)) }
+    private let trying = Looking.off("Your screen could not be read. Trying again. It is not being sent")
+
+    /// As just after waking, or when a display is unplugged.
+    @Test func aPassingFailureIsTriedAgainAndSaid() {
+        start()
+        fail()
+        #expect(!screen.isOn && !session.isPaused && session.looking == trying && session.problem == nil)
+        clock.advance(by: 999)
+        #expect(!screen.isOn)
+        clock.advance(by: 1)
+        #expect(screen.isOn && server.pictures == 2 && session.problem == nil)
+        #expect(session.looking == .sending("Your screen is being sent to maximus.example.com all the time"))
+    }
+
+    @Test func itIsTriedOnlyAFewTimes() {
+        start()
+        for wait: UInt64 in [1000, 2000, 4000] {
+            fail()
+            #expect(!screen.isOn && session.looking == trying)
+            clock.advance(by: wait)
+            #expect(screen.isOn, "a picture that comes in between does not make it endless")
+        }
+        fail()
+        #expect(!screen.isOn && session.isPaused && session.problem == "It broke")
+        clock.advance(by: 100_000)
+        #expect(!screen.isOn)
+        // The person's own Continue begins with all tries.
+        session.pauseScreen(false)
+        fail()
+        clock.advance(by: 1000)
+        #expect(screen.isOn && !session.isPaused)
+    }
+
+    @Test func failuresFarApartAreNotCountedTogether() {
+        start()
+        for _ in 0..<10 {
+            fail()
+            clock.advance(by: 1000)
+            #expect(screen.isOn && !session.isPaused)
+            for _ in 0..<20 {
+                clock.advance(by: 5000)
+                seen(server.pictures)
+            }
+        }
+    }
+
+    @Test func nothingIsTriedWhileNobodySeesTheScreen() {
+        start()
+        fail()
+        session.screen(isAway: true)
+        clock.advance(by: 100_000)
+        #expect(!screen.isOn && !session.isPaused)
+        session.screen(isAway: false)
+        start()
+        #expect(screen.isOn && !session.isPaused)
+    }
+
+    /// At a lock, the pictures can end before the notice about it comes. So the lock is read then, and before each try.
+    @Test(arguments: [true, false]) func aLockThatNobodyToldOfIsReadBeforeATry(_ isLockedAtOnce: Bool) {
+        start()
+        let session = session
+        var isLocked = isLockedAtOnce
+        session.onPicture = { if isLocked { session.screen(isAway: true) } }
+        fail()
+        isLocked = true
+        let before = server.pictures
+        clock.advance(by: 100_000)
+        #expect(!screen.isOn && !session.isPaused && server.pictures == before)
+        session.onPicture = nil
+        session.screen(isAway: false)
+        start()
+        #expect(screen.isOn)
+    }
+
+    @Test func whatForbidsPicturesForbidsATryToo() {
+        start()
+        fail()
+        session.passwordField(focused: true)
+        clock.advance(by: 1000)
+        #expect(!screen.isOn && session.looking == .resting)
+        session.passwordField(focused: false)
+        #expect(screen.isOn)
+        fail()
+        session.sendingIsShown(false)
+        clock.advance(by: 2000)
+        #expect(!screen.isOn)
+        session.sendingIsShown(true)
+        #expect(screen.isOn)
+        fail()
+        session.pauseScreen(true)
+        clock.advance(by: 100_000)
+        #expect(!screen.isOn)
+    }
+
+    @Test func theEndEndsThePictures() {
+        start()
+        session.shutDown()
+        #expect(!screen.isOn)
+    }
+
+    @Test func nothingIsTriedAfterTheEnd() {
+        start()
+        fail()
+        session.shutDown()
+        clock.advance(by: 100_000)
+        #expect(!screen.isOn)
+    }
+
+    /// It is the person's own pause, also for a request.
+    @Test(arguments: ["live", "request"]) func whatThePersonEndedIsNeverTriedAgain(_ view: String) {
+        let test = LiveViewTests(view: view)
+        test.start()
+        if view == "request" {
+            test.session.submit("Please start")
+            test.server.task()
+        }
+        #expect(test.screen.isOn)
+        var told: [Bool] = []
+        test.session.onEnded = { told.append($0) }
+        test.fail(.ended)
+        #expect(!test.screen.isOn && test.session.isPaused && told == [true] && test.session.problem == "It broke")
+        test.clock.advance(by: 100_000)
+        #expect(!test.screen.isOn && test.session.isPaused)
+    }
+
+    @Test func aRequestGoesOnAfterAPassingFailure() {
+        let test = LiveViewTests(view: "request")
+        test.start()
+        test.session.submit("Please start")
+        test.server.task()
+        test.fail()
+        #expect(!test.screen.isOn && test.session.isBusy)
+        test.clock.advance(by: 1000)
+        #expect(test.screen.isOn && test.session.isBusy && !test.session.isPaused)
+    }
+
+    /// Without an answer about the lock, nothing is sent, and the person is told why.
+    @Test(arguments: ["live", "request"]) func theBarSaysWhyAMacCountsAsLocked(_ view: String) {
+        let test = LiveViewTests(view: view)
+        test.start()
+        test.session.screen(isAway: true, why: "This Mac does not say it")
+        #expect(!test.screen.isOn && test.session.looking == .off("This Mac does not say it"))
+        test.session.screen(isAway: true)
+        #expect(test.session.looking != .off("This Mac does not say it"))
+        test.session.screen(isAway: true, why: "This Mac does not say it")
+        test.session.screen(isAway: false)
+        #expect(test.session.looking != .off("This Mac does not say it"))
     }
 
     // MARK: How many

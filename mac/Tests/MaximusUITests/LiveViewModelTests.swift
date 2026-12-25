@@ -119,10 +119,78 @@ import Testing
     @Test func aPauseAfterAFailureCanBeEnded() {
         let model = start()
         ready()
-        made.screens.last?.onFailure?("The screen could not be read")
+        made.screens.last?.onFailure?(CaptureFailure("The screen could not be read", .lasting))
         #expect(model.session.isPaused && !store.load().screenPaused)
         model.pauseScreen(false)
         #expect(isOn && !model.session.isPaused)
+    }
+
+    /// macOS has a button of its own to end the pictures. It counts like Pause.
+    @Test func endingItWithTheButtonOfMacOSIsThePersonsOwnPause() {
+        let model = start()
+        ready()
+        made.screens.last?.onFailure?(CaptureFailure("You ended it", .ended))
+        #expect(model.session.isPaused && store.load().screenPaused && made.stays.last == false)
+        #expect(model.session.problem == "You ended it")
+        model.useServer(address: "other.example.com", token: "")
+        ready()
+        #expect(!isOn && made.screens.count == 2)
+        model.quit()
+        let next = start()
+        ready()
+        #expect(!isOn && next.session.isPaused)
+        next.pauseScreen(false)
+        #expect(isOn && !store.load().screenPaused && made.stays.last == true)
+    }
+
+    /// Nothing is sent, so there is nothing to stay connected for.
+    @Test func aPauseThatMaximusMadeEndsTheConnectionToo() {
+        let model = start()
+        ready()
+        made.screens.last?.onFailure?(CaptureFailure("The screen could not be read", .lasting))
+        #expect(made.stays.last == false && model.session.isPaused && !store.load().screenPaused)
+        model.pauseScreen(false)
+        #expect(made.stays.last == true)
+    }
+
+    @Test func everyNewSessionKnowsWhyTheMacCountsAsLocked() {
+        let model = start()
+        model.screen(isAway: true, why: "This Mac does not say it")
+        model.useServer(address: "other.example.com", token: "")
+        ready()
+        #expect(!isOn && model.session.looking == .off("This Mac does not say it"))
+        model.screen(isAway: false)
+        #expect(isOn)
+    }
+
+    /// "Hide Others" in another app takes away every window that lets it.
+    @Test func noPanelOfMaximusCanBeHidden() {
+        #expect(!OwnPanel(content: Text("Yes")).canHide)
+        #expect(!BarWindow(model: start()).panel.canHide)
+    }
+
+    /// The words about the pictures have to be there while they go out.
+    @Test func withoutTheBarOnTheScreenNoPictureIsSent() {
+        let model = start(waitsForBar: true)
+        var isSeen = true
+        let bar = BarWindow(model: model) { _ in isSeen }
+        func tell() { NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: bar.panel) }
+        ready()
+        #expect(!isOn)
+        tell()
+        #expect(isOn)
+        isSeen = false
+        tell()
+        #expect(!isOn)
+        isSeen = true
+        tell()
+        #expect(isOn)
+        // Nobody told of it, so it is noticed with the next picture, and that one does not leave.
+        model.onPicture = { bar.look() }
+        isSeen = false
+        let before = made.links.last?.pictures
+        made.screens.last?.give()
+        #expect(!isOn && made.links.last?.pictures == before)
     }
 
     @Test func afterAFailureNothingKeepsTheConnection() {

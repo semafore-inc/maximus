@@ -78,7 +78,10 @@ public final class RealEvents: EventPosting, @unchecked Sendable {
     public init(permit: RealInputPermit) {}
 
     public func post(_ step: InputStep) {
-        for event in OwnEvents.make(step, source: source) { event.post(tap: .cghidEventTap) }
+        for event in OwnEvents.make(step, source: source) {
+            OwnEvents.noteSent()
+            event.post(tap: .cghidEventTap)
+        }
     }
 }
 

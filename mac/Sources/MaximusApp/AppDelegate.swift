@@ -102,10 +102,13 @@ import SwiftUI
         model.onShortcut = { hotKey.use($0) }
         model.useShortcut()
         let reasons = Away.now
-        model.screen(isAway: !reasons.isEmpty)
-        let away = Away(reasons: reasons) { [weak self] in self?.model.screen(isAway: $0) }
+        model.screen(isAway: !reasons.isEmpty, why: Away.words(for: reasons))
+        let away = Away(reasons: reasons) { [weak self] in self?.model.screen(isAway: $0, why: $1) }
         self.away = away
-        model.onPicture = { [weak away] in away?.look() }
+        model.onPicture = { [weak away, weak bar] in
+            away?.look()
+            bar?.look()
+        }
         if !setup.openIfNeeded() { openPractice() }
         if model.settings.finishedSetup { updates.start() }
     }
@@ -132,7 +135,7 @@ import SwiftUI
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
         }
-        model.bar(isShown: bar?.panel.isVisible == true)
+        bar?.look()
         // Counted even while minimised, so an old request never takes the keyboard later.
         let requests = model.fieldRequests + model.reviewRequests
         if requests > keyboardRequests, !model.isMinimised { bar?.show(takingKeyboard: true) }

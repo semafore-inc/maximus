@@ -66,6 +66,17 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var voice = VoiceGate()
     /// Nobody can see the screen, because it is locked or asleep.
     @ObservationIgnored private var isAway = false
+    /// Why it counts as locked, if that is not plain to see.
+    private var awayWhy: String?
+    /// The pictures ended by themselves, and begin again in a moment.
+    private var isTryingAgain = false
+    @ObservationIgnored private var tries = 0
+    @ObservationIgnored private var failures = 0
+    @ObservationIgnored private var failedAt: UInt64 = 0
+    /// How long to wait before each try. Together less than the core waits for a server that confirms no picture.
+    static let tryAfterMs: [UInt64] = [1000, 2000, 4000]
+    /// Failures that far apart have nothing to do with each other.
+    static let calmMs: UInt64 = 60_000
     @ObservationIgnored private var knowsScreen = false
     @ObservationIgnored private var waits = 0
     static let longestWaitMs: UInt64 = 70_000
@@ -123,8 +134,11 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var names = ControlNames()
     /// Called when a password pauses the looking and listening.
     @ObservationIgnored public var onPassword: (() -> Void)?
-    /// Called before each picture is used. It may say that the screen is locked, and then the picture is not used.
+    /// Called before each picture is used, and before the pictures begin again. It may say that the screen is locked, and then
+    /// neither happens.
     @ObservationIgnored public var onPicture: (() -> Void)?
+    /// Called when the pictures ended by themselves. Says whether the person ended them.
+    @ObservationIgnored public var onEnded: ((_ byPerson: Bool) -> Void)?
     /// The step the last question was about, and what it said. A core may give every card a new name.
     @ObservationIgnored private var lastQuestion: (step: String?, digest: String)?
     @ObservationIgnored private var settling = 0
@@ -175,8 +189,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public var looking: Looking {
         // The core says it only to those who chose the live view.
         if isPaused { return .off("Paused. Your screen is not being sent") }
+        if let awayWhy { return .off(awayWhy) }
         guard isCapturing else { return sending.why == nil ? .no : .off(sending.text ?? "Your screen is not being sent") }
         if atPassword { return .resting }
+        if isTryingAgain { return .off("Your screen could not be read. Trying again. It is not being sent") }
         // Without a server nothing is sent, as in the practice window.
         guard linkState != .none, let text = sending.text else { return .yes(destination: destination) }
         return .sending(text)
@@ -261,7 +277,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public func getReady() { if !hasFailed { link.need(.soon) } }
 
     /// The screen was locked or fell asleep, or is back.
-    public func screen(isAway: Bool) {
+    /// - Parameter why: said in the bar for as long as it lasts.
+    public func screen(isAway: Bool, why: String? = nil) {
+        awayWhy = isAway ? why : nil
         guard isAway != self.isAway else { return }
         let wasBusy = isBusy, wasListening = microphone == .on || microphone == .resting
         self.isAway = isAway
@@ -280,8 +298,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if !hasFailed { link.screen(isAway: false) }
         }
         guard isAway, wasBusy || wasListening else { return }
-        let why = "The screen was locked or went to sleep, so "
-        problem = why + (wasBusy ? "Maximus stopped. Please ask again." : "the microphone is off. Press Talk to go on.")
+        let what = why == nil ? "The screen was locked or went to sleep, so " : "Maximus cannot tell whether the screen is locked, so "
+        problem = what + (wasBusy ? "Maximus stopped. Please ask again." : "the microphone is off. Press Talk to go on.")
     }
 
     /// No picture leaves until the person goes on, not even for a request.
@@ -308,7 +326,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// The core decides whether pictures may be sent at all. The app can always send less.
     private func turnScreen() {
-        let on = isCapturing && isShown && !atPassword
+        let on = isCapturing && isShown && !atPassword && !isAway && !isTryingAgain
         guard on != isScreenOn else { return }
         isScreenOn = on
         if on { screen.start() } else { screen.stop() }
@@ -439,6 +457,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         link.disconnect()
         stop()
         setMicrophone(on: false)
+        // Stop does not end the live view, and the core hears nothing more.
+        capture(Sending())
     }
 
     // MARK: From the server and the computer
@@ -585,16 +605,56 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         link.send(track: track, payload: .object(fields.merging(["v": 1, "epoch": .number(Double(epoch))]) { $1 }))
     }
 
-    private func captureFailed(_ reason: String) {
-        let wasLive = sending.view == .live
-        isCapturing = false
-        turnScreen()
+    private func captureFailed(_ failure: CaptureFailure) {
         // The connection may still have the last picture.
         link.drop(.requestOver)
-        // A request ends by itself, and the next one tries again. The live view would stay without pictures, and perhaps it was
-        // the person who ended them, with the button that macOS has for it.
-        if wasLive { pauseScreen(true) }
+        switch failure.kind {
+        case .ended: endPictures(failure.reason, byPerson: true)
+        case .lasting: endPictures(failure.reason, byPerson: false)
+        case .passing:
+            // At a lock, the pictures can end before anybody told of it. They come back by themselves after it.
+            onPicture?()
+            if !isAway { tryAgain(orSay: failure.reason) }
+        }
+    }
+
+    private func tryAgain(orSay reason: String) {
+        let now = clock.nowMs
+        if now > failedAt + Self.calmMs { failures = 0 }
+        failedAt = now
+        guard isCapturing, failures < Self.tryAfterMs.count else { return endPictures(reason, byPerson: false) }
+        let wait = Self.tryAfterMs[failures]
+        failures += 1
+        tries += 1
+        let mine = tries
+        isTryingAgain = true
+        turnScreen()
+        note("Your screen could not be read. Trying again")
+        clock.at(now + wait) { [weak self] in
+            guard let self, tries == mine, isTryingAgain else { return }
+            onPicture?()
+            // A lock ends the try as well.
+            guard isTryingAgain else { return }
+            isTryingAgain = false
+            turnScreen()
+        }
+    }
+
+    private func forgetFailures() {
+        tries += 1
+        failures = 0
+        isTryingAgain = false
+    }
+
+    private func endPictures(_ reason: String, byPerson: Bool) {
+        let wasLive = sending.view == .live
+        forgetFailures()
+        isCapturing = false
+        turnScreen()
+        // A request ends by itself, and the next one tries again. The live view would stay without pictures and say nothing.
+        if wasLive || byPerson { pauseScreen(true) }
         problem = reason
+        onEnded?(byPerson)
     }
 
     private func microphoneFailed(_ reason: String) {
@@ -831,6 +891,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let on = next.view != nil
         guard on != isCapturing else { return }
         isCapturing = on
+        if !on { forgetFailures() }
         turnScreen()
         if !on { link.drop(.requestOver) }
     }

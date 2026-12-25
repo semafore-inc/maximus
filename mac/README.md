@@ -154,9 +154,11 @@ has the rules, and the core keeps them. This is what the app adds:
   page and finished setup. If you used Maximus before, it asks once, with "only while it works on a request" ticked. Closing that window changes
   nothing. Settings has the same choice under Privacy.
 - **Always visible.** While pictures may be sent, the bar says so, with the name of the server and a Pause button. A minimised bar leaves a small strip with the
-  same words. While neither is on the screen, no picture is taken.
-- **Pause** also holds for requests, and stays when Maximus starts again. The menu bar and Command+P have it too. If macOS ends the pictures, for example
-  because you pressed its own button for that, Maximus pauses and does not begin again by itself.
+  same words. "Hide Others" in another app does not take them away. If they are not on the screen for any other reason, no picture is taken.
+- **Pause** also holds for requests, and stays when Maximus starts again. The menu bar and Command+P have it too. The button with which macOS
+  ends screen recording counts as Pause.
+- **If the pictures end by themselves**, as just after the Mac wakes or when a display is unplugged, the bar says so, and Maximus tries again after 1, 2 and 4
+  seconds, but not while the screen is locked. After that it pauses until you press Continue.
 - **Lock and sleep** end it at once, also when another person uses the Mac. It comes back by itself. The microphone goes off as well, with every
   server, and stays off until you press Talk. What you said just before is dropped, and what the
   server has to know, such as that you deleted its memory, goes out on the next connection.
@@ -164,7 +166,8 @@ has the rules, and the core keeps them. This is what the app adds:
   and each one is enough. macOS sends `com.apple.screenIsLocked`. Maximus asks to hear it at once, because macOS otherwise keeps such notices back from every app
   that is not the active one. Maximus also reads the state itself, every two seconds and before each picture, and does not use the picture if the screen is
   locked. The one documented way is that macOS seals protected data while the Mac is locked, though not on every Mac and perhaps a moment later. The
-  screen saver, sleep and a change of user count as well. If macOS no longer says whether the screen is locked, Maximus writes that once to the system log:
+  screen saver, sleep and a change of user count as well. If the end of the screen saver is not told, it is over once the Mac is unlocked and you use the mouse
+  or the keyboard. If macOS says nothing at all about the session, nothing is sent, and the bar says why. If macOS no longer says whether the screen is locked, Maximus writes that once to the system log:
   `log show --last 1h --predicate 'subsystem == "inc.semafore.maximus" && category == "screen"'`.
 - **A still screen sends nothing.** Pictures leave no faster than you and the server want, 10 a second at most. The newest one is never left out.
 - **After Stop, after hiding an app, after "Forget everything" and when the reason for the pictures changes** a new full picture follows, because on a still
@@ -347,11 +350,14 @@ Nothing here happens by itself, and no automated test covers it. Without a serve
      The bar must say "The screen was locked or went to sleep, so Maximus stopped. Please ask again.", nothing may have been typed after the lock, and the
      live view must be back without a press. If it went on typing, please report that with your version of macOS: then neither way to notice the lock works there.
    - Do the same with the Apple menu > Sleep, once by letting the display turn off by itself, and once with the screen saver.
+     After the screen saver, move the mouse: the bar must say within a few seconds that the screen is sent again.
    - Then run the `log show` command from "The live view". It should show nothing from Maximus.
    - Lock and unlock once more while nothing is asked for, then ask "What did you just see?". The answer must not name the lock screen.
    - Hide an app while nothing else moves on the screen, and ask what Maximus sees. It must not name that app.
-   - Connect or remove a display, and ask what is on the screen.
-   - Use the button in the menu bar with which macOS ends screen recording. Maximus must say so and stay paused.
+   - Connect or remove a display, and ask what is on the screen. The bar may say "Trying again" for a few seconds, but must not stay paused.
+   - Click in another app and press Option+Command+H, which hides all others. The bar must stay, and still say that your screen is sent.
+   - Use the button in the menu bar with which macOS ends screen recording. Maximus must say so and stay paused, also after you quit and open it. If the
+     bar says "Trying again" instead, please report that with your version of macOS.
 10. Turn the setting off again when you are done. You can take the permissions back in System Settings, under Privacy &
    Security.
 

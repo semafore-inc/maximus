@@ -1089,7 +1089,7 @@ private let extremes: [Double] = [
 
     @Test func aFailedScreenIsSaid() {
         let rig = Rig()
-        rig.screen.onFailure?("Screen Recording is not allowed yet")
+        rig.screen.onFailure?(CaptureFailure("Screen Recording is not allowed yet", .lasting))
         #expect(rig.session.problem == "Screen Recording is not allowed yet" && !rig.session.isCapturing)
         rig.session.clearProblem()
         #expect(rig.session.problem == nil)
@@ -1099,7 +1099,7 @@ private let extremes: [Double] = [
     @Test func nothingOfAFailedScreenIsSentLater() {
         let rig = Rig()
         rig.server.dropped = []
-        rig.screen.onFailure?("Screen sharing was stopped")
+        rig.screen.onFailure?(CaptureFailure("Screen sharing was stopped", .lasting))
         #expect(rig.server.dropped == [.requestOver])
     }
 

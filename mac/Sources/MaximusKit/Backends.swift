@@ -26,9 +26,24 @@ public struct CapturedFrame: Sendable {
     }
 }
 
+/// Why the pictures of the screen ended by themselves.
+public struct CaptureFailure: Equatable, Sendable {
+    public enum Kind: Sendable {
+        /// The person ended them, with the button that macOS has for it.
+        case ended
+        /// It may work again in a moment, as after the Mac wakes or a display was unplugged.
+        case passing
+        /// Trying again changes nothing before the person does something.
+        case lasting
+    }
+    public let reason: String
+    public let kind: Kind
+    public init(_ reason: String, _ kind: Kind) { (self.reason, self.kind) = (reason, kind) }
+}
+
 @MainActor public protocol ScreenCapturing: AnyObject {
     var onFrame: ((CapturedFrame) -> Void)? { get set }
-    var onFailure: ((String) -> Void)? { get set }
+    var onFailure: ((CaptureFailure) -> Void)? { get set }
     func start()
     func stop()
 }

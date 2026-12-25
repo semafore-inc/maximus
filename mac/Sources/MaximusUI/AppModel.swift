@@ -74,6 +74,7 @@ public struct LiveWish: Sendable {
     public private(set) var serverProblem: String?
     /// Every new session has to know these three before it connects.
     @ObservationIgnored private var isAway: Bool
+    @ObservationIgnored private var awayWhy: String?
     @ObservationIgnored private var isBarShown: Bool
 
     /// - Parameters:
@@ -149,13 +150,14 @@ public struct LiveWish: Sendable {
 
     private func stay() { live?.stay(given.isLive && !session.isPaused && !session.hasFailed) }
 
-    /// Called before each picture is used, to find out about a lock that nobody told of.
+    /// Called before each picture is used, to find out about a lock that nobody told of, or that the bar is not on the screen.
     @ObservationIgnored public var onPicture: () -> Void = {}
 
     /// The screen was locked or fell asleep, or is back.
-    public func screen(isAway: Bool) {
-        self.isAway = isAway
-        session.screen(isAway: isAway)
+    /// - Parameter why: only if the person can do something about it.
+    public func screen(isAway: Bool, why: String? = nil) {
+        (self.isAway, awayWhy) = (isAway, why)
+        session.screen(isAway: isAway, why: why)
     }
 
     /// Whether the bar, or its strip while it is minimised, is on the screen now.
@@ -254,8 +256,10 @@ public struct LiveWish: Sendable {
                 live = next
                 session = next.session
                 session.onPicture = { [weak self] in self?.onPicture() }
+                // Whoever ends the pictures with the button of macOS wants the same as with Pause.
+                session.onEnded = { [weak self] byPerson in byPerson ? self?.pauseScreen(true) : self?.stay() }
                 session.pauseScreen(settings.screenPaused)
-                session.screen(isAway: isAway)
+                session.screen(isAway: isAway, why: awayWhy)
                 session.sendingIsShown(isBarShown)
                 next.start()
                 session.connect()
