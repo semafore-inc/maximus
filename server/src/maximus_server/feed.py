@@ -23,6 +23,8 @@ KEEP_S, LOOK_S = 9.0, 1.0
 KEEP_LIVE, KEEP = 40, 16
 #: How long after ``off`` news of the next request can still come, if it was overtaken on the way.
 OVERTAKEN_S = 1.0
+#: How long the names of the controls wait for their picture, if they were faster.
+EARLY_S = 5.0
 
 
 class Feed(Listener):
@@ -82,6 +84,17 @@ class Feed(Listener):
         self.frames.set_display(info.frame, info.display)
         if info.epoch == self.epoch:
             self._displays = {**dict(list(self._displays.items())[-8:]), info.frame: info.display}
+
+    def controls(self, names: m.Names) -> None:
+        """The names of the controls in a picture. Nothing starts or ends because of them."""
+        self.adopt_epoch(names.epoch)
+        if names.epoch < self.epoch or self._view == m.OFF:
+            self.counters["names_refused"] += 1
+            return
+        if not self.frames.name(names.frame, names.controls):
+            asyncio.get_running_loop().call_later(
+                EARLY_S, self.frames.give_up_names, names.frame, names.controls
+            )
 
     def adopt_epoch(self, epoch: int) -> None:
         """A higher epoch means that Stop was pressed."""

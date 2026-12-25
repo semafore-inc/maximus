@@ -1,7 +1,8 @@
-"""Two kinds of help for a model, to see what each is worth. The server gives neither of them yet.
+"""Two kinds of help for a model, to see what each is worth. The server gives it the first one by itself.
 
-:class:`Names` tells it what the computer itself knows about the controls. :class:`Pair` lets a second model
-judge, take over after a failure, and answer again when the first one wants to do something serious.
+:class:`Names` tells it what the computer itself knows about the controls, or only a share of that.
+:class:`Pair` lets a second model judge, take over after a failure, and answer again when the first one wants
+to do something serious.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from collections.abc import AsyncGenerator, Mapping
 from contextlib import aclosing
 from dataclasses import replace
 
-from maximus_server.conversation import Conversation, Message, Picture
+from maximus_server.conversation import Conversation, Message, Part, Picture
 from maximus_server.lines import BadLine, parse_line
 from maximus_server.models import ActionModel, End
 from maximus_server.prompt import CHECK_PROMPT, quoted
@@ -54,7 +55,7 @@ class Names:
         return Conversation(tuple(map(self._with_names, conversation.messages)))
 
     def _with_names(self, message: Message) -> Message:
-        parts: list[str | Picture] = []
+        parts: list[Part] = []
         for part in message.parts:
             parts.append(part)
             if isinstance(part, Picture) and part.number in self._frames:

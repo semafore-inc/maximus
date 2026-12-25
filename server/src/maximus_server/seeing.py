@@ -5,12 +5,15 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field, replace
 
+from .controls import Control
 from .messages import Pointer, Word
 from .rules import plain
 
 POINTING_WORDS = frozenset({"this", "that", "these", "those", "here", "there"})
 #: A hand often arrives just after the word begins.
 LATE_MS = 150
+#: The most lists of names to keep whose pictures have not arrived. The device sends two a second.
+KEEP_EARLY = 20
 
 
 @dataclass(frozen=True)
@@ -32,6 +35,8 @@ class Frames:
         self._frames: dict[int, Frame] = {}
         self._came: dict[int, float] = {}
         self._pinned: frozenset[int] = frozenset()
+        self._names: dict[int, tuple[Control, ...]] = {}
+        self._early: dict[int, tuple[Control, ...]] = {}  # their pictures have not arrived yet
         self.latest: Frame | None = None
         #: How many pictures have arrived, seen or not. Unlike numbers, this never restarts.
         self.arrivals = 0
@@ -56,7 +61,31 @@ class Frames:
         recent = set(list(self._frames)[-self._keep :])
         self._frames = {n: f for n, f in self._frames.items() if n in recent or n in self._pinned}
         self._came = {n: at for n, at in {**self._came, frame.number: now}.items() if n in self._frames}
+        early = {n: names for n, names in self._early.items() if n == frame.number}
+        self._early = {n: names for n, names in self._early.items() if n != frame.number}
+        others = {n: names for n, names in self._names.items() if n in self._frames and n != frame.number}
+        self._names = {**others, **early}
         return True
+
+    def name(self, number: int, controls: tuple[Control, ...]) -> bool:
+        """Takes in the names of the controls in a picture. ``False`` if that has not arrived yet.
+
+        A picture from an earlier connection may have the same number. It is not in ``_came`` any more.
+        """
+        if number in self._frames and number in self._came:
+            self._names = {number: controls, **self._names}  # the first list counts, as the device sends one
+            return True
+        kept = dict(list(self._early.items())[-KEEP_EARLY + 1 :])
+        self._early = {**kept, number: controls}
+        return False
+
+    def names(self, number: int) -> tuple[Control, ...] | None:
+        """The controls in a picture, if they are known."""
+        return self._names.get(number)
+
+    def give_up_names(self, number: int, controls: tuple[Control, ...]) -> None:
+        """Forgets this list if its picture has still not arrived."""
+        self._early = {n: names for n, names in self._early.items() if n != number or names is not controls}
 
     def hold(self, count: int) -> None:
         """How many of the last pictures to keep from now on."""
@@ -67,6 +96,7 @@ class Frames:
         newest = self.latest.number if self.latest is not None else None
         stays = {n for n, at in self._came.items() if at >= before or n in self._pinned or n == newest}
         self._frames = {n: f for n, f in self._frames.items() if n in stays}
+        self._names = {n: names for n, names in self._names.items() if n in stays}
 
     def between(self, start: float, end: float, count: int) -> list[Frame]:
         """At most ``count`` pictures from between two moments, spread evenly. The newest one is left out."""
@@ -112,6 +142,7 @@ class Frames:
         """Forgets every picture that has arrived."""
         self._forgotten = self.arrivals
         self._frames, self._came = {}, {}
+        self._names, self._early = {}, {}
         self._pinned = frozenset()
         self.latest = None
 

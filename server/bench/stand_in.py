@@ -23,6 +23,7 @@ from typing import Any
 
 from PIL import Image
 
+from maximus_server.controls import Controls
 from maximus_server.conversation import Conversation, Message, Part, Picture
 from maximus_server.lines import parse_line
 from maximus_server.models import End
@@ -46,6 +47,10 @@ VERSION = "0.0.0+rehearsal"
 _CLICK = re.compile(r'^typed: "click (.+)"$', re.M)
 _GOAL = re.compile(r'^\[goal\] the whole request is finished: (".*")$', re.M)
 _PICTURE = re.compile(r"^picture (\d+):$")
+
+
+def _text(part: str | Controls) -> str:
+    return part.text if isinstance(part, Controls) else part
 
 
 def same_screen(picture: bytes) -> str:
@@ -151,7 +156,7 @@ class Actor:
         reused = True
         for message in talk.messages:
             for part in (message.role, *message.parts):
-                data = part.data if isinstance(part, Picture) else part.encode()
+                data = part.data if isinstance(part, Picture) else _text(part).encode()
                 start.update(data + b"\0")
                 size = 1000 if isinstance(part, Picture) else len(data) // 4 + 1
                 total += size

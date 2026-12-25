@@ -96,7 +96,22 @@ The request changed. Steps that had not run are dropped.
 picture 4:
 ```
 
-The picture itself follows its line. `a1` is the short name of a step. The device sees a longer one that is never used
+The picture itself follows its line. If the device sent the names of the controls in it, a list follows, or comes with a
+later message:
+
+```
+controls in picture 4, with their names on the screen:
+button "Send" at 512 340
+menu_item "Save as…" at 80 120
+button without a name at 960 40
+```
+
+A name is text from the screen and never the person's words. Each is one JSON string. Signs that cannot be seen are
+escaped in it, and so is `<`, as `\u003c`. So no name can look like another line, or like a sign of the model server's own
+chat format. A role is one word with `_` for a space, so that a step can repeat it. The check model gets no list, because a list
+proves nothing.
+
+`a1` is the short name of a step. The device sees a longer one that is never used
 again.
 
 ## The check

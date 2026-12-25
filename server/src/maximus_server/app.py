@@ -273,8 +273,13 @@ def _handlers(connection: _Connection) -> dict[str, Callable[[Any], None]]:
         m.TYPED_TRACK: lambda v: live().typed(m.parse_typed(v)),
         m.WORDS_TRACK: lambda v: live().heard(m.parse_words(v)),
         m.VIEW_TRACK: lambda v: live().view(m.parse_view(v)),
+        m.NAMES_TRACK: lambda v: live().controls(m.parse_names(v)),
         m.SCREEN_INFO_TRACK: lambda v: live().screen_info(m.parse_screen(v)),
     }
+
+
+#: Each message on these says something of its own, however late it comes.
+LATE_COUNTS = frozenset({m.RESULT_TRACK, m.TYPED_TRACK, m.NAMES_TRACK})
 
 
 def _in_order(connection: _Connection, track: str) -> InOrder | None:
@@ -285,8 +290,8 @@ def _in_order(connection: _Connection, track: str) -> InOrder | None:
     handle = _handlers(connection).get(track)
     if handle is None:
         return None
-    # Older words are worth nothing once newer ones came.
-    return InOrder(partial(_safely, connection, handle), late=track in (m.RESULT_TRACK, m.TYPED_TRACK))
+    # The others are worth nothing once a newer one came.
+    return InOrder(partial(_safely, connection, handle), late=track in LATE_COUNTS)
 
 
 def build_agent(

@@ -184,7 +184,9 @@ missing, and without it the core sends nothing.
 - What a field holds is never part of a list. If its name cannot be told from what it holds, its `label` is empty.
 
 **Limits.** At most 200 controls, and at most 15,000 bytes for the whole `maximus.names` message as JSON in UTF-8, so
-that it fits into one message of semafore-sdk. Above either, there is no list for this picture, and none is ever split.
+that it fits into one message of semafore-sdk. That counts the bytes as they are sent. A client that writes
+`ä` as `\u00e4` therefore reaches the end sooner, and its message is lost without an error. Above either limit, there is
+no list for this picture, and none is ever split.
 A `label` has at most 80 characters. A longer one ends with `…` after its last whole word that fits. White space in it,
 also a line break, becomes one space, and characters that cannot be seen are left out. The core does all this, and a
 step that repeats such a `label` in `target` still fits the real control. The app sends at most two lists a second, and

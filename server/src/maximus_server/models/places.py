@@ -12,7 +12,8 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 from dataclasses import replace
 
-from ..conversation import Conversation, Message, Picture
+from ..controls import Controls
+from ..conversation import Conversation, Message, Part, Picture
 from ..prompt import ACTION_PROMPT
 from . import ActionModel, End, ModelError
 from .vllm import VllmModel
@@ -155,7 +156,12 @@ def _message(message: Message, convert: Convert, more: More) -> Message:
             return "\n".join(_line(line, convert) for line in text.split("\n"))
         return more(_POINTED.sub(point, text), point)
 
-    return replace(message, parts=tuple(turn(p) if isinstance(p, str) else p for p in message.parts))
+    def turn_part(part: Part) -> Part:
+        if isinstance(part, Controls):
+            return part.moved(lambda x, y: (convert(x, False), convert(y, True)))
+        return turn(part) if isinstance(part, str) else part
+
+    return replace(message, parts=tuple(map(turn_part, message.parts)))
 
 
 assert RULE in ACTION_PROMPT  # noqa: S101  # the server's prompt has changed: change RULE with it

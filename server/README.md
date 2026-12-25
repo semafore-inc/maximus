@@ -93,6 +93,7 @@ results ------------------------- -+                                            
 | [`hearing.py`](src/maximus_server/hearing.py) | Tells more detail from a correction, giving up and side conversation |
 | [`asking.py`](src/maximus_server/asking.py), [`noises.py`](src/maximus_server/noises.py) | Whether words ask for something by themselves, and which sounds are known to be none |
 | [`seeing.py`](src/maximus_server/seeing.py) | Matches "this one" to the picture and the pointer at the moment the word was spoken |
+| [`controls.py`](src/maximus_server/controls.py) | How the model reads the names of the controls in a picture, which are text from the screen |
 | [`feed.py`](src/maximus_server/feed.py) | The live view: what the device shows, telling it that its pictures arrive, and deleting them in time |
 | [`reading.py`](src/maximus_server/reading.py) | Has the model server read the newest picture before words come |
 | [`watching.py`](src/maximus_server/watching.py) | Waits for something on the screen, as in "tell me when the download is finished" |
@@ -226,8 +227,9 @@ In the live view, a picture is deleted after ten seconds, except for these. They
 - While it watches for something, which can take 30 minutes, only the one from the start, and the newest few.
 
 Every picture is deleted at once at `clear_memory`, when the device says that the screen is off, and when the connection
-ends. semafore itself keeps the last picture of an open connection. The model server gets pictures of the live view also between requests, unless
-`MAXIMUS_READ_AHEAD=no` is set, and may keep them longer in a cache in its memory.
+ends. The names of the controls in it go with it. semafore itself keeps the last picture of an open connection, and the last
+list of names. The model server gets pictures of the live view also between requests, unless `MAXIMUS_READ_AHEAD=no` is
+set, and may keep them longer in a cache in its memory.
 `clear_memory` forgets the conversation at once. Sessions that lost their connection are kept for two minutes, 50 at
 most. The model server is a separate program: [SELF_HOSTING.md](SELF_HOSTING.md) says how to keep it from logging what
 it is sent.
