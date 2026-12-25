@@ -1,0 +1,220 @@
+# Run your own server
+
+Maximus needs two programs. The **live server** in this directory is small and needs no GPU. The **action model** runs
+in a model server such as [vLLM](https://docs.vllm.ai) and does.
+
+> The action model has not been chosen yet. [bench/README.md](bench/README.md) names the three candidates and what they
+> need. Nothing on this page has run with a real model yet.
+
+## Who may connect
+
+Whoever can connect can use your GPU. So the server has a simple rule:
+
+- On `127.0.0.1`, the default, it starts without a token. Only programs on this computer can reach it.
+- **On any other address it does not start without a token.** The container always listens to the network, so it always
+  needs one. Set `MAXIMUS_TOKEN`. This makes a good one:
+
+  ```bash
+  openssl rand -hex 32
+  ```
+
+- **A token has at least 24 characters, and only letters, digits, `-`, `.`, `_` and `~`.** Those stay the same on the
+  whole way: in the app, in the header, in `.env` and in the door below. The server does not start with any other
+  token. Base64 often has `/`, `+` or `=`, so do not use `openssl rand -base64`.
+
+- If something else already checks who connects, such as your platform's sign-in, `MAXIMUS_ALLOW_EVERYONE=yes` turns the
+  rule off. Then everybody who gets as far as the server can use it.
+
+Each connection must carry the header `Authorization: Bearer <token>`. The server reads the token from the environment
+only, never prints it, and compares it in a time that says nothing about it. `GET /health` answers without a token and
+says only that the server runs. `/agent` is the only other address that answers, and only to a request for a WebSocket.
+
+**Web pages cannot connect, with or without a token.** A browser lets every page open a WebSocket, and names the page in
+the header `Origin`. The server refuses each connection with that header, so a proxy in front of it must not add one.
+
+At most 50 sessions are open at once, because each keeps pictures in memory. `MAXIMUS_MOST_SESSIONS` sets another number.
+The next one gets `503`. At most 100 connections may be silent, that is, not have sent their request yet. After that, the
+address with the most of them loses its oldest. Somebody with very many addresses can still keep others out that way, so
+put a proxy that limits connections in front of a server that everybody can reach.
+
+A token does not hide anything on the way. **Over a network, use encryption too:** the SSH tunnel or the door below. With
+plain `ws://`, others on the network can read the token and the pictures of your screen.
+
+## On your own computer
+
+```bash
+export MAXIMUS_MODEL=Qwen/Qwen4-35B-A3B MAXIMUS_MODEL_URL=http://127.0.0.1:8000/v1
+```
+
+```bash
+maximus-server
+```
+
+It listens on `ws://127.0.0.1:8765/agent`. Other computers cannot reach that, but every program on this one can. On a
+computer that you share, so can every other person who is signed in. They cannot see your screen or click anything,
+because only the Maximus app can, but they can use your model.
+
+`MAXIMUS_TOKEN` works here as well, and keeps them away from that address. Behind the door, semafore listens on a random
+port of `127.0.0.1` that other programs on this computer, and web pages, could find. The door gives every session a long
+random name, and Maximus answers no session without one, nor a second one with the same name. So they cannot use your
+model or get into your session. They can still keep Maximus from answering you, for example by opening very many
+connections to that port. And semafore itself answers there without a token, also at addresses that are meant for its
+own use. **So do not count on the token against other people on a computer that you share.** Stop the server when you do
+not need it.
+
+## On a GPU machine, just for you
+
+Leave both programs on the machine's own address and use SSH as the door. Nothing is open to the network.
+
+```bash
+ssh -N -L 8765:127.0.0.1:8765 you@your-gpu-machine
+```
+
+The app then connects to `ws://127.0.0.1:8765/agent` on your computer. What the section above says about web pages and
+shared computers holds here too, on both ends.
+
+## On a GPU machine, with an address of its own
+
+[`compose.yaml`](compose.yaml) starts three containers: the live server, the action model, and a door
+([Caddy](https://caddyserver.com)) that adds encryption. Only the door can be reached from outside. The door and the live
+server both check the token.
+
+You need Docker, the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html),
+and a name such as `maximus.example.com` that points to the machine. Ports 80 and 443 must be reachable.
+
+1. Write the settings to a file named `.env` in this directory. Git ignores it.
+
+   ```
+   MAXIMUS_ADDRESS=maximus.example.com
+   MAXIMUS_TOKEN=<your token>
+   MAXIMUS_MODEL=Qwen/Qwen4-35B-A3B
+   MAXIMUS_MODEL_REVISION=c93e56b88723044caa5fb44d752795e41f7a0cc8
+   ```
+
+   This makes a good token:
+
+   ```bash
+   openssl rand -hex 32
+   ```
+
+2. Start it. The first start downloads the weights, which can take a long time.
+
+   ```bash
+   docker compose --profile model up -d
+   ```
+
+3. Check that the door is closed without the token. This must print `401`:
+
+   ```bash
+   curl -s -o /dev/null -w "%{http_code}\n" https://maximus.example.com/health
+   ```
+
+The address for the app is `wss://maximus.example.com/agent`. Each connection must carry the header
+`Authorization: Bearer <token>`.
+
+`--trust-remote-code` lets the model's repository run its own code in the model's container. The Qwen4 models need it.
+The revision pins that code, so read it once and it cannot change afterwards. Without a revision the model does not
+start.
+
+To stop everything and free the GPU:
+
+```bash
+docker compose --profile model down
+```
+
+The weights stay on the disk. Add `--volumes` to remove them and the certificates too.
+
+### A model server somewhere else
+
+Leave out `--profile model` and set `MAXIMUS_MODEL_URL`. Use `https://` for anything that leaves the machine, because
+the requests hold pictures of your screen.
+
+## Speech from the microphone
+
+> Not tried with a real speech model yet. The commands here come from the model card and vLLM's documentation, read on 24
+> December 2026.
+
+The server can listen to the microphone if you give it a speech recogniser that writes while a person speaks. It runs as
+a program of its own. **Without one, people can only type, and the app is told so.** This also needs a newer semafore than
+0.1.1. With 0.1.1 the server starts, leaves the recogniser alone, and says so in its log. **The container
+image has 0.1.1, so for now it has no voice**, whatever you set.
+
+The first supported kind is a model behind vLLM's
+[`/v1/realtime`](https://docs.vllm.ai/en/v0.35.0/serving/online_serving/speech_to_text/#realtime-api). vLLM 0.35.0 lists
+two:
+
+| Model | Use it? |
+|---|---|
+| [Voxtral-Mini-4B-Realtime-2602](https://huggingface.co/mistralai/Voxtral-Mini-4B-Realtime-2602) | Yes. It writes about half a second behind the voice. 13 languages, Apache-2.0, a GPU with 16 GB or more |
+| [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-0.6B) | No. There, vLLM passes it the sound in pieces of 5 seconds, too late to act or to stop while somebody speaks |
+
+Start it with vLLM 0.20.0 or newer. Without `--host`, vLLM listens to the whole network:
+
+```bash
+uv pip install "vllm[audio]" "mistral-common[audio]>=1.9.0"
+```
+
+```bash
+VLLM_DISABLE_COMPILE_CACHE=1 VLLM_NO_USAGE_STATS=1 vllm serve mistralai/Voxtral-Mini-4B-Realtime-2602 \
+  --revision 8160ae27f7475eb76809dc4ac296817a05fc60e8 --tokenizer-mode mistral \
+  --compilation_config '{"cudagraph_mode": "PIECEWISE"}' --host 127.0.0.1 --port 8001
+```
+
+Then tell the live server about it:
+
+```bash
+export MAXIMUS_SPEECH_URL=http://127.0.0.1:8001/v1 MAXIMUS_SPEECH_MODEL=mistralai/Voxtral-Mini-4B-Realtime-2602
+```
+
+In a container, `127.0.0.1` is the container itself, so give it the address of the machine with the recogniser.
+
+Leave `--max-model-len` as it is. A second of speech takes 12.5 tokens, and vLLM ends the text without an error when there
+is no room left. The live server cannot tell that from the end of the sentence.
+
+Use `https://` for a recogniser on another machine, because it is sent your voice. With `http://`, the server starts and
+warns you. The address holds nothing else: a key goes into `MAXIMUS_SPEECH_KEY`. If the recogniser breaks in the middle of a sentence, the server asks the person to
+say it again, and does nothing with the half that it heard.
+
+## On a container platform
+
+The image is an ordinary web service. It listens on `PORT` (8765 unless set), answers `GET /health` with `200`, runs as
+an ordinary user and writes nothing to disk. It needs `MAXIMUS_TOKEN`, best from the platform's secret store. The
+platform must support WebSockets that stay open for hours, and must add encryption (`wss://`). A lost connection can
+only continue on the same copy of the server, so run one copy, or send each person to the same one every time.
+
+```bash
+docker build -t maximus-server .
+```
+
+## Settings
+
+| Variable | Meaning |
+|---|---|
+| `MAXIMUS_MODEL` | The action model's name, as its server knows it |
+| `MAXIMUS_MODEL_URL` | The address of its server, ending in `/v1` |
+| `MAXIMUS_MODEL_KEY` | The key for that server, if it has one |
+| `MAXIMUS_CHECK_MODEL` | Another model for the check after each step. Without it, the action model checks |
+| `MAXIMUS_CHECK_MODEL_URL`, `MAXIMUS_CHECK_MODEL_KEY` | Where that model is |
+| `MAXIMUS_TOKEN` | What each connection must bring. Required on every address but `127.0.0.1`. At least 24 letters, digits, `-`, `.`, `_` or `~` |
+| `MAXIMUS_SPEECH_URL` | The address of your speech recogniser, ending in `/v1`. Without it, people can only type |
+| `MAXIMUS_SPEECH_MODEL` | The speech model's name, as its server knows it |
+| `MAXIMUS_SPEECH_KEY` | The key for that server, if it has one |
+| `MAXIMUS_SPEECH_PROVIDER` | What kind of server that is. Only `vllm` for now, which is also the default |
+| `MAXIMUS_ALLOW_EVERYONE` | `yes` lets everybody in without a token. For servers behind another sign-in only |
+| `MAXIMUS_MOST_SESSIONS` | How many sessions may be open at once. 50 unless set |
+| `SEMAFORE_HOST` | The address to listen on. `127.0.0.1` unless set, `0.0.0.0` in the container |
+| `PORT` | The port. 8765 unless set |
+
+## Privacy
+
+- The live server keeps everything in memory and writes only counts and reasons to its log. When a connection is lost, it
+  drops the pictures at once, but for those that the check of an open request needs. It keeps the rest for two minutes.
+- vLLM does not log what it is asked unless you turn that on. Leave out `--enable-log-requests`: with it, and the
+  `DEBUG` level, vLLM writes prompts to its log.
+- vLLM reports how it is used to its makers unless told not to. `compose.yaml` turns that off with
+  `VLLM_NO_USAGE_STATS=1` and `DO_NOT_TRACK=1`. Set both when you start vLLM yourself.
+- The live server ignores proxy settings such as `HTTPS_PROXY`, so that pictures of your screen and your voice go only to
+  the addresses you gave.
+- vLLM keeps recent prompts in GPU memory to answer faster. They are gone when it stops, not when you choose
+  "clear memory". Share a model server only with people you trust.
+- The door writes no log of requests unless you add one.

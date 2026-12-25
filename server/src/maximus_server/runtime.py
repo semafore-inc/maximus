@@ -1,0 +1,84 @@
+"""What a session needs from whatever runs it, and the times it works with."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+Publish = Callable[[str, dict[str, Any]], None]
+
+
+class Runtime(Protocol):
+    """semafore-sdk in a real server, plain asyncio tasks in tests."""
+
+    def publish(self, topic: str, data: dict[str, Any]) -> None:
+        """Sends an event to the device."""
+        ...
+
+    def replace_intent(self, intent: dict[str, Any]) -> None:
+        """Records a changed request. Work that was started for the old one is cancelled."""
+        ...
+
+    def start_work(self, turn: int) -> None:
+        """Runs :meth:`LiveSession.work` for the current request."""
+        ...
+
+    def start_check(self, turn: int) -> None:
+        """Runs :meth:`LiveSession.check` beside the work, for the current request."""
+        ...
+
+    def start_tidy(self) -> None:
+        """Runs :meth:`LiveSession.tidy` beside the work."""
+        ...
+
+
+@dataclass(frozen=True)
+class Options:
+    """Times are in seconds."""
+
+    pause: float = 0.6  #: Silence after which unfinished speech is worth a look.
+    first_picture: float = 1.0  #: Wait for a picture before asking without one.
+    after_step: float = 1.0  #: Wait for the screen to change after a step.
+    idle: float = 1.5  #: Quiet time before a shorter conversation is prepared.
+    #: The device closes a request that is not answered within 10 s of the end of speech.
+    answer: float = 4.0  #: When to answer if the model has not said anything yet.
+    #: The same for new words during work, as long as nobody knows whether they were meant for us.
+    answer_unsure: float = 8.0
+    no_words: float = 6.0  #: Speech during work that has no words after this long was a noise.
+    #: The same without work. Until then nobody knows whether words are still to come.
+    no_words_alone: float = 25.0
+    patience: float = 3.0  #: How long a finished request may stay unclear before the model has to decide.
+    proof: float = 3.0  #: How long to wait for a picture that shows the last step, before saying "done".
+    #: How long a sent step may go without a result, and how much longer for each character of a text. The
+    #: device gives its app 30 s and 0.05 s each. It may also ask the person first, without telling us.
+    result: float = 300.0
+    #: The same for a step from before a change. The device drops it at once, or lets go of it within 5 s.
+    result_dropped: float = 10.0
+    result_per_char: float = 0.05
+    #: How long to wait for a picture on a new connection. Nothing is planned on an older one.
+    new_picture: float = 10.0
+    look: float = 3.0  #: How long to wait for a newer picture when a step may have run.
+    #: The device closes a request after 60 s of silence, and expects a sign of life every 20 s.
+    repeat: float = 15.0
+    away: float = 120.0  #: How long to give that sign while it is the person's turn.
+    reply_again: float = 10.0  #: How old a reply may be to be shown again after a reconnection.
+    max_tokens: int = 600
+    shorten_at: int = 16_000  #: Rough prompt size at which to prepare a shorter one.
+    shorten_now: int = 48_000  #: Rough prompt size at which not to wait for a quiet moment.
+    check_each_step: bool = True
+    max_failed_checks: int = 3
+    check: float = 8.0  #: How long the checker has to answer.
+    check_late: float = 2.0  #: How much longer until a check counts as stuck.
+    max_silent_checks: int = 2  #: Checks in a row without an answer before giving up.
+    max_model_errors: int = 3
+    stalled: float = (
+        40.0  #: How long the model may stay silent within an answer. Longer than its client waits.
+    )
+    max_alone: int = 80  #: Questions to the model without a word from the person before giving up.
+    #: Speech that stops without an end counts as cut off after this long, never as finished. semafore needs
+    #: up to 10 s to say that the sound has stopped, and that is better news.
+    silence: float = 12.0
+    unheard: float = 1.0  #: How long speech with a missing piece has to clear up before we ask again.
+    say_again: float = 30.0  #: How long the person has to say it again. Then those words are left out.
+    max_setbacks: int = 4  #: Steps in a row that did not work before giving up.

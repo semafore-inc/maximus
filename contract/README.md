@@ -272,6 +272,9 @@ said yes". So:
 - A server that never got the end of an `ask`, such as words that were cut off with the connection, may answer it only
   with `asking`, `failed` or `ignored`, and proposes no steps for it. The core cannot always know this, so it is a rule
   for the server.
+- What the person says after such a cut is a request of its own, under its own `ask`. The server carries out nothing from
+  the words that were cut off, also not together with the new ones. It may ask once more if the new words come so soon that
+  they may be the rest of the cut sentence.
 - The app may end a connection itself, for example to take back a picture at Stop. It tells the core with `connection`
   at once, before any other event. It then sends again, on the next connection, what the core sent in the last seconds
   as `maximus.result`, and as `maximus.control` with `stop` or `clear_memory`: right after `maximus.hello`, before
@@ -296,7 +299,9 @@ Sent as semafore-sdk app events.
 ```
 
 `state` is one of `listening`, `working`, `asking`, `done`, `failed`, `ignored`. `done` is sent only after the result was
-checked. `ignored` means the speech was not meant for Maximus; nothing is shown.
+checked. If the last steps ran and changed nothing on the screen, as with copying, that cannot be checked: `done` then
+comes with a `maximus.say` that names them, says that the screen shows no change, and does not claim that they worked.
+`ignored` means the speech was not meant for Maximus; nothing is shown.
 
 `maximus.action`: one proposed step.
 
@@ -327,7 +332,9 @@ checked. `ignored` means the speech was not meant for Maximus; nothing is shown.
 `dx` and `dy` are thousandths of the display's width and height, from -1000 to 1000. Positive `dy` moves down the page,
 and positive `dx` moves right.
 
-`maximus.say`: a short reply shown on the screen. A separate `speech` field is reserved for the second version.
+`maximus.say`: a short reply shown on the screen. A separate `speech` field is reserved for the second version. It is
+shown only for the current task. So the server names the task with `working` or `asking` first, also when it answers
+without a step.
 
 ```json
 {"v": 1, "epoch": 3, "task": "t1", "text": "The legend is on the right now."}
@@ -348,7 +355,7 @@ Sent as JSON observations. The track name is in the first column.
 |---|---|---|
 | `maximus.result` | `{"v":1,"epoch":3,"id":"a17","status":"done","frame":483}` | An action ended |
 | `maximus.control` | `{"v":1,"epoch":4,"event":"stop"}` | Stop, `takeover`, `resume`, `clear_memory` |
-| `maximus.control` | `{"v":1,"epoch":4,"event":"asked","ask":6,"from":"speech"}` | New speech or `resume`. The request is open. Again after `maximus.hello` |
+| `maximus.control` | `{"v":1,"epoch":4,"event":"asked","ask":6,"from":"speech"}` | New speech or `resume`. The request is open. Again after `maximus.hello`. `from` is `speech` or `resume`, and may be left out |
 | `maximus.typed` | `{"v":1,"epoch":3,"ask":5,"text":"use blue"}` | The person typed to Maximus |
 
 Result `status` is one of `done`, `denied`, `refused`, `stale`, `cancelled`, `failed`, `unknown`. `unknown` means it may have
@@ -362,7 +369,21 @@ for text the last one before its last key. Without a number from the app, it is 
 result that is sent a second time because the server repeated the action also names the newest. It is left out if the core
 knows none. Only a picture with a higher number can show what the step did.
 
-Pictures and the microphone use semafore-sdk's own media tracks, named `screen` and `mic`.
+**Words from before Stop.** Words belong to the `ask` during which their sound began, however late somebody recognises
+them. Stop settles that `ask`, so they are no part of the next request:
+
+- `epoch` in `maximus.words` is the one that was in force when the utterance began. It stays the same in every later
+  message about that utterance, also after a Stop. The server drops words with an older `epoch`.
+- After a Stop, the server drops all words until an `asked` with the new `epoch` has come. From then on, it still drops
+  the rest of every utterance that began before the Stop.
+- The same holds for words that the server recognises from `mic`. What counts is when the sound began, not when the
+  first word was known.
+- Dropped words ask for nothing and change nothing. The server may still take a "do not" in them as a reason to ask
+  before a step.
+
+Pictures and the microphone use semafore-sdk's own media tracks, named `screen` and `mic`. If the server's runtime
+offers `video.areas`, the app may send only the areas of `screen` that changed, as semafore-sdk describes. Such an
+update counts as a picture like any other: it has a number and a capture time of its own, also if nothing changed.
 
 ### Optional additions
 
@@ -380,7 +401,7 @@ Each one may be left out. The server then falls back to what the last column say
 The server answers `maximus.hello` with the app event `maximus.ready`:
 
 ```json
-{"v": 1, "epoch": 3, "resume": "<opaque>", "resumed": true, "live": true, "rate": 10}
+{"v": 1, "epoch": 3, "resume": "<opaque>", "resumed": true, "voice": true, "live": true, "rate": 10}
 ```
 
 - `live` and `rate` are optional. `live` true says that the server knows the [live view](#the-live-view) and keeps its
@@ -389,8 +410,13 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
   keeps their rules. Anything else means that it does not.
 - `resume` lets a new connection continue the same task for a short time. Treat it like a password: keep it in memory
   and never log it.
+- `voice` is false if the server cannot turn `mic` into words. It counts for this connection. The app then sends no
+  sound, and says that the person can type instead. It also tells the core of no speech, unless it recognises the words
+  itself and sends `maximus.words`: if speech is under way, it sends the core `ended`, and after that no `started`. The
+  server answers an `ask` from speech that began before this with `ignored`. Without the field, the app takes it as true.
 - After resuming, the server treats every `waiting` action as `unknown`, and any other action it has no result for. It
-  looks at a new picture before it proposes anything.
+  looks at a new picture before it proposes anything. While a request is open, the app therefore sends a whole picture
+  on the new connection, also if nothing has changed. If none comes within 10 s, the server ends the request as `failed`.
 - `picture` is optional: `{"width": 1280, "height": 800}`. From then on, and on this connection only, the app makes every
   picture small enough to fit into it, and keeps its shape. Both are pixels, from 320 to 16384. Without it, or with
   anything else, the app decides. Places do not depend on it, because they run from 0 to 1000.
@@ -480,9 +506,10 @@ Only a failed core uses the state `failed`. The app then hides approvals and dra
 core and a new connection. A new core remembers no action names, so nothing from the old connection may reach it.
 
 The app sends `maximus.pointer`, `maximus.screen` and `maximus.words` directly, marked with the number from the latest
-`epoch` effect. The core sends one `maximus.pointer` itself each time `capture` goes on, with the last place the app told
-it and `at` from that moment, so that "this one" works for a pointer that was already at rest. `now_ms` is therefore the
-clock that `at` uses. The app keeps `resume` in memory and never shows it to anything but the core.
+`epoch` effect. For `maximus.words`, that is the latest one when the utterance began. The core sends one
+`maximus.pointer` itself each time `capture` goes on, with the last place the app told it and `at` from that moment, so
+that "this one" works for a pointer that was already at rest. `now_ms` is therefore the clock that `at` uses. The app
+keeps `resume` in memory and never shows it to anything but the core.
 
 `now_ms` has to go on while the computer sleeps. Otherwise everything that should run out waits as well.
 
