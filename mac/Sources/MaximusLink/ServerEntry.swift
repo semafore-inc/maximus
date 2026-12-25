@@ -5,6 +5,8 @@ public protocol ServerEntry: Sendable {
     func enter() async throws -> Entrance
     /// What it means that the server turned a connection away, although it had just been let in.
     func turnedAway(status: Int) -> WireEvent
+    /// The server let nobody in yet, because it is starting or full. That was no failed attempt.
+    func hadToWait()
     /// Why there is no way in before anybody is asked, such as a missing sign-in. In words for the person.
     var obstacle: String? { get }
     /// The app ended the last session itself, because nothing was running any more.

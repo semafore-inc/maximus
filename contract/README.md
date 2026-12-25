@@ -174,6 +174,12 @@ gaps does harm: in our comparison, models took a neighbour that was listed for t
 were told that some may be missing. So there is no way to send one. `complete` true in the event says that nothing is
 missing, and without it the core sends nothing.
 
+**What an app cannot notice.** The app only knows what the other apps tell the system. If one draws a small part of its
+window itself and says nothing about it, that looks the same as an empty margin, so a control there can be missing from
+a list with `complete` true. The app takes every larger part that nothing describes as a gap, and also a table, a list
+or a bar that says nothing about what is in it. It says in its own documentation how large a part it can miss; for the
+Mac app that is in [`mac/README.md`](../mac/README.md). This is one more reason why a list is help and no proof.
+
 - A control without a name is listed with an empty `label`. Without it, there would be a gap.
 - What the picture itself leaves out is no gap: hidden apps, the windows of Maximus, and what is covered or outside the
   picture. None of it is ever in a list.

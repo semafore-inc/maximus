@@ -33,6 +33,23 @@ struct WordsTests {
     }
 
     /// It stands on one line. An answer can have 2000 characters, and the row below the bar shows all of them.
+    /// In the words of the contract.
+    @Test func theBarSaysWhatTheServerWaitsFor() {
+        func bar(_ link: LinkState) -> BarWords {
+            BarWords(state: .offline, text: "", transcript: "", microphone: .off, approval: nil, link: link)
+        }
+        let waits: [(ServerWait, String)] = [
+            (.starting(minutes: nil), "Maximus is starting. This can take a while"), (.starting(minutes: 1), "Maximus is starting. About a minute left"),
+            (.starting(minutes: 42), "Maximus is starting. About 42 minutes left"), (.full, "All places are taken. Maximus keeps trying"),
+            (.cannotStart, "The Maximus server cannot start. Please tell whoever runs it"),
+        ]
+        for (wait, words) in waits {
+            #expect(bar(.waiting(wait)).headline == words && LinkState.waiting(wait).words == words)
+            #expect(bar(.waiting(wait)).buttons == [.stop, .settings] && bar(.waiting(wait)).icon == "hourglass")
+        }
+        #expect(bar(.moving) == bar(.resting) && bar(.moving).state == "Ready")
+    }
+
     @Test func aLongHeadlineIsCut() {
         #expect(words(.working, text: String(repeating: "a", count: 2000)).headline.count == 300)
     }

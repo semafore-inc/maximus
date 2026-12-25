@@ -64,6 +64,71 @@ import Testing
         #expect(seen(line, -1) == 0)
     }
 
+    // MARK: The names of the controls
+
+    private func give(_ line: Line, namesFor frame: Int) {
+        line.link.send(track: "maximus.names", payload: ["v": 1, "epoch": 1, "frame": .number(Double(frame)), "controls": []])
+    }
+    private func names(_ line: Line) -> [Int?] { line.wire.messages.filter { $0.track == "maximus.names" }.map { $0.message["frame"]?.int } }
+
+    @Test func namesGoWithTheNumberThatTheServerKnows() {
+        let line = Line(perSecond: 100)
+        line.show(41)
+        line.clock.advance(by: 100)
+        line.show(47)
+        line.clock.advance(by: 100)
+        give(line, namesFor: 41)
+        give(line, namesFor: 47)
+        give(line, namesFor: 44)
+        line.clock.advance(by: 100)
+        #expect(names(line) == [1, 2], "picture 44 never left")
+    }
+
+    @Test func namesWaitForTheirPictureAndNeverGoWithAnother() {
+        let line = Line(perSecond: 1)
+        line.show(1)
+        line.clock.advance(by: 100)
+        line.show(2)
+        give(line, namesFor: 2)
+        line.clock.advance(by: 100)
+        #expect(names(line).isEmpty, "the picture waits")
+        line.clock.advance(by: 1000)
+        #expect(names(line) == [2])
+        line.show(3)
+        give(line, namesFor: 3)
+        line.show(4)
+        line.clock.advance(by: 3000)
+        #expect(names(line) == [2], "picture 4 went instead")
+    }
+
+    /// The next picture gets the number of one that was taken back.
+    @Test func namesOfAPictureThatIsTakenBackGoNowhere() {
+        let line = Line(perSecond: 100)
+        line.wire.isHeld = true
+        line.show(1)
+        give(line, namesFor: 1)
+        line.clock.advance(by: 50)
+        #expect(names(line).isEmpty)
+        line.link.drop(.requestOver)
+        line.wire.isHeld = false
+        line.show(2)
+        line.clock.advance(by: 1000)
+        #expect(names(line).isEmpty)
+    }
+
+    @Test func aListThatDoesNotFitEndsNoConnection() {
+        for error in [WireError.tooLarge, .full] {
+            let line = Line(perSecond: 100)
+            line.show(1)
+            line.clock.advance(by: 100)
+            line.wire.error = error
+            let before = line.events.count
+            give(line, namesFor: 1)
+            line.clock.advance(by: 100)
+            #expect(!line.wire.closed && line.events.count == before)
+        }
+    }
+
     /// The core knows of every picture. If the last one was dropped here, the server would count as silent on a still screen.
     @Test func aPictureThatNeverLeftDoesNotCountAgainstTheServer() {
         let line = Line(perSecond: 1)

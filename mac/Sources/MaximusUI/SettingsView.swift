@@ -136,7 +136,7 @@ struct TryOutView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Try each part").font(.headline)
-            Text("The last five wait 3 seconds. Use them to put the pointer over a control in another app, or to click in its window or in an empty document.")
+            Text("The last six wait 3 seconds. Use them to put the pointer over a control in another app, or to click in its window or in an empty document.")
                 .font(.callout).foregroundStyle(.secondary)
             ForEach(TryOutStep.allCases) { step in
                 Button(step.words) { ask(step) }.disabled(tryOut.isBusy)

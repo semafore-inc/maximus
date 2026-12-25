@@ -59,6 +59,7 @@ struct PictureGate {
 @MainActor public final class ScreenCapture: NSObject, ScreenCapturing {
     public var onFrame: ((CapturedFrame) -> Void)?
     public var onFailure: ((CaptureFailure) -> Void)?
+    public var onMissing: (() -> Void)?
     private let hidden: @MainActor () -> Set<String>
     private var stream: SCStream?
     private var receiver: Receiver?
@@ -106,6 +107,7 @@ struct PictureGate {
             settings.capturesAudio = false
             let receiver = Receiver { [weak self] image, changed, taken in self?.received(image, changed, taken, mine) }
                 failed: { [weak self] in self?.fail($0, mine) }
+                missed: { [weak self] in if self?.turn == mine { self?.onMissing?() } }
             let stream = SCStream(filter: filter, configuration: settings, delegate: receiver)
             try stream.addStreamOutput(receiver, type: .screen, sampleHandlerQueue: receiver.queue)
             self.stream = stream
@@ -132,14 +134,16 @@ struct PictureGate {
         )
     }
 
-    private func received(_ image: CGImage, _ changed: [CGRect], _ takenAt: UInt64?, _ mine: Int) {
+    func received(_ image: CGImage, _ changed: [CGRect], _ takenAt: UInt64?, _ mine: Int) {
         guard turn == mine else { return }
         let running = NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0.bundleIdentifier) }
         switch gate.judge(running: running, hidden: hidden(), own: ProcessInfo.processInfo.processIdentifier) {
         case .send(let number, let isFull):
             onFrame?(CapturedFrame(
                 number: number, display: 1, image: image, changed: isFull ? [] : changed, isFull: isFull, takenAt: takenAt))
-        case .lookAgain: refresh()
+        case .lookAgain:
+            onMissing?()
+            refresh()
         // Better to say so than to look at nothing without a word.
         case .giveUp:
             fail(
@@ -182,14 +186,17 @@ final class Receiver: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
     let queue = DispatchQueue(label: "maximus.screen", qos: .userInitiated)
     private let received: @MainActor (CGImage, [CGRect], UInt64?) -> Void
     private let failed: @MainActor (CaptureFailure) -> Void
+    private let missed: @MainActor () -> Void
     /// Keeps nothing of a picture once it is made.
     private let context = CIContext(options: [.cacheIntermediates: false])
 
     init(
-        received: @escaping @MainActor (CGImage, [CGRect], UInt64?) -> Void, failed: @escaping @MainActor (CaptureFailure) -> Void
+        received: @escaping @MainActor (CGImage, [CGRect], UInt64?) -> Void, failed: @escaping @MainActor (CaptureFailure) -> Void,
+        missed: @escaping @MainActor () -> Void = {}
     ) {
         self.received = received
         self.failed = failed
+        self.missed = missed
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer buffer: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -198,13 +205,16 @@ final class Receiver: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
 
     /// Only a complete new picture counts. The system also reports that nothing changed.
     func receive(_ buffer: CMSampleBuffer) {
-        guard let pixels = buffer.imageBuffer,
+        guard
             let info = (CMSampleBufferGetSampleAttachmentsArray(buffer, createIfNecessary: false)
                 as? [[SCStreamFrameInfo: Any]])?.first,
             let status = info[.status] as? Int, SCFrameStatus(rawValue: status) == .complete
         else { return }
-        let picture = CIImage(cvPixelBuffer: pixels)
-        guard let image = context.createCGImage(picture, from: picture.extent) else { return }
+        guard let picture = buffer.imageBuffer.map({ CIImage(cvPixelBuffer: $0) }), let image = context.createCGImage(picture, from: picture.extent)
+        else {
+            Task { @MainActor in missed() }
+            return
+        }
         let changed = ((info[.dirtyRects] as? [Any]) ?? []).compactMap { item -> CGRect? in
             CGRect(dictionaryRepresentation: item as! CFDictionary)
         }

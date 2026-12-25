@@ -21,6 +21,7 @@ final class FakeService: Carrying, @unchecked Sendable {
     struct Gone: Error {}
     enum Answer: Sendable { case ok(String), no(Int, String), raw(Int, String), nothing }
 
+    var retryAfter: Double?
     private let lock = NSLock()
     private var answers: [String: [Answer]] = [:]
     private var log: [Asked] = []
@@ -38,7 +39,7 @@ final class FakeService: Carrying, @unchecked Sendable {
         return gate
     }
 
-    func carry(_ request: URLRequest) async throws -> (status: Int, body: Data) {
+    func carry(_ request: URLRequest) async throws -> Carried {
         let act = "\(request.httpMethod ?? "") \(request.url?.path() ?? "")"
         let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         let credential = request.value(forHTTPHeaderField: "Authorization").map { String($0.dropFirst("Bearer ".count)) }
@@ -50,9 +51,9 @@ final class FakeService: Carrying, @unchecked Sendable {
         }
         if let gate = lock.withLock({ gates.removeValue(forKey: act) }) { await gate.pass() }
         switch answer {
-        case .ok(let data): return (200, Data(#"{"ok":true,"data":\#(data),"error":null}"#.utf8))
-        case .no(let status, let code): return (status, Data(#"{"ok":false,"data":null,"error":"\#(code)"}"#.utf8))
-        case .raw(let status, let text): return (status, Data(text.utf8))
+        case .ok(let data): return Carried(status: 200, body: Data(#"{"ok":true,"data":\#(data),"error":null}"#.utf8))
+        case .no(let status, let code): return Carried(status: status, body: Data(#"{"ok":false,"data":null,"error":"\#(code)"}"#.utf8))
+        case .raw(let status, let text): return Carried(status: status, body: Data(text.utf8), retryAfter: retryAfter)
         case .nothing: throw Gone()
         }
     }

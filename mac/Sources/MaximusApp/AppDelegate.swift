@@ -49,7 +49,7 @@ import SwiftUI
             liveObstacle: isDemo ? "This is a demo run, so it only has the practice window." : nil,
             canConnect: Self.canConnect, tokens: isDemo ? MemoryTokens() : KeychainTokens(),
             account: isDemo ? nil : HostedService.shipped().map { Account(service: $0, keys: KeychainKeys(for: $0), page: SystemPage()) },
-            isAway: !isDemo && !Away.now.isEmpty, waitsForBar: true
+            isAway: !isDemo && !Away.now.isEmpty
         ) { wish in
             let hosted = wish.hosted.flatMap { Self.link(through: $0, wish.settings) }
             let live = try Live(
@@ -105,10 +105,7 @@ import SwiftUI
         model.screen(isAway: !reasons.isEmpty, why: Away.words(for: reasons))
         let away = Away(reasons: reasons) { [weak self] in self?.model.screen(isAway: $0, why: $1) }
         self.away = away
-        model.onPicture = { [weak away, weak bar] in
-            away?.look()
-            bar?.look()
-        }
+        model.onPicture = { [weak away] in away?.look() }
         if !setup.openIfNeeded() { openPractice() }
         if model.settings.finishedSetup { updates.start() }
     }
@@ -135,7 +132,6 @@ import SwiftUI
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
         }
-        bar?.look()
         // Counted even while minimised, so an old request never takes the keyboard later.
         let requests = model.fieldRequests + model.reviewRequests
         if requests > keyboardRequests, !model.isMinimised { bar?.show(takingKeyboard: true) }

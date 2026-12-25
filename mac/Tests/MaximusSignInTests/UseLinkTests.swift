@@ -11,6 +11,9 @@ import os
 @MainActor private final class Inner: ServerLink {
     var onEvent: ((ServerEvent) -> Void)?
     var connects = 0, disconnects = 0
+    var needs: [Need] = []
+    func need(_ need: Need) { needs.append(need) }
+    func wait(_ why: ServerWait) { onEvent?(.link(.waiting(why))) }
     var sent: [String] = []
     func connect() {
         connects += 1
@@ -46,6 +49,7 @@ private final class Door: ServerEntry {
     func rested() { state.withLock { $0.rests += 1 } }
     func enter() async throws -> Entrance { throw EntryProblem(.lost("Nobody asks here")) }
     func turnedAway(status: Int) -> WireEvent { .lost("Nobody asks here") }
+    func hadToWait() {}
 }
 
 /// The session and the real core over a link that is only up while Maximus is used.
@@ -316,6 +320,211 @@ private final class Door: ServerEntry {
         pass(seconds: 201)
         #expect(inner.disconnects == 1 && session.linkState == .resting)
         #expect(door.state.withLock { $0.rests } == 0, "that session was no good one")
+    }
+
+    // MARK: A server that is starting
+
+    /// A large model takes up to 42 minutes, and the person has asked for something.
+    @Test func aRequestWaitsAsLongAsTheServerStarts() {
+        session.connect()
+        session.submit("Make it a bar chart")
+        for minute in 0..<42 {
+            inner.wait(.starting(minutes: 42 - minute))
+            #expect(session.words.headline.contains("Maximus is starting") && session.words.state == "Starting")
+            pass(seconds: 60)
+        }
+        #expect(inner.disconnects == 0 && inner.connects == 1)
+        inner.comeUp()
+        #expect(session.problem == "Maximus is ready now. Please ask again.")
+        #expect(!inner.sent.contains("Make it a bar chart"), "nothing old may begin by itself")
+        // Time to ask again.
+        pass(seconds: 200)
+        #expect(inner.disconnects == 0)
+        session.submit("Make it a line chart")
+        #expect(inner.sent.last == "Make it a line chart")
+        pass(seconds: 1)
+        #expect(session.problem == nil || session.problem != "Trying again")
+    }
+
+    @Test func aRequestThatWaitedForAMomentGoesOut() {
+        session.connect()
+        session.submit("Make it a bar chart")
+        inner.wait(.starting(minutes: 1))
+        pass(seconds: 40)
+        inner.comeUp()
+        #expect(inner.sent.contains("Make it a bar chart") && session.problem == nil)
+    }
+
+    @Test func stopEndsTheWait() {
+        session.connect()
+        session.submit("Make it a bar chart")
+        inner.wait(.starting(minutes: 12))
+        #expect(session.words.buttons == [.stop, .settings])
+        session.stop()
+        #expect(inner.disconnects == 1 && session.linkState == .resting)
+        pass(seconds: 3600)
+        #expect(inner.connects == 1)
+        // What was asked for before does not come back.
+        session.getReady()
+        inner.comeUp()
+        #expect(!inner.sent.contains("Make it a bar chart") && session.problem == nil)
+    }
+
+    /// Also with a request that would wait for as long as it takes. It does not go out later either.
+    @Test func aPauseEndsTheWait() {
+        let test = Self(isLive: true)
+        test.session.connect()
+        test.session.submit("Make it a bar chart")
+        test.inner.wait(.starting(minutes: 12))
+        test.session.pauseScreen(true)
+        test.link.stay(isLive: false)
+        #expect(test.inner.disconnects == 1 && test.session.linkState == .resting)
+        test.pass(seconds: 3600)
+        #expect(test.inner.connects == 1)
+        test.session.pauseScreen(false)
+        test.link.stay(isLive: true)
+        #expect(test.inner.connects == 2)
+        test.inner.comeUp()
+        #expect(!test.inner.sent.contains("Make it a bar chart"))
+    }
+
+    /// The request waits all the same, whatever the connection is doing at that moment.
+    @Test(arguments: ["connecting", "trying again", "refused", "after a wait"]) func aPauseDropsARequestInEveryState(_ state: String) {
+        let test = Self(isLive: true)
+        test.session.connect()
+        test.session.submit("Make it a bar chart")
+        if state == "after a wait" { test.inner.wait(.starting(minutes: 1)) }
+        if state == "trying again" || state == "after a wait" { test.inner.lose() }
+        if state == "refused" { test.inner.refuse("No time left") }
+        test.pass(seconds: 5)
+        test.session.pauseScreen(true)
+        test.link.stay(isLive: false)
+        test.pass(seconds: 5)
+        test.session.connect()
+        test.inner.comeUp()
+        #expect(!test.inner.sent.contains("Make it a bar chart"))
+    }
+
+    /// Words from before the connection are a request like any other. What is said afterwards is a new one.
+    @Test func aPauseDropsTheFirstWordsToo() {
+        session.connect()
+        session.setMicrophone(on: true)
+        microphone.hear(FakeMicrophone.hum(8000))
+        session.pauseScreen(true)
+        microphone.hear(FakeMicrophone.hum(4000))
+        inner.comeUp()
+        #expect(inner.samples == 0 && session.microphone == .on)
+        microphone.hear([Float](repeating: 0, count: 20_000))
+        microphone.hear(FakeMicrophone.hum(4000))
+        #expect(inner.samples > 0)
+    }
+
+    /// The person has given it up, so nobody asks for it again.
+    @Test func afterAPauseNobodyAsksForTheOldRequest() {
+        let test = Self(isLive: true)
+        test.session.connect()
+        test.session.submit("Make it a bar chart")
+        test.inner.wait(.starting(minutes: 2))
+        test.inner.lose()
+        test.session.pauseScreen(true)
+        test.pass(seconds: 100)
+        test.inner.comeUp()
+        #expect(test.session.problem == nil)
+    }
+
+    @Test func aPauseWithoutARequestChangesNothingElse() {
+        let test = Self(isLive: true)
+        test.session.connect()
+        test.inner.lose()
+        test.session.setMicrophone(on: true)
+        test.session.pauseScreen(true)
+        #expect(test.session.microphone == .on && !test.session.log.contains { $0.contains("You stopped it") })
+    }
+
+    /// Five minutes without a connection, and then nobody waits for it any more.
+    @Test func aRequestDoesNotOutliveTheAttempts() {
+        session.connect()
+        session.submit("Make it a bar chart")
+        inner.lose()
+        pass(seconds: 400)
+        #expect(session.linkState == .resting)
+        session.getReady()
+        inner.comeUp()
+        #expect(!inner.sent.contains("Make it a bar chart"))
+    }
+
+    /// Whoever only opened the bar may have done so by accident, and a server that starts costs somebody money.
+    @Test func lookingAtTheBarWaitsForFiveMinutes() {
+        session.connect()
+        session.getReady()
+        inner.wait(.starting(minutes: 12))
+        pass(seconds: 299)
+        #expect(inner.disconnects == 0)
+        pass(seconds: 2)
+        #expect(inner.disconnects == 1 && session.linkState == .resting)
+        // A wish in the last moment counts, before the server answers again.
+        session.getReady()
+        inner.wait(.cannotStart)
+        pass(seconds: 280)
+        session.submit("Make it a bar chart")
+        pass(seconds: 301)
+        #expect(inner.disconnects == 1)
+    }
+
+    /// The network can be gone for a moment in all that time.
+    @Test func aShortTroubleDoesNotEndTheWait() {
+        session.connect()
+        session.submit("Make it a bar chart")
+        inner.wait(.starting(minutes: 30))
+        pass(seconds: 1200)
+        inner.lose()
+        pass(seconds: 60)
+        inner.wait(.starting(minutes: 9))
+        pass(seconds: 1200)
+        #expect(inner.disconnects == 0)
+    }
+
+    @Test func theMicrophoneIsNotOpenForMinutes() {
+        session.connect()
+        session.setMicrophone(on: true)
+        inner.wait(.starting(minutes: 12))
+        #expect(session.microphone == .off)
+        session.setMicrophone(on: true)
+        #expect(session.microphone == .off && inner.needs.last == .listening)
+        pass(seconds: 20)
+        inner.comeUp()
+        #expect(session.problem == "Maximus is ready now. Please ask again.")
+        session.setMicrophone(on: true)
+        #expect(session.microphone == .on)
+    }
+
+    @Test(arguments: [false, true]) func aLockedScreenEndsTheWait(_ isLive: Bool) {
+        let test = Self(isLive: isLive)
+        test.session.connect()
+        test.session.submit("Make it a bar chart")
+        test.inner.wait(.starting(minutes: 12))
+        test.session.screen(isAway: true)
+        #expect(test.inner.disconnects == 1 && test.session.linkState == .resting)
+        test.session.screen(isAway: false)
+        #expect(test.inner.connects == (isLive ? 2 : 1))
+    }
+
+    /// Somebody else has the place. Nothing but the person asks for it again.
+    @Test func aPlaceThatWasGivenAwayComesBackWithAWish() {
+        session.connect()
+        session.setMicrophone(on: true)
+        inner.comeUp()
+        inner.needs = []
+        inner.wait(.madeRoom)
+        inner.onEvent?(.connection(up: false))
+        #expect(session.microphone == .off && inner.needs.isEmpty)
+        #expect(session.words.headline.contains("Somebody else") && session.words.buttons == [.talk, .settings])
+        for place in 0..<20 { session.pointer(at: ScreenPoint(x: Double(place), y: 1), display: 1) }
+        #expect(inner.needs.isEmpty)
+        session.connect()
+        #expect(inner.needs == [.soon])
+        session.setMicrophone(on: true)
+        #expect(session.microphone == .on && inner.needs.last == .listening)
     }
 
     @Test func aRefusalStaysAndOnlyThePersonTriesAgain() {
