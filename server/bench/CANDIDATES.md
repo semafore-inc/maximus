@@ -12,8 +12,8 @@ programs. **None of these numbers is ours.** Each one says where it comes from:
 ## Now: models for a live screen
 
 Maximus is to watch the screen all the time. So these four come first, and a model gets a GPU only after it was good
-enough behind a hosted service ([how](README.md#quality-first-behind-a-hosted-service)). None of them has been
-measured by us yet.
+enough behind a hosted service ([how](README.md#quality-first-behind-a-hosted-service)). None of them has passed that
+gate without help yet.
 
 | | [Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) | [Muse-Glimmer-1.5-30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B) | [DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) | [Inkling-2-Small](https://huggingface.co/thinkingmachines/Inkling-2-Small) |
 |---|---|---|---|---|
