@@ -92,6 +92,10 @@ class Live(Erratic):
         self.model.stream = alone
         self.model.warm = lambda _talk: asyncio.sleep(dice.choice([0.1, 0.4, 3]))
 
+    def answer(self, talk):
+        """Sometimes it waits for something on the screen."""
+        return 'wait "the end"' if self.dice.random() < 0.3 else super().answer(talk)
+
     def now(self):
         return asyncio.get_running_loop().time()
 
@@ -104,6 +108,10 @@ class Live(Erratic):
             return
         if topic == m.ACTION and data["kind"] in m.INPUT_KINDS and data["frame"] <= self.off_until:
             self.wrong.append(f"a step from picture {data['frame']}, from before a pause")
+        if topic == m.ACTION and data["kind"] in m.INPUT_KINDS and self.session._paused:
+            self.wrong.append("a step while the person uses the computer")
+        if topic == m.TASK and data["state"] == "working" and data["title"].startswith("Waiting"):
+            self.watched = getattr(self, "watched", 0) + 1
         super().on_event(topic, data)
 
     def show(self, data=None):

@@ -308,6 +308,15 @@ def test_without_it_everything_is_as_before(view, options):
     assert s.states[-1][0] == "done"
 
 
+def test_how_long_to_watch_can_be_set_from_outside():
+    env = {"MAXIMUS_MODEL": "x", "MAXIMUS_MODEL_URL": "http://127.0.0.1:1/v1"}
+    assert Settings.from_env(env).watch_minutes == 30
+    assert Settings.from_env({**env, "MAXIMUS_WATCH_MINUTES": "0"}).watch_minutes == 0
+    for wrong in ("-1", "1.5", "soon", "1441", "9" * 400, "²"):
+        with pytest.raises(BadSettings):
+            Settings.from_env({**env, "MAXIMUS_WATCH_MINUTES": wrong})
+
+
 def test_it_can_be_switched_off_from_outside():
     env = {"MAXIMUS_MODEL": "x", "MAXIMUS_MODEL_URL": "http://127.0.0.1:1/v1"}
     assert Settings.from_env(env).read_ahead is True

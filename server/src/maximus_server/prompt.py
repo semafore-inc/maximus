@@ -55,6 +55,15 @@ done "You are Kim now."
 Example. heard (finished): "Sam, did you eat yet?"
 ignore"""
 
+#: Added in the live view. Without the last sentences, models said that they would watch, and then that they were done.
+LIVE_RULE = """
+
+The screen is live: you are asked again when it changes. If it is not yet time for the next step, answer wait. \
+Asked to do or tell something once it happens, answer only wait until it has happened. Do not announce that you are \
+watching, and do not answer done or fail before. A step takes effect about half a second after the newest picture. \
+Write what you wait for after it: wait "the download is finished". Without a text, wait means that the request is not \
+clear yet."""
+
 #: Tried with four real models on 24 December 2026. Showing the label only once, they repeated the text instead.
 CHECK_PROMPT = """\
 You compare two pictures of a screen, one from before some steps and one from after. Each item has a label in \

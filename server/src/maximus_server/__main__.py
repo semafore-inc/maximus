@@ -49,9 +49,8 @@ def agent_from(settings: Settings, speech: SpeechSource | None = None) -> Maximu
         check = model_from(
             special, settings.check_model, settings.check_model_url, api_key=settings.check_model_key
         )
-    return build_agent(
-        model, check_model=check, speech=speech, options=Options(read_ahead=settings.read_ahead)
-    )
+    options = Options(read_ahead=settings.read_ahead, watch=settings.watch_minutes * 60.0)
+    return build_agent(model, check_model=check, speech=speech, options=options)
 
 
 def main(argv: list[str] | None = None) -> int:

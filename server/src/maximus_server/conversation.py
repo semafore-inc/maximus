@@ -60,6 +60,11 @@ class Conversation:
         """This conversation with one more message."""
         return Conversation((*self.messages, Message(role, parts)))
 
+    def with_system(self, text: str) -> Conversation:
+        """The same with another first message, which holds the rules."""
+        rest = self.messages[1:] if self.messages and self.messages[0].role == "system" else self.messages
+        return Conversation((Message("system", (text,)), *rest))
+
     def without_pictures(self) -> Conversation:
         """The same words, and always a new conversation."""
         return Conversation(

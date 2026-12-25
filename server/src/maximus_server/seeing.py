@@ -68,6 +68,17 @@ class Frames:
         stays = {n for n, at in self._came.items() if at >= before or n in self._pinned or n == newest}
         self._frames = {n: f for n, f in self._frames.items() if n in stays}
 
+    def between(self, start: float, end: float, count: int) -> list[Frame]:
+        """At most ``count`` pictures from between two moments, spread evenly. The newest one is left out."""
+        came = {n: at for n, at in self._came.items() if start < at < end and self.get(n) is not self.latest}
+        found: list[int] = []
+        for part in range(1, count + 1):
+            moment = start + (end - start) * part / (count + 1)
+            shown = max((n for n, at in came.items() if at <= moment), key=came.__getitem__, default=None)
+            if shown is not None and shown not in found:
+                found.append(shown)
+        return [self._frames[n] for n in found if n in self._frames]
+
     def set_display(self, number: int, display: int) -> None:
         """Corrects which display a picture shows, when that is learned after the picture."""
         found = self._frames.get(number)

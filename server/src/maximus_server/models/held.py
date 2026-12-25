@@ -26,7 +26,7 @@ def _answer(n: str) -> str:
             rf"(point|highlight|circle) {n} {n}( {n} {n})?( {_T})?",
             rf"arrow {n} {n} {n} {n}( {_T})?",
             rf"note( {n} {n})? {_T}",
-            rf"clear|wait|ignore|done( {_T})?",
+            rf"clear|ignore|(wait|done)( {_T})?",
         )
     )
     return rf"({line})(\n({line}))*\n?"

@@ -26,10 +26,11 @@ from .joining import Part
 from .models import ActionModel
 from .ordering import AfterHello, InOrder, Newest
 from .pictures import Assembler
-from .runtime import Options
+from .runtime import Options, Runtime
 from .seeing import Frame
 from .session import LiveSession
 from .speech import SpeechSource
+from .traffic import Traffic
 
 log = logging.getLogger("maximus.app")
 
@@ -137,6 +138,7 @@ class Connections:
         self._model = model
         self._checker = checker
         self._options = options
+        self._traffic = Traffic()
         self._open: dict[str, _Connection] = {}
         self._lost: dict[str, tuple[LiveSession, asyncio.TimerHandle]] = {}
         self.jobs: dict[str, Callable[..., Any]] = {}
@@ -145,6 +147,11 @@ class Connections:
         """Whether this session has an open request, or uses the model for another reason."""
         found = self._open.get(session_id)
         return found is not None and found.live.is_open
+
+    def _session(self, runtime: Runtime) -> LiveSession:
+        return LiveSession(
+            self._model, runtime, checker=self._checker, options=self._options, traffic=self._traffic
+        )
 
     def find(self, session_id: str) -> _Connection | None:
         """The connection of a runtime session, if it is still open."""
@@ -164,7 +171,7 @@ class Connections:
             # First, because it fails if the session has just ended. Then nothing may be kept.
             ctx.spawn(self.jobs["watch"], lane="perception", survives="detach")
             runtime = _SdkRuntime(ctx, self.jobs)
-            live = LiveSession(self._model, runtime, checker=self._checker, options=self._options)
+            live = self._session(runtime)
             found = self._open[ctx.session_id] = _Connection(live)
             ctx.commit(MARK, found.mark)
         return found
@@ -207,9 +214,7 @@ class Connections:
                 connection.assembler.close()  # its pictures are from before the new connection
                 connection.assembler = Assembler()
                 live.disconnected()
-                connection.live = LiveSession(
-                    self._model, live.runtime, checker=self._checker, options=self._options
-                )
+                connection.live = self._session(live.runtime)
                 return live
         return None
 

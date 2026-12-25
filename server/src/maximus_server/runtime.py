@@ -83,4 +83,9 @@ class Options:
         120.0  #: For this long after somebody has spoken. Later, only once they speak again.
     )
     read_ahead_wait: float = 0.5  #: How long a question waits until its own picture has been read.
+    #: How long to watch the live view for something that the person waits for. 0 does not watch at all.
+    watch: float = 1800.0
+    watch_often: float = 2.0  #: How soon to look again, if the screen keeps changing.
+    watch_seldom: float = 10.0  #: The same after a while in which nothing came of it.
+    watch_errors: int = 8  #: Looks in a row without an answer before giving up.
     max_setbacks: int = 4  #: Steps in a row that did not work before giving up.

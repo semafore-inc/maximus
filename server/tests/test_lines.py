@@ -44,6 +44,8 @@ def test_actions(line, action):
     ("line", "verb", "text"),
     [
         ("wait", "wait", None),
+        ('wait ""', "wait", None),
+        ('wait "the page has loaded"', "wait", "the page has loaded"),
         ("ignore", "ignore", None),
         ("done", "done", None),
         ('done "Moved."', "done", "Moved."),
@@ -86,7 +88,7 @@ def test_other_lines(line, verb, text):
         ("key cmd+cmd+s", "bad_key"),
         ("key hyper+s", "bad_key"),
         ("clear a1 <b>", "bad_text"),
-        ('wait "x"', "wrong_fields"),
+        ('wait "x" "y"', "wrong_fields"),
         ("ask", "wrong_fields"),
         ("highlight 1 2 0 5", "out_of_range"),
         ('type field "A" "' + "x" * 5000 + '"', "too_long"),

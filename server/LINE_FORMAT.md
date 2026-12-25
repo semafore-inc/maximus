@@ -49,6 +49,7 @@ to the model. Both must change together with this page.
 | Line | Meaning | Ends the answer |
 |---|---|---|
 | `wait` | The request is not clear yet | Yes |
+| `wait "TEXT"` | The request is clear, and `TEXT` is what has to happen on the screen first. In the live view the server then watches for it. Without the live view it is the same as `wait` | Yes |
 | `ignore` | The newest words were not for Maximus | No. Unfinished work may follow |
 | `say "TEXT"` | A short reply on the screen | No |
 | `title "TEXT"` | A few words for the bar | No |

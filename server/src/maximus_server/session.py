@@ -19,18 +19,17 @@ from .conversation import Conversation
 from .hearing import KEEP, Judgement, Relation, wants_nothing
 from .joining import Joined, Part, alone_if_it_stops
 from .listener import UNHEARD
-from .prompt import ACTION_PROMPT
-from .reading import Reader
 from .refusals import named_verbs, negated_verbs
 from .rules import may_limit, plain
 from .runtime import Runtime
 from .tasks import Task
+from .watching import Watcher
 
 #: How soon after a new connection the device repeats the numbers that are still open.
 AGAIN_S = 0.5
 
 
-class LiveSession(Reader):
+class LiveSession(Watcher):
     """See the module text."""
 
     _resumed: float = -1.0  # when the person last let us go on
@@ -267,12 +266,14 @@ class LiveSession(Reader):
             self._paused = True
             self._drop_queue("the person used the computer")
             self._replace_work("takeover")
+            self._poke()  # which only looking goes on after
         elif control.event == "resume":
             self._paused = False
             self._resumed = self._now()
-            self._look_again()
-            self._briefing.note("The person used the computer themselves and gave it back. Look again.")
-            self._go_on = self.task is not None
+            if self._watch is None:
+                self._look_again()
+                self._briefing.note("The person used the computer themselves and gave it back. Look again.")
+                self._go_on = self.task is not None
             self._maybe_check()  # a picture may have come while the person was busy
             self._poke()
         else:
@@ -350,7 +351,7 @@ class LiveSession(Reader):
         self._delete_pictures()
         self._trail.clear()
         self._briefing.forget()
-        self.conversation = Conversation().add("system", ACTION_PROMPT)
+        self.conversation = Conversation().add("system", self._prompt)
 
     def reconnected(self, runtime: Runtime, hello: m.Hello) -> None:
         """The device is back on a new connection. Anything not answered may or may not have run."""

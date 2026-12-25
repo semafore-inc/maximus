@@ -2,11 +2,22 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from .conversation import Part, Picture
 from .hearing import Transcript, Utterance
 from .prompt import quoted
 from .rules import plain
 from .seeing import Frame, Frames, PointerTrail, what_was_meant
+
+
+@dataclass(frozen=True)
+class Mark:
+    """What the model knew, and was about to be told, at some moment."""
+
+    pictures: frozenset[int]
+    latest: Frame | None
+    notes: tuple[Part, ...]
 
 
 class Briefing:
@@ -17,13 +28,26 @@ class Briefing:
 
     def _reset(self) -> None:
         self._told: dict[str, tuple[str, bool]] = {}
-        self._notes: list[str] = []
+        self._notes: list[Part] = []
         self._pictures: set[int] = set()
         self._latest: Frame | None = None
 
     def note(self, text: str) -> None:
         """Adds a line to the next message."""
         self._notes.append(text)
+
+    def show(self, frame: Frame) -> None:
+        """Adds a picture to the next message."""
+        self._notes.extend(self._show(frame))
+
+    def mark(self) -> Mark:
+        """See :meth:`back_to`."""
+        return Mark(frozenset(self._pictures), self._latest, tuple(self._notes))
+
+    def back_to(self, mark: Mark) -> None:
+        """The model forgets the pictures that it was shown since. Notes from before are told again."""
+        self._pictures, self._latest = set(mark.pictures), mark.latest
+        self._notes = [*mark.notes, *self._notes]
 
     def has_words(self, transcript: Transcript, utterances: tuple[str, ...]) -> bool:
         """Whether something was said, or finished, that the model has not been told."""

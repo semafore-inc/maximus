@@ -8,7 +8,7 @@ from maximus_server.lines import parse_line
 from maximus_server.models.held import IN_PIXELS, IN_THOUSANDTHS
 
 GOOD = [
-    'click 500 300 button "Bar"', "wait", 'done "It is a \\"bar\\" chart."', "key cmd+shift+s", "key enter",
+    'click 500 300 button "Bar"', "wait", 'wait "the page"', 'done "It is a \\"bar\\" chart."', "key cmd+shift+s", "key enter",
     'type field "Message" "Bis Freitag, 10 Uhr."', "scroll 500 500 0 -300", 'point 1000 0 "Hier"',
     'highlight 1 2 3 4', 'arrow 1 2 3 4 "x"', 'note "a"', "ignore", "clear", 'ask "Which one?"',
 ]  # fmt: skip

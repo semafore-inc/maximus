@@ -20,6 +20,7 @@ from .rules import needs_finished_speech
 from .runtime import Options, Runtime
 from .seeing import Frame, Frames, PointerTrail
 from .tasks import Step
+from .traffic import Traffic
 
 
 @dataclass
@@ -60,14 +61,17 @@ class State(Announcer):
         checker: Checker | None = None,
         options: Options | None = None,
         epoch: int = 1,
+        traffic: Traffic | None = None,
     ) -> None:
         super().__init__(runtime, options, epoch)
         self._model = model
+        self._traffic = traffic or Traffic()
+        self._prompt = ACTION_PROMPT
         self._leftovers = Leftovers()
         self._checker = checker or Checker(model)
         self.steps: dict[str, Step] = {}
         self.frames = Frames()
-        self.conversation = Conversation().add("system", ACTION_PROMPT)
+        self.conversation = Conversation().add("system", self._prompt)
         #: What happened, as numbers only. Safe to log.
         self.counters: Counter[str] = Counter()
         self._trail = PointerTrail()
@@ -111,6 +115,11 @@ class State(Announcer):
     def _speaking(self) -> bool:
         """Whether the person is in the middle of a sentence. Two can overlap."""
         return bool(self._open)
+
+    @property
+    def _rests(self) -> bool:
+        """Whether nothing is to be asked now, because the person uses the computer."""
+        return self._paused
 
     def _shut(self, utterance: str | None) -> None:
         """This utterance is not being said any more."""

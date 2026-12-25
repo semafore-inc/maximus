@@ -45,6 +45,10 @@ class Door:
         return cls(token, bool(everyone))
 
 
+#: The longest watch that can be set, in minutes. Each one keeps a request open.
+MOST_MINUTES = 24 * 60
+
+
 @dataclass(frozen=True)
 class Settings:
     """Where the models are."""
@@ -58,6 +62,7 @@ class Settings:
     model_file: Path | None = None  #: See :mod:`maximus_server.models.profile`.
     check_model_file: Path | None = None
     read_ahead: bool = True
+    watch_minutes: int = 30  #: How long a request may wait for something on the screen. 0: not at all.
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Settings:
@@ -82,6 +87,9 @@ class Settings:
         read_ahead = (get("MAXIMUS_READ_AHEAD") or "yes").lower()
         if read_ahead not in ("yes", "no"):
             raise BadSettings("MAXIMUS_READ_AHEAD can only be yes or no")
+        minutes = get("MAXIMUS_WATCH_MINUTES") or "30"
+        if not (minutes.isascii() and minutes.isdigit() and int(minutes[:5]) <= MOST_MINUTES):
+            raise BadSettings(f"MAXIMUS_WATCH_MINUTES must be a whole number from 0 to {MOST_MINUTES}")
         return cls(
             model,
             url,
@@ -92,6 +100,7 @@ class Settings:
             file,
             check_file,
             read_ahead == "yes",
+            int(minutes),
         )
 
 

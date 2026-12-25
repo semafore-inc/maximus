@@ -95,6 +95,8 @@ results ------------------------- -+                                            
 | [`seeing.py`](src/maximus_server/seeing.py) | Matches "this one" to the picture and the pointer at the moment the word was spoken |
 | [`feed.py`](src/maximus_server/feed.py) | The live view: what the device shows, telling it that its pictures arrive, and deleting them in time |
 | [`reading.py`](src/maximus_server/reading.py) | Has the model server read the newest picture before words come |
+| [`watching.py`](src/maximus_server/watching.py) | Waits for something on the screen, as in "tell me when the download is finished" |
+| [`traffic.py`](src/maximus_server/traffic.py) | Lets people who have just spoken go before those who only wait |
 | [`leftovers.py`](src/maximus_server/leftovers.py) | Tells speech from before a Stop, whose words can come after it |
 | [`pictures.py`](src/maximus_server/pictures.py) | Puts pictures together of which the device sends only the changed areas. Needs a newer semafore than 0.1.1 |
 | [`asks.py`](src/maximus_server/asks.py), [`announcer.py`](src/maximus_server/announcer.py) | Answer every numbered request in time |
@@ -182,6 +184,18 @@ Messages between the server and the device follow the [contract](../contract/REA
   model is not asked anything, at the latest before `done`. So a step that did not work can be noticed later than without
   it. `MAXIMUS_READ_AHEAD=no` switches both off. The gain has not been measured on a GPU yet.
 
+- **"Tell me when the download is finished" stays open.** This works in the live view only. The model says what it waits
+  for, and the bar shows it. The model is asked again only when the screen has changed: at once after a quiet time, then
+  at most every 2 seconds, and more and more seldom, down to every 10 seconds. Between two questions it also gets a
+  picture or two from in between, so a notice that stays for 4 seconds is seen. People who have just spoken go first,
+  for up to 10 seconds, but a question that is already running is not interrupted for another person.
+  After 30 minutes the server says that it has stopped. `MAXIMUS_WATCH_MINUTES` changes that.
+- **Waiting gives no permission.** "When it is done, open it" acts afterwards under the same rules as always. It goes on
+  watching while the person uses the computer, but sends no step until they rest. New words, Stop, a pause and a locked
+  screen end or change it. A sentence that was cut off or that the model does not understand is never watched for.
+- **What is gone when the check looks cannot be proven.** If the model saw a notice that has vanished since, the check
+  before `done` may not confirm it, and the server goes on watching.
+
 ### What it does not do yet
 
 - **"This one" with speech from the microphone.** semafore counts the time of a word from the start of the sound, and
@@ -197,11 +211,15 @@ Messages between the server and the device follow the [contract](../contract/REA
 ## Privacy
 
 Pictures, sound, words and typed text stay in memory. Nothing is written to disk, and logs hold only counts and reasons.
-In the live view, pictures are deleted after ten seconds. There are two exceptions. The newest one stays while nothing on the
-screen changes, because no other comes. Those that the model was shown for a request stay until that request ends, so that
-it can compare before and after. If nobody answers its question, they go after two minutes. Every picture is deleted at
-once at `clear_memory`, when the device says that the screen is off, and when the connection ends. semafore itself keeps
-the last picture of an open connection. The model server gets pictures of the live view also between requests, unless
+In the live view, a picture is deleted after ten seconds, except for these. They too are only in memory:
+
+- The newest one, for as long as nothing on the screen changes, because no other comes.
+- Those that the model was shown for a request, until that request ends, so that it can compare before and after. If
+  nobody answers its question, they go after two minutes.
+- While it watches for something, which can take 30 minutes, only the one from the start, and the newest few.
+
+Every picture is deleted at once at `clear_memory`, when the device says that the screen is off, and when the connection
+ends. semafore itself keeps the last picture of an open connection. The model server gets pictures of the live view also between requests, unless
 `MAXIMUS_READ_AHEAD=no` is set, and may keep them longer in a cache in its memory.
 `clear_memory` forgets the conversation at once. Sessions that lost their connection are kept for two minutes, 50 at
 most. The model server is a separate program: [SELF_HOSTING.md](SELF_HOSTING.md) says how to keep it from logging what
