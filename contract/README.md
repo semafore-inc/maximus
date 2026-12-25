@@ -215,6 +215,45 @@ and at the end of the session. It throws away a picture that arrives after that 
   `frame`, if it had one, the number of the last picture that left before the new connection, or 0 if there was none. So
   only a picture from the new connection can show what the step did.
 
+## Before a session is open
+
+A server with a large model can need more than ten minutes to start. While it does, the app gets an answer instead of a
+connection. **A start is not a failure**, and the app must not treat it as one.
+
+The answer has HTTP status 503, a `Retry-After` header with the same number as `ask_again_s`, and this body:
+
+```json
+{"ok": false, "data": {"ask_again_s": 10, "ready_in_s": 480}, "error": "starting"}
+```
+
+It comes from `POST /v1/connect` of the [sign-in service](../server/deploy/SIGN_IN.md), or from the server itself in place
+of the WebSocket.
+
+| `error` | What it means | What the app says |
+|---|---|---|
+| `starting` | A copy of the server is starting, because somebody asked | "Maximus is starting", with the rough time |
+| `full` | Every place is taken, and no more copies are allowed. `ready_in_s` is `null` | "All places are taken. Maximus keeps trying" |
+| `cannot_start` | The server failed several times to start. Only whoever runs it can help. `ready_in_s` is `null` | "The Maximus server cannot start. Please tell whoever runs it" |
+
+- `ready_in_s` is a rough number of seconds until the server is ready. `null` means that nobody can say, for example
+  because it already takes longer than usual. Show it in whole minutes, never as a countdown of seconds.
+- `ask_again_s` is how long to wait before asking again. Wait up to a fifth longer, at random, so that not all apps ask
+  at once. Without the field, use `Retry-After`, and without that 10 seconds.
+- **The app keeps asking for as long as it wants a connection**, however long that takes. These answers never count as a
+  failed attempt, make no wait longer, and use up nothing of the time of a day. If the app stops asking, the server may
+  stop starting.
+- An app that cannot read the body treats status 503 as `starting` without a time. A 429 or 503 in place of the
+  WebSocket does not count as a connection that did not last, even if a grant was used up.
+- Treat another `error` with status 503 as a short trouble: try again, and wait longer each time.
+
+**Why a connection ended.** The server or the platform in front of it closes with a code and a reason. All others are a
+lost connection.
+
+| Code and reason | What the app does |
+|---|---|
+| 1001 `server_stopping`, 1008 `max_duration` | Connects again at once. It says nothing if the connection is back within 2 seconds |
+| 1013 `making_room` | Somebody else needed the place. The app says so. It connects again when the person speaks, types or clicks on Maximus, or by itself after 5 minutes, not before |
+
 ## Server to device
 
 Sent as semafore-sdk app events.
