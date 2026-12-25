@@ -33,10 +33,10 @@ ENDS = frozenset({"fail", "ask", "ignore", "change"})
 CHECKS = 3  #: The server gives up when it finds so many times that a request is not finished.
 RULE = """
 
-The screen is live. You get new pictures while it changes, with the time of each. If it is not yet time for \
-the next step, answer wait: you are asked again soon. Asked to do or tell something once it happens, answer only \
-wait until it has happened. Do not announce that you are watching, and do not answer done or fail before. A step \
-takes effect about half a second after the newest picture."""
+The screen is live. You get new pictures while it changes, with the time of each. If it is not yet \
+time for the next step, answer wait: you are asked again soon. Asked to do or tell something once it \
+happens, answer only wait until it has happened. Do not announce that you are watching, and do not \
+answer done or fail before. A step takes effect about half a second after the newest picture."""
 
 MakeLive = Callable[[Live, Mapping[int, State], int], ActionModel]
 
