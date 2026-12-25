@@ -1,13 +1,15 @@
 //! The state machine: one event in, a list of effects out.
 //!
 //! `events` applies an event, `asks` knows what the person still wants, `live` knows whether the screen is sent without a
-//! request, `advance` moves the queue on, and `report` tells the server and the bar. Events are applied before anything moves, so a Stop, a correction or the person's own
-//! input always wins over work that became due at the same moment.
+//! request, `names` passes on what the controls in a picture are called, `advance` moves the queue on, and `report` tells
+//! the server and the bar. Events are applied before anything moves, so a Stop, a correction or the person's own input
+//! always wins over work that became due at the same moment.
 
 mod advance;
 mod asks;
 mod events;
 mod live;
+mod names;
 mod report;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -16,6 +18,7 @@ use serde_json::Value;
 
 use self::asks::Asks;
 use self::live::Live;
+use self::names::Names;
 use crate::action::Action;
 use crate::approval::Approval;
 use crate::effect::{self, BarState, Pictures, View};
@@ -151,6 +154,7 @@ pub struct Core {
     /// It was silent for too long, and has not answered anything newer since.
     unreachable: bool,
     live: Live,
+    names_of_controls: Names,
     last_input: Option<u64>,
     takeover_sent: bool,
     last_escape: Option<u64>,
@@ -210,6 +214,7 @@ impl Core {
             silent_ms: 0,
             unreachable: false,
             live: Live::default(),
+            names_of_controls: Names::default(),
             last_input: None,
             takeover_sent: false,
             last_escape: None,
