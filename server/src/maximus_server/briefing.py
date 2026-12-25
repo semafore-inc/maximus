@@ -23,7 +23,7 @@ class Briefing:
 
     def note(self, text: str) -> None:
         """Adds a line to the next message."""
-        self._notes.append(text)
+        self._notes = [*(note for note in self._notes if note != text), text]
 
     def has_words(self, transcript: Transcript, utterances: tuple[str, ...]) -> bool:
         """Whether something was said, or finished, that the model has not been told."""

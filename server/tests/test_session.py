@@ -607,3 +607,17 @@ def test_a_key_may_be_pressed_several_times_in_one_answer():
 
     s = play(scene, ["key down\nkey down\nkey down\ndone"])
     assert s.labels == ["key", "key", "key"]
+
+
+def test_using_the_computer_very_often_leaves_one_note():
+    async def scene(s):
+        for _ in range(500):
+            s.session.control(m.Control(1, "takeover"))
+            s.session.control(m.Control(1, "resume"))
+        await asyncio.sleep(1)  # an "asked" right after it would belong to it
+        s.show()
+        await s.say("click it")
+
+    s = play(scene, ["done"])
+    text = s.model.asked[0].messages[-1].text
+    assert text.count("The person used the computer themselves") == 1
