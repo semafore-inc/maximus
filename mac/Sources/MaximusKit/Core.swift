@@ -26,15 +26,19 @@ public struct Sending: Sendable, Equatable {
     public var rate: Int?
     /// Why the live view does not run, although the person chose it.
     public var why: String?
+    /// The app should read the names of the controls now.
+    public var names = false
 
-    public init(view: View? = nil, text: String? = nil, rate: Int? = nil, why: String? = nil) {
-        (self.view, self.text, self.rate, self.why) = (view, text, rate, why)
+    public init(view: View? = nil, text: String? = nil, rate: Int? = nil, why: String? = nil, names: Bool = false) {
+        (self.view, self.text, self.rate, self.why, self.names) = (view, text, rate, why, names)
     }
 
     /// A core that names no view, or one that is not known here, only means a request.
     init(_ json: JSONValue, on: Bool) {
         let view = on ? json["view"]?.string.flatMap(View.init) ?? .request : nil
-        self.init(view: view, text: json["text"]?.string, rate: view == .live ? json["rate"]?.int : nil, why: json["why"]?.string)
+        self.init(
+            view: view, text: json["text"]?.string, rate: view == .live ? json["rate"]?.int : nil, why: json["why"]?.string,
+            names: on && json["names"]?.bool == true)
     }
 }
 
@@ -53,6 +57,8 @@ public enum CoreEvent: Sendable, Equatable {
     /// down. Only a later one shows what the step did.
     case performed(id: String, Outcome, frame: Int? = nil)
     case frame(Int, display: Int)
+    /// Every control that this picture shows. The core decides whether the server gets them.
+    case names(frame: Int, [ListedControl])
     case userInput(InputSource)
     case speech(SpeechState)
     case typed(String)
@@ -87,6 +93,8 @@ public enum CoreEvent: Sendable, Equatable {
             ]) { $1 })
         case .frame(let frame, let display):
             ["event": "frame", "frame": .number(Double(frame)), "display": .number(Double(display))]
+        case .names(let frame, let controls):
+            ["event": "names", "frame": .number(Double(frame)), "complete": true, "controls": .array(controls.map(\.json))]
         case .userInput(let source): ["event": "user_input", "source": .string(source.rawValue)]
         case .speech(let state): ["event": "speech", "state": .string(state.rawValue)]
         case .typed(let text): ["event": "typed", "text": .string(text)]

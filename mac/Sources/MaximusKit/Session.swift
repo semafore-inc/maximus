@@ -132,6 +132,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// The step whose window has to be read in any case.
     @ObservationIgnored private var needsWindow: String?
     @ObservationIgnored private var names = ControlNames()
+    /// Reads the controls that a picture shows, if there is something that can.
+    @ObservationIgnored private var lists: ListKeeper?
     /// Called when a password pauses the looking and listening.
     @ObservationIgnored public var onPassword: (() -> Void)?
     /// Called before each picture is used, and before the pictures begin again. It may say that the screen is locked, and then
@@ -149,7 +151,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public init(
         core: any Core, screen: any ScreenCapturing, microphone: any MicrophoneCapturing, targets: any TargetReading,
         input: any InputPerforming, link: any ServerLink, clock: any SessionClock, destination: String,
-        speed: ActionSpeed = .balanced, keyboard: OwnKeyboard = OwnKeyboard(),
+        speed: ActionSpeed = .balanced, keyboard: OwnKeyboard = OwnKeyboard(), controls: (any ControlListing)? = nil,
         isTypingPassword: @escaping @MainActor () -> Bool = { false }
     ) {
         self.keyboard = keyboard
@@ -163,6 +165,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         self.clock = clock
         self.destination = destination
         self.speed = speed
+        lists = controls.map { lister in
+            ListKeeper(lister, clock: clock) { [weak self] in self?.tell(.names(frame: $0, $1)) }
+        }
         link.onEvent = { [weak self] in self?.receive($0) }
         screen.onFrame = { [weak self] in self?.receive($0) }
         screen.onFailure = { [weak self] in self?.captureFailed($0) }
@@ -336,6 +341,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let on = isCapturing && isShown && !atPassword && !isAway && !isTryingAgain
         guard on != isScreenOn else { return }
         isScreenOn = on
+        lists?.forget()
         if on { screen.start() } else { screen.stop() }
     }
 
@@ -348,6 +354,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             guard let self else { return }
             looksAfresh = false
             guard isScreenOn else { return }
+            lists?.forget()
             screen.stop()
             screen.start()
         }
@@ -434,6 +441,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// The person hid an app. The last picture may still show it, and the pointer may rest on it.
     public func appsHidden() {
+        lists?.forget()
         link.drop(.appHidden)
         lookAfresh()
         pointer(at: nil, display: 1)
@@ -447,6 +455,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
     public func clearProblem() { problem = nil }
     public func clearMemory() {
+        lists?.forget()
         tell(.clearMemory)
         // The server has just deleted its pictures.
         lookAfresh()
@@ -554,6 +563,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             sendMarked("maximus.screen", ["frame": .number(Double(frame.number)), "display": .number(Double(frame.display))])
         }
         link.send(frame)
+        lists?.received(frame.number, display: frame.display, takenAt: frame.takenAt)
     }
 
     private func receive(samples: [Float]) {
@@ -799,8 +809,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if check.point == nil, check.app == nil { keyboard.giveUp() }
             var check = check
             check.needsWindow = check.id == needsWindow
+            lists?.hold(true)
             targets.read(check) { [weak self, check] reading in
                 guard let self, round == started else { return }
+                lists?.hold(false)
                 checks = [check.id: check]
                 tellRead(check, reading)
             }
@@ -882,11 +894,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func perform(_ id: String, _ action: Action) {
         let reading = readings.removeValue(forKey: id)
         if action.point != nil { cursor?.clicks += 1 }
+        lists?.hold(true)
         // Reported even after everything was let go: the core has to know whether some of it had happened.
         input.perform(action, expecting: reading, reply: StepReply { [weak self] in self?.ended(id, $0, at: $1) })
     }
 
     private func ended(_ id: String, _ outcome: Outcome, at ms: UInt64?) {
+        lists?.hold(false)
         let ended = min(ms ?? clock.nowMs, clock.nowMs)
         stepEndedAt = max(stepEndedAt ?? 0, ended)
         tell(.performed(id: id, outcome, frame: pictures.last { $0.at <= ended }?.number))
@@ -895,6 +909,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func capture(_ next: Sending) {
         sending = next
         link.pace(next.rate)
+        lists?.turn(on: next.names)
         let on = next.view != nil
         guard on != isCapturing else { return }
         isCapturing = on
@@ -905,6 +920,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     private func letGo() {
         round += 1
+        lists?.hold(false)
         readings = [:]
         input.releaseAll()
     }

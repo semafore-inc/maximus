@@ -251,6 +251,8 @@ protocol AccessibleNode {
     var isSecureInputOn: Bool { get }
     /// Equal for the same control only.
     var id: AnyHashable { get }
+    /// What its app lets others do with it, such as `AXPress`.
+    func actions() throws -> [String]
 }
 
 struct Owner {
@@ -286,6 +288,11 @@ struct RealNode: AccessibleNode {
     static func readable(_ value: CFTypeRef?) -> Any? {
         guard let value else { return nil }
         if CFGetTypeID(value) == AXUIElementGetTypeID() { return Element(value as! AXUIElement) }
+        if CFGetTypeID(value) == AXValueGetTypeID() {
+            var (point, size) = (CGPoint.zero, CGSize.zero)
+            if AXValueGetValue(value as! AXValue, .cgPoint, &point) { return point }
+            if AXValueGetValue(value as! AXValue, .cgSize, &size) { return size }
+        }
         // Swift lets any list pass for a list of controls, so each entry is looked at.
         if let list = value as? [AnyObject], list.allSatisfy({ CFGetTypeID($0) == AXUIElementGetTypeID() }) {
             return list.map { Element($0 as! AXUIElement) }
@@ -304,6 +311,15 @@ struct RealNode: AccessibleNode {
     var id: AnyHashable { AnyHashable(ax) }
 
     var isSecureInputOn: Bool { IsSecureEventInputEnabled() }
+
+    func actions() throws -> [String] {
+        var names: CFArray?
+        switch AXUIElementCopyActionNames(ax, &names) {
+        case .success: return names as? [String] ?? []
+        case .noValue, .attributeUnsupported, .actionUnsupported: return []
+        default: throw NoAnswer()
+        }
+    }
 }
 
 extension RealNode {
@@ -347,6 +363,7 @@ struct KnownNode: AccessibleNode {
     var owner: Owner? { node.owner }
     var isSecureInputOn: Bool { node.isSecureInputOn }
     var id: AnyHashable { node.id }
+    func actions() throws -> [String] { try node.actions() }
 }
 
 struct Element {
@@ -355,15 +372,19 @@ struct Element {
     /// The same control, with what is needed of every part of a window.
     var asked: Element { (node as? RealNode).map { Element($0.asked(KnownNode.names)) } ?? self }
 
+    /// The same control, with these answers from one question.
+    func asked(_ names: [String]) -> Element { (node as? RealNode).map { Element($0.asked(names)) } ?? self }
+
     init(_ node: any AccessibleNode) { self.node = node }
     init(_ ax: AXUIElement) { node = RealNode(ax: ax) }
 
-    static func at(_ point: CGPoint) -> Element? {
+    static func at(_ point: CGPoint) -> Element? { at(point, in: nil) }
+
+    /// - Parameter process: looks only at what this app has there, whatever lies over it.
+    static func at(_ point: CGPoint, in process: pid_t?) -> Element? {
         var found: AXUIElement?
-        let everything = patient(AXUIElementCreateSystemWide())
-        guard AXUIElementCopyElementAtPosition(everything, Float(point.x), Float(point.y), &found) == .success else {
-            return nil
-        }
+        let top = patient(process.map(AXUIElementCreateApplication) ?? AXUIElementCreateSystemWide())
+        guard AXUIElementCopyElementAtPosition(top, Float(point.x), Float(point.y), &found) == .success else { return nil }
         return found.map(Element.init)
     }
 

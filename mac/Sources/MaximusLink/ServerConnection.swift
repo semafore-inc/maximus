@@ -81,6 +81,8 @@ import MaximusKit
     private var turn = 0
 
     private var numbers = PictureNumbers()
+    /// The names of the controls in a picture that has not left yet.
+    private var names: JSONValue?
     /// The number of the last picture that left, over any connection.
     private var lastPicture = 0
     /// The highest number that a result named. The server takes only higher ones as proof of what the step did.
@@ -181,7 +183,7 @@ import MaximusKit
         wire = nil
         limits = nil
         numbers = PictureNumbers(after: lastPicture)
-        (waiting, encoding, note) = (nil, nil, nil)
+        (waiting, encoding, note, names) = (nil, nil, nil, nil)
         (basis, shown, pictureLimit) = (nil, nil, nil)
         sound = []
         isEnding = false
@@ -320,7 +322,24 @@ import MaximusKit
                 return number
             })
             if ["done", "failed", "unknown"].contains(payload["status"]?.string) { holdOldPicture(upTo: payload["frame"]?.int) }
+        case "maximus.names":
+            names = payload
+            look()
         default: hand(track, payload)
+        }
+    }
+
+    /// The names of the controls belong to one picture. They wait until it has left, because one that is taken back leaves its
+    /// number to the next one. If it never leaves, neither do they.
+    private func giveNames() {
+        guard let payload = names, let own = payload["frame"]?.int, let wire, limits != nil else { return }
+        if let number = numbers.exact(for: own) {
+            guard wire.lastPicture >= number else { return }
+            names = nil
+            // They only help, so nothing is said and no connection ends because of them.
+            try? wire.send(track: "maximus.names", payload.changing("frame") { _ in number })
+        } else if waiting?.frame.number != own, encoding?.frame.number != own {
+            names = nil
         }
     }
 
@@ -393,7 +412,7 @@ import MaximusKit
     }
 
     public func drop(_ why: Dropping) {
-        (waiting, encoding, note) = (nil, nil, nil)
+        (waiting, encoding, note, names) = (nil, nil, nil, nil)
         (basis, shown) = (nil, nil)
         round += 1
         guard let wire, limits != nil else { return }
@@ -450,7 +469,8 @@ import MaximusKit
     private func look() {
         giveSound()
         let next = givePicture()
-        let again = [sound.isEmpty ? nil : clock.nowMs + Self.lookMs, next].compactMap(\.self).min()
+        giveNames()
+        let again = [names == nil ? nil : clock.nowMs + Self.lookMs, sound.isEmpty ? nil : clock.nowMs + Self.lookMs, next].compactMap(\.self).min()
         guard let again, again < nextLook ?? .max else { return }
         nextLook = again
         clock.at(again) { [weak self] in

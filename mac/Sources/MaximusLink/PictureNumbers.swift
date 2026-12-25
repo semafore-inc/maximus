@@ -31,6 +31,9 @@ struct PictureNumbers {
         return sent[server - before - 1]
     }
 
+    /// The server's number of exactly this picture, if it was handed over on this connection. The last one, if it went twice.
+    func exact(for own: Int) -> Int? { sent.lastIndex(of: own).map { before + $0 + 1 } }
+
     /// The newest that the server had when the app was at this number. If that was over an earlier connection, the last one
     /// from there, so that none of those can pass for a newer one.
     func server(for own: Int) -> Int { before + (sent.lastIndex { $0 <= own }.map { $0 + 1 } ?? 0) }
