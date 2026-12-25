@@ -1,8 +1,11 @@
 import asyncio
+import json
 
+import httpx
 import pytest
 
 from maximus_hosting.shared import Places, SaltedVllm, SharedModel
+from maximus_server.controls import Control, Controls
 from maximus_server.conversation import Conversation, Picture
 from maximus_server.models import End, ModelError
 from maximus_server.models.scripted import ScriptedModel
@@ -103,8 +106,33 @@ def test_few_answers_say_nothing(run):
     assert model.first_piece() is None
 
 
-def salt(model, talk):
-    return model._body(talk, 5, True)["cache_salt"]
+async def ask(model, talk):
+    async for _ in model.stream(talk, max_tokens=5):
+        pass
+
+
+async def ask_for_a_pattern(model, talk):
+    async for _ in model.stream_matching(talk, max_tokens=5, pattern="yes|no"):
+        pass
+
+
+def salt(model, talk, how=ask):
+    """The salt in what the model server really gets."""
+    got = []
+
+    def answer(request):
+        got.append(json.loads(request.content))
+        end = {"choices": [{"delta": {"content": "wait"}, "finish_reason": "stop"}]}
+        return httpx.Response(200, text=f"data: {json.dumps(end)}\n\ndata: [DONE]\n\n")
+
+    async def main():
+        model._http = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+        await how(model, talk)
+        await model.close()
+
+    asyncio.run(main())
+    assert len(got) == 1
+    return got[0]["cache_salt"]
 
 
 def test_two_people_never_share_what_the_model_server_remembers():
@@ -116,4 +144,12 @@ def test_two_people_never_share_what_the_model_server_remembers():
     assert salt(model, one) != salt(model, two)
     assert salt(model, one) != salt(SaltedVllm("m", "http://127.0.0.1:1/v1"), one)
     assert salt(model, start.add("user", "ab", "c")) != salt(model, start.add("user", "a", "bc"))
-    assert model._body(one, 5, True)["stream"] is True
+    named = [start.add("user", Controls(1, (Control(name, "button", 1, 2),))) for name in ("A", "B")]
+    assert salt(model, named[0]) != salt(model, named[1])
+
+
+@pytest.mark.parametrize("how", [ask, ask_for_a_pattern, SaltedVllm.warm])
+def test_every_question_has_the_salt(how):
+    model = SaltedVllm("m", "http://127.0.0.1:1/v1")
+    talk = Conversation().add("system", "same for all").add("user", "typed: open")
+    assert salt(model, talk, how) == salt(model, talk)

@@ -13,6 +13,7 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 from typing import Any
 
+from maximus_server.controls import Controls
 from maximus_server.conversation import Conversation, Picture
 from maximus_server.models import ActionModel, End, ModelError
 from maximus_server.models.vllm import VllmModel
@@ -31,15 +32,19 @@ class SaltedVllm(VllmModel):
         super().__init__(*args, **options)
         self._secret = secrets.token_bytes(32)
 
-    def _body(self, conversation: Conversation, max_tokens: int, stream: bool) -> dict[str, Any]:
-        return {**super()._body(conversation, max_tokens, stream), "cache_salt": self._salt(conversation)}
+    def _question(
+        self, conversation: Conversation, max_tokens: int, *, stream: bool = True, **more: Any
+    ) -> dict[str, Any]:
+        salt = self._salt(conversation)
+        return super()._question(conversation, max_tokens, stream=stream, cache_salt=salt, **more)
 
     def _salt(self, conversation: Conversation) -> str:
         """The same for one conversation as it grows. Its first message from the person sets it."""
         told = hmac.new(self._secret, digestmod=hashlib.sha256)
         first = next((m for m in conversation.messages if m.role != "system"), None)
         for part in first.parts if first is not None else ():
-            data = part.data if isinstance(part, Picture) else part.encode("utf-8", "surrogatepass")
+            text = part.text if isinstance(part, Controls) else part
+            data = text.data if isinstance(text, Picture) else text.encode("utf-8", "surrogatepass")
             told.update(len(data).to_bytes(8, "big") + data)
         return told.hexdigest()
 
