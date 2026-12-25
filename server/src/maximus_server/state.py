@@ -126,7 +126,8 @@ class State(Announcer):
 
     def _undecided(self) -> bool:
         """Whether a step is still running, or may have run and has not been looked at."""
-        return any(self._runs(s) for s in self._mine()) or bool(self._doubtful())
+        rev = self.task.rev if self.task is not None else 0
+        return any(self._runs(s) and s.rev == rev for s in self._mine()) or bool(self._doubtful())
 
     def _doubtful(self) -> list[Step]:
         """Steps that may have run and wait for a look. Not those that no picture shows after a long wait."""
@@ -134,8 +135,22 @@ class State(Announcer):
         return [s for s in mine if not s.overdue or self._shows(s)]
 
     def _runs(self, step: Step) -> bool:
-        """Whether the device may still carry this step out. Steps of an older ``rev`` are dropped there."""
-        return step.waiting and self.task is not None and step.rev == self.task.rev
+        """Whether the device may still carry this step out, or has done so without our knowing yet."""
+        return step.waiting
+
+    def _older_runs(self) -> bool:
+        """Whether a step from before the last change is still out.
+
+        The device drops those that it has not begun, and says so at once. But it may have done this one, with
+        the result on its way, or have typed half of a text. So nothing else is sent until it has answered.
+        """
+        rev = self.task.rev if self.task is not None else 0
+        return any(self._runs(s) and s.rev != rev for s in self._mine())
+
+    def _was_dropped(self, step: Step) -> bool:
+        """Whether a change came before the device began with this step, so that it did nothing."""
+        rev = self.task.rev if self.task is not None else 0
+        return step.rev != rev and step.status in ("cancelled", "stale")
 
     def _until_seen(self, now: float, *, typed: bool = False) -> float:
         """Seconds until the picture shows what the last steps did.

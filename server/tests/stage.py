@@ -19,6 +19,8 @@ class Stage:
         self.check_model = ScriptedModel(checks, first=0.05, then=then_check)
         self.events = []
         self.obey = obey
+        self.drops = True  #: Says at once that a change made it drop the steps that it had not begun.
+        self.out = {}  #: Steps without a result, and their ``rev``.
         self.runtime = DirectRuntime(self.on_event)
         self.session = LiveSession(
             self.model, self.runtime, checker=Checker(self.check_model), options=options or Options()
@@ -30,10 +32,16 @@ class Stage:
     # -- the device
     def on_event(self, topic, data):
         self.events.append((asyncio.get_running_loop().time(), topic, data))
+        if topic == m.ACTION and data["kind"] in m.INPUT_KINDS:
+            self.out[data["id"]] = data["rev"]
+        if topic == m.TASK and self.drops and not self.obey:
+            for name in [name for name, rev in self.out.items() if rev < data["rev"]]:
+                asyncio.get_running_loop().call_soon(self.finish, name, "cancelled", False)
         if topic == m.ACTION and self.obey and data["kind"] in m.INPUT_KINDS:
             asyncio.get_running_loop().call_later(0.03, self.finish, data["id"])
 
     def finish(self, action_id, status="done", picture=True):
+        self.out.pop(action_id, None)
         self.session.result(m.Result(self.session.epoch, action_id, status, self.shown or None))
         if picture:
             self.show()

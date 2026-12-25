@@ -33,7 +33,6 @@ AGAIN_S = 0.5
 class LiveSession(Listener):
     """See the module text."""
 
-    _resumed: float = -1.0  # when the person last let us go on
     _back: float = -math.inf  # when the device last came back on a new connection
     _stopped: bool = False  # until the device numbers a new request
     _silence_timer: asyncio.TimerHandle | None = None
@@ -221,50 +220,6 @@ class LiveSession(Listener):
         if point.epoch == self.epoch:
             self._trail.add(point)
 
-    def result(self, result: m.Result) -> None:
-        """How an action ended."""
-        step = self.steps.get(result.id) or self._past.get(result.id)
-        if result.epoch < self.epoch or step is None or not (step.status == "sent" or step.assumed):
-            self.counters["result_ignored"] += 1
-            return
-        over = self.task is None or step.task != self.task.id
-        if over and result.status == "denied":  # the person's "no" counts all the same
-            self._gate.refuse(step.action, during=self._open, by_person=True, old=1)
-        ended = step.ends(result.status, self.frames.arrivals, self._now(), after=result.frame)
-        if step.id in self._past:
-            self._past = {name: past for name, past in self._past.items() if name != step.id}
-            return
-        self.steps[step.id] = ended
-        self._gate.doubtful = {k: v for k, v in self._gate.doubtful.items() if k != step.id}
-        self.log.add("result", step.task, step.rev, step=step.short, status=result.status)
-        if self.task is None or step.task != self.task.id:
-            return
-        if step.action.draws and result.status == "done":
-            return
-        if step.rev != self.task.rev and result.status in ("cancelled", "stale"):
-            return
-        self._note_result(self.steps[step.id], result.reason)
-        self._go_on = True
-        if step.rev == self.task.rev:
-            self._count_setback(result.status)
-        if result.status == "unknown" and self._turn is not None:
-            self._replace_work("step_unknown")  # this answer was planned without knowing that
-        self._maybe_check()
-        self._poke()
-
-    def _count_setback(self, status: str) -> None:
-        """Stops a plan whose step did not work, and gives up when nothing works."""
-        if self.task is None or status == "cancelled":
-            return
-        self.task = replace(self.task, setbacks=0 if status == "done" else self.task.setbacks + 1)
-        if status == "done":
-            return
-        self._gate.queue = []
-        if self.task.setbacks >= self.options.max_setbacks:
-            self._give_up("It did not work. Please have a look.", self.runtime.publish)
-        if self._turn is not None and self._turn.inputs:
-            self._replace_work("step_failed")
-
     def control(self, control: m.Control) -> None:
         """Stop, takeover, resume or clear_memory."""
         if control.event == "stop":
@@ -287,6 +242,7 @@ class LiveSession(Listener):
         elif control.event == "resume":
             self._paused = False
             self._resumed = self._now()
+            self._expect_results()
             self._look_again()
             self._briefing.note("The person used the computer themselves and gave it back. Look again.")
             self._go_on = self.task is not None

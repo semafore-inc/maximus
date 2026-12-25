@@ -220,6 +220,7 @@ def test_a_picture_from_during_the_takeover_is_looked_at_afterwards():
 
 def test_a_running_step_that_a_change_stopped_is_looked_at_first():
     async def scene(s):
+        s.drops = False
         await s.say("make it a bar chart", final=False, gap=0.4)
         await s.say("make it a bar chart no a blue one", gap=0.1)
         assert s.states[-1][1] == 2

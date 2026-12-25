@@ -18,7 +18,7 @@ from .hearing import Utterance, is_side_talk
 from .joining import Joined, Part
 from .noises import says_nothing_yet
 from .refusals import is_no, is_yes, named_verbs, negated_verbs
-from .work import Worker
+from .results import Results
 from .rules import plain
 
 LOST = (
@@ -28,7 +28,7 @@ LOST = (
 UNHEARD = "I did not hear all of that. Please say it again."
 
 
-class Listener(Worker):
+class Listener(Results):
     """The part of a session that tells next words from noises, and from words that Stop has ended."""
 
     _others: Mapping[str, float] = MappingProxyType({})  # unfinished talk with somebody else, like ``_open``

@@ -50,6 +50,7 @@ class Step:
     after: int | None = (
         None  #: The newest picture that the device had then. Only a later one shows the effect.
     )
+    sent: float = 0.0
     ended: float = 0.0
     verdict: str | None = None
     overdue: bool = False  #: No newer picture came in time. It is checked as soon as one does.

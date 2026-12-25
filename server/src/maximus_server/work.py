@@ -135,7 +135,7 @@ class Worker(Prover):
         What follows such a text in the same answer waits too: Return would send what is there. It may type
         into the same field twice in one answer, or after it has done something else.
         """
-        if action.draws:
+        if action.draws or self._older_runs():
             return False
         if action.kind == "type" and all(wrote.target == action.target for wrote in turn.wrote):
             since = self._now() - self.options.proof + 0.002  # no picture may ever come
@@ -171,7 +171,9 @@ class Worker(Prover):
                 f"not sent: {describe(action)} was twice in one answer. Write it again if one was not enough."
             )
             return True
-        same = [s for s in self._mine() if same_place(action, s.action)]
+        if self._older_runs():
+            return False  # it is held, and planned again if that one ran
+        same = [s for s in self._mine() if same_place(action, s.action) and not self._was_dropped(s)]
         if any(s.status == "done" and s.id in turn.unseen and not self._shows(s) for s in same):
             self._wait_for_picture(action)
             return True
@@ -575,7 +577,8 @@ class Worker(Prover):
                 self._finishing = self._was_done = None  # an earlier "done" did not count on this step
                 turn.wrote = (*turn.wrote, action)
                 self._told_no = False
-            if self._gate.must_wait(action, speaking=self._unfinished):
+            held = not action.draws and self._older_runs()
+            if held or self._gate.must_wait(action, speaking=self._unfinished):
                 self._gate.queue.append((action, frame))
             else:
                 self._send(action, frame, publish)
@@ -630,6 +633,8 @@ class Worker(Prover):
             if not self._speaking:
                 self._drop_queue()
             return
+        if self._older_runs():
+            return
         while (waiting := self._gate.take(speaking=self._unfinished)) is not None:
             action, frame = waiting
             objection = self._gate.objection(action, frame, self._refused_verbs())
@@ -654,7 +659,9 @@ class Worker(Prover):
         elif not self._way_out.named(self.epoch, self.task.id, self._asks.current):
             self._announce(publish)
         name = self._ids.action()
-        step = Step(name, m.Ids.short(name), self.task.id, self.task.rev, action, frame.number)
+        step = Step(
+            name, m.Ids.short(name), self.task.id, self.task.rev, action, frame.number, sent=self._now()
+        )
         if action.ids is not None:
             known = {s.short: s.id for s in self.steps.values()}
             action = replace(action, ids=tuple(known.get(i, i) for i in action.ids))
