@@ -187,6 +187,7 @@ class LiveSession(Feed):
             elif asks_for_something(typed.text, typed=True):
                 self._leave_unheard(self._speech.name)
             self._speech.asked(self._now())  # what is said very soon may still be the rest of it
+        self._asked_anew()
         self.counters["typed"] += 1
         name = f"typed-{self.counters['typed']}"
         if typed.ask is None:
@@ -282,6 +283,7 @@ class LiveSession(Feed):
         if number is None:
             return
         self._stopped = False
+        self._asked_anew()
         self._leftovers.numbered(self._now())
         if source == "resume" or (source is None and self._now() - self._resumed <= 0.2):
             self._resumed = -1.0  # only the first one belongs to that
@@ -302,23 +304,28 @@ class LiveSession(Feed):
     def stop_acting(self, epoch: int) -> None:
         """The person pressed Stop. The device has already dropped everything; so do we."""
         self.epoch = max(self.epoch, epoch)
-        self._stopped = True
-        self._leftovers.stop(self._now())
-        self._left, self._late = None, frozenset()
-        self._ended = self._reply = None
         busy = self.task is not None
-        if self.task is not None:
-            self.log.add("stopped", self.task.id, self.task.rev)
+        if busy:
             self._refuse_the_rest()
-        self._drop_request()
-        self._asks.close()
-        self._stop_timers()
-        self._paused = False
+        self._close_request()
         if busy:
             self._briefing.note(
                 "The person pressed Stop. That request is over. Its last step may be half done."
             )
         self._confirm()  # with the new epoch
+
+    def _close_request(self) -> None:
+        """Ends the request, and drops what is still being said."""
+        self._stopped = True
+        self._leftovers.stop(self._now())
+        self._left, self._late = None, frozenset()
+        self._ended = self._reply = None
+        if self.task is not None:
+            self.log.add("stopped", self.task.id, self.task.rev)
+        self._drop_request()
+        self._asks.close()
+        self._stop_timers()
+        self._paused = False
 
     def stop_talking(self) -> None:
         """Ends spoken output only. The first version does not speak, so there is nothing to end."""
@@ -777,3 +784,5 @@ class LiveSession(Feed):
         self._replace_work("dropped")
         for name in not_whole:
             self._unlearn(name)
+        if self._is_live:
+            self._delete_shown()

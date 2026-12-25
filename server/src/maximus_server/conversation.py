@@ -16,6 +16,8 @@ Role = Literal["system", "user", "assistant"]
 #: Rough sizes for deciding when to shorten. A 1280 by 800 picture is about 1,000 tokens for these models.
 PICTURE_TOKENS = 1000
 CHARS_PER_TOKEN = 3.5
+#: Stands where a picture was that had to be deleted.
+NOT_KEPT = "(not kept)"
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,15 @@ class Conversation:
     def add(self, role: Role, *parts: Part) -> Conversation:
         """This conversation with one more message."""
         return Conversation((*self.messages, Message(role, parts)))
+
+    def without_pictures(self) -> Conversation:
+        """The same words, and always a new conversation."""
+        return Conversation(
+            tuple(
+                Message(m.role, tuple(p if isinstance(p, str) else NOT_KEPT for p in m.parts))
+                for m in self.messages
+            )
+        )
 
     @property
     def pictures(self) -> int:

@@ -193,7 +193,7 @@ class Worker(Prover):
             return
         if self.conversation.tokens > self.options.shorten_now:
             self.conversation = self._shorter()
-            self._briefing.restart(self.frames.latest)
+            self._briefing.restart(self._picture_to_keep())
         self._failure = None
         self._alone += 1
         reread = False
@@ -684,7 +684,7 @@ class Worker(Prover):
         try:
             while self._turn is not None or self._now() - self._last_words < self.options.idle:  # noqa: ASYNC110
                 await asyncio.sleep(self.options.idle / 3)  # quiet is a time, not an event
-            old, latest = self.conversation, self.frames.latest
+            old, latest = self.conversation, self._picture_to_keep()
             shorter = self._shorter()
             try:
                 await self._model.warm(shorter)
@@ -713,9 +713,13 @@ class Worker(Prover):
         self._briefing.forget_notes()
         self._briefing.forget_utterance(utterance)
         self.conversation = self._shorter()
-        self._briefing.restart(self.frames.latest)
+        self._briefing.restart(self._picture_to_keep())
         for step in self._doubtful():
             self._briefing.note(f"{step.short} may have run. Do not repeat it before you have looked")
 
     def _shorter(self) -> Conversation:
-        return shorter(self.log, self._request(), self.frames.latest)
+        return shorter(self.log, self._request(), self._picture_to_keep())
+
+    def _picture_to_keep(self) -> Frame | None:
+        """The picture that a shorter conversation holds."""
+        return self.frames.latest

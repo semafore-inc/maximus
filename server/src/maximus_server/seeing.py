@@ -30,6 +30,7 @@ class Frames:
     def __init__(self, keep: int = 16) -> None:
         self._keep = keep
         self._frames: dict[int, Frame] = {}
+        self._came: dict[int, float] = {}
         self._pinned: frozenset[int] = frozenset()
         self.latest: Frame | None = None
         #: How many pictures have arrived, seen or not. Unlike numbers, this never restarts.
@@ -43,7 +44,7 @@ class Frames:
         self.arrivals += 1
         return self.arrivals
 
-    def add(self, frame: Frame, arrival: int | None = None) -> bool:
+    def add(self, frame: Frame, arrival: int | None = None, *, now: float = 0.0) -> bool:
         """Takes in a newer picture and forgets the oldest. ``False`` if a newer one was faster."""
         arrival = self.arrive() if arrival is None else arrival
         if arrival <= max(self.seen, self._forgotten):
@@ -54,7 +55,18 @@ class Frames:
         self.latest = frame
         recent = set(list(self._frames)[-self._keep :])
         self._frames = {n: f for n, f in self._frames.items() if n in recent or n in self._pinned}
+        self._came = {n: at for n, at in {**self._came, frame.number: now}.items() if n in self._frames}
         return True
+
+    def hold(self, count: int) -> None:
+        """How many of the last pictures to keep from now on."""
+        self._keep = count
+
+    def expire(self, before: float) -> None:
+        """Forgets what came before this moment. The newest one stays: it is what the screen shows now."""
+        newest = self.latest.number if self.latest is not None else None
+        stays = {n for n, at in self._came.items() if at >= before or n in self._pinned or n == newest}
+        self._frames = {n: f for n, f in self._frames.items() if n in stays}
 
     def set_display(self, number: int, display: int) -> None:
         """Corrects which display a picture shows, when that is learned after the picture."""
@@ -82,7 +94,7 @@ class Frames:
     def clear(self) -> None:
         """Forgets every picture that has arrived."""
         self._forgotten = self.arrivals
-        self._frames = {}
+        self._frames, self._came = {}, {}
         self._pinned = frozenset()
         self.latest = None
 
