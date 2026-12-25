@@ -12,6 +12,8 @@ final class LocalService: @unchecked Sendable {
     static var isThere: Bool { source != nil && python != nil }
     static let missing: Comment = "NOT TESTED against the service: set MAXIMUS_SIGNIN_SOURCE and MAXIMUS_SERVER_PYTHON"
     struct TooLate: Error {}
+    /// What the service says itself, such as which package is missing.
+    struct Problem: Error, CustomStringConvertible { let description: String }
 
     private let process = Process()
     private let input = Pipe(), output = Pipe()
@@ -33,7 +35,7 @@ final class LocalService: @unchecked Sendable {
         process.standardOutput = output
         output.fileHandleForReading.readabilityHandler = { [weak self] in self?.take($0.availableData) }
         try process.run()
-        try await until(60) { self.lines.first?["address"] != nil }
+        try await wait(60) { $0.contains { $0["address"] != nil } }
     }
 
     deinit {
@@ -49,8 +51,14 @@ final class LocalService: @unchecked Sendable {
         let number = orders
         let line = JSONValue.object(what.merging(["number": .number(Double(number))]) { $1 }).text + "\n"
         try input.fileHandleForWriting.write(contentsOf: Data(line.utf8))
-        try await until(20) { self.lines.contains { $0["done"]?.int == number } }
+        try await wait(20) { $0.contains { $0["done"]?.int == number } }
     }
+
+    private func wait(_ seconds: Double, for isTold: ([JSONValue]) -> Bool) async throws {
+        try await until(seconds) { isTold(lines) || problem != nil }
+        if let problem { throw problem }
+    }
+    private var problem: Problem? { lines.lazy.compactMap { $0["problem"]?.string }.first.map(Problem.init) }
 
     private func take(_ data: Data) {
         lock.withLock {
