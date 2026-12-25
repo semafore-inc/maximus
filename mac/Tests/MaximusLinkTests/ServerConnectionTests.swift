@@ -222,6 +222,95 @@ import Testing
         #expect(line.wires.count == 2)
     }
 
+    // MARK: A server that is starting
+
+    @Test func aStartingServerIsAskedAsOftenAsItSays() {
+        let line = Line(open: false)
+        line.link.connect()
+        for minutes in [12, 11, 10] {
+            line.wire.onEvent?(.waiting(.starting(minutes: minutes), askAgain: 10))
+            #expect(line.states.last == .waiting(.starting(minutes: minutes)))
+            let count = line.wires.count
+            line.clock.advance(by: 9_999)
+            #expect(line.wires.count == count)
+            line.clock.advance(by: 1)
+            #expect(line.wires.count == count + 1)
+        }
+        // Not even a short trouble in between has a longer wait because of it.
+        line.wire.onEvent?(.lost("Gone"))
+        let count = line.wires.count
+        line.clock.advance(by: 500)
+        #expect(line.wires.count == count + 1)
+        line.wire.accept()
+        #expect(line.states.last == .connected && line.ups == [false, true])
+    }
+
+    @Test func nobodyGetsAroundTheWait() {
+        let line = Line(open: false)
+        line.link.connect()
+        line.wire.onEvent?(.waiting(.full, askAgain: 20))
+        for _ in 0..<5 {
+            line.link.connect()
+            line.link.need(.task)
+            line.link.rest()
+            line.link.connect()
+        }
+        #expect(line.wires.count == 1 && line.states.last == .waiting(.full))
+        line.clock.advance(by: 20_000)
+        #expect(line.wires.count == 2, "asked once, not once for each press")
+        line.wire.onEvent?(.waiting(.full, askAgain: 20))
+        line.link.rest()
+        line.clock.advance(by: 600_000)
+        #expect(line.wires.count == 2, "nobody wants it any more")
+    }
+
+    @Test func theWaitHasLimits() {
+        #expect(ServerWait.starting(minutes: nil).pauseMs(nil, spread: 1) == 10_000)
+        #expect(ServerWait.starting(minutes: 3).pauseMs(10, spread: 1.2) == 12_000)
+        #expect(ServerWait.cannotStart.pauseMs(5, spread: 1) == 60_000)
+        #expect(ServerWait.cannotStart.pauseMs(90, spread: 1) == 90_000)
+        for odd in [0, -1, Double.nan, .infinity] { #expect(ServerWait.full.pauseMs(odd, spread: 1) == 10_000) }
+        #expect(ServerWait.full.pauseMs(0.001, spread: 1) == 1000 && ServerWait.full.pauseMs(1e300, spread: 1) == 3_600_000)
+        #expect(ServerWait.starting(seconds: 480) == .starting(minutes: 8) && ServerWait.starting(seconds: 5) == .starting(minutes: 1))
+        for odd in [nil, -1, Double.nan, 1e300] { #expect(ServerWait.starting(seconds: odd) == .starting(minutes: nil)) }
+    }
+
+    @Test(arguments: [false, true]) func aPlannedEndIsOnlyWorthAWordIfItTakesAWhile(isSlow: Bool) {
+        let line = Line()
+        line.clock.advance(by: 60_000)
+        line.wire.onEvent?(.moved)
+        #expect(line.wires.count == 2 && line.states.last == .moving && line.ups.last == false)
+        line.clock.advance(by: isSlow ? 2000 : 1999)
+        #expect(line.states.last == (isSlow ? .connecting : .moving))
+        line.wire.accept()
+        line.clock.advance(by: 5000)
+        #expect(line.states.last == .connected && line.wires.count == 2)
+    }
+
+    @Test func aPlannedEndAgainAndAgainIsAFailure() {
+        let line = Line()
+        line.wire.onEvent?(.moved)
+        #expect(line.wires.count == 1)
+        guard case .tryingAgain = line.states.last else { return #expect(Bool(false)) }
+    }
+
+    @Test func aPlaceThatWasGivenAwayComesBackAfterFiveMinutesOrAWish() {
+        for wishes in [false, true] {
+            let line = Line()
+            line.clock.advance(by: 60_000)
+            line.wire.onEvent?(.waiting(.madeRoom, askAgain: nil))
+            #expect(line.states.last == .waiting(.madeRoom) && line.ups.last == false)
+            line.link.need(.nothing)
+            line.link.connect()
+            line.clock.advance(by: 299_999)
+            #expect(line.wires.count == 1)
+            if wishes { line.link.need(.soon) } else { line.clock.advance(by: 1) }
+            #expect(line.wires.count == 2)
+            line.clock.advance(by: 60_000)
+            #expect(line.wires.count == 2)
+        }
+    }
+
     @Test func retryDoesNotWait() {
         let line = Line(open: false)
         line.link.connect()

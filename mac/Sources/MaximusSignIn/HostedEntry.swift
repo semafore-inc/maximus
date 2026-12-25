@@ -58,6 +58,10 @@ public final class HostedEntry: ServerEntry {
         do {
             return try await grant(turn)
         } catch let problem as ServiceProblem {
+            if case .waiting = problem {
+                note(turn) { $0.pace.wait() }
+                throw EntryProblem(problem.event)
+            }
             if problem == .tooFast { note(turn) { $0.pace.slowDown() } }
             if memory.withLock({ $0.turn == turn }) { onProblem(problem) }
             throw EntryProblem(problem.event)
@@ -120,6 +124,8 @@ public final class HostedEntry: ServerEntry {
         }
         throw last
     }
+
+    public func hadToWait() { memory.withLock { $0.pace.wait() } }
 
     public func turnedAway(status: Int) -> WireEvent { .lost("The server did not let Maximus in") }
 }

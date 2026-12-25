@@ -79,11 +79,11 @@ public struct LiveWish: Sendable {
 
     /// - Parameters:
     ///   - isAway: nobody can see the screen at the start, because it is locked or asleep.
-    ///   - waitsForBar: there is a bar, and no picture is sent before it can say so.
+    ///   - waitsForBar: no picture is sent before a bar is there to say so. Only without one does a test turn this off.
     public init(
         store: any SettingsStoring, permissions: any PermissionAsking, clock: any SessionClock,
         answersForPerson: Bool = false, liveObstacle: String?, canConnect: Bool = false,
-        tokens: any TokenStoring = MemoryTokens(), account: Account? = nil, isAway: Bool = false, waitsForBar: Bool = false,
+        tokens: any TokenStoring = MemoryTokens(), account: Account? = nil, isAway: Bool = false, waitsForBar: Bool = true,
         makeLive: @escaping (LiveWish) throws -> LiveComputer
     ) {
         let settings = store.load()
@@ -150,7 +150,9 @@ public struct LiveWish: Sendable {
 
     private func stay() { live?.stay(given.isLive && !session.isPaused && !session.hasFailed) }
 
-    /// Called before each picture is used, to find out about a lock that nobody told of, or that the bar is not on the screen.
+    /// Set by the bar. Called before each picture is used, because nobody may have told that it is not on the screen any more.
+    @ObservationIgnored var lookAtBar: () -> Void = {}
+    /// Called before each picture is used, to find out about a lock that nobody told of.
     @ObservationIgnored public var onPicture: () -> Void = {}
 
     /// The screen was locked or fell asleep, or is back.
@@ -255,7 +257,10 @@ public struct LiveWish: Sendable {
                 demo = nil
                 live = next
                 session = next.session
-                session.onPicture = { [weak self] in self?.onPicture() }
+                session.onPicture = { [weak self] in
+                    self?.onPicture()
+                    self?.lookAtBar()
+                }
                 // Whoever ends the pictures with the button of macOS wants the same as with Pause.
                 session.onEnded = { [weak self] byPerson in byPerson ? self?.pauseScreen(true) : self?.stay() }
                 session.pauseScreen(settings.screenPaused)

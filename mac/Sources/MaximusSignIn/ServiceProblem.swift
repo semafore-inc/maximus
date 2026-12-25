@@ -1,4 +1,5 @@
 import Foundation
+import MaximusKit
 import MaximusLink
 
 /// Everything that can go wrong with the hosted service, as the person hears it.
@@ -14,6 +15,8 @@ public enum ServiceProblem: Error, Sendable, Equatable {
     /// The sign-in window could not be opened, or came back with something else.
     case noPage
     case cancelled
+    /// The server is starting or full. It may say when to ask again, in seconds.
+    case waiting(ServerWait, askAgain: Double?)
     /// Many grants, and no session that lasted.
     case neverStays
 
@@ -48,6 +51,7 @@ public enum ServiceProblem: Error, Sendable, Equatable {
         case .noKey: "macOS did not let Maximus use its sign-in key. Unlock your Keychain, or sign out and in again."
         case .noPage: "The sign-in page could not be used. Please try it again."
         case .cancelled: "You closed the sign-in window. Nothing has changed."
+        case .waiting(let wait, _): wait.words
         case .neverStays: "Maximus lost the connection many times in a row. Perhaps another of your Macs is in use. Try again when you need it."
         }
     }
@@ -58,6 +62,7 @@ public enum ServiceProblem: Error, Sendable, Equatable {
         case .tooFast: .lost("Too many attempts, so Maximus waits a little")
         case .tryAgain: .lost("The service is not ready at the moment")
         case .noAnswer: .lost("The sign-in service does not answer")
+        case .waiting(let wait, let seconds): .waiting(wait, askAgain: seconds)
         case .signInAgain, .signInFailed, .notInvited, .blocked, .dailyLimit, .wrongTime, .mistake, .noKey, .noPage, .cancelled, .neverStays:
             .refused(words)
         }

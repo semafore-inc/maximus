@@ -30,6 +30,7 @@ public enum LiveError: Error, Equatable { case notTurnedOn, noLink }
         // Only the main display for now: the contract's display 1.
         let display: @MainActor (Int) -> CGRect? = { $0 == 1 ? CGDisplayBounds(CGMainDisplayID()) : nil }
         let hidden = HiddenApps(Set(settings.hiddenApps))
+        let lister = ControlLister(hidden: hidden, screen: .real, clock: clock, displays: display)
         let finder = ControlFinder.real(isOwnKeyboard: { keyboard.isHeld })
         let reader = AccessibilityReader(hidden: hidden, finder: finder, displays: display)
         let tryOut =
@@ -44,9 +45,10 @@ public enum LiveError: Error, Equatable { case notTurnedOn, noLink }
             core: core, screen: ScreenCapture(hidden: { hidden.now }), microphone: Microphone(), targets: reader,
             input: RealInput(
                 permit: RealInputPermit(), reader: reader, hidden: hidden, keyboard: keyboard, displays: display),
-            link: link, clock: clock, destination: server?.name ?? "this Mac only", speed: settings.actionSpeed, keyboard: keyboard,
+            link: link, clock: clock, destination: server?.name ?? "this Mac only", speed: settings.actionSpeed, keyboard: keyboard, controls: lister,
             isTypingPassword: { IsSecureEventInputEnabled() })
         tryOut?.session = session
+        if let tryOut { lister.onEnd = { [weak tryOut] in tryOut?.read($0) } }
         let pointer = PointerGate.real(hidden, clock: clock) { [weak session] point in
             guard let area = display(1) else { return }
             // On another display it is not over anything that Maximus sees.

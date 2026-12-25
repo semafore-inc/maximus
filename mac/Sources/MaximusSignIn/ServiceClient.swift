@@ -1,9 +1,19 @@
 import Foundation
+import MaximusKit
 import MaximusLink
 
 /// Carries one request. Tests put their own in here.
 public protocol Carrying: Sendable {
-    func carry(_ request: URLRequest) async throws -> (status: Int, body: Data)
+    func carry(_ request: URLRequest) async throws -> Carried
+}
+
+public struct Carried: Sendable {
+    public let status: Int, body: Data
+    /// The header `Retry-After`, in seconds.
+    public let retryAfter: Double?
+    public init(status: Int, body: Data, retryAfter: Double? = nil) {
+        (self.status, self.body, self.retryAfter) = (status, body, retryAfter)
+    }
 }
 
 /// Keeps nothing: no cookies, no cache, nothing on the disk.
@@ -26,7 +36,7 @@ public final class WebCarrier: NSObject, Carrying, URLSessionTaskDelegate, Senda
         return URLSession(configuration: settings)
     }()
 
-    public func carry(_ request: URLRequest) async throws -> (status: Int, body: Data) {
+    public func carry(_ request: URLRequest) async throws -> Carried {
         let (bytes, answer) = try await session.bytes(for: request, delegate: self)
         var body = Data()
         for try await byte in bytes {
@@ -36,7 +46,9 @@ public final class WebCarrier: NSObject, Carrying, URLSessionTaskDelegate, Senda
             }
             body.append(byte)
         }
-        return ((answer as? HTTPURLResponse)?.statusCode ?? 0, body)
+        let http = answer as? HTTPURLResponse
+        return Carried(
+            status: http?.statusCode ?? 0, body: body, retryAfter: http?.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init))
     }
 
     /// A signature goes to nobody but the service.
@@ -100,7 +112,27 @@ struct ServiceClient: Sendable {
         let _: Nothing = try await ask("POST", "/v1/devices", key: key, body: body)
     }
 
-    func connect(_ key: any DeviceKey) async throws -> Connect { try await ask("POST", "/v1/connect", key: key) }
+    /// The only request that the server itself has to be there for.
+    func connect(_ key: any DeviceKey) async throws -> Connect {
+        let answer = try await carry("POST", "/v1/connect", key: key)
+        if let wait = Self.wait(answer) { throw wait }
+        return try Self.read(answer.body, status: answer.status)
+    }
+
+    /// Why there is no place yet. What cannot be read counts as a start without a time. Another code is a short trouble.
+    static func wait(_ answer: Carried) -> ServiceProblem? {
+        guard answer.status == 503 else { return nil }
+        let body = try? JSONValue(parsing: String(decoding: answer.body, as: UTF8.self))
+        let wait: ServerWait
+        switch body?["error"]?.string {
+        case nil: wait = .starting(minutes: nil)
+        case "starting": wait = .starting(seconds: body?["data"]?["ready_in_s"]?.number)
+        case "full": wait = .full
+        case "cannot_start": wait = .cannotStart
+        default: return nil
+        }
+        return .waiting(wait, askAgain: body?["data"]?["ask_again_s"]?.number ?? answer.retryAfter)
+    }
 
     func claim(session: String, _ key: any DeviceKey) async throws {
         let _: Nothing = try await ask("POST", "/v1/sessions", key: key, body: ["session": session])
@@ -124,6 +156,11 @@ struct ServiceClient: Sendable {
     }
 
     private func ask<Value: Decodable>(_ method: String, _ path: String, key: (any DeviceKey)?, body: [String: Any]? = nil) async throws -> Value {
+        let answer = try await carry(method, path, key: key, body: body)
+        return try Self.read(answer.body, status: answer.status)
+    }
+
+    private func carry(_ method: String, _ path: String, key: (any DeviceKey)?, body: [String: Any]? = nil) async throws -> Carried {
         var request = URLRequest(url: service.url(path))
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -136,12 +173,10 @@ struct ServiceClient: Sendable {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let status: Int, data: Data
-        do { (status, data) = try await carrier.carry(request) } catch {
+        do { return try await carrier.carry(request) } catch {
             try Task.checkCancellation()
             throw ServiceProblem.noAnswer
         }
-        return try Self.read(data, status: status)
     }
 
     /// Something between here and the service may answer in its place, with a page in place of data.

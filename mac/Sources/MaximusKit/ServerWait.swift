@@ -1,0 +1,51 @@
+/// The server has no place for a connection yet, and says so. This is no failure: the app asks again for as long as somebody
+/// wants the connection.
+public enum ServerWait: Sendable, Equatable {
+    /// It is starting, because somebody asked. Roughly how many minutes are left, if anybody can say.
+    case starting(minutes: Int?)
+    /// Every place is taken.
+    case full
+    /// Whoever runs it has to look. The app still asks, but seldom.
+    case cannotStart
+    /// Somebody else needed the place while nobody used it here. It comes back as soon as the person uses Maximus.
+    case madeRoom
+
+    /// Whether even the person can only wait. Then Stop ends the wait.
+    public var isForAll: Bool { self != .madeRoom }
+
+    /// More than a day is no answer, and less than nothing neither.
+    public static func starting(seconds: Double?) -> ServerWait {
+        guard let seconds, (0...86_400).contains(seconds) else { return .starting(minutes: nil) }
+        return .starting(minutes: max(1, Int((seconds / 60).rounded(.up))))
+    }
+
+    public var words: String {
+        switch self {
+        case .starting(nil): "Maximus is starting. This can take a while"
+        case .starting(1): "Maximus is starting. About a minute left"
+        case .starting(let minutes?): "Maximus is starting. About \(minutes) minutes left"
+        case .full: "All places are taken. Maximus keeps trying"
+        case .cannotStart: "The Maximus server cannot start. Please tell whoever runs it"
+        case .madeRoom: "Somebody else needed the place. Maximus comes back when you use it"
+        }
+    }
+    public var state: String {
+        switch self {
+        case .starting: "Starting"
+        case .full: "Waiting"
+        case .madeRoom: "Resting"
+        case .cannotStart: "Not started"
+        }
+    }
+
+    static let usualMs = 10_000
+    static let roomMs: UInt64 = 300_000
+    /// How long to wait before asking again, from what the server said.
+    /// - Parameter spread: from 1 to 1.2, so that not all apps ask at once.
+    public func pauseMs(_ seconds: Double?, spread: Double) -> UInt64 {
+        if self == .madeRoom { return Self.roomMs }
+        let said = seconds.flatMap { $0.isFinite && $0 > 0 ? min($0, 3600) * 1000 : nil } ?? Double(Self.usualMs)
+        let least = self == .cannotStart ? 60_000.0 : 1000
+        return UInt64(max(said, least) * spread)
+    }
+}

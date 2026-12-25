@@ -79,6 +79,14 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     static let calmMs: UInt64 = 60_000
     @ObservationIgnored private var knowsScreen = false
     @ObservationIgnored private var waits = 0
+    /// The server was starting or full when it was asked last.
+    @ObservationIgnored private var hadToWait = false
+    /// When the person asked for the oldest thing that waits for the server.
+    @ObservationIgnored private var askedAt: UInt64?
+    /// What they said is not kept, because nobody can tell how long it takes.
+    @ObservationIgnored private var hasTalked = false
+    /// Somebody who asked longer ago may be doing something else by now.
+    static let freshMs: UInt64 = 60_000
     static let longestWaitMs: UInt64 = 70_000
     /// Whether the words about the pictures can be seen. Without them there are no pictures.
     @ObservationIgnored private var isShown = true
@@ -132,6 +140,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// The step whose window has to be read in any case.
     @ObservationIgnored private var needsWindow: String?
     @ObservationIgnored private var names = ControlNames()
+    /// Reads the controls that a picture shows, if there is something that can.
+    @ObservationIgnored private var lists: ListKeeper?
     /// Called when a password pauses the looking and listening.
     @ObservationIgnored public var onPassword: (() -> Void)?
     /// Called before each picture is used, and before the pictures begin again. It may say that the screen is locked, and then
@@ -149,7 +159,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public init(
         core: any Core, screen: any ScreenCapturing, microphone: any MicrophoneCapturing, targets: any TargetReading,
         input: any InputPerforming, link: any ServerLink, clock: any SessionClock, destination: String,
-        speed: ActionSpeed = .balanced, keyboard: OwnKeyboard = OwnKeyboard(),
+        speed: ActionSpeed = .balanced, keyboard: OwnKeyboard = OwnKeyboard(), controls: (any ControlListing)? = nil,
         isTypingPassword: @escaping @MainActor () -> Bool = { false }
     ) {
         self.keyboard = keyboard
@@ -163,9 +173,14 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         self.clock = clock
         self.destination = destination
         self.speed = speed
+        lists = controls.map { lister in
+            ListKeeper(lister, clock: clock) { [weak self] in self?.tell(.names(frame: $0, $1)) }
+        }
         link.onEvent = { [weak self] in self?.receive($0) }
         screen.onFrame = { [weak self] in self?.receive($0) }
         screen.onFailure = { [weak self] in self?.captureFailed($0) }
+        // The last picture is not the newest any more, and a list would tell places that it does not show.
+        screen.onMissing = { [weak self] in self?.lists?.forget() }
         mic.onSamples = { [weak self] in self?.receive(samples: $0) }
         mic.onFailure = { [weak self] in self?.microphoneFailed($0) }
         mic.onGap = { [weak self] in
@@ -198,19 +213,39 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         return .sending(text)
     }
 
+    /// Pictures leave, or will again without the person.
+    public var canPause: Bool {
+        guard !isPaused else { return false }
+        // The core names a reason only to those who chose the live view. A server that does not know it never gets one.
+        return looking.isOn || isTryingAgain || awayWhy != nil || sending.why.map { $0 != "unsupported" } ?? false
+    }
+
     // MARK: From the person
 
-    public func connect() { if !hasFailed { link.connect() } }
+    public func connect() {
+        // Retry is a use like any other.
+        if linkState == .waiting(.madeRoom) { return getReady() }
+        if !hasFailed { link.connect() }
+    }
 
     /// Works without the server, and even if the core gives no answer.
     public func stop() {
         letGo()
+        stopWaiting()
         transcript = ""
         note("You stopped it")
         tell(.stop)
         hush()
         // If the core did not answer, everything it would have ended is ended here.
         if hasFailed { endEverything() }
+    }
+
+    /// The server is starting or full, and the person does not want to wait for it any more.
+    private func stopWaiting() {
+        guard case .waiting(let wait) = linkState, wait.isForAll else { return }
+        link.rest()
+        // A link that makes a connection for each use has said so.
+        if case .waiting = linkState { show(.refused("You stopped waiting for the server. Press Retry to go on.")) }
     }
 
     public func escape() { tell(.escape) }
@@ -228,6 +263,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         default:
             clearReply()
             if !hasFailed { link.need(.task) }
+            if bar == .offline { askedAt = askedAt ?? clock.nowMs }
             tell(.typed(words))
             waitForAnswer()
         }
@@ -259,6 +295,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public func setMicrophone(on: Bool) {
         // It would be open for nobody, and the bar would say that Maximus is listening.
         if on, !isHeard { return problem = Self.cannotHear }
+        if on, case .waiting(let wait) = linkState, wait.isForAll {
+            hasTalked = true
+            return link.need(.listening)
+        }
         // Whatever the bar says, mute ends with the microphone off.
         if on { talk() } else { mic.stop() }
         // Resting counts as on: it would come back by itself after the password field.
@@ -307,6 +347,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         guard on != isPaused else { return }
         isPaused = on
         if !on { problem = nil }
+        // Whoever pauses does not wait for a server either, and nothing that waited for it may begin later.
+        if on, case .waiting(let wait) = linkState, wait.isForAll { stop() }
+        if on {
+            // The core drops what was typed. It does not know of words that were said before there was a connection.
+            (askedAt, hasTalked) = (nil, false)
+            if bar == .offline, early?.isSpeech == true { hush() }
+        }
         if knowsScreen { note(on ? "The pictures of your screen are paused" : "The pictures of your screen go on") }
         tellScreen()
     }
@@ -329,6 +376,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let on = isCapturing && isShown && !atPassword && !isAway && !isTryingAgain
         guard on != isScreenOn else { return }
         isScreenOn = on
+        lists?.forget()
         if on { screen.start() } else { screen.stop() }
     }
 
@@ -341,6 +389,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             guard let self else { return }
             looksAfresh = false
             guard isScreenOn else { return }
+            lists?.forget()
             screen.stop()
             screen.start()
         }
@@ -348,7 +397,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// What the server is needed for, as far as the bar shows it. Without a connection, the bar knows nothing about it.
     private func sayNeed() {
-        guard bar != .offline, !hasFailed else { return }
+        // The core has not heard yet that somebody else has the place, and only the person may ask for it again.
+        guard bar != .offline, !hasFailed, linkState != .waiting(.madeRoom) else { return }
         link.need(isBusy ? .task : microphone == .on || microphone == .resting ? .listening : .nothing)
     }
 
@@ -427,6 +477,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// The person hid an app. The last picture may still show it, and the pointer may rest on it.
     public func appsHidden() {
+        lists?.forget()
         link.drop(.appHidden)
         lookAfresh()
         pointer(at: nil, display: 1)
@@ -440,6 +491,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
     public func clearProblem() { problem = nil }
     public func clearMemory() {
+        lists?.forget()
         tell(.clearMemory)
         // The server has just deleted its pictures.
         lookAfresh()
@@ -514,9 +566,15 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     private func show(_ state: LinkState) {
         guard state != linkState else { return }
+        let before = linkState
         linkState = state
         switch state {
-        case .none: break
+        case .connected: endWait()
+        case .resting, .refused, .none: (hadToWait, askedAt, hasTalked) = (false, nil, false)
+        default: break
+        }
+        switch state {
+        case .none, .moving: break
         case .resting:
             note("Maximus is not used, so there is no connection")
             let wasListening = microphone == .on || microphone == .resting
@@ -531,8 +589,30 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .connecting: note("Connecting to the server")
         case .connected: note("Connected to the server")
         case .tryingAgain(let why): note("No connection. \(why). Trying again")
+        case .waiting(let wait):
+            if case .waiting = before {} else { note(wait.words) }
+            hadToWait = wait.isForAll
+            guard microphone == .on || microphone == .resting else { return }
+            guard wait.isForAll else {
+                setMicrophone(on: false)
+                return problem = "Somebody else needed the place, so the microphone is off. Press Talk to go on."
+            }
+            // Nobody hears it for minutes.
+            hasTalked = true
+            setMicrophone(on: false)
         case .refused(let why): note("Not connected. \(why)")
         }
+    }
+
+    /// What was asked for minutes ago must not begin now, when the person may be doing something else.
+    private func endWait() {
+        let isOld = askedAt.map { clock.nowMs >= $0 + Self.freshMs } ?? false
+        let (waited, talked) = (hadToWait, hasTalked)
+        (hadToWait, askedAt, hasTalked) = (false, nil, false)
+        guard waited, isOld || talked else { return }
+        // Before the core hears of the connection, or it would send what it kept.
+        if isOld { stop() }
+        problem = "Maximus is ready now. Please ask again."
     }
 
     private func receive(_ frame: CapturedFrame) {
@@ -547,6 +627,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             sendMarked("maximus.screen", ["frame": .number(Double(frame.number)), "display": .number(Double(frame.display))])
         }
         link.send(frame)
+        lists?.received(frame.number, display: frame.display, takenAt: frame.takenAt)
     }
 
     private func receive(samples: [Float]) {
@@ -792,8 +873,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if check.point == nil, check.app == nil { keyboard.giveUp() }
             var check = check
             check.needsWindow = check.id == needsWindow
+            lists?.hold(true)
             targets.read(check) { [weak self, check] reading in
                 guard let self, round == started else { return }
+                lists?.hold(false)
                 checks = [check.id: check]
                 tellRead(check, reading)
             }
@@ -875,11 +958,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func perform(_ id: String, _ action: Action) {
         let reading = readings.removeValue(forKey: id)
         if action.point != nil { cursor?.clicks += 1 }
+        lists?.hold(true)
         // Reported even after everything was let go: the core has to know whether some of it had happened.
         input.perform(action, expecting: reading, reply: StepReply { [weak self] in self?.ended(id, $0, at: $1) })
     }
 
     private func ended(_ id: String, _ outcome: Outcome, at ms: UInt64?) {
+        lists?.hold(false)
         let ended = min(ms ?? clock.nowMs, clock.nowMs)
         stepEndedAt = max(stepEndedAt ?? 0, ended)
         tell(.performed(id: id, outcome, frame: pictures.last { $0.at <= ended }?.number))
@@ -888,6 +973,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func capture(_ next: Sending) {
         sending = next
         link.pace(next.rate)
+        lists?.turn(on: next.names)
         let on = next.view != nil
         guard on != isCapturing else { return }
         isCapturing = on
@@ -898,6 +984,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     private func letGo() {
         round += 1
+        lists?.hold(false)
         readings = [:]
         input.releaseAll()
     }

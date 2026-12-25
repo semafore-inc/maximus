@@ -8,6 +8,10 @@ public enum LinkState: Sendable, Equatable {
     case connected
     /// It is lost, and is being made again by itself. Says why.
     case tryingAgain(String)
+    /// The server ended the connection as planned, and the next one is made at once. Not worth a word if it is there soon.
+    case moving
+    /// There is a server, and it needs a while. The connection comes by itself.
+    case waiting(ServerWait)
     /// The person has to change something first. Says what.
     case refused(String)
 }
@@ -35,8 +39,9 @@ extension LinkState {
         case .none: "No server"
         case .resting: "Connects when you ask for something"
         case .connecting: "Connecting"
-        case .connected: "Connected"
+        case .connected, .moving: "Connected"
         case .tryingAgain(let why): "\(why). Trying again"
+        case .waiting(let wait): wait.words
         case .refused(let why): why
         }
     }
@@ -50,6 +55,7 @@ extension LinkState {
         case _ where bar == .failed: return nil
         case .none: return ("No server", "wifi.slash")
         case .resting: return ("Connects when you ask", "wifi")
+        case .moving: return ("Connected", "wifi")
         case .connected where bar != .offline: return ("Connected", "wifi")
         default: return nil
         }

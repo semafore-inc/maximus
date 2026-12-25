@@ -22,6 +22,13 @@ final class FakeNode: AccessibleNode {
         if silent.contains(name) { throw NoAnswer() }
         return values[name]
     }
+
+    /// What can be done with it, besides what its role says.
+    var can: [String] = []
+    func actions() throws -> [String] {
+        if silent.contains("actions") { throw NoAnswer() }
+        return can
+    }
 }
 
 struct AccessibilityTests {

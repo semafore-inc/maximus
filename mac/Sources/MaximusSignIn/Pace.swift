@@ -38,6 +38,8 @@ struct Pace: Sendable {
         (asked, opened, isCounted, hasGrant) = (now, nil, false, false)
     }
     mutating func grant() { hasGrant = true }
+    /// The server is starting or full, and said when to ask again. Such an answer counts for nothing, also after a grant.
+    mutating func wait() { (asked, opened, isCounted, hasGrant) = (nil, nil, true, false) }
     /// The app ended the session itself, so it was a good one, however short.
     mutating func rest() {
         guard opened != nil, !isCounted else { return }

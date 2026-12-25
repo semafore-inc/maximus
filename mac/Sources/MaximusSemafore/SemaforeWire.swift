@@ -175,7 +175,10 @@ import os
         // The server chooses these words, so they could hold anything.
         switch found {
         case .event(let event): onEvent?(event)
-        case .closed(let reason): ended(Self.outcome(of: reason))
+        case .closed(let reason):
+            let outcome = Self.outcome(of: reason)
+            if case .waiting = outcome { entry?.hadToWait() }
+            ended(outcome)
         case .gap(let track, let reason): log.notice("the server did not use \(track, privacy: .private): \(reason, privacy: .private)")
         case .report(let code): log.error("the server reports \(code, privacy: .private)")
         case .unreadable: log.error("a message could not be read")
@@ -186,6 +189,9 @@ import os
     private func failed(_ error: any Error) {
         switch error {
         case let problem as EntryProblem: ended(problem.event)
+        case AgentError.admissionRefused(let refusal) where [429, 503].contains(refusal.status):
+            entry?.hadToWait()
+            ended(Self.outcome(of: error, hadToken: token != nil))
         case AgentError.admissionRefused(let refusal) where (300..<500).contains(refusal.status) && ![408, 425, 429].contains(refusal.status):
             ended(entry?.turnedAway(status: refusal.status) ?? Self.outcome(of: error, hadToken: token != nil))
         default: ended(Self.outcome(of: error, hadToken: token != nil))
@@ -200,11 +206,18 @@ import os
 
     // MARK: What an end means for the person
 
+    private static func words(_ code: Int, _ reason: String) -> String { "\(reason) (\(code))" }
+
     static func outcome(of reason: CloseReason) -> WireEvent {
         switch reason {
         case .protocolViolation: .ended("The server said something that could not be read")
         case .receiveOverflow: .ended("The server sent too much at once")
+        case .endedByServer(1008, "max_duration"): .moved
         case .endedByServer: .lost("The server ended the connection")
+        // The client library hands on these two codes only in its words for the person. If those change, the connection is lost
+        // like any other. `OutcomeTests` would notice.
+        case .connectionLost(Self.words(1001, "server_stopping")): .moved
+        case .connectionLost(Self.words(1013, "making_room")): .waiting(.madeRoom, askAgain: nil)
         case .requested, .connectionLost: .lost("The connection was lost")
         }
     }
@@ -216,6 +229,8 @@ import os
             case 401, 403:
                 .refused(hadToken ? "The token was not accepted." : "The server asks for a token. Enter it in Settings.")
             case 300..<400: .refused("The address leads to another one. Enter that one in Settings.")
+            // The client library does not hand on the body, which could say more.
+            case 503: .waiting(.starting(minutes: nil), askAgain: refusal.retryAfterSeconds.map(Double.init))
             case 408, 425, 429, 500...: .lost("The server is busy or not ready")
             // It may only be starting, or something in front of it answers for the moment.
             default: .lost("There is no Maximus server at this address")

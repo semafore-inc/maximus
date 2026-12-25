@@ -304,6 +304,33 @@ import Testing
         #expect(session.looking == .sending("Your screen is being sent to maximus.example.com all the time"))
     }
 
+    /// Pictures come back by themselves then, so the person can say no to that.
+    @Test func itCanBePausedWhileItIsOnlyInterrupted() {
+        start()
+        #expect(session.canPause)
+        fail()
+        #expect(session.canPause && !session.looking.isOn)
+        session.pauseScreen(true)
+        #expect(!session.canPause)
+        clock.advance(by: 100_000)
+        #expect(!screen.isOn)
+        session.pauseScreen(false)
+        session.screen(isAway: true, why: "This Mac does not say it")
+        #expect(session.canPause)
+        session.screen(isAway: false)
+        server.onEvent?(.connection(up: false))
+        #expect(session.canPause && !screen.isOn, "it comes back with the connection")
+    }
+
+    @Test func nothingCanBePausedIfNoPictureWillCome() {
+        let test = LiveViewTests(view: "request")
+        test.start()
+        #expect(!test.session.canPause)
+        connect()
+        ready(live: false)
+        #expect(session.looking != .no && !session.canPause, "this server never gets a live view")
+    }
+
     @Test func itIsTriedOnlyAFewTimes() {
         start()
         for wait: UInt64 in [1000, 2000, 4000] {

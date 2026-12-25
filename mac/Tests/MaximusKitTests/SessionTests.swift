@@ -697,6 +697,23 @@ private let extremes: [Double] = [
         #expect(rig.session.problem == "Too long")
     }
 
+    /// Any other server stays connected all the time, so Stop has to say that nobody asks it any more.
+    @Test func stopEndsTheWaitForAnyServer() {
+        let rig = Rig()
+        for wait in [ServerWait.starting(minutes: 12), .full, .cannotStart] {
+            let count = rig.server.disconnects
+            rig.server.onEvent?(.link(.waiting(wait)))
+            rig.server.onEvent?(.connection(up: false))
+            #expect(rig.session.words.state == wait.state)
+            rig.session.stop()
+            #expect(rig.server.disconnects == count + 1 && rig.session.words.buttons == [.retry, .settings])
+        }
+        let count = rig.server.disconnects
+        rig.server.onEvent?(.link(.waiting(.madeRoom)))
+        rig.session.stop()
+        #expect(rig.server.disconnects == count, "there is nothing to stop")
+    }
+
     @Test func aClaimedApprovalCountsForNothing() throws {
         let rig = Rig()
         rig.world.reset { _ in }

@@ -13,6 +13,7 @@ import Testing
             saverBegan: "org.example.maximus.began.\(UUID())", saverEnded: "org.example.maximus.ended.\(UUID())")
         var isLocked: Bool? = false
         var isSealed = false
+        var isSaverOn = false
         var now = 1000.0
         /// How long ago the person last used the mouse or the keyboard.
         var usedAgo: Double?
@@ -23,7 +24,7 @@ import Testing
 
         init(reasons: Set<Away.Reason> = []) {
             away = Away(
-                reasons: reasons, read: { [unowned self] in Away.Reading(isLocked: isLocked, isSealed: isSealed) }, workspace: center,
+                reasons: reasons, read: { [unowned self] in Away.Reading(isLocked: isLocked, isSealed: isSealed, isSaverOn: isSaverOn) }, workspace: center,
                 own: center, names: names, usedAgo: { [unowned self] in usedAgo }, now: { [unowned self] in now }, log: { [unowned self] in said.append($0) }
             ) { [unowned self] in
                 if changes.last != $0 { changes.append($0) }
@@ -150,6 +151,45 @@ import Testing
         desk.away.look()
         #expect(desk.changes == [true])
         desk.isLocked = false
+        desk.away.look()
+        #expect(desk.changes == [true, false])
+    }
+
+    /// A volume key, for example, may leave it on.
+    @Test func aScreenSaverThatStillRunsIsNotOver() async throws {
+        let desk = Desk()
+        try await desk.tell(desk.names.saverBegan, until: [true])
+        (desk.now, desk.usedAgo, desk.isSaverOn) = (desk.now + 10, 0, true)
+        desk.away.look()
+        #expect(desk.changes == [true])
+        desk.isSaverOn = false
+        desk.away.look()
+        #expect(desk.changes == [true, false])
+    }
+
+    /// Nobody tells an app that has just started.
+    @Test func aScreenSaverFromBeforeTheStartIsKnown() {
+        let reading = Away.Reading(isLocked: false, isSealed: false, isSaverOn: true)
+        #expect(Away.reasons(reading, isOnConsole: true, isAsleep: false) == [.saver])
+        let desk = Desk(reasons: [.saver])
+        desk.isSaverOn = true
+        desk.now += 5
+        desk.usedAgo = 6
+        desk.away.look()
+        desk.isSaverOn = false
+        desk.away.look()
+        #expect(desk.changes.isEmpty, "whoever opened Maximus did so before")
+        desk.usedAgo = 0
+        desk.away.look()
+        #expect(desk.changes == [false])
+    }
+
+    /// Its program can take a moment to end. That is not a new one.
+    @Test func aProgramThatEndsLateBeginsNoScreenSaver() async throws {
+        let desk = Desk()
+        try await desk.tell(desk.names.saverBegan, until: [true])
+        desk.isSaverOn = true
+        try await desk.tell(desk.names.saverEnded, until: [true, false])
         desk.away.look()
         #expect(desk.changes == [true, false])
     }

@@ -29,6 +29,8 @@ import Observation
     @ObservationIgnored private var samples = 0
     @ObservationIgnored private var peak: Float = 0
     @ObservationIgnored private var lastFrame = 0
+    /// Nothing while the controls are not being counted.
+    @ObservationIgnored private var count: ControlCount?
 
     public init(
         reader: any TargetReading, clock: any SessionClock, checkWindow: @escaping WindowChecking = { $0(.nothing) },
@@ -42,6 +44,7 @@ import Observation
 
     public func connect() { onEvent?(.connection(up: true)) }
     public func disconnect() {
+        count = nil
         isBusy = false
         forgetPicture()
     }
@@ -61,6 +64,11 @@ import Observation
         case .window:
             outcome = "Click in a window of another app..."
             after(3000) { $0.readWindow() }
+        case .controls:
+            count = ControlCount()
+            forgetPicture()
+            outcome = "Use other apps as usual. Counting begins in 3 seconds..."
+            after(3000) { $0.countControls() }
         case .type:
             outcome = "Click in an empty document in another app..."
             after(3000) { $0.aim(step) }
@@ -86,6 +94,21 @@ import Observation
             link.end("\(link.samples) samples, loudest \(Int(link.peak * 100))%. About 80000 is right for 5 seconds.")
         }
     }
+
+    /// Asks for the names as a server would, so that it counts what a server would get.
+    private func countControls() {
+        outcome = "Counting..."
+        askForNames(true)
+        send(state: "working", title: "Counting the controls")
+        after(30_000) { link in link.end((link.count ?? ControlCount()).words) }
+    }
+
+    private func askForNames(_ on: Bool) {
+        onEvent?(.ready(["v": 1, "epoch": .number(Double(max(epoch, 1))), "resumed": true, "names": .bool(on)]))
+    }
+
+    /// Hears how each reading of the controls ended, and keeps only numbers.
+    func read(_ end: ControlReadingEnd) { count?.add(end) }
 
     private func readWindow() {
         outcome = "Reading the window..."
@@ -134,6 +157,10 @@ import Observation
 
     /// Closes the request too, so the screen is not left on.
     private func end(_ words: String) {
+        if count != nil {
+            count = nil
+            askForNames(false)
+        }
         send(state: "done", title: "")
         outcome = words
         isBusy = false
@@ -165,6 +192,7 @@ import Observation
             forgetPicture()
             end("Stopped.")
         case "maximus.control" where payload["event"] == "asked": ask = payload["ask"]?.int ?? ask
+        case "maximus.names": count?.addFitting()
         case "maximus.typed":
             ask = payload["ask"]?.int ?? ask
             if let step = TryOutStep.allCases.first(where: { $0.words == payload["text"]?.string }) { return run(step) }
@@ -181,7 +209,8 @@ import Observation
         lastFrame = frame.number
         pictures += 1
         areas += frame.changed.count
-        picture = frame.image
+        // While counting, the person works in other apps for a while, so nothing of it is kept.
+        if count == nil { picture = frame.image }
     }
 
     /// Nothing waits here. The last picture is only shown in Settings, and goes away by itself where it has to.

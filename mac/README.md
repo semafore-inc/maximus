@@ -133,6 +133,13 @@ Nobody has to sign in for the practice window, for "This Mac" or for a server of
   after sessions of less than three minutes, it waits 1, 3, 8, 20, 40 and then 60 seconds, counted from the last grant, because each grant uses up a
   part of the day. After ten such grants in a row it stops until the person tries again. That also ends the quarrel of two Macs over the only session
   of an account. When only the person can help, such as after a sign-in that has ended, it says so and stops asking.
+- **A server that is starting.** With a large model the first start can take more than half an hour. The bar says "Maximus is starting", with the rough
+  time if the service knows it, and asks again as often as the service says. None of this counts as a failure, and it uses up nothing of the day. It
+  goes on until the server is there, the screen is locked, or you press Stop or Pause. If you only opened the bar and asked for nothing, it ends after five
+  minutes, because a start costs whoever runs the server. With the live view on, it goes on. The microphone goes off meanwhile. What you typed more than a
+  minute before the server is ready is not sent: the bar asks you to say it again, since you may be doing something else by then.
+  The bar also says when all places are taken, when the server cannot start, and when somebody else needed your place. The last one comes back when
+  you use Maximus, or after five minutes. The section "Before a session is open" of the contract has the messages.
 - **Settings** shows the Macs that are signed in, removes them, signs out, and deletes everything at the service. Signing out works without the
   service too. Deleting does not, so the key stays until it has worked.
 
@@ -193,6 +200,14 @@ has the rules, and the core keeps them. This is what the app adds:
   `maximus.ready`. No server does yet.
 - **Nothing old is sent again** after a lost connection. The core knows what is unfinished and says so itself. There is one exception, for
   connections that Maximus ends itself: see "Stop always arrives" below.
+- **The names of the controls** go to a server that asks for them, only while you have a request open, and only as a complete list for one
+  picture. Maximus reads them through Accessibility at most twice a second, away from the main thread, and stops for every step. If an app
+  does not answer, a window moves, or an app leaves too large a part of a window unexplained, there is no list for that
+  picture. Too large is a table, list or bar of 100 by 100 points that says nothing about what is in it. From 200 by 200 points, it is also one piece
+  of more than 5% of the window that lies in nothing but the window itself, or of more than 25% anywhere in the window or a page. There is no
+  list either if a picture had to be held back since, because of an app you hid. The same goes for a picture with a password field. Words count as a name only where they show, and a minimized window in the Dock
+  is only called "Minimized window". What a field holds is never read as a name: if the two share all their words, the control has no name. A hidden
+  app and Maximus's own windows are in no list. Nothing of it is written to a disk or a log.
 - **Dropping.** Stop, hiding an app, a password field, the end of a request and a screen that can no longer be read drop the picture that waits. Stop and a password field also drop
   sound. Whatever only waits is taken back, also from the client library, and the connection stays. What is already on its way to the
   network cannot be taken back: at most one picture and 100 ms of sound, and what macOS has taken to send. If that is stuck, or if a picture or sound could
@@ -330,6 +345,11 @@ Nothing here happens by itself, and no automated test covers it. Without a serve
      many parts there were, how long it took and whether it was read to its end. It presses nothing and shows nothing of what it read.
      Please try Mail, with the message list and with a new message, Finder with a large folder, and a browser with a long page. "Not read to
      its end" means that Maximus would leave steps there to you.
+   - **Count the controls for 30 seconds:** use your apps as usual once it has begun. Twice a second at most, Maximus tries to list every control on
+     the screen, and at the end it says how many lists were complete, how long one took and why the others were not. It shows only numbers: no
+     names, no apps and no picture. Please press it once for each of these, and write down the line: Mail, Finder with a large folder, System
+     Settings, a browser with a long page, a page with a film, a text editor, an app that is one large drawing (its lists must not be complete),
+     and a sign-in page with a password field (0 complete). If hardly any list is complete, the names are of no use yet, and the reasons say why.
    - **Circle the control under my pointer:** the drawing appears around the control. Click through it, then remove it with its X.
    - **Press the control under my pointer:** start with something harmless, such as a tab. A button the core does not know must ask first.
    - **Type into a scratch document:** open TextEdit with a new, empty document. Press the button, then click in the document
@@ -351,6 +371,9 @@ Nothing here happens by itself, and no automated test covers it. Without a serve
      live view must be back without a press. If it went on typing, please report that with your version of macOS: then neither way to notice the lock works there.
    - Do the same with the Apple menu > Sleep, once by letting the display turn off by itself, and once with the screen saver.
      After the screen saver, move the mouse: the bar must say within a few seconds that the screen is sent again.
+   - **Screen saver.** Ask "What did you just see?" after it: the answer must not name it. Then try input that leaves it on, such as a volume key, and please report
+     with your version of macOS if Maximus saw the screen saver after that. Do both once more with Maximus opened while it is on:
+     quit Maximus, run `sleep 60; open dist/Maximus.app`, and start the screen saver before the minute is over.
    - Then run the `log show` command from "The live view". It should show nothing from Maximus.
    - Lock and unlock once more while nothing is asked for, then ask "What did you just see?". The answer must not name the lock screen.
    - Hide an app while nothing else moves on the screen, and ask what Maximus sees. It must not name that app.
@@ -372,6 +395,8 @@ without a mouse.
 - An older server does not know the live view. Maximus says so, and sends the screen for requests only.
 - Without a server, asking for something in the real mode gets one fixed answer.
 - Model speed, keep focus and custom instructions are saved but do nothing yet. The server does not take them.
+- If the server itself says that it is not ready, and not the sign-in service, the bar can only say "Maximus is starting", without a time, even if all
+  places are taken or it cannot start. The client library hands on the status of that answer, but not its text.
 - After a lost connection in the middle of a task, a server with the live view cannot see whether the last step worked. It says so and ends the task. It does not
   repeat the step. A server with the live view deletes its pictures when a connection ends, so it has none from before the step to compare with.
 - An answer without any step may not be shown: the server sends it before it names the task, and the core shows only answers for a task it knows.
@@ -405,6 +430,13 @@ without a mouse.
 - A shortcut is only pressed if one key on your keyboard layout gives that letter.
 - Text size is chosen in Settings. It does not follow the text size in System Settings.
 - Escape twice in another app is only noticed with the Accessibility permission. Stop in the bar always works.
+- How often the list of the controls is complete in real apps is not known. "Count the controls" measures it. On made-up screens there is a list for 10
+  of 17 windows whose app tells everything, and for none of 15 others. The 7 are lost because an empty margin looks the same through
+  Accessibility as something that an app draws itself: a mail of two lines, a form with two fields, a short page of settings.
+  So a list can still have a gap, and the contract says so too: what an app draws without a word is not noticed if it is smaller than 200 by 200
+  points or 5% of its window, such as a row of tabs, or up to 25% inside a page or a group that has something else in it. Nor is
+  one large picture that has a name. Of 8 made-up sides and bars that nothing described, 7 were noticed. A window that can be
+  seen through is only noticed if its middle lets a press through.
 - Scrolling, dragging and shortcuts in real apps cannot be tried by hand yet, because "Try each part" has no
   button for them. They have only been tested without sending anything.
 - macOS ties permissions to one exact build, so it may ask again after a rebuild.

@@ -16,6 +16,7 @@ import MaximusKit
     static let waits: [UInt64] = [500, 1000, 2000, 4000, 8000, 15_000]
     /// A connection that ends sooner counts as a failed one.
     static let shortLifeMs: UInt64 = 10_000
+    static let movingMs: UInt64 = 2000
     /// How often to look whether something has left.
     static let lookMs: UInt64 = 5
     /// The system gives a picture at most every 100 ms. If none came for so long after a step, nothing has changed.
@@ -72,6 +73,8 @@ import MaximusKit
     private let spread: () -> Double
 
     private var isWanted = false
+    /// The server is starting or full. It stays known when nobody wants the connection for a moment.
+    private var pause: (why: ServerWait, until: UInt64)?
     private var wire: (any Wire)?
     /// Set while the connection is up.
     private var limits: WireLimits?
@@ -81,6 +84,8 @@ import MaximusKit
     private var turn = 0
 
     private var numbers = PictureNumbers()
+    /// The names of the controls in a picture that has not left yet.
+    private var names: JSONValue?
     /// The number of the last picture that left, over any connection.
     private var lastPicture = 0
     /// The highest number that a result named. The server takes only higher ones as proof of what the step did.
@@ -136,12 +141,64 @@ import MaximusKit
 
     public func connect() {
         guard wire == nil else { return }
+        // The server said when to ask again. It is asked no sooner, whoever presses what.
+        if let pause, pause.until > clock.nowMs {
+            onEvent?(.link(.waiting(pause.why)))
+            guard !isWanted else { return }
+            onEvent?(.connection(up: false))
+            isWanted = true
+            return askAgain(at: pause.until)
+        }
         onEvent?(.link(.connecting))
         // The core takes the connection as up until it is told.
         if !isWanted { onEvent?(.connection(up: false)) }
         isWanted = true
         failures = 0
         open()
+    }
+
+    /// The server has no place yet. That is no failure, so the waits after one do not grow.
+    private func mustWait(_ why: ServerWait, _ seconds: Double?) {
+        let wasUp = limits != nil
+        end()
+        // From 1 to 1.2.
+        let until = clock.nowMs + why.pauseMs(seconds, spread: 1 + (1 - spread()) * 0.8)
+        pause = (why, until)
+        onEvent?(.link(.waiting(why)))
+        if wasUp { onEvent?(.connection(up: false)) }
+        askAgain(at: until)
+    }
+
+    /// The person hears of a planned end only if the next connection takes a while.
+    private func moved() {
+        // Again and again is not as planned.
+        guard limits != nil, clock.nowMs >= openedAt + Self.shortLifeMs else { return lost("The server ended the connection") }
+        failures = 0
+        end()
+        onEvent?(.link(.moving))
+        onEvent?(.connection(up: false))
+        guard isWanted, wire == nil else { return }
+        open()
+        let mine = turn
+        clock.at(clock.nowMs + Self.movingMs) { [weak self] in
+            guard let self, turn == mine, limits == nil else { return }
+            onEvent?(.link(.connecting))
+        }
+    }
+
+    /// Only a place that was given to somebody else is there again as soon as the person wants it.
+    public func need(_ need: Need) {
+        guard need != .nothing, pause?.why == .madeRoom else { return }
+        pause = nil
+        if isWanted, wire == nil { connect() }
+    }
+
+    private func askAgain(at ms: UInt64) {
+        let mine = turn
+        clock.at(ms) { [weak self] in
+            guard let self, turn == mine, isWanted, wire == nil else { return }
+            open()
+        }
     }
 
     public func disconnect() {
@@ -181,7 +238,7 @@ import MaximusKit
         wire = nil
         limits = nil
         numbers = PictureNumbers(after: lastPicture)
-        (waiting, encoding, note) = (nil, nil, nil)
+        (waiting, encoding, note, names) = (nil, nil, nil, nil)
         (basis, shown, pictureLimit) = (nil, nil, nil)
         sound = []
         isEnding = false
@@ -190,6 +247,7 @@ import MaximusKit
 
     private func opened(_ limits: WireLimits) {
         self.limits = limits
+        pause = nil
         openedAt = clock.nowMs
         onEvent?(.link(.connected))
         onEvent?(.connection(up: true))
@@ -264,6 +322,8 @@ import MaximusKit
         case .opened(let limits): opened(limits)
         case .lost(let why): lost(why)
         case .ended(let why): giveUp(why)
+        case .moved: moved()
+        case .waiting(let why, let seconds): mustWait(why, seconds)
         case .refused(let why): refused(why)
         case .speech(let state, let text): onEvent?(.speech(state, text: text))
         case .needsWhole: showAgain()
@@ -320,7 +380,24 @@ import MaximusKit
                 return number
             })
             if ["done", "failed", "unknown"].contains(payload["status"]?.string) { holdOldPicture(upTo: payload["frame"]?.int) }
+        case "maximus.names":
+            names = payload
+            look()
         default: hand(track, payload)
+        }
+    }
+
+    /// The names of the controls belong to one picture. They wait until it has left, because one that is taken back leaves its
+    /// number to the next one. If it never leaves, neither do they.
+    private func giveNames() {
+        guard let payload = names, let own = payload["frame"]?.int, let wire, limits != nil else { return }
+        if let number = numbers.exact(for: own) {
+            guard wire.lastPicture >= number else { return }
+            names = nil
+            // They only help, so nothing is said and no connection ends because of them.
+            try? wire.send(track: "maximus.names", payload.changing("frame") { _ in number })
+        } else if waiting?.frame.number != own, encoding?.frame.number != own {
+            names = nil
         }
     }
 
@@ -393,7 +470,7 @@ import MaximusKit
     }
 
     public func drop(_ why: Dropping) {
-        (waiting, encoding, note) = (nil, nil, nil)
+        (waiting, encoding, note, names) = (nil, nil, nil, nil)
         (basis, shown) = (nil, nil)
         round += 1
         guard let wire, limits != nil else { return }
@@ -450,7 +527,8 @@ import MaximusKit
     private func look() {
         giveSound()
         let next = givePicture()
-        let again = [sound.isEmpty ? nil : clock.nowMs + Self.lookMs, next].compactMap(\.self).min()
+        giveNames()
+        let again = [names == nil ? nil : clock.nowMs + Self.lookMs, sound.isEmpty ? nil : clock.nowMs + Self.lookMs, next].compactMap(\.self).min()
         guard let again, again < nextLook ?? .max else { return }
         nextLook = again
         clock.at(again) { [weak self] in
