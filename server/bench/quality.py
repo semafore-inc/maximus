@@ -23,6 +23,8 @@ from . import points, setup
 from .batch import LEAST_HITS, Manner
 from .cases import Case
 from .checks import CHECKS, Check, run_check
+from .exam.cases import EXAM
+from .exam.live_cases import EXAM_LIVE
 from .helped import Pair, knowing
 from .hosted import HostedModel, Purse, Route, Said, Service
 from .journal import Journal
@@ -229,6 +231,11 @@ def run(
         end = measure(service, service.route(model, provider), out, plan, looks, second)
     print(f"{model}: {end}. Spent so far in this folder: {purse.spent:.4f} of {limit:g}", file=sys.stderr)
     return int(end != "done")
+
+
+def exam() -> Plan:
+    """The cases that nobody may practise on (:mod:`bench.exam`), each three times."""
+    return Plan(cases=EXAM, checks=(), targets=(), live=EXAM_LIVE, pictures=(SEVERAL,))
 
 
 def only(names: Sequence[str]) -> Plan:

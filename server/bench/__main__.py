@@ -57,6 +57,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--second-places", choices=("thousandths", "pixels"), default="")
     run.add_argument("--repeats", type=int, default=5)
     run.add_argument("--case", action="append", choices=[c.name for c in FULL], help="only this case")
+    run.add_argument("--exam", action="store_true", help="with --hosted: the cases nobody may practise on")
     run.add_argument("--full", action="store_true", help="all cases, and not only the first 18")
     run.add_argument("--out", type=Path, required=True, help="a new results file")
     compare = commands.add_parser("compare", help="put results files side by side")
@@ -154,7 +155,9 @@ def _run_hosted(args: argparse.Namespace) -> int:
     if not 0 <= args.names <= 1:
         raise setup.Unfit("--names is a share from 0 to 1")
     help_ = {name: getattr(args, name) for name in ("names", "places", "second", "second_places")}
-    plan = replace(quality.only(args.case or ()), **help_)
+    if args.exam and not args.places:
+        raise setup.Unfit("--exam needs to know how the model gives places. Use --file or --places")
+    plan = replace(quality.exam() if args.exam else quality.only(args.case or ()), **help_)
     return quality.run(
         key, args.model, args.provider, args.limit, args.out, plan, args.looks, args.second_provider
     )

@@ -225,6 +225,32 @@ time it has given up. This check is always right here, so that only the watching
 the person has finished, it tells the model not to wait, and a few seconds later the request has failed. So a good result
 here says what a model could do, **not what Maximus can do today**.
 
+### The exam
+
+Prompts were changed after looking at how models did in the cases above, so these flatter whoever was tuned on them. The
+exam ([`exam/`](exam/__init__.py)) has 45 other cases and 9 other live ones. They were written and published before any
+model saw them. Their author, also a language model, worked from the format and the made-up screens alone, and knew
+neither the prompt nor any earlier result. It did see the titles of a few commits. One of them says that a model is told
+to wait silently when a screen is live.
+
+> **Never use them for practice.** Nobody may train on them, or change a prompt after looking at how a model did in them.
+> A model that was trained for Maximus is measured with them before and after.
+
+```bash
+.venv/bin/python -m bench run --hosted --exam --names 1 --file deploy/models/NAME.json --limit 1 --out bench/results/hosted/NAME-exam.jsonl
+.venv/bin/python -m bench scores bench/results/hosted/NAME-exam.jsonl
+```
+
+These rules stood before the first run:
+
+- Each case is played three times, in the three looks. The live cases are played with the last four pictures.
+- The model is told the names of all controls, and thinks as little as the service allows.
+- Neither a case nor a prompt changes afterwards. A case that turns out to be unfair is named beside the result, and
+  still counts.
+- To compare, the cases above are played again in the same way: the same names, prompts, provider and precision.
+- `scores` shows each share with its 95% range. Three tries of one case are not independent. The more they agree, the
+  fewer they count.
+
 ### Two kinds of help
 
 The server gives neither of them yet. This shows what each would be worth ([`helped.py`](helped.py)), and such results do

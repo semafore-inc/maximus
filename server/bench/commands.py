@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from . import batch, decide, gate, guard, rehearse, servers, setup
+from . import batch, decide, gate, guard, rehearse, scores, servers, setup
 from .speech import soundness, voices
 
 DEFAULT_IDLE = 30.0
@@ -68,6 +68,9 @@ def add(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
 
     judge = commands.add_parser("decide", help="show the results and what follows from them")
     judge.add_argument("results", nargs="+", type=Path, help="folders or files")
+
+    shares = commands.add_parser("scores", help="show how sure the results of hosted runs are")
+    shares.add_argument("results", nargs="+", type=Path, help="folders or files")
 
     try_out = commands.add_parser("rehearse", help="try the whole run here, with made-up models")
     try_out.add_argument("--keep", type=Path, help="keep the results in this new folder")
@@ -220,13 +223,18 @@ def _decide(args: argparse.Namespace) -> int:
     return 0
 
 
+def _scores(args: argparse.Namespace) -> int:
+    print(scores.table(_files(args.results)), end="")
+    return 0
+
+
 def _rehearse(args: argparse.Namespace) -> int:
     return rehearse.main(args.keep)
 
 
 RUN: Mapping[str, Callable[[argparse.Namespace], int]] = {
     "guard": _guard, "fetch": _fetch, "voices": _voices, "model": _model, "decide": _decide,
-    "rehearse": _rehearse, "gate": _gate,
+    "rehearse": _rehearse, "gate": _gate, "scores": _scores,
 }  # fmt: skip
 
 

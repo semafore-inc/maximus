@@ -129,6 +129,7 @@ AROUND = (
     "guard.py",
     "rehearse.py",
     "report.py",
+    "scores.py",
     "servers.py",
 )
 
