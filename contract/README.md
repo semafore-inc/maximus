@@ -226,14 +226,14 @@ The answer has HTTP status 503, a `Retry-After` header with the same number as `
 {"ok": false, "data": {"ask_again_s": 10, "ready_in_s": 480}, "error": "starting"}
 ```
 
-It comes from `POST /v1/connect` of the [sign-in service](../server/deploy/SIGN_IN.md), or from the server itself in place
-of the WebSocket.
+It comes from `POST /v1/connect` of the [sign-in service](../server/deploy/SIGN_IN.md), or from the server itself in
+place of the WebSocket.
 
 | `error` | What it means | What the app says |
 |---|---|---|
 | `starting` | A copy of the server is starting, because somebody asked | "Maximus is starting", with the rough time |
 | `full` | Every place is taken, and no more copies are allowed. `ready_in_s` is `null` | "All places are taken. Maximus keeps trying" |
-| `cannot_start` | The server failed several times to start. Only whoever runs it can help. `ready_in_s` is `null` | "The Maximus server cannot start. Please tell whoever runs it" |
+| `cannot_start` | The server failed several times to start, there is no machine for it, or it was paused. Whoever runs it has to look. `ready_in_s` is `null` | "The Maximus server cannot start. Please tell whoever runs it" |
 
 - `ready_in_s` is a rough number of seconds until the server is ready. `null` means that nobody can say, for example
   because it already takes longer than usual. Show it in whole minutes, never as a countdown of seconds.
