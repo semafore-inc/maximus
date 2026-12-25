@@ -37,6 +37,7 @@ def test_the_least_that_must_be_set():
         {"MAXIMUS_HOSTED_MODEL": "unknown"},
         {"MAXIMUS_PLACES": "0"},
         {"MAXIMUS_PLACES": "many"},
+        {"MAXIMUS_COPIES": "0"},
         {"MAXIMUS_STOP_SECONDS": "nan"},
         {"PORT": "70000"},
         {"SEMAFORE_RECORDING": "1"},

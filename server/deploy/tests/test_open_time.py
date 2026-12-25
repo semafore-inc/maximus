@@ -120,6 +120,22 @@ def test_nobody_goes_while_everybody_has_worked_lately(run, monkeypatch):
     run(scene())
 
 
+def test_nobody_goes_while_another_copy_can_take_who_comes(run, monkeypatch):
+    async def scene():
+        monkeypatch.setattr(meters, "LOOK", 0.02)
+        quiet = {"places": 1, "rest": 0.1, "is_open": lambda _: False}
+        async with hosted(**quiet, copies=2) as server, device(server) as d:
+            await d.ready()
+            await asyncio.sleep(0.4)
+            assert not d.reader.done()
+            assert await server.knock("newcomer-0123456789abcdef") == 429  # which makes the gateway try another
+        async with hosted(**quiet, copies=1) as server, device(server) as d:
+            await d.ready()
+            await asyncio.wait_for(asyncio.wait((d.reader,)), 2)
+
+    run(scene())
+
+
 def test_a_still_screen_is_no_silence_while_the_server_talks(run):
     """In the live view the server confirms what it sees, also when the screen does not change for a long time."""
 

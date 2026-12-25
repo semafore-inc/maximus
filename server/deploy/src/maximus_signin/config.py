@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -39,24 +40,35 @@ def _secret(env: Mapping[str, str], name: str) -> str | None:
 
 
 def _limits(env: Mapping[str, str]) -> Limits:
-    def number(name: str, default: float, low: float, high: float) -> float:
-        text = env.get(name, "").strip()
+    def number(name: str, default: float, low: float, high: float, *, can_be_off: bool = False) -> float:
+        text = env.get(name, "").strip().lower()
+        if can_be_off and text == "off":
+            return math.inf
         try:
             found = float(text) if text else default
         except ValueError:
-            found = float("nan")
+            found = math.nan
         if not low <= found <= high:
-            raise BadSettings(f"{name} must be a number from {low:g} to {high:g}")
+            raise BadSettings(f"{name} must be a number from {low:g} to {high:g}{', or off' if can_be_off else ''}")
         return found
+
+    def count(name: str, default: float, high: int) -> float:
+        found = number(name, default, 1, high, can_be_off=True)
+        return found if math.isinf(found) else int(found)
+
+    def minutes(name: str, default: float) -> float:
+        return number(name, default, 1, 1440, can_be_off=True)
 
     least = Limits()
     return Limits(
         sessions=int(number("MAXIMUS_LIMIT_SESSIONS", least.sessions, 1, 20)),
         devices=int(number("MAXIMUS_LIMIT_DEVICES", least.devices, 1, 50)),
         days=number("MAXIMUS_LIMIT_DAYS", least.days, 1, 365),
-        minutes_a_day=number("MAXIMUS_LIMIT_MINUTES_A_DAY", least.minutes_a_day, 1, 1440),
-        connected_minutes_a_day=number("MAXIMUS_LIMIT_CONNECTED_MINUTES_A_DAY", least.connected_minutes_a_day, 1, 1440),
+        minutes_a_day=minutes("MAXIMUS_LIMIT_MINUTES_A_DAY", least.minutes_a_day),
+        connected_minutes_a_day=minutes("MAXIMUS_LIMIT_CONNECTED_MINUTES_A_DAY", least.connected_minutes_a_day),
         seconds=int(number("MAXIMUS_LIMIT_SESSION_SECONDS", least.seconds, 60, 86400)),
+        starts_a_day=count("MAXIMUS_LIMIT_STARTS_A_DAY", least.starts_a_day, 1000),
+        start=number("MAXIMUS_START_MINUTES", least.start / 60, 0.1, 120) * 60,
     )
 
 

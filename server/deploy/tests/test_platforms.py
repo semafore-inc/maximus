@@ -12,6 +12,8 @@ from hosted import device, hosted
 from maximus_signin.config import BadSettings, service_from
 from maximus_signin.errors import Unreachable
 from maximus_signin.platforms import OwnServer, Semafore
+from maximus_signin.proofs import Key
+from maximus_signin.provider import Person
 from rehearsal.gateway import APP, KEYS, ORG, Copy, Gateway
 
 
@@ -30,6 +32,7 @@ def test_semafore(run, key_files):
         async with await gateway.serve(), hosted() as server:
             gateway.copies.append(Copy(server.port, 1))
             platform = Semafore(gateway.url, gateway.url.replace("http", "ws"), ORG, APP, key_files)
+            gateway.names = False  # an older platform
             grant = await platform.grant(900)
             assert grant.session is None
             server.url = grant.url
@@ -128,6 +131,23 @@ def test_settings_of_the_service(env, key_files):
     assert service_from({**env, **semafore})
 
 
+def test_the_times_of_a_day_can_be_switched_off(env, run):
+    async def scene(**changes):
+        keeper = service_from({**env, **changes}).keeper
+        key = Key("x", "y")
+        assert keeper._store.sign_in(Person("i", "s", None), key, now=0, days=1, most=1)
+        device = keeper._store.device(key.device)
+        keeper._store.add_use(device.person, 0, connected=86400, open=3600)
+        return keeper._limits, keeper._is_used_up(device.person, 0)
+
+    limits, over = run(scene())
+    assert (limits.minutes_a_day, limits.connected_minutes_a_day, limits.start, over) == (240, 720, 720, True)
+    limits, over = run(scene(MAXIMUS_LIMIT_CONNECTED_MINUTES_A_DAY="off", MAXIMUS_START_MINUTES="5"))
+    assert (limits.minutes_a_day, limits.start, over) == (240, 300, False)
+    assert run(scene(MAXIMUS_LIMIT_CONNECTED_MINUTES_A_DAY="off", MAXIMUS_LIMIT_MINUTES_A_DAY="1"))[1]
+    assert not run(scene(MAXIMUS_LIMIT_CONNECTED_MINUTES_A_DAY="OFF", MAXIMUS_LIMIT_MINUTES_A_DAY=" off "))[1]
+
+
 @pytest.mark.parametrize(
     "changes",
     [
@@ -141,6 +161,10 @@ def test_settings_of_the_service(env, key_files):
         {"MAXIMUS_GRANT_PRIVATE_FILE": "/does/not/exist"},
         {"MAXIMUS_LIMIT_SESSIONS": "0"},
         {"MAXIMUS_LIMIT_DAYS": "long"},
+        {"MAXIMUS_LIMIT_DAYS": "off"},  # only the times of a day can be switched off
+        {"MAXIMUS_LIMIT_CONNECTED_MINUTES_A_DAY": "inf"},
+        {"MAXIMUS_START_MINUTES": "0"},
+        {"MAXIMUS_LIMIT_STARTS_A_DAY": "0"},
     ],
 )
 def test_wrong_settings_of_the_service(env, changes):

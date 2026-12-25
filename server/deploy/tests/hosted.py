@@ -75,6 +75,11 @@ class Server:
         head, _, body = answer.partition("\r\n\r\n")
         return int(head.split(" ")[1]), head.lower(), body
 
+    async def ask_for_a_session(self, **headers):
+        """Like ``http``, for a session that is refused."""
+        given = {"Upgrade": "websocket", "Connection": "Upgrade", "Sec_WebSocket_Version": "13"}
+        return await self.http("GET", "/agent", **given, Sec_WebSocket_Key="dGhlIHNhbXBsZSBub25jZQ==", **headers)
+
     async def knock(self, name=NAME, **headers):
         """Asks for a session without going on. Returns the status."""
         reader, writer = await asyncio.open_connection("127.0.0.1", self.port)

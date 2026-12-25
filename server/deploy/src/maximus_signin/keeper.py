@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from .errors import No, Unreachable
 from .platforms import Grant, Platform, Seen
 from .reports import AHEAD, Report
+from .starting import Starts
 from .store import Device, Session, Store
 
 log = logging.getLogger("maximus.signin")
@@ -19,6 +20,10 @@ log = logging.getLogger("maximus.signin")
 GRANT_SECONDS = 60
 #: How long the last report of a session is waited for after its end.
 LAST_REPORT = 60
+#: A grant whose cost was given back is remembered for this long. It can wait in line and open its session late.
+LATE = 3600
+#: How many grants to ask the platform about in one look.
+AT_ONCE = 10
 
 
 @dataclass(frozen=True)
@@ -31,11 +36,13 @@ class Limits:
     minutes_a_day: float = 240  #: With an open request, which is what costs the machine work.
     connected_minutes_a_day: float = 720  #: Connected at all, which takes a place.
     grants_a_minute: int = 12
+    starts_a_day: float = 24  #: How often one person can have a copy of the server started.
     seconds: int = 3600  #: The longest session. The app then connects again by itself.
     claim: float = 30  #: How long a session may be open before somebody has said that it is theirs.
     look: float = 10  #: How often the open sessions are compared with what we know.
     unclaimed: int = 3  #: Grants of one person that may be on their way at once.
     blind: float = 60  #: Without a look at the open sessions for this long, nobody gets a grant.
+    start: float = 720  #: How long the server takes to start, until this was measured.
 
     @property
     def least(self) -> float:
@@ -59,19 +66,21 @@ class Keeper:
         self._reports: Mapping[str, Report] = {}  # the last one about each session
         self._looked: float | None = None
         self._looking = asyncio.Lock()
+        self._starts = Starts(platform, store, clock, usual=limits.start, most=limits.starts_a_day)
+
+    async def close(self) -> None:
+        """Nobody waits for a start any more."""
+        await self._starts.close()
 
     async def grant(self, device: Device) -> Grant:
         """Lets a device open one session."""
         limits = self._limits
         if self._looked is None or self._clock() - self._looked > limits.blind:
             await self.look()  # raises if the sessions cannot be seen, because then no limit would hold
+        self._may_have_one(device)
+        await self._place_for(device.person)
+        self._may_have_one(device)  # others may have come meanwhile. From here to the note of the grant, none can
         now = self._clock()
-        if self._is_used_up(device.person, now):
-            raise No(429, "daily_limit")
-        if self._store.grants(device.person, now - 60) >= limits.grants_a_minute:
-            raise No(429, "too_fast")
-        if self._store.unclaimed(device.person, now - GRANT_SECONDS - limits.least) >= limits.unclaimed:
-            raise No(429, "too_fast")
         number = self._store.give_grant(device, now)
         try:
             grant = await self._platform.grant(limits.seconds)
@@ -80,16 +89,43 @@ class Keeper:
             raise
         self._store.add_use(device.person, now, connected=limits.least, open=limits.least)
         if grant.session is not None:
-            self._store.begin(grant.session, device, now, counted=limits.least)
+            self._store.begin(grant.session, device, now, counted=limits.least, given=True)
         return grant
+
+    def _may_have_one(self, device: Device) -> None:
+        """Raises if this device gets no grant now."""
+        now, limits, person = self._clock(), self._limits, device.person
+        known = self._store.device(device.id)
+        if known is None or known.blocked or known.expires <= now:
+            raise No(401, "sign_in_again")
+        if self._is_used_up(person, now):
+            raise No(429, "daily_limit")
+        if self._store.grants(person, now - 60) >= limits.grants_a_minute:
+            raise No(429, "too_fast")
+        if self._store.unclaimed(person, now - GRANT_SECONDS - limits.least) >= limits.unclaimed:
+            raise No(429, "too_fast")
+
+    async def _place_for(self, person: str) -> None:
+        """Returns if there is a place. A connection that this person has lost must not be what takes the last one."""
+        try:
+            await self._starts.need_a_place(person)
+        except No as no:
+            if no.code == "full":
+                await self.end(s.id for s in self._too_many(person, more=1))
+            raise
+
+    def _too_many(self, person: str, *, more: int) -> list[Session]:
+        """The oldest sessions of a person that have to go, so that there can be some more."""
+        known = self._store.sessions(self._clock()).values()
+        mine = [s for s in known if s.person == person and s.gone is None and not s.is_void]
+        return mine[: max(0, len(mine) + more - self._limits.sessions)]
 
     async def claim(self, device: Device, session: str) -> None:
         """A device says which session it has opened."""
         if not self._store.begin(session, device, self._clock(), counted=self._limits.least):
             raise No(404, "no_such_session")
         self._strange.pop(session, None)
-        mine = [s for s in self._store.sessions(self._clock()).values() if s.person == device.person and s.gone is None]
-        await self.end(s.id for s in mine[: max(0, len(mine) - self._limits.sessions)])
+        await self.end(s.id for s in self._too_many(device.person, more=0))
 
     async def end(self, names: Iterable[str]) -> None:
         """Ends sessions now. What fails is tried again at the next look."""
@@ -112,20 +148,40 @@ class Keeper:
         asked = self._clock()
         seen = await self._platform.look()
         now = self._clock()
+        for session in self._store.sessions(now).values():
+            if session.is_void and session.id in seen.live:
+                self._store.begin_late(session, now, counted=self._limits.least)
         self._count(self._store.sessions(now), seen, now)
         known = self._store.sessions(now)
         self._strange = {name: self._strange.get(name, now) for name in seen.live - known.keys()}
         await self.end(self._unwelcome(known, seen.live, now))
-        self._forget(known, asked, now)
+        await self._forget(known, asked, now)
         self._store.tidy(now)
 
-    def _forget(self, known: dict[str, Session], asked: float, now: float) -> None:
-        # A session that was claimed a moment ago may not be in the list yet.
-        settled = asked - self._limits.claim - 60
-        never = {s.id for s in known.values() if s.seen is None and s.begun < settled}
+    async def _forget(self, known: dict[str, Session], asked: float, now: float) -> None:
+        # A session that was claimed a moment ago may not be in the list yet, and a grant works for a minute.
+        settled = asked - self._limits.claim - GRANT_SECONDS
+        never = [s for s in known.values() if s.seen is None and s.begun < settled]
+        await asyncio.gather(*[self._give_back(s) for s in never if s.given and not s.is_void][:AT_ONCE])
+        out = {s.id for s in never if not s.given or (s.is_void and s.begun < now - LATE)}
         over = {s.id for s in known.values() if s.gone is not None and now - s.gone >= LAST_REPORT}
-        self._store.ended(never | over)
+        self._store.ended(out | over)
         self._reports = {name: report for name, report in self._reports.items() if name in known}
+
+    async def _give_back(self, session: Session) -> None:
+        """What the grant has cost, if it opened nothing: the network was away, for example, or the server full.
+
+        Only the platform is believed here. A name that a device has made up would otherwise be a way to pay nothing.
+        """
+        try:
+            was_open = session.id in self._reports or await self._platform.was_open(session.id)
+        except Unreachable as error:
+            log.warning("it is not known yet whether a grant has opened a session: %s", error)
+            return
+        if was_open:  # too short to be seen here
+            self._store.ended({session.id})
+        else:
+            self._store.give_back(session, connected=self._limits.least)
 
     def _count(self, known: dict[str, Session], seen: Seen, now: float) -> None:
         # After a pause of this service, only a little connected time is counted, in favour of the person.

@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from maximus_signin.errors import Unreachable
 from maximus_signin.keeper import Limits
-from maximus_signin.platforms import Grant, Seen
+from maximus_signin.platforms import Grant, Room, Seen, State
 from maximus_signin.provider import Provider
 from maximus_signin.service import Service, allowed
 from maximus_signin.store import Store
@@ -31,6 +31,11 @@ class Platform:
     def __init__(self, names_known=False):
         self.reports = {}
         self.open, self.ended, self.count, self.names_known, self.broken = [], [], 0, names_known, False
+        self.places = Room(State.FREE)
+        self.were_open = set()
+        self.looks = 0  # how often it was asked for a place
+        self.waits = 0  # how often somebody has waited in line
+        self.place = asyncio.Event()  # the wait is over
 
     async def grant(self, seconds):
         self.count += 1
@@ -48,6 +53,21 @@ class Platform:
         self.ended.append(session)
         if session in self.open:
             self.open.remove(session)
+
+    async def room(self):
+        self.looks += 1
+        await asyncio.sleep(0)  # as the network would, so that others can come in between
+        return self.places
+
+    async def wait_for_a_place(self):
+        self.waits += 1
+        await self.place.wait()
+        return self.places.state is State.FREE
+
+    async def was_open(self, session):
+        if self.broken:
+            raise Unreachable("broken")
+        return session in self.were_open
 
     async def close(self):
         pass

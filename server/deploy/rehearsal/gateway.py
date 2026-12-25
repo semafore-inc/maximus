@@ -2,6 +2,7 @@
 
 Grants open one session, once, within a minute. A session goes to a copy of the server that has room, and to
 another one if that says 429. A deployment starts new copies, sends new sessions to them, and lets old ones go on.
+A session that finds no place can wait in line, and that is what starts a copy where none is.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from maximus_hosting import heads
 KEYS = {"mint": "key-to-mint", "list": "key-to-list", "end": "key-to-end", "logs": "key-to-logs"}
 ORG, APP = "org-1", "maximus"
 _END = re.compile(rf"/v1/orgs/{ORG}/apps/{APP}/sessions/([a-z0-9]+)/end")
+_ONE = re.compile(rf"/v1/orgs/{ORG}/sessions/([a-z0-9]+)")
 _CHUNK = 64 * 1024
 
 
@@ -40,8 +42,16 @@ class Gateway:
         self.port = 0
         self.places = places
         self.copies: list[Copy] = []
+        self.most = 1  #: How many copies there may be.
+        self.names = True  #: Whether a grant comes with the name of its session. An older platform keeps that back.
+        self.paused = False
+        self.failed = False  #: Whether the server failed too often to start.
+        self.blocked: str | None = None  #: When it last found no machine for a copy.
+        self.wanted = asyncio.Event()  #: Somebody waits in line, so a copy should start.
+        self.began: str | None = None  #: When the copy that comes began to start.
         self.live: dict[str, Callable[[], None]] = {}
-        self._grants: dict[str, float] = {}
+        self._opened: set[str] = set()
+        self._grants: dict[str, tuple[float, str]] = {}
 
     @property
     def url(self) -> str:
@@ -73,8 +83,14 @@ class Gateway:
 
         if head.method == "POST" and head.path == f"/v1/orgs/{ORG}/apps/{APP}/session-grants" and may("mint"):
             token = f"sg_{secrets.token_urlsafe(32)}"
-            self._grants[token] = time.monotonic() + 60
-            return 201, {"token": token, "expires_at": "soon", "max_duration_s": json.loads(body)["max_duration_s"]}
+            name = secrets.token_hex(16)
+            self._grants[token] = (time.monotonic() + 60, name)
+            data = {"token": token, "expires_at": "soon", "max_duration_s": json.loads(body)["max_duration_s"]}
+            return 201, {**data, "session_id": name} if self.names else data
+        if head.method == "GET" and head.path == f"/v1/orgs/{ORG}/apps/{APP}" and may("list"):
+            return 200, self._app()
+        if head.method == "GET" and (one := _ONE.fullmatch(head.path)) and may("list"):
+            return (200, {"id": one[1], "started_at": "then"}) if one[1] in self._opened else (404, {})
         if head.method == "GET" and head.path == f"/v1/orgs/{ORG}/sessions" and may("list"):
             rows = [{"id": name, "app": APP, "state": "connected"} for name in self.live]
             return 200, {"sessions": rows, "next": None}
@@ -87,13 +103,39 @@ class Gateway:
             return 200, {}
         return 403, {}
 
+    def _app(self) -> dict[str, object]:
+        """The state of the app, as the control plane shows it."""
+        newest = self._newest()
+        taken = sum(len(copy.sessions) for copy in newest)
+        coming = {"revision_id": "new", "phase": "booting", "start": {"started_at": self.began, "phases": []}}
+        return {
+            "admission_mode": "paused" if self.paused else "open",
+            "open_sessions": len(self.live),
+            "ready_replicas": len(newest),
+            "available_slots": len(newest) * self.places - taken,
+            "spec_summary": {"min_warm": 0, "max_replicas": self.most},
+            "runtime": {
+                "revisions": [{"revision_id": "new", "active": True, **({"start_failed": {}} if self.failed else {})}],
+                "allocations": [coming] if self.began else [],
+                **({"placement_blocked": {"revision_id": "new", "last_seen": self.blocked}} if self.blocked else {}),
+            },
+        }
+
+    def _newest(self) -> list[Copy]:
+        newest = max((copy.revision for copy in self.copies), default=0)
+        return [copy for copy in self.copies if copy.revision == newest]
+
     async def _session(self, head: heads.Head, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        if self._grants.pop(head.bearer or "", 0) < time.monotonic():
+        until, name = self._grants.pop(head.bearer or "", (0.0, ""))
+        if until < time.monotonic():
             writer.write(b"HTTP/1.1 401 X\r\ncontent-length: 0\r\n\r\n")
             return
-        name = secrets.token_hex(16)
-        newest = max((copy.revision for copy in self.copies), default=0)
-        fitting = [c for c in self.copies if c.revision == newest and len(c.sessions) < self.places]
+        patience = time.monotonic() + int((head.all("sema-max-wait-ms") or ("0",))[0]) / 1000
+        while not (fitting := [c for c in self._newest() if len(c.sessions) < self.places]):
+            if time.monotonic() >= patience:
+                break
+            self.wanted.set()
+            await asyncio.sleep(0.02)
         for copy in fitting[:2]:
             if await self._try(copy, name, head, reader, writer):
                 return
@@ -112,6 +154,7 @@ class Gateway:
             if b" 101 " not in first.partition(b"\r\n")[0]:
                 return False
             self.live[name] = writer.transport.abort
+            self._opened.add(name)
             writer.write(first[:-2] + f"X-Semaphore-Session-ID: {name}\r\n\r\n".encode())
             ways = [asyncio.create_task(_carry(reader, inner)), asyncio.create_task(_carry(answers, writer))]
             await asyncio.wait(ways, return_when=asyncio.FIRST_COMPLETED)

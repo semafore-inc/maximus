@@ -44,6 +44,9 @@ services:
       OIDC_ISSUER: ${OIDC_ISSUER:?the address of the identity provider}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?from the identity provider}
       OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-maximus://signed-in}
+      # Empty means the usual limits. "off" can be right for a machine that is yours anyway.
+      MAXIMUS_LIMIT_MINUTES_A_DAY: ${MAXIMUS_LIMIT_MINUTES_A_DAY:-}
+      MAXIMUS_LIMIT_CONNECTED_MINUTES_A_DAY: ${MAXIMUS_LIMIT_CONNECTED_MINUTES_A_DAY:-}
       # Only the door can reach this service, and it says from which address a request comes.
       FORWARDED_ALLOW_IPS: "*"
     secrets: [grant]

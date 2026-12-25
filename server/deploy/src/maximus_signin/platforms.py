@@ -6,8 +6,11 @@ import logging
 import re
 import secrets
 import time
+from base64 import b64encode
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
+from enum import Enum
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -23,6 +26,12 @@ _NAME = re.compile(r"[A-Za-z0-9_-]{16,128}")
 _PAGES = 100
 #: How long after the last session its report may still arrive.
 LAST_WORDS = 120.0
+#: How long to wait in line at once, in seconds. Shorter than what lies between us and a gateway may allow.
+IN_LINE = 25
+#: For how long a copy that found no machine is taken as one that finds none now, in seconds.
+BLOCKED = 180
+#: The longest that a session lasts which was only opened to wait in line, in seconds.
+LEAVE = 5
 
 
 @dataclass(frozen=True)
@@ -43,6 +52,24 @@ class Seen:
     reports: Mapping[str, Report] = field(default_factory=dict)
 
 
+class State(Enum):
+    """Whether somebody new can come."""
+
+    FREE = "there is a place"
+    STARTING = "a copy starts, or would if somebody waited for it"
+    FULL = "every place is taken, and there may be no more copies"
+    BLOCKED = "no copy can start for now, but somebody has to wait for one, or none is tried"
+    BROKEN = "somebody has to help: the server failed too often to start, or it was paused"
+
+
+@dataclass(frozen=True)
+class Room:
+    """The places for sessions."""
+
+    state: State
+    since: float | None = None  #: When the copy that comes began to start, if that is known.
+
+
 class Platform(Protocol):
     """What the service needs from the place where sessions run."""
 
@@ -56,6 +83,18 @@ class Platform(Protocol):
 
     async def end(self, session: str) -> None:
         """Ends a session. One that is over already is no error."""
+        ...
+
+    async def room(self) -> Room:
+        """Whether there is a place now."""
+        ...
+
+    async def wait_for_a_place(self) -> bool:
+        """Waits for a while, which is what makes the platform start a copy. ``True`` if there is a place."""
+        ...
+
+    async def was_open(self, session: str) -> bool:
+        """Whether a session of this name has ever begun."""
         ...
 
     async def close(self) -> None:
@@ -102,9 +141,49 @@ class Semafore:
         path = f"{self._org}/apps/{self._app}/session-grants"
         data = await self._ask("POST", path, "mint", json={"max_duration_s": seconds})
         try:
-            return Grant(self._url, str(data["token"]), str(data["expires_at"]), None)
-        except (KeyError, TypeError):
+            name = data.get("session_id")  # an older platform does not say it
+            known = name if isinstance(name, str) and _NAME.fullmatch(name) else None
+            return Grant(self._url, str(data["token"]), str(data["expires_at"]), known)
+        except (KeyError, TypeError, AttributeError):
             raise Unreachable("the platform sent no grant") from None
+
+    async def room(self) -> Room:
+        """See :class:`Platform`."""
+        app = await self._ask("GET", f"{self._org}/apps/{self._app}", "list", params={"view": "runtime"})
+        try:
+            return _room(app, time.time())
+        except (KeyError, TypeError, AttributeError, ValueError):
+            raise Unreachable("the platform sent an unknown state of the app") from None
+
+    async def wait_for_a_place(self) -> bool:
+        """See :class:`Platform`. Opens a session as an app would, and leaves as soon as it is let in."""
+        grant = await self.grant(LEAVE)
+        headers = {
+            "Authorization": f"Bearer {grant.token}",
+            "Connection": "Upgrade",
+            "Upgrade": "websocket",
+            "Sec-WebSocket-Version": "13",
+            "Sec-WebSocket-Key": b64encode(secrets.token_bytes(16)).decode(),
+            "Sema-Max-Wait-Ms": str(IN_LINE * 1000),
+        }
+        patience = httpx.Timeout(10, read=IN_LINE + 10)
+        try:
+            url = re.sub("^ws", "http", grant.url)
+            async with self._http.stream("GET", url, headers=headers, timeout=patience) as answer:
+                status = answer.status_code
+        except httpx.HTTPError as error:
+            raise Unreachable(f"the gateway did not answer: {type(error).__name__}") from None
+        if status not in (101, 429, 503):
+            raise Unreachable(f"the gateway answered {status}")
+        return status == 101
+
+    async def was_open(self, session: str) -> bool:
+        """See :class:`Platform`."""
+        path = f"{self._org}/sessions/{session}"
+        found = await self._ask("GET", path, "list", missing_is_fine=True, params={"app": self._app})
+        if not isinstance(found, dict):
+            raise Unreachable("the platform sent an unknown session")
+        return found.get("started_at") is not None
 
     async def _live(self) -> frozenset[str]:
         names: set[str] = set()
@@ -149,6 +228,37 @@ class Semafore:
         return found.get("data", found)
 
 
+def _room(app: Any, now: float) -> Room:
+    """Reads Semafore's view of an app."""
+    if app["admission_mode"] != "open":
+        log.error("the app takes nobody, because it was paused, or its account has no credit")
+        return Room(State.BROKEN)
+    if int(app["available_slots"]) > 0:
+        return Room(State.FREE)
+    runtime = app["runtime"]
+    active = {one["revision_id"]: one for one in runtime["revisions"] if one["active"]}
+    if any(one.get("start_failed") is not None for one in active.values()):
+        log.error("the server failed too often to start, so the platform has stopped trying")
+        return Room(State.BROKEN)
+    most = int(app["spec_summary"]["max_replicas"])
+    if int(app["open_sessions"]) > 0 and int(app["ready_replicas"]) >= most:
+        return Room(State.FULL)
+    blocked = runtime.get("placement_blocked")  # it stays there until a copy is found, so an old one says nothing
+    if blocked is not None and blocked["revision_id"] in active and now - _time(blocked["last_seen"]) < BLOCKED:
+        log.error("the platform finds no machine for a copy")
+        return Room(State.BLOCKED)
+    coming = [one["start"] for one in runtime["allocations"] or () if one["revision_id"] in active and one.get("start")]
+    times = [_time(one["started_at"]) for one in coming if one.get("admittable_seconds") is None]
+    return Room(State.STARTING, min(times, default=None))
+
+
+def _time(text: str) -> float:
+    return datetime.fromisoformat(text).timestamp()
+
+
+_OWN = {"free": State.FREE, "starting": State.STARTING, "full": State.FULL}
+
+
 class OwnServer:
     """A server of your own with ``MAXIMUS_ENTRY=grants``. It holds the public half of our key."""
 
@@ -191,6 +301,23 @@ class OwnServer:
         """See :class:`Platform`."""
         if _NAME.fullmatch(session):
             await self._ask("POST", f"/control/sessions/{session}/end")
+
+    async def room(self) -> Room:
+        """See :class:`Platform`. There is only one copy, and it starts by itself."""
+        try:
+            found = (await self._ask("GET", "/control/sessions")).json()
+            state = _OWN[found["state"]]
+            return Room(state, self._clock() - float(found["up_s"]) if state is State.STARTING else None)
+        except (ValueError, KeyError, TypeError):
+            raise Unreachable("the server did not say whether it has a place") from None
+
+    async def wait_for_a_place(self) -> bool:
+        """See :class:`Platform`. It starts by itself, so this only looks."""
+        return (await self.room()).state is State.FREE
+
+    async def was_open(self, session: str) -> bool:
+        """See :class:`Platform`. The server reports each session for two minutes after its end."""
+        return session in (await self.look()).reports
 
     async def close(self) -> None:
         """See :class:`Platform`."""

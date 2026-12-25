@@ -35,6 +35,7 @@ class Hosting:
     stop: float = 4.5  #: Semafore ends a container 5 s after it asked it to stop.
     idle: float | None = 600.0
     rest: float = 1800.0  #: Who has done nothing for this long makes room, once every place is taken.
+    copies: int = 1  #: The most copies of this server. While there may be another, nobody has to make room.
     ready: float = 1700.0  #: How long the models may take to load.
     profile: Profile = DEFAULT  #: How the live server has to ask the model.
     engines: tuple[Command, ...] = ()
@@ -71,6 +72,7 @@ class Hosting:
             # Behind a gateway, the gateway watches this.
             idle=None if entry == "semafore" else _number(env, "MAXIMUS_IDLE_SECONDS", 600, 5, 86400),
             rest=_number(env, "MAXIMUS_REST_MINUTES", cls.rest / 60, 1, 1440) * 60,
+            copies=int(_number(env, "MAXIMUS_COPIES", cls.copies, 1, 64)),
             ready=_number(env, "MAXIMUS_READY_SECONDS", cls.ready, 1, 7200),
             profile=DEFAULT if model == DEMO else read_profile(_file(env, model)),
             engines=_engines(env, model),

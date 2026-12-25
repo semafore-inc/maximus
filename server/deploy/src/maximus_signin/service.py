@@ -33,6 +33,9 @@ BODY_SECONDS = 10.0
 #: Sign-ins of all people together, because each one asks the identity provider, and from one address.
 SIGN_INS_A_MINUTE = 60
 SIGN_INS_OF_ONE_ADDRESS = 10
+#: Questions for a place, also those that get none, because the platform may have to be asked. An app asks 6 times.
+ASKS_A_MINUTE = 6000
+ASKS_OF_ONE_PERSON = 60
 _CODE = re.compile(r"[\x21-\x7e]{1,2048}")
 _VERIFIER = re.compile(r"[A-Za-z0-9._~-]{43,128}")
 _SESSION = re.compile(r"[A-Za-z0-9_-]{16,128}")
@@ -71,6 +74,7 @@ class Service:
         self._limits = limits
         self._clock = clock
         self._sign_ins = Rate(SIGN_INS_OF_ONE_ADDRESS, SIGN_INS_A_MINUTE)
+        self._asks = Rate(ASKS_OF_ONE_PERSON, ASKS_A_MINUTE)
         self.keeper = Keeper(store, platform, limits, clock)
 
     def app(self) -> Starlette:
@@ -98,6 +102,7 @@ class Service:
             watching.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await watching
+            await self.keeper.close()
             await self._provider.close()
             await self._platform.close()
 
@@ -127,7 +132,10 @@ class Service:
         return {"device": key.device, "expires_at": int(found.expires) if found else None}
 
     async def _connect(self, request: Request) -> dict[str, Any]:
-        grant = await self.keeper.grant(self._who(request))
+        device = self._who(request)
+        if not self._asks.allows(device.person, self._clock()):
+            raise No(429, "too_fast")
+        grant = await self.keeper.grant(device)
         return {
             "url": grant.url,
             "grant": grant.token,
@@ -217,14 +225,17 @@ async def _body(request: Request, fields: set[str]) -> dict[str, Any]:
 def _route(answer: Answer) -> Callable[[Request], Awaitable[JSONResponse]]:
     async def respond(request: Request) -> JSONResponse:
         headers = {"cache-control": "no-store"}
+        about = None
         try:
             data = await answer(request.app.state.service, request)
             return JSONResponse({"ok": True, "data": data, "error": None}, headers=headers)
         except No as no:
-            status, code = no.status, no.code
+            status, code, about = no.status, no.code, no.data
+            if about is not None and about.get("ask_again_s"):
+                headers["retry-after"] = str(about["ask_again_s"])
         except Unreachable as error:
             log.warning("%s", error)
             status, code = 503, "try_again"
-        return JSONResponse({"ok": False, "data": None, "error": code}, status, headers=headers)
+        return JSONResponse({"ok": False, "data": about, "error": code}, status, headers=headers)
 
     return respond

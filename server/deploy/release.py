@@ -4,10 +4,13 @@
     python3 server/deploy/release.py                              puts it together and checks it. Costs nothing
     python3 server/deploy/release.py --deploy-and-pay             also deploys it
 
-A deployed app rents the GPUs of its model while it runs. With ``--warm 1``, that is all the time. With ``--warm 0``, it
-is from the first session until a while after the last. Use that only for later deployments: the first one waits for a
-copy that is ready, and without ``--warm 1`` nobody starts it. During a later deployment, the old and the new copy run
-side by side until the last session of the old one is over. ``sema-app app delete`` ends everything.
+A deployed app rents the GPUs of its model while it runs. As it is set, that is from the first session until a while
+after the last, and one copy at most: right for one person. A deployment starts a copy once, to see whether it works.
+With ``--warm 1`` a loaded copy always waits, and is always paid for. Once several people use it, take
+``--warm 1 --most 2 --spare 50``: the second copy then starts before the last place is taken.
+
+During a later deployment, the old and the new copy run side by side until the last session of the old one is over.
+``sema-app app delete`` ends everything.
 
 It needs ``sema-app``, signed in. Uses nothing but the standard library.
 """
@@ -57,7 +60,7 @@ def described(file: Path) -> dict[str, Any]:
     return about
 
 
-def app(model: str, *, places: int, warm: int, most: int) -> tuple[dict[str, Any], dict[str, Any]]:
+def app(model: str, *, places: int, warm: int, most: int, spare: int) -> tuple[dict[str, Any], dict[str, Any]]:
     """``app.json`` and ``artifact-source.json`` for a model of ``models/``."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", model) or not (file := HERE / "models" / f"{model}.json").is_file():
         known = ", ".join(sorted(path.stem for path in (HERE / "models").glob("*.json")))
@@ -65,12 +68,13 @@ def app(model: str, *, places: int, warm: int, most: int) -> tuple[dict[str, Any
     about = described(file)
     base = json.loads((HERE / "app.json").read_text("utf-8"))
     env = [f"MAXIMUS_HOSTED_MODEL={model}", f"MAXIMUS_WEIGHTS={WEIGHTS}", f"MAXIMUS_PLACES={places}"]
+    env += [f"MAXIMUS_COPIES={most}"]
     files = [{**one, "sha256": f"sha256:{one['sha256']}"} for one in about["files"]]
     whole = {
         **base,
         "gpu": {"type": about["gpu"], "count": about["gpus"]},
         "sessions_per_replica": places,
-        "scaling": {"min_warm": warm, "max_replicas": most},
+        "scaling": {"min_warm": warm, "max_replicas": most, **({"headroom_percent": spare} if spare else {})},
         "env": [*base["env"], *env],
         "artifacts": {"mount_path": WEIGHTS, "files": files},
     }
@@ -107,13 +111,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--model", default=MODEL, help=f"a file of models/, without .json (default: {MODEL})")
     parser.add_argument("--places", type=int, default=8, help="sessions on one copy (default: 8)")
-    parser.add_argument("--warm", type=int, choices=(0, 1), default=1, help="copies that wait for people (default: 1)")
+    parser.add_argument("--warm", type=int, choices=(0, 1), default=0, help="copies that wait for people (default: 0)")
     parser.add_argument("--most", type=int, default=1, help="the most copies for sessions (default: 1)")
+    parser.add_argument(
+        "--spare",
+        type=int,
+        default=0,
+        help="places to keep free, in percent of those taken; needs --most 2 (default: 0)",
+    )
     parser.add_argument("--deploy-and-pay", action="store_true", help="deploy it. This rents GPUs")
     args = parser.parse_args(argv)
     if not 1 <= args.places <= 256 or not 1 <= args.most <= 64:
         parser.error("--places goes from 1 to 256, and --most from 1 to 64")
-    whole, source = app(args.model, places=args.places, warm=args.warm, most=args.most)
+    if not 0 <= args.spare <= 100 or (args.spare and args.most < 2):
+        parser.error("--spare goes from 0 to 100, and needs --most 2 or more")
+    whole, source = app(args.model, places=args.places, warm=args.warm, most=args.most, spare=args.spare)
     project = assemble(whole, source, args.model)
     tool = os.environ.get("SEMA_APP", "sema-app")
     if shutil.which(tool) is None:

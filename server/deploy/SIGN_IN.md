@@ -32,11 +32,12 @@ seconds.** Our side is built and tested with a made-up identity provider. The ap
 
 ## Opening a session
 
-1. **`POST /v1/connect`** returns `url`, `grant`, `expires_at`, `max_duration_s` and `session`.
+1. **`POST /v1/connect`** returns `url`, `grant`, `expires_at`, `max_duration_s` and `session`. If there is no place
+   yet, it returns no grant but [`starting`, `full` or `cannot_start`](#all-requests), and the app asks again.
 2. **The app opens `url`** with `Authorization: Bearer <grant>`. A grant works once, within a minute.
 3. **If `session` was `null`**, the app reads the name of the session from the header `X-Semaphore-Session-ID` of the
-   answer and sends it with `POST /v1/sessions` as `{"session": "..."}`. Semafore does not say which grant has opened
-   which session, so the app has to. A session that nobody claims within 30 seconds is ended.
+   answer and sends it with `POST /v1/sessions` as `{"session": "..."}`. An older Semafore does not say which session a
+   grant opens, so the app has to. A session that nobody claims within 30 seconds is ended.
 4. **After an end**, the app starts again at 1. Close code 1008 with `max_duration` is normal after an hour. For the
    contract's `resume` see [SHAPE.md](SHAPE.md#a-deployment).
 
@@ -70,6 +71,7 @@ Answers look like `{"ok": true, "data": {...}, "error": null}`. If `ok` is false
 | `sign_in_failed`, `not_invited`, `blocked` | Says so |
 | `daily_limit` | Says that the time for today is used up |
 | `too_fast`, `try_again` | Waits, and tries again |
+| `starting`, `full`, `cannot_start` | Says so, and asks again after `ask_again_s`. These come with `data`, and [the contract](../../contract/README.md#before-a-session-is-open) says what is in it |
 | `wrong_time` | Says that the clock of the Mac is wrong |
 | `bad_proof`, `used_before`, `bad_request`, `bad_key`, `too_large`, `no_such_session`, `no_such_device` | A mistake in the app |
 
@@ -93,11 +95,18 @@ open a new one.
 - One session at once, where a new one ends the oldest (`MAXIMUS_LIMIT_SESSIONS`), and 5 devices
   (`MAXIMUS_LIMIT_DEVICES`).
 - 240 minutes a day in UTC with an open request (`MAXIMUS_LIMIT_MINUTES_A_DAY`), and 720 minutes connected
-  (`MAXIMUS_LIMIT_CONNECTED_MINUTES_A_DAY`), with or without work. Both end in `daily_limit`.
+  (`MAXIMUS_LIMIT_CONNECTED_MINUTES_A_DAY`), with or without work. Both end in `daily_limit`. Both can be `off`. These
+  values are for a server that others use. **Whoever hosts it for themselves can switch off the limit on connected
+  time.**
+- 24 starts of the server a day (`MAXIMUS_LIMIT_STARTS_A_DAY`, or `off`), because each costs money, also if no session
+  follows. This ends in `daily_limit` too. A machine of your own starts by itself, so nothing is counted there.
 - Each grant costs at least 40 seconds of both, because a session can last that long before the service knows whose it
   is. What was too much of the first is given back once the server reports about the session.
-- 12 grants a minute, and 3 at once that nobody has claimed yet. So after a failure the app should wait longer each
-  time, up to a minute.
+- **A try that opened no session costs nothing.** The 40 seconds are given back after about a minute and a half, if the
+  platform says that the session never began. If it opens later after all, because the grant has waited in line, it
+  costs them again. An older Semafore does not name the session, so there they stay used.
+- 12 grants a minute, 3 at once that nobody has claimed yet, and 60 questions a minute, also those that get no grant.
+  So after a failure the app should wait longer each time, up to a minute.
 
 **The server says how long requests were open, never the Mac.** A server of your own is asked. On Semafore the server
 cannot call anybody, so it writes a line with names of sessions and seconds to its output every 10 seconds, and the
@@ -123,7 +132,8 @@ If the service cannot see the open sessions for a minute, it gives no grants, be
 It is a small container without a GPU: `docker build -f deploy/Dockerfile --target signin server`. It needs an address
 with encryption, a folder that lasts (`/data`), and **only one copy may run**. It cannot run on Semafore itself, where
 every address needs a grant and no folder lasts. Any host for small containers will do. It takes little: a request at a
-sign-in, two for each session, and one look at the open sessions every 10 seconds.
+sign-in, two for each session, and one look at the open sessions every 10 seconds. While the server starts, it holds one
+connection to the gateway.
 
 It allows 10 sign-ins a minute from one address, and 60 from all together. Behind a proxy it needs
 `FORWARDED_ALLOW_IPS`, the address of that proxy. Without it, everybody seems to come from the proxy.
@@ -138,6 +148,7 @@ It allows 10 sign-ins a minute from one address, and 60 from all together. Behin
 | `MAXIMUS_SIGNIN_PLATFORM` | `semafore` or `own` |
 | `SEMAFORE_API`, `SEMAFORE_GATEWAY`, `SEMAFORE_ORG`, `SEMAFORE_APP` | For `semafore`: the two addresses, the organization and the app |
 | `SEMAFORE_KEYS` | For `semafore`: a folder with four keys, in the files `mint` (`sessions:mint`), `list` (`apps:read`), `end` (`sessions:end`) and `logs` (`logs:read`), each for this app only. Without `logs`, all connected time counts as open |
+| `MAXIMUS_START_MINUTES` | How long the server takes to start, until the service has seen it once. Default: 12 |
 | `MAXIMUS_SERVER_URL`, `MAXIMUS_GRANT_PRIVATE_FILE` | For `own`: the address of the server, and the private key whose public half is its `MAXIMUS_GRANT_KEY` |
 
 **The keys for Semafore expire after 30 days at most.** The service reads the files at each use, so put new keys there

@@ -77,8 +77,9 @@ async def run(
     try:
         async with _live(agent) as (inside, serving):
             entry = entry_for(hosting)
+            rest = hosting.rest if hosting.copies == 1 else None  # it cannot see if all others are full
             meter = Meter(getattr(agent, "is_open", None))
-            front = Front(entry, places, agent.guests, meter, port=inside, idle=hosting.idle, rest=hosting.rest)
+            front = Front(entry, places, agent.guests, meter, port=inside, idle=hosting.idle, rest=rest)
             outside = await asyncio.start_server(front.answer, hosting.host, hosting.port, limit=HEAD_BYTES)
             # Behind a gateway nobody can ask us, so the report goes to the output.
             metering = asyncio.create_task(meter.run(front.make_room, tell=entry.behind_gateway))

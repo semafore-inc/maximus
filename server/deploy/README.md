@@ -8,6 +8,7 @@ measured on a GPU.** For yourself alone, [SELF_HOSTING.md](../SELF_HOSTING.md) i
 |---|---|
 | [SHAPE.md](SHAPE.md) | Why everything is in one container, and what happens on a cold start, a deployment and a full machine |
 | [SIGN_IN.md](SIGN_IN.md) | From "a person signs in" to "the session is open", with every request |
+| [QUIET_MOMENT.md](QUIET_MOMENT.md) | A design, not built: sessions of up to 12 hours that nobody notices ending |
 | [PRIVACY.md](PRIVACY.md) | Where pictures, sound and words go, and how that is tested |
 
 ## Try it
@@ -27,14 +28,25 @@ python3 server/deploy/release.py                     # puts the app together and
 python3 server/deploy/release.py --deploy-and-pay    # deploys it, and rents a GPU while it runs
 ```
 
-The deployment waits until a copy is ready. With `--warm 1`, the default, that copy and its GPU stay until you delete
-the app or deploy again with `--warm 0`. After that, a GPU is rented only from the first session until a while after the
-last, and the first person waits for a [cold start](SHAPE.md#a-cold-start): more than ten minutes, by calculation.
-`--model` takes another file of `models/`, and `--places` sets how many sessions share the GPU. `sema-app app delete`
-ends everything.
+The settings are made for one person. A GPU is rented only from the first connection until a while after the last, and
+whoever comes first waits for a [cold start](SHAPE.md#a-cold-start): more than ten minutes, by calculation. The app is
+told that Maximus is starting. **An open app with its live view on is a connection, so it keeps the GPU.**
+
+| Option | Meaning |
+|---|---|
+| `--warm` | Copies that wait for people, 0 or 1. Default: 0 |
+| `--most` | The most copies for sessions. Default: 1 |
+| `--spare` | Places to keep free, in percent of those taken. Default: 0. Needs `--most 2` or more |
+| `--places` | How many sessions share a GPU. Default: 8, a guess |
+| `--model` | Another file of `models/` |
+
+**Once several people use it, take `--warm 1 --most 2 --spare 50`.** One loaded copy then waits all the time and is paid
+for, and a second one starts [before the last place is taken](SHAPE.md#a-cold-start). `sema-app app delete` ends
+everything.
 
 It needs a `sema-app` that knows `load`, `startup` and `observe` in `app.json`, and models above 32 GiB. Version 0.1.3
-does not.
+does not. With `--warm 0`, the first deployment also needs a platform that starts a copy once by itself, to see whether
+it works. If yours does not, deploy with `--warm 1` first.
 
 People can connect once the [sign-in service](SIGN_IN.md#running-the-service) runs too. It cannot run on Semafore.
 
@@ -67,6 +79,7 @@ docker compose up --build
 | `MAXIMUS_STOP_SECONDS` | From the signal to stop until the end. Default: 4.5, because Semafore gives 5 |
 | `MAXIMUS_IDLE_SECONDS` | A session in which neither side says anything ends after this. Default: 600. On Semafore, `app.json` sets it |
 | `MAXIMUS_REST_MINUTES` | Who has had no open request for this long makes room when every place is taken. Default: 30 |
+| `MAXIMUS_COPIES` | The most copies of this server. With more than 1, nobody has to make room. `release.py` sets it. Default: 1 |
 | `MAXIMUS_GRANT_KEY`, `MAXIMUS_TOKEN` | For the entries `grants` and `token` |
 | `MAXIMUS_SPEECH` | `module:function` that returns a [`SpeechSource`](../src/maximus_server/speech.py). It gets the address and the key of the speech engine |
 | `MAXIMUS_SPEECH_ENGINE` | A program to run beside the server, as `{"command": ["program", "--port", "{port}"], "health": "/health"}`. Its key is in `VLLM_API_KEY` |

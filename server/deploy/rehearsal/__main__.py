@@ -25,6 +25,7 @@ from maximus_signin.keeper import Limits
 from maximus_signin.platforms import Semafore
 from maximus_signin.provider import Provider
 from maximus_signin.service import Service
+from maximus_signin.starting import FRESH
 from maximus_signin.store import Store
 
 from . import overhead
@@ -148,6 +149,20 @@ class Day:
         await d.task("done", d.type(f"please show {self.word}"))
 
 
+async def from_nothing(day: Day) -> Running:
+    print("\nStarting from nothing")
+    mac = await day.mac("first")
+    expect(await refusal(mac.ask("POST", "/v1/connect")) == "starting", "the first person is told that it starts")
+    async with asyncio.timeout(5):
+        await day.gateway.wanted.wait()
+    began = time.perf_counter()
+    first = await day.add(revision=1)
+    while (code := await refusal(mac.ask("POST", "/v1/connect"))) == "starting":  # noqa: ASYNC110
+        await asyncio.sleep(0.2)
+    expect(code is None, f"asking is what starts a copy, ready after {time.perf_counter() - began:.1f} s with no model")
+    return first
+
+
 async def sign_in_and_work(day: Day) -> None:
     print("\nSigning in")
     mac = await day.mac("one")
@@ -174,9 +189,11 @@ async def take_away(day: Day) -> None:
         await d.over()
         expect(True, f"a person who is shut out loses the open session after {time.perf_counter() - began:.1f} s")
     expect(await refusal(mac.ask("POST", "/v1/connect")) == "sign_in_again", "and gets no other")
+    day.gateway.names = False  # an older platform, which does not say which session a grant opens
     async with day.session(await day.mac("three"), claim=False) as d:
         await d.over()
         expect(True, "a session that nobody says is theirs ends")
+    day.gateway.names = True
 
 
 async def full_machine(day: Day) -> None:
@@ -186,9 +203,10 @@ async def full_machine(day: Day) -> None:
             d = await held.enter_async_context(day.session(await day.mac(f"guest{number}")))
             await d.ready()
         late = await day.mac("late")
-        expect(await closed(day.session(late)), "one person too many is sent away")
+        expect(await refusal(late.ask("POST", "/v1/connect")) == "full", "one person too many is told that it is full")
         await day.work(d)
         expect(True, "those who are there go on")
+        await asyncio.sleep(FRESH)  # the service has just looked, and an app would not ask again so soon
         old = day.gateway.places
         day.gateway.places = PLACES + 1  # the platform thinks that there is room, and the server knows better
         expect(await closed(day.session(late)), "also if only the server knows that it is full")
@@ -253,10 +271,7 @@ async def rehearse(image: str | None, rounds: int) -> None:
         day = Day(copies, gateway, Path(folder))
         try:
             async with await gateway.serve(), day.signed_in_services():
-                print("Starting a copy of the server")
-                began = time.perf_counter()
-                first = await day.add(revision=1)
-                expect(True, f"it is ready after {time.perf_counter() - began:.1f} s, with a made-up model")
+                first = await from_nothing(day)
                 await sign_in_and_work(day)
                 await take_away(day)
                 await full_machine(day)

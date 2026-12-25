@@ -34,17 +34,19 @@ model and the speech recogniser, and they talk over the machine's own loopback. 
 
 ## A full machine
 
-The front answers a new session with 429 before it opens. Semafore's gateway then tries another copy once, and starts
-one more if `--most` allows it. Otherwise the app gets 503 with `Retry-After` and tries again. Nobody who is in a
-session notices.
+The sign-in service looks for a free place before it gives a grant. Without one, the app is told `starting` if another
+copy may start (`--most`), and `full` if not. If the place is gone when the app comes, the front answers with 429 before
+the session opens. Semafore's gateway then tries another copy once. Nobody who is in a session notices.
 
-**Who does nothing makes room.** When every place is taken, the connection that has had no open request for the longest
-time is ended, if that is at least half an hour (`MAXIMUS_REST_MINUTES`). So one place stays free for the next person,
-unless everybody has worked lately. The app gets code 1013 with `making_room`.
-**This does not work well yet:** the Mac app does not know that reason. It connects again after half a second and can
-take the free place itself. What should change is
-[further down](#what-somebody-notices-who-only-has-it-open).
-This needs a live server that says when a request is open. With one that cannot, nobody counts as doing nothing.
+**Who does nothing makes room, but only where no other copy may start** (`--most 1`). When every place is taken, the
+connection that has had no open request for the longest time is ended, if that is at least half an hour
+(`MAXIMUS_REST_MINUTES`). So one place stays free for the next person, unless everybody has worked lately. The app gets
+code 1013 with `making_room`, and stays away for 5 minutes or until the person wants something. The
+[contract](../../contract/README.md#before-a-session-is-open) has the rule. The Mac app does not follow it yet.
+
+- With `--most 2` or more, nobody is sent away, not even when all copies are full. A copy cannot see how many others
+  there are, or whether they are full.
+- It needs a live server that says when a request is open. With one that cannot, nobody counts as doing nothing.
 
 ## What a connection without work costs
 
@@ -64,9 +66,11 @@ one person may be connected.
 - **Memory.** Pictures of the last 10 seconds are 8 MB for each connection in the last row, and at most 42 MB with
   pictures of 1 MB, the largest that the server takes. For 8 people that is up to 336 MB.
 - **The GPU does almost no work for it, but it stays rented.** The model reads new pictures ahead for two minutes after
-  somebody has spoken, at most one a second (`MAXIMUS_READ_AHEAD`). After that it does nothing. With `--warm 0`, a
-  machine can only be given back when nobody is connected. One person with the live view then keeps it for up to 12
-  hours a day, instead of the minutes of real work. This is by far the largest cost of an idle connection.
+  somebody has spoken, at most one a second (`MAXIMUS_READ_AHEAD`). After that it does nothing. A machine can
+  only be given back when nobody is connected. One person with the live view keeps it for up to 12 hours a day, and for
+  as long as Maximus is open if that limit is off, instead of the minutes of real work. This is by far the largest
+  cost of an idle connection. **So starting from nothing saves money only while Maximus is closed or its live view is
+  off.**
 - **More places cost little**, as long as few people work at the same time: `MAXIMUS_SLOW_SECONDS` protects those who
   do. How many are right has to be measured.
 
@@ -86,7 +90,8 @@ No person waits for a first, slow answer. The start is reported in parts (`engin
 | DeepSeek V4.1 Flash | 4 B300 | 510 GB | 42 to 52 min | 7 to 18 min |
 
 - A new machine is the sum of: getting the machine (2.5 min), downloading the image and the model side by side (the
-  image takes 4 to 5 min, the model 2 to 25), checking the files, reading them into the GPU, and the rest of vLLM's start.
+  image takes 4 to 5 min, the model 2 to 25), checking the files, reading them into the GPU, and the rest of vLLM's
+  start.
 - The speeds come from one start of another, smaller model on an H100. The rest of vLLM's start, 167 s, comes from one
   start of Qwen4 on an H200, which took 196 s with the files there. For the other models it is a guess, and with several
   GPUs it is probably longer. The two ends of each range are a slow and a fast disk.
@@ -94,21 +99,34 @@ No person waits for a first, slow answer. The start is reported in parts (`engin
   to 3 minutes. Keeping vLLM's compiled code saves a part of the 167 s. Neither saves more than that. Only a copy
   that is already loaded, or one that is restored from a snapshot of its memory, is there in seconds.
 
-**So nobody may be the one who waits for it:**
+**Who waits for it is a choice of the operator:**
 
-1. **One loaded copy always waits**: `--warm 1`, the default. It costs a GPU all the time. A first deployment needs it
-   too, because nothing else starts a copy that shows whether it works. With `--warm 0`, the first person after a quiet
-   time waits for all of the above.
-2. **The next copy must start before the last place is taken.** As `release.py` deploys it today, it does not: only one
-   copy is allowed, and with `--most 2` the second one starts when the ninth person comes. That person waits 11
-   minutes. A share of spare places has to be set as well. With 8 places and half as many again, the second copy
-   starts with the sixth person, and two more can come while it loads. **Not built yet.**
-3. **The app connects when it opens.** It does, if the live view is on. Without the live view it connects at the first
-   use, and a wait falls there.
-4. **The app says that Maximus is starting.** It does not yet. It says "Connecting" and "No connection to your server".
-   It also gives up: each try waits 10 seconds and uses up a grant, and after 10 grants without a session the app stops
-   until the person does something. By calculation that is after about 10 minutes, so before a new machine is
-   ready. Each of these tries also takes 40 seconds from both daily limits. A start must not count as a failure.
+| | For one person: the default | Once several people use it: our advice |
+|---|---|---|
+| `release.py` | `--warm 0 --most 1 --spare 0` | `--warm 1 --most 2 --spare 50` |
+| Paid for | From the first connection until a while after the last. A deployment also starts a copy once, to see whether it works | One GPU all the time, and a second one when it is busy |
+| Who waits | The first person after a quiet time, for all of the above | Nobody, as long as people come one after another. With 8 places and half as many again, the second copy starts with the sixth person, and two more can come while it loads |
+
+Without `--spare`, a second copy starts only when the ninth person comes, and that person waits for all of it.
+
+**Starting from nothing.** The app is told that Maximus is starting, and roughly how long that takes:
+
+1. The app asks the sign-in service for a grant. The service sees that there is no place. It gives no grant, so nothing
+   is used up, and answers `starting`.
+2. In place of the person, the service waits in line at the gateway. That is what makes Semafore start a copy. It
+   goes on for as long as somebody has asked within the last 90 seconds. If the app is closed, the wait ends. A copy
+   that has begun to start may still finish, and then goes away unused.
+3. The app asks again every 10 seconds or so. The time it is told is what the last start took, less what has passed.
+   Before the first one was measured, it is `MAXIMUS_START_MINUTES`, 12 by default. A start is measured only if the
+   platform says when it began. If it takes longer than usual, the answer has no time.
+4. When the copy is ready, the service leaves its place in line at once, and the next question of the app gets a grant.
+
+The app is told `cannot_start` if the server failed too often and Semafore has stopped trying, if there is no machine to
+be had, or if the app was paused, which also happens when an account has no credit. The service writes the reason to its
+log. While there is no machine, it goes on waiting in line, because otherwise Semafore would not look for one.
+
+One person can cause 24 starts a day (`MAXIMUS_LIMIT_STARTS_A_DAY`), because each one costs money, also if nobody comes.
+All of this is tested with a made-up gateway only. The Mac app does not know these answers yet.
 
 ## What somebody notices who only has it open
 
@@ -118,18 +136,17 @@ The live view stays on for as long as Maximus is open. Three limits could end it
 |---|---|---|
 | `idle_timeout_s`, 10 minutes | Nothing. It counts messages in both directions, and the server sends `maximus.seen` every 3 seconds, even for a still screen | No |
 | `max_duration_s`, one hour | The platform cuts the connection without a word before, even in the middle of a request. The app connects again after about half a second and sends the whole picture | **Yes**: every hour the bar says for a second or two that there is no connection. Words spoken in that moment are lost. With several copies a running request can be lost too |
-| `making_room`, 30 minutes without a request | Only when every place is taken. The front ends the quietest connection, and the app comes straight back | **Yes**, the same flash. It can repeat, and the new person may still not get the place |
+| `making_room`, 30 minutes without a request | Only when every place is taken and no other copy may start. The front ends the quietest connection, and the app comes straight back | **Yes**, the same flash. It can repeat, and the new person may still not get the place |
 
 There is a fourth: after 12 hours connected in a day, the sign-in service gives no new grant, and the live view stays
-off until the next day (UTC).
+off until the next day (UTC). Whoever hosts it for themselves can
+[switch that limit off](SIGN_IN.md#what-ends-when).
 
-What should change. **None of it is built:**
+What should change, and is **not built yet**:
 
-- **The hour:** allow a longer session, up to 12 hours, in `app.json` and in the grant. Shortly before the end, the
-  front closes the connection itself, at a moment when no request is open and nobody speaks.
-- **Making room:** start another copy instead. Ending somebody's connection is only for when no more copies are allowed,
-  and then the app has to know the reason, wait longer, and say so.
-- **The app:** a connection that is back within two seconds needs no message.
+- **The hour:** sessions of up to 12 hours that move at a quiet moment. The design is in
+  [QUIET_MOMENT.md](QUIET_MOMENT.md).
+- **The app:** it stays away after `making_room`, and says nothing about a connection that is back within 2 seconds.
 
 ## A deployment
 
@@ -139,7 +156,8 @@ This is also how one model takes the place of another. Nobody waits for the new 
    one copy, however many old ones there are, so the next one must be allowed to start (`--most`).
 2. Sessions on the old copy go on until they end, at most for `max_duration_s` (one hour). Until then both are paid for.
    Moving each session at a quiet moment instead would be better: nobody would notice, and the old copy could go within
-   minutes. For that the front has to hear early that its copy is being replaced. **Not built yet.**
+   minutes. For that the front has to hear early that its copy is being replaced. **Not built yet**, but
+   [designed](QUIET_MOMENT.md).
 3. When the old copy is told to stop, it takes nobody new. Requests that can end within 2 seconds do. For the others the
    server gives up on the model, and each session tells the app `failed`, as the contract says. Every connection is then
    closed between two messages, with code 1001 and the reason `server_stopping`. All of this fits into the 5 seconds

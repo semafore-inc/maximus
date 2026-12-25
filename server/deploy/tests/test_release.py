@@ -19,7 +19,7 @@ MODELS = sorted(p.stem for p in (HERE / "models").glob("*.json"))
 
 @pytest.mark.parametrize("model", MODELS)
 def test_every_model_makes_an_app(model, tmp_path):
-    whole, source = release.app(model, places=6, warm=0, most=1)
+    whole, source = release.app(model, places=6, warm=0, most=1, spare=0)
     release.assemble(whole, source, model, tmp_path)
     app = json.loads((tmp_path / "app.json").read_text())
     assert (tmp_path / "app.json").stat().st_size < 64 * 1024
@@ -55,7 +55,7 @@ def test_a_model_file_with_a_mistake_makes_no_app(wrong, tmp_path, monkeypatch):
     (tmp_path / "app.json").write_bytes((HERE / "app.json").read_bytes())
     monkeypatch.setattr(release, "HERE", tmp_path)
     with pytest.raises(SystemExit, match=r"m\.json"):
-        release.app("m", places=1, warm=1, most=1)
+        release.app("m", places=1, warm=1, most=1, spare=0)
 
 
 def test_it_says_how_many_gpus_it_rents(tmp_path, monkeypatch, capsys):
@@ -68,7 +68,7 @@ def test_it_says_how_many_gpus_it_rents(tmp_path, monkeypatch, capsys):
 def test_only_what_the_image_needs_is_put_together(tmp_path):
     (tmp_path / ".sema").mkdir()
     (tmp_path / "old").write_text("x")
-    whole, source = release.app(MODELS[0], places=1, warm=0, most=1)
+    whole, source = release.app(MODELS[0], places=1, warm=0, most=1, spare=0)
     release.assemble(whole, source, MODELS[0], tmp_path)
     names = {str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*") if p.is_file()}
     assert not [n for n in names if ".venv" in n or "test" in n.split("/")[-1] or ".env" in n or n.endswith(".pem")]
@@ -91,11 +91,26 @@ def test_every_image_is_pinned():
     assert all("@sha256:" in image for image in images)
 
 
-def test_the_first_deployment_has_a_copy_to_wait_for(tmp_path, monkeypatch):
+def test_one_person_pays_for_no_copy_that_waits(tmp_path, monkeypatch):
     monkeypatch.setattr(release.assemble, "__defaults__", (tmp_path / "project",))
     monkeypatch.setenv("SEMA_APP", tool(tmp_path, 0))
-    release.main([])
-    assert json.loads((tmp_path / "project/app.json").read_text())["scaling"] == {"min_warm": 1, "max_replicas": 1}
+
+    def made(*words):
+        assert release.main([*words]) == 0
+        app = json.loads((tmp_path / "project/app.json").read_text())
+        return app["scaling"], dict(line.split("=", 1) for line in app["env"])["MAXIMUS_COPIES"]
+
+    assert made() == ({"min_warm": 0, "max_replicas": 1}, "1")
+    assert made("--warm", "1") == ({"min_warm": 1, "max_replicas": 1}, "1")
+    several = {"min_warm": 1, "max_replicas": 2, "headroom_percent": 50}
+    assert made("--warm", "1", "--most", "2", "--spare", "50") == (several, "2")
+
+
+@pytest.mark.parametrize("wrong", [["--spare", "50"], ["--spare", "101", "--most", "2"], ["--spare", "-1"]])
+def test_spare_places_need_another_copy(wrong):
+    with pytest.raises(SystemExit) as stopped:  # one copy can never have places in reserve elsewhere
+        release.main(wrong)
+    assert stopped.value.code == 2
 
 
 def tool(tmp_path, code):

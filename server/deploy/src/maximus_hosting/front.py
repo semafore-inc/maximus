@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -26,6 +27,9 @@ HEAD_SECONDS = 10.0
 STRANGERS = 200
 SESSION_PATH = "/agent"
 
+#: What a device is told if there is no place, as the contract says: why, and after how many seconds it asks again.
+#: Nobody here knows how long a start takes.
+STARTING, FULL = ("starting", 10), ("full", 15)
 #: How long the last bytes may take to arrive after a connection is over.
 LINGER = 1.0
 _REASONS = {
@@ -52,6 +56,12 @@ def reply(status: int, body: Mapping[str, object] | None = None, *, wait: int | 
     lines += ["www-authenticate: Bearer"] if status == 401 else []
     lines += [f"retry-after: {wait}"] if wait is not None else []
     return ("\r\n".join(lines) + "\r\n\r\n").encode() + data
+
+
+def _not_now(why: str, seconds: int) -> bytes:
+    """Tells a device that there is no place for it yet."""
+    body = {"ok": False, "data": {"ask_again_s": seconds, "ready_in_s": None}, "error": why}
+    return reply(503, body, wait=seconds)
 
 
 async def _close(writer: asyncio.StreamWriter) -> None:
@@ -85,8 +95,9 @@ class Front:
         *,
         port: int,
         idle: float | None = None,
-        rest: float = 1800,
+        rest: float | None = 1800,
     ) -> None:
+        self._born = time.monotonic()
         self.serving = False  #: Whether the model answers and new sessions are welcome.
         self._entry = entry
         self._places = places
@@ -114,9 +125,9 @@ class Front:
         """Ends the connection that has done nothing for the longest time, if every place is taken.
 
         So one place is always free for somebody who comes, unless everybody here has worked lately. The app connects
-        again when it can, and waits if there is no place.
+        again when it can, and waits if there is no place. Without a time to ``rest``, nobody has to go.
         """
-        if len(self._open) < self._places.total or any(one.relay.ending for one in self._open):
+        if self._rest is None or len(self._open) < self._places.total or any(one.relay.ending for one in self._open):
             return
         wanted = self._meter.quietest(self._rest)
         for one in self._open:
@@ -184,7 +195,9 @@ class Front:
         entry.control(head)
         names = {one.name: one for one in self._open if one.name is not None}
         if head.method == "GET" and head.target == "/control/sessions":
-            return reply(200, {"sessions": sorted(names), **self._meter.report()})
+            up = round(time.monotonic() - self._born, 1)
+            state = "starting" if not self.serving else "free" if self._places.free else "full"
+            return reply(200, {"sessions": sorted(names), "state": state, "up_s": up, **self._meter.report()})
         wanted = _END.fullmatch(head.target) if head.method == "POST" else None
         if wanted is None or (found := names.get(wanted[1])) is None:
             return reply(404)
@@ -194,12 +207,15 @@ class Front:
     async def _session(
         self, head: heads.Head, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> bytes | None:
+        if not self.serving and not self._entry.behind_gateway:
+            return _not_now(*STARTING)  # before the grant is looked at, so that it can be used again
         guest = self._entry.admit(head)
         if guest.session is not None and guest.session in {one.name for one in self._open}:
             raise Refused(409, "a session of this name is open")
         if not self.serving or not self._places.free:
             log.info("no place: %d of %d are taken", self._places.taken, self._places.total)
-            return reply(429, wait=2)  # a gateway tries another copy of the server once
+            # A gateway tries another copy of the server once.
+            return reply(429, wait=2) if self._entry.behind_gateway else _not_now(*FULL)
         one = _Open(Relay(reader, writer, idle=self._idle), guest.session, self._guests.invite())
         self._meter.begin(one.inside, one.name)
         self._places.taken += 1

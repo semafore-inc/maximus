@@ -25,13 +25,15 @@ CREATE TABLE IF NOT EXISTS devices (
     created REAL NOT NULL, expires REAL NOT NULL, used REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY, device TEXT NOT NULL, person TEXT NOT NULL, begun REAL NOT NULL,
-    counted REAL NOT NULL, seen REAL, gone REAL);
+    counted REAL NOT NULL, given INTEGER NOT NULL, seen REAL, gone REAL);
 CREATE TABLE IF NOT EXISTS grants (device TEXT NOT NULL, person TEXT NOT NULL, given REAL NOT NULL,
     claimed INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS proofs (id TEXT PRIMARY KEY, until REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS proofs_until ON proofs (until);
+CREATE TABLE IF NOT EXISTS last_start (one INTEGER PRIMARY KEY CHECK (one = 1), seconds REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS usage (
-    person TEXT NOT NULL, day INTEGER NOT NULL, connected REAL NOT NULL, open REAL NOT NULL, PRIMARY KEY (person, day));
+    person TEXT NOT NULL, day INTEGER NOT NULL, connected REAL NOT NULL, open REAL NOT NULL,
+    starts INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (person, day));
 """
 DAY = 86400
 #: A grant opens a session within a minute. Then the app has a little time to say which.
@@ -61,8 +63,14 @@ class Session:
     begun: float
     welcome: bool
     counted: float  #: Seconds of it that count as time with an open request so far.
+    given: bool  #: The platform named it with the grant. Otherwise the device did, and nobody has checked that.
     seen: float | None  #: When it was first found open.
     gone: float | None  #: When it was found to be over.
+
+    @property
+    def is_void(self) -> bool:
+        """Whether its grant opened nothing in time, and what it had cost was given back."""
+        return self.seen is None and self.counted == 0
 
 
 @dataclass(frozen=True)
@@ -230,7 +238,7 @@ class Store:
 
     # Sessions
 
-    def begin(self, session: str, device: Device, now: float, *, counted: float) -> bool:
+    def begin(self, session: str, device: Device, now: float, *, counted: float, given: bool = False) -> bool:
         """Notes whose session this is. ``counted`` seconds of it were counted with its grant.
 
         ``False`` if it is somebody else's, or if the device had no grant for it.
@@ -248,8 +256,8 @@ class Store:
             if taken.rowcount != 1:
                 return False
             self._db.execute(
-                "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, NULL, NULL)",
-                (session, device.id, device.person, now, counted),
+                "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)",
+                (session, device.id, device.person, now, counted, given),
             )
         return True
 
@@ -257,11 +265,15 @@ class Store:
         """All sessions that we know of, by name."""
         rows = self._db.execute(
             "SELECT s.id, s.device, s.person, s.begun, d.id IS NOT NULL AND d.expires > ?,"
-            " s.counted, s.seen, s.gone FROM sessions s"
+            " s.counted, s.given, s.seen, s.gone FROM sessions s"
             " LEFT JOIN devices d ON d.id = s.device ORDER BY s.begun, s.rowid",
             (now,),
         )
-        return {row[0]: Session(row[0], row[1], row[2], row[3], bool(row[4]), row[5], row[6], row[7]) for row in rows}
+        found = (
+            Session(name, device, person, begun, bool(welcome), counted, bool(given), seen, gone)
+            for name, device, person, begun, welcome, counted, given, seen, gone in rows
+        )
+        return {session.id: session for session in found}
 
     def ended(self, names: set[str]) -> None:
         """Forgets sessions."""
@@ -289,10 +301,47 @@ class Store:
     def add_use(self, person: str, now: float, *, connected: float = 0.0, open: float = 0.0) -> None:
         """Counts time. No day becomes less than nothing."""
         self._db.execute(
-            "INSERT INTO usage VALUES (?1, ?2, max(0, ?3), max(0, ?4)) ON CONFLICT (person, day)"
+            "INSERT INTO usage (person, day, connected, open) VALUES (?1, ?2, max(0, ?3), max(0, ?4))"
+            " ON CONFLICT (person, day)"
             " DO UPDATE SET connected = max(0, connected + ?3), open = max(0, open + ?4)",
             (person, int(now // DAY), connected, open),
         )
+
+    def give_back(self, session: Session, *, connected: float) -> None:
+        """What the grant of a session has cost. The session stays known, in case it opens after all."""
+        with self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            self._db.execute("UPDATE sessions SET counted = 0 WHERE id = ?", (session.id,))
+            self.add_use(session.person, session.begun, connected=-connected, open=-session.counted)
+
+    def begin_late(self, session: Session, now: float, *, counted: float) -> None:
+        """A session opened after its cost was given back, because its grant had waited in line. It costs that again."""
+        with self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            self._db.execute("UPDATE sessions SET begun = ?, counted = ? WHERE id = ?", (now, counted, session.id))
+            self.add_use(session.person, now, connected=counted, open=counted)
+
+    def starts(self, person: str, now: float) -> int:
+        """How often this person had the server started today."""
+        query = "SELECT starts FROM usage WHERE person = ? AND day = ?"
+        found = self._db.execute(query, (person, int(now // DAY))).fetchone()
+        return int(found[0]) if found else 0
+
+    def add_start(self, person: str, now: float) -> None:
+        """Counts one."""
+        self._db.execute(
+            "INSERT INTO usage VALUES (?, ?, 0, 0, 1) ON CONFLICT (person, day) DO UPDATE SET starts = starts + 1",
+            (person, int(now // DAY)),
+        )
+
+    def usual_start(self) -> float | None:
+        """How long the last start of the server took, in seconds."""
+        found = self._db.execute("SELECT seconds FROM last_start").fetchone()
+        return float(found[0]) if found else None
+
+    def note_start(self, seconds: float) -> None:
+        """Remembers how long a start took."""
+        self._db.execute("INSERT OR REPLACE INTO last_start VALUES (1, ?)", (max(1.0, seconds),))
 
     def tidy(self, now: float) -> None:
         """Forgets what does not count any more."""
