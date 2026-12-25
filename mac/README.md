@@ -127,7 +127,8 @@ Nobody has to sign in for the practice window, for "This Mac" or for a server of
 - **Connected only while it is used.** The service counts the time that a session is open. The app connects when you open the bar, begin to type or
   press Talk. What you write or say before the connection is there waits on this Mac, up to a second and a half of speech, and then goes out in order.
   Five minutes after the last use the app ends the session, and at once if the screen is locked or goes to sleep. The bar then says "Ready". It never
-  connects only because it runs. `Staying.swift` has the rule. Other servers stay connected all the time.
+  connects only because it runs, except for the live view below, which keeps it connected until you pause it. `Staying.swift` has the rule. Other servers
+  stay connected all the time.
 - **Waiting.** A session ends after an hour, and Maximus goes on with a new one by itself. For about a second, the bar says so. After failures, and
   after sessions of less than three minutes, it waits 1, 3, 8, 20, 40 and then 60 seconds, counted from the last grant, because each grant uses up a
   part of the day. After ten such grants in a row it stops until the person tries again. That also ends the quarrel of two Macs over the only session
@@ -143,6 +144,23 @@ export MAXIMUS_SIGNIN_SOURCE=/path/to/server/deploy
 export MAXIMUS_SERVER_PYTHON=/path/to/python
 swift test --filter MaximusSignInTests
 ```
+
+### The live view
+
+Maximus can see your screen all the time while it is open, and not only while it works on a request. The [contract](../contract/README.md#the-live-view)
+has the rules, and the core keeps them. This is what the app adds:
+
+- **Your choice.** Setup asks on the page "When it looks". In a new installation "all the time" is ticked, but it counts only after you went on from that
+  page and finished setup. If you used Maximus before, it asks once, with "only while it works on a request" ticked. Closing that window changes
+  nothing. Settings has the same choice under Privacy.
+- **Always visible.** While pictures may be sent, the bar says so, with the name of the server and a Pause button. A minimised bar leaves a small strip with the
+  same words. While neither is on the screen, no picture is taken.
+- **Pause** also holds for requests, and stays when Maximus starts again. The menu bar and Command+P have it too. If macOS ends the pictures, for example
+  because you pressed its own button for that, Maximus pauses and does not begin again by itself.
+- **Lock and sleep** end it at once, also when another person uses the Mac. It comes back by itself.
+- **A still screen sends nothing.** Pictures leave no faster than you and the server want, 10 a second at most. The newest one is never left out.
+- **After Stop and after hiding an app** a new full picture follows, because on a still screen the server would go on with the old one.
+- **Without a server**, and in the practice window, there is no live view.
 
 ### What goes where
 
@@ -312,7 +330,14 @@ Nothing here happens by itself, and no automated test covers it. Without a serve
    my pointer" must say that you hid that app. Click in it and try "Type into a scratch document": nothing may be typed.
 7. Check that you can always stop it: press Stop, press Escape twice, and move the mouse while it types.
 8. Focus a password field, in an app and on a web page. The bar must say that it is neither looking nor listening.
-9. Turn the setting off again when you are done. You can take the permissions back in System Settings, under Privacy &
+9. The live view needs a server that has it. Connect to one, and choose "All the time while it is open" in Settings under Privacy.
+   - The bar must say that your screen is being sent, and where to, before you ask for anything. Minimise it: a strip must say the same.
+   - Press Pause. The purple dot or icon that macOS shows for screen recording must go away after a moment. Quit and open Maximus: it is still paused. Press Continue.
+   - Lock the Mac with Control+Command+Q, unlock it, and let it sleep once. The live view must be back each time without a press.
+   - Hide an app while nothing else moves on the screen, and ask what Maximus sees. It must not name that app.
+   - Connect or remove a display, and ask what is on the screen.
+   - Use the button in the menu bar with which macOS ends screen recording. Maximus must say so and stay paused.
+10. Turn the setting off again when you are done. You can take the permissions back in System Settings, under Privacy &
    Security.
 
 Also worth checking by hand: Control+Space next to your keyboard language shortcut, VoiceOver, and using everything
@@ -321,6 +346,9 @@ without a mouse.
 ## Known limits
 
 - Only the main display is seen and used.
+- If a connection is made while you are in a password field and you stay there for 15 seconds, the live view goes off until you ask for something. The core
+  then takes the server for silent, although it got no picture that it could confirm.
+- The server that is published today does not know the live view yet. Maximus says so, and sends the screen for requests only.
 - Without a server, asking for something in the real mode gets one fixed answer.
 - Model speed, keep focus and custom instructions are saved but do nothing yet. The server does not take them.
 - After a lost connection in the middle of a task, the server cannot see whether the last step worked. It says so and ends the task. It does not

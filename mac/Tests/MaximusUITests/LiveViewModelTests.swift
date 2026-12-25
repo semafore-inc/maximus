@@ -1,0 +1,158 @@
+import AppKit
+import MaximusDemo
+import MaximusKit
+import MaximusLink
+import MaximusRustCore
+import SwiftUI
+import Testing
+
+@testable import MaximusUI
+
+/// The choice, the pause and what the bar shows, with the real core, a made-up screen and no server.
+@MainActor struct LiveViewModelTests {
+    private let store: MemorySettings
+    private let clock = ManualClock()
+    private let made: Made
+
+    @MainActor private final class Made {
+        var screens: [FakeScreen] = []
+        var links: [Snapshots.NoLink] = []
+        var stays: [Bool] = []
+        var wishes: [LiveWish] = []
+    }
+
+    init() {
+        var settings = AppSettings()
+        settings.destination = .server(address: "maximus.example.com")
+        settings.useThisComputer = true
+        (settings.finishedSetup, settings.askedLiveScreen, settings.liveScreen) = (true, true, true)
+        self.init(settings)
+    }
+    private init(_ settings: AppSettings) { (store, made) = (MemorySettings(settings), Made()) }
+
+    private func start(isAway: Bool = false, waitsForBar: Bool = false) -> AppModel {
+        AppModel(
+            store: store, permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: true, isAway: isAway, waitsForBar: waitsForBar
+        ) { [made, clock] wish in
+            let computer = PracticeComputer(world: PracticeWorld(), clock: clock), screen = FakeScreen(), link = Snapshots.NoLink()
+            made.screens.append(screen)
+            made.links.append(link)
+            made.wishes.append(wish)
+            return LiveComputer(
+                session: Session(
+                    core: RustCore(settings: wish.settings.core), screen: screen, microphone: FakeMicrophone(), targets: computer, input: computer,
+                    link: link, clock: clock, destination: "maximus.example.com"),
+                tryOut: nil, start: {}, end: {}, stay: { made.stays.append($0) })
+        }
+    }
+    private func ready() {
+        made.links.last?.onEvent?(.link(.connected))
+        made.links.last?.onEvent?(.connection(up: true))
+        made.links.last?.onEvent?(.ready(["v": 1, "epoch": 1, "live": true]))
+    }
+    private var isOn: Bool { made.screens.last?.isOn == true }
+
+    /// All three have to be true, and an old file has none of the two new ones.
+    @Test func onlyAClearChoiceCounts() throws {
+        for (has, asked, finished) in [(true, true, false), (true, false, true), (false, true, true)] {
+            var settings = AppSettings()
+            (settings.liveScreen, settings.askedLiveScreen, settings.finishedSetup) = (has, asked, finished)
+            #expect(!settings.isLive && settings.core["view"] == "request")
+        }
+        #expect(store.load().isLive && store.load().core["view"] == "live")
+        let old = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"finishedSetup":true,"liveScreen":true}"#.utf8))
+        #expect(!old.isLive && !old.askedLiveScreen && !old.screenPaused)
+        let kept = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(store.load()))
+        #expect(kept == store.load())
+    }
+
+    @Test func choosingItInSettingsCountsAtOnce() {
+        let model = start()
+        ready()
+        #expect(isOn)
+        model.chooseLive(false)
+        #expect(!isOn && made.stays.last == false && made.screens.count == 1, "nothing is made anew, so a task goes on")
+        model.chooseLive(true)
+        #expect(isOn && made.stays.last == true)
+    }
+
+    @Test func aPauseStaysWhenTheAppStartsAgain() {
+        let first = start()
+        ready()
+        first.pauseScreen(true)
+        #expect(!isOn && store.load().screenPaused && made.stays.last == false)
+        first.quit()
+        let second = start()
+        ready()
+        #expect(!isOn && second.session.isPaused)
+        second.pauseScreen(false)
+        #expect(isOn && !store.load().screenPaused && made.stays.last == true)
+    }
+
+    /// Another server and a failed core both mean a new session.
+    @Test func aPauseAndALockedScreenHoldForEveryNewSession() {
+        let model = start(isAway: true)
+        ready()
+        #expect(!isOn)
+        model.useServer(address: "other.example.com", token: "")
+        ready()
+        #expect(!isOn && made.screens.count == 2)
+        model.screen(isAway: false)
+        #expect(isOn)
+        model.pauseScreen(true)
+        model.useServer(address: "third.example.com", token: "")
+        ready()
+        #expect(!isOn && made.screens.count == 3 && model.session.isPaused)
+    }
+
+    @Test func aPauseAfterAFailureCanBeEnded() {
+        let model = start()
+        ready()
+        made.screens.last?.onFailure?("The screen could not be read")
+        #expect(model.session.isPaused && !store.load().screenPaused)
+        model.pauseScreen(false)
+        #expect(isOn && !model.session.isPaused)
+    }
+
+    @Test func noPictureLeavesBeforeTheBarIsThere() {
+        let model = start(waitsForBar: true)
+        ready()
+        #expect(!isOn && model.needsStrip)
+        model.bar(isShown: true)
+        #expect(isOn)
+        model.bar(isShown: false)
+        #expect(!isOn)
+    }
+
+    @Test func withoutAServerThereIsNoLiveView() {
+        let model = start()
+        model.choose(.notChosen)
+        #expect(made.wishes.last?.settings.isLive == false)
+        model.change { $0.corner = .left }
+        ready()
+        #expect(!isOn && store.load().isLive, "the choice is kept for the next server")
+    }
+
+    @Test func thePracticeWindowKnowsNoPause() {
+        let model = start()
+        model.useThisComputer(false)
+        model.pauseScreen(true)
+        #expect(!store.load().screenPaused && !model.needsStrip)
+    }
+
+    /// The words have to be there in full, at every size, and also while the bar is minimised.
+    @Test(arguments: TextSize.allCases) func theBarHasRoomForTheWords(_ size: TextSize) throws {
+        let model = Snapshots.pretendServer(size: size, isLive: true).model
+        let words = "Your screen is being sent to maximus.example.com all the time"
+        #expect(model.session.looking == .sending(words) && model.needsStrip)
+        func height(_ view: some View) -> CGFloat { NSHostingView(rootView: view.textSize(size)).fittingSize.height }
+        let sending = height(SendingRow(model: model).frame(width: 380 * size.scale))
+        #expect(sending > 10)
+        let minimised = OwnPanel(content: BarRoot(model: model))
+        let full = try #require(minimised.contentView?.fittingSize)
+        model.isMinimised = true
+        let strip = OwnPanel(content: BarRoot(model: model))
+        let small = try #require(strip.contentView?.fittingSize)
+        #expect(small.height < full.height && small.width < full.width && small.height > 20)
+    }
+}

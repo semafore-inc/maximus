@@ -41,7 +41,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// What the person typed was not answered yet. During the live view, nothing else shows this.
     private var isWaiting = false
     /// The person paused every picture, also those for a request.
-    public private(set) var isPaused: Bool
+    public private(set) var isPaused = false
     public private(set) var atPassword = false
     public private(set) var problem: String?
     /// How it stands with the server, if there is one.
@@ -65,7 +65,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// Shut from a stop, or whatever else pauses the sound, until the person speaks again.
     @ObservationIgnored private var voice = VoiceGate()
     /// Nobody can see the screen, because it is locked or asleep.
-    @ObservationIgnored private var isAway: Bool
+    @ObservationIgnored private var isAway = false
     @ObservationIgnored private var knowsScreen = false
     @ObservationIgnored private var waits = 0
     static let longestWaitMs: UInt64 = 70_000
@@ -133,12 +133,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public init(
         core: any Core, screen: any ScreenCapturing, microphone: any MicrophoneCapturing, targets: any TargetReading,
         input: any InputPerforming, link: any ServerLink, clock: any SessionClock, destination: String,
-        speed: ActionSpeed = .balanced, keyboard: OwnKeyboard = OwnKeyboard(), isPaused: Bool = false, isAway: Bool = false,
+        speed: ActionSpeed = .balanced, keyboard: OwnKeyboard = OwnKeyboard(),
         isTypingPassword: @escaping @MainActor () -> Bool = { false }
     ) {
         self.keyboard = keyboard
-        self.isPaused = isPaused
-        self.isAway = isAway
         self.isTypingPassword = isTypingPassword
         self.core = core
         self.screen = screen
@@ -275,7 +273,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         guard on != isPaused else { return }
         isPaused = on
         if !on { problem = nil }
-        note(on ? "You paused the pictures of your screen" : "The pictures of your screen go on")
+        if knowsScreen { note(on ? "The pictures of your screen are paused" : "The pictures of your screen go on") }
         tellScreen()
     }
 

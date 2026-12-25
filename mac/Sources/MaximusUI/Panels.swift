@@ -159,7 +159,12 @@ public final class WatchOnlyWindow: NSWindow {
 
 struct BarRoot: View {
     let model: AppModel
-    var body: some View { BarView(model: model).textSize(model.settings.textSize) }
+    var body: some View {
+        Group {
+            if model.isMinimised, model.needsStrip { SendingStrip(model: model) } else { BarView(model: model) }
+        }
+        .textSize(model.settings.textSize)
+    }
 }
 
 struct OverlayRoot: View {

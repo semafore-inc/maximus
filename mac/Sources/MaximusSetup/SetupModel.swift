@@ -31,6 +31,10 @@ enum ServerChoice: String, CaseIterable, Identifiable {
     /// Handed on when the person goes on, and forgotten here.
     var token = ""
     private(set) var serverProblem: String?
+    /// Whether Maximus should see the screen all the time. Counts once the person went on from its page.
+    var looksAlways: Bool
+    /// Only the page about the view is open, for somebody who finished setup before there was one.
+    private(set) var isQuestion = false
     /// Nothing if this copy cannot update itself.
     private(set) var looksForUpdates: Bool?
     let mustMove: Bool
@@ -57,6 +61,9 @@ enum ServerChoice: String, CaseIterable, Identifiable {
         let progress = store.load()
         self.progress = progress
         step = progress.step ?? .welcome
+        // Whoever knows Maximus without it keeps what they have, unless they say otherwise.
+        let settings = host.settings
+        looksAlways = settings.askedLiveScreen ? settings.liveScreen : !settings.finishedSetup
         looksForUpdates = host.looksForUpdates
         readServer()
         listApps(hidesPasswordManagers: !host.settings.finishedSetup)
@@ -67,6 +74,7 @@ enum ServerChoice: String, CaseIterable, Identifiable {
 
     func go(to next: SetupStep) {
         leave()
+        isQuestion = false
         step = next
         if next == .hiddenApps { listApps(hidesPasswordManagers: true) }
         if next == .data { looksForUpdates = host.looksForUpdates }
@@ -88,6 +96,12 @@ enum ServerChoice: String, CaseIterable, Identifiable {
     /// Always possible, except with an address that cannot be used. No permission is ever needed to go on.
     func goOn() {
         if step == .server, !saveServer() { return }
+        if step == .view { saveView() }
+        if isQuestion {
+            isQuestion = false
+            step = .welcome
+            return onFinish()
+        }
         guard let next = step.moved(by: 1) else { return finish() }
         go(to: next)
     }
@@ -96,6 +110,9 @@ enum ServerChoice: String, CaseIterable, Identifiable {
     func closed() {
         leave()
         readServer()
+        // Asked once. Without an answer, everything stays as it was.
+        if isQuestion { host.change { $0.askedLiveScreen = true } }
+        isQuestion = false
         if host.settings.finishedSetup { remember { $0.step = nil } }
     }
 
@@ -106,6 +123,19 @@ enum ServerChoice: String, CaseIterable, Identifiable {
         onFinish()
         host.finished()
     }
+
+    /// Somebody who used Maximus before there was a live view is asked, once.
+    var hasQuestion: Bool { host.settings.finishedSetup && !host.settings.askedLiveScreen }
+
+    /// Opens only that page. It is not remembered, because setup itself was finished long ago.
+    func askAboutView() {
+        guard hasQuestion else { return }
+        leave()
+        step = .view
+        isQuestion = true
+    }
+
+    private func saveView() { host.change { ($0.liveScreen, $0.askedLiveScreen) = (looksAlways, true) } }
 
     var isUnfinished: Bool { !host.settings.finishedSetup || progress.step != nil }
 

@@ -20,6 +20,7 @@ public struct BarView: View {
                 mainRow
                 Divider()
                 statusRow
+                if session.looking.isSentence { SendingRow(model: model).padding(.horizontal, 9).padding(.bottom, 5) }
                 if let approval = session.approval {
                     Divider()
                     ApprovalCard(
@@ -45,6 +46,7 @@ public struct BarView: View {
             if let new, old != nil || session.approvalChanged { announce("This changed. \(new.summary)") }
         }
         .onChange(of: session.problem) { _, problem in announce(problem ?? "") }
+        .onChange(of: session.isPaused) { announce(session.looking.words) }
         .onChange(of: session.reply) { _, reply in announce(reply) }
         .onChange(of: session.notice) { _, notice in announce(notice) }
         .accessibilityElement(children: .contain)
@@ -141,8 +143,10 @@ public struct BarView: View {
                     .help(model.demo != nil ? "This is the practice window. Nothing is sent" : session.linkState.words)
             }
             Spacer(minLength: 0)
-            Label(session.looking.words, systemImage: session.looking.icon)
-                .foregroundStyle(isLooking ? Look.hotText : Look.quiet).truncationMode(.middle)
+            if !session.looking.isSentence {
+                Label(session.looking.words, systemImage: session.looking.icon)
+                    .foregroundStyle(session.looking.isOn ? Look.hotText : Look.quiet).truncationMode(.middle)
+            }
             // In every state, also the ones whose buttons leave no room for a mute button above.
             Button { session.toggleMicrophone() } label: {
                 Label(session.microphone.words, systemImage: session.microphone.icon)
@@ -158,8 +162,6 @@ public struct BarView: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var isLooking: Bool { session.looking.isOn }
-
     /// The way to remove drawings without a mouse.
     private var drawingsRow: some View {
         HStack(spacing: 6) {
@@ -172,6 +174,56 @@ public struct BarView: View {
             Button("Clear all") { session.clearDrawings() }
         }
         .controlSize(.small).padding(6).panelShape(radius: 9).frame(maxWidth: .infinity)
+    }
+}
+
+/// Says all the time that the screen is sent, where to and for how long, or why not. The way to end it is right next to it.
+struct SendingRow: View {
+    let model: AppModel
+
+    private var looking: Looking { model.session.looking }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Label(looking.words, systemImage: looking.icon).labelStyle(TightLabel())
+                .foregroundStyle(looking.isOn ? Look.hotText : Look.quiet).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if model.session.isPaused {
+                Button("Continue") { model.pauseScreen(false) }.help("Send the screen again")
+                    .accessibilityLabel("Continue to send the screen")
+            } else if looking.isOn {
+                Button("Pause") { model.pauseScreen(true) }.help("Send no picture of the screen until you continue")
+                    .accessibilityLabel("Pause sending the screen")
+            }
+        }
+        .buttonStyle(.plain).fontWeight(.semibold)
+        .sized(11)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// What stays of the bar while it is minimised and the screen is sent.
+struct SendingStrip: View {
+    let model: AppModel
+    @Environment(\.textScale) private var scale
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { model.isMinimised = false } label: { Logo(size: 16 * scale) }
+                .buttonStyle(.plain).help("Show the bar").accessibilityLabel("Show Maximus")
+            if model.session.looking.isSentence {
+                SendingRow(model: model)
+            } else {
+                Label(model.session.looking.words, systemImage: model.session.looking.icon).labelStyle(TightLabel()).sized(11)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 9).padding(.vertical, 5)
+        .frame(width: 340 * scale)
+        .panelShape()
+        .padding(6)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Maximus, minimised")
     }
 }
 

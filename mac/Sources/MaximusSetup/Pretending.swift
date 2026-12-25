@@ -28,7 +28,8 @@ import MaximusSignIn
     }
     func openPractice() {}
     func openSettings() {}
-    func finished() {}
+    private(set) var finishes = 0
+    func finished() { finishes += 1 }
 }
 
 @MainActor final class PretendPractice: SetupPractice {

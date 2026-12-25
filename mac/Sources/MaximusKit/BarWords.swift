@@ -138,7 +138,22 @@ public enum Looking: Sendable, Equatable {
         case .resting: "Not looking at a password"
         }
     }
+    /// For the menu bar, where there is no room for whole sentences.
+    public var short: String {
+        switch self {
+        case .sending: "sending the screen"
+        case .off: "not looking"
+        case .no, .yes, .resting: words
+        }
+    }
     public var icon: String { isOn ? "eye.fill" : "eye.slash" }
+    /// Too long for the line with the state.
+    public var isSentence: Bool {
+        switch self {
+        case .sending, .off: true
+        case .no, .yes, .resting: false
+        }
+    }
     public var isOn: Bool {
         switch self {
         case .yes, .sending: true

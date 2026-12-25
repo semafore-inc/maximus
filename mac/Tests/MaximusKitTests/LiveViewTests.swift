@@ -18,7 +18,9 @@ import Testing
         let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
         session = Session(
             core: core ?? RustCore(settings: ["view": .string(view)]), screen: screen, microphone: FakeMicrophone(), targets: computer,
-            input: computer, link: server, clock: clock, destination: "maximus.example.com", isPaused: isPaused, isAway: isAway)
+            input: computer, link: server, clock: clock, destination: "maximus.example.com")
+        session.pauseScreen(isPaused)
+        session.screen(isAway: isAway)
     }
 
     private func ready(live: Bool = true, rate: Int? = nil) {
