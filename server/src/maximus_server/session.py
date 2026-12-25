@@ -16,11 +16,11 @@ from . import messages as m
 from .announcer import short_title
 from .asking import asks_for_something
 from .conversation import Conversation
-from .feed import Feed
 from .hearing import KEEP, Judgement, Relation, wants_nothing
 from .joining import Joined, Part, alone_if_it_stops
 from .listener import UNHEARD
 from .prompt import ACTION_PROMPT
+from .reading import Reader
 from .refusals import named_verbs, negated_verbs
 from .rules import may_limit, plain
 from .runtime import Runtime
@@ -30,7 +30,7 @@ from .tasks import Task
 AGAIN_S = 0.5
 
 
-class LiveSession(Feed):
+class LiveSession(Reader):
     """See the module text."""
 
     _resumed: float = -1.0  # when the person last let us go on
@@ -291,6 +291,7 @@ class LiveSession(Feed):
         else:
             again = self._now() - self._back <= AGAIN_S
             self._asks.opened(number, self._now(), again=again)
+            self._somebody_speaks()
         self._answer_asks()
         self._notice()
         self._poke()  # a step may have waited for the number
@@ -346,7 +347,7 @@ class LiveSession(Feed):
         self._ended = self._reply = None
         self._paused = False
         self.log.clear()
-        self.frames.clear()
+        self._delete_pictures()
         self._trail.clear()
         self._briefing.forget()
         self.conversation = Conversation().add("system", ACTION_PROMPT)

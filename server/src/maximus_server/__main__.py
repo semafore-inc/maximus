@@ -16,6 +16,7 @@ from .models.making import model_from
 from .models.profile import DEFAULT, read_profile
 from .newer import NeedsNewerSemafore
 from .recognisers import recogniser_from
+from .runtime import Options
 from .settings import BadSettings, Door, Settings, SpeechSettings, is_only_here
 from .speech import LiveSpeech, SpeechSource, transcriber_of
 
@@ -48,7 +49,9 @@ def agent_from(settings: Settings, speech: SpeechSource | None = None) -> Maximu
         check = model_from(
             special, settings.check_model, settings.check_model_url, api_key=settings.check_model_key
         )
-    return build_agent(model, check_model=check, speech=speech)
+    return build_agent(
+        model, check_model=check, speech=speech, options=Options(read_ahead=settings.read_ahead)
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

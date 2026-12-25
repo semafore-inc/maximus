@@ -82,9 +82,17 @@ class Briefing:
         utterances: tuple[str, ...],
         frames: Frames,
         trail: PointerTrail,
+        read: Frame | None = None,
     ) -> tuple[Part, ...]:
-        """The next message. The newest picture comes last, next to the words about it."""
-        parts: list[Part] = list(self._notes)
+        """The next message. The newest picture comes last, next to the words about it.
+
+        Unless it was ``read`` already: then it comes first, as it did when it was read.
+        """
+        parts: list[Part] = []
+        if read is not None and frames.latest is not self._latest:
+            self._latest = frames.latest
+            parts = self._show(read)
+        parts += self._notes
         self._notes = []
         self._told = {name: told for name, told in self._told.items() if name in utterances}
         for utterance in _heard(transcript, utterances):
@@ -99,7 +107,7 @@ class Briefing:
         if frame.number in self._pictures:
             return []
         self._pictures.add(frame.number)
-        return [f"picture {frame.number}:", Picture(frame.number, frame.media_type, frame.data)]
+        return picture_parts(frame)
 
     def _words(self, said: Utterance, frames: Frames, trail: PointerTrail) -> list[Part]:
         told, was_final = self._told.get(said.id, ("", False))
@@ -130,6 +138,11 @@ class Briefing:
                 f"in picture {meant.frame}"
             )
         return [line, *parts]
+
+
+def picture_parts(frame: Frame) -> list[Part]:
+    """How a picture is shown to the model."""
+    return [f"picture {frame.number}:", Picture(frame.number, frame.media_type, frame.data)]
 
 
 def _heard(transcript: Transcript, utterances: tuple[str, ...]) -> list[Utterance]:

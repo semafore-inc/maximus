@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from . import messages as m
 from .announcer import Announcer
 from .briefing import Briefing
-from .checker import Checker
+from .checker import Checker, Verdict
 from .conversation import Conversation
 from .gate import Gate
 from .joining import OneSpeech
@@ -99,6 +99,7 @@ class State(Announcer):
         self._errors = 0
         self._check_timer: asyncio.TimerHandle | None = None
         self._silent_checks = 0  # in a row
+        self._looking: asyncio.Future[dict[str, Verdict] | None] | None = None  # the check that is under way
         self._said: tuple[str, ...] = ()  # replies shown for this request
         self._question = ""  # what the model asked the person last, until they say something
         self._told_no = False  # the last step was blocked because the person had said no to it

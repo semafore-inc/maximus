@@ -220,8 +220,10 @@ their times. The code that vanished can only be typed with several.
 `done` ends nothing by itself. As in the server, it is checked, and a model that was too early goes on. After the third
 time it has given up. This check is always right here, so that only the watching is tested.
 
-**This is not the server.** The server does not watch the screen yet, so these cases have a small loop and an addition to
-the prompt of their own ([`live.py`](live.py)).
+**This is not the server.** These cases have a small loop and an addition to the prompt of their own
+([`live.py`](live.py)). The server follows a live picture, but it cannot keep a request open until something happens: once
+the person has finished, it tells the model not to wait, and a few seconds later the request has failed. So a good result
+here says what a model could do, **not what Maximus can do today**.
 
 ### Two kinds of help
 

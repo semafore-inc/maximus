@@ -119,7 +119,7 @@ def test_a_shorter_talk_that_is_prepared_between_requests_has_no_picture():
         s.session.conversation = s.session.conversation.add("user", "x" * 70_000)
         s.session._maybe_tidy()
 
-    s = play(scene, then=by_words, seconds=20)
+    s = play(scene, then=by_words, options=Options(read_ahead=False), seconds=20)
     assert [talk.pictures for talk in s.model.warmed] == [0]
     assert (s.session.counters["shortened"], s.session.conversation.pictures) == (1, 0)
 

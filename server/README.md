@@ -94,6 +94,7 @@ results ------------------------- -+                                            
 | [`asking.py`](src/maximus_server/asking.py), [`noises.py`](src/maximus_server/noises.py) | Whether words ask for something by themselves, and which sounds are known to be none |
 | [`seeing.py`](src/maximus_server/seeing.py) | Matches "this one" to the picture and the pointer at the moment the word was spoken |
 | [`feed.py`](src/maximus_server/feed.py) | The live view: what the device shows, telling it that its pictures arrive, and deleting them in time |
+| [`reading.py`](src/maximus_server/reading.py) | Has the model server read the newest picture before words come |
 | [`leftovers.py`](src/maximus_server/leftovers.py) | Tells speech from before a Stop, whose words can come after it |
 | [`pictures.py`](src/maximus_server/pictures.py) | Puts pictures together of which the device sends only the changed areas. Needs a newer semafore than 0.1.1 |
 | [`asks.py`](src/maximus_server/asks.py), [`announcer.py`](src/maximus_server/announcer.py) | Answer every numbered request in time |
@@ -175,6 +176,12 @@ Messages between the server and the device follow the [contract](../contract/REA
 - **A pause ends the work.** The device closes the request when the person pauses or the screen is locked. So does the
   server. What is asked meanwhile begins with a new picture.
 
+- **The newest picture is read before the words come.** In the live view, the model server gets it as soon as somebody
+  begins to speak, and for two minutes after that at most once a second, if it changed. A question about it then has only
+  the words to read. Nothing is read while a question is open, and no check runs beside one: steps are checked when the
+  model is not asked anything, at the latest before `done`. So a step that did not work can be noticed later than without
+  it. `MAXIMUS_READ_AHEAD=no` switches both off. The gain has not been measured on a GPU yet.
+
 ### What it does not do yet
 
 - **"This one" with speech from the microphone.** semafore counts the time of a word from the start of the sound, and
@@ -194,7 +201,8 @@ In the live view, pictures are deleted after ten seconds. There are two exceptio
 screen changes, because no other comes. Those that the model was shown for a request stay until that request ends, so that
 it can compare before and after. If nobody answers its question, they go after two minutes. Every picture is deleted at
 once at `clear_memory`, when the device says that the screen is off, and when the connection ends. semafore itself keeps
-the last picture of an open connection.
+the last picture of an open connection. The model server gets pictures of the live view also between requests, unless
+`MAXIMUS_READ_AHEAD=no` is set, and may keep them longer in a cache in its memory.
 `clear_memory` forgets the conversation at once. Sessions that lost their connection are kept for two minutes, 50 at
 most. The model server is a separate program: [SELF_HOSTING.md](SELF_HOSTING.md) says how to keep it from logging what
 it is sent.
