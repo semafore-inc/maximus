@@ -198,6 +198,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         return .sending(text)
     }
 
+    /// Pictures leave, or will again without the person.
+    public var canPause: Bool {
+        guard !isPaused else { return false }
+        // The core names a reason only to those who chose the live view. A server that does not know it never gets one.
+        return looking.isOn || isTryingAgain || awayWhy != nil || sending.why.map { $0 != "unsupported" } ?? false
+    }
+
     // MARK: From the person
 
     public func connect() { if !hasFailed { link.connect() } }

@@ -351,6 +351,9 @@ Nothing here happens by itself, and no automated test covers it. Without a serve
      live view must be back without a press. If it went on typing, please report that with your version of macOS: then neither way to notice the lock works there.
    - Do the same with the Apple menu > Sleep, once by letting the display turn off by itself, and once with the screen saver.
      After the screen saver, move the mouse: the bar must say within a few seconds that the screen is sent again.
+   - **Screen saver.** Ask "What did you just see?" after it: the answer must not name it. Then try input that leaves it on, such as a volume key, and please report
+     with your version of macOS if Maximus saw the screen saver after that. Do both once more with Maximus opened while it is on:
+     quit Maximus, run `sleep 60; open dist/Maximus.app`, and start the screen saver before the minute is over.
    - Then run the `log show` command from "The live view". It should show nothing from Maximus.
    - Lock and unlock once more while nothing is asked for, then ask "What did you just see?". The answer must not name the lock screen.
    - Hide an app while nothing else moves on the screen, and ask what Maximus sees. It must not name that app.

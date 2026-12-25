@@ -116,15 +116,21 @@ public final class WatchOnlyWindow: NSWindow {
                 MainActor.assumeIsolated { self?.look() }
             },
         ]
+        model.lookAtBar = { [weak self] in self?.look() }
+        look()
     }
 
     public func show(takingKeyboard: Bool) {
         fit()
         settle()
         if takingKeyboard { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
+        look()
     }
 
-    public func hide() { panel.orderOut(nil) }
+    public func hide() {
+        panel.orderOut(nil)
+        look()
+    }
 
     /// Whether anybody can see the bar decides whether pictures may leave.
     public func look() { model.bar(isShown: isSeen(panel)) }

@@ -41,8 +41,10 @@ import Testing
 
     private func start(isAway: Bool = false, waitsForBar: Bool = false) -> AppModel {
         AppModel(
-            store: store, permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: true, isAway: isAway, waitsForBar: waitsForBar
-        ) { [made, clock] wish in
+            store: store, permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: true, isAway: isAway, waitsForBar: waitsForBar, makeLive: make)
+    }
+    private var make: (LiveWish) throws -> LiveComputer {
+        { [made, clock] wish in
             let computer = PracticeComputer(world: PracticeWorld(), clock: clock), screen = FakeScreen(), link = Snapshots.NoLink()
             let core = FailingCore(wish.settings.core)
             made.cores.append(core)
@@ -172,11 +174,13 @@ import Testing
     /// The words about the pictures have to be there while they go out.
     @Test func withoutTheBarOnTheScreenNoPictureIsSent() {
         let model = start(waitsForBar: true)
-        var isSeen = true
+        var isSeen = false
         let bar = BarWindow(model: model) { _ in isSeen }
         func tell() { NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: bar.panel) }
         ready()
+        tell()
         #expect(!isOn)
+        isSeen = true
         tell()
         #expect(isOn)
         isSeen = false
@@ -191,6 +195,29 @@ import Testing
         let before = made.links.last?.pictures
         made.screens.last?.give()
         #expect(!isOn && made.links.last?.pictures == before)
+    }
+
+    /// The bar brings its own look. Nobody has to remember to join the two, and without a bar there is no picture.
+    @Test func theBarIsLookedAtWithoutAnybodyJoiningTheTwo() {
+        let model = AppModel(store: store, permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: true, makeLive: make)
+        ready()
+        #expect(!isOn)
+        var isSeen = true
+        let bar = BarWindow(model: model) { _ in isSeen }
+        #expect(isOn, "it says so itself")
+        var asked = 0
+        model.onPicture = { asked += 1 }
+        isSeen = false
+        let before = made.links.last?.pictures
+        made.screens.last?.give()
+        #expect(!isOn && made.links.last?.pictures == before && asked == 1)
+        // This one is made, but never put on the screen.
+        isSeen = true
+        bar.look()
+        #expect(isOn)
+        isSeen = false
+        bar.hide()
+        #expect(!isOn)
     }
 
     @Test func afterAFailureNothingKeepsTheConnection() {

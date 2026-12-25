@@ -26,6 +26,8 @@ import os
         var isLocked: Bool?
         /// Files and passwords that are only there while the Mac is unlocked cannot be read. Not every Mac seals them.
         var isSealed: Bool
+        /// The program runs that shows the screen saver. Not documented either.
+        var isSaverOn = false
     }
 
     /// How often it is read while no picture comes.
@@ -57,14 +59,15 @@ import os
     /// Takes about a tenth of a millisecond.
     static var reading: Reading {
         // Without a lock, the key is not there at all.
-        Reading(isLocked: session.map { $0["CGSSessionScreenIsLocked"] as? Bool ?? false }, isSealed: !NSApplication.shared.isProtectedDataAvailable)
+        Reading(isLocked: session.map { $0["CGSSessionScreenIsLocked"] as? Bool ?? false }, isSealed: !NSApplication.shared.isProtectedDataAvailable,
+            isSaverOn: !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.ScreenSaver.Engine").isEmpty)
     }
     private static var session: [String: Any]? { CGSessionCopyCurrentDictionary() as? [String: Any] }
 
     static func reasons(_ reading: Reading, isOnConsole: Bool?, isAsleep: Bool) -> Set<Reason> {
         let all: [(Reason, Bool)] = [
             (.locked, reading.isLocked ?? false), (.unknown, reading.isLocked == nil), (.sealed, reading.isSealed),
-            (.switched, !(isOnConsole ?? true)), (.asleep, isAsleep),
+            (.saver, reading.isSaverOn), (.switched, !(isOnConsole ?? true)), (.asleep, isAsleep),
         ]
         return Set(all.filter(\.1).map(\.0))
     }
@@ -93,6 +96,8 @@ import os
         self.reasons = reasons
         seen = reasons.intersection([.locked, .sealed, .unknown])
         (self.read, self.usedAgo, self.now, self.log, self.onChange) = (read, usedAgo, now, log, onChange)
+        // It may have begun earlier, but whoever opened Maximus did that before now.
+        saverBeganAt = now()
         listen(system, names.locked) { $0.hear(isLocked: true) }
         listen(system, names.unlocked) { $0.hear(isLocked: false) }
         listen(system, names.saverBegan) { $0.saverBegan() }
@@ -146,7 +151,7 @@ import os
         if differences >= Self.mostDifferences {
             sayOnce("This macOS does not say whether the screen is locked. Maximus goes by its notices, by sealed data, by the screen saver and by sleep.")
         }
-        if isSaverOver { change([.saver], false) }
+        if !reading.isSaverOn, isSaverOver { change([.saver], false) }
     }
 
     /// The end of a screen saver is not always told. Whoever uses a Mac that is not locked looks at its screen.

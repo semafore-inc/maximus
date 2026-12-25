@@ -191,7 +191,7 @@ struct SendingRow: View {
             if model.session.isPaused {
                 Button("Continue") { model.pauseScreen(false) }.help("Send the screen again")
                     .accessibilityLabel("Continue to send the screen")
-            } else if looking.isOn {
+            } else if model.session.canPause {
                 Button("Pause") { model.pauseScreen(true) }.help("Send no picture of the screen until you continue")
                     .accessibilityLabel("Pause sending the screen")
             }
