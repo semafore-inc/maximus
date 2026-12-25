@@ -224,26 +224,41 @@ class Connections:
         self._lost[token] = (connection.live, timer)
 
 
-def _control(connection: _Connection, value: Any) -> None:
+def _control(connection: _Connection, version: int, value: Any) -> None:
     control = m.parse_control(value)
+    if control.event in ("takeover", "resume") and not (
+        connection.newest.setdefault("who uses it", Newest()).is_new(version)
+    ):
+        return  # it came after one that followed it. Only the last one says who uses the computer
     if control.event == "clear_memory":
         connection.token = None  # what is forgotten cannot be continued
     connection.live.control(control)
 
 
 def _handlers(connection: _Connection) -> dict[str, Callable[[Any], None]]:
-    """What to do with each message that must be handled in order."""
+    """What to do with each message that must be handled in order, but for the controls."""
 
     def live() -> LiveSession:
         return connection.live  # a resumed session takes the place of a new one
 
     return {
-        m.CONTROL_TRACK: partial(_control, connection),
         m.RESULT_TRACK: lambda v: live().result(m.parse_result(v)),
         m.TYPED_TRACK: lambda v: live().typed(m.parse_typed(v)),
         m.WORDS_TRACK: lambda v: live().heard(m.parse_words(v)),
         m.SCREEN_INFO_TRACK: lambda v: live().screen_info(m.parse_screen(v)),
     }
+
+
+def _in_order(connection: _Connection, track: str) -> InOrder | None:
+    """Handles the messages of one track in order. ``None`` if nobody knows this track."""
+    if track == m.CONTROL_TRACK:
+        # Each one says something of its own, so a late one is not thrown away.
+        return InOrder(lambda c: _safely(connection, partial(_control, connection, c.version), c), late=True)
+    handle = _handlers(connection).get(track)
+    if handle is None:
+        return None
+    # Older words are worth nothing once newer ones came.
+    return InOrder(partial(_safely, connection, handle), late=track in (m.RESULT_TRACK, m.TYPED_TRACK))
 
 
 def build_agent(
@@ -323,15 +338,11 @@ def build_agent(
         if track == m.CONTROL_TRACK:
             _safely(connection, partial(_stop_now, connection.live), change)
         if track not in connection.tracks:
-            handle = _handlers(connection).get(track)
-            if handle is None:
+            handled = _in_order(connection, track)
+            if handled is None:
                 connection.refused += 1
                 return
-            connection.tracks[track] = InOrder(
-                partial(_safely, connection, handle),
-                # Older words or controls are worth nothing once newer ones came.
-                late=track in (m.RESULT_TRACK, m.TYPED_TRACK),
-            )
+            connection.tracks[track] = handled
         connection.tracks[track].put(change.version, change)
 
     @newer.on(agent, f"obs.{m.SCREEN_TRACK}", keep="all")
