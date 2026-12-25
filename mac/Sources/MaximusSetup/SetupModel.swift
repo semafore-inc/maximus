@@ -32,7 +32,9 @@ enum ServerChoice: String, CaseIterable, Identifiable {
     var token = ""
     private(set) var serverProblem: String?
     /// Whether Maximus should see the screen all the time. Counts once the person went on from its page.
-    var looksAlways: Bool
+    var looksAlways = false
+    /// What Settings said when the page last took it over. If it changes, the person chose there in the meantime.
+    @ObservationIgnored private var shownView: [Bool]?
     /// Only the page about the view is open, for somebody who finished setup before there was one.
     private(set) var isQuestion = false
     /// Nothing if this copy cannot update itself.
@@ -61,11 +63,9 @@ enum ServerChoice: String, CaseIterable, Identifiable {
         let progress = store.load()
         self.progress = progress
         step = progress.step ?? .welcome
-        // Whoever knows Maximus without it keeps what they have, unless they say otherwise.
-        let settings = host.settings
-        looksAlways = settings.askedLiveScreen ? settings.liveScreen : !settings.finishedSetup
         looksForUpdates = host.looksForUpdates
         readServer()
+        readView()
         listApps(hidesPasswordManagers: !host.settings.finishedSetup)
         look()
     }
@@ -135,7 +135,20 @@ enum ServerChoice: String, CaseIterable, Identifiable {
         isQuestion = true
     }
 
-    private func saveView() { host.change { ($0.liveScreen, $0.askedLiveScreen) = (looksAlways, true) } }
+    private func saveView() {
+        readView()
+        host.change { ($0.liveScreen, $0.askedLiveScreen) = (looksAlways, true) }
+        readView()
+    }
+
+    /// What the person ticked here stays, unless they chose in Settings after that.
+    private func readView() {
+        let settings = host.settings, saved = [settings.askedLiveScreen, settings.liveScreen]
+        guard shownView != saved else { return }
+        shownView = saved
+        // Whoever knows Maximus without it keeps what they have, unless they say otherwise.
+        looksAlways = settings.askedLiveScreen ? settings.liveScreen : !settings.finishedSetup
+    }
 
     var isUnfinished: Bool { !host.settings.finishedSetup || progress.step != nil }
 
@@ -166,6 +179,7 @@ enum ServerChoice: String, CaseIterable, Identifiable {
         }
         // Settings can have changed it in the meantime.
         if !hasServerEdits, shownServer != savedServer { readServer() }
+        readView()
         followPractice()
     }
 

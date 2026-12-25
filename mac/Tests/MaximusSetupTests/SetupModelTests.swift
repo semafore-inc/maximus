@@ -99,6 +99,39 @@ import Testing
         #expect(!self.model().isQuestion)
     }
 
+    /// Settings can be open next to it. What the person said last counts.
+    @Test(arguments: [true, false]) func aChoiceMadeInSettingsMeanwhileIsKept(_ isLive: Bool) {
+        host.settings.finishedSetup = isLive
+        let model = model()
+        if isLive { model.askAboutView() } else { model.go(to: .view) }
+        #expect(model.looksAlways == !isLive)
+        host.change { ($0.liveScreen, $0.askedLiveScreen) = (isLive, true) }
+        model.look()
+        #expect(model.looksAlways == isLive, "the page shows it")
+        model.goOn()
+        #expect(host.settings.liveScreen == isLive && host.settings.askedLiveScreen)
+    }
+
+    @Test func aChoiceMadeInSettingsJustBeforeContinueIsKept() {
+        let model = model()
+        model.go(to: .view)
+        model.looksAlways = true
+        host.change { ($0.liveScreen, $0.askedLiveScreen) = (false, true) }
+        model.goOn()
+        #expect(!host.settings.liveScreen && host.settings.askedLiveScreen && !model.looksAlways)
+    }
+
+    @Test func aTickAfterTheChoiceInSettingsCounts() {
+        let model = model()
+        model.go(to: .view)
+        host.change { ($0.liveScreen, $0.askedLiveScreen) = (false, true) }
+        model.look()
+        model.looksAlways = true
+        model.look()
+        model.goOn()
+        #expect(host.settings.liveScreen)
+    }
+
     // MARK: Permissions
 
     @Test func lookingNeverAsks() {
