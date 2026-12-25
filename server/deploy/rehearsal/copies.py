@@ -9,6 +9,7 @@ import signal
 import sys
 import tempfile
 from base64 import b64encode
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -22,10 +23,27 @@ SETTINGS = {
 }
 HOSTED = ("maximus_hosting",)
 ALONE = ("maximus_server", "--demo")
-#: With a hosted model. In a container the made-up service runs beside the server, on this port.
+#: With a hosted model. The made-up service then runs in a container beside the server's, on this port of both.
 BESIDE = 9100
 SECRET = "/run/semaphore/secrets/model-key"
 BARE = {"SEMAFORE_HOST": "0.0.0.0", "MAXIMUS_ALLOW_EVERYONE": "yes"}  # noqa: S104 - only its own port is open
+
+
+@dataclass(frozen=True)
+class Used:
+    """Memory in MiB, now and at most, and seconds of one processor."""
+
+    now: float
+    most: float
+    cpu: float
+
+    @classmethod
+    def read(cls, said: bytes) -> Used:
+        """From the kernel's files ``memory.current``, ``memory.peak`` and ``cpu.stat``, one after the other."""
+        now, most, name, cpu = said.split()[:4]
+        if name != b"usage_usec":
+            raise ValueError("this is not what the kernel says about a container")
+        return cls(int(now) / 2**20, int(most) / 2**20, int(cpu) / 1e6)
 
 
 class Running:
@@ -73,13 +91,22 @@ class Running:
             await self._reading
         return code
 
+    async def used(self) -> Used:
+        """What its container has used so far, as the kernel counts it for the limits of a container."""
+        files = " ".join(f"/sys/fs/cgroup/{name}" for name in ("memory.current", "memory.peak", "cpu.stat"))
+        return Used.read(await self._inside(f"cat {files}"))
+
     async def left_in_container(self) -> bytes:
         """What a container has written to the places where it can write, while it runs."""
         if self._container is None:
             return b""
-        words = ("exec", self._container, "sh", "-c", "find /tmp /dev/shm -type f -exec cat {} + 2>/dev/null; true")
-        find = await asyncio.create_subprocess_exec("docker", *words, stdout=asyncio.subprocess.PIPE)
-        return (await find.communicate())[0]
+        return await self._inside("find /tmp /dev/shm -type f -exec cat {} + 2>/dev/null; true")
+
+    async def _inside(self, command: str) -> bytes:
+        assert self._container is not None  # noqa: S101 - only copies in containers are asked
+        words = ("docker", "exec", self._container, "sh", "-c", command)
+        run = await asyncio.create_subprocess_exec(*words, stdout=asyncio.subprocess.PIPE)
+        return (await run.communicate())[0]
 
 
 class Copies:
@@ -89,6 +116,7 @@ class Copies:
         self._image = image
         self._folder = Path(tempfile.mkdtemp(prefix="maximus-rehearsal-"))
         self.all: list[Running] = []
+        self._beside: list[str] = []
 
     @property
     def in_containers(self) -> bool:
@@ -109,12 +137,26 @@ class Copies:
             (folder / "model-key").chmod(0o644)  # in a container, another user reads it
             env["MAXIMUS_MODEL_KEY_FILE"] = SECRET if self._image else str(folder / "model-key")
         container = f"{self._folder.name}-{len(self.all)}" if self._image else None
+        if key and container:
+            await self._start_beside(container, port, env)
         words, own = self._program(BARE if bare else env, port, folder, container, HOSTED if not bare else ALONE)
         process = await asyncio.create_subprocess_exec(
             *words, env=own, cwd=folder, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
         )
         self.all.append(Running(process, port, folder, container))
         return self.all[-1]
+
+    async def _start_beside(self, container: str, port: int, env: dict[str, str]) -> None:
+        """The made-up service, apart from the server, so that what the server uses can be measured."""
+        name = f"{container}-beside"
+        self._beside.append(name)
+        words = ["docker", "run", "--detach", "--rm", "--init", "--name", name]
+        words += ["--publish", f"127.0.0.1:{port}:8765", str(self._image), "python3", "-m"]
+        words += ["maximus_server.testing.service", "--port", str(BESIDE)]
+        words += ["--model", env["MAXIMUS_MODEL"], "--provider", env["MAXIMUS_MODEL_PROVIDER"]]
+        run = await asyncio.create_subprocess_exec(*words, stdout=asyncio.subprocess.DEVNULL)
+        if await run.wait():
+            raise RuntimeError("the made-up service did not start")
 
     def _program(
         self, env: dict[str, str], port: int, folder: Path, container: str | None, module: tuple[str, ...]
@@ -125,14 +167,12 @@ class Copies:
             limits += ["--security-opt", "no-new-privileges", "--memory", "1g", "--pids-limit", "512"]
             given = [word for name, value in env.items() for word in ("--env", f"{name}={value}")]
             words = ["docker", "run", "--rm", "--init", "--name", container, *limits, *given]
-            words += ["--publish", f"127.0.0.1:{port}:8765"]
-            command = ["python3", "-m", *module]
             if "MAXIMUS_MODEL_KEY_FILE" in env:
                 words += ["--volume", f"{folder / 'model-key'}:{SECRET}:ro"]
-                made_up = f"--port {BESIDE} --model {env['MAXIMUS_MODEL']} --provider {env['MAXIMUS_MODEL_PROVIDER']}"
-                beside = f"python3 -m maximus_server.testing.service {made_up}"
-                command = ["sh", "-c", f"{beside} & exec {' '.join(command)}"]
-            return [*words, self._image, *command], dict(os.environ)
+                words += ["--network", f"container:{container}-beside"]
+            else:
+                words += ["--publish", f"127.0.0.1:{port}:8765"]
+            return [*words, self._image, "python3", "-m", *module], dict(os.environ)
         path = os.pathsep.join((str(HERE / "bin"), "/usr/bin", "/bin"))
         places = {"HOME": str(folder), "TMPDIR": str(folder), "PATH": path}
         own = {"PORT": str(port), "MAXIMUS_LISTEN": "127.0.0.1", "MAXIMUS_MODELS": str(HERE / "models")}
@@ -156,6 +196,9 @@ class Copies:
                 await copy.stopped(8)
             except TimeoutError:
                 copy._process.kill()
+        if self._beside:
+            words = ("docker", "rm", "--force", *self._beside)
+            await (await asyncio.create_subprocess_exec(*words, stdout=asyncio.subprocess.DEVNULL)).wait()
         shutil.rmtree(self._folder)
 
 

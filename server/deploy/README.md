@@ -42,9 +42,18 @@ first deployment, `release.py` says how to add it. Leave out `--service` to go b
 - **The log cannot be read there.** While a copy holds a secret, Semafore keeps back all of its output. To see speeds and
   costs, run the server somewhere else.
 
-The image holds no key and no weights, so it can be public. If the platform cannot read a private one, build it for
-`linux/amd64` with `--target light` and put it in a public registry. Then `sema-app image publish --image NAME@sha256:...
---proof-out image-proof.json` makes the proof that the first deployment needs.
+The image holds no key and no weights, so it can be public. If the platform cannot read a private one, the workflow
+[`server-image`](../../.github/workflows/server-image.yml) can put it on GitHub's public registry. **It has never published
+anything, and does not until an owner of the repository has done all of this once:**
+
+1. Make the environment `server-image` in the settings of the repository, with yourself as a required reviewer and only
+   the branch `main`.
+2. Set the variable `SERVER_IMAGE_IS_PUBLIC` to `yes` in that repository.
+3. Start the workflow by hand on `main`, and write `publish` in its field. Without that word, it only builds and checks.
+4. A new package is private. Make it public on its page at GitHub. This cannot be undone.
+
+The run then shows the name with its digest. `sema-app image publish --image NAME@sha256:... --proof-out
+image-proof.json` makes the proof that the first deployment needs.
 
 The deployment waits until a copy is ready. With `--warm 1`, the default, that copy and its GPU stay until you delete
 the app or deploy again with `--warm 0`. After that, a GPU is rented only from the first session until a while after the
