@@ -109,7 +109,7 @@ async def stalled(monkeypatch, *, half_closed):
         writer.close()
 
     inner = await asyncio.start_server(runtime, "127.0.0.1", 0)
-    keeper = door.Doorkeeper(TOKEN, inner.sockets[0].getsockname()[1], guests)
+    keeper = door.Doorkeeper(Door(TOKEN), inner.sockets[0].getsockname()[1], guests)
     outer = await asyncio.start_server(keeper.answer, "127.0.0.1", 0)
     with socket.socket() as device:
         device.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2048)
@@ -135,7 +135,7 @@ def test_a_device_that_takes_nothing_keeps_no_connection(monkeypatch, half_close
 
 def test_nobody_comes_in_while_the_door_closes():
     async def scene():
-        keeper = door.Doorkeeper(TOKEN, 1, Guests())
+        keeper = door.Doorkeeper(Door(TOKEN), 1, Guests())
         outer = await asyncio.start_server(keeper.answer, "127.0.0.1", 0)
         keeper.close()
         reader, writer = await asyncio.open_connection(*outer.sockets[0].getsockname())
@@ -160,7 +160,7 @@ async def behind(answer, *, first=WHOLE, then=b""):
         writer.close()
 
     inner = await asyncio.start_server(runtime, "127.0.0.1", 0)
-    keeper = door.Doorkeeper(TOKEN, inner.sockets[0].getsockname()[1], Guests())
+    keeper = door.Doorkeeper(Door(TOKEN), inner.sockets[0].getsockname()[1], Guests())
     outer = await asyncio.start_server(keeper.answer, "127.0.0.1", 0)
     async with inner, outer:
         reader, writer = await asyncio.open_connection(*outer.sockets[0].getsockname())

@@ -26,6 +26,8 @@ from .tasks import Step, describe, same_place
 log = logging.getLogger("maximus.session")
 
 REFUSED = "You said no to that before. Ask for it by its name if you want it now."
+#: After this long without news of a request, the device closes it by itself.
+DEVICE_GIVES_UP = 75.0
 DECIDE = (
     "The person has finished speaking, so do not wait. If everything is done, answer done. "
     "If not, go on, or answer ask or ignore."
@@ -35,22 +37,37 @@ DECIDE = (
 class Worker(Prover):
     """State and work of one session. :class:`~maximus_server.session.LiveSession` adds the inputs."""
 
+    _look: object | None = None  # a question that is forgotten if nothing comes of it
+
     def _change(self, title: str, *, kind: str = "changed") -> None:
         """A real change: the device drops what is waiting, and the model starts again from here."""
+        if self.task is None:
+            return
+        self.task = replace(self.task, title=short_title(title), failed_checks=0, misses=0)
+        self._raise_rev(kind, "The request changed. Steps that had not run are dropped.", text=title)
+        self._change_told = True
+
+    def _raise_rev(self, kind: str, note: str, **detail: str) -> None:
+        """Has the device drop every step that it has not finished. It answers for each of them."""
         task = self.task
         if task is None:
             return
-        self.task = replace(task, rev=task.rev + 1, title=short_title(title), failed_checks=0, misses=0)
+        self.task = replace(task, rev=task.rev + 1)
         self._finishing = self._was_done = None
         self._gate.queue = []
-        self.log.add(kind, task.id, self.task.rev, text=title)
-        self._briefing.note("The request changed. Steps that had not run are dropped.")
-        self._change_told = True
+        self.log.add(kind, task.id, self.task.rev, **detail)
+        self._briefing.note(note)
         self._last_end = "wait"
         self._replace_work("changed")
         if task.announced:
             self._announce()
         self._maybe_check()  # a step may still wait for a look, and that check was cancelled just now
+
+    @property
+    def is_open(self) -> bool:
+        """Whether a request is open, or the model works for this session."""
+        at_work = self._working or self._checking or self._tidying
+        return self.task is not None or at_work or self._asks.is_any_open(self._now() - DEVICE_GIVES_UP)
 
     # ---- work --------------------------------------------------------------------------------
 
@@ -73,7 +90,7 @@ class Worker(Prover):
     def _poke(self) -> None:
         """Wakes the work, or starts it."""
         self._wake.set()
-        if not self._working and self.task is not None and not self._paused:
+        if not self._working and self.task is not None and not self._rests:
             self._working = True
             self.runtime.start_work(self._turns)
 
@@ -107,7 +124,7 @@ class Worker(Prover):
     def _delay(self) -> float | None:
         """Seconds until the model should be asked: 0 for now, ``None`` for when something happens."""
         now = self._now()
-        if self.task is None or self._paused or self._way_out.waits:
+        if self.task is None or self._rests or self._way_out.waits:
             return None
         if self._look_after is not None:
             return max(0.001, self._look_until - now)
@@ -127,11 +144,12 @@ class Worker(Prover):
             due.append(self._until_seen(now))
         if self._nudge_at is not None and not self._speaking:
             due.append(self._nudge_at - now)
+        due += self._more_due(now)
         if not due:
             return None
         # A picture from the middle of the typing shows a part of the text, and the model would add the rest.
         delay = max(0.0, min(due), self._asks.wait_for_number(now), self._until_seen(now, typed=True))
-        if self.frames.seen <= self._seen_before:
+        if not self._has_current_picture():
             delay = max(delay, self.task.started + self.options.first_picture - now)
         return delay
 
@@ -193,6 +211,8 @@ class Worker(Prover):
             self._give_up("I cannot see whether it worked. Please have a look.", self.runtime.publish)
 
     async def _ask(self, turn: int, publish: Publish) -> None:
+        if await self._make_room():
+            return  # something may have changed meanwhile
         task = self.task
         if task is None:
             return
@@ -201,9 +221,11 @@ class Worker(Prover):
             return
         if self.conversation.tokens > self.options.shorten_now:
             self.conversation = self._shorter()
-            self._briefing.restart(self.frames.latest)
+            self._briefing.restart(self._picture_to_keep())
+        if not self._starts():
+            return
         self._failure = None
-        self._alone += 1
+        self._alone += self._look is None
         reread = False
         if self._briefing.has_new_text(self._transcript, task.utterances):
             self._alone = 0
@@ -216,9 +238,11 @@ class Worker(Prover):
             return
         if self._nudge_at is not None and self._now() >= self._nudge_at - 0.002:
             self._nudged = True
-            self._briefing.note(DECIDE)
+            self._briefing.note(self._decide)
         self._nudge_at = None
-        parts = self._briefing.compose(self._transcript, task.utterances, self.frames, self._trail)
+        parts = self._briefing.compose(
+            self._transcript, task.utterances, self.frames, self._trail, self._read_already()
+        )
         self.conversation = self.conversation.add("user", *parts)
         self._gate.told()
         queued = tuple(action for action, _ in self._gate.queue)
@@ -253,6 +277,28 @@ class Worker(Prover):
         self._drop(current, "too_long", lines.too_long)
         self._drop(current, "cut_off", lines.cut_off)
         self._after(current)
+        self._maybe_check()  # one may have waited for this answer
+
+    @property
+    def _decide(self) -> str:
+        """What a model is told that waits although nothing more will be said."""
+        return DECIDE
+
+    def _more_due(self, now: float) -> list[float]:
+        """Other reasons to ask the model, in seconds from now."""
+        return []
+
+    def _starts(self) -> bool:
+        """Before every question. ``False`` if it is not to be asked."""
+        return True
+
+    async def _make_room(self) -> bool:
+        """Ends what the model server does besides, before a question. ``True`` if that took time."""
+        return False
+
+    def _read_already(self) -> Frame | None:
+        """The newest picture, if the model server has read it right after this conversation."""
+        return None
 
     async def _pieces(self) -> AsyncGenerator[str | End, None]:
         """What the model writes. However it breaks or gets stuck, that becomes a ``ModelError``."""
@@ -382,7 +428,7 @@ class Worker(Prover):
         if self.task.state == "asking":
             return  # the model asked something, and it is the person's turn
         if self._mine() or self._nudged:
-            self._briefing.note(DECIDE)
+            self._briefing.note(self._decide)
             self._try_again()
         else:
             # More may follow: "make this a ..." and then, after a breath, "bar chart".
@@ -703,7 +749,7 @@ class Worker(Prover):
         try:
             while self._turn is not None or self._now() - self._last_words < self.options.idle:  # noqa: ASYNC110
                 await asyncio.sleep(self.options.idle / 3)  # quiet is a time, not an event
-            old, latest = self.conversation, self.frames.latest
+            old, latest = self.conversation, self._picture_to_keep()
             shorter = self._shorter()
             try:
                 await self._model.warm(shorter)
@@ -732,9 +778,13 @@ class Worker(Prover):
         self._briefing.forget_notes()
         self._briefing.forget_utterance(utterance)
         self.conversation = self._shorter()
-        self._briefing.restart(self.frames.latest)
+        self._briefing.restart(self._picture_to_keep())
         for step in self._doubtful():
             self._briefing.note(f"{step.short} may have run. Do not repeat it before you have looked")
 
     def _shorter(self) -> Conversation:
-        return shorter(self.log, self._request(), self.frames.latest)
+        return shorter(self.log, self._request(), self._picture_to_keep(), self._prompt)
+
+    def _picture_to_keep(self) -> Frame | None:
+        """The picture that a shorter conversation holds."""
+        return self.frames.latest

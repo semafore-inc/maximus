@@ -26,10 +26,11 @@ from .joining import Part
 from .models import ActionModel
 from .ordering import AfterHello, InOrder, Newest
 from .pictures import Assembler
-from .runtime import Options
+from .runtime import Options, Runtime
 from .seeing import Frame
 from .session import LiveSession
 from .speech import SpeechSource
+from .traffic import Traffic
 
 log = logging.getLogger("maximus.app")
 
@@ -116,6 +117,8 @@ class MaximusAgent(sf.Agent):
     """The agent, and which sessions it serves. The door has to know both."""
 
     guests: Guests
+    #: Whether a session has an open request, by its name at the runtime. For a host that counts that time.
+    is_open: Callable[[str], bool]
 
 
 class Connections:
@@ -135,9 +138,20 @@ class Connections:
         self._model = model
         self._checker = checker
         self._options = options
+        self._traffic = Traffic()
         self._open: dict[str, _Connection] = {}
         self._lost: dict[str, tuple[LiveSession, asyncio.TimerHandle]] = {}
         self.jobs: dict[str, Callable[..., Any]] = {}
+
+    def is_open(self, session_id: str) -> bool:
+        """Whether this session has an open request, or uses the model for another reason."""
+        found = self._open.get(session_id)
+        return found is not None and found.live.is_open
+
+    def _session(self, runtime: Runtime) -> LiveSession:
+        return LiveSession(
+            self._model, runtime, checker=self._checker, options=self._options, traffic=self._traffic
+        )
 
     def find(self, session_id: str) -> _Connection | None:
         """The connection of a runtime session, if it is still open."""
@@ -157,8 +171,11 @@ class Connections:
             # First, because it fails if the session has just ended. Then nothing may be kept.
             ctx.spawn(self.jobs["watch"], lane="perception", survives="detach")
             runtime = _SdkRuntime(ctx, self.jobs)
-            live = LiveSession(self._model, runtime, checker=self._checker, options=self._options)
-            found = self._open[ctx.session_id] = _Connection(live)
+            live = self._session(runtime)
+            found = _Connection(live)
+            if not self._guests.has_place(ctx.session_id):
+                found.early = AfterHello(patience=None)
+            self._open[ctx.session_id] = found
             ctx.commit(MARK, found.mark)
         return found
 
@@ -173,6 +190,10 @@ class Connections:
 
     def hello(self, ctx: sf.Context, connection: _Connection, hello: m.Hello) -> None:
         """Starts afresh, or continues the session whose connection was lost."""
+        before = self._still_open(hello.resume) if hello.resume else None
+        if not self._guests.may_stay(ctx.session_id, instead_of=before):
+            log.warning("ended a session, because there was no place for it")
+            return
         earlier = self._take(hello.resume) if hello.resume else None
         if earlier is not None:
             connection.live = earlier
@@ -181,9 +202,18 @@ class Connections:
             connection.live.adopt_epoch(hello.epoch)
         connection.token = secrets.token_urlsafe(24)
         ready = m.ready_message(
-            connection.live.epoch, connection.token, earlier is not None, voice=self._voice
+            connection.live.epoch, connection.token, earlier is not None, voice=self._voice, rate=newer.RATE
         )
         connection.live.runtime.publish(m.READY, ready)
+
+    def _still_open(self, token: str) -> str | None:
+        """The name of the open session that a device calls its own."""
+        for name, connection in self._open.items():
+            if connection.token is not None and secrets.compare_digest(
+                connection.token.encode(), token.encode()
+            ):
+                return name
+        return None
 
     def _take(self, token: str) -> LiveSession | None:
         if token in self._lost:
@@ -191,20 +221,17 @@ class Connections:
             timer.cancel()
             return live
         # The new connection can be faster than the news that the old one is gone.
-        for connection in self._open.values():
-            if connection.token is not None and secrets.compare_digest(
-                connection.token.encode(), token.encode()
-            ):
-                connection.token = None
-                live = connection.live
-                connection.assembler.close()  # its pictures are from before the new connection
-                connection.assembler = Assembler()
-                live.disconnected()
-                connection.live = LiveSession(
-                    self._model, live.runtime, checker=self._checker, options=self._options
-                )
-                return live
-        return None
+        name = self._still_open(token)
+        if name is None:
+            return None
+        connection = self._open[name]
+        connection.token = None
+        live = connection.live
+        connection.assembler.close()  # its pictures are from before the new connection
+        connection.assembler = Assembler()
+        live.disconnected()
+        connection.live = self._session(live.runtime)
+        return live
 
     def ended(self, session_id: str) -> None:
         """The runtime ended a session. It is kept for a while only if the device can ask for it."""
@@ -245,8 +272,14 @@ def _handlers(connection: _Connection) -> dict[str, Callable[[Any], None]]:
         m.RESULT_TRACK: lambda v: live().result(m.parse_result(v)),
         m.TYPED_TRACK: lambda v: live().typed(m.parse_typed(v)),
         m.WORDS_TRACK: lambda v: live().heard(m.parse_words(v)),
+        m.VIEW_TRACK: lambda v: live().view(m.parse_view(v)),
+        m.NAMES_TRACK: lambda v: live().controls(m.parse_names(v)),
         m.SCREEN_INFO_TRACK: lambda v: live().screen_info(m.parse_screen(v)),
     }
+
+
+#: Each message on these says something of its own, however late it comes.
+LATE_COUNTS = frozenset({m.RESULT_TRACK, m.TYPED_TRACK, m.NAMES_TRACK})
 
 
 def _in_order(connection: _Connection, track: str) -> InOrder | None:
@@ -257,8 +290,8 @@ def _in_order(connection: _Connection, track: str) -> InOrder | None:
     handle = _handlers(connection).get(track)
     if handle is None:
         return None
-    # Older words are worth nothing once newer ones came.
-    return InOrder(partial(_safely, connection, handle), late=track in (m.RESULT_TRACK, m.TYPED_TRACK))
+    # The others are worth nothing once a newer one came.
+    return InOrder(partial(_safely, connection, handle), late=track in LATE_COUNTS)
 
 
 def build_agent(
@@ -293,6 +326,7 @@ def build_agent(
     extra = {**newer.picture_options(), **(speech.options(heard, began) if speech is not None else {})}
     agent = MaximusAgent("maximus", PythonModel(_NoChat()), **extra)
     agent.guests = guests
+    agent.is_open = connections.is_open
 
     async def work(ctx: sf.TaskContext, turn: int) -> None:
         if found := connections.find(ctx.session_id):
@@ -326,7 +360,8 @@ def build_agent(
             return
         if track == m.HELLO_TRACK:
             _safely(connection, lambda v: connections.hello(ctx, connection, m.parse_hello(v)), change)
-            connection.early.open()
+            if guests.has_place(ctx.session_id):
+                connection.early.open()
             return
         connection.early.run(partial(in_turn, connection, track, change))
 

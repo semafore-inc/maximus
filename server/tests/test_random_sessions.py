@@ -449,7 +449,7 @@ def test_nothing_but_a_question_follows_a_gap():
 
 def test_sessions_that_broke_the_rules_once():
     """Found among many more: "um" and then a lost connection, or a missing piece in talk with somebody else."""
-    for seed in (25, 6793, 13583, 14066):
+    for seed in (25, 6793, 7948, 13583, 14066):
         assert run_virtual(broken_session(seed, overlapping=False)) == []
     for seed in (4378, 7730):
         assert run_virtual(broken_session(seed, overlapping=True)) == []

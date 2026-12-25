@@ -85,7 +85,7 @@ def test_without_any_newer_picture_it_admits_that_it_does_not_know():
 
     s = play(scene, [BAR + "done"], then="done", obey=False, seconds=30)
     assert closed(s) == [("done", 1)]
-    assert "The screen shows no change" in s.said[-1]
+    assert "I could not see whether that worked" in s.said[-1]
     assert s.check_model.asked == []
 
 

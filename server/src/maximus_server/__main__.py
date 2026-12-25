@@ -12,9 +12,11 @@ import sys
 from . import door
 from .app import MaximusAgent, build_agent
 from .demo import demo_model
-from .models.vllm import VllmModel
+from .models.making import model_from
+from .models.profile import DEFAULT, read_profile
 from .newer import NeedsNewerSemafore
 from .recognisers import recogniser_from
+from .runtime import Options
 from .settings import BadSettings, Door, Settings, SpeechSettings, is_only_here
 from .speech import LiveSpeech, SpeechSource, transcriber_of
 
@@ -39,11 +41,16 @@ def speech_from(settings: SpeechSettings | None) -> SpeechSource | None:
 
 def agent_from(settings: Settings, speech: SpeechSource | None = None) -> MaximusAgent:
     """The agent for these settings."""
-    model = VllmModel(settings.model, settings.model_url, api_key=settings.model_key)
+    profile = read_profile(settings.model_file) if settings.model_file else DEFAULT
+    model = model_from(profile, settings.model, settings.model_url, api_key=settings.model_key)
     check = None
     if settings.check_model and settings.check_model_url:
-        check = VllmModel(settings.check_model, settings.check_model_url, api_key=settings.check_model_key)
-    return build_agent(model, check_model=check, speech=speech)
+        special = read_profile(settings.check_model_file) if settings.check_model_file else DEFAULT
+        check = model_from(
+            special, settings.check_model, settings.check_model_url, api_key=settings.check_model_key
+        )
+    options = Options(read_ahead=settings.read_ahead, watch=settings.watch_minutes * 60.0)
+    return build_agent(model, check_model=check, speech=speech, options=options)
 
 
 def main(argv: list[str] | None = None) -> int:

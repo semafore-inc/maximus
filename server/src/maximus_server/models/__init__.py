@@ -7,6 +7,7 @@ from collections.abc import AsyncGenerator, Iterator
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
+from ..controls import Controls
 from ..conversation import Conversation, Picture
 
 
@@ -72,7 +73,8 @@ def as_openai(conversation: Conversation) -> Iterator[bytes]:
                 yield part.json
                 text = ""
             else:
-                text += json.dumps({"type": "text", "text": part})
+                said = part.text if isinstance(part, Controls) else part
+                text += json.dumps({"type": "text", "text": said})
         text += "]}"
     yield f"{text}]".encode()
 

@@ -190,7 +190,9 @@ Mac app that is in [`mac/README.md`](../mac/README.md). This is one more reason 
 - What a field holds is never part of a list. If its name cannot be told from what it holds, its `label` is empty.
 
 **Limits.** At most 200 controls, and at most 15,000 bytes for the whole `maximus.names` message as JSON in UTF-8, so
-that it fits into one message of semafore-sdk. Above either, there is no list for this picture, and none is ever split.
+that it fits into one message of semafore-sdk. That counts the bytes as they are sent. A client that writes
+`ä` as `\u00e4` therefore reaches the end sooner, and its message is lost without an error. Above either limit, there is
+no list for this picture, and none is ever split.
 A `label` has at most 80 characters. A longer one ends with `…` after its last whole word that fits. White space in it,
 also a line break, becomes one space, and characters that cannot be seen are left out. The core does all this, and a
 step that repeats such a `label` in `target` still fits the real control. The app sends at most two lists a second, and
@@ -307,6 +309,7 @@ Sent as semafore-sdk app events.
 `state` is one of `listening`, `working`, `asking`, `done`, `failed`, `ignored`. `done` is sent only after the result was
 checked. If the last steps ran and changed nothing on the screen, as with copying, that cannot be checked: `done` then
 comes with a `maximus.say` that names them, says that the screen shows no change, and does not claim that they worked.
+If no newer picture came, it says that the server could not see it.
 `ignored` means the speech was not meant for Maximus; nothing is shown.
 
 `maximus.action`: one proposed step.
@@ -368,6 +371,12 @@ Result `status` is one of `done`, `denied`, `refused`, `stale`, `cancelled`, `fa
 run: look at the screen before trying again. An optional `reason` says why, such as `old_rev`, `target_changed` or
 `unfinished_speech`. When one step was tried or turned down and does not end as `done`, the steps waiting behind it are
 `cancelled`. A step that ends only because its `ask` was settled takes no other step with it.
+
+**Taking a step back.** The server is not told that a step waits for the person's yes, which can take as long as they are
+away. If it wants to stop waiting, it sends `maximus.task` with a higher `rev`. The core then drops each step that has
+not begun, with its approval, and answers `cancelled`. It interrupts one that is under way, and answers as soon as that
+has ended. Until that answer has come, the server sends no other step. If none comes, it ends the request as `failed` and
+asks the person to look. Otherwise the person could say yes to both. The server here waits 5 minutes, and then 10 s.
 
 `frame` in a result is the number of the last picture that was taken before the step's input ended, if the app said it. An
 app reacts when a key goes down and not when it comes up, so for a key it is the last picture before the key went down, and

@@ -13,12 +13,10 @@ import httpx
 
 from ..conversation import Conversation
 from . import End, ModelError, as_openai
+from .held import IN_PIXELS, IN_THOUSANDTHS
+from .profile import DEFAULT, PIXELS, Profile
 
 log = logging.getLogger("maximus.model")
-
-#: Both are needed. The first turns thinking off. The second keeps earlier answers in the prompt exactly
-#: as they were written, without which the Qwen3.6 template rewrites them and prompt reuse is lost.
-NO_THINKING = {"enable_thinking": False, "preserve_thinking": True}
 
 
 class _Refused(ModelError):
@@ -34,23 +32,20 @@ class VllmModel:
         base_url: str,
         *,
         api_key: str | None = None,
-        template: Mapping[str, Any] = NO_THINKING,
-        temperature: float = 0,
+        profile: Profile = DEFAULT,
         timeout: float = 30.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.name = name
         self._url = f"{base_url.rstrip('/')}/chat/completions"
         self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-        self._fixed = {
-            "model": name,
-            "temperature": temperature,
-            "chat_template_kwargs": dict(template),
-        }
+        self._fixed = {**profile.request, "model": name, "temperature": profile.temperature}
+        self._more_room = profile.think_tokens
+        self._lines = (IN_PIXELS if profile.places == PIXELS else IN_THOUSANDTHS) if profile.held else None
         self._timeout = httpx.Timeout(timeout, connect=5.0)
         self._transport = transport
         self._http: httpx.AsyncClient | None = None
-        self._patterns = True  # until the model server refuses one
+        self.takes_patterns = True  #: Until the model server refuses one.
 
     def _client(self) -> httpx.AsyncClient:
         # Made on first use, because it belongs to the loop that uses it.
@@ -76,8 +71,12 @@ class VllmModel:
         return {"content": _one_by_one(pieces), "headers": headers}
 
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
-        """See :class:`~maximus_server.models.ActionModel`."""
-        async with aclosing(self._answer(self._question(conversation, max_tokens))) as pieces:
+        """See :class:`~maximus_server.models.ActionModel`. Held to the line format if the profile says so."""
+        if self._lines is None:
+            answer = self._answer(self._question(conversation, max_tokens + self._more_room))
+        else:
+            answer = self.stream_matching(conversation, max_tokens=max_tokens, pattern=self._lines)
+        async with aclosing(answer) as pieces:
             async for piece in pieces:
                 yield piece
 
@@ -85,9 +84,9 @@ class VllmModel:
         self, conversation: Conversation, *, max_tokens: int, pattern: str
     ) -> AsyncGenerator[str | End, None]:
         """See :class:`~maximus_server.models.TakesPattern`. Without one if the server takes none."""
-        refused = False
-        if self._patterns:
-            held = self._question(conversation, max_tokens, structured_outputs={"regex": pattern})
+        refused, most = False, max_tokens + self._more_room
+        if self.takes_patterns:
+            held = self._question(conversation, most, structured_outputs={"regex": pattern})
             try:
                 async with aclosing(self._answer(held)) as pieces:
                     async for piece in pieces:
@@ -95,10 +94,10 @@ class VllmModel:
                 return
             except _Refused:
                 refused = True
-        async with aclosing(self._answer(self._question(conversation, max_tokens))) as pieces:
+        async with aclosing(self._answer(self._question(conversation, most))) as pieces:
             async for piece in pieces:
-                if refused and self._patterns:  # the same question works without one
-                    self._patterns = False
+                if refused and self.takes_patterns:  # the same question works without one
+                    self.takes_patterns = False
                     log.warning("the model server takes no patterns. It is asked without them from now on")
                 yield piece
 

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from . import messages as m
 from .announcer import Announcer
 from .briefing import Briefing
-from .checker import Checker
+from .checker import Checker, Verdict
 from .conversation import Conversation
 from .gate import Gate
 from .joining import OneSpeech
@@ -20,6 +20,7 @@ from .prompt import ACTION_PROMPT
 from .runtime import Options, Runtime
 from .seeing import Frame, Frames, PointerTrail
 from .tasks import Step
+from .traffic import Traffic
 
 
 @dataclass
@@ -60,14 +61,17 @@ class State(Announcer):
         checker: Checker | None = None,
         options: Options | None = None,
         epoch: int = 1,
+        traffic: Traffic | None = None,
     ) -> None:
         super().__init__(runtime, options, epoch)
         self._model = model
+        self._traffic = traffic or Traffic()
+        self._prompt = ACTION_PROMPT
         self._leftovers = Leftovers()
         self._checker = checker or Checker(model)
         self.steps: dict[str, Step] = {}
         self.frames = Frames()
-        self.conversation = Conversation().add("system", ACTION_PROMPT)
+        self.conversation = Conversation().add("system", self._prompt)
         #: What happened, as numbers only. Safe to log.
         self.counters: Counter[str] = Counter()
         self._trail = PointerTrail()
@@ -101,6 +105,7 @@ class State(Announcer):
         self._errors = 0
         self._check_timer: asyncio.TimerHandle | None = None
         self._silent_checks = 0  # in a row
+        self._looking: asyncio.Future[dict[str, Verdict] | None] | None = None  # the check that is under way
         self._said: tuple[str, ...] = ()  # replies shown for this request
         self._question = ""  # what the model asked the person last, until they say something
         self._told_no = False  # the last step was blocked because the person had said no to it
@@ -112,6 +117,11 @@ class State(Announcer):
     def _speaking(self) -> bool:
         """Whether the person is in the middle of a sentence. Two can overlap."""
         return bool(self._open)
+
+    @property
+    def _rests(self) -> bool:
+        """Whether nothing is to be asked now, because the person uses the computer."""
+        return self._paused
 
     def _shut(self, utterance: str | None) -> None:
         """This utterance is not being said any more."""
@@ -178,6 +188,10 @@ class State(Announcer):
         return frozenset(
             s.id for s in mine if self._runs(s) or (s.status == "done" and not self._shows_effect(s))
         )
+
+    def _has_current_picture(self) -> bool:
+        """Whether the newest picture is from this request. Between two, the screen may have been off."""
+        return self.frames.seen > self._seen_before
 
     def _sees_nothing_new(self) -> bool:
         """Whether the newest picture is from before the connection was lost."""

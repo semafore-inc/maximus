@@ -73,7 +73,8 @@ class Prover(State):
 
     def _next_check(self) -> tuple[list[Step], bool, float] | None:
         """The steps to check, whether to check the whole request, and how long to wait first."""
-        if self.task is None or self._paused or self._sees_nothing_new():
+        waits = self._rests or self._check_must_wait() or self._sees_nothing_new()
+        if self.task is None or waits:
             return None
         mine = [s for s in self._mine() if not s.action.draws and s.verdict is None]
         doubtful = self._doubtful()
@@ -91,6 +92,15 @@ class Prover(State):
         now = self._now()
         wait = max((s.ended + self.options.proof - now for s in self._not_shown()), default=0.0)
         return done, goal, max(0.0, wait if goal else self._until_seen(now))
+
+    def _check_must_wait(self) -> bool:
+        """Whether the model server has something more important to do."""
+        return False
+
+    def _put_check_off(self) -> None:
+        """Ends a check that is under way. It is made again later."""
+        if self._looking is not None:
+            self._looking.cancel()
 
     def _maybe_check(self) -> None:
         if not self._checking and self._next_check() is not None:
@@ -179,10 +189,19 @@ class Prover(State):
         task, finishing = self.task, self._finishing
         if task is None:
             return
-        waited = bool(
-            self._not_shown()
-        )  # then the whole request is not checked. A picture may come meanwhile
-        found = await self._verdicts(steps, goal)
+        # Then the whole request is not checked. A picture may come meanwhile.
+        waited = bool(self._not_shown())
+        looking = self._looking = asyncio.ensure_future(self._verdicts(steps, goal))
+        try:
+            found = await looking
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if not looking.cancelled() or (current is not None and current.cancelling()):
+                raise
+            self.counters["checks_put_off"] += 1
+            return
+        finally:
+            self._looking = None
         self.counters["checks"] += 1
         if turn != self._turns or self.task is None or self.task.id != task.id:
             return
@@ -262,7 +281,7 @@ class Prover(State):
         self._go_on = True
 
     def _end_unseen(self, steps: list[Step], publish: Publish) -> None:
-        """The last steps ran and changed nothing on the screen, so nobody can say whether they worked.
+        """The last steps ran, and no picture shows a change, so nobody can say whether they worked.
 
         Asking the model again would not help: it sees the same picture.
         """
@@ -270,7 +289,9 @@ class Prover(State):
             return
         self.counters["ended_unseen"] += 1
         did = " and ".join(told(s.action) for s in steps[-3:])
-        self._complete(m.Reply(f"I {did}. The screen shows no change, so please check."), publish)
+        looked = all(map(self._shows, steps))  # otherwise not even that is known
+        seen = "The screen shows no change" if looked else "I could not see whether that worked"
+        self._complete(m.Reply(f"I {did}. {seen}, so please check."), publish)
 
     def _settle(self) -> None:
         """Has the request checked once the person has finished and nothing is left to do."""
