@@ -29,8 +29,9 @@ python3 server/deploy/release.py --deploy-and-pay    # deploys it, and rents a G
 
 The deployment waits until a copy is ready. With `--warm 1`, the default, that copy and its GPU stay until you delete
 the app or deploy again with `--warm 0`. After that, a GPU is rented only from the first session until a while after the
-last, and the first person waits for a cold start. `--model` takes another file of `models/`, and `--places` sets how
-many sessions share the GPU. `sema-app app delete` ends everything.
+last, and the first person waits for a [cold start](SHAPE.md#a-cold-start): more than ten minutes, by calculation.
+`--model` takes another file of `models/`, and `--places` sets how many sessions share the GPU. `sema-app app delete`
+ends everything.
 
 It needs a `sema-app` that knows `load`, `startup` and `observe` in `app.json`, and models above 32 GiB. Version 0.1.3
 does not.
