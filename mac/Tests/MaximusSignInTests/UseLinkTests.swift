@@ -209,6 +209,16 @@ private final class Door: ServerEntry {
         #expect(inner.connects == (isLive ? 2 : 1))
     }
 
+    /// The same words as with a server that stays connected.
+    @Test func aLockSaysWhyTheMicrophoneIsOff() {
+        session.connect()
+        session.setMicrophone(on: true)
+        inner.comeUp()
+        session.screen(isAway: true)
+        #expect(session.microphone == .off)
+        #expect(session.problem == "The screen was locked or went to sleep, so the microphone is off. Press Talk to go on.")
+    }
+
     /// What ended while the screen was locked is told on the next connection, and nothing goes to one that is ending.
     @Test func theServerHearsLaterThatALockStoppedTheTask() throws {
         let test = UseLinkTests(isLive: true)

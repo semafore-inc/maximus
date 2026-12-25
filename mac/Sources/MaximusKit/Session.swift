@@ -263,13 +263,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// The screen was locked or fell asleep, or is back.
     public func screen(isAway: Bool) {
         guard isAway != self.isAway else { return }
-        let wasBusy = isBusy
+        let wasBusy = isBusy, wasListening = microphone == .on || microphone == .resting
         self.isAway = isAway
         if isAway {
-            // Words from before must not go out when the Mac is back, nor the rest of a sentence without its beginning.
-            endSpeech()
+            // Nobody sees that it is on. Words from before must not go out when the Mac is back, nor the rest of a sentence
+            // without its beginning.
+            setMicrophone(on: false)
             voice.shut()
-            early = nil
             // Before the core hears of it: if the connection ends here, the core keeps what it has to say for the next one.
             link.screen(isAway: true)
             link.drop(.away)
@@ -279,7 +279,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             // Nothing connects again without a core that works.
             if !hasFailed { link.screen(isAway: false) }
         }
-        if isAway, wasBusy { problem = "The screen was locked or went to sleep, so Maximus stopped. Please ask again." }
+        guard isAway, wasBusy || wasListening else { return }
+        let why = "The screen was locked or went to sleep, so "
+        problem = why + (wasBusy ? "Maximus stopped. Please ask again." : "the microphone is off. Press Talk to go on.")
     }
 
     /// No picture leaves until the person goes on, not even for a request.

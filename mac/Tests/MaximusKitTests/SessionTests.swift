@@ -250,6 +250,7 @@ private let extremes: [Double] = [
         case "locked":
             rig.session.screen(isAway: true)
             rig.session.screen(isAway: false)
+            rig.session.setMicrophone(on: true)
         case "mute":
             rig.session.setMicrophone(on: false)
             rig.session.setMicrophone(on: true)
@@ -272,10 +273,29 @@ private let extremes: [Double] = [
         rig.session.screen(isAway: true)
         #expect(rig.server.dropped.contains(.away), "nor what still waits to leave")
         rig.session.screen(isAway: false)
+        rig.session.setMicrophone(on: true)
         rig.microphone.hear(FakeMicrophone.hum(16_000))
         #expect(rig.server.samples == before)
         rig.microphone.hear()
         #expect(rig.server.samples > before, "a new sentence is heard after a second of quiet")
+    }
+
+    /// Nobody can see that it is on, and whoever comes back does not expect it. Also while it rests at a password field.
+    @Test(arguments: [false, true]) func aLockTurnsTheMicrophoneOff(_ isAtPassword: Bool) {
+        let rig = Rig()
+        rig.server.task(state: "done")
+        rig.session.setMicrophone(on: true)
+        rig.session.passwordField(focused: isAtPassword)
+        rig.session.screen(isAway: true)
+        #expect(rig.session.microphone == .off && !rig.microphone.isOn)
+        #expect(rig.session.problem == "The screen was locked or went to sleep, so the microphone is off. Press Talk to go on.")
+        rig.session.screen(isAway: false)
+        rig.session.passwordField(focused: false)
+        let before = rig.server.samples
+        rig.microphone.hear()
+        #expect(rig.session.microphone == .off && !rig.microphone.isOn && rig.server.samples == before)
+        rig.session.setMicrophone(on: true)
+        #expect(rig.microphone.isOn && rig.session.problem == nil)
     }
 
     @Test func afterAFailureUnlockingDoesNotConnect() {

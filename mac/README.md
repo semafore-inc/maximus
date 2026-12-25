@@ -157,7 +157,8 @@ has the rules, and the core keeps them. This is what the app adds:
   same words. While neither is on the screen, no picture is taken.
 - **Pause** also holds for requests, and stays when Maximus starts again. The menu bar and Command+P have it too. If macOS ends the pictures, for example
   because you pressed its own button for that, Maximus pauses and does not begin again by itself.
-- **Lock and sleep** end it at once, also when another person uses the Mac. It comes back by itself. What you said just before is dropped, and what the
+- **Lock and sleep** end it at once, also when another person uses the Mac. It comes back by itself. The microphone goes off as well, with every
+  server, and stays off until you press Talk. What you said just before is dropped, and what the
   server has to know, such as that you deleted its memory, goes out on the next connection.
 - **How Maximus knows of a lock.** Apple documents no notice for it. macOS sends one, `com.apple.screenIsLocked`, and `Away.swift` asks to hear it at
   once, because macOS otherwise keeps such notices back from every app that is not the active one. Maximus also reads the state itself, every two
