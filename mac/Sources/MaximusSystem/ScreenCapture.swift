@@ -27,19 +27,17 @@ struct PictureGate {
         case giveUp
     }
 
-    var privacy = Privacy(leftOut: [])
+    /// What was left out until now, or not, must not stay in the server's picture. So the next one is sent in full.
+    var privacy = Privacy(leftOut: []) { didSet { isFullNext = true } }
     /// Keeps counting up, also after a reconnection, as the contract asks.
     private var number = 0
-    private var sinceFull = 0
+    private var isFullNext = true
     private var heldBack = 0
 
     /// About five seconds of pictures.
     static let patience = 50
-    /// A full picture now and then, so that a lost one does no lasting harm.
-    static let fullEvery = 30
 
     mutating func restart() {
-        sinceFull = 0
         heldBack = 0
         privacy = Privacy(leftOut: [])
     }
@@ -51,8 +49,8 @@ struct PictureGate {
         }
         heldBack = 0
         number += 1
-        defer { sinceFull = (sinceFull + 1) % Self.fullEvery }
-        return .send(number, isFull: sinceFull == 0)
+        defer { isFullNext = false }
+        return .send(number, isFull: isFullNext)
     }
 }
 
@@ -60,7 +58,7 @@ struct PictureGate {
 /// each picture, so they are never in Maximus's memory either.
 @MainActor public final class ScreenCapture: NSObject, ScreenCapturing {
     public var onFrame: ((CapturedFrame) -> Void)?
-    public var onFailure: ((String) -> Void)?
+    public var onFailure: ((CaptureFailure) -> Void)?
     private let hidden: @MainActor () -> Set<String>
     private var stream: SCStream?
     private var receiver: Receiver?
@@ -94,7 +92,7 @@ struct PictureGate {
     }
 
     private func open(_ mine: Int) async {
-        guard Self.isAllowed else { return fail("Screen Recording is not allowed yet", mine) }
+        guard Self.isAllowed else { return fail(CaptureFailure("Screen Recording is not allowed yet", .lasting), mine) }
         do {
             let (filter, privacy, size) = try await makeFilter()
             guard turn == mine, stream == nil else { return }
@@ -107,7 +105,7 @@ struct PictureGate {
             settings.showsCursor = false
             settings.capturesAudio = false
             let receiver = Receiver { [weak self] image, changed, taken in self?.received(image, changed, taken, mine) }
-                failed: { [weak self] reason in self?.fail(reason, mine) }
+                failed: { [weak self] in self?.fail($0, mine) }
             let stream = SCStream(filter: filter, configuration: settings, delegate: receiver)
             try stream.addStreamOutput(receiver, type: .screen, sampleHandlerQueue: receiver.queue)
             self.stream = stream
@@ -116,7 +114,7 @@ struct PictureGate {
             try await stream.startCapture()
             if self.stream !== stream { try? await stream.stopCapture() }
         } catch {
-            fail("The screen could not be read: \(error.localizedDescription)", mine)
+            fail(CaptureFailure("The screen could not be read", error), mine)
         }
     }
 
@@ -144,7 +142,8 @@ struct PictureGate {
         case .lookAgain: refresh()
         // Better to say so than to look at nothing without a word.
         case .giveUp:
-            fail("An app you hid could not be left out of the picture, so nothing is sent. Quit that app and try again", mine)
+            fail(
+                CaptureFailure("An app you hid could not be left out of the picture, so nothing is sent. Quit that app and try again", .lasting), mine)
         }
     }
 
@@ -161,22 +160,33 @@ struct PictureGate {
         }
     }
 
-    private func fail(_ reason: String, _ mine: Int) {
+    private func fail(_ failure: CaptureFailure, _ mine: Int) {
         guard turn == mine else { return }
         stop()
-        onFailure?(reason)
+        onFailure?(failure)
+    }
+}
+
+extension CaptureFailure {
+    /// Goes by the code, because the words are in the person's language.
+    init(_ what: String, _ error: any Error) {
+        switch (error as? SCStreamError)?.code {
+        case .userStopped: self.init("You ended the pictures of your screen with the button of macOS. Press Continue to go on.", .ended)
+        case .userDeclined, .missingEntitlements: self.init("\(what): \(error.localizedDescription)", .lasting)
+        default: self.init("\(what): \(error.localizedDescription)", .passing)
+        }
     }
 }
 
 final class Receiver: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "maximus.screen", qos: .userInitiated)
     private let received: @MainActor (CGImage, [CGRect], UInt64?) -> Void
-    private let failed: @MainActor (String) -> Void
+    private let failed: @MainActor (CaptureFailure) -> Void
     /// Keeps nothing of a picture once it is made.
     private let context = CIContext(options: [.cacheIntermediates: false])
 
     init(
-        received: @escaping @MainActor (CGImage, [CGRect], UInt64?) -> Void, failed: @escaping @MainActor (String) -> Void
+        received: @escaping @MainActor (CGImage, [CGRect], UInt64?) -> Void, failed: @escaping @MainActor (CaptureFailure) -> Void
     ) {
         self.received = received
         self.failed = failed
@@ -202,18 +212,18 @@ final class Receiver: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
         Task { @MainActor in received(image, changed, taken) }
     }
 
-    /// The system's clock for media and the device's clock are the same one. A time that cannot be right is none.
+    /// The system's clock for media stands still during sleep, and the device's clock goes on. A time that cannot be right is none.
     static func time(of buffer: CMSampleBuffer) -> UInt64? {
         let time = buffer.presentationTimeStamp
         guard time.isNumeric, time.seconds > 0 else { return nil }
-        let (ms, now) = (time.seconds * 1000, Double(SystemClock.now))
-        return ms <= now + 1 && ms > now - 10_000 ? UInt64(ms) : nil
+        let (ms, now) = (SystemClock.time(awakeMs: time.seconds * 1000), SystemClock.now)
+        return ms <= now + 1 && ms + 10_000 > now ? min(ms, now) : nil
     }
 
     func stream(_ stream: SCStream, didStopWithError error: any Error) { stopped(error) }
 
     func stopped(_ error: any Error) {
-        let reason = error.localizedDescription
-        Task { @MainActor in failed("The system stopped the screen picture: \(reason)") }
+        let failure = CaptureFailure("The system stopped the screen picture", error)
+        Task { @MainActor in failed(failure) }
     }
 }

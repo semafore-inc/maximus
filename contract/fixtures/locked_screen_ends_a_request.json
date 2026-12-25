@@ -1,0 +1,58 @@
+{
+ "name": "locked_screen_ends_a_request",
+ "why": "Without the live view too: nobody can see what a step does on a locked screen.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "request"
+    }
+   ]
+  },
+  {
+   "at": 100,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Chart"
+    }
+   }
+  },
+  {
+   "at": 1000,
+   "in": {
+    "event": "screen",
+    "available": false
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  },
+  {
+   "at": 9000,
+   "in": {
+    "event": "screen",
+    "available": true
+   },
+   "never": [
+    "capture"
+   ]
+  }
+ ]
+}

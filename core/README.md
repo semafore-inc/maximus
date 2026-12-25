@@ -40,6 +40,8 @@ core/scripts/test-c.sh
 | `tests/denied.rs` | A no covers the same step until the person asks for something again |
 | `tests/element.rs` | A yes is for one control, and never for a window that was not read to its end |
 | `tests/silence.rs` | How long the screen may be sent to a server that says nothing, and what brings it back |
+| `tests/live.rs` | The live view starts nothing, and stops for a pause, a locked screen and a server that does not confirm what it saw |
+| `tests/names.rs` | The names of the controls go to the server whole or not at all, only during a request, and change nothing else |
 | `tests/results.rs` | Which picture a result names, and where an `asked` says it came from |
 | `tests/noise.rs` | Speech that the server ignores, and what it must leave alone |
 | `tests/properties.rs` | The rules hold for random and hostile events, judged by a separate model that was written from the contract alone |
@@ -64,6 +66,14 @@ Everything the person asks for has a number, its `ask`, which is settled or not.
 and steps run only while one is unsettled or the person is speaking. After a long silence of the server, words alone do
 not show the screen until it takes them up. [asks.rs](src/machine/asks.rs) keeps this, and the
 [contract](../contract/README.md#when-a-request-is-open) says what settles what.
+
+If the person chooses the live view, the screen is also sent without a request. That starts nothing, and steps still need
+an `ask`. [live.rs](src/machine/live.rs) keeps this, and the [contract](../contract/README.md#the-live-view) says what
+stops it.
+
+The server may ask for the names of the controls in a picture. [names.rs](src/machine/names.rs) decides when a list may go,
+and [controls.rs](src/controls.rs) what may be in it. The core keeps no name, so none can change a step. See the
+[contract](../contract/README.md#names-of-the-controls).
 
 ### What it asks about
 

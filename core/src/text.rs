@@ -71,6 +71,11 @@ pub(crate) fn visible(text: &str) -> String {
     })
 }
 
+/// The text without what nobody can see. An approval shows such characters instead, see [`visible`].
+pub(crate) fn plain(text: &str) -> String {
+    text.chars().filter(|c| c.is_whitespace() || !(is_hidden(*c) || c.is_control())).collect()
+}
+
 /// The first `max` characters, for text that is shown but not approved.
 pub(crate) fn shortened(text: &str, max: usize) -> String {
     let clean = visible(text);
@@ -102,6 +107,11 @@ mod tests {
         for text in ["Send", "Отправить", "送信", "Été", "Don’t save"] {
             assert!(!is_disguised(text), "{text:?}");
         }
+    }
+
+    #[test]
+    fn plain_text_has_only_what_can_be_seen() {
+        assert_eq!(plain("Pass\u{AD}word\u{7}\tfor ❤\u{FE0F}\n"), "Password\tfor ❤\n");
     }
 
     #[test]

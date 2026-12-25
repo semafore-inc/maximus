@@ -1,0 +1,192 @@
+{
+ "name": "names_come_only_during_a_request",
+ "why": "The live view alone starts nothing, and reading the controls all the time would slow the computer down.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "view": "live"
+    }
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "screen",
+    "paused": false,
+    "available": true
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "live": true,
+     "names": true
+    }
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "live"
+    }
+   ],
+   "never": [
+    {
+     "effect": "capture",
+     "names": true
+    }
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "frame",
+    "frame": 1,
+    "display": 1
+   }
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "names",
+    "frame": 1,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.names"
+    },
+    "perform",
+    "check_target"
+   ]
+  },
+  {
+   "at": 6000,
+   "in": {
+    "event": "speech",
+    "state": "started"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "live",
+     "names": true
+    }
+   ]
+  },
+  {
+   "at": 6300,
+   "in": {
+    "event": "names",
+    "frame": 1,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.names",
+     "payload": {
+      "v": 1,
+      "epoch": 1,
+      "frame": 1,
+      "controls": [
+       {
+        "label": "Send",
+        "role": "button",
+        "x": 512,
+        "y": 340
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "at": 6400,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   }
+  },
+  {
+   "at": 6500,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "ignored"
+    }
+   }
+  },
+  {
+   "at": 6600,
+   "in": {
+    "event": "frame",
+    "frame": 2,
+    "display": 1
+   }
+  },
+  {
+   "at": 6700,
+   "in": {
+    "event": "names",
+    "frame": 2,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.names"
+    }
+   ]
+  }
+ ]
+}

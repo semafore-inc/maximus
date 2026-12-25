@@ -13,7 +13,7 @@ use crate::text::shortened;
 const MAX_TITLE: usize = 200;
 const MAX_REPLY: usize = 2_000;
 
-const EVENTS: [&str; 19] = [
+const EVENTS: [&str; 22] = [
     "stop",
     "escape",
     "user_input",
@@ -27,6 +27,9 @@ const EVENTS: [&str; 19] = [
     "target_checked",
     "performed",
     "frame",
+    "seen",
+    "names",
+    "screen",
     "settings",
     "typed",
     "pointer",
@@ -65,6 +68,9 @@ impl Core {
             "target_checked" => self.target_checked(event),
             "performed" => self.performed(event),
             "frame" => self.frame(event),
+            "seen" => self.seen(message),
+            "names" => self.controls_named(event),
+            "screen" => self.screen(event),
             "settings" => {
                 self.settings = self.settings.changed_by(event.get("settings").unwrap_or(&Value::Null));
             }
@@ -72,6 +78,7 @@ impl Core {
             "pointer" => self.pointer = pointer(event, self.now),
             "clear_memory" => {
                 self.pointer = None;
+                self.names_of_controls.forget_pictures();
                 self.control("clear_memory");
             }
             "ready" => self.ready(message),
@@ -103,7 +110,10 @@ impl Core {
 
     /// A request that closed after a long silence shows that nobody is there. Called whenever one may have closed.
     pub(super) fn note_silence(&mut self) {
-        self.unreachable |= !self.asks.is_open() && self.is_silent();
+        if !self.asks.is_open() && self.is_silent() {
+            self.unreachable = true;
+            self.live.lapse();
+        }
     }
 
     /// Something new was asked for, so the server may propose steps. The request that was open before stays open.
@@ -111,7 +121,7 @@ impl Core {
         self.note_silence();
         // Words do not hide that the server went silent. They have no part in the silence if they show no screen.
         let shows_none = self.unreachable && !self.shows_screen();
-        if shows_none || (on_purpose && !self.wants_pictures()) {
+        if shows_none || (on_purpose && !self.shows_request()) {
             self.silent_ms = 0;
         }
         self.ask_again = false;
@@ -194,6 +204,7 @@ impl Core {
             // The computer may have slept, so that no tick could say what ran out of time. A new connection must not
             // bring it back.
             self.settle_overdue();
+            self.expire_live_view();
         }
         // A second connection without news of a loss means that the first one was lost.
         if self.online && (!up || self.linked) {
@@ -206,6 +217,8 @@ impl Core {
             }
             self.online = true;
             self.linked = true;
+            self.names_of_controls.connect();
+            self.live.connect(event.get("to").and_then(Value::as_str));
             self.say_hello(event.get("resume").and_then(Value::as_str));
         }
         // Only now, so that how the work ended goes to the new connection, and after the hello.
@@ -222,7 +235,13 @@ impl Core {
 
     /// A server that kept nothing cannot continue the old task.
     fn ready(&mut self, message: &Value) {
-        if !self.online || message.get("resumed") == Some(&Value::Bool(true)) {
+        if !self.online {
+            return;
+        }
+        self.live.meet(message);
+        self.names_of_controls.meet(message);
+        self.told_view = None;
+        if message.get("resumed") == Some(&Value::Bool(true)) {
             return;
         }
         if let Some(task) = self.task.take() {
@@ -239,7 +258,14 @@ impl Core {
         self.drop_work("connection_lost");
         // Told on the next connection. If the person is still busy then, a new takeover follows.
         self.end_takeover();
+        self.live.disconnect();
+        self.look_again();
+    }
+
+    /// Whatever the server saw before no longer counts, so it needs a new picture before the next step.
+    pub(super) fn look_again(&mut self) {
         self.frames.clear();
+        self.names_of_controls.forget_pictures();
         self.looked_again = Some(std::collections::BTreeMap::new());
     }
 
@@ -270,18 +296,24 @@ impl Core {
     fn frame(&mut self, event: &Value) {
         let number = |name: &str| event.get(name).and_then(Value::as_u64);
         let (Some(frame), Some(display)) = (number("frame"), number("display")) else { return };
-        // No picture leaves the computer while the connection is down, so the server has not seen this one.
-        if !self.online || (self.frames.len() >= MAX_DISPLAYS && !self.frames.contains_key(&display)) {
+        // No picture leaves the computer now, so the server has not seen this one.
+        if !self.online || self.live.is_blocked() {
             return;
         }
-        let newest = self.frames.entry(display).or_insert(frame);
-        *newest = (*newest).max(frame);
+        if self.frames.len() >= MAX_DISPLAYS && !self.frames.contains_key(&display) {
+            return;
+        }
+        if self.frames.get(&display).is_none_or(|newest| frame > *newest) {
+            self.frames.insert(display, frame);
+            self.names_of_controls.report(frame, display, self.now);
+        }
         if let Some(first) = &mut self.looked_again {
             first.entry(display).or_insert(frame);
         }
+        self.live.report(frame, self.now);
     }
 
-    fn is_current(&self, message: &Value) -> bool {
+    pub(super) fn is_current(&self, message: &Value) -> bool {
         let epoch = message.get("epoch").and_then(Value::as_u64);
         self.online && is_version_1(message) && epoch == Some(self.epoch)
     }
@@ -321,6 +353,7 @@ impl Core {
         }
         if matches!(state, "listening" | "working" | "asking") {
             self.asks.show(ask);
+            self.live.come_back();
         }
         // A server that only listens has not answered yet. A noise it ignores says nothing about what was asked before.
         if !matches!(state, "listening" | "ignored") {
@@ -533,6 +566,7 @@ impl Core {
         self.names.insert(short_hash(&action.id), None);
         // Only a step that belongs to the work shows that the server took up what was said after a silence.
         self.asks.show(action.ask.unwrap_or_default());
+        self.live.come_back();
         if matches!(action.kind, Kind::Draw { .. } | Kind::Clear { .. }) {
             self.out.push(effect::overlay(&action));
             self.settle(&action.id, Ending::Done, "");

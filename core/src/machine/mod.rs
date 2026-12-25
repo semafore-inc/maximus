@@ -1,12 +1,15 @@
 //! The state machine: one event in, a list of effects out.
 //!
-//! `events` applies an event, `asks` knows what the person still wants, `advance` moves the queue on, and `report`
-//! tells the server and the bar. Events are applied before anything moves, so a Stop, a correction or the person's own
-//! input always wins over work that became due at the same moment.
+//! `events` applies an event, `asks` knows what the person still wants, `live` knows whether the screen is sent without a
+//! request, `names` passes on what the controls in a picture are called, `advance` moves the queue on, and `report` tells
+//! the server and the bar. Events are applied before anything moves, so a Stop, a correction or the person's own input
+//! always wins over work that became due at the same moment.
 
 mod advance;
 mod asks;
 mod events;
+mod live;
+mod names;
 mod report;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -14,9 +17,11 @@ use std::collections::{BTreeMap, VecDeque};
 use serde_json::Value;
 
 use self::asks::Asks;
+use self::live::Live;
+use self::names::Names;
 use crate::action::Action;
 use crate::approval::Approval;
-use crate::effect::{self, BarState};
+use crate::effect::{self, BarState, Pictures, View};
 use crate::settings::Settings;
 
 /// Waiting input actions. More than this means the server is not looking at what it does.
@@ -148,6 +153,8 @@ pub struct Core {
     silent_ms: u64,
     /// It was silent for too long, and has not answered anything newer since.
     unreachable: bool,
+    live: Live,
+    names_of_controls: Names,
     last_input: Option<u64>,
     takeover_sent: bool,
     last_escape: Option<u64>,
@@ -156,7 +163,9 @@ pub struct Core {
     /// Actions that ended while the connection was down.
     ended_offline: VecDeque<String>,
     shown_bar: Option<(BarState, String)>,
-    capturing: bool,
+    shown_pictures: Pictures,
+    /// What the server on this connection was told about the pictures.
+    told_view: Option<Option<View>>,
     wake_at: Option<u64>,
     out: Vec<Value>,
 }
@@ -204,13 +213,16 @@ impl Core {
             ask_again: false,
             silent_ms: 0,
             unreachable: false,
+            live: Live::default(),
+            names_of_controls: Names::default(),
             last_input: None,
             takeover_sent: false,
             last_escape: None,
             unsent: VecDeque::new(),
             ended_offline: VecDeque::new(),
             shown_bar: None,
-            capturing: false,
+            shown_pictures: Pictures::default(),
+            told_view: None,
             wake_at: None,
             out: Vec::new(),
         }
@@ -231,9 +243,11 @@ impl Core {
         // A clock that jumps back must not make a wait look finished or an old Escape look new.
         let now = self.now.max(now_ms);
         // Until this event, everything was as the last one left it.
+        let passed = now.saturating_sub(self.now);
         if self.silence_counts() {
-            self.silent_ms = self.silent_ms.saturating_add(now.saturating_sub(self.now));
+            self.silent_ms = self.silent_ms.saturating_add(passed);
         }
+        self.count_behind(passed);
         self.now = now;
         if self.apply(&event) {
             if self.told_epoch.is_none() {

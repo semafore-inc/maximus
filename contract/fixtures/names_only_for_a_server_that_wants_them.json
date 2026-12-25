@@ -1,0 +1,192 @@
+{
+ "name": "names_only_for_a_server_that_wants_them",
+ "why": "Reading the controls costs the computer time, so nothing is read or sent for a server that did not ask.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true
+    }
+   }
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "typed",
+    "text": "send it"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true
+    }
+   ],
+   "never": [
+    {
+     "effect": "capture",
+     "names": true
+    }
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "frame",
+    "frame": 1,
+    "display": 1
+   }
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "names",
+    "frame": 1,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.names"
+    }
+   ]
+  },
+  {
+   "at": 50,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "names": true
+    }
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "names": true
+    }
+   ]
+  },
+  {
+   "at": 60,
+   "in": {
+    "event": "names",
+    "frame": 1,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.names",
+     "payload": {
+      "v": 1,
+      "epoch": 1,
+      "frame": 1,
+      "controls": [
+       {
+        "label": "Send",
+        "role": "button",
+        "x": 512,
+        "y": 340
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "at": 70,
+   "in": {
+    "event": "connection",
+    "up": false
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ],
+   "never": [
+    {
+     "effect": "capture",
+     "names": true
+    }
+   ]
+  },
+  {
+   "at": 80,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "never": [
+    {
+     "effect": "capture",
+     "names": true
+    }
+   ]
+  },
+  {
+   "at": 90,
+   "in": {
+    "event": "frame",
+    "frame": 2,
+    "display": 1
+   }
+  },
+  {
+   "at": 100,
+   "in": {
+    "event": "names",
+    "frame": 2,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.names"
+    }
+   ]
+  }
+ ]
+}

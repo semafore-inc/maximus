@@ -1,0 +1,141 @@
+"""Pictures of the screen, the person's pointer, and what "this one" was. All of it in memory only."""
+
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass, field, replace
+
+from .messages import Pointer, Word
+from .rules import plain
+
+POINTING_WORDS = frozenset({"this", "that", "these", "those", "here", "there"})
+#: A hand often arrives just after the word begins.
+LATE_MS = 150
+
+
+@dataclass(frozen=True)
+class Frame:
+    """One picture. ``at`` is when it was taken, on the device's clock."""
+
+    number: int
+    at: int
+    display: int
+    media_type: str
+    data: bytes = field(repr=False)
+
+
+class Frames:
+    """The last few pictures."""
+
+    def __init__(self, keep: int = 16) -> None:
+        self._keep = keep
+        self._frames: dict[int, Frame] = {}
+        self._pinned: frozenset[int] = frozenset()
+        self.latest: Frame | None = None
+        #: How many pictures have arrived, seen or not. Unlike numbers, this never restarts.
+        self.arrivals = 0
+        #: Which of them ``latest`` was.
+        self.seen = 0
+        self._forgotten = 0
+
+    def arrive(self) -> int:
+        """Counts a picture that has just arrived. :meth:`add` can follow later, once it can be seen."""
+        self.arrivals += 1
+        return self.arrivals
+
+    def add(self, frame: Frame, arrival: int | None = None) -> bool:
+        """Takes in a newer picture and forgets the oldest. ``False`` if a newer one was faster."""
+        arrival = self.arrive() if arrival is None else arrival
+        if arrival <= max(self.seen, self._forgotten):
+            return False
+        self.seen = arrival
+        self._frames.pop(frame.number, None)
+        self._frames[frame.number] = frame
+        self.latest = frame
+        recent = set(list(self._frames)[-self._keep :])
+        self._frames = {n: f for n, f in self._frames.items() if n in recent or n in self._pinned}
+        return True
+
+    def set_display(self, number: int, display: int) -> None:
+        """Corrects which display a picture shows, when that is learned after the picture."""
+        found = self._frames.get(number)
+        if found is None or found.display == display:
+            return
+        fixed = replace(found, display=display)
+        self._frames = {**self._frames, number: fixed}
+        if self.latest is found:
+            self.latest = fixed
+
+    def keep_for_check(self, numbers: set[int]) -> None:
+        """Keeps these pictures until they are no longer named here."""
+        self._pinned = frozenset(numbers)
+
+    def only_for_check(self) -> None:
+        """Forgets every picture that has arrived, but for those that a check needs."""
+        kept = {n: f for n, f in self._frames.items() if n in self._pinned}
+        self.clear()
+        self._frames, self._pinned = kept, frozenset(kept)
+
+    def get(self, number: int) -> Frame | None:
+        """A picture by number, if it is still kept."""
+        return self._frames.get(number)
+
+    def at(self, moment: int, display: int | None = None) -> Frame | None:
+        """The picture that was on the screen at a moment."""
+        seen = [f for f in self._frames.values() if f.at <= moment and display in (None, f.display)]
+        return max(seen, key=lambda f: f.at, default=None)
+
+    def clear(self) -> None:
+        """Forgets every picture that has arrived."""
+        self._forgotten = self.arrivals
+        self._frames = {}
+        self._pinned = frozenset()
+        self.latest = None
+
+
+class PointerTrail:
+    """Where the person's pointer was in the last while."""
+
+    def __init__(self, keep: int = 1200) -> None:
+        self._points: deque[Pointer] = deque(maxlen=keep)
+
+    def add(self, point: Pointer) -> None:
+        """Takes in a sample. One that is older than the last is dropped."""
+        if not self._points or point.at >= self._points[-1].at:
+            self._points.append(point)
+
+    def at(self, moment: int) -> Pointer | None:
+        """Where the pointer was at a moment. A resting pointer sends nothing, so older ones count."""
+        for point in reversed(self._points):
+            if point.at <= moment + LATE_MS:
+                return point
+        return None
+
+    def clear(self) -> None:
+        """Forgets every position."""
+        self._points.clear()
+
+
+@dataclass(frozen=True)
+class Reference:
+    """A pointing word matched to a place in a picture. ``index`` is the word's place in the speech."""
+
+    index: int
+    word: str
+    frame: int
+    x: int
+    y: int
+
+
+def what_was_meant(words: tuple[Word, ...], frames: Frames, trail: PointerTrail) -> list[Reference]:
+    """Matches "this", "that", "here" and the like to the moment each word was spoken."""
+    found = []
+    for index, word in enumerate(words):
+        said = plain(word.text)
+        if said not in POINTING_WORDS or word.at is None:
+            continue
+        point = trail.at(word.at)
+        frame = frames.at(word.at, point.display) if point else None
+        if point and frame:
+            found.append(Reference(index, said, frame.number, point.x, point.y))
+    return found

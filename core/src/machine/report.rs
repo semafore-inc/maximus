@@ -73,7 +73,7 @@ impl Core {
     }
 
     /// Keeps messages while the connection is down, so the server still learns how things ended.
-    fn send(&mut self, track: &str, payload: Value) {
+    pub(super) fn send(&mut self, track: &str, payload: Value) {
         let effect = effect::send(track, payload);
         if self.online {
             self.out.push(effect);
@@ -102,8 +102,12 @@ impl Core {
         self.send("maximus.control", payload);
     }
 
+    pub(super) fn send_view(&mut self, view: &str) {
+        self.send("maximus.view", json!({"v": 1, "epoch": self.epoch, "view": view}));
+    }
+
     /// "This one" can mean something that the pointer rested on before the server was listening.
-    fn send_pointer(&mut self) {
+    pub(super) fn send_pointer(&mut self) {
         if let Some(Pointer { at, display, x, y }) = self.pointer.clone() {
             let payload = json!({"v": 1, "epoch": self.epoch, "at": at, "display": display, "x": x, "y": y});
             self.send("maximus.pointer", payload);
@@ -154,14 +158,7 @@ impl Core {
             self.out.push(effect::bar(bar.0, &bar.1));
             self.shown_bar = Some(bar);
         }
-        let capturing = self.wants_pictures();
-        if capturing != self.capturing {
-            self.out.push(effect::capture(capturing));
-            self.capturing = capturing;
-            if capturing {
-                self.send_pointer();
-            }
-        }
+        self.refresh_pictures();
         self.schedule();
     }
 
@@ -198,11 +195,6 @@ impl Core {
         (state, text.to_owned())
     }
 
-    /// The screen is sent only while there is a request, and after a long silence only if it was made on purpose.
-    pub(super) fn wants_pictures(&self) -> bool {
-        self.online && self.shows_screen()
-    }
-
     fn schedule(&mut self) {
         let first = self.queue.front().and_then(|item| match &item.stage {
             Stage::Waiting { until, .. } | Stage::Checking { until, .. } => Some(*until),
@@ -217,6 +209,7 @@ impl Core {
             self.asks.next_due(self.settings.request_wait_ms, self.is_silent()),
             self.silence_counts().then(|| self.now.saturating_add(left)),
             self.running.as_ref().map(|r| r.until),
+            self.live_view_ends(),
         ];
         let Some(next) = due.into_iter().flatten().filter(|at| *at > self.now).min() else { return };
         // An earlier wake-up is already on its way, and what is left is asked for then.

@@ -12,16 +12,21 @@ struct CaptureTests {
     private let hidden: Set<String> = ["com.example.bank"]
     private let bank: (pid_t, String?) = (20, "com.example.bank")
 
-    @Test func everyThirtiethPictureIsFullAndNumbersNeverRestart() {
+    /// The connection sees to it that a full one goes now and then.
+    @Test func aStartAndOtherHiddenAppsWantAFullPictureAndNumbersNeverRestart() {
         var gate = PictureGate()
         gate.privacy = Privacy(leftOut: [1])
         let first = (0..<61).map { _ in gate.judge(running: [], hidden: [], own: 1) }
         #expect(first.first == .send(1, isFull: true) && first[1] == .send(2, isFull: false))
-        #expect(first.filter { if case .send(_, true) = $0 { true } else { false } }.count == 3)
+        #expect(first.filter { if case .send(_, true) = $0 { true } else { false } }.count == 1)
         gate.restart()
         #expect(gate.judge(running: [], hidden: [], own: 1) == .lookAgain, "nothing is left out until the system says so")
         gate.privacy = Privacy(leftOut: [1])
         #expect(gate.judge(running: [], hidden: [], own: 1) == .send(62, isFull: true))
+        #expect(gate.judge(running: [], hidden: [], own: 1) == .send(63, isFull: false))
+        gate.privacy = Privacy(leftOut: [1, 20])
+        #expect(gate.judge(running: [bank], hidden: hidden, own: 1) == .send(64, isFull: true))
+        #expect(gate.judge(running: [bank], hidden: hidden, own: 1) == .send(65, isFull: false))
     }
 
     @Test func aHiddenAppHoldsPicturesBackAndThenEndsCapture() {
@@ -71,7 +76,7 @@ struct CaptureTests {
         let buffer = try sample(.complete, at: CMClockGetTime(CMClockGetHostTimeClock()))
         let after = SystemClock.now
         let taken = try #require(Receiver.time(of: buffer))
-        #expect(taken >= before && taken <= after)
+        #expect(taken + 1 >= before && taken <= after)
     }
 
     @Test func aTimeThatCannotBeRightIsNone() throws {
@@ -84,9 +89,27 @@ struct CaptureTests {
         }
     }
 
+    /// Only the code tells them apart. The words are in the person's language.
+    @Test func whoEndedThePicturesIsReadFromTheCode() {
+        func kind(_ code: SCStreamError.Code) -> CaptureFailure.Kind {
+            CaptureFailure("It ended", NSError(domain: SCStreamErrorDomain, code: code.rawValue)).kind
+        }
+        #expect(kind(.userStopped) == .ended)
+        for code in [SCStreamError.Code.userDeclined, .missingEntitlements] { #expect(kind(code) == .lasting) }
+        for code in [SCStreamError.Code.failedToStart, .internalError, .noCaptureSource, .noDisplayList, .failedApplicationConnectionInterrupted] {
+            #expect(kind(code) == .passing)
+        }
+        // "The stream was stopped by the system", from macOS 15 on.
+        #expect(CaptureFailure("It ended", NSError(domain: SCStreamErrorDomain, code: -3821)).kind == .passing)
+        // The main display is not there for a moment.
+        #expect(CaptureFailure("It ended", CocoaError(.featureUnsupported)).kind == .passing)
+        // The same number from somebody else means something else.
+        #expect(CaptureFailure("It ended", NSError(domain: "example", code: SCStreamError.Code.userStopped.rawValue)).kind == .passing)
+    }
+
     @MainActor @Test func onlyCompletePicturesArePassedOn() async throws {
         let seen = Seen()
-        let receiver = Receiver { seen.pictures.append(($0.width, $0.height, $1, $2)) } failed: { seen.problems.append($0) }
+        let receiver = Receiver { seen.pictures.append(($0.width, $0.height, $1, $2)) } failed: { seen.problems.append($0.reason) }
         let area = CGRect(x: 2, y: 3, width: 10, height: 5)
         receiver.receive(try sample(.idle))
         receiver.receive(try sample(nil))

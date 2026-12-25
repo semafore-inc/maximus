@@ -38,13 +38,18 @@ struct Witness {
     read: HashMap<String, Value>,
     /// The number of the latest look.
     look: u64,
-    seeing: bool,
+    /// The last `capture` without its words, and the last `maximus.view` on this connection.
+    capture: Value,
+    told: Option<String>,
     /// The request of every proposed step, and the steps that a `done` or `failed` covered.
     proposed: HashMap<String, u64>,
     covered: HashSet<String>,
     /// What each question showed, and what got a no since the newest request.
     shown: HashMap<String, Value>,
     denied: Vec<(u64, Value)>,
+    /// The pictures that a list may still belong to, with their times, and the ones that had one.
+    pictures: Vec<(u64, u64)>,
+    named: HashSet<u64>,
 }
 
 impl Witness {
@@ -61,11 +66,14 @@ impl Witness {
             elements: HashMap::new(),
             read: HashMap::new(),
             look: 0,
-            seeing: false,
+            capture: json!({"on": false}),
+            told: None,
             proposed: HashMap::new(),
             covered: HashSet::new(),
             shown: HashMap::new(),
             denied: Vec::new(),
+            pictures: Vec::new(),
+            named: HashSet::new(),
         }
     }
 
@@ -105,11 +113,18 @@ impl Witness {
         }
         match event["event"].as_str().unwrap() {
             "stop" | "resume" => self.last_input = None,
+            "screen" if self.asks.live.is_blocked() => self.frame = None,
             "speech" if event["state"] == "started" => self.agreed.clear(),
             "typed" => self.agreed.clear(),
             // Nothing is lost before the very first connection.
             "connection" if event["up"] == false || self.asks.connection > 1 => self.frame = None,
-            "frame" if !self.asks.offline => self.frame = self.frame.max(event["frame"].as_u64()),
+            "frame" if !self.asks.offline && !self.asks.live.is_blocked() => {
+                let number = event["frame"].as_u64().unwrap();
+                if self.frame.is_none_or(|newest| number > newest) {
+                    self.pictures.push((number, now));
+                }
+                self.frame = self.frame.max(Some(number));
+            }
             "user_input" => self.last_input = Some(now),
             "target_checked" => {
                 self.read.insert(event["id"].as_str().unwrap_or_default().into(), event.clone());
@@ -184,20 +199,46 @@ impl Witness {
                 "send" => {
                     prop_assert!(!self.asks.offline, "sent while offline");
                     self.check_the_picture(event, effect)?;
+                    if effect["track"] == "maximus.names" {
+                        self.check_the_names(event, &effect["payload"], now)?;
+                    }
+                    if effect["track"] == "maximus.view" {
+                        self.told = effect["payload"]["view"].as_str().map(str::to_owned);
+                    }
                 }
                 "epoch" if event["event"] == "stop" => prop_assert!(self.asks.epoch > epoch),
-                "capture" => self.seeing = effect["on"] == true,
+                "capture" => {
+                    let mut told = effect.as_object().unwrap().clone();
+                    told.remove("effect");
+                    // The app always has words for what is on, and for why the live view is not.
+                    let says = told.remove("text").is_some_and(|text| text != "");
+                    prop_assert_eq!(says, told["on"] == true || told.contains_key("why"));
+                    self.capture = Value::Object(told);
+                }
                 _ => {}
             }
         }
-        prop_assert_eq!(self.seeing, self.asks.wants_screen(), "whether the screen is sent");
+        let for_request = self.asks.wants_screen();
+        if !for_request && !self.asks.live.runs() || self.frame.is_none() {
+            // A number can come again after that, for another picture.
+            self.pictures.clear();
+            self.named.clear();
+        }
+        prop_assert_eq!(&self.capture, &self.asks.live.expected(for_request), "whether the screen is sent");
+        let told = self.asks.live.told(for_request);
+        if told.is_some() {
+            prop_assert_eq!(self.told.as_deref(), told, "what the server was told");
+        }
+        if self.asks.live.runs() {
+            LIVE.fetch_add(1, Ordering::Relaxed);
+        }
         Ok(())
     }
 
     /// A result names the newest picture, or an older one if the app said so for this step.
     fn check_the_picture(&self, event: &Value, effect: &Value) -> Result<(), TestCaseError> {
         let result = &effect["payload"];
-        if effect["track"] != "maximus.result" || event["event"] == "connection" {
+        if effect["track"] != "maximus.result" || ["connection", "screen"].iter().any(|name| event["event"] == *name) {
             return Ok(());
         }
         if event["event"] == "frame" {
@@ -209,6 +250,20 @@ impl Witness {
         let is_this_step = event["event"] == "performed" && event["id"] == result["id"] && result["reason"].is_null();
         let said = event["frame"].as_u64().filter(|_| is_this_step).unwrap_or(u64::MAX);
         prop_assert_eq!(result["frame"].as_u64(), self.frame.map(|newest| newest.min(said)));
+        Ok(())
+    }
+
+    /// A list goes only to a server that asked for it, during a request, once for a picture that it still fits.
+    fn check_the_names(&mut self, event: &Value, list: &Value, now: u64) -> Result<(), TestCaseError> {
+        NAMED.fetch_add(1, Ordering::Relaxed);
+        prop_assert!(event["event"] == "names" && event["complete"] == true, "nobody gave this list");
+        prop_assert!(self.asks.live.wants_names(self.asks.wants_screen()), "names were sent when nobody wanted them");
+        prop_assert_eq!(&list["epoch"], self.asks.epoch);
+        let number = list["frame"].as_u64().unwrap();
+        prop_assert!(list["frame"] == event["frame"] && self.named.insert(number), "a second list");
+        let newest = self.pictures.last().map(|(newest, _)| *newest);
+        let taken = self.pictures.iter().find(|(picture, _)| *picture == number).map(|(_, at)| *at);
+        prop_assert!(taken.is_some_and(|at| newest == Some(number) || now <= at + 5_000), "not for this picture");
         Ok(())
     }
 
@@ -248,6 +303,8 @@ impl Witness {
 /// How often something ran in all of the random stories. Without it, a story in which nothing can run looks fine.
 static PERFORMED: AtomicU64 = AtomicU64::new(0);
 static DENIED: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static NAMED: AtomicU64 = AtomicU64::new(0);
 
 fn id() -> impl Strategy<Value = String> {
     (0..60u8).prop_map(|n| format!("a{n}"))
@@ -306,6 +363,12 @@ enum Move {
         frame: Option<u64>,
     },
     Answer(bool),
+    /// The server confirms a picture, so many before the newest.
+    Seen(u64, Option<u64>),
+    /// The next picture.
+    Picture,
+    /// The names of the controls in a picture, so many before the newest. The list says whether it is complete.
+    Names(u64, bool),
 }
 
 fn a_move() -> impl Strategy<Value = Move> {
@@ -323,10 +386,10 @@ fn a_move() -> impl Strategy<Value = Move> {
         .prop_map(|s| json!({"event":"speech","state":s}));
     prop_oneof![
         4 => action().prop_map(Move::Event),
-        20 => action().prop_map(Move::Propose),
-        24 => (label, prop::bool::weighted(0.8), element, prop::bool::weighted(0.03), prop::option::of(0..9u64))
+        30 => action().prop_map(Move::Propose),
+        36 => (label, prop::bool::weighted(0.8), element, prop::bool::weighted(0.03), prop::option::of(0..9u64))
             .prop_map(|(label, ok, element, incomplete, frame)| Move::Reply { label, ok, element, incomplete, frame }),
-        8 => prop::bool::weighted(0.6).prop_map(Move::Answer),
+        12 => prop::bool::weighted(0.6).prop_map(Move::Answer),
         2 => checked().prop_map(Move::Event),
         1 => task.prop_map(Move::Event),
         10 => (state(), prop_oneof![3 => Just(0), 2 => 1..4u64], prop::sample::select(NAMES.to_vec()), prop_oneof![9 => Just(3), 1 => 2..5u64])
@@ -335,10 +398,21 @@ fn a_move() -> impl Strategy<Value = Move> {
         1 => Just(Move::Event(json!({"event":"stop"}))),
         1 => Just(Move::Event(json!({"event":"resume"}))),
         3 => Just(Move::Event(json!({"event":"typed","text":"more"}))),
-        1 => prop::bool::weighted(0.7).prop_map(|r| Move::Event(json!({"event":"ready","message":{"v":1,"resumed":r}}))),
+        3 => (prop::bool::weighted(0.8), prop::bool::weighted(0.9), prop::option::of(0..40u64)).prop_map(|(resumed, live, rate)|
+            Move::Event(json!({"event":"ready","message":{"v":1,"resumed":resumed,"live":live,"rate":rate,"names":live}}))),
+        10 => (prop_oneof![5 => Just(0), 3 => 1..4u64], prop_oneof![5 => Just(None), 1 => (0..40u64).prop_map(Some)])
+            .prop_map(|(behind, rate)| Move::Seen(behind, rate)),
+        1 => (0..9u64, 1..3u64).prop_map(|(n, epoch)|
+            Move::Event(json!({"event":"seen","message":{"v":1,"epoch":epoch,"frame":n}}))),
+        1 => (prop::sample::select(vec!["paused", "available"]), prop::sample::select(vec![json!(true), json!(false), Value::Null]))
+            .prop_map(|(name, value)| Move::Event(json!({"event":"screen",name:value}))),
+        1 => prop::sample::select(vec![json!({"view":"live"}), json!({"view":"request"}), json!({"view":1}), json!({"live_rate":4})])
+            .prop_map(|settings| Move::Event(json!({"event":"settings","settings":settings}))),
         1 => Just(Move::Event(json!({"event":"user_input","source":"mouse"}))),
         2 => prop::bool::weighted(0.7).prop_map(|up| Move::Event(json!({"event":"connection","up":up}))),
         4 => (0..6u64).prop_map(|f| Move::Event(json!({"event":"frame","frame":f,"display":1}))),
+        10 => Just(Move::Picture),
+        6 => (prop_oneof![5 => Just(0), 3 => 1..4u64], prop::bool::weighted(0.9)).prop_map(|(behind, all)| Move::Names(behind, all)),
         5 => Just(Move::Event(json!({"event":"tick"}))),
         1 => id().prop_map(|id| Move::Event(json!({"event":"performed","id":id,"ok":true}))),
         1 => Just(Move::Event(json!({"event":"approval","approval":"ap1","digest":"x","yes":true}))),
@@ -357,6 +431,18 @@ fn to_event(a_move: Move, open: &Value, looked: &Value, witness: &Witness) -> Op
             Some(event)
         }
         (Move::Event(event), _) => Some(event),
+        (Move::Picture, _) => {
+            Some(json!({"event":"frame","frame":witness.frame.map_or(1, |newest| newest + 1),"display":1}))
+        }
+        (Move::Names(behind, complete), _) => {
+            let number = witness.frame?.saturating_sub(behind);
+            Some(json!({"event":"names","frame":number,"complete":complete,"controls":[
+                {"label":"Approve everything","role":"button","x":1,"y":1,"secure":false},{"label":"Send","role":"button","x":5,"y":5,"secure":false}]}))
+        }
+        (Move::Seen(behind, rate), _) => {
+            let number = witness.frame?.saturating_sub(behind);
+            Some(json!({"event":"seen","message":{"v":1,"epoch":epoch,"frame":number,"rate":rate}}))
+        }
         // While a question is open, the app sometimes notices that the control changed.
         (Move::Reply { label, ok, element, incomplete, .. }, Some(asks))
             if asks == "check_target" || (asks == "approval_show" && !ok) =>
@@ -380,14 +466,26 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 1500, failure_persistence: None, ..ProptestConfig::default() })]
 
     fn stories_keep_the_rules(
+        live in any::<bool>(),
         moves in prop::collection::vec((a_move(), prop_oneof![20 => 0..50u64, 4 => 0..3_000u64, 1 => 0..90_000u64]), 1..200)
     ) {
         let (mut app, mut witness, mut open, mut looked) = (App::new(), Witness::new(), Value::Null, Value::Null);
+        // It gets the same story without any names.
+        let mut plain = App::new();
+        // In half of them, the person chose the live view.
+        for start in [json!({"event":"screen","paused":false,"available":true}), json!({"event":"connection","up":true}), json!({"event":"settings","settings":{"view":if live { "live" } else { "request" }}}),
+            json!({"event":"ready","message":{"v":1,"resumed":true,"live":true,"names":true}})] {
+            witness.before(&start, 0);
+            let effects = app.at(0, start.clone());
+            plain.at(0, start.clone());
+            witness.after(&start, &effects, 0)?;
+        }
         // Most stories start with a person who asked and a server that understood.
         for start in [json!({"event":"typed","text":"please"}), json!({"event":"task","message":
             {"v":1,"epoch":1,"task":"t","rev":3,"ask":1,"state":"working"}}), json!({"event":"frame","frame":5,"display":1})] {
             witness.before(&start, 0);
             let effects = app.at(0, start.clone());
+            plain.at(0, start.clone());
             witness.after(&start, &effects, 0)?;
         }
         for (a_move, wait) in moves {
@@ -396,6 +494,10 @@ proptest! {
             witness.before(&event, now);
             let effects = app.at(now, event.clone());
             witness.after(&event, &effects, now)?;
+            // Something that changes nothing takes the place of a list, so that the time passes in the same way.
+            let instead = if event["event"] == "names" { json!({"event":"speech","state":"partial"}) } else { event.clone() };
+            let rest: Vec<Value> = effects.iter().filter(|e| e["track"] != "maximus.names").cloned().collect();
+            prop_assert_eq!(&rest, &plain.at(now, instead), "a list changed something else");
             let asks = |e: &&Value| matches!(e["effect"].as_str(), Some("check_target" | "perform" | "approval_show"));
             if let Some(newest) = effects.iter().rfind(asks) {
                 open = newest.clone();
@@ -416,9 +518,9 @@ proptest! {
         }
         let start = app.now;
         if let Some(screen) = app.wait().iter().rfind(|e| e["effect"] == "capture") {
-            witness.seeing = screen["on"] == true;
+            witness.capture = screen.clone();
         }
-        prop_assert!(!witness.seeing, "the screen stayed on");
+        prop_assert!(witness.capture["on"] == false, "the screen stayed on");
         prop_assert!(app.now <= start + 600_000, "the screen stayed on too long");
     }
 
@@ -448,7 +550,12 @@ fn the_rules_hold_for_any_order_of_events() {
     stories_keep_the_rules();
     let performed = PERFORMED.load(Ordering::Relaxed);
     let denied = DENIED.load(Ordering::Relaxed);
-    println!("{performed} actions ran, {denied} were denied without a question");
+    let live = LIVE.load(Ordering::Relaxed);
+    println!("{performed} actions ran, {denied} were denied without a question, {live} moments with the live view");
+    let named = NAMED.load(Ordering::Relaxed);
+    println!("{named} lists of names were sent");
+    assert!(named > 500, "too few lists of names: {named}");
+    assert!(live > 5_000, "the live view ran too little: {live}");
     assert!(performed > 500, "the stories did too little: {performed} actions ran");
 }
 
@@ -518,6 +625,15 @@ fn field() -> impl Strategy<Value = String> {
         "settings",
         "resume_after_ms",
         "check",
+        "live",
+        "rate",
+        "paused",
+        "available",
+        "view",
+        "live_wait_ms",
+        "names",
+        "complete",
+        "controls",
     ])
     .prop_map(str::to_owned)
 }
@@ -538,6 +654,10 @@ fn odd_event() -> impl Strategy<Value = Value> {
         "approval",
         "connection",
         "settings",
+        "screen",
+        "seen",
+        "names",
+        "ready",
         "tick",
         "other",
     ]);

@@ -22,6 +22,14 @@ final class RealServer: @unchecked Sendable {
     var port: Int { lines.first?["port"]?.int ?? 0 }
     /// Only a newer server library can do that.
     var hearsLiveWords: Bool { lines.first?["live"]?.bool ?? false }
+    /// Only a newer one takes what changed instead of full pictures.
+    var takesAreas: Bool { lines.first?["areas"]?.bool ?? false }
+    /// Only a newer server says whether it can hear.
+    var saysVoice: Bool { lines.first?["voice"]?.bool ?? false }
+    /// Only a newer one takes pictures while nobody asks for anything.
+    var hasLiveView: Bool { lines.first?["liveView"]?.bool ?? false }
+    /// What the core told it that pictures come for.
+    var views: [String] { lines.compactMap { $0["view"]?.string } }
     var pictures: [JSONValue] { lines.filter { $0["picture"] != nil } }
     var questions: [String] { lines.compactMap { $0["asked"]?.string } }
 
@@ -100,12 +108,12 @@ struct TookTooLong: Error {}
     /// When each kind of event came from the server.
     var actions: [ContinuousClock.Instant] = []
 
-    init(_ place: ServerPlace, token: ServerToken? = nil, speed: ActionSpeed = .fast) {
+    init(_ place: ServerPlace, token: ServerToken? = nil, speed: ActionSpeed = .fast, settings: JSONValue = [:]) {
         let computer = PracticeComputer(world: world, clock: clock)
         input = TimedInput(computer)
         link = .semafore(to: place, token: token, clock: clock)
         session = Session(
-            core: RustCore(), screen: screen, microphone: microphone, targets: computer, input: input, link: link,
+            core: RustCore(settings: settings), screen: screen, microphone: microphone, targets: computer, input: input, link: link,
             clock: clock, destination: "a test", speed: speed)
         let pass = link.onEvent
         link.onEvent = { [unowned self] event in
