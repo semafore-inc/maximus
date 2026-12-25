@@ -21,6 +21,9 @@ from . import RecogniserError
 SAMPLE_RATE = 16_000
 OPEN_SECONDS = 3.0
 CLOSE_SECONDS = 2.0
+#: From the end of the speech to its last word, and for each piece of sound to be taken. One that is stuck
+#: can keep its connection open for ever.
+STUCK_SECONDS = 5.0
 #: Of one utterance. Nobody says that much in one breath, so the model is repeating itself.
 MOST_CHARACTERS = 20_000
 #: The kinds of errors that vLLM reports. Anything else it sends could hold the words of the person.
@@ -70,6 +73,7 @@ class VllmRecogniser:
         connection = await self._open()
         all_sent = asyncio.Event()
         sending = asyncio.create_task(self._send(connection, first, pieces, all_sent))
+        leaving = asyncio.create_task(_leave_if_stuck(connection, all_sent))
         text = ""
         try:
             async for event in _events(connection):
@@ -92,11 +96,14 @@ class VllmRecogniser:
                         raise RecogniserError(f"the recogniser reported {_code(event)}")
             if sending.done() and not sending.cancelled() and (fault := sending.exception()) is not None:
                 raise fault  # that is why the connection is gone
+            if leaving.done():
+                raise RecogniserError("the recogniser did not finish after the end of the speech")
             raise RecogniserError("the connection to the recogniser ended before the text did")
         finally:
             sending.cancel()
+            leaving.cancel()
             self._close(connection)  # first, because whoever gives up on this may cancel the next line
-            await asyncio.gather(sending, return_exceptions=True)
+            await asyncio.gather(sending, leaving, return_exceptions=True)
 
     async def _open(self) -> ClientConnection:
         try:
@@ -122,7 +129,8 @@ class VllmRecogniser:
         all_sent: asyncio.Event,
     ) -> None:
         async def tell(kind: str, **fields: Any) -> None:
-            await connection.send(json.dumps({"type": kind, **fields}))
+            async with asyncio.timeout(STUCK_SECONDS):
+                await connection.send(json.dumps({"type": kind, **fields}))
 
         async def append(piece: bytes) -> None:
             await tell("input_audio_buffer.append", audio=base64.b64encode(piece).decode("ascii"))
@@ -137,6 +145,9 @@ class VllmRecogniser:
             await tell("input_audio_buffer.commit", final=True)
         except ConnectionClosed:
             return  # whoever reads the answers finds that out too
+        except TimeoutError:
+            connection.transport.abort()
+            raise RecogniserError("the recogniser does not take the sound") from None
         except Exception:
             connection.transport.abort()  # or the reader would wait for an answer to half a sentence
             raise
@@ -149,6 +160,13 @@ class VllmRecogniser:
 
     def _closed(self, closing: asyncio.Task[None]) -> None:
         self._closing = self._closing - {closing}
+
+
+async def _leave_if_stuck(connection: ClientConnection, all_sent: asyncio.Event) -> None:
+    """Hangs up some time after the end of the speech. Whoever has the last word by then cancels this."""
+    await all_sent.wait()
+    await asyncio.sleep(STUCK_SECONDS)
+    connection.transport.abort()
 
 
 async def _events(connection: ClientConnection) -> AsyncIterator[Mapping[str, Any]]:
