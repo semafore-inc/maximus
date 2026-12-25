@@ -8,7 +8,7 @@ from maximus_server.runtime import Options
 from maximus_e2e.hands import Pace
 from maximus_e2e.mac import MacOptions
 from maximus_e2e.moments import event, nth, says, sent, touch
-from maximus_e2e.odd_models import Shortcuts
+from maximus_e2e.odd_models import Forgetful, Shortcuts
 from maximus_e2e.run import play
 from maximus_e2e.serving import serve
 
@@ -204,3 +204,28 @@ def test_a_late_yes_does_not_carry_the_step_out_twice(words, label):
         here = play(server, story)
     assert len([e for e in here.trace.of("touch") if e.data["label"] == label]) <= 1
     assert len(here.trace.effects("approval_show")) == 1
+
+
+# ---- a request that nobody works on any more --------------------------------------------------------
+
+
+@pytest.mark.xfail(
+    raises=TimeoutError,
+    reason="server: `_repeats` sets `_go_on` to false while an earlier step still waits for the end of the sentence. "
+    "If the model then writes only a step that it has done already, the waiting one is dropped and the model is never "
+    "asked again. The server goes on saying `working`, and the screen stays on",
+)
+def test_a_repeated_step_in_the_last_answer_does_not_leave_the_request_open():
+    """The typed "send it" waits, because the person is still speaking. The last answer is only "Blue" again."""
+
+    async def story(s):
+        s.mac.on_question = lambda _: s.mac.after(0.3, lambda: s.person.answer(True))
+        s.person.type("send it")
+        await s.person.say("turn it blue and add labels", word_ms=150)
+        await s.finished(12)
+
+    with serve(Forgetful()) as server:
+        here = play(server, story)
+    assert states(here)[-1] == "done"
+    assert here.mac.state["labels"] is True
+    assert len(here.mac.state["sent"]) == 1

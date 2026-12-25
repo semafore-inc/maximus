@@ -50,3 +50,18 @@ class Stubborn(DeskModel):
     def _reply(self, known: _Known) -> str:
         wants = any(m.line == _click("Send") for m in _wanted(known.said))
         return _click("Send") if wants and not desktop.seen(known.image)["sent"] else super()._reply(known)
+
+
+class Forgetful(DeskModel):
+    """Writes "Blue" in every answer until a picture shows it. Forgets "Send" once it hears of the labels."""
+
+    def __init__(self) -> None:
+        super().__init__(QUICK)
+
+    def _reply(self, known: _Known) -> str:
+        wanted = {m.line for m in _wanted(known.said)}
+        if _click("Blue") not in wanted:
+            return "wait"
+        if desktop.seen(known.image)["color"] == "Blue":
+            return super()._reply(known)
+        return _click("Blue") if _click("Labels") in wanted else f"{_click('Blue')}\n{_click('Send')}"
