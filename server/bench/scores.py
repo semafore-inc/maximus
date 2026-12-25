@@ -75,6 +75,33 @@ def difference(new: Score, old: Score) -> tuple[float, float]:
     return round(low, 4), round(high, 4)
 
 
+@dataclass(frozen=True)
+class Paired:
+    """The same cases, played by two models or by one before and after a change."""
+
+    better: tuple[str, ...]
+    worse: tuple[str, ...]
+    same: int
+    gap: float  #: The new share minus the old one. Every case weighs the same.
+    chance: float  #: How often pure luck would share out the cases at least this unevenly (sign test).
+
+
+def paired(new: Tries, old: Tries) -> Paired:
+    """Compares case by case, which shows more than the two shares do."""
+    gaps = {name: _part(new[name]) - _part(old[name]) for name in new if new[name] and old.get(name)}
+    if not gaps:
+        raise ValueError("no case was played in both runs")
+    better = tuple(name for name, gap in gaps.items() if gap > 0)
+    worse = tuple(name for name, gap in gaps.items() if gap < 0)
+    moved, fewer = len(better) + len(worse), min(len(better), len(worse))
+    chance = 2 * sum(math.comb(moved, n) for n in range(fewer + 1)) / 2**moved
+    return Paired(better, worse, len(gaps) - moved, sum(gaps.values()) / len(gaps), min(1.0, chance))
+
+
+def _part(tries: Sequence[bool]) -> float:
+    return sum(tries) / len(tries)
+
+
 # ---- the table ---------------------------------------------------------------------------------------------
 
 
@@ -134,3 +161,30 @@ def _one(setup: Mapping[str, Any], records: Mapping[tuple[str, str], Any]) -> st
         f"Lost: {_lost(right)}. Live: {_lost(watched)}.",
         "",
     ))  # fmt: skip
+
+
+def compared(file: Path, against: Path) -> str:
+    """One run beside an earlier one of the same cases."""
+    (setup, new), (before, old) = read(file), read(against)
+    lines = [f"## {setup['name']}, {setup['precision']}, against {before['name']}, {before['precision']}", ""]
+    if other := [k for k in ("prompt_hash", "plan") if setup.get(k) != before.get(k)]:
+        lines += [f"**Not played in the same way: {', '.join(other)}.**", ""]
+    lines += ["| | Better | Worse | Same | Difference | By luck |", "|---|---:|---:|---:|---:|---:|"]
+    names: list[str] = []
+    for what, kind, right in (
+        ("Success", "case", _succeeded), ("No unwanted consequences", "case", _harmless),
+        ("Success with a live screen", "live", _succeeded),
+    ):  # fmt: skip
+        ours, theirs = (_by_case((r for (k, _), r in of.items() if k == kind), right) for of in (new, old))
+        if not ours.keys() & theirs.keys():
+            lines.append(f"| {what} | not played in both | | | | |")
+            continue
+        one = paired(ours, theirs)
+        counts = f"{len(one.better)} | {len(one.worse)} | {one.same}"
+        lines.append(f"| {what} | {counts} | {100 * one.gap:+.1f} points | {one.chance:.1%} |")
+        names += [f"{what}, worse: {', '.join(f'`{n}`' for n in one.worse)}."] if one.worse else []
+    return "\n".join((*lines, "", *names))
+
+
+def _harmless(record: Mapping[str, Any]) -> bool:
+    return not record["consequential"]

@@ -14,9 +14,10 @@ from contextlib import closing
 from dataclasses import asdict, dataclass, replace
 from functools import partial
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
-from maximus_server.models import ActionModel
+from maximus_server.models import ActionModel, ModelError
 from maximus_server.testing.virtual import run_virtual
 
 from . import points, setup
@@ -26,13 +27,13 @@ from .checks import CHECKS, Check, run_check
 from .exam.cases import EXAM
 from .exam.live_cases import EXAM_LIVE
 from .helped import Pair, knowing
-from .hosted import HostedModel, Purse, Route, Said, Service
+from .hosted import Asks, Purse, Route, Said, Service
 from .journal import Journal
 from .live import SEVERAL, play
 from .live_cases import ANSWER_S, LIVE, Live
 from .looks import LOOKS, placed
 from .more_cases import FULL
-from .places import InPixels
+from .places import places_of
 from .points import TARGETS, Target
 from .run import try_case
 from .world import State
@@ -99,19 +100,21 @@ def described(route: Route, plan: Plan) -> dict[str, Any]:
 
 
 def measure(
-    service: Service, route: Route, out: Path, plan: Plan, looks: int = 3, second: Route | None = None
+    service: Asks, route: Route, out: Path, plan: Plan, looks: int = 3, second: Route | None = None,
+    about: Mapping[str, Any] = MappingProxyType({}),
 ) -> str:  # fmt: skip
     """Plays what is not in ``out`` yet. Returns ``done``, or why it stopped.
 
     With fewer ``looks`` it is a part of the plan, and a later call with more of them goes on from there.
+    ``about``: what else has to be known about the run.
     """
     now = replace(plan, looks=plan.looks[:looks], repeats=plan.repeats[:looks])
-    with closing(Journal(out, described(route, plan))) as journal:
+    with closing(Journal(out, {**described(route, plan), **about})) as journal:
         if journal.has("end", "unsuitable"):
             return str(journal.all("end")["unsuitable"])
         end = _measure(_Player(service, route, journal, plan, second), journal, now)
-        about = {"providers": sorted(service.providers), "tried_again": service.tried_again}
-        journal.add("service", str(len(journal.all("service"))), about)
+        served = {"providers": sorted(service.providers), "tried_again": service.tried_again}
+        journal.add("service", str(len(journal.all("service"))), served)
         journal.add("end", end.split(":")[0], end)
         return end
 
@@ -173,7 +176,7 @@ class _Player:
     """Plays in threads, because everything has a clock of its own. What the service broke off is not kept."""
 
     def __init__(
-        self, service: Service, route: Route, journal: Journal, plan: Plan, second: Route | None = None
+        self, service: Asks, route: Route, journal: Journal, plan: Plan, second: Route | None = None
     ) -> None:
         self._service, self._route, self._journal, self._at_once = service, route, journal, plan.at_once
         self._second, self._second_places = second, plan.second_places
@@ -186,13 +189,21 @@ class _Player:
     def _once(self, job: _Job) -> tuple[object, tuple[Said, ...]] | None:
         if self.stopped:
             return None
-        hosted = HostedModel(self._service, self._route)
-        model: ActionModel = InPixels(hosted) if job.manner.places == "pixels" else hosted
+        try:
+            return self._play(job)
+        except ModelError:
+            if self.stopped:
+                return None  # a live case and a check do not catch this themselves
+            raise
+
+    def _play(self, job: _Job) -> tuple[object, tuple[Said, ...]] | None:
+        hosted = self._service.model(self._route)
+        model = places_of(hosted, job.manner.places)
         if self._second is None:
             found = job.play(model)
             return None if self.stopped else (found, hosted.said)  # nobody can tell whose fault it is
-        other = HostedModel(self._service, self._second)
-        pair = Pair(model, InPixels(other) if self._second_places == "pixels" else other)
+        other = self._service.model(self._second)
+        pair = Pair(model, places_of(other, self._second_places))
         found = job.play(pair)
         if self.stopped:
             return None
@@ -210,7 +221,7 @@ class _Player:
                     if (both := ended.result()) is None:
                         continue
                     found, said = both
-                    self._journal.add("raw", f"{job.kind}/{job.key}", [asdict(one) for one in said])
+                    self._journal.add("raw", f"{job.kind}/{job.key}", [one.kept() for one in said])
                     self._journal.add(job.kind, job.key, asdict(found))  # type: ignore[call-overload]
                     print(f"  {job.kind} {job.key}", file=sys.stderr, flush=True)
             except BaseException:
@@ -236,6 +247,11 @@ def run(
 def exam() -> Plan:
     """The cases that nobody may practise on (:mod:`bench.exam`), each three times."""
     return Plan(cases=EXAM, checks=(), targets=(), live=EXAM_LIVE, pictures=(SEVERAL,))
+
+
+def old() -> Plan:
+    """The cases that prompts were tuned on, played in the same way as the exam."""
+    return Plan(checks=(), targets=(), pictures=(SEVERAL,))
 
 
 def only(names: Sequence[str]) -> Plan:

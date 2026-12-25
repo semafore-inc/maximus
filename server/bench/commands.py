@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import json
+import math
+import os
 import sys
 import threading
 import traceback
@@ -11,11 +14,12 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from . import batch, decide, gate, guard, rehearse, scores, servers, setup
+from . import batch, decide, gate, guard, own, rehearse, scores, servers, setup
 from .speech import soundness, voices
 
 DEFAULT_IDLE = 30.0
 BEAT_S = 20.0
+KEY = "MAXIMUS_MODEL_KEY"
 
 
 def add(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -71,9 +75,30 @@ def add(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
 
     shares = commands.add_parser("scores", help="show how sure the results of hosted runs are")
     shares.add_argument("results", nargs="+", type=Path, help="folders or files")
+    shares.add_argument("--against", type=Path, help="an earlier run of the same cases, for a comparison")
+
+    _add_own(commands)
 
     try_out = commands.add_parser("rehearse", help="try the whole run here, with made-up models")
     try_out.add_argument("--keep", type=Path, help="keep the results in this new folder")
+
+
+def _add_own(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    ours = commands.add_parser("own", help="play the exam and the old cases against a server of our own")
+    ours.add_argument(
+        "--url", required=True, help="its OpenAI-style address, such as http://127.0.0.1:8000/v1"
+    )
+    ours.add_argument("--served", required=True, help="the model's name, as the server knows it")
+    ours.add_argument("--file", type=Path, required=True, help="the model's file in deploy/models")
+    ours.add_argument("--revision", required=True, help="the full commit of the weights that are served")
+    ours.add_argument("--precision", required=True, help="such as BF16 or FP8")
+    ours.add_argument("--hardware", required=True, help="such as '1x H100 80 GB'")
+    ours.add_argument("--out", type=Path, required=True, help="the folder for the results")
+    ours.add_argument("--request", type=json.loads, default={}, help="JSON: more fields of every question")
+    ours.add_argument("--no-thinking", action="store_true", help="turn off what thinking its file leaves on")
+    ours.add_argument("--held", action="store_true", help="hold it to the line format")
+    ours.add_argument("--at-once", type=int, default=1, help="so many cases at the same time")
+    ours.add_argument("--minutes", type=float, default=math.inf, help="begin no question after this")
 
 
 def _which(parser: argparse.ArgumentParser) -> None:
@@ -224,8 +249,22 @@ def _decide(args: argparse.Namespace) -> int:
 
 
 def _scores(args: argparse.Namespace) -> int:
-    print(scores.table(_files(args.results)), end="")
+    files = _files(args.results)
+    print(scores.table(files), end="")
+    if args.against:
+        print("\n".join(scores.compared(file, args.against) for file in files))
     return 0
+
+
+def _own(args: argparse.Namespace) -> int:
+    if not isinstance(args.request, dict):
+        raise setup.Unfit("--request must be a JSON object")
+    facts = {name: getattr(args, name) for name in ("revision", "precision", "hardware")}
+    asked = own.Asked(args.request, args.no_thinking, args.held)
+    key = os.environ.get(KEY)
+    return own.main(
+        own.Run(args.url, args.served, args.file, facts, args.out, asked, args.at_once, args.minutes, key)
+    )
 
 
 def _rehearse(args: argparse.Namespace) -> int:
@@ -234,7 +273,7 @@ def _rehearse(args: argparse.Namespace) -> int:
 
 RUN: Mapping[str, Callable[[argparse.Namespace], int]] = {
     "guard": _guard, "fetch": _fetch, "voices": _voices, "model": _model, "decide": _decide,
-    "rehearse": _rehearse, "gate": _gate, "scores": _scores,
+    "rehearse": _rehearse, "gate": _gate, "scores": _scores, "own": _own,
 }  # fmt: skip
 
 

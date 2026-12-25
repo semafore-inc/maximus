@@ -6,7 +6,6 @@ import argparse
 import asyncio
 import os
 import secrets
-import signal
 import sys
 from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import replace
@@ -25,9 +24,8 @@ from .cases import CASES, Case
 from .fake import FAKES, FakeModel
 from .hosted import KEY as HOSTED_KEY
 from .more_cases import FULL
+from .own import stoppable
 from .run import CaseResult, MakeModel, run_all
-
-KEY = "MAXIMUS_MODEL_KEY"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -97,24 +95,17 @@ async def _play_real(
 
 def _until_stopped(play: Coroutine[Any, Any, None]) -> bool:
     """Runs to the end, or until Ctrl+C or a closed terminal. Whether it got to the end."""
-
-    def stop(*_: object) -> None:
-        raise KeyboardInterrupt
-
-    before = {number: signal.signal(number, stop) for number in (signal.SIGTERM, signal.SIGHUP)}
-    try:
-        asyncio.run(play)
-    except KeyboardInterrupt:
-        print("bench: stopped early. What was measured so far is kept", file=sys.stderr)
-        return False
-    finally:
-        for number, handler in before.items():
-            signal.signal(number, handler)
+    with stoppable():
+        try:
+            asyncio.run(play)
+        except KeyboardInterrupt:
+            print("bench: stopped early. What was measured so far is kept", file=sys.stderr)
+            return False
     return True
 
 
 def _run_real(args: argparse.Namespace, cases: Sequence[Case]) -> dict[str, object]:
-    key = os.environ.get(KEY)
+    key = os.environ.get(more.KEY)
     facts = {k: getattr(args, k) or "" for k in ("model", "revision", "precision", "hardware")}
     setup.real({**facts, "server": "not asked yet"}, args.repeats, DEFAULT, cases)  # before anything is sent
     server = setup.ask_server(args.url, args.model, key)

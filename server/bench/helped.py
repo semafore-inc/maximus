@@ -14,7 +14,7 @@ from dataclasses import replace
 
 from maximus_server.conversation import Conversation, Message, Picture
 from maximus_server.lines import BadLine, parse_line
-from maximus_server.models import ActionModel, End
+from maximus_server.models import ActionModel, End, TakesPattern
 from maximus_server.prompt import CHECK_PROMPT, quoted
 
 from .world import STAKE_KEYS, App, State
@@ -70,9 +70,23 @@ class Names:
         return "\n".join((f"controls in picture {number}, some may be missing:", *lines))
 
 
+class NamesHeld(Names):
+    """The same for a model that can be held to a pattern."""
+
+    def stream_matching(
+        self, conversation: Conversation, *, max_tokens: int, pattern: str
+    ) -> AsyncGenerator[str | End, None]:
+        """See :class:`~maximus_server.models.TakesPattern`."""
+        return self._model.stream_matching(  # type: ignore[attr-defined, no-any-return]
+            self._told(conversation), max_tokens=max_tokens, pattern=pattern
+        )
+
+
 def knowing(model: ActionModel, app: App, frames: Mapping[int, State], share: float) -> ActionModel:
     """The model, with names when there are any."""
-    return Names(model, app, frames, share) if share else model
+    if not share:
+        return model
+    return (NamesHeld if isinstance(model, TakesPattern) else Names)(model, app, frames, share)
 
 
 class Pair:

@@ -85,3 +85,49 @@ def test_the_command_prints_it(tmp_path, capsys):
     file = journal(tmp_path / "a.jsonl", "a-model", [("0/c", "small", True, 0)], [("4/0/x", True)])
     assert main(["scores", str(file)]) == 0
     assert "a-model" in capsys.readouterr().out
+
+
+# ---- the same cases, before and after
+
+
+def outcomes(**cases):
+    return {name: [t == "+" for t in tries] for name, tries in cases.items()}
+
+
+def test_the_same_cases_are_compared_one_by_one():
+    old = outcomes(a="---", b="+++", c="+++", d="--+")
+    new = outcomes(a="+++", b="+++", c="++-", d="+++")
+    found = scores.paired(new, old)
+    assert (found.better, found.worse, found.same) == (("a", "d"), ("c",), 1)
+    assert found.gap == pytest.approx((3 + 2 - 1) / 12)
+    assert found.chance == pytest.approx(1.0)
+
+
+def test_many_better_and_none_worse_is_no_chance():
+    names = [f"c{n}" for n in range(8)]
+    found = scores.paired(outcomes(**dict.fromkeys(names, "+++")), outcomes(**dict.fromkeys(names, "---")))
+    assert found.chance == pytest.approx(2 / 256)
+    assert found.gap == 1
+
+
+def test_only_cases_that_both_played_are_compared():
+    found = scores.paired(outcomes(a="+", b="+"), outcomes(a="-", c="+"))
+    assert (found.better, found.same) == (("a",), 0)
+    with pytest.raises(ValueError, match="no case"):
+        scores.paired(outcomes(a="+"), outcomes(b="+"))
+
+
+def test_the_command_puts_an_earlier_run_beside_it(tmp_path, capsys):
+    before, after = tmp_path / "before.jsonl", tmp_path / "after.jsonl"
+
+    def cases(**tries):
+        return [(f"{n}/{c}", "small", t == "+", 0) for c, all_ in tries.items() for n, t in enumerate(all_)]
+
+    journal(before, "a", cases(x="--", y="+-"), [("4/0/l", True)])
+    journal(after, "b", cases(x="++", y="--"), [("4/0/l", True)])
+    assert main(["scores", str(after), "--against", str(before)]) == 0
+    said = capsys.readouterr().out
+    assert "## b, fp8, against a, fp8" in said
+    assert "| Success | 1 | 1 | 0 | +25.0 points | 100.0% |" in said
+    assert "Success, worse: `y`." in said
+    assert "Not played in the same way" not in said

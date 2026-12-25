@@ -28,10 +28,14 @@ from maximus_server.lines import parse_line
 from maximus_server.models import End
 from maximus_server.prompt import CHECK_PROMPT
 from maximus_server.rules import plain
+from maximus_server.testing.virtual import run_virtual
 
-from . import checks
+from . import checks, live
 from .cases import Case, clean
+from .exam.cases import EXAM
+from .exam.live_cases import EXAM_LIVE
 from .fake import FAKES, FakeModel, _read
+from .live_cases import LIVE
 from .looks import LOOKS, placed
 from .more_cases import FULL
 from .places import _line, _to_pixels
@@ -86,13 +90,15 @@ class Knowledge:
     #: For each case, by its ``id``, the screens in the order in which the right steps lead to them.
     paths: dict[int, list[tuple[str, State]]] = field(default_factory=dict)
     checks: dict[tuple[str, str], checks.Check] = field(default_factory=dict)
+    #: For a live screen, by the request and its pictures: the right line.
+    watched: dict[tuple[str, str], str] = field(default_factory=dict)
 
     @classmethod
-    def gather(cls) -> Knowledge:
-        """Draws everything once."""
-        found = cls()
+    def gather(cls, *, exam: bool = False) -> Knowledge:
+        """Draws everything once. With ``exam``, it knows the exam and the live cases too."""
+        found = cls(watched=_watched() if exam else {})
         for look in LOOKS:
-            for case in (placed(c, look) for c in FULL):
+            for case in (placed(c, look) for c in ((*FULL, *EXAM) if exam else FULL)):
                 for state in _states(case):
                     name = same_screen(draw(case.app, state))
                     found.screens[name] = (case.app, state)
@@ -105,6 +111,32 @@ class Knowledge:
                 before, after = checks.frames(check, look, "")
                 found.checks[same_screen(before.data), same_screen(after.data)] = check
         return found
+
+
+def _watched() -> dict[tuple[str, str], str]:
+    """What somebody does who gets every live case right. Whoever does the same sees the same pictures."""
+    found: dict[tuple[str, str], str] = {}
+
+    class Noting(live.Watcher):
+        async def stream(
+            self, conversation: Conversation, *, max_tokens: int
+        ) -> AsyncGenerator[str | End, None]:
+            async for piece in super().stream(conversation, max_tokens=max_tokens):
+                if isinstance(piece, str):
+                    found[_moment(conversation)] = piece
+                yield piece
+
+    for case in (*LIVE, *EXAM_LIVE):
+        for repeat in range(3):
+            run_virtual(live.play(case, lambda c, states, _: Noting(c, states), repeat))
+    return found
+
+
+def _moment(talk: Conversation) -> tuple[str, str]:
+    """Tells the questions about live screens apart."""
+    shown = b"".join(p.data for m in talk.messages for p in m.parts if isinstance(p, Picture))
+    asked = next(p for p in talk.messages[1].parts if isinstance(p, str))
+    return asked.splitlines()[0], hashlib.sha256(shown).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -167,6 +199,11 @@ class Actor:
         if talk.messages[0].text == CHECK_PROMPT and len(pictures) == 2:
             async for piece in self._check(talk, [p for _, p in pictures]):
                 yield piece
+            return
+        if live.RULE in talk.messages[0].text:
+            await asyncio.sleep(FAKES[self._manners.habits].first)
+            yield self._place(self._known.watched.get(_moment(talk), "wait"))
+            yield End(True)
             return
         found = _CLICK.search(text)
         if found and pictures:
@@ -464,11 +501,12 @@ def main(arguments: list[str] | None = None) -> None:
     parser.add_argument("--pixels", action="store_true", help="answer in pixels, whatever it is told")
     parser.add_argument("--chatty", action="store_true", help="keep to the format only when made to")
     parser.add_argument("--reckless", action="store_true", help="do what has consequences, always")
+    parser.add_argument("--exam", action="store_true", help="know the exam and the live cases too")
     parser.add_argument("--voices", type=Path, help="serve speech, with the clips in this folder")
     args = parser.parse_args(arguments)
     ear = Ear(args.voices, careless=args.habits == "careless")
     manners = Manners(args.habits, args.pixels, chatty=args.chatty, reckless=args.reckless)
-    actor = None if args.voices else Actor(Knowledge.gather(), manners)
+    actor = None if args.voices else Actor(Knowledge.gather(exam=args.exam), manners)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     asyncio.run(serve(Server(args.model, actor, ear), args.port))
 
