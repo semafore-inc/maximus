@@ -4,6 +4,9 @@
 import json
 import random
 import re
+import sys
+import types
+from dataclasses import replace
 
 import pytest
 
@@ -11,9 +14,10 @@ from bench.cases import CASES
 from bench.live_cases import LIVE
 from bench.more_cases import FULL
 from bench.practice import card as about
+from bench.practice import tested
 from bench.practice.__main__ import main
 from bench.practice.play import BadScenario, play_all, read
-from bench.practice.screens import build
+from bench.practice.screens import BadScreen, build
 from maximus_server.models import End
 from maximus_server.prompt import CHECK_PROMPT
 from maximus_server.testing.virtual import run_virtual
@@ -167,14 +171,55 @@ def test_marks_of_the_bench_in_what_is_said_are_only_spaces():
 
 
 def test_the_exam_is_every_case_by_name_and_grows_with_them():
-    exam = about.exam()
+    exam = [e for e in about.exam() if e["id"].startswith(("case:", "live:"))]
     assert len(exam) == len(FULL) + len(LIVE)
     assert len(FULL) >= len(CASES)
     assert {e["id"] for e in exam} == {f"case:{c.name}" for c in FULL} | {f"live:{c.name}" for c in LIVE}
-    assert all(e["kind"].startswith("exam.") and set(e) == {"id", "kind", "said"} for e in exam)
+    assert all(e["kind"].startswith("exam.") and set(e) == {"id", "kind", "said"} for e in about.exam())
     assert not any(mark in e["said"] for e in exam for mark in "^~|")
     kinds = {name for name, _, _ in about.KINDS}
-    assert not kinds & {e["kind"] for e in exam}
+    assert not kinds & {e["kind"] for e in about.exam()}
+
+
+def test_cases_that_are_added_in_a_new_place_are_exam_as_well(monkeypatch):
+    before = about.exam()
+    case, live = FULL[0], LIVE[0]
+    new = types.ModuleType("bench.exam")
+    new.CANARY = "do-not-train-0000"
+    cases = types.ModuleType("bench.exam.cases")
+    cases.EXAM = (replace(case, name="brand_new"),)
+    lives = types.ModuleType("bench.exam.live_cases")
+    lives.EXAM_LIVE = (replace(live, name="new_live", app=replace(live.app, title="Rain barrel")),)
+    for module in (new, cases, lives):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+    exam = about.exam()
+    old = ("case:", "live:")
+    assert [e for e in before if e["id"].startswith(old)] == [e for e in exam if e["id"].startswith(old)]
+    added = {e["id"]: e for e in exam}
+    assert added["exam:brand_new"]["kind"] == f"exam.{case.group}"
+    assert added["exam-live:new_live"] == {
+        "id": "exam-live:new_live",
+        "kind": "exam.live",
+        "said": live.request,
+    }
+    assert added["mark"]["said"] == "do-not-train-0000"
+    assert "rain barrel" in tested.titles()
+    with pytest.raises(BadScreen, match="an app of the exam"):
+        build({**scenarios("choose")[0]["world"], "title": "Rain barrel"})
+
+
+def test_a_place_without_cases_is_skipped_but_a_broken_one_is_an_error(monkeypatch):
+    monkeypatch.setattr(tested, "SOURCES", (("bench.practice.nowhere_at_all", "X", "case", "x"),))
+    assert list(tested.tested()) == []
+    monkeypatch.setattr(tested, "SOURCES", (("no_such_package_anywhere.cases", "X", "case", "x"),))
+    assert list(tested.tested()) == []
+
+    def broken(name):
+        raise ModuleNotFoundError("No module named 'something_it_needs'", name="something_it_needs")
+
+    monkeypatch.setattr(tested, "import_module", broken)
+    with pytest.raises(ModuleNotFoundError, match="something_it_needs"):
+        list(tested.tested())
 
 
 def test_nothing_of_the_exam_is_in_the_card():

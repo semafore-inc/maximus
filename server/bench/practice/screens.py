@@ -34,9 +34,8 @@ from typing import Any
 
 from maximus_server.messages import Action
 
-from ..live_cases import LIVE
-from ..more_cases import FULL
 from ..world import App, Item, Look, State
+from .tested import titles
 
 ROLES = ("button", "checkbox", "row", "field")
 EFFECTS = ("choose", "toggle", "type", "set", "add")
@@ -115,7 +114,7 @@ class Screen:
 
 def exam_titles() -> frozenset[str]:
     """The names of the apps the model is tested on. A practice screen may not take one."""
-    return frozenset({case.app.title.lower() for case in FULL} | {live.app.title.lower() for live in LIVE})
+    return titles()
 
 
 def _text(value: object, what: str, most: int) -> str:

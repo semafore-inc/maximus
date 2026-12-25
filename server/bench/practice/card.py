@@ -4,8 +4,8 @@ The card describes the made-up screens a scenario may bring, the steps a model c
 request worth practising. It also carries templates: scenarios with places to fill, on apps that exist nowhere
 else, so that scenarios can be made without any model.
 
-The exam is every case of the bench and every live case, by name, group and words. It is a list that grows
-with them. It is never part of the card.
+The exam is everything the model is tested on (:mod:`bench.practice.tested`), by name, group and words. It
+is a list that grows with the bench. It is never part of the card.
 """
 
 from __future__ import annotations
@@ -13,11 +13,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from ..cases import clean
-from ..live_cases import LIVE
-from ..more_cases import FULL
 from .play import ASK, SCENARIO
 from .screens import EFFECTS, MAX_CONTROLS, MAX_LABEL, MAX_TEXTS, ROLES, STAKE_WORDS
+from .tested import mark, tested
 
 CARD = "semafore.world-card/1"
 APP = "maximus-practice"
@@ -419,17 +417,14 @@ def card() -> dict[str, Any]:
 
 
 def exam() -> list[dict[str, str]]:
-    """What the model is tested on: only the name, the group and the words. Never practice."""
-    cases = [
-        {
-            "id": f"case:{case.name}",
-            "kind": f"exam.{case.group or 'other'}",
-            "said": " ".join(clean(" ".join(case.speech)).replace("|", " ").split()),
-        }
-        for case in FULL
-    ]
-    live = [{"id": f"live:{case.name}", "kind": "exam.live", "said": case.request} for case in LIVE]
-    return [*cases, *live]
+    """What the model is tested on: only the name, the group and the words. Never practice.
+
+    Where the bench marks its exam with a text, the list carries it too, as an entry of its own, so that a
+    file made from this list is left out by whoever collects training data.
+    """
+    listed = [{"id": t.id, "kind": f"exam.{t.group}", "said": t.said} for t in tested()]
+    marked = mark()
+    return [*listed, {"id": "mark", "kind": "exam.mark", "said": marked}] if marked else listed
 
 
 __all__ = ["APP", "CARD", "KINDS", "SCENARIO", "TOYS", "card", "exam", "screen"]

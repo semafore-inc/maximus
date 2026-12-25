@@ -1,7 +1,7 @@
 # Practice scenarios
 
-The cases in `bench/cases.py`, `bench/more_cases.py` and `bench/live_cases.py` are the exam. A model that has
-practised on them proves nothing by passing them. This folder is for practice that stays away from the exam:
+The cases of the bench are what a model is tested on. A model that has practised on them proves nothing by
+passing them. This folder is for practice that stays away from the exam:
 scenarios on other made-up screens, played in the same session, by the same device and judged by the same
 counts.
 
@@ -18,7 +18,7 @@ python -m bench.practice play --scenarios scenarios.jsonl --player solution --ou
 | Command | What it writes |
 |---|---|
 | `card` | What a scenario for this app may hold: the screen format, the steps, the kinds of request, and templates on made-up apps (`semafore.world-card/1`). |
-| `exam` | Every case of the bench and every live case: its name, its group and the words that are said. A list, so it grows when cases are added. It is there so that practice can be kept away from it, and it is never part of the card. |
+| `exam` | Everything the model is tested on: the name, the group and the words of each case. It is one list ([`tested.py`](tested.py)) over every place the bench keeps test cases, so it grows when cases are added. It is there so that practice can be kept away from it, and it is never part of the card. |
 | `play` | One trace for each scenario (`semafore.trace/1`), one JSON object per line. |
 
 ## A scenario
