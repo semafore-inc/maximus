@@ -1,0 +1,90 @@
+name: server
+
+on:
+  push:
+    branches: [main]
+    paths: ["server/**", "contract/**", ".github/workflows/server.yml"]
+  pull_request:
+    paths: ["server/**", "contract/**", ".github/workflows/server.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: server
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install --require-hashes -r requirements-dev.lock
+      - run: pip install --no-deps -e .
+      - run: ruff check . && ruff format --check .
+      - run: mypy
+      - run: pytest -n 4 --cov -rs
+      # The released semafore has no live speech, so its tests are skipped. Nobody may miss that, and once a newer
+      # release is out, this fails until the lock files name it.
+      - name: Say whether live speech was tested
+        run: |
+          if python -c "import sys; from maximus_server import newer; sys.exit(not newer.HAS_LIVE_SPEECH)"; then
+            echo "Live speech was tested." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          used=$(python -c "from importlib.metadata import version; print(version('semafore'))")
+          newest=$(pip index versions semafore 2>/dev/null | sed -n '1s/.*(\(.*\)).*/\1/p' || true)
+          if [ -n "$newest" ] && [ "$newest" != "$used" ]; then
+            echo "::error::semafore $newest is out, and live speech is still untested with $used. Raise the lock files."
+            exit 1
+          fi
+          echo "::warning::LIVE SPEECH IS NOT TESTED: semafore $used does not have it, and its tests were skipped."
+          echo "**Live speech is not tested:** semafore $used does not have it." >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare the fake models
+        run: |
+          for fake in good slow careless; do
+            python -m bench run --fake "$fake" --out "bench/results/$fake.json" 2>/dev/null &
+          done
+          wait
+          python -m bench compare bench/results/*.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -t maximus-server .
+      - name: It does not start without a token
+        run: |
+          code=0; docker run --rm maximus-server --demo || code=$?
+          test "$code" = 2
+      - name: Start it with a read-only disk
+        run: |
+          token=$(openssl rand -hex 32)
+          docker run -d --name server --read-only --cap-drop ALL -p 127.0.0.1:8765:8765 \
+            -e MAXIMUS_TOKEN="$token" maximus-server --demo
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8765/health
+          open() {
+            curl -s -o /dev/null -w "%{http_code}" --max-time 3 --http1.1 -H "Connection: Upgrade" \
+              -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" \
+              -H "Sec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==" "$@" http://127.0.0.1:8765/agent || true
+          }
+          test "$(open)" = 401
+          test "$(open -H "Authorization: Bearer $token")" = 101
+          if docker logs server 2>&1 | grep -F "$token"; then exit 1; fi

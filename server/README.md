@@ -1,0 +1,224 @@
+# Maximus server
+
+The live half of Maximus. It takes in words, typed text, pictures of the screen and results, and proposes the next step
+while the person is still speaking. It decides nothing about safety: the core on the person's computer does that.
+
+> **Status: early.** It works with made-up speech and stand-in models. It has not run with a real action model yet.
+
+## Try it without a GPU
+
+You need Python 3.11 or newer.
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e .
+.venv/bin/maximus-server --demo
+```
+
+The server then waits at `ws://127.0.0.1:8765/agent`, which only this computer can reach. With `--demo`, a stand-in points at the middle of the screen and
+shows what it heard. It never clicks or types.
+
+To test another part of Maximus against this server, choose the answers yourself. This needs no GPU either:
+
+```python
+import semafore as sf
+
+from maximus_server.app import build_agent
+from maximus_server.models.scripted import ScriptedModel
+
+steps = ScriptedModel(['click 500 300 button "Bar"\ndone "It is a bar chart now."'])
+agent = build_agent(steps, check_model=ScriptedModel(then="yes a1\nyes goal"))
+sf.run(agent, port=8765)
+```
+
+To use a real model and to run it for yourself, read [SELF_HOSTING.md](SELF_HOSTING.md).
+
+## Speech from the microphone
+
+Words can come from the device, as `maximus.words`. Or the server listens to the microphone itself. For that it needs a
+speech recogniser that you run, and its address in `MAXIMUS_SPEECH_URL`:
+[SELF_HOSTING.md](SELF_HOSTING.md#speech-from-the-microphone) says how. Without one, `maximus.ready` tells the app that
+there is no voice.
+
+**Live words need a newer semafore than the released 0.1.1.** With 0.1.1 the server starts without voice, and its log
+says why.
+
+The first recogniser is a streaming model behind vLLM's `/v1/realtime`. To add another provider, write a class with a
+name, a sample rate and one method, `hear`, and add it to `PROVIDERS` in
+[`recognisers/`](src/maximus_server/recognisers/__init__.py). In your own program, any
+`sf.models.StreamingTranscriber` works too:
+
+```python
+from maximus_server.speech import LiveSpeech
+
+agent = build_agent(model, speech=LiveSpeech(my_transcriber))
+```
+
+**CI does not test live speech yet,** because it runs with 0.1.1: the tests for it are skipped there, and each run says
+so. Once a newer semafore is out, CI fails until it is used.
+
+With 0.1.1, `FinishedSpeech` gives the text of a sentence once the person has stopped speaking. Nothing starts early then.
+
+Sound can stop in the middle of a sentence, for example when the connection is lost. If the
+recogniser vouches for every word on both sides of a `gap`, both parts are one sentence. Otherwise nobody knows what was
+said in between, so the server asks the person to say it again, and nothing is done until then. Words that come before that
+question, or sooner than three seconds after it, may be the rest of the sentence: "do not", a gap, "delete the files".
+Nothing is done with them either, and the server asks once more. Later ones count as the answer, and as a request of their
+own: the model is given only those, and no word from before the cut. Whoever repeats the whole sentence at once is heard,
+too: if the words begin with everything that is known of it, and that is at least three words, they are no rest of it. Any
+other quick answer has to be said twice.
+Timing alone cannot tell an answer from somebody who simply goes on, so the question on the device before a risky step
+matters here too.
+
+A "do not" at the very end of the words that were cut off is kept for the next spoken words, even after Stop, "never mind" or
+`clear_memory`. If those were for somebody else, it is kept once more. No other word outlives them.
+
+## How it works
+
+```
+words, typed text ----> hearing ---+
+pointer, pictures ----> seeing ----+--> briefing --> action model --> lines --> gate --> device
+results ------------------------- -+                                                      |
+                                   +<------------ check: before and after <----------------+
+```
+
+| Part | Its job |
+|---|---|
+| [`app.py`](src/maximus_server/app.py) | Connects sessions to [semafore-sdk](https://github.com/semafore-inc/semafore-sdk) and continues them after a lost connection |
+| [`door.py`](src/maximus_server/door.py) | Lets in only those who know the token |
+| [`guests.py`](src/maximus_server/guests.py) | The secret names of the sessions that came in through the door. No others are served |
+| [`way_out.py`](src/maximus_server/way_out.py) | The one place that every step and every task message passes before it is sent |
+| [`session.py`](src/maximus_server/session.py), [`work.py`](src/maximus_server/work.py), [`state.py`](src/maximus_server/state.py) | The live loop, and what it remembers |
+| [`proof.py`](src/maximus_server/proof.py) | What a result means, when to check, and how a request ends |
+| [`hearing.py`](src/maximus_server/hearing.py) | Tells more detail from a correction, giving up and side conversation |
+| [`asking.py`](src/maximus_server/asking.py), [`noises.py`](src/maximus_server/noises.py) | Whether words ask for something by themselves, and which sounds are known to be none |
+| [`seeing.py`](src/maximus_server/seeing.py) | Matches "this one" to the picture and the pointer at the moment the word was spoken |
+| [`leftovers.py`](src/maximus_server/leftovers.py) | Tells speech from before a Stop, whose words can come after it |
+| [`pictures.py`](src/maximus_server/pictures.py) | Puts pictures together of which the device sends only the changed areas. Needs a newer semafore than 0.1.1 |
+| [`asks.py`](src/maximus_server/asks.py), [`announcer.py`](src/maximus_server/announcer.py) | Answer every numbered request in time |
+| [`briefing.py`](src/maximus_server/briefing.py), [`conversation.py`](src/maximus_server/conversation.py) | Tell the model only what is new, and never change what it was told |
+| [`lines.py`](src/maximus_server/lines.py) | Reads the model's answer. See [LINE_FORMAT.md](LINE_FORMAT.md) |
+| [`gate.py`](src/maximus_server/gate.py), [`rules.py`](src/maximus_server/rules.py), [`refusals.py`](src/maximus_server/refusals.py), [`phrases.py`](src/maximus_server/phrases.py) | Hold back or block a proposal, such as closing a window after "don't close it" |
+| [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after, also when no step ran. Only a line with the exact label of a question counts |
+| [`shorten.py`](src/maximus_server/shorten.py) | Prepares a shorter conversation in a quiet moment |
+| [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, and a scripted model |
+| [`recognisers/`](src/maximus_server/recognisers) | The interface for a speech recogniser that you run, and a client for vLLM |
+| [`speech.py`](src/maximus_server/speech.py), [`joining.py`](src/maximus_server/joining.py) | The interface for speech to text, and one sentence made from its pieces |
+| [`newer.py`](src/maximus_server/newer.py) | What only a newer semafore than 0.1.1 can do |
+| [`bench/`](bench) | [Compares action models](bench/README.md) |
+
+Messages between the server and the device follow the [contract](../contract/README.md).
+
+### Choices worth knowing
+
+- **Fast rules first, then the model.** Simple rules see every partial word, so "no, a bar chart" stops old work at once.
+  The model has the last word on meaning, but not on a "don't": see the next two points.
+- **Words that may stop or limit the work hold every step.** "Wait", "please stop", "only the first one" or "don't" hold
+  what is being written and what is waiting, from the first partial word on. Only the model that has read them, or what
+  the person says next, lets it go on. No timer does, and no list of side-talk phrases. The word list may only add
+  caution.
+- **Only the person takes back a "no".** After a refusal on the device, or a "don't", the model cannot propose that
+  step again, whatever it answers. The person has to name the step again, or say yes to a question about it. A yes to
+  another question does not count, and neither do words that were for somebody else. "Should I try again?" names no step,
+  so a yes to it is about the one that was just turned down, or that may have run, and only if no other went out since.
+  That "no" also counts in later
+  requests, until the person asks for it or uses `clear_memory`. A plain "no" refuses what the question offered, "don't
+  press the blue button" refuses that button, and what was given up with "never mind" or Stop has to be asked for
+  again. A key such as Return is free again in the next request. The quick rules for this read English word by word.
+  They block too much rather than too little, and are only a backstop behind the model and the question on the device.
+- **Where the words do not settle it, the model decides, with a second look.** In "don't save, just close it", "save" is
+  refused, but "close" may be wanted. The first such step is held, the model is told to read the words again, and only
+  what it writes again in its next answer is sent. "Don't open it and delete it" refuses both.
+- **Half a sentence never becomes a whole one.** If the end does not come, because of a lost connection, a gap, silence or
+  an empty end, the server asks for it again. That request gets only `asking` or `failed`, and earlier work gets no step
+  either until the person has finished saying something new that itself asks for something: at least two words that are not
+  fillers, or one from a short list of commands, such as "undo". For writing without spaces, the length counts. Nobody can
+  list every noise, so everything else keeps the hold, in any language: "Ähm", "yes", "thanks", a name, or what
+  recognisers make up in a silence. The server then says once more that it did not hear all of it. The price is that a
+  short answer sometimes has to be said again as a sentence. What follows "don't" or "stop" asks for nothing either, so
+  "stop sharing" waits too, while "click stop sharing" does not. Words that may stop the work still count at once. One place
+  checks this for everything that is sent. What an unfinished sentence named, such as deleting, has to be asked for again.
+- **Half a text is not completed twice.** While no picture is newer than the end of the typing, new words wait for one, for up
+  to a second. A new answer that begins with a `type` into the same field is not sent before a picture shows the last one, for up
+  to three seconds, and nor is what follows it. In one answer, the model may type into a field as often as it likes.
+- **Nobody answers "Please say it again".** After 30 seconds, a request that was only that sentence ends as `failed`, so that the
+  screen is not sent any longer. Never earlier. A request that was heard to its end before goes on waiting.
+- **A sentence that was cut never becomes a request again.** Once new words let the work go on, they are all that the model
+  is given. The cut sentence is taken out of what it knows, with all that it made of it. The same holds once the question
+  has run out, and after "never mind" or Stop. The model is only told that an earlier sentence was lost, and that nothing may
+  be done because of it. What was really done stays. So it does no harm if words that say no in a language without a list let
+  the work go on: "ne fais pas ça" has nothing before it that could be carried out. "And click General" has to be said again
+  in full, too. Only if the device itself sends the rest of the same utterance is the sentence whole after all.
+- **Side talk covers only what the model has read.** If the sentence goes on, or gets a "wait", it is read again as a
+  whole.
+- **Some steps wait for the end of the sentence,** such as sending, closing or deleting, and everything that presses
+  Return or Space.
+- **A step is never repeated on a guess.** If it may have run, the server looks at a newer picture first. If that does not
+  help, the person can say "again". The same click twice in one answer is sent once, and the model has to look before the
+  second one.
+- **Words without an open number start nothing.** The device would refuse what comes of them, for example when a sentence
+  goes on after Stop. The server asks the person to say it again.
+- **`done` needs proof.** It is said only after the person has finished, and only when a picture taken after the last
+  step shows it. Pictures that were on their way before the step ended do not count. If no step ran, the check looks at
+  the screen as it was and as it is now, and at what the person was told. If a step of that answer was not sent, or a
+  newer one was, its `done` does not count. Copying and the like change nothing on the
+  screen. The request then ends once, and the reply names the step and says that the screen shows no change. Such a step
+  is not sent a second time. If the check cannot confirm it, or does not answer, the request ends as
+  `failed`.
+- **New speech gets `listening` at once,** before its first word, the model or a picture. After a silence the device shows
+  no screen until the server has said something. It claims nothing: words are not shown, and can still be `ignored`, as a
+  noise is. Words whose end was lost get
+  none.
+- **No text holds up the others.** All sessions share one event loop, so what is said is read in a time that grows with
+  its length only: a few milliseconds for 300 words. A request may have 16,000 characters. With more it ends as `failed`
+  and says so, because leaving out a part could leave out a "don't".
+- **Nobody waits for ever.** A finished request gets an answer within seconds, even if the model is slow or unsure. If the
+  model breaks or falls silent, the request ends as `failed`. While
+  a request is open, the server says every 15 seconds that it is still there.
+
+### What it does not do yet
+
+- **"This one" with speech from the microphone.** semafore counts the time of a word from the start of the sound, and
+  nothing ties that to the clock of the pictures and the pointer. It works with `maximus.words`.
+- **A real speech model.** The client for vLLM was written from the source of vLLM 0.35.0 and tested against a made-up
+  server that follows it. No real model has recognised anything yet.
+- **Other languages.** The quick rules know English only. In another language the model alone decides.
+- **More than one picture a second with semafore 0.1.1.** It accepts no more, and no picture above 256 KiB. A newer one
+  takes 4 a second, of 1 MiB at most. The device reads the limits when it connects.
+- **Only the changed areas of a picture with semafore 0.1.1.** The device then sends whole pictures. A newer one also
+  takes just the areas, and tells the device so when it connects. The model always gets the whole screen.
+
+## Privacy
+
+Pictures, sound, words and typed text stay in memory. Nothing is written to disk, and logs hold only counts and reasons.
+`clear_memory` forgets the conversation at once. Sessions that lost their connection are kept for two minutes, 50 at
+most. The model server is a separate program: [SELF_HOSTING.md](SELF_HOSTING.md) says how to keep it from logging what
+it is sent.
+
+## Work on it
+
+```bash
+.venv/bin/pip install --require-hashes -r requirements-dev.lock
+.venv/bin/pip install --no-deps -e .
+.venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy
+.venv/bin/pytest -n 4 --cov
+```
+
+The tests in `tests/test_live_speech.py` that need a newer semafore are skipped with 0.1.1, and say so. With any other
+release they fail instead. The last two in `tests/test_pictures.py` are skipped when semafore takes no changed areas.
+
+`tests/test_random_sessions.py` plays two thousand made-up sessions with an erratic model and an erratic device, and checks
+what must hold in all of them.
+
+Most tests run on a clock that jumps ahead, so they are quick and give the same result every time. The ones in
+`tests/test_end_to_end.py` use the real runtime over a real connection.
+
+After you change the dependencies in `pyproject.toml`, write both lock files again:
+
+```bash
+uv pip compile pyproject.toml --universal --generate-hashes --python-version 3.11 --no-header -o requirements.lock
+```
+
+```bash
+uv pip compile pyproject.toml --extra dev --extra bench --universal --generate-hashes --python-version 3.11 --no-header -o requirements-dev.lock
+```
