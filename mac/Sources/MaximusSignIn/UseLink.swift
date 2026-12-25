@@ -40,9 +40,13 @@ import MaximusLink
     }
 
     public func disconnect() {
+        leave()
+        inner.disconnect()
+    }
+
+    private func leave() {
         turn += 1
         (isJoined, isUp, isRefused, needed) = (false, false, false, .nothing)
-        inner.disconnect()
     }
 
     public func need(_ need: Need) {
@@ -72,6 +76,16 @@ import MaximusLink
         }
     }
 
+    /// The person turned the live view on or off, or paused it.
+    public func stay(isLive: Bool) {
+        guard isLive != staying.isLive, onEvent != nil else { return }
+        staying.isLive = isLive
+        if isLive, !isJoined, staying.answer(needed, lastUse: nil) == .yes { return join() }
+        // What was used until now counts from now.
+        lastUse = clock.nowMs
+        watch()
+    }
+
     private func join() {
         if !isJoined, entry.obstacle != nil { return sayWhy() }
         (isJoined, isRefused) = (true, false)
@@ -88,11 +102,12 @@ import MaximusLink
         }
     }
 
-    private func rest() {
+    public func rest() {
         isEnding = true
         defer { isEnding = false }
         let wasUp = isUp
-        disconnect()
+        leave()
+        inner.rest()
         if wasUp { entry.rested() }
         tell(.resting)
     }
@@ -130,4 +145,5 @@ import MaximusLink
     public func send(_ frame: CapturedFrame) { inner.send(frame) }
     public func send(samples: [Float]) { inner.send(samples: samples) }
     public func drop(_ why: Dropping) { inner.drop(why) }
+    public func pace(_ rate: Int?) { inner.pace(rate) }
 }

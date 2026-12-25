@@ -47,21 +47,25 @@ public final class InputRunner: @unchecked Sendable {
 
     /// `isStillRight` is asked just before the first step, off the main thread. `mayGoOn` is asked before every later
     /// one that presses, types, scrolls or drops, because the focus or a window can change half way. `last` comes after the final
-    /// step, and like a step it never happens once `cut` has returned.
+    /// step, and like a step it never happens once `cut` has returned. `done` also gets the time from which a picture can show
+    /// all that the steps did.
     func run(
         _ steps: [InputStep], if isStillRight: @escaping @Sendable () -> Bool,
         while mayGoOn: @escaping @Sendable (InputStep) -> Bool = { _ in true }, retreat: Retreat = Retreat(),
         last: @escaping @Sendable () -> Void = {},
-        done: @escaping @Sendable (InputRunner.End) -> Void
+        done: @escaping @Sendable (InputRunner.End, UInt64) -> Void
     ) {
         let started = lock.withLock { round }
         let isDrag = steps.contains { if case .drag = $0 { true } else { false } }
         queue.async { [self] in
-            guard isStillRight() else { return done(.changed) }
+            guard isStillRight() else { return done(.changed, SystemClock.now) }
             let start = steps.lazy.compactMap { if case .press(_, let point, _) = $0 { point } else { nil } }.first
             let away = start.map(retreat.away) ?? .zero
             lock.withLock { if round == started { (self.retreat, self.away) = (retreat, away) } }
             var sent = 0
+            // An app reacts when a key goes down, and may be done before it comes up.
+            var keyAt: UInt64?
+            func end(_ end: End) { done(end, keyAt ?? SystemClock.now) }
             for step in steps {
                 if case .wait(let ms) = step {
                     usleep(UInt32(ms) * 1000)
@@ -69,16 +73,18 @@ public final class InputRunner: @unchecked Sendable {
                 }
                 if sent > 0, step.doesSomething(inDrag: isDrag), !mayGoOn(step) {
                     cut(only: started)
-                    return done(.cut(partial: true))
+                    return end(.cut(partial: true))
                 }
+                let now = SystemClock.now
                 if send(step, started, isDrag) {
                     sent += 1
+                    if step.isKeyPress { keyAt = now }
                 } else {
-                    return done(.cut(partial: sent > 0))
+                    return end(.cut(partial: sent > 0))
                 }
             }
             lock.withLock { if round == started { last() } }
-            done(.finished)
+            end(.finished)
         }
     }
 
@@ -145,6 +151,14 @@ extension InputStep {
         switch self {
         case .text, .keyDown, .press, .scroll: true
         case .release: isDrag
+        default: false
+        }
+    }
+
+    /// Presses a key, also for text.
+    var isKeyPress: Bool {
+        switch self {
+        case .text, .keyDown: true
         default: false
         }
     }

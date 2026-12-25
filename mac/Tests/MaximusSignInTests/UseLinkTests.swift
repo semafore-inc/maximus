@@ -17,6 +17,8 @@ import os
         onEvent?(.link(.connecting))
         onEvent?(.connection(up: false))
     }
+    var paces: [Int?] = []
+    func pace(_ rate: Int?) { paces.append(rate) }
     func disconnect() { disconnects += 1 }
     func send(track: String, payload: JSONValue) { sent.append(payload["text"]?.string ?? payload["event"]?.string ?? track) }
     func send(_ frame: CapturedFrame) {}
@@ -53,13 +55,23 @@ private final class Door: ServerEntry {
     private let door = Door()
     private let microphone = FakeMicrophone()
     private let session: Session
+    private let link: UseLink
+
+    /// The real one, until a test breaks it.
+    private final class FailingCore: Core {
+        private let core = RustCore()
+        var fails = false
+        func handle(_ eventJSON: String, nowMs: UInt64) -> String { fails ? "not json" : core.handle(eventJSON, nowMs: nowMs) }
+    }
+    private let core = FailingCore()
 
     init() { self.init(isLive: false) }
     private init(isLive: Bool) {
         let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+        link = UseLink(inner, entry: door, staying: Staying(isLive: isLive, quietMs: 300_000), clock: clock)
         session = Session(
-            core: RustCore(), screen: FakeScreen(), microphone: microphone, targets: computer, input: computer,
-            link: UseLink(inner, entry: door, staying: Staying(isLive: isLive, quietMs: 300_000), clock: clock), clock: clock, destination: "test")
+            core: core, screen: FakeScreen(), microphone: microphone, targets: computer, input: computer,
+            link: link, clock: clock, destination: "test")
     }
     private func pass(seconds: UInt64) { clock.advance(by: seconds * 1000) }
     private func oneTask() {
@@ -197,6 +209,50 @@ private final class Door: ServerEntry {
         #expect(inner.connects == (isLive ? 2 : 1))
     }
 
+    /// The same words as with a server that stays connected.
+    @Test func aLockSaysWhyTheMicrophoneIsOff() {
+        session.connect()
+        session.setMicrophone(on: true)
+        inner.comeUp()
+        session.screen(isAway: true)
+        #expect(session.microphone == .off)
+        #expect(session.problem == "The screen was locked or went to sleep, so the microphone is off. Press Talk to go on.")
+    }
+
+    /// What ended while the screen was locked is told on the next connection, and nothing goes to one that is ending.
+    @Test func theServerHearsLaterThatALockStoppedTheTask() throws {
+        let test = UseLinkTests(isLive: true)
+        let (session, inner) = (test.session, test.inner)
+        session.connect()
+        inner.comeUp()
+        session.submit("Make it a bar chart")
+        inner.task("working")
+        let bar = try #require(PracticeWorld.find("Bar"))
+        inner.onEvent?(.action([
+            "v": 1, "epoch": 1, "task": "t1", "rev": 1, "id": "a", "frame": 1, "display": 1, "ask": 1, "kind": "click",
+            "x": .number(bar.centre.x), "y": .number(bar.centre.y), "target": Target(label: bar.label, role: bar.role).json,
+        ]))
+        let before = inner.sent.count
+        session.screen(isAway: true)
+        #expect(inner.sent.count == before, "\(inner.sent.dropFirst(before)) would be lost")
+        test.pass(seconds: 1000)
+        session.screen(isAway: false)
+        inner.comeUp()
+        let later = inner.sent.dropFirst(before)
+        #expect(later.first == "maximus.hello" && later.contains("maximus.result") && later.contains("stop"), "\(later)")
+    }
+
+    @Test func aFailedCoreIsNeverConnectedAgain() {
+        let test = UseLinkTests(isLive: true)
+        test.session.connect()
+        test.inner.comeUp()
+        test.core.fails = true
+        test.session.escape()
+        test.session.screen(isAway: true)
+        test.session.screen(isAway: false)
+        #expect(test.session.hasFailed && test.inner.connects == 1)
+    }
+
     @Test func withTheLiveScreenItStaysConnected() {
         let test = UseLinkTests(isLive: true)
         test.session.connect()
@@ -206,6 +262,34 @@ private final class Door: ServerEntry {
         test.oneTask()
         test.pass(seconds: 100_000)
         #expect(test.inner.connects == 1 && test.inner.disconnects == 0)
+    }
+
+    /// The time of a session is counted, so a pause does not keep one open. It comes back when the person goes on.
+    @Test func turningItOffAndOnCountsAtOnce() {
+        session.connect()
+        #expect(inner.connects == 0)
+        link.stay(isLive: true)
+        #expect(inner.connects == 1)
+        inner.comeUp()
+        pass(seconds: 100_000)
+        #expect(inner.disconnects == 0)
+        link.stay(isLive: false)
+        pass(seconds: 299)
+        #expect(inner.disconnects == 0, "a request may follow")
+        pass(seconds: 2)
+        #expect(inner.disconnects == 1 && session.linkState == .resting)
+        link.stay(isLive: false)
+        session.screen(isAway: true)
+        link.stay(isLive: true)
+        #expect(inner.connects == 1, "nobody can see it")
+        session.screen(isAway: false)
+        #expect(inner.connects == 2)
+    }
+
+    @Test func thePaceIsHandedOn() {
+        link.pace(5)
+        link.pace(nil)
+        #expect(inner.paces == [5, nil])
     }
 
     // MARK: When it does not work

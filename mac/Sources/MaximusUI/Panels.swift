@@ -17,6 +17,8 @@ public final class OwnPanel: NSPanel {
         hasShadow = false
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
+        // "Hide Others" in another app would take away the words that the screen is sent, and Stop with them.
+        canHide = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         let host = NSHostingView(rootView: content)
         host.sizingOptions = fitsContent ? [.intrinsicContentSize] : []
@@ -82,9 +84,12 @@ public final class WatchOnlyWindow: NSWindow {
     private let model: AppModel
     private var observers: [Any] = []
     private var dragged = false
+    private let isSeen: (NSWindow) -> Bool
 
-    public init(model: AppModel) {
+    /// - Parameter isSeen: whether any of the window is on a screen. Tests answer for themselves.
+    public init(model: AppModel, isSeen: @escaping (NSWindow) -> Bool = { $0.isVisible && $0.occlusionState.contains(.visible) }) {
         self.model = model
+        self.isSeen = isSeen
         panel = OwnPanel(content: BarRoot(model: model))
         panel.title = "Maximus"
         // Above the drawings, so nothing the server draws can cover a question.
@@ -106,6 +111,10 @@ public final class WatchOnlyWindow: NSWindow {
             centre.addObserver(
                 forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
             ) { [weak self] _ in MainActor.assumeIsolated { self?.settle() } },
+            // Whatever took it away, or brought it back.
+            centre.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: panel, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.look() }
+            },
         ]
     }
 
@@ -116,6 +125,9 @@ public final class WatchOnlyWindow: NSWindow {
     }
 
     public func hide() { panel.orderOut(nil) }
+
+    /// Whether anybody can see the bar decides whether pictures may leave.
+    public func look() { model.bar(isShown: isSeen(panel)) }
 
     /// The bar grows downwards, so its top stays where it is.
     public func fit() {
@@ -159,7 +171,12 @@ public final class WatchOnlyWindow: NSWindow {
 
 struct BarRoot: View {
     let model: AppModel
-    var body: some View { BarView(model: model).textSize(model.settings.textSize) }
+    var body: some View {
+        Group {
+            if model.isMinimised, model.needsStrip { SendingStrip(model: model) } else { BarView(model: model) }
+        }
+        .textSize(model.settings.textSize)
+    }
 }
 
 struct OverlayRoot: View {

@@ -53,6 +53,13 @@ import SwiftUI
             host.account = .pretend(problem: ServiceProblem.notInvited.words)
         }, then: { model, _ in model.choice = .semafore }),
         scene("hidden-apps", .hiddenApps),
+        scene("view", .view, prepare: { host, _ in host.settings.destination = .server(address: "maximus.example.com") }),
+        scene("view-hosted", .view, prepare: { host, _ in
+            host.account = .pretend(.signedIn)
+            host.settings.destination = .semafore
+        }),
+        scene("view-request", .view, then: { model, _ in model.looksAlways = false }),
+        scene("view-question", .view, prepare: { host, _ in host.settings.finishedSetup = true }, then: { model, _ in model.askAboutView() }),
         scene("first-task-ready", .firstTask, prepare: { host, _ in host.canConnect = false }),
         scene("first-task-server-not-saved", .server, then: { model, _ in
             model.choice = .mine

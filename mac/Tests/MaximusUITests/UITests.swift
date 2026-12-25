@@ -241,7 +241,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         Snapshots(folder: folder).renderAll()
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        #expect(files.count == 2 * (Snapshots.moments.count + 12 + 3 + Snapshots.accounts.count + Snapshots.practiceMoments.count))
+        #expect(files.count == 2 * (Snapshots.moments.count + 16 + 3 + Snapshots.accounts.count + Snapshots.practiceMoments.count))
         let different = try Set(files.map { try Data(contentsOf: $0) })
         #expect(different.count == files.count, "every state looks different")
     }

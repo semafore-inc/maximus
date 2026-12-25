@@ -23,7 +23,7 @@ import SwiftUI
         activation = activation ?? NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { _ = self?.openForLoss() } }
-        guard makeModel().isUnfinished else { return openForLoss() }
+        guard makeModel().isUnfinished else { return openForLoss() || openForQuestion() }
         show()
         return true
     }
@@ -37,6 +37,13 @@ import SwiftUI
     private func openForLoss() -> Bool {
         guard window == nil, let lost = makeModel().lost() else { return false }
         makeModel().go(to: SetupStep(lost))
+        show()
+        return true
+    }
+
+    private func openForQuestion() -> Bool {
+        guard window == nil, makeModel().hasQuestion else { return false }
+        makeModel().askAboutView()
         show()
         return true
     }

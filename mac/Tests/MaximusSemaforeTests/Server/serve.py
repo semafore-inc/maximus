@@ -39,6 +39,8 @@ class Told(ScriptedModel):
 HAS_AREAS = getattr(newer, "HAS_AREAS", False) and given.get("areas", True)
 #: Whether this server says if it can hear.
 SAYS_VOICE = "voice" in inspect.signature(messages.ready_message).parameters
+#: Whether this server knows the live view.
+HAS_LIVE_VIEW = hasattr(LiveSession, "view") and "rate" in inspect.signature(messages.ready_message).parameters
 take = LiveSession.picture
 #: By the number of a picture: how many areas it came with, and how many ms it took to put it together.
 came = {}
@@ -95,6 +97,14 @@ def telling(name):
 
 telling("result")
 telling("control")
+if HAS_LIVE_VIEW:
+    follow = LiveSession.view
+
+    def followed(self, view):
+        tell(view=view.view, epoch=view.epoch)
+        return follow(self, view)
+
+    LiveSession.view = followed
 
 
 def speech():
@@ -112,7 +122,7 @@ async def main():
         speech=speech(),
     )
     serving = asyncio.create_task(
-        door.serve(agent, "127.0.0.1", given.get("port", 0), Door(given.get("token")), ready=lambda port: tell(port=port, live=newer.HAS_LIVE_SPEECH, areas=HAS_AREAS, voice=SAYS_VOICE))
+        door.serve(agent, "127.0.0.1", given.get("port", 0), Door(given.get("token")), ready=lambda port: tell(port=port, live=newer.HAS_LIVE_SPEECH, areas=HAS_AREAS, voice=SAYS_VOICE, liveView=HAS_LIVE_VIEW))
     )
     closed = asyncio.get_running_loop().run_in_executor(None, sys.stdin.read)
     await asyncio.wait([serving, closed], return_when=asyncio.FIRST_COMPLETED)

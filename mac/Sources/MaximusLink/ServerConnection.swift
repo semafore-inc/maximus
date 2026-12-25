@@ -106,6 +106,10 @@ import MaximusKit
     private var round = 0
     private var note: JSONValue?
     private var pictureFrom: UInt64 = 0
+    /// The time between two pictures that the live view asks for, on top of what the server's connection allows.
+    private var paceMs: UInt64 = 0
+    /// The app's number of the newest picture that came for this connection, whether or not it was handed over.
+    private var newest = 0
     private var holdUntil: UInt64 = 0
     private var sound: [Float] = []
     private var nextLook: UInt64?
@@ -141,9 +145,15 @@ import MaximusKit
     }
 
     public func disconnect() {
-        isWanted = false
-        end()
+        rest()
         owed = []
+    }
+
+    /// The core told its facts to this connection, and does not say them again.
+    public func rest() {
+        isWanted = false
+        keepFacts(from: arrivedBefore)
+        end()
     }
 
     private func open() {
@@ -175,7 +185,7 @@ import MaximusKit
         (basis, shown, pictureLimit) = (nil, nil, nil)
         sound = []
         isEnding = false
-        (pictureFrom, holdUntil, nextLook) = (0, 0, nil)
+        (pictureFrom, holdUntil, nextLook, newest) = (0, 0, nil, 0)
     }
 
     private func opened(_ limits: WireLimits) {
@@ -262,12 +272,22 @@ import MaximusKit
             onEvent?(.ready(message))
         case .message("maximus.task", let message): onEvent?(.task(message))
         case .message("maximus.say", let message): onEvent?(.say(message))
+        case .message("maximus.seen", let message):
+            guard countDropped() else { return }
+            onEvent?(.seen(message.changing("frame") { confirmed($0) }))
         case .message("maximus.action", let message):
             guard countDropped() else { return }
             onEvent?(.action(message.changing("frame") { numbers.own(for: $0) }))
         // From a newer server. The contract asks to ignore it.
         case .message: break
         }
+    }
+
+    /// The app's number of the newest picture that the server has seen. If it has the last one that left and nothing waits, it
+    /// is not behind, even if a newer one was dropped here.
+    private func confirmed(_ number: Int) -> Int {
+        let own = numbers.own(for: number)
+        return own > 0 && number == numbers.last && waiting == nil && encoding == nil ? max(own, newest) : own
     }
 
     // MARK: To the server
@@ -350,6 +370,7 @@ import MaximusKit
         defer { note = nil }
         guard limits != nil else { return }
         let now = clock.nowMs
+        newest = frame.number
         if frame.isFull || frame.display != display { wholeFrom = frame.number }
         display = frame.display
         shown = nil
@@ -357,6 +378,11 @@ import MaximusKit
         holdUntil = frame.isLate ? now + Self.settleMs : 0
         look()
     }
+
+    /// The newest picture waits and is never lost, so that the server gets the screen as it is once nothing changes any more.
+    public func pace(_ rate: Int?) { paceMs = rate.map { Self.wait(for: max(1, $0)) } ?? 0 }
+
+    private static func wait(for rate: Int) -> UInt64 { UInt64((1000 / Double(rate)).rounded(.up)) }
 
     public func send(samples: [Float]) {
         guard limits != nil else { return }
@@ -389,11 +415,11 @@ import MaximusKit
                 cut(from: doubt)
             }
         case .appHidden: if isPictureLeaving || isPictureStuck || isNumberSpent { cut(from: doubt) }
-        case .password, .stopped:
+        case .password, .away, .stopped:
             sound = []
             let isSoundLeaving = wire.takeBackSound()
             // After `stop` it makes no difference what the server did not hear. Otherwise it has to notice the hole.
-            let isHole = why == .password && soundWaits
+            let isHole = why != .stopped && soundWaits
             // Sound that waits behind sound means that nothing gets through.
             let isStuck = isPictureLeaving || isPictureStuck || isSoundStuck || isSoundLeaving && soundWaits
             if isStuck || isHole || isNumberSpent {
@@ -498,7 +524,7 @@ import MaximusKit
                 shown = nil
                 if let from = wholeFrom, picture.frame.number >= from { wholeFrom = nil }
             }
-            pictureFrom = clock.nowMs + UInt64((1000 / Double(limits.picturesPerSecond)).rounded(.up))
+            pictureFrom = clock.nowMs + max(paceMs, Self.wait(for: limits.picturesPerSecond))
         } catch {
             // It is closing. The event that says so follows.
         }
