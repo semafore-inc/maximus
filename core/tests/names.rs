@@ -214,6 +214,22 @@ fn a_new_connection_needs_a_new_yes_and_a_new_picture() {
 }
 
 #[test]
+fn a_connection_that_replaces_another_needs_a_new_picture_too() {
+    let mut app = App::new();
+    app.send(json!({"event":"connection","up":true}));
+    app.typed("please");
+    app.task(1, 1, "working");
+    ready(&mut app, json!(true));
+    picture(&mut app, 1);
+    // Nobody said that the first one was lost, so the screen was never off.
+    assert!(!screen_goes_off(&app.send(json!({"event":"connection","up":true}))));
+    assert!(is_asked_for(&ready(&mut app, json!(true))));
+    assert!(sent(&list(&mut app, 1, &[control("Send")])).is_none());
+    picture(&mut app, 2);
+    assert!(sent(&list(&mut app, 2, &[control("Send")])).is_some());
+}
+
+#[test]
 fn after_a_stop_the_list_has_the_new_epoch() {
     let mut app = wanted();
     app.event("stop");
