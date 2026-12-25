@@ -24,6 +24,20 @@
   "--speculative-config",
   "{\"method\":\"dspark\",\"num_speculative_tokens\":5,\"draft_sample_method\":\"probabilistic\",\"rejection_sample_method\":\"block\",\"enable_adaptive_verification\":true}"
  ],
+ "live": {
+  "request": {
+   "chat_template_kwargs": {
+    "thinking": false
+   }
+  },
+  "places": "pixels",
+  "held": false,
+  "tested_with": {
+   "model": "deepseek/deepseek-v4.1-flash-1214",
+   "provider": "deepinfra/fp8",
+   "thinking": "none"
+  }
+ },
  "files": [
   {
    "path": "LICENSE",

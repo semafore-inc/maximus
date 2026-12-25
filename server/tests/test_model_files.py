@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -13,9 +14,10 @@ from maximus_server.models import End, ModelError, TakesPattern
 from maximus_server.models.held import IN_PIXELS, IN_THOUSANDTHS
 from maximus_server.models.making import model_from
 from maximus_server.models.places import size_of
-from maximus_server.models.profile import DEFAULT, NO_THINKING, Profile, profile_from, read_profile
+from maximus_server.models.profile import DEFAULT, NO_THINKING, Profile, profile_from, read_live, read_profile
 from maximus_server.prompt import ACTION_PROMPT
-from maximus_server.settings import BadSettings, Settings
+from maximus_server.recognisers import recogniser_from
+from maximus_server.settings import BadSettings, Settings, SpeechSettings
 
 URL = "http://model/v1"
 PNG = (
@@ -195,3 +197,30 @@ def test_warming_asks_for_one_token_only():
         profile = Profile(places=places, think_tokens=4000)
         asyncio.run(model_from(profile, "m", URL, transport=httpx.MockTransport(handler)).warm(TALK))
     assert seen == [1, 1]
+
+
+# ---- the files that are there
+
+
+DEPLOY = Path(__file__).parents[1] / "deploy"
+MODELS = sorted((DEPLOY / "models").glob("*.json"))
+SPEECH = sorted((DEPLOY / "speech").glob("*.json"))
+
+
+@pytest.mark.parametrize("file", MODELS, ids=lambda f: f.stem)
+def test_every_file_of_a_model_can_be_used(file):
+    profile = read_profile(file)
+    model_from(profile, file.stem, URL)
+    if "--reasoning-parser" in json.loads(file.read_text())["serve"]:
+        assert profile.request["chat_template_kwargs"], "a model that can think has to be told how much"
+
+
+def test_the_models_that_were_tested_have_a_file_each():
+    named = {read_live(file).get("tested_with", {}).get("model") for file in MODELS}
+    assert {"qwen", "thinkingmachines", "deepseek", "meta"} <= {n.split("/")[0] for n in named if n}
+
+
+@pytest.mark.parametrize("file", SPEECH, ids=lambda f: f.stem)
+def test_every_file_of_a_speech_model_can_be_used(file):
+    env = {"MAXIMUS_SPEECH_URL": URL, "MAXIMUS_SPEECH_FILE": str(file)}
+    assert file.stem in recogniser_from(SpeechSettings.from_env(env)).name

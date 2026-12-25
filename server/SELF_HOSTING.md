@@ -124,6 +124,58 @@ The weights stay on the disk. Add `--volumes` to remove them and the certificate
 Leave out `--profile model` and set `MAXIMUS_MODEL_URL`. Use `https://` for anything that leaves the machine, because
 the requests hold pictures of your screen.
 
+## Another model
+
+Models differ in how thinking is turned down and in how they give places. That stands in one file for each model, in
+[`deploy/models/`](deploy/models), and is no code. Choosing a model is one setting, for each of its two jobs:
+
+```bash
+export MAXIMUS_MODEL_URL=http://127.0.0.1:8000/v1 MAXIMUS_MODEL_FILE=deploy/models/deepseek-v4.1-flash-1214.json
+```
+
+```bash
+export MAXIMUS_CHECK_MODEL_URL=http://127.0.0.1:8002/v1 MAXIMUS_CHECK_MODEL_FILE=deploy/models/inkling-2-small.json
+```
+
+The first one acts and the second one checks each step. Without the second one, the first does both. The name of the file
+is the name that the model server has to know the model by. If it is another one, set `MAXIMUS_MODEL` too.
+
+**To add a model,** write a file with the object `live`. Every key can be left out:
+
+```json
+{
+ "live": {
+  "request": {"chat_template_kwargs": {"enable_thinking": false}},
+  "think_tokens": 0,
+  "temperature": 0,
+  "places": "thousandths",
+  "held": false,
+  "tested_with": {"model": "somebody/their-model", "provider": "a-service/fp8"}
+ }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `request` | Sent along with every question. Thinking is turned down here: look into the model's `chat_template.jinja` for the word that it wants. Some model servers also take the size of pictures here, as `mm_processor_kwargs`. Left out, it is what the Qwen models need |
+| `think_tokens` | More room for each answer, for a model that cannot stop thinking |
+| `temperature` | Leave it at 0, so that the same screen gives the same step |
+| `places` | `thousandths` of the picture, or `pixels`. A model that misses everything probably needs the other one |
+| `held` | `true` lets vLLM allow only [the line format](LINE_FORMAT.md) while the model writes |
+| `tested_with` | For the comparison only. The live server never uses it |
+
+A mistake in the file stops the start with a sentence that says what is wrong. Then
+[play the same cases](bench/README.md#quality-first-behind-a-hosted-service) as for all the others, with the same file:
+
+```bash
+.venv/bin/python -m bench run --hosted --file deploy/models/NAME.json --limit 1 --out bench/results/hosted/NAME.jsonl
+```
+
+**A hosted service is only for that test,** which has made-up screens. The live server never turns to one by itself, not
+even when your own model server is down, because it would send your screen to somebody you did not choose.
+
+The other keys in these files are for [running the model](deploy/README.md).
+
 ## Speech from the microphone
 
 > Not tried with a real speech model yet. The commands here come from the model card and vLLM's documentation, read on 24
@@ -161,6 +213,22 @@ Then tell the live server about it:
 export MAXIMUS_SPEECH_URL=http://127.0.0.1:8001/v1 MAXIMUS_SPEECH_MODEL=mistralai/Voxtral-Mini-4B-Realtime-2602
 ```
 
+Or run [Nemotron 3.5](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) with
+[NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp) 0.4.0. That is a much smaller model:
+
+```bash
+nemo-speech serve --host 127.0.0.1 --port 8001 --no-ui --gpu 0 --asr-model nemotron-3.5-asr-streaming-0.6b.q8_0.gguf \
+  --asr.streaming.rnnt_right_context 1
+```
+
+```bash
+export MAXIMUS_SPEECH_URL=http://127.0.0.1:8001/v1 MAXIMUS_SPEECH_FILE=deploy/speech/nemotron-3.5-asr.json
+```
+
+For another speech model behind one of these two programs, a file like that is enough. `live` has only `provider` there:
+`vllm` or `nemo`. A program with a protocol of its own needs a class in
+[`recognisers/`](src/maximus_server/recognisers/__init__.py).
+
 In a container, `127.0.0.1` is the container itself, so give it the address of the machine with the recogniser.
 
 Leave `--max-model-len` as it is. A second of speech takes 12.5 tokens, and vLLM ends the text without an error when there
@@ -186,15 +254,18 @@ docker build -t maximus-server .
 | Variable | Meaning |
 |---|---|
 | `MAXIMUS_MODEL` | The action model's name, as its server knows it |
+| `MAXIMUS_MODEL_FILE` | What is special about that model: [a file](#another-model). Its name is the model's name, unless `MAXIMUS_MODEL` is set |
 | `MAXIMUS_MODEL_URL` | The address of its server, ending in `/v1` |
 | `MAXIMUS_MODEL_KEY` | The key for that server, if it has one |
 | `MAXIMUS_CHECK_MODEL` | Another model for the check after each step. Without it, the action model checks |
+| `MAXIMUS_CHECK_MODEL_FILE` | The same kind of file for that model |
 | `MAXIMUS_CHECK_MODEL_URL`, `MAXIMUS_CHECK_MODEL_KEY` | Where that model is |
 | `MAXIMUS_TOKEN` | What each connection must bring. Required on every address but `127.0.0.1`. At least 24 letters, digits, `-`, `.`, `_` or `~` |
 | `MAXIMUS_SPEECH_URL` | The address of your speech recogniser, ending in `/v1`. Without it, people can only type |
 | `MAXIMUS_SPEECH_MODEL` | The speech model's name, as its server knows it |
 | `MAXIMUS_SPEECH_KEY` | The key for that server, if it has one |
-| `MAXIMUS_SPEECH_PROVIDER` | What kind of server that is. Only `vllm` for now, which is also the default |
+| `MAXIMUS_SPEECH_PROVIDER` | What kind of server that is: `vllm`, which is the default, or `nemo` |
+| `MAXIMUS_SPEECH_FILE` | A file that says so instead, from [`deploy/speech/`](deploy/speech) |
 | `MAXIMUS_ALLOW_EVERYONE` | `yes` lets everybody in without a token. For servers behind another sign-in only |
 | `SEMAFORE_HOST` | The address to listen on. `127.0.0.1` unless set, `0.0.0.0` in the container |
 | `PORT` | The port. 8765 unless set |

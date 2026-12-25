@@ -13,6 +13,9 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from maximus_server.models.making import model_from
+from maximus_server.models.places import InPixelsHeld
+from maximus_server.models.profile import DEFAULT, TESTED_WITH, read_live, read_profile
 from maximus_server.models.vllm import VllmModel
 from maximus_server.testing.virtual import run_virtual
 
@@ -46,10 +49,12 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--names", type=float, default=0, help="with --hosted: tell it this share of the controls"
     )
+    run.add_argument("--file", type=Path, help="the model's file, which says how it has to be asked")
+    run.add_argument("--second-file", type=Path, help="with --hosted: the file of a second model")
     run.add_argument("--places", choices=("thousandths", "pixels"), default="", help="how it gives places")
     run.add_argument("--second", default="", help="with --hosted: a second model for what matters")
     run.add_argument("--second-provider", help="with --second: who runs it")
-    run.add_argument("--second-places", choices=("thousandths", "pixels"), default="thousandths")
+    run.add_argument("--second-places", choices=("thousandths", "pixels"), default="")
     run.add_argument("--repeats", type=int, default=5)
     run.add_argument("--case", action="append", choices=[c.name for c in FULL], help="only this case")
     run.add_argument("--full", action="store_true", help="all cases, and not only the first 18")
@@ -78,7 +83,7 @@ def _run_fake(args: argparse.Namespace, cases: Sequence[Case]) -> dict[str, obje
 
 
 async def _play_real(
-    model: VllmModel, cases: Sequence[Case], repeats: int, tell: Callable[[CaseResult], None]
+    model: VllmModel | InPixelsHeld, cases: Sequence[Case], repeats: int, tell: Callable[[CaseResult], None]
 ) -> None:
     make: MakeModel = lambda *_: model  # noqa: E731
     try:
@@ -110,10 +115,11 @@ def _until_stopped(play: Coroutine[Any, Any, None]) -> bool:
 def _run_real(args: argparse.Namespace, cases: Sequence[Case]) -> dict[str, object]:
     key = os.environ.get(KEY)
     facts = {k: getattr(args, k) or "" for k in ("model", "revision", "precision", "hardware")}
-    setup.real({**facts, "server": "not asked yet"}, args.repeats, 0, cases)  # before anything is sent
+    setup.real({**facts, "server": "not asked yet"}, args.repeats, DEFAULT, cases)  # before anything is sent
     server = setup.ask_server(args.url, args.model, key)
-    described = setup.real({**facts, "server": server}, args.repeats, 0, cases)
-    model = VllmModel(args.model, args.url, api_key=key)
+    profile = read_profile(args.file) if args.file else DEFAULT
+    described = setup.real({**facts, "server": server}, args.repeats, profile, cases)
+    model = model_from(profile, args.model, args.url, api_key=key)
     results: list[CaseResult] = []
 
     def keep(result: CaseResult) -> None:
@@ -124,7 +130,22 @@ def _run_real(args: argparse.Namespace, cases: Sequence[Case]) -> dict[str, obje
     return report.document({**described, "complete": complete}, results)
 
 
+def _with_files(args: argparse.Namespace) -> argparse.Namespace:
+    """What the files of the models say, where the command does not say it."""
+    told = dict(vars(args))
+    for file, names in (
+        (args.file, ("model", "provider", "places")),
+        (args.second_file, ("second", "second_provider", "second_places")),
+    ):
+        if file is not None:
+            tested = read_live(file).get(TESTED_WITH, {})
+            said = (tested.get("model"), tested.get("provider"), read_profile(file).places)
+            told |= {name: told[name] or value for name, value in zip(names, said, strict=True)}
+    return argparse.Namespace(**told)
+
+
 def _run_hosted(args: argparse.Namespace) -> int:
+    args = _with_files(args)
     if not args.model or args.limit is None:
         raise setup.Unfit("a hosted run needs --model and --limit")
     if args.out.suffix != ".jsonl":

@@ -7,7 +7,7 @@ import base64
 import json
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
 from .wire import Closed, Socket, connect
@@ -23,6 +23,15 @@ class Heard:
 
     text: str
     final: bool
+
+
+@dataclass(frozen=True)
+class Text:
+    """What a recogniser wrote until now. After a pause, some finish a part and go on with the next one."""
+
+    finished: str = ""
+    part: str = ""
+    over: bool = False
 
 
 class Recogniser(Protocol):
@@ -57,16 +66,13 @@ class _Realtime:
         try:
             await self._begin(socket, lang)
             sending = asyncio.create_task(self._send_all(socket, packets))
-            text = ""
+            text = Text()
             while True:
-                message = await self._next(socket, sending)
-                more, final = self._read(message)
-                if final is not None:
-                    yield Heard(final, True)
+                before, text = text, self._read(await self._next(socket, sending), text)
+                if text.over or text != before:
+                    yield Heard(f"{text.finished} {text.part}".strip(), text.over)
+                if text.over:
                     return
-                if more:
-                    text += more
-                    yield Heard(text, False)
         except Closed as error:
             raise HearingError(str(error)) from None
         finally:
@@ -118,8 +124,8 @@ class _Realtime:
     async def _end(self, socket: Socket) -> None:
         raise NotImplementedError
 
-    def _read(self, message: dict[str, Any]) -> tuple[str, str | None]:
-        """More text, and the whole text when it is final."""
+    def _read(self, message: dict[str, Any], text: Text) -> Text:
+        """The text after this message."""
         raise NotImplementedError
 
 
@@ -138,10 +144,11 @@ class VllmRealtime(_Realtime):
     async def _end(self, socket: Socket) -> None:
         await socket.send_json(type="input_audio_buffer.commit", final=True)
 
-    def _read(self, message: dict[str, Any]) -> tuple[str, str | None]:
+    def _read(self, message: dict[str, Any], text: Text) -> Text:
         if message.get("type") == "transcription.done":
-            return "", str(message.get("text") or "")
-        return (str(message.get("delta") or "") if message.get("type") == "transcription.delta" else ""), None
+            return Text(str(message.get("text") or ""), over=True)
+        more = str(message.get("delta") or "") if message.get("type") == "transcription.delta" else ""
+        return replace(text, part=text.part + more)
 
 
 class NemoRealtime(_Realtime):
@@ -166,11 +173,14 @@ class NemoRealtime(_Realtime):
     async def _end(self, socket: Socket) -> None:
         await socket.send_json(type="input_audio_buffer.commit")
 
-    def _read(self, message: dict[str, Any]) -> tuple[str, str | None]:
+    def _read(self, message: dict[str, Any], text: Text) -> Text:
         kind = message.get("type")
+        if kind == "input_audio_buffer.committed":
+            return replace(text, over=True)
         if kind == f"{self._ABOUT}completed":
-            return "", str(message.get("transcript") or "")
-        return (str(message.get("delta") or "") if kind == f"{self._ABOUT}delta" else ""), None
+            return Text(f"{text.finished} {message.get('transcript') or ''}".strip())
+        more = str(message.get("delta") or "") if kind == f"{self._ABOUT}delta" else ""
+        return replace(text, part=text.part + more)
 
 
 PROTOCOLS: dict[str, type[_Realtime]] = {"vllm-realtime": VllmRealtime, "nemo-realtime": NemoRealtime}

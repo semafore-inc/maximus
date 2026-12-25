@@ -18,6 +18,21 @@
   "--speculative-config",
   "{\"method\":\"dspark\",\"num_speculative_tokens\":7,\"draft_sample_method\":\"probabilistic\"}"
  ],
+ "live": {
+  "request": {
+   "chat_template_kwargs": {
+    "reasoning_effort": 0.1
+   }
+  },
+  "think_tokens": 4000,
+  "places": "pixels",
+  "held": false,
+  "tested_with": {
+   "model": "thinkingmachines/inkling-2-small",
+   "provider": "primeintellect/fp4",
+   "thinking": "minimal"
+  }
+ },
  "files": [
   {
    "path": "chat_template.jinja",

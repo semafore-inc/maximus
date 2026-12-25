@@ -43,7 +43,7 @@ there is no voice.
 **Live words need a newer semafore than the released 0.1.1.** With 0.1.1 the server starts without voice, and its log
 says why.
 
-The first recogniser is a streaming model behind vLLM's `/v1/realtime`. To add another provider, write a class with a
+There are two kinds: a streaming model behind vLLM's `/v1/realtime`, and one served by NeMo-Speech.cpp, such as Nemotron. To add another provider, write a class with a
 name, a sample rate and one method, `hear`, and add it to `PROVIDERS` in
 [`recognisers/`](src/maximus_server/recognisers/__init__.py). In your own program, any
 `sf.models.StreamingTranscriber` works too:

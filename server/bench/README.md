@@ -188,6 +188,9 @@ The results file also has `misread` for every case: the answers of the [check](.
 out something that was asked, word for word. A model that never writes the labels it is given shows up there, and as
 "gave up". The server itself never logs such an answer, because it can hold what is on the screen.
 
+With `--file deploy/models/NAME.json`, the model, the provider and the way it gives places come from
+[the file that the live server reads](../SELF_HOSTING.md#another-model). `--second-file` does the same for a second model.
+
 - **The key** is read from `OPENROUTER_API_KEY`. It is sent over HTTPS only, and is in no file, message or result.
 - **The limit** is in dollars and holds for all runs with results in the same folder together. Before each question the
   most that it can cost is set aside, and without room for that it is not asked. `spent.json` in that folder keeps the sum.

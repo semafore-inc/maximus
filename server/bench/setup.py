@@ -15,7 +15,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from maximus_server.models.profile import NO_THINKING
+from maximus_server.models.profile import Profile
 from maximus_server.prompt import ACTION_PROMPT, CHECK_PROMPT
 from maximus_server.runtime import Options
 
@@ -61,7 +61,7 @@ def fake(name: str, repeats: int, cases: Sequence[Case] = CASES) -> dict[str, An
 
 
 def real(
-    facts: Mapping[str, str], repeats: int, temperature: float, cases: Sequence[Case] = CASES
+    facts: Mapping[str, str], repeats: int, profile: Profile, cases: Sequence[Case] = CASES
 ) -> dict[str, Any]:
     """A run against a model server. Refuses one that could not be repeated."""
     missing = [k for k in ("model", "revision", "precision", "hardware", "server") if not facts.get(k)]
@@ -75,7 +75,8 @@ def real(
         "name": facts["model"].rsplit("/", 1)[-1],
         "fake": False,
         "clock": "real",
-        "sampling": {"temperature": temperature, "chat_template_kwargs": NO_THINKING},
+        "sampling": {"temperature": profile.temperature, **profile.request},
+        "asked": {"places": profile.places, "held": profile.held, "think_tokens": profile.think_tokens},
     }
 
 

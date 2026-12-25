@@ -1,0 +1,109 @@
+"""Speech to text by NeMo-Speech.cpp, which runs Nemotron. Here it is always a made-up one."""
+
+import asyncio
+import json
+
+import pytest
+from made_up_nemo import MadeUpNemo
+from test_recognisers import PIECE, sound
+
+from maximus_server.recognisers import RecogniserError, recogniser_from
+from maximus_server.recognisers.nemo import NemoRecogniser
+from maximus_server.settings import BadSettings, SpeechSettings
+
+URL = "http://127.0.0.1:8001/v1"
+KEY = "a-key-for-tests"
+
+
+def hear(server, pieces=None, *, key=None):
+    async def main():
+        async with server.running() as url:
+            async with asyncio.timeout(5):
+                heard = NemoRecogniser("nemotron", url, key=key).hear(sound() if pieces is None else pieces)
+                return [text async for text in heard]
+
+    return asyncio.run(main())
+
+
+def test_words_arrive_early_and_the_final_text_counts():
+    server = MadeUpNemo([(320, "delta", "make"), (640, "delta", " this blue")], last="Make this blue.")
+    assert hear(server) == ["make", "make this blue", "Make this blue."]
+    assert server.sound == PIECE * 6
+    assert server.asked == {"sample_rate": 16000, "language": "auto", "automatic_punctuation": True}
+
+
+def test_what_comes_after_a_pause_is_not_lost():
+    """The recogniser finishes a part by itself. The person may go on with "but do not send it"."""
+    steps = [
+        (320, "delta", "write to Sam"),
+        (640, "completed", "Write to Sam."),
+        (960, "delta", "but do not"),
+    ]
+    texts = hear(MadeUpNemo(steps, last="But do not send it."))
+    assert texts[-1] == "Write to Sam. But do not send it."
+    assert "Write to Sam. but do not" in texts
+
+
+def test_nothing_after_the_last_pause_changes_nothing():
+    texts = hear(MadeUpNemo([(320, "delta", "stop"), (640, "completed", "Stop.")], last=""))
+    assert texts == ["stop", "Stop."]
+
+
+def test_a_text_that_is_written_anew_does_not_appear_twice():
+    """If it changes earlier words, the recogniser sends the whole part again, and does not say so."""
+    steps = [(320, "delta", "make it"), (640, "delta", "Make it 20"), (960, "delta", " percent")]
+    assert hear(MadeUpNemo(steps, last="Make it 20 percent."))[:3] == [
+        "make it",
+        "Make it 20",
+        "Make it 20 percent",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("options", "reason"),
+    [
+        ({"key": KEY}, "401"), ({"hangs_up_after": 640}, "ended"),
+        ({"fault": "resource_exhausted"}, "resource_exhausted"), ({"fault": "a secret word"}, "an error"),
+    ],
+)  # fmt: skip
+def test_a_failure_says_why_and_repeats_nothing(options, reason):
+    with pytest.raises(RecogniserError, match=reason) as bad:
+        hear(MadeUpNemo([(320, "delta", "make")], **options))
+    assert "secret" not in str(bad.value)
+
+
+def test_an_end_before_the_end_of_the_sound_is_a_failure():
+    class Hasty(MadeUpNemo):
+        async def _talk(self, ws):
+            await ws.send(json.dumps({"type": "input_audio_buffer.committed"}))
+            await ws.wait_closed()
+
+    with pytest.raises(RecogniserError, match="before the sound"):
+        hear(Hasty())
+
+
+def test_the_key_is_sent():
+    assert hear(MadeUpNemo(key=KEY, last="Yes."), key=KEY) == ["Yes."]
+
+
+# ---- the settings
+
+
+def test_the_provider_is_a_setting_and_needs_no_name():
+    found = SpeechSettings.from_env({"MAXIMUS_SPEECH_URL": URL, "MAXIMUS_SPEECH_PROVIDER": "nemo"})
+    assert isinstance(recogniser_from(found), NemoRecogniser)
+
+
+def test_a_file_chooses_the_recogniser(tmp_path):
+    file = tmp_path / "nemotron.json"
+    file.write_text(json.dumps({"repository": "nvidia/x", "live": {"provider": "nemo"}}))
+    env = {"MAXIMUS_SPEECH_URL": URL, "MAXIMUS_SPEECH_FILE": str(file)}
+    recogniser = recogniser_from(SpeechSettings.from_env(env))
+    assert isinstance(recogniser, NemoRecogniser)
+    assert recogniser.name == "nemo:nemotron"
+    with pytest.raises(BadSettings, match="not both"):
+        SpeechSettings.from_env({**env, "MAXIMUS_SPEECH_PROVIDER": "vllm"})
+    for live in ({"provider": 5}, {"places": "pixels"}, {}):
+        file.write_text(json.dumps({"live": live}))
+        with pytest.raises(BadSettings, match="nemotron"):
+            recogniser_from(SpeechSettings.from_env(env))

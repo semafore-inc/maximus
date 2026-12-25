@@ -469,3 +469,19 @@ def test_the_names_are_told_with_a_live_screen_too(tmp_path, known):
     asked = [json.dumps(body["messages"]) for body in made.asked]
     assert asked
     assert all("controls in picture" in text for text in asked)
+
+
+def test_a_models_file_says_whom_to_ask_and_how(tmp_path, monkeypatch):
+    """The live server reads the same file, so what is tested is what runs."""
+    file = tmp_path / "m.json"
+    tested = {"model": "a/b", "provider": "p/fp8"}
+    file.write_text(json.dumps({"live": {"places": "pixels", "tested_with": tested}}))
+    seen = []
+    monkeypatch.setattr(quality, "run", lambda *a, **_: seen.append(a) or 0)
+    more = ["--limit", "1", "--out", str(tmp_path / "x.jsonl")]
+    assert main(["run", "--hosted", "--file", str(file), "--second-file", str(file), *more]) == 0
+    assert main(["run", "--hosted", "--file", str(file), "--provider", "q/bf16", *more]) == 0
+    (_, model, provider, _, _, plan, _, second), (_, _, other, *_) = seen
+    assert (model, provider, plan.places) == ("a/b", "p/fp8", "pixels")
+    assert (plan.second, second, plan.second_places) == ("a/b", "p/fp8", "pixels")
+    assert other == "q/bf16"

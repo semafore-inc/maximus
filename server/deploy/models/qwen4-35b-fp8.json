@@ -21,6 +21,21 @@
   "--speculative-config",
   "{\"method\":\"mtp\",\"num_speculative_tokens\":3,\"index_share_for_mtp_iteration\":true}"
  ],
+ "live": {
+  "request": {
+   "chat_template_kwargs": {
+    "enable_thinking": false,
+    "preserve_thinking": true
+   }
+  },
+  "places": "thousandths",
+  "held": true,
+  "tested_with": {
+   "model": "qwen/qwen4-35b-a3b",
+   "provider": "coreweave/bf16",
+   "thinking": "none"
+  }
+ },
  "files": [
   {
    "path": "LICENSE",

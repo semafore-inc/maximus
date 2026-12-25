@@ -49,6 +49,7 @@ class Candidate:
     languages: tuple[str, ...] = ()  #: Empty: all.
     delay_ms: int | None = None  #: Written into the model's settings, where the server has no option for it.
     download: bool = True
+    asked_as: str = ""  #: The file in ``deploy/models`` that says how it has to be asked.
     hosted: str = ""  #: Its name at the hosted service, if that differs from ``model``.
 
 

@@ -109,22 +109,27 @@ class SpeechSettings:
     model: str | None = None
     key: str | None = field(default=None, repr=False)
     provider: str = "vllm"
+    file: Path | None = None  #: Of the speech model. It names the provider instead.
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> SpeechSettings | None:
         """Reads ``MAXIMUS_SPEECH_*``. ``None`` if there is no recogniser."""
-        url, model, key, provider = (
+        url, model, key, provider, named = (
             env.get(f"MAXIMUS_SPEECH_{name}", "").strip() or None
-            for name in ("URL", "MODEL", "KEY", "PROVIDER")
+            for name in ("URL", "MODEL", "KEY", "PROVIDER", "FILE")
         )
+        file = _file(named)
+        if file and provider:
+            raise BadSettings("set MAXIMUS_SPEECH_PROVIDER or MAXIMUS_SPEECH_FILE, not both")
         if url is None:
-            if model or key or provider:
+            if model or key or provider or file:
                 raise BadSettings("the other MAXIMUS_SPEECH_ settings need MAXIMUS_SPEECH_URL")
             return None
         _check_speech_address(url)
         if key is not None and not (key.isascii() and key.isprintable()):
             raise BadSettings("MAXIMUS_SPEECH_KEY has characters that no key has")
-        return cls(url, model, key, provider or cls.provider)
+        name = model or (file.stem if file else None)
+        return cls(url, name, key, provider or cls.provider, file)
 
     @property
     def is_open_to_others(self) -> bool:

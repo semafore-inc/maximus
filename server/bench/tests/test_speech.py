@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 import pytest
 
 from bench.speech import listen, sound, voices, wire
-from bench.speech.hear import Heard, HearingError, NemoRealtime, VllmRealtime
+from bench.speech.hear import Heard, HearingError, NemoRealtime, Text, VllmRealtime
 from bench.speech.score import compare, lost, places, words
 from bench.speech.sentences import NOISES, SENTENCES
 from bench.stand_in import Ear, Server, serve
@@ -388,3 +388,18 @@ def test_a_word_after_one_that_was_left_out_is_in_time():
     )
     shown = [(700.0, Heard("turn blue", False)), (1000.0, Heard("turn blue please", True))]
     assert listen.judge(clip, shown).word_ms == (200.0, 100.0)
+
+
+def test_nemo_may_finish_a_part_and_go_on():
+    """After a pause, it does so by itself. What came then used to be lost."""
+    about = "conversation.item.input_audio_transcription"
+    text = Text()
+    for message in (
+        {"type": f"{about}.delta", "delta": "write to"},
+        {"type": f"{about}.completed", "transcript": "Write to Sam."},
+        {"type": f"{about}.delta", "delta": "but do"},
+        {"type": f"{about}.completed", "transcript": "But do not send it."},
+        {"type": "input_audio_buffer.committed"},
+    ):
+        text = NemoRealtime("m", "ws://x")._read(message, text)
+    assert text == Text("Write to Sam. But do not send it.", over=True)

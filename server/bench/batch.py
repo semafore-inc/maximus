@@ -18,7 +18,7 @@ import httpx
 
 from maximus_server.models import ActionModel
 from maximus_server.models.places import InPixelsHeld
-from maximus_server.models.profile import PIXELS, Profile
+from maximus_server.models.profile import DEFAULT, PIXELS, Profile, read_profile
 from maximus_server.models.vllm import VllmModel
 
 from . import checks, points, setup
@@ -181,10 +181,19 @@ class Manner:
         return self.places + ("-strict" if self.strict else "")
 
 
+MODELS = setup.HERE.parent / "deploy" / "models"
+
+
+def profile_of(one: Candidate) -> Profile:
+    """How this candidate has to be asked. The run itself finds out about places and the format."""
+    return read_profile(MODELS / f"{one.asked_as}.json") if one.asked_as else DEFAULT
+
+
 class Vision:
     """Measures one vision model."""
 
-    def __init__(self, name: str, url: str, journal: Journal, plan: Plan) -> None:
+    def __init__(self, name: str, url: str, journal: Journal, plan: Plan, profile: Profile = DEFAULT) -> None:
+        self._profile = profile
         self._name, self._url, self._journal, self._plan = name, url, journal, plan
         self._run = secrets.token_hex(4)
         self._alive = health_of(url.removesuffix("/v1"))
@@ -192,7 +201,9 @@ class Vision:
         self._model: ActionModel = self._ask_in(Manner())
 
     def _ask_in(self, manner: Manner) -> ActionModel:
-        model = VllmModel(self._name, self._url, profile=Profile(places=manner.places, held=manner.strict))
+        model = VllmModel(
+            self._name, self._url, profile=replace(self._profile, places=manner.places, held=manner.strict)
+        )
         self._open.append(model)
         return InPixelsHeld(model) if manner.places == PIXELS else model
 
@@ -371,7 +382,7 @@ def _setup(one: Candidate, plan: Plan, said: Mapping[str, str]) -> dict[str, Any
         "server": " ".join(one.command),
     }  # fmt: skip
     return {
-        **setup.real(facts, 1, 0, plan.cases),
+        **setup.real(facts, 1, profile_of(one), plan.cases),
         "name": one.name, "kind": one.kind, "languages": list(one.languages),
         "plan": plan.described(), "test_hash": setup.test_hash(), **said,
     }  # fmt: skip
@@ -412,7 +423,7 @@ async def _work(
     one: Candidate, server: Running, plan: Plan, journal: Journal, voices: Path | None
 ) -> None:  # fmt: skip
     if one.kind == "vision":
-        await Vision(one.model, server.http, journal, plan).all()
+        await Vision(one.model, server.http, journal, plan, profile_of(one)).all()
     elif voices is not None:
         ear = PROTOCOLS[one.protocol](one.model, server.ws)
         await hear_all(

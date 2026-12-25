@@ -16,6 +16,21 @@
   "--reasoning-parser",
   "muse_glimmer"
  ],
+ "live": {
+  "request": {
+   "chat_template_kwargs": {
+    "reasoning_effort": "low"
+   }
+  },
+  "think_tokens": 4000,
+  "places": "thousandths",
+  "held": false,
+  "tested_with": {
+   "model": "meta/muse-glimmer-1.5",
+   "provider": "deepinfra/fp4",
+   "thinking": "low"
+  }
+ },
  "files": [
   {
    "path": "LICENSE",
