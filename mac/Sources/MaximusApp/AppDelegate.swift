@@ -42,6 +42,7 @@ import SwiftUI
         let isDemo = options.isDemoRun
         let keyboard = KeyboardKeeper()
         self.keyboard = keyboard
+        if !isDemo { Updates.takeSignIns() }
         model = AppModel(
             store: isDemo ? MemorySettings() : SavedSettings(),
             permissions: isDemo ? FakePermissions() : SystemPermissions(), clock: SystemClock(),
@@ -116,7 +117,10 @@ import SwiftUI
         NSApp.deactivate()
     }
 
-    func applicationWillTerminate(_ notification: Notification) { model.quit() }
+    func applicationWillTerminate(_ notification: Notification) {
+        model.quit()
+        if !options.isDemoRun { updates.quit() }
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     /// Shows, hides and places the bar as the model changes.
