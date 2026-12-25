@@ -28,6 +28,8 @@ log = logging.getLogger("maximus.session")
 REFUSED = "You said no to that before. Ask for it by its name if you want it now."
 #: After this long without news of a request, the device closes it by itself.
 DEVICE_GIVES_UP = 75.0
+#: How often the same step goes out if nobody can tell whether it worked, unless the person says more.
+MOST_UNCLEAR = 2
 DECIDE = (
     "The person has finished speaking, so do not wait. If everything is done, answer done. "
     "If not, go on, or answer ask or ignore."
@@ -38,6 +40,7 @@ class Worker(Prover):
     """State and work of one session. :class:`~maximus_server.session.LiveSession` adds the inputs."""
 
     _look: object | None = None  # a question that is forgotten if nothing comes of it
+    _began: tuple[str, float] = ("", -1.0)  # the newest sentence, and when its first word came
 
     def _change(self, title: str, *, kind: str = "changed") -> None:
         """A real change: the device drops what is waiting, and the model starts again from here."""
@@ -201,6 +204,10 @@ class Worker(Prover):
         if not often and any(map(self._has_time, same)):
             self._wait_for_newer(self._asked_with)
             self._wait_for_picture(action)
+            return True
+        unclear = [s for s in same if self._may_have_worked(s) and s.sent >= self._began[1]]
+        if not often and len(unclear) >= MOST_UNCLEAR:
+            self._give_up("I cannot tell whether it worked. Please have a look.", self.runtime.publish)
             return True
         if any(s.status == "done" and s.id in turn.unseen and not self._shows_effect(s) for s in same):
             self._wait_for_picture(action)
@@ -366,7 +373,8 @@ class Worker(Prover):
         self._last_end = "wait" if nothing else turn.ended
         if turn.dropped:
             self._briefing.note(f"{turn.dropped} line(s) were not in the format and were dropped.")
-        if (turn.inputs or turn.shown or turn.ended not in (None, "wait")) and not broken:
+        repeats = turn.inputs and not turn.wrote and turn.ended is None
+        if (turn.inputs or turn.shown or turn.ended not in (None, "wait")) and not (broken or repeats):
             self._errors = 0
         if broken:
             self._refuse_done(turn)
@@ -443,6 +451,8 @@ class Worker(Prover):
     def _after_open_end(self, turn: Turn) -> None:
         """The answer had no closing line, such as ``done``."""
         if turn.inputs:
+            if not (turn.wrote or self._go_on or self._undecided() or self._gate.queue):
+                self._try_again(about_step=True)  # it only wrote again what is done, and nothing else comes
             return  # the results come next
         if turn.shown:
             self._finishing = self._finishing or m.Reply("")

@@ -22,9 +22,8 @@ class Results(Worker):
     _resumed: float = -1.0  #: When the person last let us go on.
     _changed = 0.0  #: When the request last changed.
     _last_result = 0.0  #: Steps run one after the other, so the time of each starts again with this.
-    _taken_back: frozenset[str] = (
-        frozenset()
-    )  #: Steps that the person did not change, see :meth:`_take_back`.
+    #: Steps that the person did not change, see :meth:`_take_back`.
+    _taken_back: frozenset[str] = frozenset()
 
     def result(self, result: m.Result) -> None:
         """How an action ended."""
@@ -61,8 +60,7 @@ class Results(Worker):
         elif step.status not in DID_NOTHING:
             self._plan_again()
         elif step.id in self._taken_back and step.status in ("cancelled", "stale"):
-            self._briefing.note(f"{step.short} was taken back and did nothing. Is it still needed?")
-            self._go_on = True
+            self._let_go(step)
         if step.status == "unknown" and self._turn is not None:
             self._replace_work("step_unknown")  # this answer was planned without knowing that
         if older:
@@ -146,7 +144,7 @@ class Results(Worker):
         self._expect_results()
 
     def _take_back(self) -> None:
-        """The same step may go out again, but never while the person could still say yes to this one."""
+        """Nobody can say yes to it any more. See :meth:`_let_go` for what follows."""
         if self.task is None:
             return
         out = [s for s in self._mine() if s.waiting]
@@ -159,6 +157,22 @@ class Results(Worker):
         self._changed = self._now()
         names = ", ".join(s.short for s in out)
         self._raise_rev("taken_back", f"There was no news of {names} for a long time.")
+
+    def _let_go(self, step: Step) -> None:
+        """The device has dropped a step that we took back. Nearly always, the person had not said yes to it.
+
+        They were asked once. They may be away, so nobody asks them again unless they have spoken since.
+        """
+        self._briefing.note(f"{step.short} was taken back and did nothing. Is it still needed?")
+        self._go_on = True
+        if self._older_runs():
+            return  # another one may have run after all
+        back = [s for s in self._mine() if s.id in self._taken_back]
+        away = self._began[1] <= min(s.sent for s in back)
+        if away and all(s.status in ("cancelled", "stale") for s in back):
+            why = "because nobody answered for a long time. Tell me if you still want it."
+            text = f"I have not {told(back[0].action)}, {why}"
+            self._give_up(text, self.runtime.publish, about_step=False)
 
     def _cannot_tell(self, steps: list[Step]) -> None:
         """Ends the request, and with it every step on the device. The person decides about them."""
