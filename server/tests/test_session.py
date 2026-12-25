@@ -377,6 +377,7 @@ def test_clear_memory_forgets_everything():
 
 def test_after_a_reconnection_nothing_is_repeated_blindly():
     async def scene(s):
+        s.shows_again = False
         await s.say("add one row")
         waiting = s.actions[0]["id"]
         s.session.disconnected()

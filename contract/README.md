@@ -257,7 +257,8 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
   itself and sends `maximus.words`: if speech is under way, it sends the core `ended`, and after that no `started`. The
   server answers an `ask` from speech that began before this with `ignored`. Without the field, the app takes it as true.
 - After resuming, the server treats every `waiting` action as `unknown`, and any other action it has no result for. It
-  looks at a new picture before it proposes anything.
+  looks at a new picture before it proposes anything. While a request is open, the app therefore sends a whole picture
+  on the new connection, also if nothing has changed. If none comes within 10 s, the server ends the request as `failed`.
 - `at` is milliseconds on one device clock that never goes backwards. Pictures use the same clock for their capture
   time. This is how "this one" finds the place that was pointed at when the word was spoken.
 - The number of a picture, used as `frame`, is its sequence number on the `screen` track. Keep counting up after a

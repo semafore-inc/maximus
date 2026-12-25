@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 from collections import Counter
 from dataclasses import dataclass
 
@@ -90,6 +91,8 @@ class State(Announcer):
         self._nudge_at: float | None = None  # when to ask again about a request that is still unclear
         self._nudged = False
         self._seen_before = 0  # pictures up to here are from before the request. The screen was off since
+        self._back = -math.inf  # when the device last came back on a new connection
+        self._old_view: int | None = None  # pictures up to here are from before the connection was lost
         self._gate = Gate()
         self._finishing: m.Reply | None = None
         self._was_done: m.Reply | None = None  # until it is clear whether newer words were for us
@@ -175,6 +178,15 @@ class State(Announcer):
         return frozenset(
             s.id for s in mine if self._runs(s) or (s.status == "done" and not self._shows_effect(s))
         )
+
+    def _sees_nothing_new(self) -> bool:
+        """Whether the newest picture is from before the connection was lost."""
+        return self._old_view is not None and self.frames.seen <= self._old_view
+
+    def _until_unseen(self) -> float:
+        """Seconds until to give up waiting for a picture from the new connection."""
+        began = self.task.started if self.task is not None else 0.0
+        return max(self._back, began) + self.options.new_picture - self._now()
 
     def _shows(self, step: Step) -> bool:
         latest = self.frames.latest

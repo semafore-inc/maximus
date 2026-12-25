@@ -111,6 +111,8 @@ class Worker(Prover):
             return None
         if self._look_after is not None:
             return max(0.001, self._look_until - now)
+        if self._sees_nothing_new():
+            return None if self._failure is not None else max(0.001, self._until_unseen())
         words = self._briefing.has_words(self._transcript, self.task.utterances)
         due: list[float] = []
         if words and self._ready:
@@ -625,6 +627,10 @@ class Worker(Prover):
         """Sends steps that waited for the end of a sentence, if they still hold."""
         if self._look_after is not None and self._now() >= self._look_until - 0.002:
             self._stop_looking()
+        if self._sees_nothing_new():
+            if self.task is not None and self._until_unseen() <= 0.002:
+                self._fail("I cannot see your screen any more. Please try again.", self.runtime.publish)
+            return
         if self._way_out.closed or not self._gate.queue or self.task is None:
             return
         if self._turn is not None and self._turn.reread:

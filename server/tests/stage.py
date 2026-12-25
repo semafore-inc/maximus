@@ -26,6 +26,15 @@ class Stage:
             self.model, self.runtime, checker=Checker(self.check_model), options=options or Options()
         )
         self.runtime.session = self.session
+        self.shows_again = True  #: Sends a picture on a new connection, as the contract asks.
+        reconnected = self.session.reconnected
+
+        def back(runtime, hello):
+            reconnected(runtime, hello)
+            if self.shows_again:
+                self.show()
+
+        self.session.reconnected = back
         self.shown = 0
         self.ask, self.numbered = 0, set()
 

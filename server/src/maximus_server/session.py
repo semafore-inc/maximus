@@ -7,7 +7,6 @@ the model comparison connect it to a script. Every method runs on one event loop
 from __future__ import annotations
 
 import asyncio
-import math
 from collections.abc import Mapping
 from dataclasses import replace
 from types import MappingProxyType
@@ -33,7 +32,6 @@ AGAIN_S = 0.5
 class LiveSession(Listener):
     """See the module text."""
 
-    _back: float = -math.inf  # when the device last came back on a new connection
     _stopped: bool = False  # until the device numbers a new request
     _silence_timer: asyncio.TimerHandle | None = None
     #: Numbers for the device's utterances that were joined to speech that was cut off.
@@ -322,6 +320,7 @@ class LiveSession(Listener):
         self.runtime, self._back = runtime, self._now()
         self._working = self._checking = self._tidying = False
         self._paused = False  # "resume" may have been lost. The device says it again if the person is busy
+        self._old_view = self.frames.arrivals
         self._turns += 1
         self._close_turn()
         if hello.epoch > self.epoch:

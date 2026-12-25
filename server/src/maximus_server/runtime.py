@@ -58,6 +58,8 @@ class Options:
     #: The same for a step from before a change. The device drops it at once, or lets go of it within 5 s.
     result_dropped: float = 10.0
     result_per_char: float = 0.05
+    #: How long to wait for a picture on a new connection. Nothing is planned on an older one.
+    new_picture: float = 10.0
     look: float = 3.0  #: How long to wait for a newer picture when a step may have run.
     #: The device closes a request after 60 s of silence, and expects a sign of life every 20 s.
     repeat: float = 15.0

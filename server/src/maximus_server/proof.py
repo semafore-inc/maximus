@@ -73,7 +73,7 @@ class Prover(State):
 
     def _next_check(self) -> tuple[list[Step], bool, float] | None:
         """The steps to check, whether to check the whole request, and how long to wait first."""
-        if self.task is None or self._paused:
+        if self.task is None or self._paused or self._sees_nothing_new():
             return None
         mine = [s for s in self._mine() if not s.action.draws and s.verdict is None]
         doubtful = self._doubtful()

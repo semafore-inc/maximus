@@ -192,6 +192,7 @@ def test_giving_up_with_new_words_ends_the_earlier_work():
 
 def test_what_was_ignored_is_told_again_after_a_reconnection():
     async def scene(s):
+        s.shows_again = False
         s.session.typed(m.Typed(1, "make it a bar chart", 1))
         await asyncio.sleep(0.2)
         asked(s, 2)
