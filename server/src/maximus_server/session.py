@@ -574,6 +574,8 @@ class LiveSession(Listener):
             if self.task.announced and self._asks.closing is not None:
                 self.task = replace(self.task, title="")  # what nobody finished is not shown as a failure
                 self._announce(state="failed")
+            for name in self._long_silent():
+                self._way_out.cut(name)  # nobody waits for its end from now on, but it may still go on
             self._drop_request()
             return
         if self._way_out.closed:

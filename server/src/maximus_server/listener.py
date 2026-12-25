@@ -18,8 +18,8 @@ from .hearing import Utterance, is_side_talk
 from .joining import Joined, Part
 from .noises import says_nothing_yet
 from .refusals import is_no, is_yes, named_verbs, negated_verbs
-from .rules import plain
 from .work import Worker
+from .rules import plain
 
 LOST = (
     "The end of an earlier sentence was lost, so all of it is left out here. Do nothing because of it. "
@@ -204,14 +204,16 @@ class Listener(Worker):
 
     def _notice_long_silence(self) -> None:
         """The same when nobody speaks: sentences that have been open for too long lost their end."""
-        silent = self.options.silence - 0.002
-        # An "um" may be among the others. It adds nothing to a hold. A whole sentence since makes up for it.
-        others = {} if self._way_out.held else self._others
-        others = {name: at for name, at in others.items() if at >= self._whole[1]}
-        for name, at in [*self._open.items(), *others.items()]:
-            said = self._transcript.get(name)
-            if self._now() - at >= silent and not (said is not None and said.aside):
-                self._way_out.cut(name)
+        # An "um" may be among the others. It adds nothing to a hold.
+        for name in self._long_silent(others=not self._way_out.held):
+            self._way_out.cut(name)
+
+    def _long_silent(self, *, others: bool = True) -> list[str]:
+        """Sentences without an end that have long not grown. A whole one since makes up for others."""
+        since = self._now() - self.options.silence + 0.002
+        rest = {name: at for name, at in self._others.items() if others and at >= self._whole[1]}
+        found = [name for name, at in [*self._open.items(), *rest.items()] if at <= since]
+        return [name for name in found if (said := self._transcript.get(name)) is None or not said.aside]
 
     def _notice_own_silence(self, name: str | None) -> None:
         """The same for a sentence that goes on now. What comes so late may be the end of something else."""
