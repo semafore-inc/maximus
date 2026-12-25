@@ -180,6 +180,8 @@ def test_a_picture_that_comes_after_off_is_thrown_away():
         s.show()
         s.session.picture(Frame(90, 1, 1, "image/png", b"late"), arrival=late)
         s.left = kept(s.session)
+        s.session.picture(Frame(92, 1, 1, "image/png", b"older"), arrival=before)
+        await asyncio.sleep(1.1)  # nobody has said that the screen is shown again
         await looks(s, "live")
         s.session.picture(Frame(91, 1, 1, "image/png", b"later"), arrival=late)
         assert kept(s.session) == []
@@ -188,6 +190,18 @@ def test_a_picture_that_comes_after_off_is_thrown_away():
     s = play(scene, seconds=1)
     assert s.left == []
     assert kept(s.session) == [s.shown]
+
+
+def test_a_picture_that_began_before_the_off_does_not_wait_for_the_next_view():
+    async def scene(s):
+        await looks(s, "live", 1)
+        before = s.session.frames.arrive()
+        await looks(s, "off", 1)
+        s.session.picture(Frame(89, 1, 1, "image/png", b"late"), arrival=before)
+        await looks(s, "live")
+        s.left = kept(s.session)
+
+    assert play(scene, seconds=1).left == []
 
 
 def test_without_a_view_nothing_changes_when_the_connection_is_lost():

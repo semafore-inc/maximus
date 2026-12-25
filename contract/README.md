@@ -153,6 +153,9 @@ these rules.
 such as a message that vanished. It never writes a picture, or what it read in one, to a disk or a log. It deletes what
 it kept at `clear_memory`, when `maximus.view` says `off`, when the connection ends, even if the task can be resumed,
 and at the end of the session. It throws away a picture that arrives after that `off`.
+A new picture may overtake the message that the screen is shown again, as they are on different tracks. So one that comes
+more than 0.3 s after the `off`, or as the first of all, waits for that message, for a second at most, and is thrown away
+without it. The model is not shown it before.
 
 ### Names of the controls
 
