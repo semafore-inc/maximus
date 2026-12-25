@@ -16,7 +16,7 @@ wrongly signed ones. **What a person still has to try once** is under "Try befor
 | `scripts/release.sh build` | Only builds. Needs no keys |
 | `scripts/release.sh finish` | Only signs and packs what was built |
 | `scripts/release/keys.sh make <new folder>` | Makes the two keys. Once and never again |
-| `python3 -m unittest discover scripts/tests` | Tests all of this. First run `scripts/build-core.sh` and `swift package resolve`. It takes about four minutes |
+| `python3 -m unittest discover scripts/tests` | Tests all of this. First run `scripts/build-core.sh` and `swift package resolve`. It takes about two minutes |
 
 It needs Rust for both kinds of Mac, once: `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
 
@@ -62,7 +62,8 @@ If more than one person can push to the repository, also protect the tags `v*` w
 
 1. Raise `VERSION` in a pull request and merge it.
 2. On GitHub: `git tag v<version>` on that commit of `main`, `git push origin v<version>`, and approve the job `sign`. The workflow leaves a **draft** release. On your own Mac: run
-   the first command above, and make a draft release for the tag with the four files.
+   the first command above, push the tag, and make the draft with
+   `gh release create v<version> --draft --verify-tag --title "Maximus <version>" dist/release/Maximus-<version>.dmg* dist/release/appcast.xml dist/release/download.html`.
 3. Try it: download the image from the draft with a browser, and open it as `Read me first.txt` says.
 4. Publish the draft, and leave "Set as the latest release" on. From then on, people are offered the update. Never publish it without `appcast.xml`, and
    never as a pre-release if people should get it.

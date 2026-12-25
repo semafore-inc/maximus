@@ -61,9 +61,13 @@ class SigningTest(RealTest):
 
     def test_no_other_program_can_put_its_code_into_the_app(self):
         done = self.start(self.apps[0], DYLD_INSERT_LIBRARIES=str(self.intruder))
-        self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotIn("INTRUDER", done.stdout)
-        self.assertEqual(len(self.log()), 1, "it started as usual")
+        if done.returncode == 0:
+            self.assertEqual(len(self.log()), 1, "macOS ignored the library, and the app started as usual")
+        else:
+            # Where macOS's own protection is off, as on GitHub's Macs, our rule still stops it, and the app with it.
+            self.assertIn("violates process", done.stderr)
+            self.assertEqual(self.log(), [])
 
     def test_another_library_in_place_of_sparkle_is_not_loaded(self):
         app = self.folder / "changed/Maximus.app"

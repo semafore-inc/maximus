@@ -24,7 +24,6 @@ class HandoverTest(RealTest):
         cls.at_home("security", "create-keychain", "-p", "test", login)
         cls.at_home("security", "list-keychains", "-d", "user", "-s", login)
         cls.at_home("security", "default-keychain", "-d", "user", "-s", login)
-        cls.at_home("security", "unlock-keychain", "-p", "test", login)
         # With a second certificate, as somebody else would have.
         public = cls.mac / "App/ReleaseKeys.plist"
         public.write_text(re.sub(r"<string>.*</string>", "<string></string>", public.read_text()))
