@@ -78,6 +78,47 @@ final class FakeMac: @unchecked Sendable {
         #expect(try #require(at) + 200 <= heard)
     }
 
+    private final class TimedPosts: EventPosting, @unchecked Sendable {
+        private let lock = NSLock()
+        private var list: [(step: InputStep, at: UInt64)] = []
+        var posts: [(step: InputStep, at: UInt64)] { lock.withLock { list } }
+        func post(_ step: InputStep) {
+            lock.withLock { list.append((step, SystemClock.now)) }
+            // As if macOS took a moment. An app can react to the key in this time.
+            usleep(5000)
+        }
+    }
+
+    /// An app reacts when a key goes down, and may be done before it comes up. The picture of that must count as a later one,
+    /// or on a still screen no other one shows what the step did, and it is taken for failed.
+    @Test func aKeyCountsFromWhenItGoesDownAndTextFromItsLastPiece() async throws {
+        for (fields, isLast) in [
+            (["kind": "key", "keys": ["cmd", "left"]], { if case .keyDown = $0 { true } else { false } }),
+            (["kind": "type", "text": "Hello, this is longer than one piece of text"], { if case .text = $0 { true } else { false } }),
+        ] as [([String: JSONValue], (InputStep) -> Bool)] {
+            let posts = TimedPosts()
+            let input = RealInput(events: posts, around: mac.surroundings) { _ in CGRect(x: 0, y: 0, width: 1000, height: 1000) }
+            let action = try Action(.object(["epoch": 1, "task": "t", "rev": 1, "id": "a", "frame": 1, "display": 1].merging(fields) { $1 }))
+            let at = await withCheckedContinuation { done in
+                input.perform(action, expecting: mac.now.reading, reply: StepReply { done.resume(returning: $1) })
+            }
+            let counts = posts.posts.filter { isLast($0.step) }
+            let last = try #require(counts.last)
+            #expect(try #require(at) <= last.at)
+            if counts.count > 1 { #expect(try #require(at) > counts[counts.count - 2].at, "the pieces before it are no reason") }
+        }
+    }
+
+    @Test func aClickCountsFromItsEnd() async throws {
+        let posts = TimedPosts()
+        let input = RealInput(events: posts, around: mac.surroundings) { _ in CGRect(x: 0, y: 0, width: 1000, height: 1000) }
+        let action = try Action(.object(["epoch": 1, "task": "t", "rev": 1, "id": "a", "frame": 1, "display": 1].merging(click) { $1 }))
+        let at = await withCheckedContinuation { done in
+            input.perform(action, expecting: mac.now.reading, reply: StepReply { done.resume(returning: $1) })
+        }
+        #expect(try #require(at) >= #require(posts.posts.last?.at))
+    }
+
     @Test func aClickLandsAndThePointerGoesBack() async throws {
         #expect(try await act(click) == .done)
         let place = CGPoint(x: 500, y: 500)
@@ -203,7 +244,7 @@ final class FakeMac: @unchecked Sendable {
         let end = await withCheckedContinuation { finished in
             runner.run(
                 [.move(CGPoint(x: 1, y: 1)), .wait(milliseconds: 1000)], if: { true },
-                last: { mac.change { $0.putBack.append(.zero) } }, done: { finished.resume(returning: $0) })
+                last: { mac.change { $0.putBack.append(.zero) } }, done: { end, _ in finished.resume(returning: end) })
         }
         #expect(end == .finished && mac.now.putBack.isEmpty)
     }

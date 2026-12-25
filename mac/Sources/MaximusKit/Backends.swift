@@ -47,7 +47,8 @@ public struct CapturedFrame: Sendable {
     func read(_ check: TargetCheck, reply: @escaping @MainActor (ControlReading) -> Void)
 }
 
-/// Says how a step ended, and when its last input was sent, on the device's clock. Without a time, it ended just now.
+/// Says how a step ended, and from when a picture can show what it did, on the device's clock: when its last input was sent, or
+/// just before the last key went down. Without a time, it ended just now.
 public struct StepReply: Sendable {
     private let tell: @MainActor (Outcome, UInt64?) -> Void
     public init(_ tell: @escaping @MainActor (Outcome, UInt64?) -> Void) { self.tell = tell }

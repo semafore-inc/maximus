@@ -96,7 +96,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var pictures: [(number: Int, at: UInt64)] = []
     /// Six seconds of them. No step takes so long to say that it ended.
     static let mostPictures = 64
-    /// When the last input of a step was sent.
+    /// From when a picture can show what the last step did.
     @ObservationIgnored private var stepEndedAt: UInt64?
     /// Lets a new connection carry on the same task. Treated like a password: in memory only, never logged.
     @ObservationIgnored private var resumeToken: JSONValue?

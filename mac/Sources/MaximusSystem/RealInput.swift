@@ -189,9 +189,8 @@ struct Surroundings: Sendable {
                 mayEscape: { [around] in !around.isSecureInputOn() }),
             // The click moved the person's pointer, so it is put back where they left it.
             last: { [around] in if let pointer { around.putPointerBack(pointer) } },
-            done: { [around] result in
-                // Now, and not when the main thread gets to it: pictures from in between show what the step did.
-                let at = SystemClock.now
+            // The time from there, and not when the main thread gets to it: pictures from in between show what the step did.
+            done: { [around] result, at in
                 // What was typed may have gone to Maximus instead.
                 let isLost = types && around.keyboard.isHeld
                 Task { @MainActor in

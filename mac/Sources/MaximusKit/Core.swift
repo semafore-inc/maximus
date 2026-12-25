@@ -49,7 +49,8 @@ public enum CoreEvent: Sendable, Equatable {
     case targetChecked(id: String, check: Int? = nil, ControlReading, ReadingNames = ReadingNames())
     /// Where the person's own pointer is, or nothing over an app that they hid.
     case pointer(ScreenPoint?, display: Int)
-    /// `frame` is the last picture that was taken before the step's input ended, so only a later one shows what it did.
+    /// `frame` is the last picture that was taken before the step's input ended, and for keys and text before the last key went
+    /// down. Only a later one shows what the step did.
     case performed(id: String, Outcome, frame: Int? = nil)
     case frame(Int, display: Int)
     case userInput(InputSource)
