@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::safety;
-use crate::text::{normal_role, visible};
+use crate::text::{normal_role, plain};
 
 /// More would not fit into one message of the connection, and a list is never split.
 pub(crate) const MAX_BYTES: usize = 15_000;
@@ -36,9 +36,9 @@ fn place(given: &Value) -> Option<u64> {
     format!("{:.0}", exact.abs()).parse().ok()
 }
 
-/// One line that hides nothing. It is cut between words, so that a step that repeats it still fits the real control.
+/// One line with only what can be seen. It is cut between words, so that a step that repeats it still fits the real control.
 fn short(label: &str) -> String {
-    let line = visible(&label.split_whitespace().collect::<Vec<_>>().join(" "));
+    let line = plain(label).split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= MAX_LABEL {
         return line;
     }

@@ -101,9 +101,14 @@ pub(crate) fn is_known_role(role: &str) -> bool {
     role_named(role) != Role::Unknown
 }
 
-/// A field for a password or another secret, going by what it is called.
+/// A field for a password or another secret, going by what it is called. A page can build one that does not say that it is
+/// a field. Buttons and links about a password are none.
 pub(crate) fn is_secret(label: &str, role: &str) -> bool {
-    role.contains("secure") || (holds_text(role_named(role)) && words::names_a_secret_field(label))
+    let kind = role_named(role);
+    let may_be_a_field = kind == Role::Unknown || role == "group";
+    role.contains("secure")
+        || (holds_text(kind) && words::names_a_secret_field(label))
+        || (may_be_a_field && words::names_a_password(label))
 }
 
 /// Decides what an action counts as on the control the app found.
@@ -166,10 +171,14 @@ fn forbidden(place: &Place) -> Option<&'static str> {
 
 /// The control's own words agree with the description. Either may say more than the other.
 fn fits(hint: &Target, place: &Place) -> bool {
-    let (wanted, real) = (text::words(&hint.label), text::words(&place.label));
     let within = |a: &[String], b: &[String]| a.iter().all(|w| b.contains(w));
-    // An empty description claims nothing. An unlabelled control is judged as unknown later on.
-    within(&wanted, &real) || within(&real, &wanted)
+    let agree = |wanted: &str, real: &str| {
+        let (wanted, real) = (text::words(wanted), text::words(real));
+        // An empty description claims nothing. An unlabelled control is judged as unknown later on.
+        within(&wanted, &real) || within(&real, &wanted)
+    };
+    // A list of names leaves out what cannot be seen. A label that has such characters always asks before a click.
+    agree(&hint.label, &place.label) || agree(&text::plain(&hint.label), &text::plain(&place.label))
 }
 
 /// The app that would really open decides. The name the server used can only make it stricter.

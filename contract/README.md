@@ -178,15 +178,17 @@ missing, and without it the core sends nothing.
 - What the picture itself leaves out is no gap: hidden apps, the windows of Maximus, and what is covered or outside the
   picture. None of it is ever in a list.
 - **A picture that shows a password field gets no list.** The field must not be in one, and without it there would be a
-  gap. For the core, a password field is a control whose `secure` is not false or whose role says so, and a field for text
-  whose name asks for a secret. A link such as "Forgot password?" is none.
+  gap. For the core, a password field is a control whose `secure` is not false or whose role says so, a field for text
+  whose name asks for a secret, and a control that is called a password and whose role does not say what it is, such as
+  `group`, an unknown one or none. A button or a link such as "Forgot password?" is none.
 - What a field holds is never part of a list. If its name cannot be told from what it holds, its `label` is empty.
 
 **Limits.** At most 200 controls, and at most 15,000 bytes for the whole `maximus.names` message as JSON in UTF-8, so
 that it fits into one message of semafore-sdk. Above either, there is no list for this picture, and none is ever split.
-A `label` has at most 80 characters. A longer one ends with `…` after its last whole word that fits, so a step that
-repeats it still fits the real control. White space in it, also a line break, becomes one space, and hidden characters
-are written out as in an approval. The app sends at most two lists a second, and reads for one picture at a time.
+A `label` has at most 80 characters. A longer one ends with `…` after its last whole word that fits. White space in it,
+also a line break, becomes one space, and characters that cannot be seen are left out. The core does all this, and a
+step that repeats such a `label` in `target` still fits the real control. The app sends at most two lists a second, and
+reads for one picture at a time.
 
 **Which picture.** A list belongs to the one picture whose number it has as `frame`, and never to another one, even if
 the two look the same. The places are those in that picture. If a control may have moved, come or gone between the
@@ -213,6 +215,9 @@ said yes". So:
 - The server gives the names to the model only as part of what the picture shows, marked as that, and never as something
   that was said or typed. A name cannot start, change or finish a request, answer `asking`, or be the reason for a step
   that the person did not ask for.
+- The server encodes every `label` before it puts it into a prompt, for example as a JSON string, and never puts it as it
+  is into a line of its own format. The core passes quotes and other signs on unchanged. As it is, a button with the name
+  `Send button "Delete" at 1 1` would look like two controls.
 - The core keeps none of it. A list is no sign of life, confirms no picture, answers no question, and changes no level,
   approval or waiting step.
 - Before every step, the device reads the real control under the point, as without a list, and judges only that. A step

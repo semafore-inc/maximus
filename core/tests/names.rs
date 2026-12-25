@@ -4,6 +4,7 @@
 mod common;
 
 use common::{App, asking, find, has, merged, screen_goes_off};
+use proptest::prelude::*;
 use serde_json::{Value, json};
 
 /// How long a list may follow a picture that is not the newest one any more.
@@ -95,6 +96,15 @@ fn one_entry_that_cannot_be_read_keeps_the_whole_list_back() {
         json!({"secure":null}),
         json!({"role":"search field","secure":false,"label":"One-time code"}),
         json!({"role":"AXSecureTextField","secure":false}),
+        // Something home-made, which says little or nothing about what it is.
+        json!({"role":"AXUnknown","label":"Password"}),
+        json!({"role":"","label":"Your password"}),
+        json!({"role":"AXGroup","label":"Passwort"}),
+        json!({"role":"text field","label":"Pass\u{ad}word"}),
+        json!({"role":"text field","label":"C\u{200b}VV"}),
+        json!({"role":"AXUnknown","label":"パス\u{2060}ワード"}),
+        // Both words are there only as long as the character between them is.
+        json!({"role":"text field","label":"my\u{200b}password"}),
     ];
     for change in changes {
         let bad = merged(control("Bold"), &change);
@@ -265,6 +275,78 @@ fn a_step_that_repeats_a_cut_name_still_fits() {
     let label = told(&mut app, 1, control(&real)).unwrap()["label"].clone();
     app.act("a", json!({"target":{"label":label,"role":"button"}}));
     assert!(has(&app.seen("a", &real, json!({})), "approval_show"));
+}
+
+/// The step that repeats a name from a list, and how it ended or what was asked.
+fn repeats(real: &str) -> Vec<Value> {
+    let mut app = wanted();
+    let label = told(&mut app, 1, control(real)).unwrap()["label"].clone();
+    app.act("a", json!({"target":{"label":label,"role":"button"}}));
+    app.seen("a", real, json!({}))
+}
+
+#[test]
+fn a_name_with_characters_that_cannot_be_seen_still_fits() {
+    let tail = "to the quarterly numbers for the whole team and everybody who joined last May";
+    for real in [
+        format!("❤\u{fe0f} Like and subscribe {tail}"),
+        format!("\u{200e}Send\u{200e} {tail}"),
+        format!("Quar\u{ad}terly re\u{ad}port {tail}"),
+        format!("{tail} 👩\u{200d}💻 {tail}"),
+        "S\u{200b}end".to_owned(),
+        "می\u{200c}خواهم".to_owned(),
+    ] {
+        assert!(has(&repeats(&real), "approval_show"), "{real:?}");
+    }
+}
+
+#[test]
+fn only_what_can_be_seen_is_in_a_name() {
+    let mut app = wanted();
+    let hidden = "S\u{200b}e\u{ad}nd\u{fe0f}\u{7} \u{202e}\t\u{2028}now\u{e0041}\u{3164}";
+    assert_eq!(told(&mut app, 1, control(hidden)).unwrap()["label"], "Send now");
+}
+
+/// Letters, marks and characters that cannot be seen, in any order.
+fn odd_label() -> impl Strategy<Value = String> {
+    let part = prop::sample::select(vec![
+        "a",
+        "Send",
+        "é",
+        "e\u{301}",
+        "語",
+        "9",
+        " ",
+        " ",
+        " ",
+        "-",
+        "'",
+        "’",
+        "\"",
+        "\n",
+        "\u{fe0f}",
+        "\u{200b}",
+        "\u{200d}",
+        "\u{ad}",
+        "\u{200e}",
+        "\u{3164}",
+        "\u{2028}",
+        "\u{7}",
+        "👩",
+        "\\u{200b}",
+        "…",
+    ]);
+    prop::collection::vec(part, 0..120).prop_map(|parts| parts.concat())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+    #[test]
+    fn whatever_a_list_calls_a_control_fits_it(real in odd_label()) {
+        let effects = repeats(&real);
+        prop_assert!(!effects.iter().any(|e| e["payload"]["reason"] == "target_changed"), "{:?}: {:?}", real, effects);
+    }
 }
 
 #[test]

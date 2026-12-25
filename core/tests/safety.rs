@@ -146,6 +146,8 @@ fn off_limits_is_refused() {
         ("secure not said", click(json!({"label":"x","role":"text field","secure":null}))),
         ("secure role", click(json!({"label":"x","role":"AXSecureTextField"}))),
         ("password by name", typing("x", json!({"label":"Password","role":"text field"}))),
+        ("password in two parts", typing("x", json!({"label":"Pass\u{ad}word","role":"text field"}))),
+        ("setting in two parts", click(json!({"label":"Fire\u{200b}wall","role":"button"}))),
         ("card code", typing("1", json!({"label":"Security code","role":"text field"}))),
         ("show password", click(json!({"label":"Show password","role":"button"}))),
         ("own flag", click(json!({"label":"Bar","role":"button","own":true}))),
@@ -178,6 +180,30 @@ fn off_limits_is_refused() {
         rows.push((app, decision(json!({"kind":"scroll","x":1,"y":1,"dy":3}), json!({"app":app,"role":"list"}))));
     }
     check(&rows, "refused");
+}
+
+#[test]
+fn characters_that_cannot_be_seen_tell_no_two_controls_apart() {
+    let named = |hint: &str, real: &str| {
+        decision(json!({"kind":"click","x":1,"y":1,"target":{"label":hint}}), json!({"label":real,"role":"button"}))
+    };
+    // The real control still says what it is, and one that hides something always asks.
+    for (hint, real) in
+        [("Bold", "B\u{ad}old"), ("B\u{200b}old", "Bold\u{fe0f}"), ("Delete all", "Del\u{200b}ete a\u{ad}ll files")]
+    {
+        assert_eq!(named(hint, real), "ask", "{hint:?} for {real:?}");
+    }
+    // As before, such a character may also stand where the server saw a space.
+    assert_eq!(named("Bold text", "Bold\u{200b}text"), "ask");
+    for (hint, real) in [
+        ("Save", "Delete\u{200b}"),
+        ("Sa\u{200b}ve draft", "Delete draft"),
+        ("Bold", "Bo\u{200b}lder"),
+        ("Bold", "B old"),
+        ("Bold\\u{200b}", "Italic\u{200b}"),
+    ] {
+        assert_eq!(named(hint, real), "stale", "{hint:?} for {real:?}");
+    }
 }
 
 #[test]

@@ -219,20 +219,32 @@ pub(crate) fn is_harmless(label: &str) -> bool {
     !unclear && words.iter().all(known)
 }
 
+/// A character that cannot be seen may hide a word, or be all that keeps two words apart. So both readings count.
+fn either_way(label: &str, names: impl Fn(&str) -> bool) -> bool {
+    names(label) || names(&text::plain(label))
+}
+
+fn names_any(label: &str, phrases: &[&str]) -> bool {
+    either_way(label, |label| {
+        let words = text::words(label);
+        phrases.iter().any(|phrase| has_phrase(&words, phrase))
+    })
+}
+
 pub(crate) fn names_a_password(label: &str) -> bool {
-    let words = text::words(label);
-    let lower = label.to_lowercase();
-    PASSWORD.iter().any(|p| has_phrase(&words, p)) || PASSWORD_ANYWHERE.iter().any(|p| lower.contains(p))
+    let anywhere = |label: &str| {
+        let lower = label.to_lowercase();
+        PASSWORD_ANYWHERE.iter().any(|word| lower.contains(word))
+    };
+    names_any(label, &PASSWORD) || either_way(label, anywhere)
 }
 
 pub(crate) fn names_a_secret_field(label: &str) -> bool {
-    let words = text::words(label);
-    names_a_password(label) || PASSWORD_FIELD.iter().any(|p| has_phrase(&words, p))
+    names_a_password(label) || names_any(label, &PASSWORD_FIELD)
 }
 
 pub(crate) fn names_a_security_setting(label: &str) -> bool {
-    let words = text::words(label);
-    SECURITY.iter().any(|p| has_phrase(&words, p))
+    names_any(label, &SECURITY)
 }
 
 /// A file that runs or installs something when it is opened.
