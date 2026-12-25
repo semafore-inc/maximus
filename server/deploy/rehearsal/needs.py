@@ -14,8 +14,8 @@ from .device import PICTURE, device
 SECONDS = 40.0
 #: More than a Mac sends: it takes four pictures a second at most, and only while the screen changes.
 PICTURES_A_SECOND = 4
-#: The most that the server takes for one picture with semafore 0.1.1, which then uses one of them each second.
-BYTES = 256 * 1024
+#: Just under the most that semafore 0.1.1 takes for one picture. It then hands on one of them each second.
+BYTES = 255 * 1024
 #: Seconds from one request to the next.
 EACH = 8
 #: MiB. More than this would leave little room on the smallest machines.
