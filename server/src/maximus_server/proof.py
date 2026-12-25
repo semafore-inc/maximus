@@ -122,17 +122,19 @@ class Prover(State):
             self._give_up(UNCHECKED, publish)
 
     async def check(self, turn: int, publish: Publish) -> None:
-        """Compares before and after for every step that has ended, and for the whole request."""
-        try:
-            while turn == self._turns and (todo := self._next_check()) is not None:
-                self._watch_check()
-                if todo[2] > 0:
-                    await asyncio.sleep(min(todo[2], 0.05))
-                    continue
-                await self._check_now(turn, todo[0], todo[1], publish)
-        finally:
-            if turn == self._turns:
-                self._checking = False
+        """Compares before and after for every step that has ended, and for the whole request.
+
+        If this breaks off, by a fault of ours or because somebody cancels it, it counts as under way until
+        :meth:`_check_stuck` tries again.
+        """
+        while turn == self._turns and (todo := self._next_check()) is not None:
+            self._watch_check()
+            if todo[2] > 0:
+                await asyncio.sleep(min(todo[2], 0.05))
+                continue
+            await self._check_now(turn, todo[0], todo[1], publish)
+        if turn == self._turns:
+            self._checking = False
 
     async def _verdicts(self, steps: list[Step], goal: bool) -> dict[str, Verdict] | None:
         """What the checker says about these steps and the whole request. ``None`` if it said nothing."""

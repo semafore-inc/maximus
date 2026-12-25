@@ -142,8 +142,8 @@ def rule_breaks(events):
     return breaks
 
 
-def play(scene, *args, seconds=5.0, breaks=0, stage=None, **kwargs):
-    """Runs ``scene(stage)`` and lets things settle; fails if any background work raised."""
+def play(scene, *args, seconds=5.0, breaks=0, stage=None, faults=False, **kwargs):
+    """Runs ``scene(stage)`` and lets things settle; fails if any background work raised, but for ``faults``."""
 
     async def main():
         s = (stage or Stage)(*args, **kwargs)
@@ -151,7 +151,7 @@ def play(scene, *args, seconds=5.0, breaks=0, stage=None, **kwargs):
         await scene(s)
         await asyncio.sleep(seconds)
         s.runtime.close()
-        assert s.runtime.failures == []
+        assert faults or s.runtime.failures == []
         found = rule_breaks(s.events)
         assert len(found) == breaks, found
         return s
