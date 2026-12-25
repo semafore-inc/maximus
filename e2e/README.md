@@ -20,11 +20,11 @@ five minutes. `SCENARIOS`, `SEED`, `WORKERS` and `PYTHON` change the defaults, s
 The core and the server come from this checkout. To test a server that is not merged yet, name its branch:
 
 ```bash
-SERVER=origin/claude/server-2ab207 e2e/run.sh
+SERVER=origin/some-branch e2e/run.sh
 ```
 
-That puts a copy in `e2e/.build/server`. While this checkout has no `server/` of its own, the commands below use the
-copy too. `MAXIMUS_SERVER=/path/to/server` names any other folder.
+That puts a copy in `e2e/.build/server` for this one run. For the commands below, `MAXIMUS_SERVER=/path/to/server` names
+another server than the one in this checkout.
 
 On GitHub, changes of the core, the server, the contract or these tests run all scenarios and 200 random ones. 10,000
 random ones run every night, and by hand from the Actions page.
@@ -92,8 +92,7 @@ On a very busy computer, timers come late and good runs fail.
 ## Known faults
 
 Each fault that is not fixed has a short scenario, marked `xfail` with the reason and the part that has to change. They
-are in [test_unsure.py](tests/test_unsure.py) and [test_fixed.py](tests/test_fixed.py). When one is fixed, pytest reports
-`XPASS`: remove the mark.
+are in [test_waiting.py](tests/test_waiting.py). When one is fixed, pytest reports `XPASS`: remove the mark.
 
 ## What the delays mean
 

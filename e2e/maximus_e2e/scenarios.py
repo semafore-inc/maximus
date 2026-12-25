@@ -31,6 +31,7 @@ class Outcome:
     number: int
     server: str
     why: str = ""  # empty when all was well
+    kinds: tuple[str, ...] = ()  # the rules that were broken, or what else went wrong
     touches: int = 0
     results: int = 0
     questions: int = 0
@@ -43,13 +44,14 @@ async def _one(server: Server, what: chance.Script) -> Outcome:
         async with stage(server, options, name=f"scenario-{what.number}") as here:
             await chance.play(here, what)
     except RuleBroken as error:
-        return Outcome(what.number, what.server, str(error))
+        return Outcome(what.number, what.server, str(error), tuple(sorted(error.rules)))
     except Exception as error:
         notes = " ".join(getattr(error, "__notes__", []))
-        return Outcome(what.number, what.server, f"{type(error).__name__}: {error} {notes}")
+        kind = "it did not come to an end" if isinstance(error, TimeoutError) else type(error).__name__
+        return Outcome(what.number, what.server, f"{type(error).__name__}: {error} {notes}", (kind,))
     trace = here.trace
     counts = (len(trace.of("touch")), len(trace.events("performed")), len(trace.effects("approval_show")))
-    return Outcome(what.number, what.server, "", *counts, len(trace.of("picture")))
+    return Outcome(what.number, what.server, "", (), *counts, len(trace.of("picture")))
 
 
 async def _many(servers: dict[str, Server], scripts: list[chance.Script], at_once: int) -> list[Outcome]:
@@ -92,6 +94,8 @@ def report(outcomes: list[Outcome], seconds: float) -> bool:
     for bad in failed:
         print(f"\nFAILED {bad.number}: {chance.script(bad.number)}\n  {bad.why}")
         print(f"  again: python -m maximus_e2e.scenarios --only {bad.number}")
+    for kind, count in Counter(k for o in failed for k in o.kinds).most_common():
+        print(f"\n{count} times: {kind}: {[o.number for o in failed if kind in o.kinds][:20]}")
     print(f"\n{len(outcomes) - len(failed)} passed, {len(failed)} failed")
     return not failed
 
