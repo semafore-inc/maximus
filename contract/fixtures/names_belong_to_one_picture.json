@@ -1,0 +1,211 @@
+{
+ "name": "names_belong_to_one_picture",
+ "why": "The controls may be somewhere else in another picture, even if it looks the same.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "names": true
+    }
+   }
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "typed",
+    "text": "send it"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "request",
+     "names": true
+    }
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working"
+    }
+   }
+  },
+  {
+   "at": 35,
+   "in": {
+    "event": "names",
+    "frame": 1,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.names"
+    }
+   ]
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "frame",
+    "frame": 1,
+    "display": 1
+   }
+  },
+  {
+   "at": 50,
+   "in": {
+    "event": "frame",
+    "frame": 2,
+    "display": 1
+   }
+  },
+  {
+   "at": 60,
+   "in": {
+    "event": "names",
+    "frame": 3,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.names"
+    }
+   ]
+  },
+  {
+   "at": 70,
+   "in": {
+    "event": "names",
+    "frame": 1,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.names",
+     "payload": {
+      "v": 1,
+      "epoch": 1,
+      "frame": 1,
+      "controls": [
+       {
+        "label": "Send",
+        "role": "button",
+        "x": 512,
+        "y": 340
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "at": 80,
+   "in": {
+    "event": "names",
+    "frame": 1,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Other",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.names"
+    }
+   ]
+  },
+  {
+   "at": 90,
+   "in": {
+    "event": "names",
+    "frame": 2,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Other",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.names",
+     "payload": {
+      "v": 1,
+      "epoch": 1,
+      "frame": 2,
+      "controls": [
+       {
+        "label": "Other",
+        "role": "button",
+        "x": 512,
+        "y": 340
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

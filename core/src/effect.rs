@@ -89,6 +89,8 @@ pub(crate) struct Pictures {
     pub why: Option<Why>,
     pub place: Option<String>,
     pub rate: Option<u64>,
+    /// The server wants the names of the controls, too.
+    pub names: bool,
 }
 
 impl Pictures {
@@ -161,6 +163,7 @@ pub(crate) fn capture(pictures: &Pictures) -> Value {
         ("why", pictures.why.map(|why| json!(why.name()))),
         ("to", pictures.place.as_ref().map(|place| json!(place))),
         ("rate", pictures.rate.map(|rate| json!(rate))),
+        ("names", pictures.names.then_some(json!(true))),
         ("text", pictures.text().map(|text| json!(text))),
     ];
     if let Some(all) = effect.as_object_mut() {
