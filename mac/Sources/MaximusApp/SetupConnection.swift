@@ -91,7 +91,7 @@ import MaximusUpdate
 extension AppModel {
     /// What an update has to wait for.
     var doing: Doing {
-        if session.approval != nil || session.isCapturing || [.on, .resting].contains(session.microphone) { return .working }
+        if session.isBusy || [.on, .resting].contains(session.microphone) { return .working }
         return switch session.bar {
         case .idle, .failed: .nothing
         case .offline: session.linkState == .resting ? .nothing : .offline

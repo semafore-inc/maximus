@@ -286,10 +286,11 @@ run: look at the screen before trying again. An optional `reason` says why, such
 `unfinished_speech`. When one step was tried or turned down and does not end as `done`, the steps waiting behind it are
 `cancelled`. A step that ends only because its `ask` was settled takes no other step with it.
 
-`frame` in a result is the number of the last picture that was taken before the step's input ended, if the app said it,
-and otherwise the newest one that the core knows. A result that is sent a second time because the server repeated the
-action also names the newest. It is left out if the core knows none. Only a picture with a higher number can show what
-the step did.
+`frame` in a result is the number of the last picture that was taken before the step's input ended, if the app said it. An
+app reacts when a key goes down and not when it comes up, so for a key it is the last picture before the key went down, and
+for text the last one before its last key. Without a number from the app, it is the newest one that the core knows. A
+result that is sent a second time because the server repeated the action also names the newest. It is left out if the core
+knows none. Only a picture with a higher number can show what the step did.
 
 Pictures and the microphone use semafore-sdk's own media tracks, named `screen` and `mic`.
 
@@ -325,6 +326,8 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
   and whenever other apps are hidden. An area never shows anything that a full picture would leave out. If the server
   cannot use what it got, it asks as semafore-sdk describes. The app then sends the screen in full, also if nothing has
   changed since. That is a new number for a picture with the same time.
+- After `clear_memory`, and after each `maximus.view` with `live` or `request`, the app sends a new full picture, also if
+  nothing has changed on the screen. The server has deleted its pictures by then, or counts only those that come after.
 - `at` is milliseconds on one device clock that never goes backwards. Pictures use the same clock for their capture
   time. This is how "this one" finds the place that was pointed at when the word was spoken.
 - The number of a picture, used as `frame`, is its sequence number on the `screen` track. Keep counting up after a
@@ -349,7 +352,7 @@ void maximus_core_free(maximus_core *core);
 |---|---|
 | `task`, `action`, `say` | `message`: the server message above |
 | `target_checked` | `id`, `check`: the number from the latest `check_target`, `found`, `element` (see [Approvals](#approvals)), and `label`, `role`, `secure`, `app` as read from the real control. Optional `context`: what the action would affect, as `[{"name": "To", "value": "priya@example.com"}]` |
-| `performed` | `id`, `ok`, optional `reason`. Optional `partial`: true if some of it was already carried out. The result is then `unknown`. Optional `frame`: the number of the last picture that was taken before the step's input ended, for the `maximus.result`. The core never passes on a higher number than the newest one from a `frame` event |
+| `performed` | `id`, `ok`, optional `reason`. Optional `partial`: true if some of it was already carried out. The result is then `unknown`. Optional `frame`: the number of the last picture that was taken before the step's input ended, and for a key or text before the last key went down, for the `maximus.result`. The core never passes on a higher number than the newest one from a `frame` event |
 | `frame` | `frame`, `display` |
 | `seen` | `message`: the `maximus.seen` message |
 | `screen` | Optional `paused`: whether the person paused the pictures. Optional `available`: false while the screen is locked or asleep. Send both before the first `connection` of every core, also of one that replaces a failed core, and keep a pause when the app starts again. Send `available` false before the computer sleeps. One that is left out stays as it was. `paused` counts as true unless it is false, and `available` as false unless it is true |

@@ -84,8 +84,8 @@ import Testing
         for _ in 0..<8 { try press(48, "\t") }
         try press(49, " ")
         #expect(model.step == .hiddenApps)
-        try press(48, "\t")
-        try press(48, "\t")
+        // Past the two steps that follow it at the side.
+        for _ in 0..<3 { try press(48, "\t") }
         try press(49, " ")
         #expect(model.apps.first?.isHidden == false)
     }

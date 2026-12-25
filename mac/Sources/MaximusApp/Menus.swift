@@ -42,7 +42,8 @@ import MaximusUI
                     item("Switch between voice and typing", #selector(AppDelegate.switchVoice), "d", target),
                     item("Review", #selector(AppDelegate.review), "r", target),
                     item("Resume", #selector(AppDelegate.resume), "u", target),
-                    item("Stop", #selector(AppDelegate.stopTask), ".", target), .separator(),
+                    item("Stop", #selector(AppDelegate.stopTask), ".", target),
+                    item("Pause or continue sending the screen", #selector(AppDelegate.pauseScreen), "p", target), .separator(),
                     item("Try to connect again", #selector(AppDelegate.retry), "t", target),
                     item("Clear the drawings", #selector(AppDelegate.clearDrawings), "e", target),
                 ]),
@@ -67,6 +68,7 @@ import MaximusUI
         let menu = NSMenu()
         for (title, action) in [
             ("Show or minimise the bar", #selector(AppDelegate.toggleBar)), ("Stop", #selector(AppDelegate.stopTask)),
+            ("Pause or continue sending the screen", #selector(AppDelegate.pauseScreen)),
             ("Practice window", #selector(AppDelegate.openPractice)), ("Settings...", #selector(AppDelegate.openSettings)),
             ("Set up again...", #selector(AppDelegate.openSetup)),
         ] {
@@ -83,7 +85,7 @@ import MaximusUI
     private func follow() {
         withObservationTracking {
             let session = model.session
-            let words = "\(session.words.state), \(session.microphone.words.lowercased()), \(session.looking.words)"
+            let words = "\(session.words.state), \(session.microphone.words.lowercased()), \(session.looking.short)"
             item.button?.image = NSImage(systemSymbolName: session.words.icon, accessibilityDescription: nil)
             item.button?.imagePosition = .imageLeading
             item.button?.title = model.isMinimised ? words : ""

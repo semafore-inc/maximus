@@ -14,6 +14,12 @@ import Testing
     var disconnects = 0
     func connect() { onEvent?(.connection(up: true)) }
     func disconnect() { disconnects += 1 }
+    var needs: [Need] = []
+    func need(_ need: Need) { needs.append(need) }
+    var away: [Bool] = []
+    func screen(isAway: Bool) { away.append(isAway) }
+    var paces: [Int?] = []
+    func pace(_ rate: Int?) { paces.append(rate) }
     var onSend: ((JSONValue) -> Void)?
     func send(track: String, payload: JSONValue) {
         sent.append((track, payload))
@@ -228,7 +234,7 @@ private let extremes: [Double] = [
         #expect(rig.server.samples == 17_600 + EarlyWords.before)
     }
 
-    @Test(arguments: ["stop", "mute", "password", "another microphone", "failed core", "not used"]) func nothingIsKeptThatWasTakenBack(_ what: String) {
+    @Test(arguments: ["stop", "mute", "password", "another microphone", "failed core", "not used", "locked"]) func nothingIsKeptThatWasTakenBack(_ what: String) {
         let core = FailingCore(), rig = Rig(core)
         rig.server.onEvent?(.connection(up: false))
         rig.session.setMicrophone(on: true)
@@ -241,6 +247,10 @@ private let extremes: [Double] = [
             #expect(rig.session.hasFailed)
         case "not used": rig.server.onEvent?(.link(.resting))
         case "stop": rig.session.stop()
+        case "locked":
+            rig.session.screen(isAway: true)
+            rig.session.screen(isAway: false)
+            rig.session.setMicrophone(on: true)
         case "mute":
             rig.session.setMicrophone(on: false)
             rig.session.setMicrophone(on: true)
@@ -251,6 +261,50 @@ private let extremes: [Double] = [
         rig.server.onEvent?(.connection(up: true))
         rig.microphone.hear(FakeMicrophone.hum(1600))
         #expect(rig.server.samples == 0)
+    }
+
+    /// The person's own server stays connected, so the end of a connection does not do it there.
+    @Test func ofASentenceThatALockCutOffTheRestIsNotSent() {
+        let rig = Rig()
+        rig.session.setMicrophone(on: true)
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        let before = rig.server.samples
+        #expect(before > 0)
+        rig.session.screen(isAway: true)
+        #expect(rig.server.dropped.contains(.away), "nor what still waits to leave")
+        rig.session.screen(isAway: false)
+        rig.session.setMicrophone(on: true)
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        #expect(rig.server.samples == before)
+        rig.microphone.hear()
+        #expect(rig.server.samples > before, "a new sentence is heard after a second of quiet")
+    }
+
+    /// Nobody can see that it is on, and whoever comes back does not expect it. Also while it rests at a password field.
+    @Test(arguments: [false, true]) func aLockTurnsTheMicrophoneOff(_ isAtPassword: Bool) {
+        let rig = Rig()
+        rig.server.task(state: "done")
+        rig.session.setMicrophone(on: true)
+        rig.session.passwordField(focused: isAtPassword)
+        rig.session.screen(isAway: true)
+        #expect(rig.session.microphone == .off && !rig.microphone.isOn)
+        #expect(rig.session.problem == "The screen was locked or went to sleep, so the microphone is off. Press Talk to go on.")
+        rig.session.screen(isAway: false)
+        rig.session.passwordField(focused: false)
+        let before = rig.server.samples
+        rig.microphone.hear()
+        #expect(rig.session.microphone == .off && !rig.microphone.isOn && rig.server.samples == before)
+        rig.session.setMicrophone(on: true)
+        #expect(rig.microphone.isOn && rig.session.problem == nil)
+    }
+
+    @Test func afterAFailureUnlockingDoesNotConnect() {
+        let core = FailingCore(), rig = Rig(core)
+        core.fails = true
+        rig.session.escape()
+        rig.session.screen(isAway: true)
+        rig.session.screen(isAway: false)
+        #expect(rig.session.hasFailed && rig.server.away == [true])
     }
 
     /// "Do not delete it" must not arrive as "delete it".
@@ -1035,7 +1089,7 @@ private let extremes: [Double] = [
 
     @Test func aFailedScreenIsSaid() {
         let rig = Rig()
-        rig.screen.onFailure?("Screen Recording is not allowed yet")
+        rig.screen.onFailure?(CaptureFailure("Screen Recording is not allowed yet", .lasting))
         #expect(rig.session.problem == "Screen Recording is not allowed yet" && !rig.session.isCapturing)
         rig.session.clearProblem()
         #expect(rig.session.problem == nil)
@@ -1045,7 +1099,7 @@ private let extremes: [Double] = [
     @Test func nothingOfAFailedScreenIsSentLater() {
         let rig = Rig()
         rig.server.dropped = []
-        rig.screen.onFailure?("Screen sharing was stopped")
+        rig.screen.onFailure?(CaptureFailure("Screen sharing was stopped", .lasting))
         #expect(rig.server.dropped == [.requestOver])
     }
 

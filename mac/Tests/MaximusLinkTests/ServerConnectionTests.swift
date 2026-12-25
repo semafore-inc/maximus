@@ -893,6 +893,34 @@ import Testing
         #expect(line.wire.messages.map { $0.message["event"]?.string ?? $0.track } == ["maximus.hello", "clear_memory", "maximus.result", "stop"])
     }
 
+    /// The hosted Maximus ends the connection at a lock and makes a new one later. The server must still forget what the person
+    /// deleted, whether that was handed over just before or still waits.
+    @Test(arguments: [true, false]) func aClearMemoryOutlivesARest(_ isUp: Bool) {
+        let line = Line()
+        if !isUp { line.wire.onEvent?(.lost("Gone")) }
+        line.link.send(track: "maximus.control", payload: ["event": "clear_memory"])
+        line.link.send(track: "maximus.typed", payload: ["ask": 1, "text": "delete it"])
+        line.link.rest()
+        line.link.rest()
+        line.clock.advance(by: 3_600_000)
+        line.link.connect()
+        line.wire.accept()
+        #expect(line.wire.messages.isEmpty, "the hello comes first")
+        hello(line)
+        #expect(line.wire.messages.dropFirst().map(\.message) == [["event": "clear_memory"]])
+    }
+
+    @Test func aClearMemoryThatArrivedLongBeforeARestIsNotRepeated() {
+        let line = Line()
+        line.link.send(track: "maximus.control", payload: ["event": "clear_memory"])
+        line.clock.advance(by: 300_000)
+        line.link.rest()
+        line.link.connect()
+        line.wire.accept()
+        hello(line)
+        #expect(line.wire.messages.count == 1)
+    }
+
     /// A ping shows every few seconds that everything before it was read, or the connection counts as lost.
     @Test func whatSurelyArrivedIsNotSentAgain() {
         let line = Line()

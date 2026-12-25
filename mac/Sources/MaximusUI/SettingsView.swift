@@ -50,6 +50,12 @@ public struct SettingsView: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             Section("Privacy") {
+                Picker("Maximus sees your screen", selection: Binding(get: { model.settings.isLive }, set: { model.chooseLive($0) })) {
+                    Text("All the time while it is open").tag(true)
+                    Text("Only while it works on a request").tag(false)
+                }
+                Text("“All the time” ends while you pause it on the bar, lock the Mac or let it sleep. A screen on which nothing changes sends nothing.")
+                    .font(.callout).foregroundStyle(.secondary)
                 hiddenApps
                 LabeledContent("Memory") { Button("Forget everything") { model.session.clearMemory() } }
                 LabeledContent("Activity log") {
@@ -116,6 +122,9 @@ public struct SettingsView: View {
 
     private var whereItGoes: String {
         guard let server = model.serverName else { return "Nothing is sent anywhere, because no server is connected." }
+        if model.settings.isLive {
+            return "Your screen goes to \(server) all the time while Maximus is open, and your requests too. What you say goes there while the microphone is on."
+        }
         return "While it works on a request, your screen and your requests go to \(server). What you say goes there while the microphone is on."
     }
 }

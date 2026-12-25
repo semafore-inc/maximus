@@ -109,8 +109,9 @@ struct RealServerTests {
             try await Task.sleep(for: .milliseconds(200))
         }
         #expect(!app.session.reply.isEmpty && !app.session.isCapturing)
-        // The server sees that the new pictures are newer than the click, so it can tell that the click worked.
-        #expect(app.session.reply == "Finished.")
+        // An older server sees that the new pictures are newer than the click, so it can tell that the click worked. One with the
+        // live view has to delete its pictures when the connection ends, so it has none from before the click and says so.
+        #expect(app.session.reply == (server.hasLiveView ? "I could not confirm that it worked. Please have a look." : "Finished."))
         let numbers = server.pictures.compactMap { $0["picture"]?.int }
         #expect(numbers.count > 1 && zip(numbers, numbers.dropFirst()).allSatisfy(<), "\(numbers)")
         #expect(app.input.performed.count == 1, "the click must not be repeated")

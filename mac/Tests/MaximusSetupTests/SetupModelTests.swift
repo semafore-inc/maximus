@@ -48,6 +48,90 @@ import Testing
         #expect(model.step == .welcome)
     }
 
+    // MARK: When it looks
+
+    @Test func aNewInstallationGetsTheLiveViewOnlyAfterThePageAndTheEnd() {
+        let model = model()
+        #expect(model.looksAlways && !host.settings.isLive)
+        model.go(to: .view)
+        #expect(!host.settings.askedLiveScreen, "seeing the page is no answer")
+        model.goOn()
+        #expect(model.step == .firstTask && host.settings.askedLiveScreen && !host.settings.isLive)
+        model.goOn()
+        #expect(host.settings.isLive)
+        #expect(!self.model().hasQuestion)
+    }
+
+    @Test func whoeverSkipsThePageDoesNotGetIt() {
+        let model = model()
+        model.go(to: .view)
+        model.go(to: .firstTask)
+        model.goOn()
+        #expect(host.settings.finishedSetup && !host.settings.isLive)
+        let next = self.model()
+        #expect(next.hasQuestion && !next.looksAlways, "it is asked for the next time")
+    }
+
+    @Test(arguments: [true, false]) func somebodyWhoUsesMaximusIsAskedOnce(_ isYes: Bool) {
+        host.settings.finishedSetup = true
+        let model = model()
+        var finished = 0
+        model.onFinish = { finished += 1 }
+        #expect(model.hasQuestion && !model.looksAlways && !model.isUnfinished)
+        model.askAboutView()
+        #expect(model.step == .view && model.isQuestion && !host.settings.isLive)
+        #expect(!self.model().isUnfinished, "setup itself does not begin again")
+        model.looksAlways = isYes
+        model.goOn()
+        #expect(finished == 1 && host.settings.isLive == isYes && host.finishes == 0)
+        model.closed()
+        #expect(host.settings.isLive == isYes && !self.model().hasQuestion && self.model().looksAlways == isYes)
+    }
+
+    @Test func closingTheQuestionChangesNothingAndCountsAsAsked() {
+        host.settings.finishedSetup = true
+        let model = model()
+        model.askAboutView()
+        model.looksAlways = true
+        model.closed()
+        #expect(!host.settings.isLive && !self.model().hasQuestion)
+        self.model().askAboutView()
+        #expect(!self.model().isQuestion)
+    }
+
+    /// Settings can be open next to it. What the person said last counts.
+    @Test(arguments: [true, false]) func aChoiceMadeInSettingsMeanwhileIsKept(_ isLive: Bool) {
+        host.settings.finishedSetup = isLive
+        let model = model()
+        if isLive { model.askAboutView() } else { model.go(to: .view) }
+        #expect(model.looksAlways == !isLive)
+        host.change { ($0.liveScreen, $0.askedLiveScreen) = (isLive, true) }
+        model.look()
+        #expect(model.looksAlways == isLive, "the page shows it")
+        model.goOn()
+        #expect(host.settings.liveScreen == isLive && host.settings.askedLiveScreen)
+    }
+
+    @Test func aChoiceMadeInSettingsJustBeforeContinueIsKept() {
+        let model = model()
+        model.go(to: .view)
+        model.looksAlways = true
+        host.change { ($0.liveScreen, $0.askedLiveScreen) = (false, true) }
+        model.goOn()
+        #expect(!host.settings.liveScreen && host.settings.askedLiveScreen && !model.looksAlways)
+    }
+
+    @Test func aTickAfterTheChoiceInSettingsCounts() {
+        let model = model()
+        model.go(to: .view)
+        host.change { ($0.liveScreen, $0.askedLiveScreen) = (false, true) }
+        model.look()
+        model.looksAlways = true
+        model.look()
+        model.goOn()
+        #expect(host.settings.liveScreen)
+    }
+
     // MARK: Permissions
 
     @Test func lookingNeverAsks() {

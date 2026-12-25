@@ -124,14 +124,40 @@ public struct BarWords: Sendable, Equatable {
 public enum Looking: Sendable, Equatable {
     case no
     case yes(destination: String)
+    /// In the core's words, which name the place and for how long.
+    case sending(String)
+    /// The person paused it, or the live view that they chose does not run. Says why.
+    case off(String)
     case resting
 
     public var words: String {
         switch self {
         case .no: "Not looking"
         case .yes(let destination): "Screen → \(destination)"
+        case .sending(let words), .off(let words): words
         case .resting: "Not looking at a password"
         }
     }
-    public var icon: String { if case .yes = self { "eye.fill" } else { "eye.slash" } }
+    /// For the menu bar, where there is no room for whole sentences.
+    public var short: String {
+        switch self {
+        case .sending: "sending the screen"
+        case .off: "not looking"
+        case .no, .yes, .resting: words
+        }
+    }
+    public var icon: String { isOn ? "eye.fill" : "eye.slash" }
+    /// Too long for the line with the state.
+    public var isSentence: Bool {
+        switch self {
+        case .sending, .off: true
+        case .no, .yes, .resting: false
+        }
+    }
+    public var isOn: Bool {
+        switch self {
+        case .yes, .sending: true
+        case .no, .off, .resting: false
+        }
+    }
 }
