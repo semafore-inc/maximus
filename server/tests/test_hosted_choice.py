@@ -9,6 +9,7 @@ from test_hosted_sessions import CLICK, HostedStage, run
 
 from maximus_server.models import ModelError
 from maximus_server.models.openrouter import Rules, offers_from
+from maximus_server.session import LiveSession
 from maximus_server.testing.service import MODEL, PROVIDER, MadeUpService, Refuses, Says
 from maximus_server.testing.virtual import run_virtual
 
@@ -76,6 +77,29 @@ def test_an_answer_that_had_begun_is_gone_on_with_at_the_same_provider():
 
     run_virtual(main())
     assert service.providers == [PROVIDER, PROVIDER, SECOND]
+
+
+def test_a_check_in_between_changes_nothing_about_that():
+    """The step of the broken answer has run and is checked. The check is a new question, the next one is not."""
+    s = HostedStage([Says(CLICK + "say and now the rest", breaks_after=len(CLICK) // 4 + 2)], rules=TWO)
+    s.service.others = (SECOND,)
+    run(s)
+    checks = ["You compare two pictures" in str(question["messages"][0]) for question in s.service.asked]
+    asked = list(zip(checks, s.service.providers, strict=True))
+    assert s.labels == ["Bar"]
+    assert [provider for check, provider in asked if not check][:2] == [PROVIDER, PROVIDER]
+    assert (True, PROVIDER) not in asked
+    assert (True, SECOND) in asked
+
+
+def test_a_session_checks_with_the_same_purse():
+    async def main():
+        s = HostedStage()
+        checks = LiveSession(s.hosted, s.runtime)._checker._model
+        assert checks is not s.hosted
+        assert checks.account is s.hosted.account
+
+    run_virtual(main())
 
 
 @pytest.mark.parametrize("status", [401, 402, 403])

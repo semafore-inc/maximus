@@ -33,10 +33,18 @@ python3 server/deploy/release.py --deploy-and-pay    # deploys it, and rents a G
 python3 server/deploy/release.py --service openrouter --usd-per-day 5 --usd-per-session 2
 ```
 
-The key is a secret of the platform with the name `model-key`. It is never in the image, in `app.json` or in a log. The limits
-count for each copy, and there are two for a while during a deployment. For the first deployment, `release.py` says how to add it. Leave out `--service` to go back to a GPU. Read
-[what goes to the service](PRIVACY.md#with-a-hosted-model) first. While a copy holds a secret, Semafore keeps back all of its
-output, so the speeds and costs in the log can only be read when the server runs somewhere else.
+The key is a secret of the platform with the name `model-key`. It is never in the image, in `app.json` or in a log. For the
+first deployment, `release.py` says how to add it. Leave out `--service` to go back to a GPU. Before you use this shape:
+
+- **Give it a key of its own, with a limit at the service.** The limits here count for each copy and start again with a new
+  one, because no folder of a copy lasts. During a deployment, there are two copies for a while.
+- **Read [what goes to the service](PRIVACY.md#with-a-hosted-model).**
+- **The log cannot be read there.** While a copy holds a secret, Semafore keeps back all of its output. To see speeds and
+  costs, run the server somewhere else.
+
+The image holds no key and no weights, so it can be public. If the platform cannot read a private one, build it for
+`linux/amd64` with `--target light` and put it in a public registry. Then `sema-app image publish --image NAME@sha256:...
+--proof-out image-proof.json` makes the proof that the first deployment needs.
 
 The deployment waits until a copy is ready. With `--warm 1`, the default, that copy and its GPU stay until you delete
 the app or deploy again with `--warm 0`. After that, a GPU is rented only from the first session until a while after the

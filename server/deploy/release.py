@@ -38,7 +38,7 @@ SERVED = "inkling-2-small"
 KEY = "model-key"
 WITHOUT_GPU: Mapping[str, Any] = {
     "gpu": {"type": "", "count": 0},
-    "resources": {"cpu_milli": 2000, "memory_bytes": 2 << 30, "disk_bytes": 8 << 30},
+    "resources": {"cpu_milli": 1000, "memory_bytes": 1 << 30, "disk_bytes": 4 << 30},
     "network": "internet",  # the platform knows no smaller door than this one
     "startup": {"phases": "stdout", "image_timeout_s": 900},
 }

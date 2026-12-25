@@ -59,7 +59,10 @@ def _with_key(env: Mapping[str, str]) -> Mapping[str, str]:
     if any(env.get(f"MAXIMUS_MODEL_KEY{end}", "").strip() for end in ("", "_FILE")):
         return env
     ask = "The key of the service (nothing is shown while you paste it): "
-    key = getpass.getpass(ask) if sys.stdin.isatty() else sys.stdin.readline()
+    try:
+        key = getpass.getpass(ask) if sys.stdin.isatty() else sys.stdin.readline()
+    except EOFError:  # Control+D
+        key = ""
     return {**env, "MAXIMUS_MODEL_KEY": key.strip()}
 
 

@@ -25,7 +25,7 @@ class HostedStage(Stage):
         self.service = MadeUpService(answers, then=self.then)
         self.hosted = hosted(self.service, **limits)
         self.session._model = self.hosted
-        self.session._checker = Checker(self.hosted)
+        self.session._checker = Checker(self.hosted.for_checks())
         self.verdict = "yes a1\nyes goal" if checks else 'no goal "nothing changed"'
 
     def then(self, question):

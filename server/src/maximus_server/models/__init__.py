@@ -71,6 +71,10 @@ class PerSession(Protocol):
         """The same model for one more session."""
         ...
 
+    def for_checks(self) -> ActionModel:
+        """The same model and session, for looking whether steps have worked."""
+        ...
+
 
 def as_openai(conversation: Conversation) -> Iterator[bytes]:
     """The conversation as a JSON list of OpenAI chat messages, in pieces. Each picture is one of its own.

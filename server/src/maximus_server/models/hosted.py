@@ -212,16 +212,27 @@ def _json(content: bytes) -> Any:
 class HostedModel:
     """An :class:`~maximus_server.models.ActionModel` for one session."""
 
-    def __init__(self, service: Service, spending: Spending, *, reads_ahead: bool = False) -> None:
+    def __init__(
+        self,
+        service: Service,
+        spending: Spending,
+        *,
+        reads_ahead: bool = False,
+        account: Account | None = None,
+    ) -> None:
         self.name = service.rules.model
         self.service, self.spending = service, spending
         self._reads_ahead = reads_ahead
-        self.account: Account = spending.session()
+        self.account = account or spending.session()
         self._stay = ""  #: Who is asked next, whatever happens.
 
     def for_session(self) -> HostedModel:
         """See :class:`~maximus_server.models.PerSession`. Each session has a limit of its own."""
         return HostedModel(self.service, self.spending, reads_ahead=self._reads_ahead)
+
+    def for_checks(self) -> HostedModel:
+        """The same session and its limit, for questions that never go on from a step."""
+        return HostedModel(self.service, self.spending, account=self.account)
 
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """See :class:`~maximus_server.models.ActionModel`."""

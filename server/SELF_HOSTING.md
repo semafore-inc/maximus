@@ -210,8 +210,8 @@ Without a GPU, the model can run at a hosted service. [OpenRouter](https://openr
 **All tries together may cost 4.80 USD.** `MAXIMUS_MODEL_USD_IN_ALL` changes that. What was spent stands in
 `~/.local/state/maximus/spent.json`, so the limit also holds after a new start.
 
-To run it in another way (not with `compose.yaml`, which is for a model of your own), set `MAXIMUS_MODEL_SERVICE=openrouter`, `MAXIMUS_MODEL_FILE` and the key. To go back to a model
-of your own, leave out `MAXIMUS_MODEL_SERVICE` and set `MAXIMUS_MODEL_URL`.
+To run it in another way, set `MAXIMUS_MODEL_SERVICE=openrouter`, `MAXIMUS_MODEL_FILE` and the key. `compose.yaml` cannot do
+that: it is for a model of your own. To go back to one, leave out `MAXIMUS_MODEL_SERVICE` and set `MAXIMUS_MODEL_URL`.
 
 - **Two providers.** `MAXIMUS_MODEL_PROVIDER` can name several, with commas, the first choice first. After a fault, such as
   an empty answer, the next question goes to the next one, and the first is tried again after a minute. An answer that broke
@@ -222,10 +222,10 @@ of your own, leave out `MAXIMUS_MODEL_SERVICE` and set `MAXIMUS_MODEL_URL`.
   service promises is still a promise. OpenRouter also counts providers as `zdr` that keep what their safety filter
   finds, unless the account is set to "ZDR only". And it looks for pictures of child abuse itself, and may keep those.
 - **Costs.** Before each question, the most that it can cost is set aside, and written down if there is a file. If that
-  does not fit into the limit for the day, the session or all together, it is not asked, and the app says why. Afterwards, what the service reports counts. If it reports
-  nothing, all that was set aside does. The day begins at midnight UTC. Without a file, the server reads at its start, and
-  about once an hour, what the key has spent today, so a new start does not begin at zero. Several servers with one key can go over the limit
-  together. **The limit of the key at the service is the one that always holds.**
+  does not fit into the limit for the day, the session or all together, it is not asked, and the app says why. Afterwards,
+  what the service reports counts. If it reports nothing, all that was set aside does. The day begins at midnight UTC.
+  Without a file, the server reads at its start, and about once an hour, what the key has spent today, so a new start does
+  not begin at zero. Several servers with one key can go over the limit together. **The limit of the key at the service is the one that always holds.**
 - **Nothing is sent while nobody asks for anything.** Pictures are not read ahead, unless you set
   `MAXIMUS_READ_AHEAD=yes` and pay for each. "Tell me when ..." does ask again and again while the screen changes.
 - **Failures.** A question that failed is asked again a few times, and never the steps that were already sent. After a

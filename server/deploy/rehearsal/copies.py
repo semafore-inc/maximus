@@ -122,7 +122,7 @@ class Copies:
         if self._image and container:
             # As strict as the profile that app.json asks for, with the network open only for the one port.
             limits = ["--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--user", "65532:65532"]  # noqa: S108
-            limits += ["--security-opt", "no-new-privileges", "--memory", "2g", "--pids-limit", "512"]
+            limits += ["--security-opt", "no-new-privileges", "--memory", "1g", "--pids-limit", "512"]
             given = [word for name, value in env.items() for word in ("--env", f"{name}={value}")]
             words = ["docker", "run", "--rm", "--init", "--name", container, *limits, *given]
             words += ["--publish", f"127.0.0.1:{port}:8765"]

@@ -27,9 +27,10 @@ def free_port():
 async def started(tmp_path, url, key, *words, **more):
     port = free_port()
     env = {
-        "PATH": os.environ["PATH"], "HOME": str(tmp_path), "PYTHON": sys.executable, "PORT": str(port),
+        "PATH": os.environ["PATH"], "HOME": str(tmp_path), "PYTHON": sys.executable, "PORT": "1", "MAXIMUS_TRY_PORT": str(port),
         "MAXIMUS_TRY_URL": url, "MAXIMUS_TRY_MODEL": "org/small",
-        "MAXIMUS_MODEL_URL": "https://my-own-gpu.example", "MAXIMUS_MODEL": "mine", **more,
+        "MAXIMUS_MODEL_URL": "https://my-own-gpu.example", "MAXIMUS_MODEL": "mine",
+        "MAXIMUS_MODEL_KEY": "of-my-own-gpu", "XDG_STATE_HOME": str(tmp_path / "elsewhere"), **more,
     }  # fmt: skip
     pipe = asyncio.subprocess.PIPE
     process = await asyncio.create_subprocess_exec(
@@ -133,12 +134,18 @@ def test_a_second_command_stops_it_and_what_was_spent_stays(tmp_path):
     assert "4.5000 are spent" in again
 
 
-@pytest.mark.parametrize("keys", [b"\x03", KEY.encode() + b"\n"], ids=["control-c", "a wrong key"])
+@pytest.mark.parametrize(
+    "keys", [b"\x03", b"\x04", KEY.encode() + b"\n"], ids=["control-c", "control-d", "a wrong key"]
+)
 def test_a_key_at_the_keyboard_is_never_shown(tmp_path, keys):
     """With a real terminal, because only there is something shown."""
-    env = {**os.environ, "HOME": str(tmp_path), "PYTHON": sys.executable, "PORT": str(free_port())}
+    env = {**os.environ, "HOME": str(tmp_path), "PYTHON": sys.executable, "PORT": "1"}
     env = {k: v for k, v in env.items() if not k.startswith("MAXIMUS_")}
-    env |= {"MAXIMUS_TRY_URL": f"http://127.0.0.1:{free_port()}/api/v1", "MAXIMUS_TRY_MODEL": "org/small"}
+    env |= {
+        "MAXIMUS_TRY_PORT": str(free_port()),
+        "MAXIMUS_TRY_URL": f"http://127.0.0.1:{free_port()}/api/v1",
+        "MAXIMUS_TRY_MODEL": "org/small",
+    }
     child, terminal = pty.fork()
     if child == 0:
         os.execve(str(SCRIPT), [str(SCRIPT)], env)  # noqa: S606
@@ -160,6 +167,6 @@ def test_a_key_at_the_keyboard_is_never_shown(tmp_path, keys):
     _, status = os.waitpid(child, 0)
     assert KEY.encode() not in said
     assert b"Traceback" not in said
-    if keys == b"\x03":
-        assert os.waitstatus_to_exitcode(status) == 130
+    if keys != KEY.encode() + b"\n":
+        assert os.waitstatus_to_exitcode(status) in (130, 2)
         assert b"hosted service" not in said

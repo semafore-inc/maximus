@@ -39,6 +39,10 @@ class HostedInPixels(InPixels):
         """See :class:`~maximus_server.models.PerSession`."""
         return HostedInPixels(self.hosted.for_session())
 
+    def for_checks(self) -> HostedInPixels:
+        """See :class:`~maximus_server.models.PerSession`."""
+        return HostedInPixels(self.hosted.for_checks())
+
     async def check(self) -> None:
         """See :meth:`~maximus_server.models.hosted.Service.check`."""
         await self.hosted.check()

@@ -11,7 +11,7 @@
 set -eu
 cd "$(dirname "$0")"
 
-state=${XDG_STATE_HOME:-$HOME/.local/state}/maximus
+state=$HOME/.local/state/maximus  # always there, because a second place would allow the money once more
 running() {  # whether the last one that was started is still there, and is really this server
     [ -s "$state/try.pid" ] && ps -p "$(cat "$state/try.pid")" -o command= 2>/dev/null | grep -q maximus_server
 }
@@ -48,8 +48,8 @@ if [ -z "$python" ]; then
     fi
 fi
 
-# What is set for a model of your own must not send the key and the pictures to another address.
-unset MAXIMUS_MODEL_URL MAXIMUS_MODEL MAXIMUS_CHECK_MODEL MAXIMUS_CHECK_MODEL_URL MAXIMUS_CHECK_MODEL_FILE \
+# What is set for a model of your own must not send the key and the pictures to another address, nor its key to the service.
+unset MAXIMUS_MODEL_KEY MAXIMUS_MODEL_KEY_FILE MAXIMUS_MODEL_URL MAXIMUS_MODEL MAXIMUS_CHECK_MODEL MAXIMUS_CHECK_MODEL_URL MAXIMUS_CHECK_MODEL_FILE \
     MAXIMUS_CHECK_MODEL_KEY MAXIMUS_READ_AHEAD
 if [ -n "${MAXIMUS_TRY_URL:-}" ]; then  # for tests, with a made-up service
     export MAXIMUS_MODEL_URL="$MAXIMUS_TRY_URL" MAXIMUS_MODEL="$MAXIMUS_TRY_MODEL"
@@ -61,4 +61,4 @@ export MAXIMUS_MODEL_USD_IN_ALL="${MAXIMUS_MODEL_USD_IN_ALL:-4.80}"
 export PYTHONPATH=src
 mkdir -p "$state"
 echo $$ > "$state/try.pid"
-exec "$python" -m maximus_server --host 127.0.0.1 --ask-for-key
+exec "$python" -m maximus_server --host 127.0.0.1 --port "${MAXIMUS_TRY_PORT:-8765}" --ask-for-key
