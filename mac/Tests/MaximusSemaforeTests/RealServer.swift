@@ -22,6 +22,10 @@ final class RealServer: @unchecked Sendable {
     var port: Int { lines.first?["port"]?.int ?? 0 }
     /// Only a newer server library can do that.
     var hearsLiveWords: Bool { lines.first?["live"]?.bool ?? false }
+    /// Only a newer one takes what changed instead of full pictures.
+    var takesAreas: Bool { lines.first?["areas"]?.bool ?? false }
+    /// Only a newer server says whether it can hear.
+    var saysVoice: Bool { lines.first?["voice"]?.bool ?? false }
     var pictures: [JSONValue] { lines.filter { $0["picture"] != nil } }
     var questions: [String] { lines.compactMap { $0["asked"]?.string } }
 

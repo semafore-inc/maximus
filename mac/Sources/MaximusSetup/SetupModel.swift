@@ -135,7 +135,7 @@ enum ServerChoice: String, CaseIterable, Identifiable {
             }
         }
         // Settings can have changed it in the meantime.
-        if !hasServerEdits, shownServer != host.settings.destination { readServer() }
+        if !hasServerEdits, shownServer != savedServer { readServer() }
         followPractice()
     }
 
@@ -216,7 +216,7 @@ enum ServerChoice: String, CaseIterable, Identifiable {
     // MARK: The server
 
     private func readServer() {
-        shownServer = host.settings.destination
+        shownServer = savedServer
         token = ""
         serverProblem = nil
         switch shownServer {
@@ -226,6 +226,13 @@ enum ServerChoice: String, CaseIterable, Identifiable {
         case .server(let saved): (choice, address) = (.mine, saved)
         }
     }
+
+    /// A choice that this copy does not offer counts as none.
+    private var savedServer: Destination {
+        let saved = host.settings.destination
+        return saved == .semafore && host.account == nil ? .notChosen : saved
+    }
+    var serverChoices: [ServerChoice] { ServerChoice.allCases.filter { $0 != .semafore || host.account != nil } }
 
     private var chosenServer: Destination {
         switch choice {

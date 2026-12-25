@@ -89,6 +89,17 @@ import MaximusKit
     private var announced = 0
     /// The newest that the core named.
     private var epoch = 0
+    /// The last picture that was handed over to this connection, to send only what changed since. It is forgotten whenever
+    /// something is dropped, so that nothing which must not leave any more is even compared with.
+    private var basis: PictureBasis?
+    /// The picture on the screen, if only its areas were handed over. Forgotten together with ``basis``.
+    private var shown: Waiting?
+    /// The app's number of the newest picture that has to be a full one, or be followed by one, until one was handed over.
+    private var wholeFrom: Int?
+    /// Which display the newest picture shows.
+    private var display = 0
+    /// The largest picture that the server wants, if it says so. It counts for one connection.
+    private var pictureLimit: PictureSize?
     private var waiting: Waiting?
     private var encoding: Waiting?
     /// Goes up whenever a picture that is being encoded must not leave.
@@ -161,6 +172,7 @@ import MaximusKit
         limits = nil
         numbers = PictureNumbers(after: lastPicture)
         (waiting, encoding, note) = (nil, nil, nil)
+        (basis, shown, pictureLimit) = (nil, nil, nil)
         sound = []
         isEnding = false
         (pictureFrom, holdUntil, nextLook) = (0, 0, nil)
@@ -244,10 +256,14 @@ import MaximusKit
         case .ended(let why): giveUp(why)
         case .refused(let why): refused(why)
         case .speech(let state, let text): onEvent?(.speech(state, text: text))
-        case .message("maximus.ready", let message): onEvent?(.ready(message))
+        case .needsWhole: showAgain()
+        case .message("maximus.ready", let message):
+            pictureLimit = PictureSize(message["picture"])
+            onEvent?(.ready(message))
         case .message("maximus.task", let message): onEvent?(.task(message))
         case .message("maximus.say", let message): onEvent?(.say(message))
         case .message("maximus.action", let message):
+            guard countDropped() else { return }
             onEvent?(.action(message.changing("frame") { numbers.own(for: $0) }))
         // From a newer server. The contract asks to ignore it.
         case .message: break
@@ -260,6 +276,7 @@ import MaximusKit
 
     private func send(_ track: String, _ payload: JSONValue, repeats: Int) {
         epoch = max(epoch, payload["epoch"]?.int ?? 0)
+        _ = countDropped()
         let isFact = Fact.isOne(track, payload)
         // The core has not heard yet that the connection is gone, or it would keep this itself.
         guard limits != nil else {
@@ -333,6 +350,9 @@ import MaximusKit
         defer { note = nil }
         guard limits != nil else { return }
         let now = clock.nowMs
+        if frame.isFull || frame.display != display { wholeFrom = frame.number }
+        display = frame.display
+        shown = nil
         waiting = Waiting(frame: frame, takenAt: min(frame.takenAt ?? now, now), note: note)
         holdUntil = frame.isLate ? now + Self.settleMs : 0
         look()
@@ -348,6 +368,7 @@ import MaximusKit
 
     public func drop(_ why: Dropping) {
         (waiting, encoding, note) = (nil, nil, nil)
+        (basis, shown) = (nil, nil)
         round += 1
         guard let wire, limits != nil else { return }
         // Asked first, because what is taken back does not wait any more.
@@ -425,17 +446,21 @@ import MaximusKit
 
     /// Returns when to look again, if a picture still waits.
     private func givePicture() -> UInt64? {
-        guard let wire, let limits, let next = waiting, encoding == nil else { return nil }
+        guard countDropped(), let wire, let limits, let next = waiting, encoding == nil else { return nil }
         let from = max(pictureFrom, holdUntil)
         guard clock.nowMs >= from else { return from }
         guard !wire.hasPicture else { return clock.nowMs + Self.lookMs }
         waiting = nil
         encoding = next
         let mine = round
-        encoder.encode(next.frame.image, maxBytes: limits.pictureBytes) { [weak self] data in
+        var order = PictureOrder(maxBytes: limits.pictureBytes)
+        order.limit = pictureLimit
+        order.isFollowed = limits.takesAreas
+        order.basis = wholeFrom == nil && !wire.needsWhole ? basis : nil
+        encoder.encode(next.frame.image, order) { [weak self] made in
             guard let self, round == mine else { return }
             encoding = nil
-            give(next, data)
+            give(next, made)
             look()
         }
         return nil
@@ -448,12 +473,14 @@ import MaximusKit
         return ["v": 1, "epoch": .number(Double(epoch)), "frame": .number(Double(number)), "display": .number(Double(display))]
     }
 
-    private func give(_ picture: Waiting, _ data: Data?) {
-        guard let wire, let limits else { return }
-        guard let data else {
+    private func give(_ picture: Waiting, _ made: EncodedPicture?) {
+        guard countDropped(), let wire, let limits else { return }
+        guard let made else {
             onEvent?(.problem("The picture of your screen is too large for this server."))
             return
         }
+        // The server can ask for a full one at any time, also while this was being made.
+        if case .areas = made.content, wire.needsWhole { return giveWhole(picture) }
         let number = numbers.last + 1
         if let note = picture.note ?? correction(number, picture.frame.display) {
             hand("maximus.screen", note.changing("frame") { _ in number })
@@ -462,12 +489,51 @@ import MaximusKit
         guard self.wire === wire else { return }
         do {
             pictureGivenAt = clock.nowMs
-            try wire.send(picture: data, takenAt: picture.takenAt)
+            guard try wire.send(picture: made.content, takenAt: picture.takenAt) else { return giveWhole(picture) }
             numbers.add(picture.frame.number)
+            basis = made.basis
+            if case .areas = made.content {
+                shown = picture
+            } else {
+                shown = nil
+                if let from = wholeFrom, picture.frame.number >= from { wholeFrom = nil }
+            }
             pictureFrom = clock.nowMs + UInt64((1000 / Double(limits.picturesPerSecond)).rounded(.up))
         } catch {
             // It is closing. The event that says so follows.
         }
+    }
+
+    /// The client library drops areas that wait when the server cannot use them. They never got a number, and the next
+    /// picture gets it.
+    ///
+    /// - Returns: false if the connection had to end for it.
+    private func countDropped() -> Bool {
+        guard limits != nil, let wire, !wire.hasPicture, numbers.last > wire.lastPicture else { return true }
+        numbers.takeBack(after: wire.lastPicture)
+        basis = nil
+        // The server does not take a picture with this number for a new one. Another connection can leave it out.
+        guard named > numbers.last else { return true }
+        cut(from: arrivedBefore)
+        return false
+    }
+
+    /// The server cannot use the areas that it got last. While nothing changes the system gives no picture, so the last one goes
+    /// again, in full. A newer one is better, and may be about to come.
+    private func showAgain() {
+        guard countDropped() else { return }
+        basis = nil
+        guard let last = shown, waiting == nil, encoding == nil else { return }
+        shown = nil
+        waiting = last
+        holdUntil = clock.nowMs + Self.settleMs
+        look()
+    }
+
+    /// The areas of this picture are of no use to the server. It goes as a full one, unless a newer one waits already.
+    private func giveWhole(_ picture: Waiting) {
+        basis = nil
+        if waiting == nil { waiting = picture }
     }
 }
 
@@ -478,5 +544,18 @@ extension JSONValue {
         guard case .object(var fields) = self, let old = fields[field], old.number != nil else { return self }
         fields[field] = .number(Double(change(old.int ?? 0)))
         return .object(fields)
+    }
+}
+
+extension PictureSize {
+    /// What a server may ask for. Anything smaller cannot be read, and anything else is no size.
+    static let sides = 320...16_384
+
+    /// From `maximus.ready`. Without a size that makes sense, there is no limit.
+    init?(_ message: JSONValue?) {
+        guard let width = message?["width"]?.int, let height = message?["height"]?.int, Self.sides.contains(width),
+            Self.sides.contains(height)
+        else { return nil }
+        self.init(width: width, height: height)
     }
 }

@@ -92,6 +92,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// The real screen, microphone and input. Off until the person turns it on in Settings.
     public var useThisComputer = false
 
+    /// Whether Maximus sees the screen for as long as it is open, and not only during a task. No view offers it yet.
+    public var liveScreen = false
+    /// How long the hosted Maximus stays connected after its last use. No view offers it.
+    public var stayConnectedMs = 300_000
+
     public init() {}
 
     /// What the core needs to know.
@@ -124,6 +129,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
         requestIdleMs = read(.requestIdleMs, base.requestIdleMs)
         finishedSetup = read(.finishedSetup, base.finishedSetup)
         useThisComputer = read(.useThisComputer, base.useThisComputer)
+        liveScreen = read(.liveScreen, base.liveScreen)
+        stayConnectedMs = read(.stayConnectedMs, base.stayConnectedMs)
     }
 }
 

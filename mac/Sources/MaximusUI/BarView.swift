@@ -71,7 +71,7 @@ public struct BarView: View {
 
     /// The field often has the keyboard while Maximus works. What is happening still has to show.
     /// The words only invite the person to write here.
-    private var isInvitation: Bool { session.bar == .idle && session.notice.isEmpty }
+    private var isInvitation: Bool { (session.bar == .idle || session.linkState == .resting) && session.notice.isEmpty }
     private var showsHeadline: Bool { !isTyping || words.state != "Ready" }
 
     private var field: some View {

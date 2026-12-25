@@ -27,19 +27,17 @@ struct PictureGate {
         case giveUp
     }
 
-    var privacy = Privacy(leftOut: [])
+    /// What was left out until now, or not, must not stay in the server's picture. So the next one is sent in full.
+    var privacy = Privacy(leftOut: []) { didSet { isFullNext = true } }
     /// Keeps counting up, also after a reconnection, as the contract asks.
     private var number = 0
-    private var sinceFull = 0
+    private var isFullNext = true
     private var heldBack = 0
 
     /// About five seconds of pictures.
     static let patience = 50
-    /// A full picture now and then, so that a lost one does no lasting harm.
-    static let fullEvery = 30
 
     mutating func restart() {
-        sinceFull = 0
         heldBack = 0
         privacy = Privacy(leftOut: [])
     }
@@ -51,8 +49,8 @@ struct PictureGate {
         }
         heldBack = 0
         number += 1
-        defer { sinceFull = (sinceFull + 1) % Self.fullEvery }
-        return .send(number, isFull: sinceFull == 0)
+        defer { isFullNext = false }
+        return .send(number, isFull: isFullNext)
     }
 }
 

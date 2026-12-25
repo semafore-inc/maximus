@@ -2,6 +2,7 @@ import AppKit
 import MaximusDemo
 import MaximusKit
 import MaximusRustCore
+import MaximusSignIn
 import SwiftUI
 
 /// Pictures of Maximus's own windows. Each window draws itself into a bitmap, so the screen is never read.
@@ -105,7 +106,7 @@ import SwiftUI
             ("bar-long-answer", bar(talkative, dark)),
         ]
         let links: [(String, LinkState, Bool)] = [
-            ("connected", .connected, true), ("connecting", .connecting, false),
+            ("connected", .connected, true), ("resting", .resting, false), ("connecting", .connecting, false),
             ("trying-again", .tryingAgain("The server does not answer"), false),
             ("refused", .refused("The token was not accepted."), false),
         ]
@@ -129,12 +130,29 @@ import SwiftUI
         let settings = [("settings", Self.model()), ("settings-this-computer", Self.pretendLive(core: RustCore())), ("settings-server", Self.pretendServer().model)].map { name, model in
             (name, draw(SettingsView(model: model), NSSize(width: 560, height: 1500), dark))
         }
+        let accounts = Self.accounts.map { name, account, state in
+            (name, draw(SettingsView(model: Self.pretendServer(account: account, state: state).model), NSSize(width: 560, height: 1750), dark))
+        }
         let practice = Self.practiceMoments.map { name, chapter, isReached in
             let model = Self.model(in: chapter, until: isReached)
             if chapter == nil { model.demo?.world.press("tab-Sign in") }
             return ("practice-\(name)", draw(PracticeView(model: model), NSSize(width: 980, height: 700), dark))
         }
-        return (bars + extra + connections + unheard + larger + settings + practice).compactMap { name, image in image.map { (name, $0) } }
+        return (bars + extra + connections + unheard + larger + settings + accounts + practice).compactMap { name, image in image.map { (name, $0) } }
+    }
+
+    static var accounts: [(name: String, account: Account, state: LinkState)] {
+        let start = Date(timeIntervalSince1970: 1_790_000_000)
+        let devices = [
+            SignedInDevice(id: "a", isThis: true, since: start, used: start.addingTimeInterval(90_000)),
+            SignedInDevice(id: "b", isThis: false, since: start.addingTimeInterval(-900_000), used: start.addingTimeInterval(-200_000)),
+        ]
+        let signIn = LinkState.refused(ServiceProblem.signInAgain.words)
+        return [
+            ("settings-hosted-signed-out", .pretend(), signIn), ("settings-hosted-signing-in", .pretend(.signingIn), signIn),
+            ("settings-hosted-signed-in", .pretend(.signedIn, devices: devices), .resting),
+            ("settings-hosted-daily-limit", .pretend(.signedIn, devices: devices), .refused(ServiceProblem.dailyLimit.words)),
+        ]
     }
 
     /// Each state, and a chapter that reaches it.
@@ -185,24 +203,24 @@ import SwiftUI
     }
 
     /// Looks as if it was connected to a server. The link in it reaches nothing.
-    static func pretendServer(size: TextSize = .standard, core: any Core = RustCore()) -> (model: AppModel, link: NoLink, clock: ManualClock) {
+    static func pretendServer(size: TextSize = .standard, core: any Core = RustCore(), account: Account? = nil, state: LinkState = .connected) -> (model: AppModel, link: NoLink, clock: ManualClock) {
         let clock = ManualClock(), link = NoLink()
         var settings = AppSettings()
-        settings.destination = .server(address: "maximus.example.com")
+        settings.destination = account == nil ? .server(address: "maximus.example.com") : .semafore
         settings.textSize = size
         let model = AppModel(
-            store: MemorySettings(settings), permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: true
+            store: MemorySettings(settings), permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: true, account: account
         ) { wish in
             let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
             return LiveComputer(
                 session: Session(
                     core: core, screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer, input: computer,
-                    link: link, clock: clock, destination: wish.server?.place.words ?? "nowhere"),
+                    link: link, clock: clock, destination: wish.hosted == nil ? wish.server?.place.words ?? "nowhere" : Destination.semafore.name),
                 tryOut: nil, start: {}, end: {})
         }
         model.useThisComputer(true)
-        link.onEvent?(.link(.connected))
-        link.onEvent?(.connection(up: true))
+        link.onEvent?(.link(state))
+        link.onEvent?(.connection(up: state == .connected))
         return (model, link, clock)
     }
 

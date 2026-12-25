@@ -12,11 +12,19 @@ final class Relay: @unchecked Sendable {
     private var flood: (() -> String)?
     private var isPaced = false
     private var added = 0
+    private var passed = 0
+    private var free = DispatchTime.now()
+    /// How many bytes the app has sent, with everything that the connection adds.
+    var bytesFromApp: Int { queue.sync { passed } }
     /// How many messages were added.
     var count: Int { queue.sync { added } }
     let port: Int
+    /// Seconds for each byte that the app sends, as on a slower network.
+    private let pace: Double
 
-    init(to target: Int) async throws {
+    /// - Parameter megabits: how much the app can send in a second. Without it, as much as this computer can.
+    init(to target: Int, megabits: Double? = nil) async throws {
+        pace = megabits.map { 8 / ($0 * 1_000_000) } ?? 0
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         let listener = try NWListener(using: parameters)
@@ -81,10 +89,15 @@ final class Relay: @unchecked Sendable {
     }
 
     private func carry(from one: NWConnection, to other: NWConnection) {
-        one.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isOver, error in
+        one.receive(minimumIncompleteLength: 1, maximumLength: pace > 0 ? 4096 : 65_536) { [weak self] data, _, isOver, error in
+            // On the queue already.
+            self?.passed += data?.count ?? 0
             if let data { other.send(content: data, completion: .contentProcessed { _ in }) }
             guard !isOver, error == nil else { return other.cancel() }
-            self?.carry(from: one, to: other)
+            guard let self, pace > 0 else { self?.carry(from: one, to: other); return }
+            // Counted from when the last piece was due, so that late timers do not add up.
+            free = max(free, .now() - 0.05) + pace * Double(data?.count ?? 0)
+            queue.asyncAfter(deadline: free, flags: .enforceQoS) { [weak self] in self?.carry(from: one, to: other) }
         }
     }
 }

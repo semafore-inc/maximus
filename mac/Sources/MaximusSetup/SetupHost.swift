@@ -1,5 +1,6 @@
 import Foundation
 import MaximusKit
+import MaximusSignIn
 
 /// What setup needs from the app. Everything that reaches the Mac comes through here, so tests can hand in fakes.
 @MainActor public protocol SetupHost: AnyObject {
@@ -13,6 +14,8 @@ import MaximusKit
     var canConnect: Bool { get }
     /// Whether it takes a token for the person's own server.
     var takesToken: Bool { get }
+    /// The sign-in at the hosted Maximus. Nothing if this copy has none to offer.
+    var account: Account? { get }
     /// How it stands with the server. Nothing while none is used, as in the practice window.
     var connection: LinkState? { get }
     /// Saves the choice. Gives the problem in plain words if it cannot be used.

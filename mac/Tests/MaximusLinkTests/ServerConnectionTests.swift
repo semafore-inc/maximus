@@ -39,11 +39,33 @@ import Testing
         messages.append((track, message))
         order.append(track)
     }
-    func send(picture: Data, takenAt ms: UInt64) throws(WireError) {
+    /// What the client library would say. It is only looked at before a picture.
+    var needsWhole = false
+    /// It only turns out when the areas are handed over that they are of no use.
+    var refusesAreas = false
+    func send(picture: WirePicture, takenAt ms: UInt64) throws(WireError) -> Bool {
         #expect(!hasPicture, "only one at a time, or it could not be taken back")
-        pictures.append((String(decoding: picture, as: UTF8.self), ms))
+        let name =
+            switch picture {
+            case .still(let data): String(decoding: data, as: UTF8.self)
+            case .whole(let data, _): "full " + String(decoding: data, as: UTF8.self)
+            case .areas(let areas): "+" + areas.map { String(decoding: $0.data, as: UTF8.self) }.joined(separator: "+")
+            }
+        if name.hasPrefix("+") {
+            #expect(!needsWhole)
+            guard !refusesAreas else { return false }
+        }
+        (needsWhole, refusesAreas) = (false, false)
+        pictures.append((name, ms))
         order.append("picture")
         hasPicture = isStuck || isHeld
+        return true
+    }
+    /// The server cannot use the areas it has, so the client drops those that wait, and says so.
+    func refresh(tells: Bool = true) {
+        if isHeld, hasPicture, pictures.last?.name.hasPrefix("+") == true { _ = takeBackPicture() }
+        needsWhole = true
+        if tells { onEvent?(.needsWhole) }
     }
     func send(sound: [Float]) throws(WireError) {
         #expect(!hasSound && sound.count <= 1600)
@@ -66,18 +88,30 @@ import Testing
         hasSound = false
         return false
     }
-    func accept(perSecond: Int = 1) { onEvent?(.opened(WireLimits(picturesPerSecond: perSecond, pictureBytes: 100_000))) }
+    func accept(perSecond: Int = 1, takesAreas: Bool = false) {
+        onEvent?(.opened(WireLimits(picturesPerSecond: perSecond, pictureBytes: 100_000, takesAreas: takesAreas)))
+    }
 }
 
 /// Names a picture by its width. It answers when the test says so, or at once.
 @MainActor final class FakeEncoder: PictureEncoding {
     var isSlow = false, fails = false
     var waiting: [() -> Void] = []
-    var count = 0
-    func encode(_ image: CGImage, maxBytes: Int, reply: @escaping @MainActor (Data?) -> Void) {
-        count += 1
-        let result = fails ? nil : Data("\(image.width)".utf8)
+    var count: Int { orders.count }
+    private(set) var orders: [PictureOrder] = []
+    func encode(_ image: CGImage, _ order: PictureOrder, reply: @escaping @MainActor (EncodedPicture?) -> Void) {
+        orders.append(order)
+        let result = fails ? nil : Self.make(image, order)
         if isSlow { waiting.append { reply(result) } } else { reply(result) }
+    }
+    private static func make(_ image: CGImage, _ order: PictureOrder) -> EncodedPicture {
+        let name = Data("\(image.width)".utf8)
+        guard order.isFollowed, let pixels = Pixels(image, within: nil) else { return EncodedPicture(.still(name)) }
+        let basis = PictureBasis(pixels: pixels, wholeBytes: 0)
+        guard order.basis != nil else {
+            return EncodedPicture(.whole(name, PictureSize(width: image.width, height: image.height)), basis: basis)
+        }
+        return EncodedPicture(.areas([PictureArea(x: 0, y: 0, width: 1, height: 1, data: name)]), basis: basis)
     }
     func finish() {
         let all = waiting
@@ -96,7 +130,7 @@ import Testing
     var states: [LinkState] { events.compactMap { if case .link(let state) = $0 { state } else { nil } } }
     var ups: [Bool] { events.compactMap { if case .connection(let up) = $0 { up } else { nil } } }
 
-    init(open: Bool = true, perSecond: Int = 1) {
+    init(open: Bool = true, perSecond: Int = 1, takesAreas: Bool = false) {
         link = ServerConnection(encoder: encoder, clock: clock, spread: { 1 }) { [unowned self] in
             wires.append(FakeWire())
             return wires.last!
@@ -105,13 +139,13 @@ import Testing
         guard open else { return }
         clock.advance(by: 10_000)
         link.connect()
-        wire.accept(perSecond: perSecond)
+        wire.accept(perSecond: perSecond, takesAreas: takesAreas)
     }
 
     /// The number is also the picture's width, so that a test can tell them apart.
-    func show(_ number: Int, display: Int = 1, takenAt ms: UInt64? = nil, isLate: Bool = false) {
+    func show(_ number: Int, display: Int = 1, takenAt ms: UInt64? = nil, isLate: Bool = false, isFull: Bool = true) {
         var frame = CapturedFrame(
-            number: number, display: display, image: FakeScreen.picture(shade: 0.5, size: number)!, changed: [], isFull: true, takenAt: ms)
+            number: number, display: display, image: FakeScreen.picture(shade: 0.5, size: number)!, changed: [], isFull: isFull, takenAt: ms)
         frame.isLate = isLate
         link.send(frame)
     }

@@ -102,6 +102,48 @@ Then choose "My server" in Settings, enter `127.0.0.1:8765` and the token, and p
 "Not connected". The token is in the Keychain app as "Maximus server token". After a rebuild macOS may ask whether Maximus may read it, because
 the app is not signed by a developer.
 
+### The hosted Maximus
+
+Semafore can run Maximus for people who do not want a server of their own. The app then signs in at the service that `server/deploy/SIGN_IN.md`
+describes. `MaximusSignInAddress` in `App/Info.plist` holds its address. **While that is empty, the app offers no sign-in**, neither in setup nor
+in Settings. For one build, set it like this. A signed release takes only an address with encryption.
+
+```bash
+export MAXIMUS_SIGN_IN_ADDRESS=https://sign-in.example.com
+scripts/make-app.sh
+```
+
+If the service runs on Semafore (`MAXIMUS_SIGNIN_PLATFORM=semafore`), the app tells it the name of each session, or the service ends the session after
+half a minute. The client library has that name as `AgentSession.platformSessionID`. An older one without it does not build.
+
+Nobody has to sign in for the practice window, for "This Mac" or for a server of their own. `Sources/MaximusSignIn` does all of it:
+
+- **The key of this Mac.** Made at each sign-in, in the Secure Enclave. The Keychain only holds what that chip gives out for it, which is of no use on
+  another Mac. A Mac without the chip keeps the key in the Keychain, marked so that it cannot be read out. Signing out removes it.
+- **The sign-in** is OpenID Connect with PKCE, in the sign-in window of macOS. Maximus sees neither the page nor the password, only the code at the
+  end. The code works only for the key that asked for it.
+- **Each request** has a signature of its own, for this one request at this one service, and for one minute.
+- **Each connection** gets a grant of its own. It works once, is only ever in memory, and no log holds it.
+- **Connected only while it is used.** The service counts the time that a session is open. The app connects when you open the bar, begin to type or
+  press Talk. What you write or say before the connection is there waits on this Mac, up to a second and a half of speech, and then goes out in order.
+  Five minutes after the last use the app ends the session, and at once if the screen is locked or goes to sleep. The bar then says "Ready". It never
+  connects only because it runs. `Staying.swift` has the rule. Other servers stay connected all the time.
+- **Waiting.** A session ends after an hour, and Maximus goes on with a new one by itself. For about a second, the bar says so. After failures, and
+  after sessions of less than three minutes, it waits 1, 3, 8, 20, 40 and then 60 seconds, counted from the last grant, because each grant uses up a
+  part of the day. After ten such grants in a row it stops until the person tries again. That also ends the quarrel of two Macs over the only session
+  of an account. When only the person can help, such as after a sign-in that has ended, it says so and stops asking.
+- **Settings** shows the Macs that are signed in, removes them, signs out, and deletes everything at the service. Signing out works without the
+  service too. Deleting does not, so the key stays until it has worked.
+
+The tests start the real service with a made-up identity provider, both only on this Mac. They never open a sign-in page and never touch the
+Keychain. They need the folder `server/deploy` of a checkout that has the service, and a Python with what it needs:
+
+```bash
+export MAXIMUS_SIGNIN_SOURCE=/path/to/server/deploy
+export MAXIMUS_SERVER_PYTHON=/path/to/python
+swift test --filter MaximusSignInTests
+```
+
 ### What goes where
 
 - **Address.** Every connection is encrypted (`wss://`). Only an address on this Mac (`localhost`, `127.x.x.x`, `::1`) works without it. A
@@ -109,10 +151,19 @@ the app is not signed by a developer.
 - **Token.** It is kept in your login Keychain, one for each server, and never goes to another one. No log and no settings file holds it.
   Use letters, digits and `-`, `.`, `_`, `~`. Maximus cannot send a token with `/`, `=` or a space, and says so when you enter it.
   `openssl rand -hex 32` always works. `openssl rand -base64 32` mostly does not.
-- **Pictures** leave only while the core says `capture`: whole JPEG pictures, made smaller until they fit what the server takes. Only the newest one waits.
+- **Pictures** leave only while the core says `capture`: JPEG pictures, made smaller until they fit what the server takes. Only the newest one waits.
+- **Only what changed** goes to a server that offers `video.areas`. Maximus compares every pixel with the last picture that it handed over, which
+  takes well under a millisecond on a quiet Mac, and sends the rectangles that differ. A full picture goes first on every connection, for another display, after an app was
+  hidden or shown, after anything was dropped, whenever the server asks, with the first change after 10 seconds, and when the areas would not be
+  clearly smaller. The areas are cut out of the picture that would have been sent in full, so they can show nothing else. What macOS reports as changed is
+  not used for this: comparing costs about a hundredth of what encoding a full picture costs, and a report that left something out would leave an old
+  part of the screen with the server. The last picture stays in memory for this until something is dropped or the connection ends.
+  If the server cannot use what it got, it asks, and Maximus sends the last picture again in full, also if nothing has changed since.
+- **The size of pictures** is up to 1600 pixels on the longer side. A server can ask for smaller ones with `"picture": {"width": 1280, "height": 800}` in
+  `maximus.ready`. No server does yet.
 - **Nothing old is sent again** after a lost connection. The core knows what is unfinished and says so itself. There is one exception, for
   connections that Maximus ends itself: see "Stop always arrives" below.
-- **Dropping.** Stop, hiding an app, a password field and the end of a request drop the picture that waits. Stop and a password field also drop
+- **Dropping.** Stop, hiding an app, a password field, the end of a request and a screen that can no longer be read drop the picture that waits. Stop and a password field also drop
   sound. Whatever only waits is taken back, also from the client library, and the connection stays. What is already on its way to the
   network cannot be taken back: at most one picture and 100 ms of sound, and what macOS has taken to send. If that is stuck, or if a picture or sound could
   not even begin to leave for 50 ms, Maximus ends the connection and makes a new one, so that `stop` does not wait behind it. It also does so
@@ -123,7 +174,7 @@ the app is not signed by a developer.
   tells the core with `performed` which picture was the last one before. A picture from before the end that comes late waits for 150 ms, and
   leaves only if no newer one comes, because then nothing has changed. A core that does not know this field yet ignores it.
 - **A server that cannot hear** can say so with `"voice": false` in `maximus.ready`. The microphone then goes off and stays off for
-  that connection, and the bar asks you to type. No server sends this yet.
+  that connection, and the bar asks you to type.
 - **Stop always arrives.** If Maximus ends a connection itself, the server might miss what the core said just before. So the next connection
   begins with the results of steps, `stop` and "clear memory" that may not have arrived, in their order and once each. They say what happened, and hearing them twice
   changes nothing. If that connection ends as well, they go along to the one after it, up to ten times. It is the same if the client library ends a connection,
@@ -151,13 +202,15 @@ export MAXIMUS_SERVER_PYTHON=/path/to/the/server/.venv/bin/python
 swift test --skip MaximusSemaforeTests
 swift test --filter MaximusSemaforeTests
 MAXIMUS_MEASURE=60 swift test --filter MeasureTests
+MAXIMUS_MEASURE=60 swift test --filter AreasTests
+MAXIMUS_MEASURE=60 MAXIMUS_MEASURE_MEGABITS=20 swift test --filter AreasTests
 ```
 
 CI does not run them, because the client library is not published yet.
 
 `FloodTests` lets a server send as much as it can, and as much as Maximus allows, and presses Stop. It must work within 50 ms.
 
-The last command measures everything but the model. On an M-series Mac, against a server with a semafore newer than 0.1.1, the slower of two runs:
+The last three commands measure everything but the model. The first one, on an M-series Mac, against a server with a semafore newer than 0.1.1, the slower of two runs:
 
 | From | To the action's arrival, p50 / p95 | To `perform`, p50 / p95 |
 |---|---|---|
@@ -167,6 +220,24 @@ The last command measures everything but the model. On an M-series Mac, against 
 90 ms of the time to `perform` is the visible way of the cursor at the action speed "Fast". It is 280 ms at "Balanced". The time that macOS takes
 to give a new picture, and the network, are not in it. The server takes four pictures a second, or one with semafore 0.1.1. A picture that comes sooner
 after the last one waits for up to that long.
+
+The other two compare changed areas with full pictures: bytes that Maximus sends, and the time from the change until the server has the
+whole picture. Made-up screen of 1470 × 956, 60 changes each, against a server with changed areas (semafore 0.2.0), the calmer of two runs:
+
+| Change | Full: mean size | Areas: mean size (median) | On this Mac, full / areas, p50 | At 20 Mbit/s, full / areas, p50 | At 20 Mbit/s, p95 |
+|---|---|---|---|---|---|
+| Typing | 441 KB | 16 KB (1.4 KB) | 10 / 19 ms | 134 / 17 ms | 135 / 24 ms |
+| Video in a part of the screen | 387 KB | 49 KB (37 KB) | 8 / 19 ms | 113 / 20 ms | 114 / 26 ms |
+| Scrolling | 435 KB | 435 KB, goes in full | 8 / 13 ms | 133 / 138 ms | 137 / 144 ms |
+| Switching windows | 345 KB | 345 KB, goes in full | 8 / 12 ms | 84 / 122 ms | 128 / 132 ms |
+
+- The mean of the areas has the full picture in it that goes every 10 seconds.
+- The server needs about 13 ms to put a picture together. So areas arrive later than full pictures if the server runs on the same Mac, and much
+  sooner over a network.
+- When most of the screen changes, a full picture goes. Finding that out takes about 5 ms.
+- The two windows make pictures of 286 and 404 KB in turn, so the median time of a window switch can be that of either. The p95 compares the same one.
+- The slower network is a relay on this Mac without any delay of its own. It lets the first 50 ms' worth through at once, so a full picture takes about 40 ms longer on a
+  real one of that speed.
 
 ## What the tests cover
 
@@ -255,8 +326,7 @@ without a mouse.
 - After a lost connection in the middle of a task, the server cannot see whether the last step worked. It says so and ends the task. It does not
   repeat the step. The client library counts pictures from 1 again on each connection, and the server takes them for old ones.
 - An answer without any step may not be shown: the server sends it before it names the task, and the core shows only answers for a task it knows.
-- Whole pictures are sent. Sending only the areas that changed comes later.
-- Speaking needs a server that turns sound into words. The app cannot tell whether a server does.
+- Speaking needs a server that turns sound into words. An older server does not say whether it does.
 - An approval lists the window's selected rows, fields, choices and all its text, as far as the app tells macOS about them. It says that it
   can miss others: a colour or a picture without a name, for example, is not noticed. A text that is too long for the card is cut, and the card says at the top how much is missing. It also gets a code made
   from the whole text, so any change asks again.
@@ -299,6 +369,7 @@ without a mouse.
 | `Sources/MaximusRustCore`, `CMaximusCore` | The link to the Rust core |
 | `Sources/MaximusSystem` | Real screen, microphone, Accessibility and input |
 | `Sources/MaximusLink` | The connection to a server: address, token, what waits and what is dropped |
+| `Sources/MaximusSignIn` | Signing in to the hosted Maximus: the key, the grants, the account |
 | `Sources/MaximusSemafore` | The only code that names the client library. Built only with `MAXIMUS_CLIENT` |
 | `Sources/MaximusDemo` | The practice world, the story and the scripted server |
 | `Sources/MaximusUI`, `MaximusApp` | The windows, and the app itself |

@@ -211,6 +211,9 @@ and at the end of the session. It throws away a picture that arrives after that 
   same `id`, change nothing. A second `clear_memory` forgets again, also what came in between. Such a result has as its
   `frame`, if it had one, the number of the last picture that left before the new connection, or 0 if there was none. So
   only a picture from the new connection can show what the step did.
+- If that new connection ends too, the app may not know whether these arrived. It may then send them once more on the
+  one after it, and so on, at most ten times each. The rules are the same: right after `maximus.hello`, with the `epoch`
+  they had, and hearing one again changes nothing.
 
 ## Server to device
 
@@ -315,6 +318,13 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
   and never log it.
 - After resuming, the server treats every `waiting` action as `unknown`, and any other action it has no result for. It
   looks at a new picture before it proposes anything.
+- `picture` is optional: `{"width": 1280, "height": 800}`. From then on, and on this connection only, the app makes every
+  picture small enough to fit into it, and keeps its shape. Both are pixels, from 320 to 16384. Without it, or with
+  anything else, the app decides. Places do not depend on it, because they run from 0 to 1000.
+- If the app sends only the areas that changed, a full picture still goes first on every connection, for another display
+  and whenever other apps are hidden. An area never shows anything that a full picture would leave out. If the server
+  cannot use what it got, it asks as semafore-sdk describes. The app then sends the screen in full, also if nothing has
+  changed since. That is a new number for a picture with the same time.
 - `at` is milliseconds on one device clock that never goes backwards. Pictures use the same clock for their capture
   time. This is how "this one" finds the place that was pointed at when the word was spoken.
 - The number of a picture, used as `frame`, is its sequence number on the `screen` track. Keep counting up after a
