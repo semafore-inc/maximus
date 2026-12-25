@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from maximus_server.models.profile import DEFAULT, Profile, read_profile
 from maximus_server.settings import BadSettings, Door
 
 from .engines import Command
@@ -35,6 +36,7 @@ class Hosting:
     idle: float | None = 600.0
     rest: float = 1800.0  #: Who has done nothing for this long makes room, once every place is taken.
     ready: float = 1700.0  #: How long the models may take to load.
+    profile: Profile = DEFAULT  #: How the live server has to ask the model.
     engines: tuple[Command, ...] = ()
     speech: str | None = None
 
@@ -70,6 +72,7 @@ class Hosting:
             idle=None if entry == "semafore" else _number(env, "MAXIMUS_IDLE_SECONDS", 600, 5, 86400),
             rest=_number(env, "MAXIMUS_REST_MINUTES", cls.rest / 60, 1, 1440) * 60,
             ready=_number(env, "MAXIMUS_READY_SECONDS", cls.ready, 1, 7200),
+            profile=DEFAULT if model == DEMO else read_profile(_file(env, model)),
             engines=_engines(env, model),
             speech=env.get("MAXIMUS_SPEECH", "").strip() or None,
         )
@@ -100,13 +103,16 @@ def _number(env: Mapping[str, str], name: str, default: float, low: float, high:
     return number
 
 
+def _file(env: Mapping[str, str], model: str) -> Path:
+    return Path(env.get("MAXIMUS_MODELS", "").strip() or "/opt/maximus/models") / f"{model}.json"
+
+
 def _engines(env: Mapping[str, str], model: str) -> tuple[Command, ...]:
     """The programs that run beside the server: the model, and speech recognition if it is one."""
     beside: list[Command] = []
     if model != DEMO:
-        folder = Path(env.get("MAXIMUS_MODELS", "").strip() or "/opt/maximus/models")
         weights = env.get("MAXIMUS_WEIGHTS", "").strip() or "/semaphore/artifacts/model"
-        beside.append(vision(folder / f"{model}.json", weights))
+        beside.append(vision(_file(env, model), weights))
     if text := env.get("MAXIMUS_SPEECH_ENGINE", "").strip():
         beside.append(_helper(text))
     return tuple(beside)

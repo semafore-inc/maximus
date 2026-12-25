@@ -1,11 +1,18 @@
 import asyncio
+import json
+from pathlib import Path
 
+import httpx
 import pytest
 
-from maximus_hosting.shared import Places, SaltedVllm, SharedModel
+from maximus_hosting.shared import Places, SaltedVllm, SharedModel, salted
 from maximus_server.conversation import Conversation, Picture
 from maximus_server.models import End, ModelError
+from maximus_server.models.making import model_from
+from maximus_server.models.places import InPixels
+from maximus_server.models.profile import read_profile
 from maximus_server.models.scripted import ScriptedModel
+from maximus_server.models.vllm import VllmModel
 
 
 class Clock:
@@ -117,3 +124,62 @@ def test_two_people_never_share_what_the_model_server_remembers():
     assert salt(model, one) != salt(SaltedVllm("m", "http://127.0.0.1:1/v1"), one)
     assert salt(model, start.add("user", "ab", "c")) != salt(model, start.add("user", "a", "bc"))
     assert model._body(one, 5, True)["stream"] is True
+
+
+FILES = sorted((Path(__file__).parents[1] / "models").glob("*.json"))
+
+
+@pytest.mark.parametrize("file", FILES, ids=lambda f: f.stem)
+def test_every_way_to_ask_a_model_keeps_people_apart(file, run):
+    """The live server has a function that makes a model from its file, but that one knows no strangers."""
+    asked = []
+
+    def answer(request):
+        asked.append(json.loads(request.content))
+        event = json.dumps({"choices": [{"delta": {"content": "done"}, "finish_reason": "stop"}]})
+        return httpx.Response(200, text=f"data: {event}\n\ndata: [DONE]\n\n")
+
+    profile = read_profile(file)
+    model = SharedModel(salted(profile, "m", "http://x/v1", transport=httpx.MockTransport(answer)))
+    talk = Conversation().add("user", "secret")
+
+    async def scene():
+        await read(model, talk)
+        first, *_ = [p async for p in model.stream_matching(talk, max_tokens=9, pattern="yes|no")]
+        assert first == "done"
+        await model.warm(talk)
+
+    run(scene())
+    assert len(asked) == 3
+    assert len({body["cache_salt"] for body in asked}) == 1
+    assert asked[1]["structured_outputs"] == {"regex": "yes|no"}
+    for body in asked:
+        assert body.items() >= dict(profile.request).items()
+
+
+@pytest.mark.parametrize("file", FILES, ids=lambda f: f.stem)
+def test_a_model_is_made_as_the_live_server_makes_it(file):
+    profile = read_profile(file)
+    theirs, ours = model_from(profile, "m", "http://x/v1"), salted(profile, "m", "http://x/v1")
+    assert isinstance(theirs, (VllmModel, InPixels))
+    assert type(ours) is (SaltedVllm if type(theirs) is VllmModel else type(theirs))
+
+
+def test_a_model_without_patterns_is_asked_without_one(run):
+    async def scene():
+        model = SharedModel(ScriptedModel(["yes goal"]))
+        return [p async for p in model.stream_matching(Conversation(), max_tokens=9, pattern="x")]
+
+    assert "yes goal" in "".join(p for p in run(scene()) if isinstance(p, str))
+
+
+def test_a_stop_breaks_off_a_check_too(run):
+    async def scene():
+        model = SharedModel(ScriptedModel(["never"], first=60))
+        asking = asyncio.create_task(anext(model.stream_matching(Conversation(), max_tokens=9, pattern="x")))
+        await asyncio.sleep(0.05)
+        model.stop()
+        with pytest.raises(ModelError):
+            await asyncio.wait_for(asking, 1)
+
+    run(scene())

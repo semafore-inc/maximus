@@ -3,6 +3,7 @@ import json
 import pytest
 
 from maximus_hosting.config import Hosting
+from maximus_server.models.profile import DEFAULT
 from maximus_server.settings import BadSettings
 
 BASE = {"MAXIMUS_ENTRY": "semafore", "MAXIMUS_HOSTED_MODEL": "demo"}
@@ -75,11 +76,18 @@ def test_the_model_is_one_setting(tmp_path):
     (tmp_path / "some-model.json").write_text(json.dumps({"serve": ["--x"], "gpus": 4}))
     assert Hosting.from_env(env).engines[0].words[-3:] == ("--tensor-parallel-size", "4", "--x")
 
+    assert Hosting.from_env(env).profile == DEFAULT
+    (tmp_path / "some-model.json").write_text(json.dumps({"serve": [], "live": {"places": "pixels"}}))
+    assert Hosting.from_env(env).profile.places == "pixels"
+
     helper = {"MAXIMUS_SPEECH_ENGINE": '{"command": ["listen", "{port}"], "health": "/ok"}'}
     assert [e.name for e in Hosting.from_env({**env, **helper}).engines] == ["vision", "speech"]
 
 
-@pytest.mark.parametrize("text", ["{", "[]", '{"serve": "x"}', '{"serve": [1]}', '{"serve": [], "gpus": 0}'])
+@pytest.mark.parametrize(
+    "text",
+    ["{", "[]", '{"serve": "x"}', '{"serve": [1]}', '{"serve": [], "gpus": 0}', '{"serve": [], "live": {"placse": 1}}'],
+)
 def test_a_broken_model_file(tmp_path, text):
     (tmp_path / "bad.json").write_text(text)
     with pytest.raises(BadSettings):

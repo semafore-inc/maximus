@@ -14,7 +14,9 @@ from contextlib import aclosing
 from typing import Any
 
 from maximus_server.conversation import Conversation, Picture
-from maximus_server.models import ActionModel, End, ModelError
+from maximus_server.models import ActionModel, End, ModelError, TakesPattern
+from maximus_server.models.places import InPixelsHeld
+from maximus_server.models.profile import PIXELS, Profile
 from maximus_server.models.vllm import VllmModel
 
 SCHEMA = "semafore_engine_load_v1"
@@ -42,6 +44,12 @@ class SaltedVllm(VllmModel):
             data = part.data if isinstance(part, Picture) else part.encode("utf-8", "surrogatepass")
             told.update(len(data).to_bytes(8, "big") + data)
         return told.hexdigest()
+
+
+def salted(profile: Profile, name: str, base_url: str, **options: Any) -> SaltedVllm | InPixelsHeld:
+    """What ``model_from`` of the live server makes, but for people who do not know each other."""
+    model = SaltedVllm(name, base_url, profile=profile, **options)
+    return InPixelsHeld(model) if profile.places == PIXELS else model
 
 
 class SharedModel:
@@ -80,10 +88,27 @@ class SharedModel:
 
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """See :class:`~maximus_server.models.ActionModel`."""
+        async with aclosing(self._shared(self._model.stream(conversation, max_tokens=max_tokens))) as pieces:
+            async for piece in pieces:
+                yield piece
+
+    async def stream_matching(
+        self, conversation: Conversation, *, max_tokens: int, pattern: str
+    ) -> AsyncGenerator[str | End, None]:
+        """See :class:`~maximus_server.models.TakesPattern`. Without the pattern if the model takes none."""
+        if isinstance(self._model, TakesPattern):
+            answer = self._model.stream_matching(conversation, max_tokens=max_tokens, pattern=pattern)
+        else:
+            answer = self._model.stream(conversation, max_tokens=max_tokens)
+        async with aclosing(self._shared(answer)) as pieces:
+            async for piece in pieces:
+                yield piece
+
+    async def _shared(self, answer: AsyncGenerator[str | End, None]) -> AsyncGenerator[str | End, None]:
         asked, begun = self._clock(), False
         self._running += 1
         try:
-            async with aclosing(self._model.stream(conversation, max_tokens=max_tokens)) as pieces:
+            async with aclosing(answer) as pieces:
                 while True:
                     try:
                         piece = await self._unless_stopped(pieces)

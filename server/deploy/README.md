@@ -62,7 +62,7 @@ docker compose up --build
 | `MAXIMUS_HOSTED_MODEL` | A file of `models/`, or `demo` for none |
 | `MAXIMUS_WEIGHTS` | The folder with the files of the model |
 | `MAXIMUS_PLACES` | Sessions at once. Default: 8, a guess until it is measured |
-| `MAXIMUS_SLOW_SECONDS` | Nobody new gets in while answers take longer than this to begin. Default: 0.8 |
+| `MAXIMUS_SLOW_SECONDS` | Nobody new gets in while answers take longer than this to begin. Default: 0.8. A model that always thinks first, such as `inkling-2-small` and `muse-glimmer-1.5-30b`, needs more, because its thinking counts |
 | `MAXIMUS_STOP_SECONDS` | From the signal to stop until the end. Default: 4.5, because Semafore gives 5 |
 | `MAXIMUS_IDLE_SECONDS` | A session in which neither side says anything ends after this. Default: 600. On Semafore, `app.json` sets it |
 | `MAXIMUS_REST_MINUTES` | Who has had no open request for this long makes room when every place is taken. Default: 30 |

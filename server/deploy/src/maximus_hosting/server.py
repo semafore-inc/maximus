@@ -25,7 +25,7 @@ from .engines import Engine, EngineGone
 from .entry import Entry, GrantEntry, SemaforeEntry, TokenEntry
 from .front import HEAD_BYTES, Front
 from .meter import Meter
-from .shared import Places, SaltedVllm, SharedModel
+from .shared import Places, SharedModel, salted
 from .stopping import Grace, stop
 
 log = logging.getLogger("maximus.hosting")
@@ -122,7 +122,7 @@ def _model(hosting: Hosting, engines: Mapping[str, Engine]) -> ActionModel:
     if hosting.model == DEMO:
         return demo_model()
     vision = engines["vision"]
-    return SaltedVllm(hosting.model, f"{vision.url}/v1", api_key=vision.key)
+    return salted(hosting.profile, hosting.model, f"{vision.url}/v1", api_key=vision.key)
 
 
 async def _start(engines: Mapping[str, Engine], model: ActionModel, seconds: float) -> None:
