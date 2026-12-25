@@ -220,10 +220,15 @@ their times. The code that vanished can only be typed with several.
 `done` ends nothing by itself. As in the server, it is checked, and a model that was too early goes on. After the third
 time it has given up. This check is always right here, so that only the watching is tested.
 
-**This is not the server.** These cases have a small loop and an addition to the prompt of their own
-([`live.py`](live.py)). The server follows a live picture, but it cannot keep a request open until something happens: once
-the person has finished, it tells the model not to wait, and a few seconds later the request has failed. So a good result
-here says what a model could do, **not what Maximus can do today**.
+**This is not quite the server.** These cases have a small loop and an addition to the prompt of their own
+([`live.py`](live.py)). The server can keep a request open until something happens, and
+[`live_server.py`](live_server.py) plays the same cases with its real session. So far only a fake model has done that, in
+`tests/test_live_server.py`. Two things still differ, so a good result here does **not say what Maximus can do today**:
+
+- The server's prompt also asks for what the model waits for, as in `wait "the download is finished"`. No real model has
+  been tried with that.
+- With a new request, the server shows only the newest picture. A real model cannot type the code that vanished before
+  the request. While it waits, it is shown a picture or two from in between.
 
 ### Two kinds of help
 
