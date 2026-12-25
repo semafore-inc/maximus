@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 from .hearing import count_words, gives_up, what_follows
-from .messages import WordUpdate
+from .messages import MAX_TYPED_CHARS, WordUpdate
 from .noises import meaning
 from .rules import limits, open_negation, plain
 
@@ -220,11 +220,14 @@ class OneSpeech:
             part = replace(part, text=self._open.text.removeprefix(self._open.before).strip())
         speech, goes_on = self._place(part, now)
         text = _join(speech.before, part.text)
+        too_long = len(text) > MAX_TYPED_CHARS
+        if too_long:  # it grows with every cut, and all of it is read again each time
+            text = text[-MAX_TYPED_CHARS:]
         if part.state == "lost" and part.number != speech.lost_in:
             # Another piece is missing. An earlier question was not about that.
             speech = replace(speech, asked=None, lost_in=part.number)
         stops = part.state == "final" and gives_up(part.text)  # that needs nothing from before it
-        lost = part.state == "lost" or (speech.lost and not stops)
+        lost = part.state == "lost" or too_long or (speech.lost and not stops)
         final = part.state == "final" and not lost
         self._open = replace(speech, text=text, lost=lost, cut=part.state != "live")
         if final:

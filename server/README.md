@@ -167,6 +167,9 @@ Messages between the server and the device follow the [contract](../contract/REA
   no screen until the server has said something. It claims nothing: words are not shown, and can still be `ignored`, as a
   noise is. Words whose end was lost get
   none.
+- **No text holds up the others.** All sessions share one event loop, so what is said is read in a time that grows with
+  its length only: a few milliseconds for 300 words. A request may have 16,000 characters. With more it ends as `failed`
+  and says so, because leaving out a part could leave out a "don't".
 - **Nobody waits for ever.** A finished request gets an answer within seconds, even if the model is slow or unsure. If the
   model breaks or falls silent, the request ends as `failed`. While
   a request is open, the server says every 15 seconds that it is still there.

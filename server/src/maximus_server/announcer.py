@@ -10,8 +10,9 @@ from typing import NamedTuple
 from . import messages as m
 from .asks import Asks
 from .hearing import Transcript
+from .noes import Noes
 from .noises import says_nothing_yet
-from .refusals import How, Said, asked_for, for_later, still_refused
+from .refusals import How, Said, for_later
 from .runtime import Options, Publish, Runtime
 from .tasks import Task, TaskLog
 from .way_out import WayOut
@@ -50,6 +51,7 @@ class Announcer:
         self._reply: m.Reply | None = None  # the last one for the current request
         self._old_noes: frozenset[str] = frozenset()  # verbs refused in work that is over
         self._given_up: frozenset[str] = frozenset()  # what the work was to do that the person just gave up
+        self._noes = Noes()
         self._yeses: dict[str, str] = {}  # utterances that say yes, and to which question
         self._answered_no: dict[str, str] = {}  # the same for no
         #: Work that nobody wants any more, but that the device still shows. It could not be ended yet.
@@ -81,11 +83,7 @@ class Announcer:
             [self._meant(name, texts[name]) for name in order]
             for order in (list(texts), self._transcript.newest_last(names))
         ]
-        now, ever = (
-            frozenset().union(*(still_refused(said, before) for said in orders))
-            for before in (frozenset(), self._old_noes)
-        )
-        return now, ever
+        return self._noes.refused(orders, self._old_noes)
 
     def _meant(self, name: str, text: str) -> Said:
         no = self._answered_no.get(name, "")
@@ -104,7 +102,7 @@ class Announcer:
         """The person gave this work up. What it was to do, they have to ask for again."""
         if self.task is not None:
             texts = self._transcript.texts(self.task.utterances)
-            self._given_up = asked_for(self._meant(*pair) for pair in texts)
+            self._given_up = self._noes.asked_for(self._meant(*pair) for pair in texts)
 
     def _announce(
         self, publish: Publish | None = None, state: m.TaskState | None = None, *, ends: int | None = None

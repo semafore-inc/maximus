@@ -26,6 +26,10 @@ LOST = (
     "If the words after it make no sense alone, or only say no or wait, do nothing, or ask."
 )
 UNHEARD = "I did not hear all of that. Please say it again."
+#: All of a request is read again with every step and every change, on the event loop that everybody shares.
+#: This is more than 15 minutes of speech without a pause.
+MAX_REQUEST_CHARS = 16_000
+TOO_MUCH = "That is too much for one request, so I have stopped. Please ask for one thing at a time."
 
 
 class Listener(Results):
@@ -35,11 +39,36 @@ class Listener(Results):
     _began: tuple[str, float] = ("", -1.0)  # the newest sentence, and when its first word came
     _whole: tuple[str, float] = ("", -1.0)  # the same for the last one that was heard to its end
 
+    _too_much: frozenset[str] = frozenset()  # utterances that made a request too long, and may still go on
     _answered: str | None = None  # the cut sentence that the newest one answers our question about
 
     def sound_began(self, source: str, number: int, *, ago: float = 0.0) -> None:
         """Somebody begins to speak into the microphone. The first word comes later, as a :class:`Part`."""
         self._leftovers.begins(f"{source}-{number}", self._now() - ago)
+
+    def _overflows(self, update: m.WordUpdate) -> bool:
+        """Whether the request gets too long with these words. Then it ends, and what follows is ignored.
+
+        To leave out only some of the words could leave out a "don't".
+        """
+        name, task = update.utterance, self.task
+        if name not in self._too_much:
+            others = {*task.utterances, *task.noes} - {name} if task is not None else set[str]()
+            known = sum(len(text) for _, text in self._transcript.texts(others))
+            if task is None or known + len(update.text) <= MAX_REQUEST_CHARS:
+                return False
+            self.counters["too_much"] += 1
+            self._too_much = self._too_much | {name}
+            self._say(m.Reply(TOO_MUCH), self.runtime.publish, last=True)
+            self._announce(state="failed")
+            self._end_task("failed")
+        self._old_noes = self._old_noes | negated_verbs(update.text)
+        if update.final:
+            self._too_much = self._too_much - {name}
+            self._asks.finished(name)
+            self._asks.leave_out(name)
+            self._answer_asks()
+        return True
 
     def _is_left_over(self, name: str, text: str, *, old: bool = False) -> bool:
         """Whether this was being said when the person pressed Stop. Only a "no" in it still counts."""

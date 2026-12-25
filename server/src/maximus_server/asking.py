@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_left
 from collections import Counter
-from difflib import SequenceMatcher
 
 from .hearing import gives_up
 from .noises import MARK, MARKS, SAYS_NOTHING, says_nothing_yet, split_sounds
 from .rules import limits, plain, wanted, without_limits
+from .spelling import all_alike, looks_alike, missing
 
 
 def _words(text: str) -> frozenset[str]:
@@ -130,17 +131,15 @@ def asks_for_something(text: str, *, typed: bool = False) -> bool:
     return any(map(_asks, parts))
 
 
-def _same_word(known: str, word: str) -> bool:
+def _same_word(word: str, known: str) -> bool:
     """Whether a word is one that we know, perhaps spelled differently, or not yet written to its end."""
-    if word.startswith(known):
-        return True
-    return not (known + word).isdigit() and SequenceMatcher(None, known, word).ratio() >= 0.7
+    return word.startswith(known) or looks_alike(known, word)
 
 
 def says_the_same(known: str, text: str) -> bool:
     """Whether these are the words that are ``known``, or fewer. Some may be spelled differently now."""
     (was, _), (words, _) = split_sounds(known), split_sounds(text)
-    return not _warns(known, text) and len(words) <= len(was) and all(map(_same_word, was, words))
+    return not _warns(known, text) and len(words) <= len(was) and all_alike(words, was, _same_word)
 
 
 def _warns(known: str, text: str) -> bool:
@@ -152,12 +151,13 @@ def _warns(known: str, text: str) -> bool:
 def _added(known: str, text: str) -> str:
     """What ``text`` says beyond the words that are ``known``."""
     pieces = text.split()
-    count = len(plain(known).split())
-    at = next((n for n in range(len(pieces) + 1) if len(plain(" ".join(pieces[:n])).split()) >= count), None)
-    if at is not None and says_the_same(known, " ".join(pieces[:at])):
-        return " ".join(pieces[at:])
     was = plain(known).split()
-    return " ".join(piece for piece in pieces if not any(_same_word(old, plain(piece)) for old in was))
+    ends = range(len(pieces) + 1)
+    at = bisect_left(ends, len(was), key=lambda end: len(plain(" ".join(pieces[:end])).split()))
+    if at in ends and says_the_same(known, " ".join(pieces[:at])):
+        return " ".join(pieces[at:])
+    new, _ = missing(tuple(map(plain, pieces)), was, _same_word)
+    return " ".join(pieces[n] for n in new)
 
 
 def only_warns(known: str, text: str) -> bool:

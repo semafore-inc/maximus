@@ -7,13 +7,14 @@ The model has the last word on meaning: it can still answer ``ignore`` or ``chan
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
-from difflib import SequenceMatcher
 from enum import Enum
 
 from .messages import Word, WordUpdate
 from .rules import RISKY_VERBS, has_negation, may_limit, open_negation, plain
+from .spelling import missing
 
 #: How many utterances one request can have. A "don't" must not be forgotten while the work goes on.
 KEEP = 200
@@ -60,6 +61,7 @@ _CUES: tuple[tuple[str, ...], ...] = (
     ("no", "wait"), ("wait", "no"), ("scratch", "that"), ("i", "mean"), ("i", "meant"),
     ("not", "that"), ("no",), ("nope",), ("wait",), ("actually",), ("sorry",), ("oops",),
 )  # fmt: skip
+_CUES_FROM = {word: tuple(cue for cue in _CUES if cue[0] == word) for word in {cue[0] for cue in _CUES}}
 _GIVE_UP: frozenset[tuple[str, ...]] = frozenset(
     {("never", "mind"), ("nevermind",), ("forget", "it"), ("forget", "that"), ("cancel", "that")}
     | {("cancel", "it"), ("stop",), ("stop", "it"), ("stop", "that"), ("cancel",)}
@@ -211,7 +213,7 @@ def _wants_nothing(tokens: tuple[str, ...]) -> bool:
 def _cue_at(tokens: tuple[str, ...], start: int) -> tuple[int, int] | None:
     """The first correction phrase from ``start``: its position and the position after it."""
     for i in range(start, len(tokens)):
-        for cue in _CUES:
+        for cue in _CUES_FROM.get(tokens[i], ()):
             end = i + len(cue)
             if tokens[i:end] != cue:
                 continue
@@ -275,16 +277,13 @@ def with_digits(tokens: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(out)
 
 
-def _alike(word: str, other: str) -> bool:
-    """Whether two words are the same, perhaps spelled differently. Numbers must be equal."""
-    if word.isdigit() or other.isdigit():
-        return word == other
-    return SequenceMatcher(None, word, other).ratio() >= 0.7
-
-
 def _lost_meaning(old: tuple[str, ...], new: tuple[str, ...]) -> bool:
-    """Whether a word that matters in ``old`` is gone from ``new``, not merely spelled differently."""
-    return any(not any(_alike(word, other) for other in new) for word in old[:-1] if word not in _SMALL)
+    """Whether a word that matters in ``old`` is gone from ``new``, not merely spelled differently.
+
+    So many new words that they cannot all be compared are another sentence.
+    """
+    gone, too_many = missing(tuple("" if word in _SMALL else word for word in old[:-1]), (*new, ""))
+    return bool(gone) or too_many
 
 
 def _last_clause(tokens: tuple[str, ...]) -> tuple[str, ...]:
@@ -311,7 +310,7 @@ def count_words(words: Iterable[str]) -> int:
 
 def what_follows(words: list[str], count: int) -> str:
     """What follows the first ``count`` words. A "don't" just before that goes on in what follows."""
-    at = max(i for i in range(len(words) + 1) if count_words(words[:i]) <= count)
+    at = bisect_right(range(len(words) + 1), count, key=lambda end: count_words(words[:end])) - 1
     if not words[at:]:
         return ""
     return " ".join(filter(None, (open_negation(" ".join(words[:at])), *words[at:])))

@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import re
+from itertools import islice
 
+from .clauses import Clause
 from .verbs import BASE, PLAIN
 
 
@@ -42,7 +44,7 @@ _NO_SUCH = re.compile(
 )
 _AFTER_THAN = r"(?:(?:to|have|having|you|we|i|me|see|for|it|them|that|be|being) ){0,3}"
 _RATHER_THAN = re.compile(rf",? (?:rather than|instead of) {_AFTER_THAN}({_FORMS})\b")
-_RATHER = re.compile(rf"(\b(?:rather|sooner|prefer)\b.*?),? than {_AFTER_THAN}({_FORMS})\b")
+_RATHER = re.compile(rf"(\b(?:rather|sooner|prefer)\b.{{0,200}}?),? than {_AFTER_THAN}({_FORMS})\b")
 
 
 def spell_out(text: str) -> str:
@@ -66,6 +68,9 @@ _NEGLECTS = re.compile(
 )
 _MODAL = frozenset({"should", "must", "may", "might", "can", "could", "will", "would", "shall"})
 _GOVERNS = _MODAL | {"to", "that", "which", "who", "ever", "be", "gets", "get", "not", "don't"}
+_LISTS = frozenset({"or", "nor"})
+_INSTEAD = frozenset({"instead"})
+_LONGEST = 8  # no phrase in ``_NEGLECTS`` has more words, with the one before it
 _NEW_START = frozenset({"just", "please", "now", "so"})
 _PRONOUNS = frozenset({"it", "him", "her", "them", "this", "that", "me", "us", "you"})
 #: "Don't change anything and send it": the thought is whole before "and". "Don't open it and send it" is not.
@@ -92,11 +97,12 @@ def is_for_somebody_else(up_to_the_no: str) -> bool:
 
 def starts_after_a_pause(no: str, rest: str) -> bool:
     """Whether the "no" was the end of a thought, and a command follows: "change nothing, send it"."""
-    following = {word.rstrip(",") for word in rest[1:].split()[:1]}
-    return _NO_SUBJECT.match(no) is not None and rest[:1] == "," and bool(following & set(PLAIN))
+    if _NO_SUBJECT.match(no) is None or rest[:1] != ",":
+        return False
+    return any(word.rstrip(",") in PLAIN for word in rest[1:].split(maxsplit=1)[:1])
 
 
-def may_be_wanted(no: str, words: list[str], at: int, *, uses: bool, leads_on: bool, again: bool) -> bool:
+def may_be_wanted(no: str, clause: Clause, at: int, *, uses: bool, leads_on: bool, again: bool) -> bool:
     """Whether the verb at this place, some way after a "no", may as well be asked for.
 
     Only if something says so. "Don't open it and send it" refuses both. ``uses`` is for "don't press ...",
@@ -104,21 +110,21 @@ def may_be_wanted(no: str, words: list[str], at: int, *, uses: bool, leads_on: b
     not complete at "it", and ``again`` for a verb that was refused just before.
     """
     no = no.strip()
-    no = no.strip()
-    bare = [word.rstrip(",") for word in words[:at]]
-    if not uses and _NEGLECTS.search(" ".join(bare)):
+    bare = clause.bare
+    if not uses and _NEGLECTS.search(clause.before(at, _LONGEST)):
         return True
-    if words[at].rstrip(",") not in PLAIN or not bare or bare[-1] in _GOVERNS | {"or", "nor"}:
+    if bare[at] not in PLAIN or at == 0 or bare[at - 1] in _GOVERNS | _LISTS:
         return False
-    if _WANTS_ING.match(no) or (_NO_SUBJECT.match(no) and not _MODAL & set(bare)):
+    if _WANTS_ING.match(no) or (_NO_SUBJECT.match(no) and not clause.has_before(_MODAL, at)):
         return True
-    before, earlier = bare[-1], bare[-2] if len(bare) > 1 else ""
+    before, earlier = bare[at - 1], bare[at - 2] if at > 1 else ""
     if before == "then":
         return again or _PUTS_OFF.match(no) is not None
     if before == "and" or (before == "just" and earlier == "and"):
-        whole = _WHOLE & set(bare) or _IDLE & set(bare[:2])
-        return bool(whole) or "instead" in words[at:]
+        whole = clause.has_before(_WHOLE, at) or bool(_IDLE & set(bare[: min(at, 2)]))
+        return whole or clause.next_place(_INSTEAD, at, exact=True) < len(bare)
     if before in _NEW_START:
-        return not (earlier in _GOVERNS or (leads_on and set(bare[1:-1]) <= _PRONOUNS))
-    listed = bool({"or", "nor"} & {word.rstrip(",") for word in words})
-    return words[at - 1].endswith(",") and not listed and not uses and words[0] not in _PLACES
+        only_pronouns = leads_on and all(word in _PRONOUNS for word in islice(bare, 1, at - 1))
+        return not (earlier in _GOVERNS or only_pronouns)
+    listed = clause.next_place(_LISTS, 0) < len(bare)
+    return clause.words[at - 1].endswith(",") and not listed and not uses and clause.words[0] not in _PLACES

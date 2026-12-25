@@ -27,20 +27,23 @@ class Briefing:
 
     def has_words(self, transcript: Transcript, utterances: tuple[str, ...]) -> bool:
         """Whether something was said, or finished, that the model has not been told."""
-        told = {name: (plain(text), final) for name, (text, final) in self._told.items()}
-        return any(told.get(u.id) != (plain(u.text), u.final) for u in _heard(transcript, utterances))
+        return any(
+            u.id not in self._told or self._told[u.id][1] != u.final or not _same(self._told[u.id][0], u.text)
+            for u in _heard(transcript, utterances)
+        )
 
     def has_new_text(self, transcript: Transcript, utterances: tuple[str, ...]) -> bool:
         """As ``has_words``, but the end of a sentence alone does not count."""
         return any(
-            plain(self._told.get(u.id, ("", False))[0]) != plain(u.text)
-            for u in _heard(transcript, utterances)
+            not _same(self._told.get(u.id, ("", False))[0], u.text) for u in _heard(transcript, utterances)
         )
 
     def unread(self, transcript: Transcript, utterances: tuple[str, ...]) -> str:
         """The words that the model has not been told, with two before them: "do" may be known, "not" new."""
         parts = []
         for said in _heard(transcript, utterances):
+            if self._told.get(said.id, ("", False))[0] == said.text:
+                continue
             told, now = plain(self._told.get(said.id, ("", False))[0]).split(), plain(said.text).split()
             if told != now:
                 parts.append(" ".join(now[max(0, len(told) - 2) :] if now[: len(told)] == told else now))
@@ -103,7 +106,7 @@ class Briefing:
 
     def _words(self, said: Utterance, frames: Frames, trail: PointerTrail) -> list[Part]:
         told, was_final = self._told.get(said.id, ("", False))
-        if (plain(told), was_final) == (plain(said.text), said.final):
+        if was_final == said.final and _same(told, said.text):
             return []
         before, now = told.split(), said.text.split()
         grew = [plain(w) for w in now[: len(before)]] == [plain(w) for w in before]
@@ -130,6 +133,11 @@ class Briefing:
                 f"in picture {meant.frame}"
             )
         return [line, *parts]
+
+
+def _same(told: str, text: str) -> bool:
+    """Whether these are the same words. Nearly always they are written the same, too."""
+    return told == text or plain(told) == plain(text)
 
 
 def _heard(transcript: Transcript, utterances: tuple[str, ...]) -> list[Utterance]:

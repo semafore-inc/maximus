@@ -18,6 +18,7 @@ from .conversation import Conversation
 from .hearing import KEEP, Judgement, Relation, wants_nothing
 from .joining import Joined, Part, alone_if_it_stops
 from .listener import UNHEARD, Listener
+from .once import one_message
 from .prompt import ACTION_PROMPT
 from .refusals import named_verbs, negated_verbs
 from .rules import may_limit, plain
@@ -44,6 +45,7 @@ class LiveSession(Listener):
 
     # ---- what the device sends ---------------------------------------------------------------
 
+    @one_message()
     def heard(self, update: m.WordUpdate) -> None:
         """Speech that the device recognised, finished or not."""
         speech, name, said = self._speech, update.utterance, update.text
@@ -115,6 +117,7 @@ class LiveSession(Listener):
             self._joined = {**dict(list(self._joined.items())[-20:]), update.utterance: number}
         return Part(m.WORDS_TRACK, number, update.text, "final" if update.final else "live")
 
+    @one_message()
     def spoken(self, part: Part) -> None:
         """Speech from the microphone. Parts of one sentence are only ever judged together."""
         if self._is_left_over(f"{part.source}-{part.number}", part.text):
@@ -174,6 +177,7 @@ class LiveSession(Listener):
             self._lose_end(joined.update.utterance)  # at once. The question can wait a moment
             self._ask_after(self.options.unheard)
 
+    @one_message()
     def typed(self, typed: m.Typed) -> None:
         """Text typed to Maximus. It counts as a finished sentence that is certainly for us."""
         self._joins_lost("", typed.text)
@@ -305,6 +309,7 @@ class LiveSession(Listener):
             self._asks.inherit(speech, self._speech.name)  # its number is still open
         self._gate.forget()
         self._speech.forget()
+        self._noes.forget()
         self._old_noes, self._past, self._words_before = frozenset(), {}, ()
         if self._left is not None:
             self._left = replace(self._left, title="")
@@ -579,6 +584,8 @@ class LiveSession(Listener):
             return
         if not self._says_more(update, before):
             self._notice_cut(update.utterance)
+            return
+        if self._overflows(update):
             return
         judged = self._transcript.update(update, active=self.task is not None, typed=typed)
         self._last_words = self._now()
