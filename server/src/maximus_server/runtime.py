@@ -50,10 +50,12 @@ class Options:
     no_words_alone: float = 25.0
     patience: float = 3.0  #: How long a finished request may stay unclear before the model has to decide.
     proof: float = 3.0  #: How long to wait for a picture that shows the last step, before saying "done".
-    #: How long a sent step may go without a result, and how much longer for each character of a text. The
-    #: device gives its app 30 s and 0.05 s each. It may also ask the person first, without telling us.
+    #: How long a sent step may go without a result before it is taken back, and how much longer for each
+    #: character of a text. The device gives its app 30 s and 0.05 s each. It may also ask the person first,
+    #: without telling us.
     result: float = 300.0
-    #: The same for a step from before a change. The device drops it at once, or lets go of it within 5 s.
+    #: How long the device may take to answer that, or a change by the person. Then the request ends. It drops
+    #: a step at once, or lets go of it within 5 s.
     result_dropped: float = 10.0
     result_per_char: float = 0.05
     #: How long to wait for a picture on a new connection. Nothing is planned on an older one.

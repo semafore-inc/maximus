@@ -41,15 +41,22 @@ class Worker(Prover):
 
     def _change(self, title: str, *, kind: str = "changed") -> None:
         """A real change: the device drops what is waiting, and the model starts again from here."""
+        if self.task is None:
+            return
+        self.task = replace(self.task, title=short_title(title), failed_checks=0, misses=0)
+        self._raise_rev(kind, "The request changed. Steps that had not run are dropped.", text=title)
+        self._change_told = True
+
+    def _raise_rev(self, kind: str, note: str, **detail: str) -> None:
+        """Has the device drop every step that it has not finished. It answers for each of them."""
         task = self.task
         if task is None:
             return
-        self.task = replace(task, rev=task.rev + 1, title=short_title(title), failed_checks=0, misses=0)
+        self.task = replace(task, rev=task.rev + 1)
         self._finishing = self._was_done = None
         self._gate.queue = []
-        self.log.add(kind, task.id, self.task.rev, text=title)
-        self._briefing.note("The request changed. Steps that had not run are dropped.")
-        self._change_told = True
+        self.log.add(kind, task.id, self.task.rev, **detail)
+        self._briefing.note(note)
         self._last_end = "wait"
         self._replace_work("changed")
         if task.announced:

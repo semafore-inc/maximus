@@ -363,6 +363,12 @@ run: look at the screen before trying again. An optional `reason` says why, such
 `unfinished_speech`. When one step was tried or turned down and does not end as `done`, the steps waiting behind it are
 `cancelled`. A step that ends only because its `ask` was settled takes no other step with it.
 
+**Taking a step back.** The server is not told that a step waits for the person's yes, which can take as long as they are
+away. If it wants to stop waiting, it sends `maximus.task` with a higher `rev`. The core then drops each step that has
+not begun, with its approval, and answers `cancelled`. It interrupts one that is under way, and answers as soon as that
+has ended. Until that answer has come, the server sends no other step. If none comes, it ends the request as `failed` and
+asks the person to look. Otherwise the person could say yes to both. The server here waits 5 minutes, and then 10 s.
+
 `frame` in a result is the number of the last picture that was taken before the step's input ended, if the app said it. An
 app reacts when a key goes down and not when it comes up, so for a key it is the last picture before the key went down, and
 for text the last one before its last key. Without a number from the app, it is the newest one that the core knows. A

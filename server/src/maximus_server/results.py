@@ -8,7 +8,7 @@ from dataclasses import replace
 from . import messages as m
 from .runtime import Publish
 from .seeing import Frame
-from .tasks import Step
+from .tasks import Step, told
 from .work import Worker
 
 #: The device says so only of a step that did nothing.
@@ -22,6 +22,9 @@ class Results(Worker):
     _resumed: float = -1.0  #: When the person last let us go on.
     _changed = 0.0  #: When the request last changed.
     _last_result = 0.0  #: Steps run one after the other, so the time of each starts again with this.
+    _taken_back: frozenset[str] = (
+        frozenset()
+    )  #: Steps that the person did not change, see :meth:`_take_back`.
 
     def result(self, result: m.Result) -> None:
         """How an action ended."""
@@ -57,6 +60,9 @@ class Results(Worker):
             self._count_setback(step.status)
         elif step.status not in DID_NOTHING:
             self._plan_again()
+        elif step.id in self._taken_back and step.status in ("cancelled", "stale"):
+            self._briefing.note(f"{step.short} was taken back and did nothing. Is it still needed?")
+            self._go_on = True
         if step.status == "unknown" and self._turn is not None:
             self._replace_work("step_unknown")  # this answer was planned without knowing that
         if older:
@@ -101,7 +107,7 @@ class Results(Worker):
         self._expect_results(stop=True)
 
     def _until_late(self, step: Step) -> float:
-        """Seconds until the result of a step counts as lost."""
+        """Seconds until a step is taken back, or until the device should have answered that."""
         if self.task is not None and step.rev != self.task.rev:
             return max(self._changed, self._resumed) + self.options.result_dropped - self._now()
         since = max(step.sent, self._last_result, self._resumed)
@@ -119,13 +125,43 @@ class Results(Worker):
             self._late_timer = loop.call_later(max(0.01, min(waits)), self._results_are_late)
 
     def _results_are_late(self) -> None:
-        """The step or its result got lost. Without this, the request would stay open for ever."""
+        """The step or its result got lost, or the person has not said yes to it.
+
+        Without this, the request would stay open for ever.
+        """
         self._late_timer = None
         if self._paused:
             return  # the device holds them back too. The time starts again with "resume"
-        for step in self._mine():
-            if step.waiting and self._until_late(step) <= 0.002:
-                self.counters["results_lost"] += 1
-                ended = step.ends("unknown", self.frames.arrivals, self._now())
-                self._take_in(replace(ended, assumed=True))
+        if self.task is None:
+            return
+        rev = self.task.rev
+        late = [s for s in self._mine() if s.waiting and self._until_late(s) <= 0.002]
+        lost = [s for s in late if s.rev != rev]
+        if lost:
+            self.counters["results_lost"] += len(lost)
+            self._changed = self._now()  # what the person says meanwhile gives it this much time again
+            self._cannot_tell(lost)
+        elif late:
+            self._take_back()
         self._expect_results()
+
+    def _take_back(self) -> None:
+        """The same step may go out again, but never while the person could still say yes to this one."""
+        if self.task is None:
+            return
+        out = [s for s in self._mine() if s.waiting]
+        self.counters["taken_back"] += 1
+        self.task = replace(self.task, setbacks=self.task.setbacks + 1)
+        if self.task.setbacks >= self.options.max_setbacks:
+            self._cannot_tell(out)
+            return
+        self._taken_back = frozenset(s.id for s in out)
+        self._changed = self._now()
+        names = ", ".join(s.short for s in out)
+        self._raise_rev("taken_back", f"There was no news of {names} for a long time.")
+
+    def _cannot_tell(self, steps: list[Step]) -> None:
+        """Ends the request, and with it every step on the device. The person decides about them."""
+        did = " and ".join(told(s.action) for s in steps[-3:])
+        text = f"I do not know whether I {did}. Please have a look, and tell me if I should do it again."
+        self._give_up(text, self.runtime.publish)
