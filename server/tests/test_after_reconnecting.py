@@ -91,3 +91,55 @@ def test_a_step_from_before_is_not_said_to_have_changed_nothing():
 
     s = play(scene, [f'{BAR}\ndone "Here it is."'], then='done "Here it is."')
     assert s.said == ["Here it is."]
+
+
+def test_a_lost_session_keeps_only_the_pictures_that_a_check_needs():
+    async def scene(s):
+        s.obey = False
+        for _ in range(5):
+            s.show()
+        await s.say("make it a bar chart")
+        before = s.actions[-1]["frame"]
+        for _ in range(5):
+            s.show()
+        s.session.disconnected()
+        assert list(s.session.frames._frames) == [before]
+        assert s.session.frames.latest is None
+        assert s.session.conversation.pictures == 0
+        s.session.reconnected(s.runtime, m.Hello(1, None, ()))
+        s.show()
+        await asyncio.sleep(1)
+
+    s = play(scene, [BAR], checks=["yes a1"], then="done", seconds=10)
+    check = s.check_model.asked[0]
+    assert check.pictures == 2
+    assert s.model.asked[-1].pictures == 1
+
+
+def test_a_lost_session_without_a_request_keeps_no_picture():
+    async def scene(s):
+        await s.say("make it a bar chart")
+        await asyncio.sleep(3)
+        assert s.states[-1][0] == "done"
+        s.session.disconnected()
+        assert s.session.frames._frames == {}
+        assert s.session.conversation.pictures == 0
+        assert "bar chart" in s.session.conversation.messages[1].text
+
+    play(scene, [BAR + "\ndone"])
+
+
+def test_numbers_of_pictures_may_begin_again():
+    """The first picture of the new connection is shown, though the model has seen one with its number."""
+
+    async def scene(s):
+        s.obey = False
+        await s.say("make it a bar chart")
+        s.session.disconnected()
+        s.session.reconnected(s.runtime, m.Hello(1, None, ()))
+        s.shown = 0
+        s.show()
+        await asyncio.sleep(2)
+
+    s = play(scene, [BAR], then="wait")
+    assert s.model.asked[-1].pictures == 1

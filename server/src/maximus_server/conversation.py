@@ -7,7 +7,7 @@ nothing here edits an earlier message. A shorter conversation is a new one, prep
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import Literal
 
@@ -57,6 +57,14 @@ class Conversation:
     def add(self, role: Role, *parts: Part) -> Conversation:
         """This conversation with one more message."""
         return Conversation((*self.messages, Message(role, parts)))
+
+    def without_pictures(self) -> Conversation:
+        """The same words, for a time when nobody may need the pictures any more."""
+        gone = (
+            replace(m, parts=tuple(p if isinstance(p, str) else "(not kept)" for p in m.parts))
+            for m in self.messages
+        )
+        return Conversation(tuple(gone))
 
     @property
     def pictures(self) -> int:

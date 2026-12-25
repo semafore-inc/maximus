@@ -375,6 +375,10 @@ class LiveSession(Listener):
         self._listen_until(None)
         self._working = self._checking = self._tidying = False
         self._drop_queue("the connection was lost")
+        self._pin()
+        self.frames.only_for_check()  # the device shows its screen again when it is back, if it comes back
+        self.conversation = self.conversation.without_pictures()
+        self._briefing.restart(None)
 
     # ---- words -------------------------------------------------------------------------------
 
