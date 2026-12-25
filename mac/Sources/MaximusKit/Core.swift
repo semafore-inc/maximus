@@ -11,15 +11,46 @@ public protocol Core: AnyObject {
 public enum InputSource: String, Sendable { case mouse, key }
 public enum SpeechState: String, Sendable { case started, partial, ended }
 
+/// What the core allows to be sent of the screen, and what the person is told about it.
+public struct Sending: Sendable, Equatable {
+    public enum View: String, Sendable {
+        case request
+        /// Also before, between and during requests.
+        case live
+    }
+    /// Nothing if no picture may be sent.
+    public var view: View?
+    /// Has to be shown for as long as pictures are sent.
+    public var text: String?
+    /// The most pictures a second in the live view.
+    public var rate: Int?
+    /// Why the live view does not run, although the person chose it.
+    public var why: String?
+
+    public init(view: View? = nil, text: String? = nil, rate: Int? = nil, why: String? = nil) {
+        (self.view, self.text, self.rate, self.why) = (view, text, rate, why)
+    }
+
+    /// A core that names no view, or one that is not known here, only means a request.
+    init(_ json: JSONValue, on: Bool) {
+        let view = on ? json["view"]?.string.flatMap(View.init) ?? .request : nil
+        self.init(view: view, text: json["text"]?.string, rate: view == .live ? json["rate"]?.int : nil, why: json["why"]?.string)
+    }
+}
+
 public enum CoreEvent: Sendable, Equatable {
     case task(JSONValue)
     case action(JSONValue)
     case say(JSONValue)
+    case seen(JSONValue)
+    /// Whether the person paused every picture, and whether anybody can see the screen.
+    case screen(paused: Bool, available: Bool)
     /// `check` is the number of the look this answers, so that an old reading never passes for a new one.
     case targetChecked(id: String, check: Int? = nil, ControlReading, ReadingNames = ReadingNames())
     /// Where the person's own pointer is, or nothing over an app that they hid.
     case pointer(ScreenPoint?, display: Int)
-    /// `frame` is the last picture that was taken before the step's input ended, so only a later one shows what it did.
+    /// `frame` is the last picture that was taken before the step's input ended, and for keys and text before the last key went
+    /// down. Only a later one shows what the step did.
     case performed(id: String, Outcome, frame: Int? = nil)
     case frame(Int, display: Int)
     case userInput(InputSource)
@@ -27,7 +58,8 @@ public enum CoreEvent: Sendable, Equatable {
     case typed(String)
     case stop, resume, escape
     case approval(id: String, digest: String, yes: Bool)
-    case connection(up: Bool, resume: JSONValue? = nil)
+    /// `to` is what the person calls the place that this connection leads to.
+    case connection(up: Bool, resume: JSONValue? = nil, to: String? = nil)
     case ready(JSONValue)
     case settings(JSONValue)
     case clearMemory
@@ -38,6 +70,8 @@ public enum CoreEvent: Sendable, Equatable {
         case .task(let message): ["event": "task", "message": message]
         case .action(let message): ["event": "action", "message": message]
         case .say(let message): ["event": "say", "message": message]
+        case .seen(let message): ["event": "seen", "message": message]
+        case .screen(let paused, let available): ["event": "screen", "paused": .bool(paused), "available": .bool(available)]
         case .targetChecked(let id, let check, let reading, let names):
             .fields(reading.json(names).merging([
                 "event": "target_checked", "id": .string(id), "check": check.map { .number(Double($0)) },
@@ -61,8 +95,8 @@ public enum CoreEvent: Sendable, Equatable {
         case .escape: ["event": "escape"]
         case .approval(let id, let digest, let yes):
             ["event": "approval", "approval": .string(id), "digest": .string(digest), "yes": .bool(yes)]
-        case .connection(let up, let resume):
-            .fields(["event": "connection", "up": .bool(up), "resume": resume])
+        case .connection(let up, let resume, let to):
+            .fields(["event": "connection", "up": .bool(up), "resume": resume, "to": to.map { .string($0) }])
         case .ready(let message): ["event": "ready", "message": message]
         case .settings(let settings): ["event": "settings", "settings": settings]
         case .clearMemory: ["event": "clear_memory"]
@@ -131,7 +165,7 @@ public enum CoreEffect: Sendable, Equatable {
     case approvalHide(id: String)
     case bar(BarState, text: String)
     case say(String)
-    case capture(on: Bool)
+    case capture(Sending)
     case send(track: String, payload: JSONValue)
     case wake(atMs: UInt64)
     case epoch(Int)
@@ -173,7 +207,7 @@ public enum CoreEffect: Sendable, Equatable {
         case "say": self = .say(try need("text"))
         case "capture":
             guard let on = json["on"]?.bool else { throw ContractError.missing("on") }
-            self = .capture(on: on)
+            self = .capture(Sending(json, on: on))
         case "send": self = .send(track: try need("track"), payload: json["payload"] ?? .null)
         case "wake":
             guard let at = json["at_ms"]?.number, at >= 0 else { throw ContractError.missing("at_ms") }

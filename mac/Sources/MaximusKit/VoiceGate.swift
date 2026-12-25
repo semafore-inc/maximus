@@ -1,5 +1,25 @@
 import Foundation
 
+/// The first words after Talk, while the connection is being made. They only ever leave whole: if there are too many, all of
+/// them are given up, because the end of a sentence can mean the opposite of the whole one.
+struct EarlyWords {
+    /// One and a half seconds. The connection gives up at two seconds of sound that wait.
+    static let most = 24_000
+    /// From before the first word, 200 ms.
+    static let before = 3_200
+
+    private(set) var samples: [Float] = []
+    private var isSpeech = false
+
+    /// Says no if there are too many.
+    mutating func keep(_ new: [Float], isSpeech: Bool) -> Bool {
+        samples += new
+        self.isSpeech = self.isSpeech || isSpeech
+        if !self.isSpeech { samples = samples.suffix(Self.before) }
+        return samples.count <= Self.most
+    }
+}
+
 /// Listens on this Mac only, so that after Stop no sound is sent until the person begins to speak again.
 ///
 /// Someone may press Stop in the middle of a sentence, so speech only counts as new after a full second of quiet.

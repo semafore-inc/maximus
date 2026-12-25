@@ -1,0 +1,120 @@
+{
+ "name": "server_cannot_turn_on_the_live_view",
+ "why": "It can only say that it knows it.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "screen",
+    "paused": false,
+    "available": true
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true,
+    "to": "maximus.example.com"
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "live": true,
+     "view": "live",
+     "settings": {
+      "view": "live"
+     }
+    }
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "frame",
+    "frame": 1,
+    "display": 1
+   }
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "seen",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "frame": 1,
+     "view": "live",
+     "live": true
+    }
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "say",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "text": "Hi",
+     "view": "live"
+    }
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 1000,
+   "in": {
+    "event": "typed",
+    "text": "make a bar chart"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "request",
+     "to": "maximus.example.com"
+    }
+   ]
+  },
+  {
+   "at": 1100,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "done",
+     "title": "Chart"
+    }
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  }
+ ]
+}

@@ -5,11 +5,14 @@ got. It ends when its input closes, so that it never outlives the test that star
 """
 
 import asyncio
+import inspect
 import json
+import pathlib
 import sys
+import time
 
 import semafore as sf
-from maximus_server import door, newer
+from maximus_server import door, messages, newer
 from maximus_server.app import build_agent
 from maximus_server.demo import demo_model
 from maximus_server.models.scripted import ScriptedModel
@@ -32,12 +35,50 @@ class Told(ScriptedModel):
             yield piece
 
 
+#: Whether this server takes only what changed of a picture. An older one gets every picture in full.
+HAS_AREAS = getattr(newer, "HAS_AREAS", False) and given.get("areas", True)
+#: Whether this server says if it can hear.
+SAYS_VOICE = "voice" in inspect.signature(messages.ready_message).parameters
+#: Whether this server knows the live view.
+HAS_LIVE_VIEW = hasattr(LiveSession, "view") and "rate" in inspect.signature(messages.ready_message).parameters
 take = LiveSession.picture
+#: By the number of a picture: how many areas it came with, and how many ms it took to put it together.
+came = {}
 
 
-def picture(self, frame):
-    tell(picture=frame.number, at=frame.at, bytes=len(frame.data), kind=frame.media_type)
-    take(self, frame)
+def picture(self, frame, **when):
+    if folder := given.get("keep"):
+        pathlib.Path(folder, f"{frame.number}.jpg").write_bytes(frame.data)
+    tell(picture=frame.number, at=frame.at, bytes=len(frame.data), kind=frame.media_type, **came.pop(frame.number, {}))
+    take(self, frame, **when)
+
+
+class ToldParts:
+    """A picture in parts that says how it was put together."""
+
+    def __init__(self, picture):
+        self._picture = picture
+
+    def __getattr__(self, name):
+        return getattr(self._picture, name)
+
+    async def image(self):
+        found, start = self._picture, time.perf_counter()
+        try:
+            image = await found.image()
+        except sf.PictureUnreadable:
+            # The runtime has asked for a full one.
+            tell(unreadable=found.seq)
+            raise
+        came[found.seq] = {"areas": len(found.areas), "ms": (time.perf_counter() - start) * 1000}
+        return image
+
+
+if hasattr(newer, "HAS_AREAS"):
+    newer.HAS_AREAS = HAS_AREAS
+if HAS_AREAS:
+    in_parts = newer.picture_in_parts
+    newer.picture_in_parts = lambda ctx, track: (found := in_parts(ctx, track)) and ToldParts(found)
 
 
 LiveSession.picture = picture
@@ -56,6 +97,14 @@ def telling(name):
 
 telling("result")
 telling("control")
+if HAS_LIVE_VIEW:
+    follow = LiveSession.view
+
+    def followed(self, view):
+        tell(view=view.view, epoch=view.epoch)
+        return follow(self, view)
+
+    LiveSession.view = followed
 
 
 def speech():
@@ -73,7 +122,7 @@ async def main():
         speech=speech(),
     )
     serving = asyncio.create_task(
-        door.serve(agent, "127.0.0.1", given.get("port", 0), Door(given.get("token")), ready=lambda port: tell(port=port, live=newer.HAS_LIVE_SPEECH))
+        door.serve(agent, "127.0.0.1", given.get("port", 0), Door(given.get("token")), ready=lambda port: tell(port=port, live=newer.HAS_LIVE_SPEECH, areas=HAS_AREAS, voice=SAYS_VOICE, liveView=HAS_LIVE_VIEW))
     )
     closed = asyncio.get_running_loop().run_in_executor(None, sys.stdin.read)
     await asyncio.wait([serving, closed], return_when=asyncio.FIRST_COMPLETED)

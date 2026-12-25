@@ -70,7 +70,9 @@ public struct BarWords: Sendable, Equatable {
         state: BarState, text: String, transcript: String, microphone: MicrophoneState, approval: Approval?,
         atPassword: Bool = false, link: LinkState = .none
     ) {
-        let text = String(String.UnicodeScalarView(text.unicodeScalars.prefix(Self.longestHeadline)))
+        // For the person this is no different from a connection where nothing is running.
+        let state = state == .offline && link == .resting ? .idle : state
+        let text = link == .resting ? "" : String(String.UnicodeScalarView(text.unicodeScalars.prefix(Self.longestHeadline)))
         let hears = microphone == .on
         switch state {
         case .idle where hears, .listening:
@@ -102,9 +104,9 @@ public struct BarWords: Sendable, Equatable {
             let lost = text.isEmpty ? "Connection lost. Nothing is running" : text
             switch link {
             // For a moment after the server answered, until the core has heard of it.
-            case .none, .connected: (icon, self.state, headline, buttons) = ("wifi.slash", "Offline", lost, [.retry])
+            case .none, .connected, .resting: (icon, self.state, headline, buttons) = ("wifi.slash", "Offline", lost, [.retry])
             case .connecting:
-                (icon, self.state, headline, buttons) = ("wifi", "Connecting", "Connecting to your server", [.settings])
+                (icon, self.state, headline, buttons) = ("wifi", "Connecting", hears ? "One moment. Speak when it says Listening" : "Connecting to your server", [.settings])
             case .tryingAgain:
                 (icon, self.state, headline, buttons) = ("arrow.clockwise", "Trying again", "No connection to your server", [.retry, .settings])
             case .refused(let why):
@@ -122,14 +124,40 @@ public struct BarWords: Sendable, Equatable {
 public enum Looking: Sendable, Equatable {
     case no
     case yes(destination: String)
+    /// In the core's words, which name the place and for how long.
+    case sending(String)
+    /// The person paused it, or the live view that they chose does not run. Says why.
+    case off(String)
     case resting
 
     public var words: String {
         switch self {
         case .no: "Not looking"
         case .yes(let destination): "Screen → \(destination)"
+        case .sending(let words), .off(let words): words
         case .resting: "Not looking at a password"
         }
     }
-    public var icon: String { if case .yes = self { "eye.fill" } else { "eye.slash" } }
+    /// For the menu bar, where there is no room for whole sentences.
+    public var short: String {
+        switch self {
+        case .sending: "sending the screen"
+        case .off: "not looking"
+        case .no, .yes, .resting: words
+        }
+    }
+    public var icon: String { isOn ? "eye.fill" : "eye.slash" }
+    /// Too long for the line with the state.
+    public var isSentence: Bool {
+        switch self {
+        case .sending, .off: true
+        case .no, .yes, .resting: false
+        }
+    }
+    public var isOn: Bool {
+        switch self {
+        case .yes, .sending: true
+        case .no, .off, .resting: false
+        }
+    }
 }

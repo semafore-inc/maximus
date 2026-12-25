@@ -27,6 +27,7 @@ impl Core {
             return;
         }
         self.settle_overdue();
+        self.expire_live_view();
         self.drop_settled("server_silent");
         if let Some(running) = self.running.take_if(|r| r.until <= self.now) {
             self.out.push(effect::release_all());
@@ -80,6 +81,11 @@ impl Core {
     /// because a noise can sound like speech, and nobody may be there to answer it.
     pub(super) fn shows_screen(&self) -> bool {
         self.asks.is_seen()
+    }
+
+    /// The screen is sent for a request.
+    pub(super) fn shows_request(&self) -> bool {
+        self.online && !self.live.is_blocked() && self.shows_screen()
     }
 
     /// A server that is there reports at least every 20 seconds, also while it waits for the person. If it is known to be

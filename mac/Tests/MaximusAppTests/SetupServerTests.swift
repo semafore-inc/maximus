@@ -3,6 +3,7 @@ import MaximusDemo
 import MaximusKit
 import MaximusLink
 import MaximusRustCore
+import MaximusSignIn
 import MaximusUI
 import MaximusUpdate
 import Network
@@ -26,17 +27,18 @@ import Testing
         private(set) var connection: SetupConnection!
 
         init(
-            canConnect: Bool = true, tokens other: (any TokenStoring)? = nil, clock: any SessionClock = ManualClock(),
+            core: @escaping @MainActor () -> any Core = { RustCore() }, canConnect: Bool = true, tokens other: (any TokenStoring)? = nil,
+            clock: any SessionClock = ManualClock(), account: Account? = nil,
             link: @escaping @MainActor (ServerAccess) -> any ServerLink = { _ in SilentLink() }
         ) {
             model = AppModel(
                 store: store, permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: canConnect,
-                tokens: other ?? tokens
+                tokens: other ?? tokens, account: account
             ) { [unowned self] wish in
                 wishes.append(wish)
                 let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
                 let session = Session(
-                    core: RustCore(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer, input: computer,
+                    core: core(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer, input: computer,
                     link: wish.server.map(link) ?? SilentLink(), clock: clock, destination: "test")
                 return LiveComputer(session: session, tryOut: nil, start: {}, end: {})
             }
@@ -54,6 +56,34 @@ import Testing
             setup.token = token
             setup.goOn()
         }
+    }
+
+    @Test func theHostedChoiceIsSavedWithoutAnAddress() {
+        let desk = Desk(account: .pretend())
+        #expect(desk.setup.serverChoices.contains(.semafore))
+        desk.setup.choice = .semafore
+        #expect(desk.model.settings.destination == .notChosen, "only Continue counts")
+        desk.setup.goOn()
+        #expect(desk.setup.step != .server, "nobody has to sign in to go on")
+        #expect(desk.model.settings.destination == .semafore)
+        #expect(desk.connection.connection == nil, "the practice window connects to nothing")
+        desk.model.useThisComputer(true)
+        desk.model.live?.session.connect()
+        #expect(desk.connection.connection != nil)
+    }
+
+    @Test func withoutAServiceTheHostedChoiceIsNotShown() {
+        let desk = Desk()
+        #expect(!desk.setup.serverChoices.contains(.semafore))
+        desk.model.choose(.semafore)
+        desk.setup.go(to: .server)
+        #expect(desk.setup.choice == .later && !desk.setup.hasServerEdits)
+        // Looking again does not take back what the person chooses now.
+        desk.setup.choice = .mac
+        desk.setup.look()
+        #expect(desk.setup.choice == .mac)
+        desk.setup.goOn()
+        #expect(desk.model.settings.destination == .thisMac)
     }
 
     final class SilentLink: ServerLink {
@@ -200,15 +230,43 @@ import Testing
 
     // MARK: How it stands
 
+    private final class BrokenCore: Core {
+        func handle(_ eventJSON: String, nowMs: UInt64) -> String { "not json" }
+    }
+
+    /// Nothing is wrong with the Keychain then.
+    @Test func aCoreThatFailedIsSaidAsWhatItIs() {
+        let desk = Desk(core: { BrokenCore() })
+        desk.enter("maximus.example.com", token: "made-up-token")
+        desk.model.useThisComputer(true)
+        desk.model.session.submit("Hello")
+        #expect(desk.model.session.hasFailed)
+        guard case .refused(let why) = desk.connection.connection else { return #expect(Bool(false), "setup does not say it") }
+        #expect(why.contains("restarted") && !why.contains("Keychain") && !why.contains("token"))
+    }
+
     @Test func setupSaysHowTheConnectionStands() {
         let link = SilentLink()
         let desk = Desk(link: { _ in link })
         desk.enter("maximus.example.com", token: "made-up-token")
         desk.model.useThisComputer(true)
-        for state in [LinkState.connecting, .refused("The token was not accepted"), .tryingAgain("The server did not answer"), .connected] {
+        for state in [LinkState.connecting, .refused("The token was not accepted"), .tryingAgain("The server did not answer"), .resting, .connected] {
             link.onEvent?(.link(state))
             #expect(desk.connection.connection == state)
         }
+    }
+
+    /// An update may be installed while nothing runs, whether or not there is a connection for it.
+    @Test func aRestingConnectionIsNoFailure() {
+        let link = SilentLink()
+        let desk = Desk(link: { _ in link })
+        desk.enter("maximus.example.com", token: "made-up-token")
+        desk.model.useThisComputer(true)
+        link.onEvent?(.link(.tryingAgain("The server did not answer")))
+        link.onEvent?(.connection(up: false))
+        #expect(desk.model.doing == .offline)
+        link.onEvent?(.link(.resting))
+        #expect(desk.model.doing == .nothing)
     }
 
     #if HAS_CLIENT

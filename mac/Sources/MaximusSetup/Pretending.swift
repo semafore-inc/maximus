@@ -1,4 +1,5 @@
 import MaximusKit
+import MaximusSignIn
 
 // Stand-ins for the tests and the pictures. None of them reaches the Mac.
 
@@ -13,6 +14,7 @@ import MaximusKit
     var shortcutProblem: String?
     var canConnect = true
     var takesToken = true
+    var account: Account?
     var connection: LinkState?
     var looksForUpdates: Bool? = true
     var practice: (any SetupPractice)? { hasPractice ? practiceWindow : nil }
@@ -26,7 +28,8 @@ import MaximusKit
     }
     func openPractice() {}
     func openSettings() {}
-    func finished() {}
+    private(set) var finishes = 0
+    func finished() { finishes += 1 }
 }
 
 @MainActor final class PretendPractice: SetupPractice {

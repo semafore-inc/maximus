@@ -9,8 +9,10 @@ import os
 @MainActor public final class SemaforeWire: Wire {
     public var onEvent: ((WireEvent) -> Void)?
 
-    private let place: ServerPlace
+    private let place: ServerPlace?
     private let token: ServerToken?
+    /// In place of the two above, for a server that wants something new each time.
+    private let entry: (any ServerEntry)?
     private var work: Task<Void, Never>?
     private var line: Open?
     private var last = 0
@@ -27,14 +29,12 @@ import os
         var pieces = 0
     }
 
-    public init(place: ServerPlace, token: ServerToken?) {
-        self.place = place
-        self.token = token
-    }
+    public init(place: ServerPlace, token: ServerToken?) { (self.place, self.token, entry) = (place, token, nil) }
+    public init(entry: any ServerEntry) { (place, token, self.entry) = (nil, nil, entry) }
 
     static var options: SessionOptions {
         var options = SessionOptions(
-            required: [.textControl, .appEvents, .videoInput, .audioInput], optional: [.inputTranscript])
+            required: [.textControl, .appEvents, .videoInput, .audioInput], optional: [.inputTranscript, .videoAreas])
         options.reconnect = .never
         // Nothing that was dropped may leave during a goodbye.
         options.closeTimeout = .zero
@@ -49,11 +49,15 @@ import os
     public func open(picturesAfter last: Int) {
         guard work == nil else { return }
         self.last = last
-        let endpoint = AgentEndpoint(url: place.url, grant: token?.reveal())
+        let (entry, fixed) = (entry, place.map { ServerAccess(place: $0, token: token) })
         // Not on the main thread. Only what is small and read already goes there, one thing at a time.
         work = Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                let (session, start) = try await Self.dial(endpoint)
+                let entrance = try await entry?.enter()
+                guard let access = entrance?.access ?? fixed else { return }
+                let (session, start) = try await Self.dial(AgentEndpoint(url: access.place.url, grant: access.token?.reveal()))
+                // Even if nobody wants the session any more, because the service counts it.
+                if let entrance { Task { await entrance.opened(session.platformSessionID) } }
                 guard try await self?.begin(session, start) == true else { return session.close() }
                 try await Self.read(session.events) { [weak self] in await self?.receive($0) }
             } catch {
@@ -91,7 +95,10 @@ import os
             session: session, screen: try session.openPictures("screen", after: last), microphone: try session.openAudio("mic"), origin: start)
         let limits = session.welcome.limits
         onEvent?(
-            .opened(WireLimits(picturesPerSecond: limits.picturesPerSecond, pictureBytes: line?.screen.maxBytes ?? 0)))
+            .opened(
+                WireLimits(
+                    picturesPerSecond: limits.picturesPerSecond, pictureBytes: line?.screen.maxBytes ?? 0,
+                    takesAreas: line?.screen.takesAreas ?? false)))
         return true
     }
 
@@ -114,12 +121,24 @@ import os
         try Self.translating { try line.session.send(json: message, on: track) }
     }
 
-    public func send(picture: Data, takenAt ms: UInt64) throws(WireError) {
+    public func send(picture: WirePicture, takenAt ms: UInt64) throws(WireError) -> Bool {
         guard let line else { throw .closed }
         let taken = line.origin.advanced(by: .milliseconds(Int64(clamping: ms)))
-        try Self.translating { try line.screen.send(picture, capturedAt: taken) }
-        self.line?.pictures += 1
+        var isSent = true
+        try Self.translating {
+            switch picture {
+            case .still(let data): try line.screen.send(data, capturedAt: taken)
+            case .whole(let data, let size):
+                try line.screen.sendFull(data, width: size.width, height: size.height, capturedAt: taken)
+            case .areas(let areas):
+                isSent = try line.screen.sendAreas(areas.map(ChangedArea.init), capturedAt: taken)
+            }
+        }
+        if isSent { self.line?.pictures += 1 }
+        return isSent
     }
+
+    public var needsWhole: Bool { line?.screen.needsFull ?? true }
 
     public func send(sound: [Float]) throws(WireError) {
         guard let line else { throw .closed }
@@ -164,7 +183,14 @@ import os
         }
     }
 
-    private func failed(_ error: any Error) { ended(Self.outcome(of: error, hadToken: token != nil)) }
+    private func failed(_ error: any Error) {
+        switch error {
+        case let problem as EntryProblem: ended(problem.event)
+        case AgentError.admissionRefused(let refusal) where (300..<500).contains(refusal.status) && ![408, 425, 429].contains(refusal.status):
+            ended(entry?.turnedAway(status: refusal.status) ?? Self.outcome(of: error, hadToken: token != nil))
+        default: ended(Self.outcome(of: error, hadToken: token != nil))
+        }
+    }
 
     private func ended(_ outcome: WireEvent) {
         let tell = onEvent
@@ -202,6 +228,12 @@ import os
     }
 }
 
+extension ChangedArea {
+    fileprivate init(_ area: PictureArea) {
+        self.init(x: area.x, y: area.y, width: area.width, height: area.height, image: area.data)
+    }
+}
+
 extension TrackStatistics {
     /// No longer in the client, one way or the other.
     fileprivate var left: Int { sent + dropped }
@@ -211,5 +243,10 @@ extension ServerConnection {
     /// A connection to a real server.
     public static func semafore(to place: ServerPlace, token: ServerToken?, clock: any SessionClock) -> ServerConnection {
         ServerConnection(clock: clock) { SemaforeWire(place: place, token: token) }
+    }
+
+    /// A connection to a server that lets the app in anew each time.
+    public static func semafore(through entry: any ServerEntry, clock: any SessionClock) -> ServerConnection {
+        ServerConnection(clock: clock) { SemaforeWire(entry: entry) }
     }
 }

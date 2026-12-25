@@ -3,6 +3,7 @@
 //! It knows which `ask` is settled, whether the request is open, and which accepted steps may still live.
 #![allow(dead_code)]
 
+use super::live::Live;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
@@ -70,6 +71,8 @@ pub struct Asks {
     unreachable: bool,
     /// The newest `ask` that the last event answered.
     pub answered: u64,
+    /// The live view, and what stops every picture.
+    pub live: Live,
     task: Option<Task>,
     replaced: HashSet<String>,
     /// The `ask` of a `done` for words that are still being spoken.
@@ -93,7 +96,8 @@ impl Asks {
     pub fn new() -> Self { Self { epoch: 1, ..Self::default() } }
     pub fn newest(&self) -> u64 { self.asks.len() as u64 }
     pub fn is_open(&self) -> bool { self.speaking.is_some() || self.asks.iter().any(|a| !a.settled) }
-    pub fn wants_screen(&self) -> bool { self.shows_screen() && !self.offline }
+    /// The screen is sent for a request.
+    pub fn wants_screen(&self) -> bool { self.shows_screen() && !self.offline && !self.live.is_blocked() }
     /// Silence counts while the screen is sent, and while a reachable server leaves dark words open.
     fn counts(&self) -> bool { self.is_open() && !self.offline && (self.shows_screen() || !self.unreachable) }
     fn shows_screen(&self) -> bool {
@@ -112,7 +116,7 @@ impl Asks {
         self.asks.iter_mut().zip(1..).for_each(|(a, number)| a.settled = a.settled || which(number, a));
     }
     fn on_lost(&mut self, now: u64) {
-        if !self.offline { (self.offline, self.lost) = (true, now); self.end_steps(u64::MAX); }
+        if !self.offline { (self.offline, self.lost) = (true, now); self.end_steps(u64::MAX); self.live.on_lost(); }
     }
     /// The step that was under way is no longer: carried out or abandoned.
     fn leave_step(&mut self) {
@@ -127,12 +131,21 @@ impl Asks {
         if self.counts() {
             self.silence += now.saturating_sub(self.clock);
         }
+        self.live.pass(now.saturating_sub(self.clock));
         self.clock = now;
         self.run_out(now);
+        self.live_view_runs_out();
         let message = &event["message"];
         // With another epoch or without a connection a message changes nothing. A `ready` may lack its epoch.
         let current = !self.offline && message["epoch"] == self.epoch;
         match text(event, "event") {
+            "settings" => self.live.on_settings(&event["settings"]),
+            "frame" if !self.offline => self.live.on_picture(event, now),
+            "seen" if current => self.live.on_seen(message, now),
+            "screen" if self.live.on_screen(event) => {
+                self.settle_and_hush(|_, _| true);
+                self.end_steps(u64::MAX);
+            }
             "task" if current => self.on_task(message),
             "action" => self.on_action(message, current),
             "say" if current && self.counts() => self.silence = 0,
@@ -152,13 +165,30 @@ impl Asks {
             }
             "connection" if event["up"] == true => self.on_up(now),
             "connection" => self.on_lost(now),
+            "ready" if !self.offline && message["resumed"] == true => self.live.on_ready(message),
             "ready" if message["resumed"] == false && (current || !self.offline && message["epoch"].is_null()) => {
+                self.live.on_ready(message);
                 let connection = self.connection;
                 self.settle_and_hush(|_, a| a.connection < connection);
                 self.drop_task();
             }
             "performed" if self.under_way.as_deref() == event["id"].as_str() => self.leave_step(),
             _ => {}
+        }
+        self.notice_silence();
+    }
+
+    /// The server counts as unreachable once a request has closed after such a silence, and the live view stops with it.
+    fn notice_silence(&mut self) {
+        if !self.is_open() && self.silence >= REQUEST_IDLE_MS {
+            (self.unreachable, self.live.stopped) = (true, true);
+        }
+    }
+
+    /// The server confirmed no picture for too long.
+    fn live_view_runs_out(&mut self) {
+        if self.live.runs_out() && !self.is_open() {
+            self.unreachable = true;
         }
     }
 
@@ -178,7 +208,7 @@ impl Asks {
     fn raise(&mut self, now: u64, typed: bool, finished: bool) {
         // Only speech is still being said when it is raised.
         let on_purpose = finished;
-        self.unreachable |= !self.is_open() && self.silence >= REQUEST_IDLE_MS;
+        self.notice_silence();
         if self.unreachable && !self.shows_screen() || on_purpose && !self.wants_screen() {
             self.silence = 0;
         }
@@ -225,6 +255,7 @@ impl Asks {
             self.asks.iter_mut().for_each(|a| a.connection = 1);
         }
         self.connection += 1;
+        self.live.on_up();
         (self.offline, self.came_up) = (false, now);
     }
 
@@ -234,6 +265,9 @@ impl Asks {
         let counts = self.unsettled(ask);
         if counts {
             (self.silence, self.unreachable) = (0, false);
+            if shows {
+                self.live.come_back();
+            }
             self.answered = if answers { ask } else { 0 };
             for (a, _) in self.asks.iter_mut().zip(1..).filter(|(_, n)| *n <= ask) {
                 a.dark &= !shows;
@@ -320,6 +354,7 @@ impl Asks {
             _ if !readable => Some("it cannot be read"),
             _ if !current => Some("it has another epoch or came without a connection"),
             _ if !self.hear(ask, true, false) => Some("its ask is settled or was never sent"),
+            _ if self.live.is_blocked() => Some("nobody can see the screen"),
             None => Some("it does not name the current task"),
             newest if rev < newest => Some("its rev is old"),
             // A higher `rev` would mean that the work goes on after all.
@@ -364,6 +399,7 @@ impl Asks {
                 self.raise_rev(&task, rev);
                 // It shows the screen for its `ask` and the ones before.
                 self.asks.iter_mut().zip(1..).filter(|(_, n)| *n <= ask).for_each(|(a, _)| a.dark = false);
+                self.live.come_back();
                 self.steps.insert(id, Step { ask, epoch: self.epoch, ..Step::default() });
             }
             None if JUDGED.contains(&reason) => return Err(format!("{id} is allowed, but was turned down: {reason}")),

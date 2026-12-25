@@ -6,10 +6,33 @@ public struct WireLimits: Sendable, Equatable {
     public var picturesPerSecond: Int
     /// The largest encoded picture, in bytes.
     public var pictureBytes: Int
-    public init(picturesPerSecond: Int, pictureBytes: Int) {
+    /// Whether it takes only what changed since the last picture.
+    public var takesAreas: Bool
+    public init(picturesPerSecond: Int, pictureBytes: Int, takesAreas: Bool = false) {
         self.picturesPerSecond = max(1, picturesPerSecond)
         self.pictureBytes = pictureBytes
+        self.takesAreas = takesAreas
     }
+}
+
+/// A rectangle of a picture that changed, in pixels from the top left corner, with an encoded image of just that.
+public struct PictureArea: Sendable, Equatable {
+    public let x: Int, y: Int, width: Int, height: Int
+    public let data: Data
+    public init(x: Int, y: Int, width: Int, height: Int, data: Data) {
+        (self.x, self.y, self.width, self.height) = (x, y, width, height)
+        self.data = data
+    }
+}
+
+/// A picture in the form in which it leaves. Each one gets a number of its own, also if it says that nothing changed.
+public enum WirePicture: Sendable, Equatable {
+    /// A full one. No areas can build on it.
+    case still(Data)
+    /// A full one, on which areas can build.
+    case whole(Data, PictureSize)
+    /// What changed since the picture before. The server lays it over that one.
+    case areas([PictureArea])
 }
 
 public enum WireEvent: Sendable, Equatable {
@@ -17,6 +40,8 @@ public enum WireEvent: Sendable, Equatable {
     /// An app event of the server.
     case message(topic: String, JSONValue)
     case speech(SpeechState, text: String)
+    /// The server cannot use the areas that it has. Areas that only waited are dropped, and have no number.
+    case needsWhole
     /// The connection is gone. Another one may work.
     case lost(String)
     /// The app's own side ended it, so what was handed over last may not have left. Another one may work.
@@ -25,7 +50,7 @@ public enum WireEvent: Sendable, Equatable {
     case refused(String)
 
     /// The app events that mean something to the app. The contract asks to ignore all others.
-    public static let topics: Set<String> = ["maximus.ready", "maximus.task", "maximus.say", "maximus.action"]
+    public static let topics: Set<String> = ["maximus.ready", "maximus.task", "maximus.say", "maximus.action", "maximus.seen"]
 }
 
 public enum WireError: Error, Sendable, Equatable {
@@ -47,7 +72,10 @@ public enum WireError: Error, Sendable, Equatable {
     func close()
     func send(track: String, _ message: JSONValue) throws(WireError)
     /// - Parameter ms: when it was taken, on the device's clock.
-    func send(picture: Data, takenAt ms: UInt64) throws(WireError)
+    /// - Returns: false if nothing was sent, because a full picture has to come first. Never for a full one.
+    func send(picture: WirePicture, takenAt ms: UInt64) throws(WireError) -> Bool
+    /// Whether the next picture has to be a full one.
+    var needsWhole: Bool { get }
     /// 16 kHz mono samples, from -1 to 1.
     func send(sound: [Float]) throws(WireError)
     /// The number of the last picture that left, whether or not it arrived. It stays known after the end.

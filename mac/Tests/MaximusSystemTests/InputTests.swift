@@ -106,7 +106,7 @@ struct InputTests {
             let runner = InputRunner(events: events)
             let steps = (0..<400).map { InputStep.text("\($0)") }
             await withCheckedContinuation { finished in
-                runner.run(steps, if: { true }, done: { _ in finished.resume() })
+                runner.run(steps, if: { true }, done: { _, _ in finished.resume() })
                 usleep(UInt32(trial))
                 runner.cut()
                 let atCut = events.steps.count
@@ -128,7 +128,7 @@ struct InputTests {
         events.onPost = { now in if now == count { DispatchQueue.global().async { runner.cut() } } }
         let end = await withCheckedContinuation { finished in
             // The last wait gives the cut time to arrive.
-            runner.run(steps, if: { true }, retreat: retreat, done: { finished.resume(returning: $0) })
+            runner.run(steps, if: { true }, retreat: retreat, done: { end, _ in finished.resume(returning: end) })
         }
         #expect(end == .cut(partial: true))
         let all = events.steps
@@ -200,7 +200,7 @@ struct InputTests {
         let end = await withCheckedContinuation { finished in
             runner.run(
                 [.press(.left, .zero, clicks: 1), .drag(CGPoint(x: 9, y: 9)), .release(.left, CGPoint(x: 9, y: 9), clicks: 1)], if: { true },
-                while: { if case .release = $0 { false } else { true } }, done: { finished.resume(returning: $0) })
+                while: { if case .release = $0 { false } else { true } }, done: { end, _ in finished.resume(returning: end) })
         }
         #expect(end == .cut(partial: true) && events.steps.last == .release(.left, .zero, clicks: 1))
     }
@@ -213,7 +213,7 @@ struct InputTests {
         let events = RecordedEvents()
         let runner = InputRunner(events: events)
         let end = await withCheckedContinuation { finished in
-            runner.run([.press(.left, .zero, clicks: 1)], if: { false }, done: { finished.resume(returning: $0) })
+            runner.run([.press(.left, .zero, clicks: 1)], if: { false }, done: { end, _ in finished.resume(returning: end) })
         }
         #expect(end == .changed && events.steps.isEmpty)
     }
@@ -296,7 +296,7 @@ struct ReviewTests {
         let runner = InputRunner(events: events)
         let steps = (0..<10).map { InputStep.text("\($0)") }
         let end = await withCheckedContinuation { finished in
-            runner.run(steps, if: { true }, while: { _ in events.steps.count < 3 }, done: { finished.resume(returning: $0) })
+            runner.run(steps, if: { true }, while: { _ in events.steps.count < 3 }, done: { end, _ in finished.resume(returning: end) })
         }
         #expect(end == .cut(partial: true))
         #expect(events.steps == [.text("0"), .text("1"), .text("2")])

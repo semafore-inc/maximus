@@ -1,5 +1,6 @@
 import AppKit
 import MaximusKit
+import MaximusSignIn
 import SwiftUI
 
 /// Pictures of every setup page, for people to look at. The pages draw themselves with made-up answers: no window is shown,
@@ -45,7 +46,20 @@ import SwiftUI
             host.settings.destination = .server(address: "maximus.example.com")
             host.connection = .refused("The token was not accepted")
         }),
+        scene("server-hosted", .server, prepare: { host, _ in host.account = .pretend() }, then: { model, _ in model.choice = .semafore }),
+        scene("server-hosted-signing-in", .server, prepare: { host, _ in host.account = .pretend(.signingIn) }, then: { model, _ in model.choice = .semafore }),
+        scene("server-hosted-signed-in", .server, prepare: { host, _ in host.account = .pretend(.signedIn) }, then: { model, _ in model.choice = .semafore }),
+        scene("server-hosted-not-invited", .server, prepare: { host, _ in
+            host.account = .pretend(problem: ServiceProblem.notInvited.words)
+        }, then: { model, _ in model.choice = .semafore }),
         scene("hidden-apps", .hiddenApps),
+        scene("view", .view, prepare: { host, _ in host.settings.destination = .server(address: "maximus.example.com") }),
+        scene("view-hosted", .view, prepare: { host, _ in
+            host.account = .pretend(.signedIn)
+            host.settings.destination = .semafore
+        }),
+        scene("view-request", .view, then: { model, _ in model.looksAlways = false }),
+        scene("view-question", .view, prepare: { host, _ in host.settings.finishedSetup = true }, then: { model, _ in model.askAboutView() }),
         scene("first-task-ready", .firstTask, prepare: { host, _ in host.canConnect = false }),
         scene("first-task-server-not-saved", .server, then: { model, _ in
             model.choice = .mine

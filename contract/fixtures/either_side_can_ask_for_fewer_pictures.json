@@ -1,0 +1,147 @@
+{
+ "name": "either_side_can_ask_for_fewer_pictures",
+ "why": "Neither can ask for more than the other allows.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "view": "live",
+     "live_rate": 8
+    }
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "screen",
+    "paused": false,
+    "available": true
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true,
+    "to": "maximus.example.com"
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "live": true,
+     "rate": 20
+    }
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "live",
+     "rate": 8
+    }
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "frame",
+    "frame": 1,
+    "display": 1
+   }
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "seen",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "frame": 1,
+     "rate": 3
+    }
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "live",
+     "rate": 3
+    }
+   ]
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "seen",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "frame": 1
+    }
+   },
+   "never": [
+    "capture"
+   ]
+  },
+  {
+   "at": 50,
+   "in": {
+    "event": "seen",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "frame": 1,
+     "rate": 30
+    }
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "live",
+     "rate": 8
+    }
+   ]
+  },
+  {
+   "at": 60,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "live_rate": 5
+    }
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "live",
+     "rate": 5
+    }
+   ]
+  },
+  {
+   "at": 70,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "view": "request"
+    }
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ]
+  }
+ ]
+}
