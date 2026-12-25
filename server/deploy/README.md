@@ -84,14 +84,16 @@ A key `live` in the file belongs to the live server. `pin.py` leaves it as it is
 |---|---|---|---|
 | `holo4-35b-fp8` (the default) | 1 H100 | 38 GB | Its settings are accepted |
 | `qwen4-35b-fp8` | 1 H100 | 60 GB | Its settings are accepted. It needs a machine with driver 595 |
+| `muse-glimmer-1.5-30b` | 1 H200 | 60 GB | Its settings are accepted. Whether it has an H200 was not checked |
 | `inkling-2-small` | 2 B300 | 394 GB | No: more weights than it takes, and no B300 |
 | `deepseek-v4.1-flash-1214` | 4 B300 | 510 GB | No, for the same reasons |
 
-The last two are for a machine of your own, for now. **None of the four has run in this server on a GPU yet.** Their
+The last two are for a machine of your own, for now. **None of the five has run in this server on a GPU yet.** Their
 options come from the makers and from the recipes of vLLM.
 
 Each model names the image with vLLM that it needs. The usual one is made for CUDA 12.9 and runs with NVIDIA driver 575
-or newer. The other three need an image for CUDA 13.2, which is made for driver 595. On your own machine, set
+or newer. `muse-glimmer-1.5-30b` needs one for CUDA 13.0 and driver 580, and the other three one
+for CUDA 13.2, which is made for driver 595. On your own machine, set
 `MAXIMUS_ENGINE` to that image, and `MAXIMUS_GPUS` to the number of GPUs.
 
 **There is no speech engine in the image yet**, because none was chosen and the published semafore 0.1.1 has no live
