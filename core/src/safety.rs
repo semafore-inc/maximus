@@ -67,7 +67,11 @@ enum Role {
 }
 
 fn role(place: &Place) -> Role {
-    match place.role.as_str() {
+    role_named(&place.role)
+}
+
+fn role_named(role: &str) -> Role {
+    match role {
         "text field" | "textfield" | "textbox" | "text box" | "text input" | "combo box" | "combobox" => Role::Field,
         "text area" | "textarea" | "text view" => Role::Area,
         "search field" | "searchbox" | "search box" => Role::Search,
@@ -90,6 +94,16 @@ fn role(place: &Place) -> Role {
 
 fn holds_text(role: Role) -> bool {
     matches!(role, Role::Field | Role::Area | Role::Search)
+}
+
+/// The role is one of those above, in plain words.
+pub(crate) fn is_known_role(role: &str) -> bool {
+    role_named(role) != Role::Unknown
+}
+
+/// A field for a password or another secret, going by what it is called.
+pub(crate) fn is_secret(label: &str, role: &str) -> bool {
+    role.contains("secure") || (holds_text(role_named(role)) && words::names_a_secret_field(label))
 }
 
 /// Decides what an action counts as on the control the app found.

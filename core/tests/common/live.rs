@@ -17,6 +17,8 @@ pub struct Live {
     /// What the server said on this connection, once it said anything.
     known: Option<bool>,
     server_rate: u64,
+    /// It asked for the names of controls on this connection.
+    names: bool,
     /// It stopped for a silence, and nothing brought it back since.
     pub stopped: bool,
     behind: u64,
@@ -37,6 +39,7 @@ impl Default for Live {
             offline: false,
             known: None,
             server_rate: MOST,
+            names: false,
             stopped: false,
             behind: 0,
             pictures: Vec::new(),
@@ -98,19 +101,20 @@ impl Live {
 
     pub fn on_ready(&mut self, message: &Value) {
         self.known = Some(message["live"] == true);
+        self.names = message["names"] == true;
         if let Some(rate) = message["rate"].as_u64() {
             self.server_rate = rate.clamp(1, MOST);
         }
     }
 
     pub fn on_lost(&mut self) {
-        (self.offline, self.known, self.server_rate) = (true, None, MOST);
+        (self.offline, self.known, self.server_rate, self.names) = (true, None, MOST, false);
         self.pictures.clear();
         self.confirmed = None;
     }
 
     pub fn on_up(&mut self) {
-        (self.offline, self.known, self.server_rate) = (false, None, MOST);
+        (self.offline, self.known, self.server_rate, self.names) = (false, None, MOST, false);
     }
 
     /// True if the person paused or the screen went away just now.
@@ -167,10 +171,17 @@ impl Live {
         } else if for_request {
             told["view"] = json!("request");
         }
+        if self.wants_names(for_request) {
+            told["names"] = json!(true);
+        }
         if let Some(why) = self.why().filter(|why| !why.is_empty()) {
             told["why"] = json!(why);
         }
         told
+    }
+
+    pub fn wants_names(&self, for_request: bool) -> bool {
+        self.names && for_request
     }
 
     /// The server hears about the pictures only if it said that it knows the live view.

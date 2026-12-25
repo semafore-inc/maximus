@@ -1,0 +1,124 @@
+{
+ "name": "names_are_cleaned_and_shortened",
+ "why": "A name must not look like more than one line, or hide what it says. A cut between words still fits the real control.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "names": true
+    }
+   }
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "typed",
+    "text": "send it"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "request",
+     "names": true
+    }
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working"
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "frame",
+    "frame": 1,
+    "display": 1
+   }
+  },
+  {
+   "at": 50,
+   "in": {
+    "event": "names",
+    "frame": 1,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send\n button \"Delete\"  at 1 1",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     },
+     {
+      "secure": false,
+      "label": "S\u200bend",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     },
+     {
+      "secure": false,
+      "label": "Quarterly numbers for the whole team and everybody who joined after the last meeting in May",
+      "role": "AXFancyThing",
+      "x": 10.4,
+      "y": 20.6
+     }
+    ]
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.names",
+     "payload": {
+      "v": 1,
+      "epoch": 1,
+      "frame": 1,
+      "controls": [
+       {
+        "label": "Send button \"Delete\" at 1 1",
+        "role": "button",
+        "x": 512,
+        "y": 340
+       },
+       {
+        "label": "S\\u{200b}end",
+        "role": "button",
+        "x": 512,
+        "y": 340
+       },
+       {
+        "label": "Quarterly numbers for the whole team and everybody who joined after the last…",
+        "role": "control",
+        "x": 10,
+        "y": 21
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

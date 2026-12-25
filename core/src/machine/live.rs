@@ -200,6 +200,7 @@ impl Core {
             why: self.live.why_not(self.online).filter(|_| self.is_live_chosen()),
             place: self.live.place.clone().filter(|_| view.is_some()),
             rate: (view == Some(View::Live)).then(|| self.live.rate(&self.settings)),
+            names: self.wants_names(),
         }
     }
 
@@ -220,6 +221,8 @@ impl Core {
             }
         }
         if view.is_none() {
+            // Without pictures, nothing says whether the screen still looks like the last one.
+            self.names_of_controls.forget_pictures();
             self.tell_view(view);
         }
     }

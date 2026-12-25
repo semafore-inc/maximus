@@ -1,0 +1,125 @@
+{
+ "name": "names_follow_their_picture",
+ "why": "The model finds small controls more often with them. They come after the picture, so they never delay it.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "names": true
+    }
+   }
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "typed",
+    "text": "send it"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "request",
+     "names": true
+    }
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working"
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "frame",
+    "frame": 482,
+    "display": 1
+   }
+  },
+  {
+   "at": 700,
+   "in": {
+    "event": "names",
+    "frame": 482,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send",
+      "role": "button",
+      "x": 512,
+      "y": 340,
+      "value": "never sent on"
+     },
+     {
+      "secure": false,
+      "label": "To",
+      "role": "AXTextField",
+      "x": 300,
+      "y": 120
+     },
+     {
+      "secure": false,
+      "label": "",
+      "role": "button",
+      "x": 900,
+      "y": 40
+     }
+    ]
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.names",
+     "payload": {
+      "v": 1,
+      "epoch": 1,
+      "frame": 482,
+      "controls": [
+       {
+        "label": "Send",
+        "role": "button",
+        "x": 512,
+        "y": 340
+       },
+       {
+        "label": "To",
+        "role": "text field",
+        "x": 300,
+        "y": 120
+       },
+       {
+        "label": "",
+        "role": "button",
+        "x": 900,
+        "y": 40
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

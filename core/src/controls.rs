@@ -1,0 +1,49 @@
+//! A list of the controls that a picture shows, as the server gets it. Whole or not at all.
+
+use serde_json::{Value, json};
+
+use crate::safety;
+use crate::text::{normal_role, visible};
+
+/// More would not fit into one message of the connection, and a list is never split.
+pub(crate) const MAX_BYTES: usize = 15_000;
+const MAX_CONTROLS: usize = 200;
+const MAX_LABEL: usize = 80;
+/// For a role that the core does not know, so that nobody can write something into it.
+const OTHER_ROLE: &str = "control";
+
+/// Every control with its own fields only, or nothing if one of them cannot be read or must not be in a list.
+pub(crate) fn list(given: &Value) -> Option<Vec<Value>> {
+    let given = given.as_array().filter(|all| (1..=MAX_CONTROLS).contains(&all.len()))?;
+    given.iter().map(control).collect()
+}
+
+fn control(given: &Value) -> Option<Value> {
+    let text = |name: &str| given.get(name).and_then(Value::as_str);
+    let (label, role) = (text("label")?, normal_role(text("role")?));
+    // As for a step: only a control that is said to be open is.
+    let is_open = given.get("secure") == Some(&Value::Bool(false));
+    if !is_open || safety::is_secret(label, &role) {
+        return None;
+    }
+    let role = if safety::is_known_role(&role) { role.as_str() } else { OTHER_ROLE };
+    Some(json!({"label": short(label), "role": role, "x": place(given.get("x")?)?, "y": place(given.get("y")?)?}))
+}
+
+/// A whole number of thousandths.
+fn place(given: &Value) -> Option<u64> {
+    let exact = given.as_f64().filter(|exact| (0.0..=1000.0).contains(exact))?;
+    format!("{:.0}", exact.abs()).parse().ok()
+}
+
+/// One line that hides nothing. It is cut between words, so that a step that repeats it still fits the real control.
+fn short(label: &str) -> String {
+    let line = visible(&label.split_whitespace().collect::<Vec<_>>().join(" "));
+    if line.chars().count() <= MAX_LABEL {
+        return line;
+    }
+    let ends_word = |c: char| !c.is_alphanumeric() && !matches!(c, '\'' | '\u{2019}');
+    let start: String = line.chars().take(MAX_LABEL).collect();
+    let whole = start.rfind(ends_word).and_then(|end| start.get(..end)).unwrap_or_default();
+    format!("{}…", whole.trim_end())
+}

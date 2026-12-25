@@ -1,0 +1,242 @@
+{
+ "name": "no_names_while_paused_or_locked",
+ "why": "Names are text from the screen, so they stop with the pictures, and older ones do not follow later.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "names": true
+    }
+   }
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "typed",
+    "text": "send it"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "view": "request",
+     "names": true
+    }
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working"
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "frame",
+    "frame": 1,
+    "display": 1
+   }
+  },
+  {
+   "at": 50,
+   "in": {
+    "event": "screen",
+    "paused": true
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ],
+   "never": [
+    {
+     "effect": "capture",
+     "names": true
+    }
+   ]
+  },
+  {
+   "at": 60,
+   "in": {
+    "event": "names",
+    "frame": 1,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.names"
+    }
+   ]
+  },
+  {
+   "at": 70,
+   "in": {
+    "event": "screen",
+    "paused": false
+   }
+  },
+  {
+   "at": 80,
+   "in": {
+    "event": "typed",
+    "text": "go on"
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": true,
+     "names": true
+    }
+   ]
+  },
+  {
+   "at": 90,
+   "in": {
+    "event": "names",
+    "frame": 1,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.names"
+    }
+   ]
+  },
+  {
+   "at": 100,
+   "in": {
+    "event": "frame",
+    "frame": 2,
+    "display": 1
+   }
+  },
+  {
+   "at": 110,
+   "in": {
+    "event": "names",
+    "frame": 2,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.names",
+     "payload": {
+      "v": 1,
+      "epoch": 1,
+      "frame": 2,
+      "controls": [
+       {
+        "label": "Send",
+        "role": "button",
+        "x": 512,
+        "y": 340
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "at": 115,
+   "in": {
+    "event": "frame",
+    "frame": 3,
+    "display": 1
+   }
+  },
+  {
+   "at": 120,
+   "in": {
+    "event": "screen",
+    "available": false
+   },
+   "expect": [
+    {
+     "effect": "capture",
+     "on": false
+    }
+   ],
+   "never": [
+    {
+     "effect": "capture",
+     "names": true
+    }
+   ]
+  },
+  {
+   "at": 130,
+   "in": {
+    "event": "names",
+    "frame": 3,
+    "complete": true,
+    "controls": [
+     {
+      "secure": false,
+      "label": "Send",
+      "role": "button",
+      "x": 512,
+      "y": 340
+     }
+    ]
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.names"
+    }
+   ]
+  }
+ ]
+}
