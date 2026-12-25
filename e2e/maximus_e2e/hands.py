@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from bench.world import State
@@ -23,6 +24,7 @@ class Pace:
     press: float = 0.02  #: Between pressing and letting go.
     piece: float = 0.006  #: Between two pieces of typed text.
     tell: float = 0.002  #: Until the app tells the core that the step is over.
+    react: float = 0.0  #: Until the program in front shows what a step did. The hands do not wait for it.
 
 
 @dataclass
@@ -30,8 +32,14 @@ class _Running:
     name: str
     steps: asyncio.Task[None] | None = None
     touched: bool = False
+    #: The newest picture when the last key went down. A program reacts to that, and not to the key coming up.
+    before_key: int | None = None
     #: What a button does when it is let go.
     release: Callable[[], None] | None = None
+
+
+def _typed(piece: str, state: State) -> State:
+    return desktop.type_text(state, piece)
 
 
 class Hands:
@@ -84,11 +92,12 @@ class Hands:
         self._finish(name)
 
     def _finish(self, name: str) -> None:
+        seen = self._seen_before()
         running, self._running = self._running, None
         self.held = set()
         ok = running is not None and running.touched
         event = {"event": "performed", "id": name, "ok": ok, **({} if ok else {"reason": "nothing there"})}
-        event |= self._seen_before()
+        event |= seen
         if ok and self._pace.tell:
             self._later(self._pace.tell, lambda: self._report(event))
         else:
@@ -96,8 +105,9 @@ class Hands:
 
     def _seen_before(self) -> dict[str, int]:
         """The last picture from before the input ended. A picture after it can show what the step did."""
-        newest = self._newest()
-        return {"frame": newest} if newest else {}
+        running = self._running
+        frame = running.before_key if running is not None and running.before_key is not None else self._newest()
+        return {"frame": frame} if frame else {}
 
     def release_all(self) -> None:
         """Lets go of everything, abandons the action and reports what is known about it.
@@ -105,12 +115,12 @@ class Hands:
         The app lets a button go somewhere else, so that it does nothing. Here it works all the same, which is worse.
         """
         self.held = set()
+        seen = self._seen_before()
         running, self._running = self._running, None
         if running is None:
             return
         if running.steps is not None:
             running.steps.cancel()
-        seen = self._seen_before()
         if running.release is not None:
             running.release()
         self._report({"event": "performed", "id": running.name, "ok": False, "partial": running.touched, **seen})
@@ -148,6 +158,17 @@ class Hands:
             }
         )
 
+    def _key_goes_down(self) -> None:
+        if self._running is not None:
+            self._running.before_key = self._newest()
+
+    def _react(self, change: Callable[[State], State]) -> None:
+        """The program in front does something, at once or a little later."""
+        if self._pace.react:
+            self._later(self._pace.react, lambda: self._put(change(self._get())))
+        else:
+            self._put(change(self._get()))
+
     def _click(self, action: dict[str, Any]) -> Any:
         control = desktop.under(self._get(), action["x"], action["y"])
         if control is None:
@@ -164,7 +185,7 @@ class Hands:
         def release() -> None:
             if running is not None:
                 running.release = None
-            self._put(desktop.click(self._get(), control, double=action["kind"] == "double_click"))
+            self._react(lambda state: desktop.click(state, control, double=action["kind"] == "double_click"))
 
         if running is not None:
             running.release = release
@@ -177,16 +198,18 @@ class Hands:
             control = desktop.focused(self._get())
             piece = text[start : start + PIECE]
             self.held = {"key"}
+            self._key_goes_down()
             self._touch(action, control, False, text=piece)
-            self._put(desktop.type_text(self._get(), piece))
+            self._react(partial(_typed, piece))
             yield self._pace.piece
 
     def _key(self, action: dict[str, Any]) -> Any:
         keys = tuple(action["keys"])
         self.held = set(keys)
         control = desktop.focused(self._get())
+        self._key_goes_down()
         self._touch(action, control, desktop.keys_matter(keys), keys=list(keys))
-        self._put(desktop.press_keys(self._get(), keys))
+        self._react(lambda state: desktop.press_keys(state, keys))
         yield self._pace.press
 
     def _other(self, action: dict[str, Any]) -> Any:

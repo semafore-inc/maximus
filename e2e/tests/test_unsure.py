@@ -320,15 +320,7 @@ def test_new_words_right_after_the_typing_do_not_repeat_its_end(run):
     assert [text for _, _, text in here.mac.state["sent"]] == [FRIDAY]
 
 
-WHILE_DOWN = pytest.mark.xfail(
-    raises=AssertionError,
-    reason="mac, or the contract: a key acts when it goes down, but the step ends when it comes up, 15 ms later. A "
-    "picture from in between shows what the key did, and the result names that picture. So it proves nothing, and a "
-    "message that was sent is reported as `failed`",
-)
-
-
-@pytest.mark.parametrize("show", [pytest.param(0.005, marks=WHILE_DOWN), 0.03], ids=["while it is down", "after it"])
+@pytest.mark.parametrize("show", [0.005, 0.03], ids=["while it is down", "after it"])
 def test_a_picture_from_just_after_a_key_can_prove_the_step(show):
     """The message is sent with a shortcut. The hands hold a key as long as the app does."""
 
