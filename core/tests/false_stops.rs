@@ -80,11 +80,13 @@ fn the_dock_beside_an_icon_is_not_the_icon() {
     assert_eq!(click("Claude", "", json!({"role":"AXList","app":"Notes"})), "runs");
 }
 
-/// A Dock that is hidden shows what is behind it. The result says what that is.
+/// A Dock that is hidden shows what is behind it. The result says what that is. If the server calls the icon a button, the
+/// core cannot tell that it meant another place, and only a harmless button runs then.
 #[test]
 fn a_button_behind_a_hidden_dock_is_not_the_icon() {
+    assert_eq!(click("Claude", "Send", json!({"role":"button","app":"Mail"})), "target_changed");
     let mut app = App::working();
-    app.act("a", json!({"target":{"label":"Claude","role":"button"}}));
+    app.act("a", json!({"target":{"label":"Claude","role":"dock item"}}));
     let effects = app.seen("a", "Bold", json!({"role":"button","app":"Pages"}));
     assert_eq!(results(&effects)[0].2, "target_changed");
     let sent =
