@@ -30,6 +30,16 @@ fn click(said: &str, seen: Value) -> String {
     outcome(&step(json!({}), said, &seen).1)
 }
 
+/// A click that is meant for a text field.
+fn clicks_into(said: &str, seen: &Value) -> (Vec<Value>, App) {
+    let (app, effects) = step(json!({"target":{"label":said,"role":"text field"}}), "", seen);
+    (effects, app)
+}
+
+fn click_into(said: &str, seen: Value) -> String {
+    outcome(&clicks_into(said, &seen).0)
+}
+
 fn typing(said: &str, seen: Value) -> String {
     outcome(&step(json!({"kind":"type","text":"web.whatsapp.com"}), said, &seen).1)
 }
@@ -56,13 +66,9 @@ fn chrome_bar() -> Value {
 
 #[test]
 fn the_address_bar_works_by_the_name_that_shows() {
-    // Safari does not tell the words that show in it, so a click needs the other name.
-    assert_eq!(click("Search or enter website name", safari_bar()), MOVED);
-    for (bar, shows, name) in [
-        (safari_bar(), "Search or enter website name", "Smart search field"),
-        (chrome_bar(), "Type a URL", "Type a URL"),
-    ] {
-        assert_eq!(click(name, bar.clone()), "run");
+    // Safari does not tell the words that show in it.
+    for (bar, shows) in [(safari_bar(), "Search or enter website name"), (chrome_bar(), "example.com/garden")] {
+        assert_eq!(click_into(shows, bar.clone()), "run");
         assert_eq!(typing(shows, bar.clone()), "run");
         for value in ["web.whatsapp.com", "whatsapp web"] {
             assert_eq!(pressing_return(merged(bar.clone(), &json!({ "value": value }))), "run");
@@ -106,6 +112,10 @@ fn a_message_field_works_by_its_placeholder() {
     for names in [json!(["Type a message"]), json!([])] {
         for role in ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"] {
             let field = json!({"label":"Compose","role":role,"app":"Safari","names":names});
+            let (effects, mut app) = clicks_into("Type a message", &field);
+            assert!(has(&effects, "perform"), "{field}");
+            assert_eq!(told(&app.done("a"))["label"], "Compose", "the server learns its real name");
+            // It has to be meant as a field.
             let fits = names != json!([]);
             assert_eq!(click("Type a message", field.clone()), if fits { "run" } else { MOVED }, "{field}");
             assert_eq!(click("Compose", field.clone()), "run", "{field}");
@@ -217,7 +227,8 @@ fn nothing_is_told_about_a_control_that_is_off_limits() {
         json!({"label":"Next","role":"AXButton","own":true}),
     ];
     for seen in &secure {
-        for kind in [json!({}), json!({"kind":"type","text":"x"}), json!({"kind":"drag","x2":9,"y2":9})] {
+        let field = json!({"target":{"label":"Search","role":"text field"}});
+        for kind in [json!({}), field, json!({"kind":"type","text":"x"}), json!({"kind":"drag","x2":9,"y2":9})] {
             let (_, effects) = step(kind, "Search", seen);
             assert!(outcome(&effects).starts_with("refused"), "{seen}: {}", outcome(&effects));
             assert_eq!(told(&effects), Value::Null, "{seen}");
@@ -231,9 +242,10 @@ fn nothing_is_told_about_a_control_that_is_off_limits() {
 #[test]
 fn any_name_of_a_control_fits() {
     let button = json!({"label":"Search","role":"AXButton","names":["Find in this chat","Lupe"]});
-    for said in ["Search", "Lupe", "Find in this chat", "find", ""] {
+    for said in ["Search", "Lupe", "Find in this chat", ""] {
         assert_eq!(click(said, button.clone()), "run", "{said}");
     }
+    assert_eq!(click("find", button.clone()), MOVED);
     assert_eq!(click("Next", button), MOVED);
     // An empty one is no name, so it fits nothing.
     assert_eq!(click("Next", json!({"label":"Search","role":"AXButton","names":[""," "]})), MOVED);
@@ -524,7 +536,11 @@ fn no_click_lands_on_a_control_with_another_name() {
     for (role, name) in roles.iter().flat_map(|role| names.iter().map(move |name| (*role, *name))) {
         let seen = json!({"label":name,"role":role,"app":"Safari","secure":false});
         for kind in ["click", "double_click", "right_click"] {
+            let is_field = role.contains("text ") || role.contains("field") || role.contains("combo");
             for meant in ["button", role] {
+                if is_field && meant == role {
+                    continue;
+                }
                 let action = json!({"kind":kind,"target":{"label":"Search","role":meant}});
                 let effects = step(action, "", &seen).1;
                 assert_eq!(outcome(&effects), MOVED, "{kind} on {role} {name}");
@@ -550,20 +566,104 @@ fn no_click_lands_on_a_control_with_another_name() {
 fn trifles_do_not_stop_a_click() {
     for (said, real) in [
         ("dark  MODE", "Dark mode"),
-        ("Dark mode", "Dark mode, on"),
-        ("Dark mode: off", "Dark mode"),
         ("WiFi", "Wi-Fi"),
-        ("Wi-Fi", "WiFi, on"),
-        ("Turn on Wi Fi", "WiFi"),
+        ("Wi-Fi", "WiFi 2"),
+        ("Inbox (12)", "Inbox"),
+        ("Mom", "Mom, 12:04"),
+        ("Subject", "Subject:"),
+        ("Save", "Save ⌘S"),
+        ("Save", "Save (Ctrl+S)"),
+        ("Save ⇧⌘S", "Save"),
         ("E-mail", "Email"),
         ("Bold", "B old"),
-        ("Mom", "Mom, see you at eight, 10:32"),
     ] {
         for role in ["button", "switch", "row", "link"] {
             assert_eq!(click(said, json!({"label":real,"role":role,"app":"Safari"})), "run", "{said} on {real}");
         }
     }
-    for (said, real) in [("WiFi", "Wi-Max"), ("Bold", "Bolder"), ("Old", "Bold"), ("Move to Notes", "Move to Trash")] {
+    // Whole words are left over, or they stand in another order.
+    for (said, real) in [
+        ("WiFi", "Wi-Max"),
+        ("Bold", "Bolder"),
+        ("Old", "Bold"),
+        ("Move to Notes", "Move to Trash"),
+        ("Clear", "Clear History"),
+        ("Clear History", "Clear"),
+        ("Cancel", "Cancel Subscription"),
+        ("Delete", "Do not delete this"),
+        ("Mom", "Mom, See you on Sunday, 12:04"),
+        ("Garden", "Garden - example.com"),
+        ("Page 1", "Page 2"),
+        ("to Save", "Save to"),
+        ("Vote Option-A", "Vote Option-B"),
+    ] {
         assert_eq!(click(said, json!({"label":real,"role":"button","app":"Safari"})), MOVED, "{said} on {real}");
     }
+}
+
+/// Some apps say with the name what the control holds now.
+#[test]
+fn what_a_control_holds_is_no_part_of_its_name() {
+    let dark = json!({"label":"Dark mode, on","role":"switch","app":"Safari"});
+    assert_eq!(click("Dark mode", merged(dark.clone(), &json!({"value":"on"}))), "run");
+    assert_eq!(click("Dark mode", dark.clone()), MOVED);
+    assert_eq!(click("Dark mode", merged(dark, &json!({"value":"off"}))), MOVED);
+    let both = json!({"label":"Delete all, on","role":"switch","app":"Safari","value":"on"});
+    assert_eq!(click("Delete", both), MOVED);
+}
+
+#[test]
+fn signs_only_fit_the_same_signs() {
+    let real = |label: &str, role: &str| json!({"label":label,"role":role,"app":"Safari"});
+    for name in ["Shut Down", "Quit", "Clear History", "Multiply", "Add (or press +)", "Close tab ×"] {
+        for sign in ["×", "+", "…", "⌘", "👍"] {
+            assert_eq!(click(sign, real(name, "button")), MOVED, "{sign} on {name}");
+        }
+    }
+    assert_eq!(click("+", real("×", "button")), MOVED);
+    for sign in ["×", "+", "+/-"] {
+        assert_eq!(click(sign, real(sign, "button")), "run", "{sign}");
+        assert_eq!(click(sign, merged(real("Add", "button"), &json!({"names":[sign]}))), "run", "{sign}");
+        assert_eq!(click(sign, real("", "image")), "run", "nothing to compare");
+    }
+    // The buttons of a window say by their kind what they are.
+    for (sign, role) in [("×", "close button"), ("✕", "close button"), ("-", "minimize button"), ("+", "zoom button")]
+    {
+        assert_ne!(click(sign, real("Any words", role)), MOVED, "{sign} on {role}");
+    }
+    assert_eq!(click("+", real("Any words", "close button")), MOVED);
+    // Signs say too little about what the button does. If the server says more, that decides, and it cannot be got round.
+    assert_eq!(click("Delete", real("×", "button")), "ask");
+}
+
+/// The server only knows what the core told it, which may be the start of a long name.
+#[test]
+fn the_name_that_the_core_reports_always_fits() {
+    let long =
+        "Mom, See you on Sunday at the station, and please bring the tickets, the umbrella and the blue bag, 12:04";
+    let names = [
+        long.to_owned(),
+        "a".repeat(200),
+        "漢字".repeat(60),
+        format!("{} ", "word, ".repeat(40)),
+        format!("Don\u{2019}t {long}"),
+        format!("❤\u{fe0f} Se\u{200b}arch\n {long}"),
+        "Save as…".into(),
+        "×".into(),
+        "⌘S".into(),
+        "Reload this page".into(),
+    ];
+    for (name, role) in names.iter().flat_map(|name| ["button", "row", "link", "switch"].map(|role| (name, role))) {
+        let seen = json!({"label":name,"role":role,"app":"Safari"});
+        let first = step(json!({}), "+", &seen).1;
+        assert_eq!(outcome(&first), MOVED, "{role} {name}");
+        let reported = told(&first)["label"].as_str().unwrap().to_owned();
+        assert_ne!(click(&reported, seen.clone()), MOVED, "{reported} for {role} {name}");
+        // A model may leave out the sign for what was cut off.
+        if reported.chars().any(char::is_alphanumeric) {
+            assert_ne!(click(reported.trim_end_matches('…'), seen), MOVED, "{reported} for {role} {name}");
+        }
+    }
+    // Another long name with another start is another one.
+    assert_eq!(click(long, json!({"label":format!("Dad, {long}"),"role":"row","app":"Safari"})), MOVED);
 }

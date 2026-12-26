@@ -179,14 +179,14 @@ fn characters_that_cannot_be_seen_tell_no_two_controls_apart() {
     let named = |hint: &str, real: &str| {
         decision(json!({"kind":"click","x":1,"y":1,"target":{"label":hint}}), json!({"label":real,"role":"button"}))
     };
-    for (hint, real) in [("Bold", "B\u{ad}old"), ("B\u{200b}old", "Bold\u{fe0f}"), ("Bold text", "Bold\u{200b}text")] {
+    for (hint, real) in [("Bold", "B\u{ad}old"), ("B\u{200b}old", "Bold\u{fe0f}"), ("Bold text", "Bold\u{ad} text")] {
         assert_eq!(named(hint, real), "run", "{hint:?} for {real:?}");
     }
     // Spaces do not matter either.
     assert_eq!(named("Bold", "B old"), "run");
     // The real control still says what it is, however it is written.
-    assert_eq!(named("De lete all", "Delete all files"), "ask");
-    assert_eq!(named("Delete all", "Del\u{200b}ete a\u{ad}ll files"), "ask");
+    assert_eq!(named("De lete all", "Delete all"), "ask");
+    assert_eq!(named("Delete all", "Del\u{200b}ete a\u{ad}ll"), "ask");
     assert_eq!(named("Send now", "Send\u{200b}now"), "ask");
     for (hint, real) in [
         ("Save", "Delete\u{200b}"),

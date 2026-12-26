@@ -16,6 +16,7 @@ mod effect;
 mod ffi;
 mod keys;
 mod machine;
+mod names;
 mod observed;
 mod requested;
 mod safety;
