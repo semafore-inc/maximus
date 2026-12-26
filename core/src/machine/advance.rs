@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use super::asks::Asks;
 use super::own_text;
-use super::report::Known;
+use super::report::{Known, Times};
 use super::sent;
 use super::{CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_SENT, MAX_UNCERTAIN, PERFORM_LIMIT_MS};
 use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState};
@@ -183,7 +183,7 @@ impl Core {
             };
         }
         let clear = level == Level::Navigate && item.action.clause_clear;
-        let until = item.arrived.saturating_add(self.settings.edit_wait_ms);
+        let until = item.times.came.saturating_add(self.settings.edit_wait_ms);
         if (from_partial || self.asks.is_speaking()) && !clear && self.now < until {
             self.set_stage(Stage::Waiting { until, for_silence: false });
         } else {
@@ -250,6 +250,7 @@ impl Core {
         self.out.push(approval.show(&item.action, seen, may_repeat, not_as_requested));
         item.texts = sent::texts(&item.action, seen);
         item.asked = Some(approval);
+        item.times.yes = None;
         item.stage = Stage::Asking;
     }
 
@@ -280,7 +281,10 @@ impl Core {
             outdated: false,
             settles: settles.then(|| own_text::app(&seen.at)),
             likeness: is_serious.then(|| approval::likeness(&item.action, seen)),
-            known: Known::of(&item.action, seen),
+            known: Known {
+                times: Some(Times { began: Some(self.now), ..item.times }),
+                ..Known::of(&item.action, seen)
+            },
             action: item.action,
         });
     }
@@ -325,7 +329,7 @@ impl Core {
         if let Some(approval) = item.question() {
             self.out.push(effect::approval_hide(&approval.name));
         }
-        self.settle_with(&item.action.id, ending, reason, known);
+        self.settle_with(&item.action.id, ending, reason, &Known { times: Some(item.times), ..known.clone() });
         self.stop_after_a_miss(ending);
     }
 
@@ -386,7 +390,8 @@ impl Core {
             if let Some(approval) = item.question() {
                 self.out.push(effect::approval_hide(&approval.name));
             }
-            self.settle(&item.action.id, Ending::Cancelled, reason);
+            let known = Known { times: Some(item.times), ..Known::default() };
+            self.settle_with(&item.action.id, Ending::Cancelled, reason, &known);
         }
     }
 }
