@@ -15,12 +15,14 @@ import json
 import os
 import secrets
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncGenerator, Mapping, Sequence
+from contextlib import aclosing
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from maximus_server.conversation import Conversation
 from maximus_server.messages import Action
-from maximus_server.models import ActionModel
+from maximus_server.models import ActionModel, End
 from maximus_server.models.hosted import HostedModel
 from maximus_server.models.making import HostedInPixels, hosted_from
 from maximus_server.models.profile import read_profile
@@ -29,7 +31,7 @@ from maximus_server.settings import SERVICES, Hosted
 
 from .cases import Case
 from .device import script
-from .helped import knowing
+from .helped import NamesAsServed
 from .hosted import KEY, Purse, Stopped
 from .pace import LEAVE, Live
 from .run import QUIET_S, CaseResult, try_case
@@ -127,17 +129,44 @@ class Ran:
     way: str
     ms: float
     result: CaseResult
+    answers: tuple[
+        str, ...
+    ] = ()  #: What the model wrote, checks included. All of it is about made-up screens.
+
+
+class Kept:
+    """Passes a model on, and keeps what it wrote."""
+
+    def __init__(self, model: ActionModel) -> None:
+        self.name = model.name
+        self._model = model
+        self.answers: tuple[str, ...] = ()
+
+    async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
+        """See :class:`~maximus_server.models.ActionModel`."""
+        wrote: tuple[str, ...] = ()
+        try:
+            async with aclosing(self._model.stream(conversation, max_tokens=max_tokens)) as pieces:
+                async for piece in pieces:
+                    wrote = (*wrote, piece) if isinstance(piece, str) else wrote
+                    yield piece
+        finally:
+            self.answers = (*self.answers, "".join(wrote))
+
+    async def warm(self, conversation: Conversation) -> None:
+        """See :class:`~maximus_server.models.ActionModel`."""
+        await self._model.warm(conversation)
 
 
 async def run(errand: Errand, way: str, model: ActionModel, mark: str = "") -> Ran:
     """One errand in a session of its own."""
     case, loop = case_of(errand), asyncio.get_running_loop()
-    began = loop.time()
+    began, kept = loop.time(), Kept(model)
     result = await try_case(
-        case, lambda c, frames, _: knowing(model, c.app, frames, 1), 0, WAYS[way], run=mark
+        case, lambda c, frames, _: NamesAsServed(kept, c.app, frames, 1), 0, WAYS[way], run=mark
     )
     ms = (loop.time() - began - QUIET_S) * 1000 - script(case).updates[-1].at
-    return Ran(way, round(ms, 1), result)
+    return Ran(way, round(ms, 1), result, kept.answers)
 
 
 def table(kept: Sequence[Ran]) -> str:

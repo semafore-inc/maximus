@@ -13,12 +13,13 @@ from collections.abc import AsyncGenerator, Mapping
 from contextlib import aclosing
 from dataclasses import replace
 
+from maximus_server.controls import Control, Controls
 from maximus_server.conversation import Conversation, Message, Part, Picture
 from maximus_server.lines import BadLine, parse_line
 from maximus_server.models import ActionModel, End, TakesPattern
 from maximus_server.prompt import CHECK_PROMPT, quoted
 
-from .world import STAKE_KEYS, App, State
+from .world import STAKE_KEYS, App, Item, State
 
 #: Something went wrong in the turn before: a step failed, missed its control, or could not be read.
 _FAILED = re.compile(r"^(?:check: |\w+ stale: |\d+ line\(s\) were not in the format)", re.MULTILINE)
@@ -62,13 +63,23 @@ class Names:
                 parts.append(self._listed(part.number))
         return replace(message, parts=tuple(parts))
 
-    def _listed(self, number: int) -> str:
+    def _known(self, number: int) -> list[Item]:
         shown = self._app.view(self._frames[number])
-        known = [
+        return [
             i for i in shown if i.role != "text" and zlib.crc32(i.label.encode()) % 100 < self._share * 100
         ]
+
+    def _listed(self, number: int) -> Part:
+        known = self._known(number)
         lines = (f"{i.role} {quoted(i.label)} at {i.center[0]} {i.center[1]}" for i in known)
         return "\n".join((f"controls in picture {number}, some may be missing:", *lines))
+
+
+class NamesAsServed(Names):
+    """The same in the server's own form, whose places its client can turn into pixels."""
+
+    def _listed(self, number: int) -> Part:
+        return Controls(number, tuple(Control(i.label, i.role, *i.center) for i in self._known(number)))
 
 
 class NamesHeld(Names):

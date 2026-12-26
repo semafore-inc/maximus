@@ -7,6 +7,8 @@ import pytest
 
 from bench import carry
 from bench.hosted import Stopped
+from maximus_server.controls import Controls
+from maximus_server.models.places import InPixels
 from maximus_server.models.scripted import ScriptedModel
 from maximus_server.prompt import ACTION_PROMPT, CHECK_PROMPT
 from maximus_server.testing.virtual import run_virtual
@@ -150,3 +152,26 @@ def test_the_real_client_has_the_limit_of_the_folder(tmp_path):
         return name
 
     assert "inkling" in run_virtual(build())
+
+
+def test_a_model_that_counts_in_pixels_reads_the_places_in_pixels():
+    """The picture has 1280 by 800 pixels. Told 320 85, the model clicked beside every control."""
+    errand = carry.ERRANDS[0]
+    answers = [
+        'click 410 68 tab "Orders"',
+        'click 666 68 tab "People"',
+        'click 922 68 tab "Form"',
+        f'click 358 184 field "Price"\ntype field "Price" "{errand.price}"\n'
+        f'click 358 280 field "Phone"\ntype field "Phone" "{errand.phone}"\ndone',
+    ]
+    model = Actor(answers, first=0.3, then="done")
+    found = run_virtual(carry.run(errand, "all", InPixels(model)))
+    listed = [p.text for m in model.asked[0].messages for p in m.parts if isinstance(p, Controls)]
+    assert 'tab "Orders" at 410 68' in listed[0]
+    assert (found.result.why, found.result.missed) == ("", 0)
+
+
+def test_what_the_model_wrote_is_kept():
+    errand = carry.ERRANDS[0]
+    found, _ = ran(errand, "all", way_through(errand.price, errand.phone))
+    assert 'click 320 85 tab "Orders"' in found.answers
