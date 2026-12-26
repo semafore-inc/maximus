@@ -75,6 +75,8 @@ import MaximusKit
     private var isWanted = false
     /// The server is starting or full. It stays known when nobody wants the connection for a moment.
     private var pause: (why: ServerWait, until: UInt64)?
+    /// Since when there is no place, and for how long the app goes on by itself.
+    private var patience: (since: UInt64, ms: UInt64, isTold: Bool)?
     private var wire: (any Wire)?
     /// Set while the connection is up.
     private var limits: WireLimits?
@@ -141,10 +143,12 @@ import MaximusKit
 
     public func connect() {
         guard wire == nil else { return }
+        if !isWanted { patience = nil }
         // The server said when to ask again. It is asked no sooner, whoever presses what.
         if let pause, pause.until > clock.nowMs {
             onEvent?(.link(.waiting(pause.why)))
             guard !isWanted else { return }
+            _ = isPatient(pause.why)
             onEvent?(.connection(up: false))
             isWanted = true
             return askAgain(at: pause.until)
@@ -160,6 +164,7 @@ import MaximusKit
     /// The server has no place yet. That is no failure, so the waits after one do not grow.
     private func mustWait(_ why: ServerWait, _ seconds: Double?) {
         let wasUp = limits != nil
+        guard isPatient(why) else { return loseHope(why) }
         end()
         // From 1 to 1.2.
         let until = clock.nowMs + why.pauseMs(seconds, spread: 1 + (1 - spread()) * 0.8)
@@ -167,6 +172,40 @@ import MaximusKit
         onEvent?(.link(.waiting(why)))
         if wasUp { onEvent?(.connection(up: false)) }
         askAgain(at: until)
+    }
+
+    /// The server takes its time to answer, because it is starting. The same attempt goes on.
+    private func held() {
+        guard limits == nil else { return }
+        // It may have said how long before.
+        var why = ServerWait.starting(minutes: nil)
+        if let pause, case .starting = pause.why { why = pause.why }
+        guard isPatient(why) else { return loseHope(why) }
+        onEvent?(.link(.waiting(why)))
+    }
+
+    /// Whether to go on by itself. All waits in a row count as one, whatever they were for.
+    private func isPatient(_ why: ServerWait) -> Bool {
+        guard let ms = why.patienceMs else { return true }
+        let now = clock.nowMs, isTold = if case .starting(_?) = why { true } else { false }
+        let known = patience ?? (since: now, ms: ms, isTold: isTold)
+        // Only the first time that the server names counts, or it could go on for ever with "one more minute".
+        let isNews = isTold && !known.isTold
+        let next = (since: known.since, ms: isNews ? max(known.ms, now - known.since + ms) : known.ms, isTold: known.isTold || isTold)
+        guard now < next.since + next.ms else { return false }
+        guard patience == nil || isNews else { return true }
+        patience = next
+        clock.at(next.since + next.ms) { [weak self] in
+            guard let self, isWanted, limits == nil, let patience, patience == next else { return }
+            loseHope(why)
+        }
+        return true
+    }
+
+    /// Whoever tries again after all that time may ask at once.
+    private func loseHope(_ why: ServerWait) {
+        (pause, patience) = (nil, nil)
+        refused(why.overWords)
     }
 
     /// The person hears of a planned end only if the next connection takes a while.
@@ -247,7 +286,7 @@ import MaximusKit
 
     private func opened(_ limits: WireLimits) {
         self.limits = limits
-        pause = nil
+        (pause, patience) = (nil, nil)
         openedAt = clock.nowMs
         onEvent?(.link(.connected))
         onEvent?(.connection(up: true))
@@ -319,6 +358,7 @@ import MaximusKit
     private func receive(_ event: WireEvent) {
         // `WireEvent.topics` names all of these.
         switch event {
+        case .starting: held()
         case .opened(let limits): opened(limits)
         case .lost(let why): lost(why)
         case .ended(let why): giveUp(why)

@@ -150,6 +150,9 @@ import Testing
     @Test func theOwnAppIsNotOfferedBesideASignIn() {
         #expect(!Desk(account: .pretend(), ownApp: .pretend()).model.offersOwnApp)
         #expect(Desk(account: .pretend(), ownApp: .pretend(endsIn: 9)).model.offersOwnApp, "or nobody could remove the key")
+        let forgotten = Desk(account: .pretend(), ownApp: .pretend(endsIn: 9))
+        forgotten.model.ownApp?.forget()
+        #expect(forgotten.model.offersOwnApp, "or nobody would see how to end the key")
         #expect(!Desk(canConnect: false, ownApp: .pretend()).model.offersOwnApp)
         var saved = AppSettings()
         saved.destination = .ownApp

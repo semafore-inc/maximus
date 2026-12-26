@@ -114,7 +114,7 @@ scripts/make-app.sh
 ```
 
 If the service runs on Semafore (`MAXIMUS_SIGNIN_PLATFORM=semafore`), the app tells it the name of each session, or the service ends the session after
-half a minute. The client library has that name as `AgentSession.platformSessionID`. An older one without it does not build.
+half a minute. The client library has that name as `AgentSession.platformSessionID`. An older one without it does not build. It also needs `AdmissionRefusal.kind`, which tells a server that is starting from one that is busy or cannot start.
 
 Nobody has to sign in for the practice window, for "This Mac" or for a server of their own. `Sources/MaximusSignIn` does all of it:
 
@@ -170,10 +170,19 @@ A copy with a `MaximusSignInAddress` therefore does not offer it, unless there i
 - **It runs out** after 30 days at most. From seven days before, Settings says so, and the bar once a day when Maximus connects. Press "Use another key…" then, and do steps 2 and 3 again.
 - **To take it back,** run `sema-app org-key revoke`. Settings shows the whole command. "Forget the key" removes it from this Mac only. No new session
   opens after that. One that is open ends within an hour, because Maximus asks for no longer ones.
+- **After another key,** or after "Forget the key", Settings still shows the command that revokes the last one, until you press Done or the key has run out.
+  Only its name is kept for that, with the settings, and never the key.
+- **After an update** macOS may not let Maximus replace the key, because another build made that entry. Settings then says so. Open the app Keychain
+  Access, delete "Maximus key for your app at Semafore", and paste the new key again.
+- **Starting.** The first connection can take two minutes or more, because Semafore starts the app only when you use it. The bar says "Maximus is
+  starting". If all places are taken it says that it is busy, and if the app is paused, suspended or broken, what you can do. Stop works all the time.
+  After four minutes, or twice the time that the server named, Maximus gives up and says so. Press Retry to go on.
 - **Connected only while it is used,** and waiting after failures, as with the hosted Maximus. Semafore counts the time of each session, and with the live
   view on, there is one all the time.
 
-`AppKey.swift`, `AppKeys.swift` and `AppEntry.swift` do this. No automated test reaches Semafore or the Keychain. With the variables above and
+`AppKey.swift`, `AppKeys.swift` and `AppEntry.swift` do this. No automated test reaches Semafore. How macOS keeps the key is tested by
+`scripts/tests/test_own_key.py`, and only on GitHub: such a test can make macOS ask for passwords, and can stop the service that all keychains of a Mac
+need. Do not run it on a Mac that you use. With the variables above and
 `MAXIMUS_CLIENT`, one test opens a session of the real server through a stand-in for the platform.
 
 ### The live view
@@ -419,8 +428,6 @@ without a mouse.
 - An older server does not know the live view. Maximus says so, and sends the screen for requests only.
 - Without a server, asking for something in the real mode gets one fixed answer.
 - Model speed, keep focus and custom instructions are saved but do nothing yet. The server does not take them.
-- If the server itself says that it is not ready, and not the sign-in service, the bar can only say "Maximus is starting", without a time, even if all
-  places are taken or it cannot start. The client library hands on the status of that answer, but not its text.
 - After a lost connection in the middle of a task, a server with the live view cannot see whether the last step worked. It says so and ends the task. It does not
   repeat the step. A server with the live view deletes its pictures when a connection ends, so it has none from before the step to compare with.
 - An answer without any step may not be shown: the server sends it before it names the task, and the core shows only answers for a task it knows.

@@ -6,6 +6,7 @@ public struct OwnAppPanel: View {
     let app: OwnApp
     @State private var address = ""
     @State private var organisation = ""
+    @State private var name = "maximus"
     /// The person wants to replace a key that still works.
     @State private var isReplacing = false
 
@@ -15,13 +16,15 @@ public struct OwnAppPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             if let about = app.about { kept(about) }
             if app.about == nil || isReplacing { fields }
+            ForEach(app.former, id: \.id) { former($0) }
             if let problem = app.problem ?? app.warning { line(problem, "exclamationmark.triangle") }
         }
         .onAppear { app.look() }
     }
 
     @ViewBuilder private func kept(_ about: AppKey.About) -> some View {
-        line("The key for the app “\(about.app)” is in your Keychain. It runs out on \(Self.day(about.ends)).", "key")
+        line("The key for the app “\(about.app)” is in your Keychain. It runs out on \(about.day).", "key")
+        quiet(about.whereWords)
         HStack {
             Button("Use another key…") { replace() }.disabled(isReplacing)
             Button("Forget the key") { app.forget() }
@@ -29,9 +32,23 @@ public struct OwnAppPanel: View {
         if let command = about.revoking { quiet("To end it at Semafore as well: \(command)") }
     }
 
+    /// Stays until the person says that they have seen it, because nothing else names the key.
+    @ViewBuilder private func former(_ about: AppKey.About) -> some View {
+        line(about.formerWords, "key.slash")
+        HStack(alignment: .top) {
+            if let command = about.revoking {
+                Text(verbatim: command).font(.callout.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Copy") { Self.copy(command) }.accessibilityLabel("Copy the command that ends the last key")
+            }
+            Button("Done") { app.hasSeen(about) }.accessibilityLabel("Do not show the last key any more")
+        }
+    }
+
     @ViewBuilder private var fields: some View {
         TextField("Address of the platform", text: $address, prompt: Text(verbatim: "api.example.com"))
         TextField("ID of your organisation", text: $organisation, prompt: Text(verbatim: "org_…"))
+        TextField("Name of the app", text: $name, prompt: Text(verbatim: "maximus"))
         quiet("1. Run this in Terminal. It makes a key that only opens sessions of this one app, for 30 days, and puts it on the clipboard.")
         HStack(alignment: .top) {
             Text(verbatim: command).font(.callout.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -48,10 +65,10 @@ public struct OwnAppPanel: View {
         }
     }
 
-    private var command: String { OwnApp.command(organisation: organisation) }
+    private var command: String { OwnApp.command(organisation: organisation, app: name) }
 
     private func replace() {
-        if let about = app.place() { (address, organisation) = (about.address, about.organisation) }
+        if let about = app.place() { (address, organisation, name) = (about.address, about.organisation, about.app) }
         isReplacing = true
     }
 
@@ -73,5 +90,4 @@ public struct OwnAppPanel: View {
     private func line(_ words: String, _ icon: String) -> some View {
         Label(words, systemImage: icon).fixedSize(horizontal: false, vertical: true)
     }
-    private static func day(_ date: Date) -> String { date.formatted(date: .long, time: .omitted) }
 }

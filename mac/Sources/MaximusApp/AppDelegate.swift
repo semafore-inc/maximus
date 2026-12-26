@@ -49,7 +49,7 @@ import SwiftUI
             liveObstacle: isDemo ? "This is a demo run, so it only has the practice window." : nil,
             canConnect: Self.canConnect, tokens: isDemo ? MemoryTokens() : KeychainTokens(),
             account: isDemo ? nil : HostedService.shipped().map { Account(service: $0, keys: KeychainKeys(for: $0), page: SystemPage()) },
-            ownApp: isDemo ? nil : OwnApp(keys: KeychainAppKeys()), isAway: !isDemo && !Away.now.isEmpty
+            ownApp: isDemo ? nil : OwnApp(keys: KeychainAppKeys(), former: SavedFormerKeys()), isAway: !isDemo && !Away.now.isEmpty
         ) { wish in
             let hosted = wish.hosted.flatMap { Self.link(through: $0, wish.settings) }
             let live = try Live(

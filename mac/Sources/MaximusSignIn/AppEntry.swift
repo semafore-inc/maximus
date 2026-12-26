@@ -43,6 +43,16 @@ public final class AppEntry: ServerEntry {
     }
     public func rested() { memory.withLock { $0.pace.rest() } }
     public func hadToWait() { memory.withLock { $0.pace.wait() } }
+    /// The person runs the app themselves, so only they can put it right.
+    public func cannotStart(code: String?) -> WireEvent {
+        let problem: AppProblem = switch code {
+        case "app_paused": .paused
+        case "app_suspended": .suspended
+        default: .startFailed
+        }
+        tell(turn, problem)
+        return problem.event
+    }
     public func turnedAway(status: Int) -> WireEvent { .lost("Semafore did not let Maximus in") }
 
     private func note(_ turn: Int, _ change: @Sendable (inout Memory) -> Void) {

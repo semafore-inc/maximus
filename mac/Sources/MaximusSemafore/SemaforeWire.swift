@@ -15,7 +15,9 @@ import os
     private let entry: (any ServerEntry)?
     private var work: Task<Void, Never>?
     private var line: Open?
+    private var isHeld = false
     private var last = 0
+    private let patience: Patience
     private let log = Logger(subsystem: "inc.semafore.maximus", category: "connection")
 
     private struct Open {
@@ -29,13 +31,27 @@ import os
         var pieces = 0
     }
 
-    public init(place: ServerPlace, token: ServerToken?) { (self.place, self.token, entry) = (place, token, nil) }
-    public init(entry: any ServerEntry) { (place, token, self.entry) = (nil, nil, entry) }
+    /// How long one attempt may take.
+    struct Patience: Sendable {
+        /// Up to the first word of the server.
+        var whole: Duration
+        /// After so long, the person hears that the server is starting. One that runs answers sooner.
+        var quiet: Duration?
 
-    static var options: SessionOptions {
+        static let server = Patience(whole: .seconds(10), quiet: nil)
+        /// The platform holds a caller for up to 50 s while a copy starts, and then says so.
+        static let platform = Patience(whole: .seconds(60), quiet: .seconds(4))
+    }
+
+    public init(place: ServerPlace, token: ServerToken?) { (self.place, self.token, entry, patience) = (place, token, nil, .server) }
+    public convenience init(entry: any ServerEntry) { self.init(entry: entry, patience: .platform) }
+    init(entry: any ServerEntry, patience: Patience) { (place, token, self.entry, self.patience) = (nil, nil, entry, patience) }
+
+    static func options(_ patience: Patience) -> SessionOptions {
         var options = SessionOptions(
             required: [.textControl, .appEvents, .videoInput, .audioInput], optional: [.inputTranscript, .videoAreas])
         options.reconnect = .never
+        options.connectTimeout = patience.whole
         // Nothing that was dropped may leave during a goodbye.
         options.closeTimeout = .zero
         options.keepAlive?.interval = .seconds(5)
@@ -49,13 +65,21 @@ import os
     public func open(picturesAfter last: Int) {
         guard work == nil else { return }
         self.last = last
-        let (entry, fixed) = (entry, place.map { ServerAccess(place: $0, token: token) })
+        let (entry, fixed, patience) = (entry, place.map { ServerAccess(place: $0, token: token) }, patience)
         // Not on the main thread. Only what is small and read already goes there, one thing at a time.
         work = Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 let entrance = try await entry?.enter()
                 guard let access = entrance?.access ?? fixed else { return }
-                let (session, start) = try await Self.dial(AgentEndpoint(url: access.place.url, grant: access.token?.reveal()))
+                let quiet = Task { [weak self] in
+                    guard let time = patience.quiet else { return }
+                    try await Task.sleep(for: time)
+                    await self?.held()
+                }
+                defer { quiet.cancel() }
+                let endpoint = AgentEndpoint(url: access.place.url, grant: access.token?.reveal())
+                let (session, start) = try await Self.dial(endpoint, Self.options(patience))
+                quiet.cancel()
                 // Even if nobody wants the session any more, because the service counts it.
                 if let entrance { Task { await entrance.opened(session.platformSessionID) } }
                 guard try await self?.begin(session, start) == true else { return session.close() }
@@ -83,9 +107,18 @@ import os
     }
 
     /// Away from the main thread, so that the start of the session is known to the millisecond.
-    private nonisolated static func dial(_ endpoint: AgentEndpoint) async throws -> (AgentSession, ContinuousClock.Instant) {
+    private nonisolated static func dial(
+        _ endpoint: AgentEndpoint, _ options: SessionOptions
+    ) async throws -> (AgentSession, ContinuousClock.Instant) {
         let session = try await AgentSession.connect(options: options) { endpoint }
         return (session, .now)
+    }
+
+    /// The platform has taken the call, and does not answer it yet.
+    private func held() {
+        guard line == nil, onEvent != nil else { return }
+        isHeld = true
+        onEvent?(.starting)
     }
 
     /// False if nobody wants the connection any more.
@@ -189,13 +222,26 @@ import os
     private func failed(_ error: any Error) {
         switch error {
         case let problem as EntryProblem: ended(problem.event)
-        case AgentError.admissionRefused(let refusal) where [429, 503].contains(refusal.status):
+        case AgentError.admissionRefused(let refusal) where refusal.kind == .cannotStart:
+            entry?.hadToWait()
+            ended(entry?.cannotStart(code: refusal.code) ?? Self.outcome(of: error, hadToken: token != nil))
+        case AgentError.admissionRefused(let refusal) where refusal.kind != .other || [429, 503].contains(refusal.status):
             entry?.hadToWait()
             ended(Self.outcome(of: error, hadToken: token != nil))
+        // It was starting until now, and still is. Neither the platform nor anything in front of it waits for ever.
+        case AgentError.timedOut where isHeld, AgentError.connectionFailed where isHeld,
+            AgentError.admissionRefused where isHeld && Self.isImpatient(error):
+            entry?.hadToWait()
+            ended(.waiting(.starting(minutes: nil), askAgain: 1))
         case AgentError.admissionRefused(let refusal) where (300..<500).contains(refusal.status) && ![408, 425, 429].contains(refusal.status):
             ended(entry?.turnedAway(status: refusal.status) ?? Self.outcome(of: error, hadToken: token != nil))
         default: ended(Self.outcome(of: error, hadToken: token != nil))
         }
+    }
+
+    /// Something in front of the server that does not wait any longer.
+    private static func isImpatient(_ error: any Error) -> Bool {
+        if case AgentError.admissionRefused(let refusal) = error { [408, 502, 504].contains(refusal.status) } else { false }
     }
 
     private func ended(_ outcome: WireEvent) {
@@ -225,20 +271,28 @@ import os
     static func outcome(of error: any Error, hadToken: Bool) -> WireEvent {
         switch error {
         case AgentError.admissionRefused(let refusal):
+            let askAgain = refusal.retryAfterSeconds.map(Double.init)
+            switch refusal.kind {
+            case .starting: return .waiting(.starting(seconds: refusal.readyInSeconds.map(Double.init)), askAgain: askAgain)
+            case .full: return .waiting(.full, askAgain: askAgain)
+            case .overloaded: return .waiting(.busy, askAgain: askAgain)
+            case .cannotStart: return .waiting(.cannotStart, askAgain: askAgain)
+            case .other: break
+            }
             switch refusal.status {
             case 401, 403:
-                .refused(hadToken ? "The token was not accepted." : "The server asks for a token. Enter it in Settings.")
-            case 300..<400: .refused("The address leads to another one. Enter that one in Settings.")
-            // The client library does not hand on the body, which could say more.
-            case 503: .waiting(.starting(minutes: nil), askAgain: refusal.retryAfterSeconds.map(Double.init))
-            case 408, 425, 429, 500...: .lost("The server is busy or not ready")
+                return .refused(hadToken ? "The token was not accepted." : "The server asks for a token. Enter it in Settings.")
+            case 300..<400: return .refused("The address leads to another one. Enter that one in Settings.")
+            // An older server gives no reason. One that is not known here is hardly a start.
+            case 503: return .waiting(refusal.code == nil ? .starting(minutes: nil) : .busy, askAgain: askAgain)
+            case 408, 425, 429, 500...: return .lost("The server is busy or not ready")
             // It may only be starting, or something in front of it answers for the moment.
-            default: .lost("There is no Maximus server at this address")
+            default: return .lost("There is no Maximus server at this address")
             }
-        case AgentError.refused: .refused("The server does not offer what Maximus needs. It may be too old.")
-        case AgentError.invalidArgument: .refused("The address or the token cannot be used.")
-        case AgentError.protocolViolation: .lost("Something else than a Maximus server answers at this address")
-        default: .lost("The server does not answer")
+        case AgentError.refused: return .refused("The server does not offer what Maximus needs. It may be too old.")
+        case AgentError.invalidArgument: return .refused("The address or the token cannot be used.")
+        case AgentError.protocolViolation: return .lost("Something else than a Maximus server answers at this address")
+        default: return .lost("The server does not answer")
         }
     }
 }

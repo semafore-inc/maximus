@@ -370,6 +370,35 @@ private final class Door: ServerEntry {
         #expect(!inner.sent.contains("Make it a bar chart") && session.problem == nil)
     }
 
+    /// The first seconds of a start look like any other connection.
+    @Test func stopEndsAnAttemptThatHasNoAnswerYet() {
+        session.connect()
+        session.submit("Make it a bar chart")
+        #expect(session.linkState == .connecting)
+        session.stop()
+        #expect(inner.disconnects == 1 && session.linkState == .resting)
+        pass(seconds: 3600)
+        #expect(inner.connects == 1)
+        session.getReady()
+        inner.comeUp()
+        #expect(!inner.sent.contains("Make it a bar chart"))
+    }
+
+    /// The server did not start in time, and the person tries again. What they asked for before that is old.
+    @Test func retryAfterALongWaitBringsNothingOldBack() {
+        session.connect()
+        session.submit("Make it a bar chart")
+        inner.wait(.starting(minutes: nil))
+        pass(seconds: 240)
+        inner.refuse(ServerWait.starting(minutes: nil).overWords)
+        #expect(session.words.buttons == [.retry, .settings] && session.words.headline == ServerWait.starting(minutes: nil).overWords)
+        session.connect()
+        #expect(inner.connects == 2)
+        inner.comeUp()
+        #expect(!inner.sent.contains("Make it a bar chart"))
+        #expect(session.problem == "Maximus is ready now. Please ask again.")
+    }
+
     /// Also with a request that would wait for as long as it takes. It does not go out later either.
     @Test func aPauseEndsTheWait() {
         let test = Self(isLive: true)
