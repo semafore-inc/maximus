@@ -413,6 +413,8 @@ impl Asks {
         let id = text(effect, "id");
         match text(effect, "effect") {
             "check_target" => self.looked = id.into(),
+            // A question about a line of the lasting memory belongs to no step.
+            "approval_show" if effect["about"] == "memory" => {}
             "approval_show" => {
                 self.shown.retain(|(_, about)| *about != self.looked);
                 self.shown.push((text(effect, "approval").into(), self.looked.clone()));

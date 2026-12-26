@@ -433,17 +433,20 @@ fn a_permit_is_good_for_one_line_and_ends_with_newer_words() {
     let again = json!({"v":1,"epoch":1,"from":1,"id":"k2","text":MOM,"permit":"p-k1"});
     assert!(has(&app.send(json!({"event":"keep","message":again})), "approval_show"));
 
-    for words in [
-        json!({"event":"typed","text":"no wait"}),
-        json!({"event":"speech","state":"started"}),
-        json!({"event":"resume"}),
-        json!({"event":"connection","up":false}),
+    let back = json!({"event":"ready","message":{"v":1,"epoch":1,"resumed":true}});
+    for events in [
+        vec![json!({"event":"typed","text":"no wait"})],
+        vec![json!({"event":"speech","state":"started"})],
+        vec![json!({"event":"resume"})],
+        vec![json!({"event":"connection","up":false}), json!({"event":"connection","up":true}), back],
     ] {
         let mut app = remembering(&json!([]));
         app.permit("p1", json!({}));
-        app.send(words.clone());
+        for event in &events {
+            app.send(event.clone());
+        }
         let late = json!({"v":1,"epoch":1,"from":1,"id":"k1","text":MOM,"permit":"p1"});
-        assert!(has(&app.send(json!({"event":"keep","message":late})), "approval_show"), "{words}");
+        assert!(has(&app.send(json!({"event":"keep","message":late})), "approval_show"), "{events:?}");
     }
 }
 
