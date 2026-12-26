@@ -298,11 +298,6 @@ protocol AskableNode: AccessibleNode {
     func asked(_ names: [String]) -> any AccessibleNode
 }
 
-/// A control that can answer many things at once.
-protocol AskableNode: AccessibleNode {
-    func asked(_ names: [String]) -> any AccessibleNode
-}
-
 struct Owner {
     let name: String, bundle: String?, isMaximus: Bool
     var process: pid_t = 0
