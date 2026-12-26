@@ -43,8 +43,8 @@ extension RealMarkTests {
 
     private enum Beside: String, CaseIterable { case nothing = "alone", look = "beside a look", waiting = "beside a look that gives way" }
 
-    /// The step's own look at a button, which also reads the window. The marks have names that nothing in the window has, so that
-    /// each look goes through the whole window.
+    /// The step's own look at a button of a small window, while the look for a mark goes through a large one of the same app. The
+    /// marks have names that nothing there has, so that each look goes through all of it.
     @Test func aStepIsNotSlowedDownByALook() async throws {
         guard AXIsProcessTrusted() else { return print("REAL STEP: this Mac does not let the test use Accessibility") }
         let other = try await things(), rig = RealRig(), area = rig.area
@@ -54,32 +54,54 @@ extension RealMarkTests {
         }
         let reader = AccessibilityReader(hidden: HiddenApps([]), finder: .real(isOwnKeyboard: { false })) { _ in area }
         other.tell("where")
-        let line = try #require(try await other.hear("end").first { $0.hasPrefix("button|Save|") })
-        let place = line.split(separator: "|").compactMap { Double($0) }
-        let save = CGPoint(x: place[0] + place[2] / 2, y: place[1] + place[3] / 2)
-        #expect(reader.readNow(save, end: nil).at.label == "Save")
-        var middles: [Beside: Double] = [:]
-        for beside in Beside.allCases {
-            var times: [Double] = []
-            for turn in 0..<400 where times.count < 60 {
-                if beside != .nothing, !rig.isLooking {
-                    rig.draw("Nowhere \(turn)", at: CGPoint(x: area.midX, y: area.midY))
-                    try await Task.sleep(for: .milliseconds(20))
-                }
-                let wasLooking = rig.isLooking
-                if beside == .waiting { rig.finder.hold(true) }
-                let time = await Self.time { _ = reader.readNow(save, end: nil) }
-                if beside == .waiting { rig.finder.hold(false) }
-                if beside == .nothing || wasLooking && rig.isLooking { times.append(time) }
-                try await Task.sleep(for: .milliseconds(10))
+        let places = try await other.hear("end")
+        let (save, oslo) = (try #require(Self.middle("button|Save|", places)), try #require(Self.middle("row|Oslo|", places)))
+        let large = ContinuousClock.now, reading = reader.readNow(save, end: nil)
+        print("REAL STEP: all of the large window, \(Int((ContinuousClock.now - large) / .milliseconds(1))) ms, complete: \(!reading.isIncomplete)")
+        other.tell("note")
+        let corner = try await other.hear("end").last?.split(separator: "|").compactMap { Double($0) } ?? []
+        try #require(corner.count == 2)
+        let reply = CGPoint(x: corner[0], y: corner[1])
+        try await Task.sleep(for: .seconds(1))
+        try #require(reader.readNow(reply, end: nil).at.label == "Reply")
+        for (use, name) in [(AccessibilityReader.WindowUse.ifLikely, "look with its window"), (.never, "last look before a click")] {
+            var middles: [Beside: Double] = [:]
+            for beside in Beside.allCases {
+                let times = try await Self.times(beside, rig, at: oslo) { _ = reader.readNow(reply, end: nil, window: use) }
+                try #require(times.count >= 20, "\(name), \(beside.rawValue): only \(times.count) times")
+                let (middle, most) = (times[times.count / 2], times[times.count - 1])
+                middles[beside] = middle
+                print(String(format: "REAL STEP: %@, %@, %d times, %.1f ms in the middle, %.1f for nine of ten, %.1f at most", name, beside.rawValue, times.count, middle, times[times.count * 9 / 10], most))
             }
-            let sorted = times.sorted()
-            try #require(sorted.count >= 20, "\(beside.rawValue): only \(sorted.count) times")
-            middles[beside] = sorted[sorted.count / 2]
-            print(String(format: "REAL STEP: %@, %d times, %.1f ms in the middle, %.1f for nine of ten, %.1f at most", beside.rawValue, sorted.count, sorted[sorted.count / 2], sorted[sorted.count * 9 / 10], sorted[sorted.count - 1]))
+            let alone = try #require(middles[.nothing]), waiting = try #require(middles[.waiting])
+            #expect(waiting <= alone * 1.5 + 5)
         }
-        let alone = try #require(middles[.nothing]), waiting = try #require(middles[.waiting])
-        #expect(waiting <= alone * 1.5 + 5)
+    }
+
+    private static func middle(_ start: String, _ places: [String]) -> CGPoint? {
+        guard let n = places.first(where: { $0.hasPrefix(start) })?.split(separator: "|").compactMap({ Double($0) }), n.count == 4 else { return nil }
+        return CGPoint(x: n[0] + n[2] / 2, y: n[1] + n[3] / 2)
+    }
+
+    /// Sorted, in milliseconds. Only those that began during a look count.
+    private static func times(_ beside: Beside, _ rig: RealRig, at point: CGPoint, _ step: @escaping @Sendable () -> Void) async throws -> [Double] {
+        rig.session.clearDrawings()
+        let end = ContinuousClock.now + .seconds(40)
+        var times: [Double] = [], turn = 0
+        while times.count < 60, ContinuousClock.now < end {
+            turn += 1
+            if beside != .nothing, !rig.isLooking {
+                rig.draw("Nowhere \(turn)", at: point)
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let counts = beside == .nothing || rig.isLooking
+            if beside == .waiting { rig.finder.hold(true) }
+            let time = await time(step)
+            if beside == .waiting { rig.finder.hold(false) }
+            if counts { times.append(time) }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return times.sorted()
     }
 
     private static func time(_ work: @escaping @Sendable () -> Void) async -> Double {

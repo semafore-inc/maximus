@@ -126,6 +126,7 @@ return all.join('\\n') })()
 @MainActor final class Maker: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     let window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 880, height: 600), styleMask: [.titled, .closable], backing: .buffered, defer: false)
     let native = Native(frame: NSRect(x: 0, y: 0, width: 880, height: 400))
+    let note = NSWindow(contentRect: NSRect(x: 560, y: 520, width: 300, height: 90), styleMask: [.titled], backing: .buffered, defer: false)
     let menu = NSMenu()
     let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 880, height: 600))
 
@@ -160,6 +161,22 @@ return all.join('\\n') })()
     }
     @objc func nothing() {}
 
+    /// A small window over the empty upper part of the large one. The same app answers for both.
+    func openNote() {
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 90)), button = NSButton(title: "Reply", target: self, action: #selector(nothing))
+        button.frame = NSRect(x: 180, y: 15, width: 100, height: 30)
+        let text = NSTextField(labelWithString: "See you at the harbour")
+        text.frame = NSRect(x: 20, y: 55, width: 260, height: 20)
+        [button, text].forEach(content.addSubview)
+        note.title = "Note"
+        note.isReleasedWhenClosed = false
+        note.contentView = content
+        note.makeKeyAndOrderFront(nil)
+        let place = note.convertToScreen(button.convert(button.bounds, to: nil))
+        say("\(place.midX)|\(NSScreen.screens[0].frame.maxY - place.midY)")
+        say("end")
+    }
+
     func show(_ view: NSView) {
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 880, height: 600))
         content.addSubview(view)
@@ -174,6 +191,7 @@ return all.join('\\n') })()
         case "web": show(web)
         case "menu": openMenu()
         case "unmenu": menu.cancelTracking()
+        case "note": openNote()
         case "scroll":
             let row = Int(words[1]) ?? 0
             if web.window == nil { native.table.scrollRowToVisible(row == 0 ? 0 : min(row + 4, native.rows.count - 1)) } else { _ = try? await web.evaluateJavaScript("scrollTo(0, \(row)); 1") }
