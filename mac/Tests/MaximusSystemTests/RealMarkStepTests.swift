@@ -7,7 +7,7 @@ import Testing
 
 /// What marks do beside other things on a real display: an open menu, and a step that reads the same app.
 extension RealMarkTests {
-    private func things() async throws -> OtherApp {
+    func things() async throws -> OtherApp {
         NSApplication.shared.setActivationPolicy(.accessory)
         let other = try OtherApp("things")
         _ = try await other.hear("ready")
@@ -79,7 +79,7 @@ extension RealMarkTests {
         }
     }
 
-    private static func middle(_ start: String, _ places: [String]) -> CGPoint? {
+    static func middle(_ start: String, _ places: [String]) -> CGPoint? {
         guard let n = places.first(where: { $0.hasPrefix(start) })?.split(separator: "|").compactMap({ Double($0) }), n.count == 4 else { return nil }
         return CGPoint(x: n[0] + n[2] / 2, y: n[1] + n[3] / 2)
     }

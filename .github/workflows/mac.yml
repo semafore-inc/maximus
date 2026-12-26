@@ -51,6 +51,6 @@ jobs:
       - name: Build the tests
         run: swift build --build-tests
       - name: Test marks on a real window
-        run: swift test --skip-build --filter RealMarkTests
+        run: swift test --skip-build --filter "RealMarkTests|aMarkOverARealCard"
         env:
           MAXIMUS_REAL_MARKS: "1"
