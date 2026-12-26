@@ -535,3 +535,49 @@ fn a_correction_goes_out_although_it_took_a_card_away() {
     let action = merged(merged(sends(), &json!({"permit":"p2"})), &now);
     assert_eq!(step(&mut app, "a", action, merged(chat(), &hello)), "run");
 }
+
+/// The app saw a change while the card was there, so the core looks once more.
+fn looks_again(app: &mut App, seen: &Value) -> Vec<Value> {
+    let effects = app.seen("card", "", seen.clone());
+    assert!(has(&effects, "approval_hide") && has(&effects, "check_target"), "{effects:?}");
+    app.seen("card", "", seen.clone())
+}
+
+/// The app looks at a card's control again and again, and the screen can change before anybody answers.
+#[test]
+fn a_card_that_went_away_by_itself_counts_as_a_no() {
+    for changed in [json!({"label":"Other"}), json!({"found":false})] {
+        let mut app = spoken();
+        // It asks because the field still holds something else.
+        let empty = json!({"files":null});
+        app.act("card", judged("", json!({})));
+        assert_eq!(outcome(&app.seen("card", "", merged(chat(), &empty))), "ask");
+        let ended = outcome(&looks_again(&mut app, &merged(chat(), &changed)));
+        assert!(ended.starts_with("target_"), "{ended}");
+        assert_eq!(step(&mut app, "a", judged("", json!({})), chat()), "ask", "{changed}");
+    }
+}
+
+/// The first card was for another message in another chat. Nobody said yes to that one either.
+#[test]
+fn a_card_that_was_replaced_counts_as_a_no() {
+    let (mut app, _) = shows_a_card(chat());
+    let dad = json!({"window":"Dad","value":"Bye","fields":[{"name":"Nachricht","value":"Bye"}]});
+    let card = common::find(&looks_again(&mut app, &merged(chat(), &dad)), "approval_show").unwrap().clone();
+    app.answer(&card, false);
+    assert_eq!(step(&mut app, "a", judged("", json!({})), chat()), "ask");
+}
+
+/// The clock in a window moves on while the person reads, and they say yes in the end.
+#[test]
+fn a_card_that_was_only_refreshed_is_no_no() {
+    let (mut app, _) = shows_a_card(merged(chat(), &json!({"context":[{"name":"Text","value":"10:00"}]})));
+    let later = merged(chat(), &json!({"context":[{"name":"Text","value":"10:01"}]}));
+    let card = common::find(&looks_again(&mut app, &later), "approval_show").unwrap().clone();
+    app.answer(&card, true);
+    assert_eq!(outcome(&app.seen("card", "", later)), "run");
+    app.done("card");
+    let hello = json!({"fields":[{"name":"Nachricht","value":"Hello"}]});
+    let there = merged(merged(chat(), &json!({"value":"Hello"})), &hello);
+    assert_eq!(step(&mut app, "a", judged("", hello), there), "run");
+}

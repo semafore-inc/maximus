@@ -597,9 +597,11 @@ tabs, menus, shortcuts, saving, downloading, printing, opening ordinary apps and
 - If a control has no name of its own, or is only a page or a canvas, the core uses `target.label` to look for the four
   above. The server's words can only make a step stricter.
 - A button, a link or a picture without a readable name asks while text that Maximus typed in that app may still wait there,
-  because it may send it. That is so if the text stands in `context`, `around` or `value`, or if the window was not read. What
-  was typed into a search field, an address bar or a launcher does not count, nor does text after a later step in that app
-  that got a yes. With nothing typed, such a button runs.
+  because it may send it. That is so if the text stands in `context`, `around` or `value`, or if the window was not read to
+  its end and its title is the same but for numbers. A text of one or two words has to stand at the start or the end of a
+  `value`. What was typed into a search field, an address bar, a launcher, a document or a table does not count, nor does
+  text before a click or Return in that app that asked or sent a message that was asked for, and was done. With nothing typed,
+  such a button runs. The core keeps only hashes of the text, also after `clear_memory`.
 - A field with many lines asks before Return, unless it is known to be a document or the text of a mail, because nobody
   can tell whether Return sends. Shift and Return starts a new line and runs.
 - Return with no focused control asks, because it presses the main button of a dialog.

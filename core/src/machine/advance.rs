@@ -17,8 +17,7 @@ use crate::effect;
 use crate::intent::{self, Decision, Given};
 use crate::observed::Observed;
 use crate::permit::{self, Permit};
-use crate::safety::{Level, Verdict, is_for_searching, presses_without_a_name};
-use crate::text::is_line_break;
+use crate::safety::{Level, Verdict, may_be_sent_later, may_send, presses_without_a_name, types_a_letter};
 
 impl Core {
     pub(super) fn advance(&mut self) {
@@ -308,11 +307,13 @@ impl Core {
         let limit = PERFORM_LIMIT_MS.saturating_add(characters.saturating_mul(PERFORM_LIMIT_PER_CHAR_MS));
         self.out.push(effect::perform(&item.action, seen));
         let is_serious = level == Level::Consequential;
-        if let Kind::Type { text, .. } = &item.action.kind
-            && !(is_serious && text.ends_with(is_line_break))
-            && !is_for_searching(seen)
-        {
-            self.own_text.add(text, seen);
+        let settles = is_serious && may_send(&item.action);
+        if may_be_sent_later(seen) && !settles {
+            match &item.action.kind {
+                Kind::Type { text, .. } => self.own_text.add_text(text, seen),
+                _ if types_a_letter(&item.action, &seen.at) => self.own_text.add_letter(seen),
+                _ => {}
+            }
         }
         if let (Kind::OpenApp { .. }, Some(bundle)) = (&item.action.kind, &seen.at.bundle) {
             self.opened = Some((bundle.clone(), self.frames.values().max().copied().unwrap_or_default()));
@@ -321,7 +322,7 @@ impl Core {
             until: self.now.saturating_add(limit),
             interrupted: false,
             outdated: false,
-            settles: is_serious.then(|| own_text::app(&seen.at)),
+            settles: settles.then(|| own_text::app(&seen.at)),
             likeness: is_serious.then(|| approval::likeness(&item.action, seen)),
             known: Known::of(&item.action, seen),
             action: item.action,

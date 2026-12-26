@@ -211,3 +211,87 @@ fn names_in_other_languages_and_return_are_counted() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// The yes was for the typing. What it typed waits only now.
+#[test]
+fn a_yes_to_typing_does_not_send_the_text() {
+    let mut app = App::working();
+    let there = field(json!({"app":"Terminal"}));
+    app.act("typing", json!({"kind":"type","text":TEXT}));
+    let card = find(&app.seen("typing", "", there.clone()), "approval_show").unwrap().clone();
+    app.answer(&card, true);
+    assert!(has(&app.seen("typing", "", there), "perform"));
+    app.done("typing");
+    assert_eq!(step(&mut app, json!({}), window(json!({"app":"Terminal"}))), "ask");
+    assert_eq!(step(&mut typed_after_a_yes(), json!({}), window(json!({}))), "ask");
+}
+
+/// A step that needs a yes, but cannot have sent anything, comes after the typing.
+fn typed_after_a_yes() -> App {
+    let mut app = typed_into(field(json!({})), TEXT);
+    let there = window(json!({"role":"list"}));
+    app.act("other", json!({"kind":"key","keys":["cmd","shift","delete"]}));
+    let card = find(&app.seen("other", "", there.clone()), "approval_show").unwrap().clone();
+    app.answer(&card, true);
+    assert!(has(&app.seen("other", "", there), "perform"));
+    app.done("other");
+    app
+}
+
+#[test]
+fn letters_that_were_pressed_count_too() {
+    let mut app = App::working();
+    for (id, letter) in [("one", "h"), ("two", "i")] {
+        app.act(id, json!({"kind":"key","keys":[letter]}));
+        assert!(has(&app.seen(id, "", field(json!({}))), "perform"));
+        app.done(id);
+    }
+    assert_eq!(step(&mut app, json!({}), window(json!({}))), "ask");
+}
+
+#[test]
+fn much_typing_elsewhere_does_not_make_it_forget() {
+    let mut app = typed_into(field(json!({})), TEXT);
+    for number in 0..100 {
+        types(
+            &mut app,
+            &format!("n{number}"),
+            field(json!({"app":"Notes","window":"List"})),
+            &format!("Item {number}"),
+        );
+    }
+    assert_eq!(step(&mut app, json!({}), window(json!({}))), "ask");
+}
+
+/// A counter in the title goes up while the window is the same.
+#[test]
+fn a_counter_in_the_title_makes_no_other_window() {
+    for title in ["(1) Mom", "Mom (12)", "Mom • 3"] {
+        assert_eq!(click(json!({"window":title,"context":null})), "ask", "{title}");
+    }
+}
+
+/// A word or two are often somewhere in a window by chance.
+#[test]
+fn a_short_text_has_to_stand_at_an_end() {
+    let shown = |value: &str| {
+        let mut app = typed_into(field(json!({})), "milk");
+        step(&mut app, json!({}), window(json!({"context":[{"name":"Text","value":value}]})))
+    };
+    for there in ["milk", "Milk.", "Please buy milk", "milk and bread"] {
+        assert_eq!(shown(there), "ask", "{there}");
+    }
+    assert_eq!(shown("The milk is empty"), "run");
+}
+
+/// Text in a document is where it belongs.
+#[test]
+fn text_in_a_document_does_not_wait() {
+    let note = json!({"app":"Notes","bundle":"com.apple.Notes","window":"List"});
+    let mut app = typed_into(field(note.clone()), TEXT);
+    assert_eq!(step(&mut app, json!({}), window(note)), "run");
+    // A mail does wait.
+    let mail = json!({"app":"Mail","bundle":"com.apple.mail","window":"New Message"});
+    let mut app = typed_into(field(mail.clone()), TEXT);
+    assert_eq!(step(&mut app, json!({}), window(mail)), "ask");
+}
