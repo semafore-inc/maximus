@@ -4,6 +4,10 @@ import MaximusLink
 /// Everything that can go wrong between a key and a session of the person's own app, as they hear it.
 enum AppProblem: Error, Sendable, Equatable, CaseIterable {
     case noKey, noKeychain, keyOver, keyRefused, notAllowed, noApp, elsewhere, mistake, tooFast, tryAgain, noAnswer
+    /// macOS keeps the old entry, which belongs to another build of Maximus.
+    case keyStays
+    /// The platform says that waiting does not help.
+    case paused, suspended, startFailed
     /// Many grants, and no session that lasted.
     case neverStays
 
@@ -11,6 +15,10 @@ enum AppProblem: Error, Sendable, Equatable, CaseIterable {
         switch self {
         case .noKey: "There is no key for your app at Semafore yet. Paste one in Settings, at “Maximus runs on”."
         case .noKeychain: "macOS did not let Maximus use its key for your app. Unlock your Keychain. If that does not help, paste the key again in Settings, or a new one."
+        case .keyStays: "macOS did not let Maximus replace or remove the key that is there. Unlock your Keychain. If that does not help, open the app Keychain Access, delete “Maximus key for your app at Semafore”, and try again."
+        case .paused: "Your app at Semafore is paused. Let it go on there, and then press Retry."
+        case .suspended: "Semafore has suspended your app. Look there for the reason, and then press Retry."
+        case .startFailed: "Your app at Semafore could not start. Look at its logs there, and then press Retry."
         case .keyOver: "The key for your app at Semafore has run out. Make a new one in Settings, at “Maximus runs on”."
         case .keyRefused: "Semafore does not take the key for your app any more. Somebody revoked it, or its owner left. Make a new one in Settings."
         case .notAllowed: "The key for your app at Semafore may not open a session now. Look at the app and the key at Semafore."

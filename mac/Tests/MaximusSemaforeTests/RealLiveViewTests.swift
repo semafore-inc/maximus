@@ -72,7 +72,8 @@ struct RealLiveViewTests {
             try await Task.sleep(for: .milliseconds(500))
         }
         #expect(app.session.isCapturing, "\(app.session.looking)")
-        #expect(server.pictures.count >= 38)
+        // An older server library takes one picture a second at most.
+        #expect(server.pictures.count >= (server.takesAreas ? 38 : 18))
     }
 
     @Test func aRequestInTheLiveViewIsAnsweredAndTheViewGoesOn() async throws {

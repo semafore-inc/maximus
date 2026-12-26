@@ -32,5 +32,8 @@ jobs:
       # The tests use fakes only. Nothing here sees a screen, opens a microphone or sends input.
       - name: Test
         run: swift test
+      # Only here: it needs a Mac that nobody uses, see the test.
+      - name: Test how macOS keeps a key
+        run: python3 scripts/tests/test_own_key.py
       - name: Make the app, unsigned
         run: scripts/make-app.sh

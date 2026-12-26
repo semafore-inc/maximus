@@ -120,6 +120,9 @@ import MaximusLink
         tell(.resting)
     }
 
+    /// It can take minutes until it is known that the server is only starting.
+    public func stopConnecting() { if isJoined, !isUp { rest() } }
+
     private func sayWhy() { tell(entry.obstacle.map { .refused($0) } ?? .resting) }
 
     /// There is no connection, and why. The reason first, so that the bar never says "Offline" in between.

@@ -242,8 +242,11 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// The server is starting or full, and the person does not want to wait for it any more.
     private func stopWaiting() {
+        if linkState == .connecting { return link.stopConnecting() }
         guard case .waiting(let wait) = linkState, wait.isForAll else { return }
         link.rest()
+        // Nothing that was asked for is left.
+        (hadToWait, askedAt, hasTalked) = (false, nil, false)
         // A link that makes a connection for each use has said so.
         if case .waiting = linkState { show(.refused("You stopped waiting for the server. Press Retry to go on.")) }
     }
@@ -570,7 +573,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         linkState = state
         switch state {
         case .connected: endWait()
-        case .resting, .refused, .none: (hadToWait, askedAt, hasTalked) = (false, nil, false)
+        // After a refusal, the core still keeps what was typed. If the server was starting for minutes, that is old by the next try.
+        case .resting, .none: (hadToWait, askedAt, hasTalked) = (false, nil, false)
         default: break
         }
         switch state {

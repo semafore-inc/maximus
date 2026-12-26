@@ -1,6 +1,5 @@
 import Foundation
 import MaximusLink
-import Security
 
 /// Keeps the one key of the person's own app.
 public protocol AppKeyKeeping: Sendable {
@@ -23,26 +22,18 @@ public final class MemoryAppKeys: AppKeyKeeping, @unchecked Sendable {
     public func remove() { lock.withLock { kept = nil } }
 }
 
-/// The person's login Keychain. The entry is not copied to their other devices.
+/// The person's login Keychain.
 public struct KeychainAppKeys: AppKeyKeeping {
     private struct Kept: Codable { let about: AppKey.About, token: String }
 
-    public init() {}
+    static let entry = KeychainEntry(service: "inc.semafore.maximus.app-key", account: "own app", label: "Maximus key for your app at Semafore")
 
-    static var entry: [String: Any] {
-        [
-            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "inc.semafore.maximus.app-key",
-            kSecAttrAccount as String: "own app", kSecAttrSynchronizable as String: false,
-        ]
-    }
+    public init() {}
 
     /// The part that anybody may read is only for showing. A connection uses what is locked up with the key, so that no
     /// other program can send the key to another address.
-    static func values(for key: AppKey) throws -> [String: Any] {
-        [
-            kSecAttrGeneric as String: try JSONEncoder().encode(key.about),
-            kSecValueData as String: try JSONEncoder().encode(Kept(about: key.about, token: key.token.reveal())),
-        ]
+    static func values(for key: AppKey) throws -> (readable: Data, secret: Data) {
+        (try JSONEncoder().encode(key.about), try JSONEncoder().encode(Kept(about: key.about, token: key.token.reveal())))
     }
 
     static func key(from data: Data) throws -> AppKey {
@@ -50,37 +41,40 @@ public struct KeychainAppKeys: AppKeyKeeping {
         return AppKey(about: kept.about, token: try ServerToken(kept.token))
     }
 
-    private func read(_ what: CFString) throws -> Any? {
-        var found: CFTypeRef?
-        let status = SecItemCopyMatching(Self.entry.merging([what as String: true]) { $1 } as CFDictionary, &found)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let found else { throw KeychainKeys.Refused(status: status) }
-        return found
-    }
+    public func about() throws -> AppKey.About? { try Self.entry.readable().map { try JSONDecoder().decode(AppKey.About.self, from: $0) } }
+    public func key() throws -> AppKey? { try Self.entry.secret().map(Self.key(from:)) }
 
-    public func about() throws -> AppKey.About? {
-        guard let found = try read(kSecReturnAttributes) else { return nil }
-        guard let data = (found as? [String: Any])?[kSecAttrGeneric as String] as? Data else { throw KeychainKeys.Refused(status: errSecDecode) }
-        return try JSONDecoder().decode(AppKey.About.self, from: data)
-    }
-
-    public func key() throws -> AppKey? {
-        guard let found = try read(kSecReturnData) else { return nil }
-        guard let data = found as? Data else { throw KeychainKeys.Refused(status: errSecDecode) }
-        return try Self.key(from: data)
-    }
-
-    /// Always a new entry. An old one would keep its list of programs that may read it, and Maximus may be missing there.
     public func save(_ key: AppKey) throws {
-        let new = Self.entry.merging(try Self.values(for: key)) { $1 }
-            .merging([kSecAttrLabel as String: "Maximus key for your app at Semafore"]) { $1 }
-        try remove()
-        let status = SecItemAdd(new as CFDictionary, nil)
-        guard status == errSecSuccess else { throw KeychainKeys.Refused(status: status) }
+        let values = try Self.values(for: key)
+        try Self.entry.save(secret: values.secret, readable: values.readable)
     }
+    public func remove() throws { try Self.entry.remove() }
+}
 
-    public func remove() throws {
-        let status = SecItemDelete(Self.entry as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainKeys.Refused(status: status) }
+/// Keys that this Mac had, and that still work at the platform until they run out or somebody revokes them. This is only what
+/// names them, so that the person can. The keys themselves are gone.
+public protocol FormerKeeping: Sendable {
+    func load() -> [AppKey.About]
+    func save(_ keys: [AppKey.About])
+}
+
+public final class MemoryFormerKeys: FormerKeeping, @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: [AppKey.About] = []
+    public init() {}
+    public func load() -> [AppKey.About] { lock.withLock { kept } }
+    public func save(_ keys: [AppKey.About]) { lock.withLock { kept = keys } }
+}
+
+/// With the settings, so that it is still there when Maximus was closed in between.
+public final class SavedFormerKeys: FormerKeeping, @unchecked Sendable {
+    static let name = "formerAppKeys"
+    private let defaults: UserDefaults
+    public init(_ defaults: UserDefaults = .standard) { self.defaults = defaults }
+    public func load() -> [AppKey.About] {
+        defaults.data(forKey: Self.name).flatMap { try? JSONDecoder().decode([AppKey.About].self, from: $0) } ?? []
+    }
+    public func save(_ keys: [AppKey.About]) {
+        if keys.isEmpty { defaults.removeObject(forKey: Self.name) } else { defaults.set(try? JSONEncoder().encode(keys), forKey: Self.name) }
     }
 }

@@ -72,11 +72,14 @@ public struct AppKey: Sendable, Equatable {
     /// Nothing for what is no ID. It becomes a part of an address.
     static func organisation(_ typed: String) -> String? {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (1...128).contains(text.utf8.count) && text.utf8.allSatisfy(ServiceClient.isNameByte) ? text : nil
+        return (1...128).contains(text.utf8.count) && text.utf8.allSatisfy(ServiceClient.isNameByte) && !isOption(text) ? text : nil
     }
 
-    private static func isName(_ text: String) -> Bool {
-        (1...63).contains(text.utf8.count)
+    /// A command would take it for something else than a name.
+    private static func isOption(_ text: String) -> Bool { text.hasPrefix("-") }
+
+    static func isName(_ text: String) -> Bool {
+        (1...63).contains(text.utf8.count) && !isOption(text)
             && text.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x7A).contains($0) || $0 == 0x2D }
     }
 
@@ -100,6 +103,15 @@ extension AppKey.About {
         guard AppKey.organisation(organisation) == organisation, AppKey.organisation(id) == id else { return nil }
         return "sema-app org-key revoke --org \(organisation) --key \(id)"
     }
+
+    /// Where it belongs, to compare with what the platform says.
+    var whereWords: String { "It belongs to the organisation \(organisation) at \(address)." }
+    /// It is not on this Mac any more.
+    var formerWords: String {
+        "The last key for the app “\(app)” is not on this Mac any more, but it still works until \(day). "
+            + (revoking == nil ? "You can end it at Semafore." : "To end it now, run this in Terminal:")
+    }
+    var day: String { ends.formatted(date: .long, time: .omitted) }
 
     /// From so many days before the end, the person hears of it.
     static let inTime = 7.0

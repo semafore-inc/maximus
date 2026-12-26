@@ -67,13 +67,13 @@ struct AppKeyTests {
     /// The part of the entry that is not locked up could come from another program.
     @Test func noForeignWordsBecomeACommand() throws {
         #expect(try Self.key().about.revoking == "sema-app org-key revoke --org \(Self.organisation) --key key_1")
-        for (organisation, id) in [("org_1", "k; ls"), ("org_1 $(ls)", "key_1"), ("org_1", "")] {
+        for (organisation, id) in [("org_1", "k; ls"), ("org_1 $(ls)", "key_1"), ("org_1", ""), ("org_1", "--all"), ("-h", "key_1"), ("org_1", "key_1\nls")] {
             #expect(AppKey.About(address: "https://a.example", organisation: organisation, app: "maximus", id: id, ends: Self.now).revoking == nil)
         }
     }
 
     @Test func theAddressHasToBeSafe() {
-        for address in ["", "http://api.example.com", "http://localhost:8080", "https://api_x.example.com", "https://api.example.com:70000", "https://name:word@api.example.com", "https://api.example.com/v1", "ftp://api.example.com"] {
+        for address in ["", "http://api.example.com", "http://localhost:8080", "https://api_x.example.com", "https://api.example.com:70000", "https://api.example.com:0", "https://name:word@api.example.com", "https://api.example.com/v1", "ftp://api.example.com"] {
             #expect(throws: AppKey.Unusable.address) { try Self.key(at: address) }
         }
         for organisation in ["", "org_1/../x", "my org", String(repeating: "a", count: 200)] {
@@ -101,14 +101,13 @@ struct AppKeyTests {
     // MARK: The Keychain
 
     @Test func staysOnThisMac() throws {
-        let entry = KeychainAppKeys.entry
+        let entry = KeychainAppKeys.entry.place
         #expect(entry[kSecAttrSynchronizable as String] as? Bool == false)
         #expect(entry[kSecClass as String] as? String == kSecClassGenericPassword as String)
         // What can be read without asking the person holds no key.
         let value = try KeychainAppKeys.values(for: Self.key())
-        #expect(!String(decoding: try #require(value[kSecAttrGeneric as String] as? Data), as: UTF8.self).contains("svc_"))
-        let kept = try #require(value[kSecValueData as String] as? Data)
-        #expect(try KeychainAppKeys.key(from: kept) == Self.key())
+        #expect(!String(decoding: value.readable, as: UTF8.self).contains("svc_"))
+        #expect(try KeychainAppKeys.key(from: value.secret) == Self.key())
     }
 }
 
@@ -211,6 +210,15 @@ struct AppEntryTests {
         #expect(time.slept.isEmpty)
     }
 
+    /// The person runs the app themselves, so they hear what to do.
+    @Test func anAppThatCannotStartIsForThePerson() {
+        let entry = entry()
+        let codes: [(String?, AppProblem)] = [("app_paused", .paused), ("app_suspended", .suspended), ("start_failed", .startFailed), (nil, .startFailed)]
+        for (code, problem) in codes {
+            #expect(entry.cannotStart(code: code) == .refused(problem.words) && heard.withLock { $0.last } == problem)
+        }
+    }
+
     @Test func shortTasksAreNoFailures() async throws {
         let entry = entry()
         for _ in 0..<30 {
@@ -262,10 +270,11 @@ struct AppEntryTests {
     @MainActor final class Desk {
         var now = AppKeyTests.now
         let keys = MemoryAppKeys()
+        let former = MemoryFormerKeys()
         var changes = 0
         private(set) var app: OwnApp!
         init(keys other: (any AppKeyKeeping)? = nil) {
-            app = OwnApp(keys: other ?? keys, carrier: FakeService(), now: { [unowned self] in now })
+            app = OwnApp(keys: other ?? keys, former: former, carrier: FakeService(), now: { [unowned self] in now })
             app.onChange = { [unowned self] in changes += 1 }
         }
         @discardableResult func paste(_ text: String = AppKeyTests.printed()) -> Bool {
@@ -304,6 +313,100 @@ struct AppEntryTests {
         let desk = Desk(keys: Locked())
         #expect(!desk.paste())
         #expect(desk.app.problem == AppProblem.noKeychain.words && desk.changes == 0)
+    }
+
+    /// After an update, the entry belongs to a build that is gone.
+    @Test func anEntryThatMacOSKeepsIsNamed() throws {
+        struct Kept: AppKeyKeeping {
+            func about() throws -> AppKey.About? { try AppKeyTests.key().about }
+            func key() throws -> AppKey? { throw KeychainEntry.Refused(status: errSecAuthFailed) }
+            func save(_ key: AppKey) throws { try remove() }
+            func remove() throws { throw KeychainEntry.Stays(status: errSecInvalidOwnerEdit) }
+        }
+        let desk = Desk(keys: Kept())
+        #expect(!desk.paste(Self.other))
+        #expect(desk.app.problem == AppProblem.keyStays.words && desk.app.about?.id == "key_1" && desk.changes == 0)
+        #expect(desk.app.former.isEmpty, "it is still here")
+        desk.app.forget()
+        #expect(desk.app.problem == AppProblem.keyStays.words && desk.app.former.isEmpty)
+    }
+
+    // MARK: Keys that were here
+
+    private static let other = AppKeyTests.printed().replacing("key_1", with: "key_2")
+
+    @Test func aForgottenKeyCanStillBeRevoked() throws {
+        let desk = Desk()
+        desk.paste()
+        desk.app.forget()
+        let old = try #require(desk.app.former.first)
+        #expect(desk.app.former.count == 1 && old.revoking?.hasSuffix("--key key_1") == true)
+        #expect(old.formerWords.contains("still works until") && old.formerWords.contains(old.ends.formatted(date: .long, time: .omitted)))
+        // Also after Maximus was closed.
+        let next = OwnApp(keys: desk.keys, former: desk.former, carrier: FakeService(), now: { AppKeyTests.now })
+        next.look()
+        #expect(next.former == [old])
+        next.hasSeen(old)
+        #expect(next.former.isEmpty && desk.former.load().isEmpty)
+    }
+
+    @Test func aReplacedKeyCanStillBeRevoked() {
+        let desk = Desk()
+        desk.paste()
+        desk.paste(Self.other)
+        #expect(desk.app.about?.id == "key_2" && desk.app.former.map(\.id) == ["key_1"])
+        // The same one again replaces nothing.
+        desk.paste(Self.other)
+        #expect(desk.app.former.map(\.id) == ["key_1"])
+        desk.app.forget()
+        #expect(desk.app.former.map(\.id) == ["key_1", "key_2"])
+        // One that is back is no former one.
+        desk.paste()
+        #expect(desk.app.former.map(\.id) == ["key_2"])
+        desk.paste("hello")
+        #expect(desk.app.former.map(\.id) == ["key_2"])
+        // One that has run out needs no revoking.
+        desk.now.addTimeInterval(60 * 86400)
+        desk.app.look()
+        #expect(desk.app.former.isEmpty)
+    }
+
+    /// The old one is gone by then, and only the new one could not be kept.
+    @Test func aKeyThatWasLostOnTheWayCanStillBeRevoked() {
+        final class Full: AppKeyKeeping, @unchecked Sendable {
+            var kept: AppKey?
+            func about() -> AppKey.About? { kept?.about }
+            func key() -> AppKey? { kept }
+            func save(_ key: AppKey) throws {
+                defer { kept = kept == nil ? key : nil }
+                if kept != nil { throw KeychainEntry.Refused(status: errSecDiskFull) }
+            }
+            func remove() {}
+        }
+        let desk = Desk(keys: Full())
+        #expect(desk.paste() && !desk.paste(Self.other))
+        #expect(desk.app.about == nil && desk.app.former.map(\.id) == ["key_1"])
+    }
+
+    @Test func whatNamesFormerKeysIsKeptWithTheSettings() throws {
+        let name = "maximus-tests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = SavedFormerKeys(defaults), about = try AppKeyTests.key().about
+        #expect(store.load().isEmpty)
+        store.save([about])
+        #expect(SavedFormerKeys(defaults).load() == [about])
+        #expect(!String(decoding: try #require(defaults.data(forKey: SavedFormerKeys.name)), as: UTF8.self).contains("svc_"))
+        store.save([])
+        #expect(defaults.data(forKey: SavedFormerKeys.name) == nil)
+        defaults.set(Data("nonsense".utf8), forKey: SavedFormerKeys.name)
+        #expect(store.load().isEmpty)
+    }
+
+    /// Two messages ask the person to compare these.
+    @Test func settingsNameTheAddressAndTheOrganisation() throws {
+        let words = try AppKeyTests.key().about.whereWords
+        #expect(words.contains("https://api.example.com") && words.contains(AppKeyTests.organisation))
     }
 
     /// Whoever never opens Settings has to hear it too, but not at each connection.
@@ -391,5 +494,8 @@ struct AppEntryTests {
         #expect(!command.contains("renewable"))
         // What somebody typed must not become a part of a command.
         #expect(OwnApp.command(organisation: "x; rm -rf ~").contains("--org ORG_ID "))
+        #expect(command.contains("--app maximus "))
+        #expect(OwnApp.command(organisation: "org_1", app: " my-app ").contains("--app my-app "))
+        for app in ["", "x; ls", "-h", "My App"] { #expect(OwnApp.command(organisation: "org_1", app: app).contains("--app APP_NAME ")) }
     }
 }

@@ -120,6 +120,8 @@ public enum Need: Sendable, Equatable {
     func disconnect()
     /// Ends the connection for now. What the core told as a fact and may not have arrived goes out if there is a next one.
     func rest()
+    /// The person does not want to wait for a connection that is being made. One that is only for the time of a use goes away.
+    func stopConnecting()
     func send(track: String, payload: JSONValue)
     func send(_ frame: CapturedFrame)
     func send(samples: [Float])
@@ -141,6 +143,7 @@ extension ServerLink {
     public func screen(isAway: Bool) {}
     public func pace(_ rate: Int?) {}
     public func rest() { disconnect() }
+    public func stopConnecting() {}
 }
 
 @MainActor public protocol SessionClock: AnyObject {

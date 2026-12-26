@@ -168,7 +168,10 @@ import SwiftUI
     }
 
     static var ownApps: [(name: String, app: OwnApp)] {
-        [
+        let forgotten = OwnApp.pretend(endsIn: 20)
+        forgotten.forget()
+        return [
+            ("settings-own-app-last-key", forgotten),
             ("settings-own-app-without-a-key", .pretend()), ("settings-own-app", .pretend(endsIn: 29)),
             ("settings-own-app-runs-out", .pretend(endsIn: 4)),
             ("settings-own-app-refused", .pretend(endsIn: 20, problem: "Semafore does not take the key for your app any more.")),
