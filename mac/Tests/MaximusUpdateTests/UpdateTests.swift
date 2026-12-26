@@ -1,5 +1,6 @@
 import Foundation
 import MaximusKit
+import Security
 import Testing
 
 @testable import MaximusUpdate
@@ -110,5 +111,81 @@ import Testing
         #expect(!Updates.isPossible(["SUFeedURL": "https://example.com/a.xml", "SUPublicEDKey": ""]))
         #expect(!Updates.isPossible(["SUFeedURL": "http://example.com/a.xml", "SUPublicEDKey": "a2V5"]), "never without encryption")
         #expect(Updates.isPossible(["SUFeedURL": "https://example.com/a.xml", "SUPublicEDKey": "a2V5"]))
+    }
+}
+
+@MainActor @Suite struct QuitTests {
+    private final class Count { var given = 0 }
+    private let clock = ManualClock()
+    private let count = Count()
+    private var updates: Updates {
+        let updates = Updates(clock: clock) { .nothing }
+        updates.giveSignIns = { [count] in count.given += 1 }
+        return updates
+    }
+
+    @Test func theSignInsMoveOnlyWhenTheNextVersionStartsAtOnce() {
+        let updates = updates
+        updates.quit()
+        #expect(count.given == 0, "an ordinary quit")
+        updates.willRelaunch()
+        clock.advance(by: 2000)
+        updates.quit()
+        #expect(count.given == 1)
+    }
+
+    /// The small keychain would be locked for good by the time the app opens again.
+    @Test func anUpdateThatStoppedNeverCostsTheSignIns() {
+        let stopped = updates
+        stopped.willRelaunch()
+        stopped.updateStopped()
+        stopped.quit()
+        let forgotten = updates
+        forgotten.willRelaunch()
+        clock.advance(by: 3_600_000)
+        forgotten.quit()
+        #expect(count.given == 0)
+    }
+}
+
+/// With a keychain that is not there. scripts/tests/test_handover.py moves entries for real, in a home folder of its own.
+@Suite struct HandoverTests {
+    private struct NoKeychains: Keychains {
+        func quietly<Result>(_ work: () -> Result) -> Result { work() }
+        func make(_ file: URL) -> SecKeychain? { nil }
+        func openUnlocked(_ file: URL) -> SecKeychain? { nil }
+        func delete(_ file: URL) { try? FileManager.default.removeItem(at: file) }
+    }
+    private let folder = FileManager.default.temporaryDirectory.appending(path: "handover-\(UUID().uuidString)")
+
+    @Test func aSmallKeychainThatCannotBeOpenedIsRemoved() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "Handover.keychain-db")
+        try Data("nonsense".utf8).write(to: file)
+        #expect(Handover(folder: folder, services: ["example.nobody"]).take(with: NoKeychains()) == 0)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func withNothingSavedNothingIsMade() {
+        #expect(Handover(folder: folder, services: []).give(with: NoKeychains()) == 0)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    @Test func aTrialCopyNeverTouchesTheFilesOfTheReleasedApp() {
+        let folders = ["inc.semafore.maximus", "inc.semafore.maximus.dev"].map { Handover(ofApp: $0).folder.path }
+        #expect(!folders[0].hasPrefix(folders[1] + "/") && !folders[1].hasPrefix(folders[0] + "/") && folders[0] != folders[1])
+        for folder in folders { #expect(folder.contains("/Application Support/Maximus/")) }
+    }
+
+    /// A name that is missing here would cost the person a sign-in with every update.
+    @Test func theAppPassesOnEverythingThatItSaves() throws {
+        let sources = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Sources").standardizedFileURL
+        for (file, name) in [
+            ("MaximusLink/Tokens.swift", "inc.semafore.maximus.server"), ("MaximusSignIn/KeychainKeys.swift", "inc.semafore.maximus.sign-in"),
+        ] {
+            #expect(try String(contentsOf: sources.appending(path: file), encoding: .utf8).contains("\"\(name)\""))
+            #expect(Handover.ofApp.services.contains(name))
+        }
     }
 }

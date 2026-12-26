@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- The public halves of the two keys of a release. scripts/release/keys.sh fills them in, once. They are not secret.
+     Never change the certificate: every installed copy would lose its permissions. See RELEASING.md. -->
+<dict>
+  <key>CertificateSHA1</key><string></string>
+  <key>UpdatePublicKey</key><string></string>
+</dict>
+</plist>
