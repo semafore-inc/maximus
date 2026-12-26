@@ -153,6 +153,9 @@ these rules.
 such as a message that vanished. It never writes a picture, or what it read in one, to a disk or a log. It deletes what
 it kept at `clear_memory`, when `maximus.view` says `off`, when the connection ends, even if the task can be resumed,
 and at the end of the session. It throws away a picture that arrives after that `off`.
+A new picture may overtake the message that the screen is shown again, as they are on different tracks. So one that comes
+more than 0.3 s after the `off`, or as the first of all, waits for that message, for a second at most, and is thrown away
+without it. The model is not shown it before.
 
 ### Names of the controls
 
@@ -310,6 +313,10 @@ Sent as semafore-sdk app events.
 checked. If the last steps ran and changed nothing on the screen, as with copying, that cannot be checked: `done` then
 comes with a `maximus.say` that names them, says that the screen shows no change, and does not claim that they worked.
 If no newer picture came, it says that the server could not see it.
+The same holds if the last step ran and nobody can tell from the pictures whether it worked: `done` then comes with a
+`maximus.say` that names the step and asks the person to check. `failed` would make them do it again.
+A picture that comes right after a step may be from before the program reacts. Without the effect, it proves nothing, so
+the server waits for a newer picture that shows it, for up to 3 s after the step, before it calls the step a failure.
 `ignored` means the speech was not meant for Maximus; nothing is shown.
 
 `maximus.action`: one proposed step.

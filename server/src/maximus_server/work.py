@@ -142,7 +142,7 @@ class Worker(Prover):
         elif words and self._speaking and not any(map(must_finish, map(self._transcript.text, self._open))):
             due.append(self._last_words + self.options.pause - now)
         if self._go_on and self._finishing is None and not self._undecided():
-            due.append(self._until_seen(now))
+            due.append(max(self._until_seen(now), self._until_newer()))
         if self._nudge_at is not None and not self._speaking:
             due.append(self._nudge_at - now)
         due += self._more_due(now)
@@ -199,6 +199,10 @@ class Worker(Prover):
         if self._older_runs():
             return False  # it is held, and planned again if that one ran
         same = [s for s in self._mine() if same_place(action, s.action) and not self._was_dropped(s)]
+        if not often and any(map(self._has_time, same)):
+            self._wait_for_newer(self._asked_with)
+            self._wait_for_picture(action)
+            return True
         if any(s.status == "done" and s.id in turn.unseen and not self._shows_effect(s) for s in same):
             self._wait_for_picture(action)
             return True
@@ -235,7 +239,8 @@ class Worker(Prover):
             for action, _ in self._gate.queue:
                 self._briefing.note(f"not sent yet: {describe(action)}. Write it again if it still holds.")
         elif self._alone >= self.options.max_alone:
-            self._give_up("This takes more steps than I expected. Please have a look.", publish)
+            text = "This takes more steps than I expected. Please have a look."
+            self._give_up(text, publish, about_step=False)
             return
         if self._nudge_at is not None and self._now() >= self._nudge_at - 0.002:
             self._nudged = True
@@ -251,6 +256,7 @@ class Worker(Prover):
         current = Turn(self.frames.latest, self._go_on, [], read, queued, reread, unseen=self._unseen())
         self._turn = current
         self._ready, self._go_on = frozenset(), False
+        self._asked_with = self.frames.seen
         self.counters["asked"] += 1
         lines = LineAssembler()
         try:
@@ -430,7 +436,7 @@ class Worker(Prover):
             return  # the model asked something, and it is the person's turn
         if self._mine() or self._nudged:
             self._briefing.note(self._decide)
-            self._try_again()
+            self._try_again(about_step=True)
         else:
             # More may follow: "make this a ..." and then, after a breath, "bar chart".
             self._nudge_at = max(self._now(), self._last_words + self.options.patience)
@@ -448,8 +454,11 @@ class Worker(Prover):
         elif turn.ignored and self._finishing is None and self.task and self.task.state != "asking":
             self._must_decide()
 
-    def _try_again(self) -> None:
-        """Asks once more after an answer that led nowhere, but not for ever."""
+    def _try_again(self, *, about_step: bool = False) -> None:
+        """Asks once more after an answer that led nowhere, but not for ever.
+
+        ``about_step`` is true if the model has nothing more to do, as far as anybody knows.
+        """
         self._errors += 1
         if self._errors < self.options.max_model_errors:
             self._go_on = True
@@ -458,6 +467,7 @@ class Worker(Prover):
             self._give_up(
                 "I could not work out the next step." if self._mine() and not self._told_no else unclear,
                 self.runtime.publish,
+                about_step=about_step and not self._told_no,
             )
 
     async def _model_failed(self, error: ModelError, publish: Publish) -> None:
@@ -526,7 +536,10 @@ class Worker(Prover):
             self._announce(publish, state="asking")
             self._say(m.Reply(text), publish)
         elif verb == "fail":
-            self._give_up(text, publish)
+            if self._may_still_show():
+                self._ask_with_newer()
+            else:
+                self._give_up(text, publish, about_step=False)
         elif verb == "change":
             self.counters["model_changes"] += 1
             self._change(text, kind="restated")
