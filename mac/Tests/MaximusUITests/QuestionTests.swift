@@ -108,13 +108,21 @@ import Testing
         desk.model.submitField()
         #expect(desk.core.answers.isEmpty, "it was not there long enough to be seen")
         desk.settle()
-        desk.model.fieldText = "Wait"
+        desk.model.fieldText = "What is this?"
         desk.model.submitField()
-        #expect(desk.core.answers.isEmpty, "words are for Maximus")
+        #expect(desk.core.answers.isEmpty, "other words are for Maximus")
         desk.settle()
         desk.model.submitField()
         #expect(desk.core.answers == [true])
         #expect(!desk.model.session.log.joined().contains("Mom"), "a person may copy the list into a report")
+    }
+
+    /// The words on the card never promise what does not work now.
+    @Test func theCardSaysHowItCanBeAnswered() {
+        #expect(ApprovalCard.hint(hearsYes: true, returnIsYes: true) == "Say “yes” or press Return")
+        #expect(ApprovalCard.hint(hearsYes: true, returnIsYes: false) == "Say “yes” or “no”")
+        #expect(ApprovalCard.hint(hearsYes: false, returnIsYes: true) == "Return is yes, Escape is no")
+        #expect(ApprovalCard.hint(hearsYes: false, returnIsYes: false) == nil)
     }
 
     /// Someone writes to Maximus and presses Return twice. Words that nobody gets empty the field as well.

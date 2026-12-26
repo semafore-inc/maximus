@@ -7,7 +7,7 @@ import pytest
 from made_up_nemo import MadeUpNemo
 from test_recognisers import PIECE, sound
 
-from maximus_server.recognisers import RecogniserError, recogniser_from
+from maximus_server.recognisers import RecogniserError, Spoken, recogniser_from
 from maximus_server.recognisers.nemo import NemoRecogniser
 from maximus_server.settings import BadSettings, SpeechSettings
 
@@ -57,6 +57,46 @@ def test_a_text_that_is_written_anew_does_not_appear_twice():
         "Make it 20",
         "Make it 20 percent",
     ]
+
+
+def test_each_word_has_the_time_when_it_began():
+    async def spoken():
+        for _ in range(4):
+            yield bytes(16_000)  # half a second
+
+    steps = [(16_000, "delta", "make"), (32_000, "delta", " th"), (48_000, "delta", "is one")]
+    heard = hear(MadeUpNemo(steps, last="Make this one blue.", places=True), spoken())
+    assert heard[1] == Spoken(
+        "make th", (("make", pytest.approx(0.05), 0.5), ("th", pytest.approx(0.55), 1.0))
+    )
+    last = heard[-1]
+    assert last.text == "Make this one blue."
+    assert [word for word, _, _ in last.words] == last.text.split()
+    assert [end for _, _, end in last.words] == [0.5, 1.0, 1.5, 2.0]
+
+
+def test_a_sentence_that_comes_again_with_a_comma_is_not_doubled():
+    steps = [(320, "delta", "wait"), (640, "delta", "Wait, stop"), (960, "delta", " it")]
+    assert hear(MadeUpNemo(steps, last="Wait, stop it."))[:3] == ["wait", "Wait, stop", "Wait, stop it"]
+
+
+def test_a_word_keeps_its_time_when_words_before_it_change():
+    """ "Twenty five" becomes "25", and "this" still belongs to where the hand was then."""
+
+    async def spoken():
+        for _ in range(6):
+            yield bytes(16_000)
+
+    steps = [(32_000, "delta", "make twenty five"), (80_000, "delta", " this")]
+    last = hear(MadeUpNemo(steps, last="Make 25 this, please.", places=True), spoken())[-1]
+    assert [(word, end) for word, _, end in last.words] == [
+        ("Make", 1.0), ("25", 1.0), ("this,", 2.5), ("please.", 3.0),
+    ]  # fmt: skip
+
+
+def test_no_word_has_a_time_if_one_of_them_has_none():
+    steps = [(320, "delta", "make"), (640, "delta", " this")]
+    assert hear(MadeUpNemo(steps, last="Make this.", places=640)) == ["make", "make this", "Make this."]
 
 
 @pytest.mark.parametrize(

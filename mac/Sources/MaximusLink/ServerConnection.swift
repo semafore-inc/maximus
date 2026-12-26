@@ -418,7 +418,8 @@ import MaximusKit
         case .moved: moved()
         case .waiting(let why, let seconds): mustWait(why, seconds)
         case .refused(let why): refused(why)
-        case .speech(let state, let text): onEvent?(.speech(state, text: text))
+        case .speech(let state, let text, let sentence): onEvent?(.speech(state, text: text, sentence: sentence))
+        case .sentenceOver(let sentence, let isCut): onEvent?(.sentenceOver(sentence, isCut: isCut))
         case .needsWhole: showAgain()
         case .message("maximus.ready", let message):
             pictureLimit = PictureSize(message["picture"])

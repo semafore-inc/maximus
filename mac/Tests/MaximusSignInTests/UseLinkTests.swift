@@ -513,9 +513,26 @@ final class Door: ServerEntry {
         microphone.hear(FakeMicrophone.hum(4000))
         inner.comeUp()
         #expect(inner.samples == 0 && session.microphone == .on)
-        microphone.hear([Float](repeating: 0, count: 20_000))
-        microphone.hear(FakeMicrophone.hum(4000))
+        microphone.hear()
+        #expect(inner.samples == 0, "nor is anything else, before the person goes on")
+        session.pauseScreen(false)
+        microphone.hear()
         #expect(inner.samples > 0)
+    }
+
+    /// The first words after a rest make a connection, but not while the screen is paused.
+    @Test func whoeverSpeaksDuringAPauseDoesNotConnect() {
+        var notices = 0
+        session.onSpokeInPause = { notices += 1 }
+        session.connect()
+        session.listen()
+        session.pauseScreen(true)
+        let needs = inner.needs.count
+        microphone.hear()
+        #expect(notices == 1 && inner.needs.count == needs && inner.connects == 0 && inner.samples == 0)
+        session.pauseScreen(false)
+        microphone.hear()
+        #expect(inner.connects == 1)
     }
 
     /// The person has given it up, so nobody asks for it again.

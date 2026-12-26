@@ -140,6 +140,7 @@ Nobody has to sign in for "This Mac" or for a server of their own. `Sources/Maxi
   A typed request waits up to three minutes for a server that is starting. After that it is not sent, and its words are back in the field.
 - **Nobody listens for nobody.** When the server is lost or refuses, the microphone goes off, and it comes back with the connection. Stop during a start keeps it off
   until you ask for something, press Talk or press Retry.
+  Until then the bar says "Mic on, waiting for the connection", and one press there turns it off for good.
   Five minutes after the last use the app ends the session, and at once if the screen is locked or goes to sleep. The bar then says "Ready". It never
   connects only because it runs, except for the live view below, which keeps it connected until you pause it. `Staying.swift` has the rule. Other servers
   stay connected all the time.
@@ -241,6 +242,16 @@ has the rules, and the core keeps them. This is what the app adds:
   cut off is not sent.
 - **If the server cannot hear**, the bar says so once. The microphone comes on by itself with the first connection to a server that can.
 
+### Answering a question
+
+- **With the card's buttons, or by typing "yes" or "no" in the bar.** Only a sentence that is nothing but a yes counts as one: "yes, but change the
+  time" is a new request. "No", "stop", "don't" and "wait" anywhere in a sentence say no, and what else it says goes out as a request.
+- **Only for the card that you could read.** If it changes, or if you began to type before it was there, press Return again.
+- **By voice**, in English, once [the download for speech](#the-download-for-speech) is there and the microphone is on. Say "yes" or "no" when you
+  have read the card, which then says so. The words are recognised on this Mac. Those that the server recognises never count, because it could then agree to its own steps.
+  Any voice counts, also one from a video that this Mac plays, if it begins after you could read the card. A program on this Mac does this while the microphone is on, and takes about 420 MB of memory.
+- **While the screen is paused**, nothing that you say or ask for is sent. The bar says so, and its button ends the pause.
+
 ### The download for speech
 
 - **A press starts it.** Setup offers it at the page about the microphone, once that is allowed, and says how large it is and where it comes from.
@@ -300,6 +311,8 @@ has the rules, and the core keeps them. This is what the app adds:
 - **No holes in a sentence.** If you are cut off while you speak, the rest of the sentence is not sent, or "do not delete it" could arrive as "delete
   it". That holds for Stop, a lost connection, a password field, another microphone, and when you mute and press Talk again within 10 seconds.
   Maximus hears you again after a second of quiet.
+  If the server did not understand a sentence to its end, the app tells the core. That can be a moment after you stopped, and only a message that would go
+  out without a question will wait for it, for a second at most.
 - **A server cannot keep Stop waiting.** Messages of more than 256 KB end the connection. The rest is read away from the main thread, at most
   200 messages and 1 MB a second. If far more keeps coming, the connection ends. A message with more than 1000 values is left out, and so is a text that no person
   writes and that takes seconds to show, such as a letter with thousands of marks. Only the newest 64 drawings stay, with up to 200 characters each.
@@ -311,6 +324,36 @@ has the rules, and the core keeps them. This is what the app adds:
   field. Each step takes the main
   thread less than 50 ms, also with 20,000 characters of the worst kinds, such as mixed directions or nothing but line breaks. One case can
   take a little longer, once after each start: a text of hundreds of rare signs from many scripts, whose fonts macOS has to load first.
+
+### Words recognised on this Mac
+
+`Sources/MaximusHearing` turns sound into words with NVIDIA's Nemotron. It runs in a program of its own, NeMo-Speech.cpp, which
+the app starts and talks to directly. No sound leaves the Mac this way, and no server can make up what the person said.
+
+`HearingDownload` gets the program (7 MB, from GitHub) and the model (700 MB, from Hugging Face) once the person asks for them, into
+`~/.local/share/maximus/voice`. After a break it goes on where it stopped. [`server/voice-on-mac.sh`](../server/README.md#on-a-mac)
+uses the same files. Without them, `LocalHearing.isPossible()` is false, and people type.
+
+- **The program gets none of the app's permissions.** macOS lets a program that Maximus starts use what the person has allowed
+  Maximus: to see the screen, to click, to listen. This one needs nothing of that, because the app hands it the sound. Apple has
+  no public function to refuse it, so the app looks for `responsibility_spawnattrs_setdisclaim` when it runs. If macOS does not
+  have it any more, the program is not started.
+- **Its files are compared with known checksums before each start,** because other programs of the same person can write into that
+  folder. Once the program runs, the app looks whether it has loaded exactly these files, and whether none of them was changed in the
+  meantime. If not, it is ended, and all of it is compared again. Another program could still change the model later, while it runs.
+- **The app only believes its own program.** The program shares its port, so another program of the same person could listen there
+  too, take the sound and answer "yes". So for each sentence, the app checks that the program that it has started has the other end
+  of the connection. Before that, no sound goes out and no word counts. If somebody else has it, the app starts its program again on
+  another port.
+- **It ends with the app,** also if that crashes. If it ends by itself, it is started again. If it keeps failing, each start waits
+  longer, up to 10 minutes.
+
+The tests use a made-up program. Only this one starts the real one, which takes about 420 MB of memory. It needs a sound file of
+16 kHz, and prints how long the words take:
+
+```bash
+MAXIMUS_HEAR=/path/to/sentence.wav swift test --filter theRealOne
+```
 
 ### Test it against the real server
 
@@ -539,6 +582,7 @@ without a mouse.
 | `Sources/MaximusKit` | Messages, the session that carries out what the core says, the bar's words, settings |
 | `Sources/MaximusRustCore`, `CMaximusCore` | The link to the Rust core |
 | `Sources/MaximusSystem` | Real screen, microphone, Accessibility and input |
+| `Sources/MaximusHearing` | Words recognised on this Mac, by a program that the app starts |
 | `Sources/MaximusLink` | The connection to a server: address, token, what waits and what is dropped |
 | `Sources/MaximusSignIn` | Signing in to the hosted Maximus: the key, the grants, the account |
 | `Sources/MaximusSemafore` | The only code that names the client library. Built only with `MAXIMUS_CLIENT` |

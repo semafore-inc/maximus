@@ -24,8 +24,10 @@ public struct RealInputPermit: Sendable {
     /// The computer below is the person's own. Tests have to bring a made-up one.
     static let isTest = NSClassFromString("XCTestCase") != nil || CommandLine.arguments.contains { $0.contains(".xctest") }
 
-    /// - Parameter server: the connection, and what the bar calls the place that the screen goes to.
-    public init(settings: AppSettings, keyboard: OwnKeyboard, server: (link: any ServerLink, name: String)? = nil) {
+    /// - Parameters:
+    ///   - server: the connection, and what the bar calls the place that the screen goes to.
+    ///   - answers: recognises on this Mac what the person answers to a question.
+    public init(settings: AppSettings, keyboard: OwnKeyboard, server: (link: any ServerLink, name: String)? = nil, answers: (any WordHearing)? = nil) {
         precondition(!Self.isTest, "A test must never reach the real screen, microphone or input")
         let core = RustCore(settings: settings.core)
         let clock = SystemClock()
@@ -45,7 +47,7 @@ public struct RealInputPermit: Sendable {
             input: RealInput(
                 permit: RealInputPermit(), reader: reader, hidden: hidden, keyboard: keyboard, displays: display),
             link: server?.link ?? stand, clock: clock, destination: server?.name ?? "this Mac only", speed: settings.actionSpeed, keyboard: keyboard, controls: lister,
-            isTypingPassword: { IsSecureEventInputEnabled() })
+            isTypingPassword: { IsSecureEventInputEnabled() }, answers: answers)
         session.frontApp = { [front] in front.bundle(at: $0) }
         tryOut?.session = session
         if let tryOut { lister.onEnd = { [weak tryOut] in tryOut?.read($0) } }
