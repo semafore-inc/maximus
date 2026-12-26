@@ -46,8 +46,10 @@ fn can_be_undone(effect: Effect) -> bool {
 }
 
 impl Unasked {
-    /// This step runs now. `sends`: it may send something.
-    pub(super) fn runs(&mut self, item: &Item, seen: &Observed, sends: bool) {
+    /// This step runs now.
+    /// - `sends`: it may send something.
+    /// - `judged`: what the server's judgement says that it does.
+    pub(super) fn runs(&mut self, item: &Item, seen: &Observed, sends: bool, judged: Option<Effect>) {
         // Whoever said yes to it did ask for it.
         if item.asked.is_some() {
             return;
@@ -57,7 +59,7 @@ impl Unasked {
             id: item.action.id.clone(),
             ask: item.action.ask,
             sentence: format!("You did not ask for this: {}", what.trim_end_matches('?')),
-            may_undo: !sends && item.action.effect.is_none_or(can_be_undone),
+            may_undo: !sends && item.action.effect.into_iter().chain(judged).all(can_be_undone),
         });
         if self.steps.len() > MOST_STEPS {
             self.steps.pop_front();

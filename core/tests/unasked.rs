@@ -130,3 +130,20 @@ fn the_sentence_stays_until_something_newer_is_asked_for() {
     unasked(&mut app, "a", json!({}));
     assert_ne!(bar(&app.event("stop")).0, SENTENCE);
 }
+
+/// The step was judged to delete something, whatever the news says about it.
+#[test]
+fn the_judgement_of_the_step_counts_as_well() {
+    let mut app = App::working();
+    let permit = json!({"v":1,"epoch":1,"ask":app.ask,"from":app.ask,"id":"p","effect":"delete","what":"please"});
+    app.send(json!({"event":"permit","message":permit}));
+    let file = json!({"label":"please.txt","role":"row","app":"Finder","window":"Garden","fields":[],"files":[],"selected":["please.txt"]});
+    let on =
+        json!({"label":"please.txt","role":"row","window":"Garden","fields":[],"files":[],"selected":["please.txt"]});
+    let intent = json!({"effect":"delete","asked":true,"on":on});
+    app.act("a", json!({"kind":"key","keys":["cmd","delete"],"permit":"p","intent":intent}));
+    let effects = app.seen("a", "please.txt", file);
+    assert!(has(&effects, "perform"), "{effects:?}");
+    app.done("a");
+    assert!(!bar(&unasked(&mut app, "a", json!({"effect":"none"}))).1);
+}

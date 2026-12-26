@@ -56,6 +56,12 @@ pub struct Intent {
     on: Facts,
 }
 
+impl Intent {
+    pub(crate) fn effect(&self) -> Effect {
+        self.effect
+    }
+}
+
 /// What an action says about its judgement.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Given {

@@ -121,6 +121,8 @@ struct Item {
     cards: Vec<(u64, sent::Message)>,
     /// It waits for news from the app or the server, and goes on as soon as that comes.
     held: bool,
+    /// It waits because the person wrote something that may correct it, and not for a judgement.
+    is_aside: bool,
 }
 
 impl Item {
@@ -225,6 +227,8 @@ pub struct Core {
     last_escape: Option<u64>,
 
     unsent: VecDeque<Value>,
+    /// Until then, no question comes up, because the person wrote something that the server has not taken up.
+    anew: Option<u64>,
     /// Actions that ended while the connection was down.
     ended_offline: VecDeque<String>,
     /// The state, the text, and whether to offer to undo the last step.
@@ -301,6 +305,7 @@ impl Core {
             takeover_sent: false,
             last_escape: None,
             unsent: VecDeque::new(),
+            anew: None,
             ended_offline: VecDeque::new(),
             shown_bar: None,
             shown_pictures: Pictures::default(),

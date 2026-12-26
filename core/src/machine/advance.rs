@@ -243,7 +243,7 @@ impl Core {
     /// The first action looks again after this time, or as soon as the news that it waits for is there.
     fn hold(&mut self, until: u64) {
         if let Some(item) = self.queue.front_mut() {
-            (item.held, item.stage) = (true, Stage::Waiting { until, for_silence: false });
+            (item.held, item.is_aside, item.stage) = (true, false, Stage::Waiting { until, for_silence: false });
         }
     }
 
@@ -286,6 +286,12 @@ impl Core {
     fn ask(&mut self, seen: &Observed, not_as_requested: Option<&str>) {
         let name = self.queue.front().and_then(|item| self.permitted_name(&item.action)).map(str::to_owned);
         let Some(item) = self.queue.front_mut() else { return };
+        // They just wrote something that the server has not taken up. It may correct this step, and the Return that sent
+        // it must not say yes.
+        if let Some(until) = self.anew.filter(|until| self.now < *until) {
+            (item.held, item.is_aside, item.stage) = (true, true, Stage::Waiting { until, for_silence: false });
+            return;
+        }
         if let Some(reason) = seen.reason_not_to_ask(matches!(item.action.kind, Kind::Drag { .. })) {
             return self.finish_first(Ending::Refused, reason);
         }
@@ -318,7 +324,12 @@ impl Core {
         self.out.push(effect::perform(&item.action, seen));
         let is_serious = level == Level::Consequential;
         let settles = is_serious && may_send(&item.action, &seen.at);
-        self.unasked.runs(&item, seen, settles);
+        let judged = match &item.action.intent {
+            Some(Given::Now(intent)) => Some(intent.effect()),
+            Some(Given::Later) => self.judged.iter().find(|(id, _)| *id == item.action.id).map(|(_, i)| i.effect()),
+            None => None,
+        };
+        self.unasked.runs(&item, seen, settles, judged);
         if may_be_sent_later(seen) && !settles {
             match &item.action.kind {
                 Kind::Type { text, .. } => self.own_text.add_text(text, seen),

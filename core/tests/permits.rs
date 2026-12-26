@@ -498,6 +498,18 @@ fn a_card_that_was_taken_away_counts_as_a_no() {
     }
 }
 
+/// They wrote "no", and the second Return came as a yes to the card that had just gone away.
+#[test]
+fn a_late_yes_to_a_card_that_went_away_is_no_yes() {
+    let (mut app, card) = shows_a_card(chat());
+    app.typed("no");
+    app.answer(&card, true);
+    let now = withdrawn(&mut app, "correction");
+    let hello = json!({"value":"Hello","fields":[{"name":"Nachricht","value":"Hello"}]});
+    let action = merged(judged("", json!({"fields":[{"name":"Nachricht","value":"Hello"}]})), &now);
+    assert_eq!(step(&mut app, "a", action, merged(chat(), &hello)), "ask");
+}
+
 /// Another text is no way round a no, and neither is another name of the same chat.
 #[test]
 fn a_no_holds_for_the_recipient() {

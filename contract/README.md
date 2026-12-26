@@ -768,7 +768,7 @@ server.
 3. If a consequential action has no `context`, the core still asks, and `details` says what could not be read.
 4. After a yes, the core sends `check_target` again. It performs the action only if the control and what the `card` is about
    still match `digest`. If they changed, it asks again. For a message in a messenger, that is the text, the recipient, the
-   files, an amount, all of `around`, and the title without a counter such as "(2) ". So a chat that goes on makes no
+   files, an amount, all of `around`, the fields in `context`, and the title without a counter such as "(2) ". So a chat that goes on makes no
    difference, and `details` may then be a little older than the window. That needs `around`, and the text and the
    recipient have to be known. For every other step it is all of the window, because any words in it may say who gets the
    money or what is deleted.
@@ -778,7 +778,7 @@ server.
    The core asks again, and after speech only when they stop. If they type while the question shows, or after a yes, it goes
    away. It comes back with a new `approval` when the server has answered that `ask` with a `maximus.task` other than
    `listening` or with a step, or after 5 seconds. A higher `rev` ends the step instead. So a second Return, right after the one that sent
-   the words, says yes to nothing.
+   the words, says yes to nothing. A question that would come up in that time waits in the same way.
 7. `element` tells two controls apart that look the same, such as two "Delete" buttons in a list that was sorted again.
    It is part of what the person approved. If it changes while the question shows or after the yes, the core asks again,
    or turns the action down as below.

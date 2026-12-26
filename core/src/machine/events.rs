@@ -208,7 +208,9 @@ impl Core {
         if text("approval") != Some(&approval.name) || text("digest") != Some(&approval.digest) {
             return;
         }
-        if let Some(yes) = event.get("yes").and_then(Value::as_bool) {
+        let is_showing = matches!(item.stage, Stage::Asking);
+        // A yes to a question that went away meanwhile decides nothing. A no always counts.
+        if let Some(yes) = event.get("yes").and_then(Value::as_bool).filter(|yes| is_showing || !yes) {
             // The person decided about it themselves, also if the step then does not run.
             if let Some((_, message)) = item.cards.pop() {
                 self.sent.answered(self.asks.newest(), message, yes);
@@ -219,7 +221,7 @@ impl Core {
             }
         }
         match event.get("yes") {
-            Some(Value::Bool(true)) if matches!(item.stage, Stage::Asking) => {
+            Some(Value::Bool(true)) if is_showing => {
                 item.approved = Some(approval.digest.clone());
                 item.stage = READY;
                 self.out.push(effect::approval_hide(&approval.name));
@@ -362,18 +364,22 @@ impl Core {
     fn put_the_question_aside(&mut self) {
         self.take_back_a_yes();
         let until = self.now.saturating_add(ANEW_LIMIT_MS);
+        self.anew = Some(until);
         let Some(item) = self.queue.front_mut() else { return };
         let Some(approval) = &item.asked else { return };
         if matches!(item.stage, Stage::Asking) {
             self.out.push(effect::approval_hide(&approval.name));
         }
-        (item.held, item.stage) = (true, Stage::Waiting { until, for_silence: false });
+        (item.held, item.is_aside, item.stage) = (true, true, Stage::Waiting { until, for_silence: false });
     }
 
     /// The news that the first step waited for is there, so it goes on.
-    /// - `was_asked`: it is about a question that was put aside. Any other news leaves that one alone.
-    fn release_held(&mut self, was_asked: bool) {
-        let is_meant = |item: &&mut Item| item.held && item.asked.is_some() == was_asked;
+    /// - `for_words`: it is about words that the person wrote, which put a question aside. Any other news leaves that alone.
+    fn release_held(&mut self, for_words: bool) {
+        if for_words {
+            self.anew = None;
+        }
+        let is_meant = |item: &&mut Item| item.held && item.is_aside == for_words;
         if let Some(item) = self.queue.front_mut().filter(is_meant) {
             item.held = false;
             if matches!(item.stage, Stage::Waiting { .. }) {
@@ -738,6 +744,7 @@ impl Core {
             asked: None,
             cards: Vec::new(),
             held: false,
+            is_aside: false,
         });
     }
 

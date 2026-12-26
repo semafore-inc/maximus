@@ -115,3 +115,14 @@ fn a_judgement_does_not_bring_the_question_back() {
     assert!(!has(&effects, "check_target"), "{effects:?}");
     assert!(has(&answered(&mut app, 1, "working"), "check_target"));
 }
+
+/// They write while the step is still being looked at, and the question would come up right under the second Return.
+#[test]
+fn a_question_that_was_about_to_show_waits_too() {
+    let mut app = App::working();
+    app.act("a", json!({}));
+    app.typed("wait, not that");
+    assert!(!has(&looks(&mut app), "approval_show"));
+    assert!(has(&answered(&mut app, 1, "working"), "check_target"));
+    assert!(has(&looks(&mut app), "approval_show"));
+}

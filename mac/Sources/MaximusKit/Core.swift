@@ -152,6 +152,12 @@ public struct Approval: Sendable, Equatable, Identifiable {
     }
     static let mostLines = 3
 
+    /// For someone who hears the question instead of reading it.
+    public var spoken: String {
+        guard !lines.isEmpty else { return summary }
+        return "\(summary) \(lines.map { "\($0.name): \($0.value)" }.joined(separator: ". "))"
+    }
+
     /// A yes to one would mean a yes to the other, although something else in the window changed.
     func asksTheSame(as other: Self) -> Bool { !about.isEmpty && (about, summary, lines) == (other.about, other.summary, other.lines) }
 }
