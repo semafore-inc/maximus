@@ -214,9 +214,15 @@ extension ServerLink {
         let end = nowMs + ms
         while let next = waiting.filter({ $0.at <= end }).min(by: { ($0.at, $0.order) < ($1.at, $1.order) }) {
             waiting.removeAll { $0.order == next.order }
-            nowMs = next.at
+            nowMs = max(nowMs, next.at)
             next.work()
         }
         nowMs = end
+    }
+
+    /// The Mac sleeps: time goes on, and what was due happens only when it wakes.
+    public func sleep(for ms: UInt64) {
+        nowMs += ms
+        advance(by: 0)
     }
 }

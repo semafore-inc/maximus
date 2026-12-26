@@ -399,6 +399,48 @@ private final class Door: ServerEntry {
         #expect(session.problem == "Maximus is ready now. Please ask again.")
     }
 
+    /// The app gave up an hour ago. What is asked now is new, and only that goes out.
+    @Test(arguments: ["nothing", "stop", "talk"]) func aNewRequestAfterAGiveUpIsSent(between: String) {
+        session.connect()
+        session.submit("Make it a bar chart")
+        inner.wait(.starting(minutes: nil))
+        if between == "talk" { session.setMicrophone(on: true) }
+        pass(seconds: 240)
+        inner.refuse(ServerWait.starting(minutes: nil).overWords)
+        if between == "stop" { session.stop() }
+        pass(seconds: 3600)
+        session.submit("Open the report")
+        #expect(inner.connects == 2)
+        pass(seconds: 2)
+        inner.comeUp()
+        #expect(inner.sent.contains("Open the report") && !inner.sent.contains("Make it a bar chart"))
+        #expect(session.problem == nil)
+    }
+
+    /// The core keeps only the newest. How long ago the person asked for something else does not matter.
+    @Test func theNewestRequestCounts() {
+        session.connect()
+        session.submit("Make it a bar chart")
+        inner.wait(.starting(minutes: nil))
+        pass(seconds: 50)
+        session.submit("Open the report")
+        pass(seconds: 50)
+        inner.comeUp()
+        #expect(inner.sent.contains("Open the report") && !inner.sent.contains("Make it a bar chart"))
+        #expect(session.problem == nil)
+    }
+
+    /// In the first seconds nobody knows yet that the server is starting.
+    @Test func aRequestThatWaitsCanBeStoppedWhileItConnects() {
+        session.connect()
+        session.submit("Make it a bar chart")
+        #expect(session.linkState == .connecting && session.words.buttons == [.stop, .settings])
+        session.stop()
+        #expect(inner.disconnects == 1 && !session.words.buttons.contains(.stop))
+        inner.comeUp()
+        #expect(!inner.sent.contains("Make it a bar chart"))
+    }
+
     /// Also with a request that would wait for as long as it takes. It does not go out later either.
     @Test func aPauseEndsTheWait() {
         let test = Self(isLive: true)
