@@ -12,7 +12,7 @@ from maximus_server.turned_back import ROLES
 BODY = {"v": 1, "epoch": 1, "id": "a", "status": "stale", "reason": "target_changed"}
 
 
-@pytest.mark.parametrize("check", ["kind", "name", "beside", "question"])
+@pytest.mark.parametrize("check", ["kind", "name", "beside", "no_text", "question"])
 def test_the_check_is_read_from_a_result(check):
     assert m.parse_result({**BODY, "check": check}).check == check
     assert m.parse_result(BODY).check is None

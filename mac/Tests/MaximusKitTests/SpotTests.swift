@@ -95,21 +95,51 @@ private struct Scene {
         #expect(all.hasMoved(since: 1, display: 1, [Scene.empty, Scene.middle]) == true, "either end of a drag")
     }
 
-    @Test func whatIsNotKnownIsNotSaid() {
+    @Test func whatTheAppNeverSawIsNotKnown() {
         let all = seen(frame(1, Scene()), frame(2, Scene(words: "Delete")))
         #expect(all.hasMoved(since: 7, display: 1, [Scene.middle]) == nil)
         #expect(all.hasMoved(since: 1, display: 2, [Scene.middle]) == nil)
         #expect(all.hasMoved(since: nil, display: 1, [Scene.middle]) == nil)
         #expect(all.hasMoved(since: 1, display: 1, []) == nil)
-        #expect(all.withoutSketches.hasMoved(since: 1, display: 1, [Scene.middle]) == nil)
+        #expect(SeenPictures().hasMoved(since: 1, display: 1, [Scene.middle]) == nil)
     }
 
-    @Test func onlyTheLastOnesAreKept() {
-        let many = (1...100).reduce(SeenPictures()) { $0.adding(frame($1, Scene()), at: UInt64($1)) }
-        #expect(many.hasMoved(since: 100 - SeenPictures.most, display: 1, [Scene.middle]) == nil)
-        #expect(many.hasMoved(since: 101 - SeenPictures.most, display: 1, [Scene.middle]) == false)
-        #expect(many.newest(by: 98) == 98)
-        #expect(many.withoutSketches.newest(by: 98) == 98)
+    @Test func whatIsForgottenCountsAsMoved() {
+        let all = seen(frame(1, Scene()), frame(2, Scene()))
+        #expect(all.withoutSketches.hasMoved(since: 1, display: 1, [Scene.middle]) == true)
+        let later = all.withoutSketches.adding(frame(3, Scene()), at: 400)
+        #expect(later.hasMoved(since: 2, display: 1, [Scene.middle]) == true)
+        #expect(later.hasMoved(since: 3, display: 1, [Scene.middle]) == false)
+    }
+
+    /// Ten pictures a second for two minutes, as with a film on the screen.
+    @Test func aFilmLeavesAMinuteOfThemInLittleMemory() {
+        let still = Scene().image
+        let film = (1...1200).reduce(SeenPictures()) { seen, number in
+            seen.adding(CapturedFrame(number: number, display: 1, image: still, changed: [], isFull: true), at: UInt64(number) * 100)
+        }
+        #expect((55...75).contains(film.sketches), "\(film.sketches)")
+        for back in [0, 5, 33, 100, 299, 595] {
+            #expect(film.hasMoved(since: 1200 - back, display: 1, [Scene.middle]) == false, "\(back)")
+        }
+        #expect(film.hasMoved(since: 500, display: 1, [Scene.middle]) == true, "forgotten")
+        #expect(film.newest(by: 119_800) == 1198 && film.newest(by: 100_050) == 1000, "every number stays for the minute")
+    }
+
+    @Test func aChangeIsSeenThroughWhatWasThinnedOut() {
+        let film = (1...300).reduce(SeenPictures()) { seen, number in
+            seen.adding(frame(number, Scene(words: number < 100 ? "Search" : "Delete")), at: UInt64(number) * 100)
+        }
+        for number in 80..<100 { #expect(film.hasMoved(since: number, display: 1, [Scene.middle]) == true, "\(number)") }
+        for number in 110..<300 { #expect(film.hasMoved(since: number, display: 1, [Scene.middle]) == false, "\(number)") }
+    }
+
+    /// A still screen sends no new pictures, so the last one may be old and still show the screen.
+    @Test func anOldPictureOfAStillScreenIsNotForgotten() {
+        let all = SeenPictures().adding(frame(1, Scene()), at: 100)
+        let next = all.adding(frame(2, Scene()), at: 600_000)
+        #expect(all.hasMoved(since: 1, display: 1, [Scene.middle]) == false)
+        #expect(next.hasMoved(since: 1, display: 1, [Scene.middle]) == false)
     }
 }
 
@@ -160,6 +190,21 @@ private struct Scene {
         rig.click("a", from: 10)
         #expect(rig.server.statuses("a") == ["stale"] && rig.reason("a") == "screen_moved")
         rig.click("b", from: 11)
+        #expect(rig.server.statuses("b") == ["done"])
+    }
+
+    /// The answer took so long that nothing is left of the picture it is about.
+    @Test func aClickFromAForgottenPictureIsTurnedBackOnce() {
+        let rig = Rig()
+        rig.show(10, Scene())
+        for number in 11...40 {
+            for _ in 0..<60 { rig.clock.advance(by: 50) }
+            rig.server.task()
+            rig.show(number, Scene())
+        }
+        rig.click("a", from: 10)
+        #expect(rig.server.statuses("a") == ["stale"] && rig.reason("a") == "screen_moved")
+        rig.click("b", from: 40)
         #expect(rig.server.statuses("b") == ["done"])
     }
 

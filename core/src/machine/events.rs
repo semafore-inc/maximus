@@ -101,6 +101,7 @@ impl Core {
             self.settle_with(&running.action.id, Ending::Unknown, "stopped", &running.known);
         }
         self.cancel_waiting("stopped");
+        self.turned_back = None;
         self.epoch = self.epoch.saturating_add(1);
         self.asks.settle_all();
         self.task = None;
@@ -131,6 +132,9 @@ impl Core {
             self.silent_ms = 0;
         }
         self.ask_again = false;
+        // It was for the request before.
+        self.turned_back = None;
+        self.queue.iter_mut().for_each(|item| item.insists = None);
         if on_purpose {
             self.denied.clear();
         }
@@ -630,8 +634,8 @@ impl Core {
         if action.ask == Some(self.asks.newest()) {
             self.release_held();
         }
-        let before = self.turned_back.take();
-        let insists = action.spot().zip(before).is_some_and(|(spot, before)| spot.is_near(before));
+        let insists =
+            self.turned_back.take().filter(|before| action.spot().is_some_and(|spot| spot.is_near(before.spot)));
         self.queue.push_back(Item {
             action,
             insists,

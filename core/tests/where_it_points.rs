@@ -189,3 +189,80 @@ fn a_yes_counts_for_the_control_and_not_for_the_spot() {
     let effects = app.seen("a", "Bold", json!({"app":"Mail"}));
     assert_eq!(results(&effects), [ended("a", "stale", "target_changed")]);
 }
+
+fn film(more: Value) -> Value {
+    merged(json!({"label":"Film","role":"group","moved":true}), &more)
+}
+
+/// The app is told to click at the same place again, `ms` after the first try, with `between` in the meantime.
+fn second_try(ms: u64, between: impl Fn(&mut App), there: Value) -> String {
+    let mut app = App::working();
+    assert_eq!(act(&mut app, "a", meant("Film", "button"), film(json!({}))), MOVED);
+    between(&mut app);
+    app.at(app.now + ms, json!({"event":"tick"}));
+    act(&mut app, "b", meant("Film", "button"), film(there))
+}
+
+#[test]
+fn the_second_try_counts_only_for_a_few_seconds() {
+    assert_eq!(second_try(8_000, |_| (), json!({})), "runs");
+    for late in [11_000, 30_000] {
+        assert_eq!(second_try(late, |_| (), json!({})), MOVED, "{late}");
+    }
+}
+
+#[test]
+fn the_second_try_counts_only_for_the_control_of_the_first() {
+    for other in [
+        json!({"label":"Ad"}),
+        json!({"element":"two"}),
+        json!({"role":"button"}),
+        json!({"app":"Chess"}),
+        json!({"names":["Ad"]}),
+    ] {
+        assert_eq!(second_try(0, |_| (), other.clone()), MOVED, "{other}");
+    }
+}
+
+#[test]
+fn the_second_try_does_not_count_for_a_new_request() {
+    let typed = |app: &mut App| drop(app.typed("something else"));
+    let spoke = |app: &mut App| {
+        app.send(json!({"event":"speech","state":"started"}));
+        app.send(json!({"event":"speech","state":"ended"}));
+    };
+    assert_eq!(second_try(0, typed, json!({})), MOVED);
+    assert_eq!(second_try(0, spoke, json!({})), MOVED);
+}
+
+#[test]
+fn the_second_try_does_not_count_after_stop() {
+    let mut app = App::working();
+    assert_eq!(act(&mut app, "a", meant("Film", "button"), film(json!({}))), MOVED);
+    app.event("stop");
+    app.typed("please");
+    app.task(2, 1, "working");
+    let again = merged(meant("Film", "button"), &json!({"epoch":2}));
+    assert_eq!(act(&mut app, "b", again, film(json!({}))), MOVED);
+}
+
+/// Text typed there would be lost, or press what has the keyboard.
+#[test]
+fn text_does_not_go_onto_what_takes_none() {
+    let typing = |text: &str| json!({"kind":"type","text":text,"target":{"label":"Note","role":"text field"}});
+    for role in ["button", "link", "check box", "radio button", "switch", "close button"] {
+        for (label, text) in [("Bold", "Hi"), ("Send", "Hi"), ("Send", "See you"), ("", "Hi"), ("Bold", "Hi\n")] {
+            let there = json!({"label":label,"role":role});
+            assert_eq!(once(typing(text), there), "stale target_changed", "{text:?} on {role} {label:?}");
+        }
+    }
+    assert_eq!(once(typing("Hi\n"), json!({"label":"Send","role":"button"})), "asks");
+}
+
+#[test]
+fn text_goes_where_it_is_not_clear_what_lies_there() {
+    let typing = json!({"kind":"type","text":"Hi","target":{"label":"Note","role":"text field"}});
+    for role in ["group", "text", "web area", "canvas", "cell", "row", "pop up button", "image", "custom thing"] {
+        assert_eq!(once(typing.clone(), json!({"label":"Note","role":role})), "runs", "{role}");
+    }
+}

@@ -6,15 +6,19 @@ use super::asks::Asks;
 use super::own_text;
 use super::report::Known;
 use super::sent;
-use super::{CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_SENT, MAX_UNCERTAIN, PERFORM_LIMIT_MS};
-use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState};
+use super::{
+    CHECK_LIMIT_MS, Core, Ending, INSISTS_MS, Item, LET_GO_LIMIT_MS, MAX_SENT, MAX_UNCERTAIN, PERFORM_LIMIT_MS,
+};
+use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState, TurnedBack};
 use crate::action::{Action, Kind};
 use crate::approval::{self, Approval};
 use crate::controls;
 use crate::effect;
 use crate::observed::Observed;
 use crate::requested::Requested;
-use crate::safety::{Level, Verdict, judge, may_be_sent_later, may_send, presses_without_a_name, types_a_letter};
+use crate::safety::{
+    Level, Verdict, ends_the_session, judge, may_be_sent_later, may_send, presses_without_a_name, types_a_letter,
+};
 
 impl Core {
     pub(super) fn advance(&mut self) {
@@ -144,7 +148,10 @@ impl Core {
         let came_forward = !is_open_app && item.pictured.as_ref().is_some_and(|app| seen.is_in_another_app_than(app));
         let is_expected = self.opened.as_ref().is_some_and(is_opened);
         // A yes is for the control, and not for how the spot looks.
-        let spot = item.action.spot().filter(|_| seen.moved && item.asked.is_none() && !item.insists);
+        let insists = item.insists.as_ref().is_some_and(|before| {
+            self.now < before.until && (&before.controls.0, &before.controls.1) == (&seen.at, &seen.to)
+        });
+        let spot = item.action.spot().filter(|_| seen.moved && item.asked.is_none() && !insists);
         let level = match judge(&item.action, &seen) {
             Verdict::Refuse(reason) => return self.finish_first(Ending::Refused, reason),
             Verdict::Changed(check) => return self.finish_changed(&seen, check),
@@ -156,7 +163,8 @@ impl Core {
             // It would land in an app that came forward since, and not where the server saw it.
             Verdict::Level(_) if came_forward && !is_expected => return self.finish_first(Ending::Stale, "other_app"),
             Verdict::Level(_) if spot.is_some() => {
-                self.turned_back = spot;
+                let until = self.now.saturating_add(INSISTS_MS);
+                self.turned_back = spot.map(|spot| TurnedBack { spot, controls: (seen.at, seen.to), until });
                 return self.finish_first(Ending::Stale, "screen_moved");
             }
             Verdict::Level(_) if presses_without_a_name(&item.action, &seen.at) && self.own_text.may_wait_in(&seen) => {
@@ -197,10 +205,18 @@ impl Core {
         }
     }
 
-    /// The first action sends a message that the person asked for, and the screen shows just that. Each one goes out once
+    /// The first action ends the session as the person asked, or sends a message that they asked for, and the screen shows
+    /// just that. Each one goes out once
     /// for a request, so a server that tries again has to ask. An error says why it asks.
     fn may_go_out(&mut self, seen: &Observed) -> Result<(), Option<&'static str>> {
         let Some(Item { action, asked, .. }) = self.queue.front() else { return Err(None) };
+        if let Some(end) = ends_the_session(action, &seen.at) {
+            let is_clear = asked.is_none()
+                && !seen.at.has_unread_names
+                && action.ask == Some(self.asks.newest())
+                && !self.uncertain.contains(&approval::likeness(action, seen));
+            return if is_clear && end.is_asked_for_in(&self.typed_last()) { Ok(()) } else { Err(None) };
+        }
         let requested = action.requested.as_ref().ok_or(None)?;
         if !self.protects_messages {
             return Err(Some("abilities"));
@@ -227,6 +243,11 @@ impl Core {
     /// The words that the person typed after this request.
     fn typed_after(&self, ask: u64) -> Vec<String> {
         self.typed.iter().filter(|(typed, _)| *typed > ask).map(|(_, word)| word.clone()).collect()
+    }
+
+    /// The words of the newest request, if it was typed.
+    fn typed_last(&self) -> Vec<String> {
+        self.typed_after(self.asks.newest().saturating_sub(1))
     }
 
     /// Nobody heard how the request ended, and it may have been a "don't". A newer one does not help while that one is open,

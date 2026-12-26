@@ -40,7 +40,7 @@ DRAW_KINDS = frozenset({"point", "highlight", "circle", "arrow", "note", "clear"
 INPUT_KINDS = frozenset({"click", "double_click", "right_click", "drag", "scroll", "type", "key", "open_app"})
 STATUSES = frozenset({"done", "denied", "refused", "stale", "cancelled", "failed", "unknown"})
 #: How the device finds out that another control is there. Any other word is left out, for the log.
-CHECKS = frozenset({"kind", "name", "beside", "question"})
+CHECKS = frozenset({"kind", "name", "beside", "no_text", "question"})
 CONTROLS = frozenset({"stop", "takeover", "resume", "clear_memory", "asked"})
 
 #: What the device sends pictures for.

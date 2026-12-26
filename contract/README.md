@@ -395,7 +395,7 @@ that it hit what was meant, so the server compares `target` with what it wanted.
 name, such as the space between two messages.
 
 `check` is optional and comes only with `target_changed`. It says which check it was: `beside` for a click beside the
-icons of the Dock, and `question` if a question was on the screen and the control needs none by now. Older devices also say
+icons of the Dock, `no_text` for text that would go onto a button or a link, and `question` if a question was on the screen and the control needs none by now. Older devices also say
 `name` or `kind`, for a control with another name or role. It is for a log, so that nobody has to guess. Other words may
 be added, and nothing may be decided by it.
 
@@ -498,12 +498,16 @@ chats build their message field out of areas without a name.
 A click is decided on one picture and carried out a moment later. By then a list may have moved or a menu may have opened.
 So `check_target` carries `frame`, the picture that the step was based on. The app compares the small part of the screen
 around the point, or around both ends of a drag, with the newest picture, and says in `target_checked` whether it looks
-different: `moved` true or false. It leaves `moved` out if it does not know, such as after the picture is forgotten.
+different: `moved` true or false. Nobody can say that a spot looks the same as in a picture that the app has forgotten, so
+`moved` is true then as well. The app remembers a picture for a minute after the next one came. It leaves `moved` out if it
+does not know, such as for a picture that it never had.
 
 - If `moved` is true, the step does not run and does not ask. It ends as `stale` with the reason `screen_moved`. Nothing
-  went wrong: the server looks at a new picture and decides again, and does not count it as a failed try.
+  went wrong: the server looks at a new picture and decides again, and should not count it as a failed try. A server that
+  does not know this reason counts it like any other step that was turned back, so a few in a row can use up its tries.
 - A cursor that blinks, another colour under the pointer, a row that gets selected and a shift by one pixel are no change.
-- Something may never hold still, such as a film. So if the next step means the same spot again, `moved` does not count.
+- Something may never hold still, such as a film. So if the next step means the same spot again, `moved` does not count. That
+  holds for ten seconds, for the same control, and not after Stop or a new request.
 - After a yes it does not count either. The yes is for the control, which has its own [checks](#approvals).
 - Text, keys and scrolling do not depend on a spot.
 - The app needs only a coarse trace of each picture for this. It stays in memory, and goes as soon as the app stops
@@ -669,13 +673,16 @@ A step runs at once unless the real control says that it does one of these:
    it names the bin, as in "Recently Deleted", Delete is final and asks.
 4. It installs or runs a program, types or presses a key in a terminal, a code editor or a remote screen, grants access,
    or agrees to a contract.
+5. It shuts down or restarts the Mac or logs out: that item of the Apple menu in English, German, French, Spanish,
+   Portuguese, Italian or Dutch, or Command, Shift and Q. The Mac's own dialog may go ahead by itself after a minute, and is
+   off limits. It runs if the newest request was typed and says just that, such as "restart my Mac".
 
 Everything else runs without a question: names and languages the core does not know, most buttons without a name, links, rows,
 tabs, menus, shortcuts, saving, downloading, printing, opening ordinary apps and documents, and drags inside one app.
 
 - Rows and tabs are named after what they show, so a mail about a payment opens without a question.
-- If a control has no name of its own, or is only a page or a canvas, the core uses `target.label` to look for the four
-  above. The server's words can only make a step stricter.
+- If a control has no name of its own, or is only a page or a canvas, the core uses `target.label` to look for the first
+  four above. The server's words can only make a step stricter.
 - A button, a link or a picture without a readable name asks while text that Maximus typed in that app may still wait there,
   because it may send it. That is so if the text stands in `context`, `around` or `value`, or if the window was not read to
   its end and its title is the same but for numbers. For letters that were pressed as keys, it is enough if
@@ -685,6 +692,9 @@ tabs, menus, shortcuts, saving, downloading, printing, opening ordinary apps and
   such a button runs. The core keeps only hashes of the text, also after `clear_memory`.
 - A field with many lines asks before Return, unless it is known to be a document or the text of a mail, because nobody
   can tell whether Return sends. Shift and Return starts a new line and runs.
+- Text never goes onto a button, a link, a box to tick or a switch, which take none. The step ends as `stale` with
+  `target_changed` and the `check` `no_text`. If a line break in it would press something serious, it asks instead. Text
+  for anything else runs, such as for a group in a web page.
 - Return with no focused control asks, because it presses the main button of a dialog.
 - An app that could not be named, and a drag to another app, ask as well.
 - The core still never touches password fields, security settings and its own controls, whatever anybody says.

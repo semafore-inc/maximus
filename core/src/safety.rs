@@ -9,7 +9,8 @@ use crate::action::{Action, Kind, Point};
 use crate::apps::{self, Opening};
 use crate::keys::Chord;
 use crate::observed::{Observed, Place};
-use crate::{text, words};
+use crate::text;
+use crate::words::{self, SessionEnd};
 
 /// How much an action matters. Later levels have stricter rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -33,7 +34,7 @@ pub enum Verdict {
     Refuse(&'static str),
     /// There is nothing to do it on.
     Stale(&'static str),
-    /// A click there does nothing. It says which check found that out.
+    /// The step would do nothing there, or something else. It says which check found that out.
     Changed(&'static str),
     /// What was meant does not exist.
     Fail(&'static str),
@@ -194,6 +195,27 @@ pub(crate) fn types_a_letter(action: &Action, place: &Place) -> bool {
     matches!(&action.kind, Kind::Key { chord } if chord.types_a_character()) && is_a_text_field(place)
 }
 
+/// The step shuts down the Mac, restarts it or logs out. The Mac's own dialog may then go ahead by itself.
+pub(crate) fn ends_the_session(action: &Action, place: &Place) -> Option<SessionEnd> {
+    match &action.kind {
+        Kind::Key { chord } if logs_out(chord) => Some(SessionEnd::LOG_OUT),
+        Kind::Click { .. } | Kind::Key { .. } => session_end_named(place),
+        _ => None,
+    }
+}
+
+/// macOS takes this one away from every app.
+fn logs_out(chord: &Chord) -> bool {
+    chord.key == "q"
+        && ["cmd", "shift"].iter().all(|m| chord.modifiers.contains(m))
+        && !chord.modifiers.contains(&"ctrl")
+}
+
+fn session_end_named(place: &Place) -> Option<SessionEnd> {
+    let is_an_item = matches!(place.role.as_str(), "menu item" | "menuitem");
+    std::iter::once(&place.label).chain(&place.names).filter(|_| is_an_item).find_map(|name| SessionEnd::named(name))
+}
+
 /// Decides what an action counts as on the control the app found.
 pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     match &action.kind {
@@ -315,6 +337,7 @@ fn judge_click(name: &str, said: &str, place: &Place) -> Level {
         return Consequential;
     }
     let is_serious = match kind {
+        _ if session_end_named(place).is_some() => true,
         Role::Press | Role::Unknown => {
             press_is_serious(&place.role, &place.label, &place.names) || press_is_serious(&place.role, said, &[])
         }
@@ -425,6 +448,26 @@ fn keeps_line_breaks(place: &Place) -> bool {
         || (role(place) == Role::Cell && apps::is_spreadsheet(place))
 }
 
+/// Text typed there is lost, and a space in it may press the control. A menu that opens is not one of them, because it goes to
+/// the item with these letters, and of a group or an image nobody can tell.
+fn takes_no_text(place: &Place) -> bool {
+    matches!(
+        place.role.as_str(),
+        "button"
+            | "link"
+            | "check box"
+            | "checkbox"
+            | "radio button"
+            | "radio"
+            | "switch"
+            | "toggle"
+            | "close button"
+            | "minimize button"
+            | "zoom button"
+            | "full screen button"
+    )
+}
+
 fn judge_typing(typed: &str, seen: &Observed) -> Verdict {
     let place = &seen.at;
     let stays = keeps_line_breaks(place);
@@ -435,16 +478,17 @@ fn judge_typing(typed: &str, seen: &Observed) -> Verdict {
     let unnamed = place.app.trim().is_empty() && place.bundle.is_none();
     // What was there before no longer counts: the text goes out with what is typed now.
     let returns = || judge_return(&Chord { modifiers: Vec::new(), key: "return".to_owned() }, Some(typed), seen);
-    let asks = unnamed
-        || apps::runs_commands(place)
-        || apps::always_asks(place)
-        || (typed.contains(text::is_line_break) && returns() == Consequential);
+    let presses = typed.contains(text::is_line_break) && returns() == Consequential;
+    if takes_no_text(place) && !presses {
+        return Verdict::Changed("no_text");
+    }
+    let asks = unnamed || apps::runs_commands(place) || apps::always_asks(place) || presses;
     Verdict::Level(if asks { Consequential } else { Edit })
 }
 
 fn judge_key(chord: &Chord, seen: &Observed) -> Level {
     let place = &seen.at;
-    if (!place.found && place.secure != Some(false)) || apps::always_asks(place) {
+    if (!place.found && place.secure != Some(false)) || apps::always_asks(place) || logs_out(chord) {
         return Consequential;
     }
     if chord.key == "return" {

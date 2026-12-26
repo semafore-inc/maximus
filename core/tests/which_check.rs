@@ -25,6 +25,16 @@ fn a_step_that_was_turned_back_says_which_check_it_was() {
 }
 
 #[test]
+fn text_that_would_go_onto_a_button_says_so() {
+    let mut app = App::working();
+    app.act("a", json!({"kind":"type","text":"Hi","target":{"label":"Note","role":"text field"}}));
+    let effects = app.seen("a", "Bold", json!({}));
+    let told = &effects.iter().find(|e| e["track"] == "maximus.result").unwrap()["payload"];
+    assert_eq!((told["reason"].as_str(), told["check"].as_str()), (Some("target_changed"), Some("no_text")));
+    assert_eq!(told["target"], json!({"label":"Bold","role":"button"}));
+}
+
+#[test]
 fn a_step_that_ran_or_was_refused_names_no_check() {
     let ran = told("Voice", "button", json!({"label":"Voice","role":"button"}));
     assert_eq!((ran["status"].as_str(), &ran["check"]), (Some("done"), &Value::Null));

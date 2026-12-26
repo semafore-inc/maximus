@@ -27,6 +27,7 @@ use self::wishes::Wishes;
 use crate::action::{Action, Spot};
 use crate::approval::Approval;
 use crate::effect::{self, BarState, Pictures, View};
+use crate::observed::Place;
 use crate::settings::{self, Settings};
 
 /// Waiting input actions. More than this means the server is not looking at what it does.
@@ -47,6 +48,8 @@ const MAX_SENT: usize = 5;
 const ESCAPE_WINDOW_MS: u64 = 1_000;
 /// How long the app may take to read a control.
 const CHECK_LIMIT_MS: u64 = 5_000;
+/// Time for the model to look at a spot that changed, and to mean it again.
+const INSISTS_MS: u64 = 10_000;
 /// How long a question waits for the server to take up what the person wrote after it.
 const ANEW_LIMIT_MS: u64 = 5_000;
 /// How long the app may take to report an action it was told to let go of.
@@ -107,8 +110,18 @@ struct Item {
     texts: Vec<String>,
     /// It waits for news from the server, and goes on as soon as that comes.
     held: bool,
-    /// The step before it did not run because this spot had changed, and it means the same one. The model saw it again.
-    insists: bool,
+    /// The step before it did not run because the spot had changed, and it means the same one. The model saw it again.
+    insists: Option<TurnedBack>,
+}
+
+/// A step that did not run because its spot had changed.
+#[derive(Clone, Debug)]
+struct TurnedBack {
+    spot: Spot,
+    /// What lay there, and where a drag would have ended.
+    controls: (Place, Option<Place>),
+    /// From then on the model has to see the spot once more.
+    until: u64,
 }
 
 impl Item {
@@ -163,8 +176,8 @@ pub struct Core {
 
     /// Every accepted action name, with how it ended, and whether what it did was serious.
     names: BTreeMap<[u8; 16], Option<(Ending, Option<bool>)>>,
-    /// The last step did not run because this spot had changed. A film would never hold still, so the next one may.
-    turned_back: Option<Spot>,
+    /// The last step did not run because its spot had changed. A film would never hold still, so the next one may.
+    turned_back: Option<TurnedBack>,
     name_limit: usize,
     queue: VecDeque<Item>,
     running: Option<Running>,

@@ -382,7 +382,9 @@ proptest! {
         names.push(json!(more));
         let before = outcome(&step(kind.clone(), "", &seen).1);
         let after = outcome(&step(kind, "", &merged(seen, &json!({ "names": names }))).1);
-        prop_assert!(strictness(&after) >= strictness(&before), "{after}, but {before}");
+        // Text for a button is turned back, unless its line break would press something serious. Neither runs unasked.
+        let asks_instead = (before.as_str(), after.as_str()) == ("stale target_changed", "ask");
+        prop_assert!(asks_instead || strictness(&after) >= strictness(&before), "{after}, but {before}");
     }
 }
 

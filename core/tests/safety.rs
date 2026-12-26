@@ -185,7 +185,12 @@ fn characters_that_cannot_be_seen_hide_nothing_serious() {
     // The real control still says what it is, however it is written.
     assert_eq!(named("Delete all", "Del\u{200b}ete a\u{ad}ll files"), "ask");
     assert_eq!(named("Send now", "Send\u{200b}now"), "ask");
-    for (hint, real) in [("Save", "Delete\u{200b}"), ("Sa\u{200b}ve draft", "Delete draft")] {
+    for (hint, real) in [
+        ("Save", "Delete\u{200b}"),
+        ("Save", "De\u{200b}lete"),
+        ("Save", "D\u{ad}elete"),
+        ("Sa\u{200b}ve draft", "Delete draft"),
+    ] {
         assert_eq!(named(hint, real), "ask", "{hint:?} for {real:?}");
     }
 }
@@ -195,6 +200,7 @@ fn a_target_that_is_gone_is_stale() {
     let rows = [
         ("gone", click(json!({"label":"Bar","role":"button","found":false}))),
         ("nowhere to type", typing("x", json!({"found":false}))),
+        ("typed on a button", typing("y", json!({"role":"button","label":"Bar"}))),
     ];
     check(&rows, "stale");
 }
@@ -285,7 +291,6 @@ fn ordinary_keys_and_typing_run() {
         ("open a file", key(&["cmd", "o"], json!({"role":"row","label":"Budget.pdf","app":"Finder"}))),
         ("a mail into the bin", key(&["delete"], json!({"role":"row","label":"a","app":"Mail"}))),
         ("single key shortcut", key(&["e"], json!({"role":"web area","label":"Inbox","app":"Safari"}))),
-        ("typed on a button", typing("y", json!({"role":"button","label":"Bar"}))),
         ("an app in spotlight", key(&["return"], json!({"role":"search field","app":"Spotlight","value":"Notes"}))),
         ("typed address", typing("example.org\n", json!({"role":"text field","app":"Safari","browser_ui":true}))),
         ("lines in a mail", typing("Hi\n\nBye", json!({"role":"text area","app":"Mail"}))),

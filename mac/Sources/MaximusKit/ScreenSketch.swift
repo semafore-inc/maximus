@@ -3,30 +3,38 @@ import Foundation
 
 /// How bright the screen was in each small square of a picture. It is enough to tell whether a spot still looks the same, and
 /// too coarse to read. It stays in memory, and only as long as a step may still be based on that picture.
-struct ScreenSketch: Sendable {
+public struct ScreenSketch: Sendable {
     /// The side of a square, in pixels of the picture.
     static let square = 3
     let width: Int
     let height: Int
     private let squares: [UInt8]
 
-    init?(_ image: CGImage) {
+    /// Takes about 2 ms for a whole screen, so whoever has the picture first does it, away from the main thread.
+    public init?(_ image: CGImage) {
         (width, height) = (image.width / Self.square, image.height / Self.square)
-        guard width > 0, height > 0 else { return nil }
-        var squares = [UInt8](repeating: 0, count: width * height)
-        let (columns, rows) = (width, height)
-        let isDrawn = squares.withUnsafeMutableBytes { memory -> Bool in
+        guard width > 0, height > 0, let made = Self.squares(of: image, width, height) else { return nil }
+        squares = made
+    }
+
+    /// Drawn in the picture's own colours. To let the system turn them into grey takes four times as long.
+    private static func squares(of image: CGImage, _ width: Int, _ height: Int) -> [UInt8]? {
+        let own = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil }
+        let layout = CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        var colours = [UInt32](repeating: 0, count: width * height)
+        let isDrawn = colours.withUnsafeMutableBytes { memory -> Bool in
             guard
                 let context = CGContext(
-                    data: memory.baseAddress, width: columns, height: rows, bitsPerComponent: 8, bytesPerRow: columns,
-                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+                    data: memory.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                    space: own ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: layout)
             else { return false }
             context.interpolationQuality = .medium
-            context.draw(image, in: CGRect(x: 0, y: 0, width: columns, height: rows))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
         guard isDrawn else { return nil }
-        self.squares = squares
+        // How bright the eye finds red, green and blue, in parts of 256.
+        return colours.map { UInt8((54 * ($0 >> 16 & 255) + 183 * ($0 >> 8 & 255) + 19 * ($0 & 255)) >> 8) }
     }
 
     /// The part around the point that has to look the same, in squares to each side. It lies inside most buttons, so a frame
