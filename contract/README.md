@@ -663,7 +663,7 @@ it, which is Return, the text with a line break at its end, or a click on Send:
 3. If a consequential action has no `context`, the core still asks, and `details` says what could not be read.
 4. After a yes, the core sends `check_target` again. It performs the action only if the control and what the `card` is about
    still match `digest`. If they changed, it asks again. For a message in a messenger, that is the text, the recipient, the
-   files, an amount, all of `around`, and the title without a counter such as "(2) ". So a chat that goes on makes no
+   files, an amount, all of `around`, the fields in `context`, and the title without a counter such as "(2) ". So a chat that goes on makes no
    difference, and `details` may then be a little older than the window. That needs `around`, and the text and the
    recipient have to be known. For every other step it is all of the window, because any words in it may say who gets the
    money or what is deleted.

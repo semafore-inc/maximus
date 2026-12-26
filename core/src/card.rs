@@ -71,7 +71,10 @@ impl Card {
         let whole = match whole_message {
             Some(Sent { message, to, .. }) => {
                 let title = seen.window.as_deref().map(without_counter);
-                json!([message, to, files, totals, seen.around, title, seen.value, seen.at.app, seen.at.label])
+                // The title of a new message may name nobody, and the field that does can have any name.
+                let is_history = |name: &str| matches!(name, "Text" | "Not shown") || requested::names_a_file(name);
+                let others: Vec<_> = context(seen).filter(|(name, _)| !is_history(name)).collect();
+                json!([others, message, to, files, totals, seen.around, title, seen.value, seen.at.app, seen.at.label])
             }
             None => json!([action.to_json(), seen.to_json(), seen.around]),
         };
@@ -792,6 +795,21 @@ mod tests {
         assert_ne!(about(&format!("{long}b"), "x", "Mom"), about(&format!("{long}c"), "x", "Mom"));
         assert_ne!(about("Hi", "x", &format!("{long}b")), about("Hi", "x", &format!("{long}c")));
         assert_ne!(about("Hi", "x", ""), about("Hi", "y", ""), "nobody knows what this changes");
+    }
+
+    /// The window is called "New Message", and only a field with a name that the core does not know says who gets it.
+    #[test]
+    fn a_new_message_to_somebody_else_is_a_change() {
+        let about = |to: &str, history: &str, file: &str| {
+            let around = rows(&[("iMessage", "Hi")]);
+            let context = rows(&[("Ontvangt", to), ("iMessage", "Hi"), ("File named here", file), ("Text", history)]);
+            let event = json!({"found": true, "element": "e", "secure": false, "label": "iMessage", "role": "text field", "app": "Messages",
+                "window": "New Message", "value": "Hi", "around": around, "context": context});
+            let step = json!({"v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1, "id": "a", "frame": 1, "display": 1, "target": {}, "kind": "key", "keys": ["return"]});
+            Card::new(&Action::parse(&step).unwrap(), &Observed::parse(&event), false).about
+        };
+        assert_ne!(about("Mom", "x", "a.png"), about("Dad", "x", "a.png"));
+        assert_eq!(about("Mom", "x", "a.png"), about("Mom", "y", "b.png"), "only the chat moved on");
     }
 
     #[test]
