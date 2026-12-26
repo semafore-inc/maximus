@@ -71,3 +71,47 @@ def test_while_the_person_uses_the_computer_nothing_is_said():
             s.session.control(m.Control(s.session.epoch, "takeover"))
 
     assert run(SEND, during=takes_over).said == []
+
+
+def speaks(*, ends, first=0.05, words="and then"):
+    """The person begins a sentence 3 s after the step. It ends later, or never. The device has not answered."""
+
+    async def scene(s):
+        s.obey, s.ask = False, 0
+        s.show(b"0")
+        await s.say("send it", gap=0)
+        await asyncio.sleep(3)
+        s.began = asyncio.get_running_loop().time()
+        await s.say(words, utterance="u2", gap=0, final=False)
+        await asyncio.sleep(ends)
+        s.ended = asyncio.get_running_loop().time()
+        await s.say(f"{words} tell me", utterance="u2", gap=0)
+        await asyncio.sleep(10)
+
+    return play(scene, [SEND], then="wait", first=first, sees=False)
+
+
+@pytest.mark.parametrize("ends", [2.5, 4, 8])
+@pytest.mark.parametrize("first", [0.05, 1.5])
+def test_nothing_is_said_or_answered_in_the_middle_of_a_sentence(ends, first):
+    """Any state but "listening" for the new ``ask`` would let a hidden question card come back."""
+    s = speaks(ends=ends, first=first)
+    during = [(topic, data) for at, topic, data in s.events if s.began <= at < s.ended]
+    assert [data for topic, data in during if topic == "maximus.say"] == []
+    assert {data["state"] for topic, data in during if topic == "maximus.task"} <= {"listening"}
+    assert s.said.count(WAITS) == 1  # it comes once the sentence is over and answered
+
+
+def test_nor_before_the_first_word_of_a_sentence():
+    """The device has said that somebody speaks, and no word has come yet."""
+
+    async def scene(s):
+        s.obey, s.ask = False, 0
+        s.show(b"0")
+        await s.say("send it", gap=0)
+        await asyncio.sleep(3)
+        s.session.control(m.Control(s.session.epoch, "asked", 2))
+        await asyncio.sleep(6)
+
+    s = play(scene, [SEND], then="wait", sees=False, seconds=0)
+    assert WAITS not in s.said

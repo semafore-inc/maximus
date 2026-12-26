@@ -12,9 +12,11 @@ from .stuck import Stuck
 from .tasks import Step, could_not, describe, told
 from .trying import needs_a_field
 
-#: The device says so only of a step that did nothing.
 #: Why the device did not press a key: the text before it may be in a wrong field, and nobody has looked yet.
 FIELD_UNKNOWN = "field_unknown"
+#: How often to look whether the person has finished speaking, before they are told something.
+LISTENS_S = 0.25
+#: The device says so only of a step that did nothing.
 DID_NOTHING = frozenset({"cancelled", "stale", "refused", "denied"})
 
 
@@ -126,7 +128,7 @@ class Results(Stuck):
     def _tell_what_it_waits_for(self) -> None:
         """The device may be asking the person, or it is gone. We cannot know which, so this fits both."""
         out = self._not_told_of()
-        if self.task is None or not out or min(map(self._until_no_news, out)) > 0.002:
+        if self.task is None or not out or min(map(self._until_no_news, out)) > 0.002 or self._listens():
             return
         self._told_waits = self.task.id
         self.counters["no_news"] += 1
@@ -135,6 +137,14 @@ class Results(Stuck):
         before = self._reply
         self._say(m.Reply(text), self.runtime.publish)
         self._reply = before  # it may be over when the device connects again
+
+    def _listens(self) -> bool:
+        """Whether somebody is speaking, or waits for an answer to what they said.
+
+        To speak then would answer it before anybody has read it, and a hidden question card would come back.
+        """
+        named = self.task is not None and self._way_out.named(self.epoch, self.task.id, self._asks.newest)
+        return self._unfinished or not named
 
     def _not_told_of(self) -> list[Step]:
         """The steps that are out, unless the person has heard of that in this request."""
@@ -148,7 +158,8 @@ class Results(Stuck):
             self._late_timer.cancel()
         self._late_timer = None
         waits = [self._until_late(s) for s in self._mine() if s.waiting]
-        waits += map(self._until_no_news, self._not_told_of())
+        soonest = LISTENS_S if self._listens() else 0.0
+        waits += [max(self._until_no_news(s), soonest) for s in self._not_told_of()]
         if waits and not stop and not self._paused:
             loop = asyncio.get_running_loop()
             self._late_timer = loop.call_later(max(0.01, min(waits)), self._results_are_late)
