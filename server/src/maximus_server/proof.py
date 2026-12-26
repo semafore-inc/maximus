@@ -191,8 +191,15 @@ class Prover(State):
                 if before is None:
                     return {}
                 goal_text = self._request() if proof else None
+                left = [self.frames.get(n) for n in self._left_apps]
                 return await self._checker.check(
-                    before, after, what, goal_text, wishes=self._wishes, seconds=self.options.check
+                    before,
+                    after,
+                    what,
+                    goal_text,
+                    on_the_way=tuple(f for f in left if f and f not in (before, after)),
+                    wishes=self._wishes,
+                    seconds=self.options.check,
                 )
         except TimeoutError:
             return None
@@ -464,6 +471,7 @@ class Prover(State):
         self._told_early = False
         self._wanted_again = frozenset()
         self._saw_too_early = None
+        self._left_apps = ()
         self._alone = self._checks_alone = self._blind = self._silent_checks = 0
         self._said = ()
         self._told_no = False

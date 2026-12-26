@@ -61,6 +61,7 @@ class Results(Stuck):
             return
         if step.action.draws and step.status == "done":
             return
+        self._note_left_app(step)
         older = step.rev != self.task.rev
         if not older or step.status not in ("cancelled", "stale"):
             self._note_result(step, reason)

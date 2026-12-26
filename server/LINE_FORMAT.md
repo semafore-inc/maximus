@@ -20,7 +20,8 @@ to the model. Both must change together with this page.
 4. **A line is exactly right or it is dropped.** The server never fills in a missing part or guesses. It counts
    dropped lines by reason, and tells the model how many there were and what was wrong with them. Only one thing is put
    back: the line break after a LABEL, if what follows is a whole line itself, as in `field "Name"type field "Name" "Eve"`.
-   Never after another text, because a quote in the middle of a text looks the same.
+   After another text only if a step with a place or a LABEL of its own follows, as in `type field "Title" "Lunch"click 7 2
+   field "Day"`. A word such as `wait` or `key enter` there can be the middle of a text with quotes in it.
    After a dropped step, Return and other keys and texts for whatever has the focus wait for a new look.
 5. A line that was cut off, because the answer was stopped or reached its limit, is dropped.
 
@@ -29,11 +30,11 @@ to the model. Both must change together with this page.
 | Line | Contract action |
 |---|---|
 | `click X Y ROLE "LABEL"` | `click` |
-| `double X Y ROLE "LABEL"` | `double_click` |
+| `double X Y ROLE "LABEL"` | `double_click`. `double click X Y ...` counts as the same, and so does `right click X Y ...` |
 | `right X Y ROLE "LABEL"` | `right_click` |
 | `drag X Y X2 Y2 ROLE "LABEL"` | `drag`. The role and label are those of the control at the start |
 | `scroll X Y DX DY` | `scroll`. Positive `DY` moves down the page, positive `DX` moves right. -1000 to 1000, not both 0 |
-| `type ROLE "LABEL" "TEXT"` | `type`, into the field with that label |
+| `type ROLE "LABEL" "TEXT"` | `type`, into the field with that label. TEXT may be only spaces |
 | `key cmd+shift+s` | `key`. Any of `cmd`, `ctrl`, `alt`, `shift`, `fn`, then one key |
 | `open "APP"` | `open_app` |
 | `point X Y "TEXT"` | `point`. Also `highlight` and `circle`. A size may follow the place: `X Y W H`. The text is optional |

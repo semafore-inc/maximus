@@ -10,7 +10,7 @@ from stage import WORKS, play
 from test_stuck import answers, ends, notes
 
 from maximus_server import messages as m
-from maximus_server.lines import LineAssembler, apart, parse_line
+from maximus_server.lines import BadLine, LineAssembler, apart, parse_line
 from maximus_server.tasks import Step
 from maximus_server.trying import is_worn_out, needs_a_field, so_far, what_failed
 
@@ -238,6 +238,12 @@ def test_a_key_that_is_needed_again_goes_out_although_the_screen_is_as_before():
         ('click 813 640 field "Name"type field "Name" "Kim"', ['click 813 640 field "Name"', 'type field "Name" "Kim"']),
         ('click 1 2 button "A"click 3 4 button "B"done', ['click 1 2 button "A"', 'click 3 4 button "B"', "done"]),
         ('type field "A" "b"done', ['type field "A" "b"done']),  # that may be the middle of a text
+        ('type field "A" "press "key enter', ['type field "A" "press "key enter']),
+        (
+            'type field "A" "Lunch"click 7 2 field "Day"type field "Day" "Monday"',
+            ['type field "A" "Lunch"', 'click 7 2 field "Day"', 'type field "Day" "Monday"'],
+        ),
+        ('type field "A" "Tell him to "open "Mail""', ['type field "A" "Tell him to "open "Mail""']),
         ('type field "R" "Tell him to "type here" now"', ['type field "R" "Tell him to "type here" now"']),
         ('click 1 2 button "Say "type here" now"', ['click 1 2 button "Say "type here" now"']),
         ('type field "A" "x \\"y\\"type z"', ['type field "A" "x \\"y\\"type z"']),
@@ -302,3 +308,96 @@ def test_the_model_hears_what_was_wrong_with_a_line():
     assert "something was missing or too much" in told
     assert "a line of its own" in told
     assert s.states[-1][0] == "done"
+
+
+@pytest.mark.parametrize(("line", "kind"), [("double click", "double_click"), ("right click", "right_click")])
+def test_the_words_of_our_own_notes_are_understood(line, kind):
+    action = parse_line(f'{line} 5 6 row "A"').action
+    assert (action.kind, action.x, action.y) == (kind, 5, 6)
+
+
+def test_a_space_is_something_to_type_and_nothing_to_say():
+    assert parse_line('type field "A" " "').action.text == " "
+    for bad in ('type field "A" ""', 'type field "A" "\\n"', 'say " "', 'click 1 1 field " "'):
+        with pytest.raises(BadLine):
+            parse_line(bad)
+
+
+def aim(*ys, label="Hello", verb="right", changes=(), seconds=30):
+    """Clicks at these heights, one in each answer. Only the ``changes`` change the screen."""
+
+    async def scene(s):
+        s.obey = False
+        s.type("delete that message")
+        done = 0
+        for _ in range(seconds * 10):
+            await asyncio.sleep(0.1)
+            while done < len(s.actions):
+                s.finish(s.actions[done]["id"], picture=False)
+                await asyncio.sleep(0.1)
+                s.show(b"p%d" % done if done in changes else b"p1")
+                done += 1
+
+    answers = [f'{verb} 300 {y} text "{label}"\n' for y in ys]
+    return play(scene, answers, then="wait")
+
+
+def test_a_click_that_changed_nothing_may_aim_anew():
+    s = aim(400, 440, 440, changes=(1,))
+    assert [a["y"] for a in s.actions] == [400, 440]
+
+
+def test_it_waits_first_whether_the_click_shows_after_all():
+    times = [at for at, topic, _ in aim(400, 440, 440).events if topic == m.ACTION]
+    assert times[1] - times[0] >= 3
+
+
+def test_nobody_aims_for_ever():
+    s = aim(*[y for y in range(100, 900, 40) for _ in range(2)])
+    assert len(s.actions) <= 4
+    assert "The screen shows no change" in s.said[-1]
+
+
+@pytest.mark.parametrize(
+    ("ys", "label"), [((400, 404, 404, 404), "Hello"), ((400, 440, 440, 440), "Send"), ((400, 440), "Delete")]
+)
+def test_the_same_place_and_a_button_that_sends_are_no_new_aim(ys, label):
+    assert len(aim(*ys, label=label, verb="click").actions) == 1
+
+
+def pictures(call):
+    return [p.data for p in call.messages[1].parts if not isinstance(p, str)]
+
+
+def work_in(s, *states):
+    """What the screen shows after each step."""
+
+    async def scene(s):
+        s.obey = False
+        s.show(b"start")
+        s.type("write it down and then open the mail")
+        for n, state in enumerate(states):
+            while len(s.actions) <= n:  # noqa: ASYNC110
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.3)
+            s.finish(s.actions[n]["id"], picture=False)
+            await asyncio.sleep(0.3)
+            s.show(state)
+
+    return play(scene, s, then="done", sees=False, seconds=15)
+
+
+def test_the_last_check_sees_the_app_that_was_left():
+    s = work_in(['click 1 1 button "Save"\n', 'open "Mail"\ndone'], b"saved", b"mail")
+    assert pictures(s.check_model.asked[-1]) == [b"start", b"mail", b"saved"]
+    assert "left behind" in s.check_model.asked[-1].messages[1].text
+
+
+def test_steps_of_one_answer_are_shown_as_they_were_before_the_other_app_came():
+    s = work_in(['click 1 1 button "Save"\nopen "Mail"\ndone'], b"saved", b"mail")
+    assert pictures(s.check_model.asked[-1]) == [b"start", b"mail", b"saved"]
+
+
+def test_an_app_that_is_opened_first_leaves_nothing_behind():
+    s = work_in(['open "Mail"\n', 'click 1 1 button "New"\ndone'], b"mail", b"new")
+    assert pictures(s.check_model.asked[-1]) == [b"start", b"new"]

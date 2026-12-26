@@ -7,10 +7,15 @@ from collections.abc import Iterable, Sequence
 from .messages import Action, Target
 from .prompt import quoted
 from .rules import plain
-from .tasks import Step, could_not, describe, is_again, near, opens, told
+from .tasks import Step, could_not, describe, is_again, may_have_sent, near, opens, told
 
 #: How often a step may fail at the same place, or run without a sign of it, before another way is needed.
 TRIES = 2
+#: A click at another place is no repetition, but after this many the person is asked.
+AIMS = 4
+#: So far apart are two places that a model writes for the same point.
+JITTER = 8
+_CLICKS = ("click", "double_click", "right_click")
 #: A name on the screen can be a whole message.
 MOST_OF_A_NAME = 80
 #: Keys that only change a text. Without a text field, they do nothing or something else.
@@ -25,6 +30,15 @@ def _name(text: str) -> str:
 
 def _control(target: Target) -> str:
     return f"{_name(target.label)}, and its role is {_name(target.role)}"
+
+
+def aims_anew(action: Action, step: Step) -> bool:
+    """Whether this is a click on the same thing as before, but at another place."""
+    before = step.action
+    if action.kind != before.kind or action.kind not in _CLICKS or action.x is None or before.x is None:
+        return False
+    away = max(abs(action.x - before.x), abs((action.y or 0) - (before.y or 0)))
+    return step.status == "done" and away > JITTER and not may_have_sent(before, ())
 
 
 def needs_a_field(action: Action) -> bool:
