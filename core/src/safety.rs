@@ -236,7 +236,7 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     if (types && !may_take_text(&seen.at)) || (!(types && says_little(&seen.at)) && misses()) {
         return Verdict::Stale("target_changed");
     }
-    let needs_its_name = !runs_under_any_name(action, level, seen);
+    let needs_its_name = !runs_under_any_name(action, level, &seen.at);
     let has_another_name = || action.target().is_some_and(|hint| !fits(hint, &seen.at));
     if misses_the_setting(action, &seen.at) || (needs_its_name && has_another_name()) {
         return Verdict::Stale("target_changed");
@@ -244,25 +244,15 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     Verdict::Level(level)
 }
 
-/// What an app calls a control is often not what a person sees on it. The level comes from the real control, so a step that
-/// changes nothing, or only fills an ordinary text field, does no harm if the screen moved. A switch among others is told
-/// apart by its name alone, so it always needs that. A surface, such as a page or a
-/// canvas, is not named after what is drawn on it. A click on a control of the kind that was meant runs as well: were it one
-/// that needs a question, its level would say so. The result tells the server what it hit. Something is only put into a bin
-/// under its own name.
-fn runs_under_any_name(action: &Action, level: Level, seen: &Observed) -> bool {
-    let place = &seen.at;
+/// The screen may have moved, so a click needs a name that fits, whatever is there. Only a surface, such as a page or a
+/// canvas, is not named after what is drawn on it. The level of any other step comes from the real control, so one that
+/// changes nothing, or only fills an ordinary text field, does no harm.
+fn runs_under_any_name(action: &Action, level: Level, place: &Place) -> bool {
+    if matches!(action.kind, Kind::Click { .. }) {
+        return level <= Edit && role(place) == Role::Container;
+    }
     let fills_a_field = matches!(action.kind, Kind::Type { .. }) && holds_text(role(place));
-    let is_on_a_surface = matches!(action.kind, Kind::Click { .. }) && role(place) == Role::Container;
-    let is_of_that_kind = |hint: &Target| {
-        let said = text::normal_role(&hint.role);
-        let meant = kind_of_press(&said);
-        meant.is_some() && meant == kind_of_press(&place.role) && !is_a_setting(place)
-    };
-    let is_meant = matches!(action.kind, Kind::Click { .. })
-        && !lands_in_a_bin(seen)
-        && action.target().is_some_and(is_of_that_kind);
-    level <= Navigate || (level == Edit && (fills_a_field || is_on_a_surface || is_meant))
+    level <= Navigate || (level == Edit && fills_a_field)
 }
 
 /// A click changes it at once, and others of its kind are often right beside it.
@@ -279,7 +269,7 @@ fn misses_the_setting(action: &Action, place: &Place) -> bool {
     *name != "right_click" && is_a_setting(place) && !is_named && is_another_kind
 }
 
-/// A switch changes something at once and a button may not, so for a control with another name they are not the same.
+/// The kinds of controls that do something by their label. A check box and a switch are the same.
 fn kind_of_press(role: &str) -> Option<&str> {
     match role {
         "menuitem" => Some("menu item"),

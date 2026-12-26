@@ -25,6 +25,7 @@ from .openrouter import (
     FAILED_USD,
     FREE,
     Fault,
+    NoCredit,
     Offer,
     Reads,
     Rules,
@@ -42,6 +43,8 @@ log = logging.getLogger("maximus.hosted")
 
 _MOST_BYTES = 4_000_000  #: Of one line, or of an answer without lines.
 _HOUR = 3600.0
+#: How an answer can end. The log names nothing else that the service writes.
+REASONS = frozenset({"stop", "length", "error", "content_filter", "tool_calls"})
 NEEDS_LIMIT = (
     "The key for the model service needs a credit limit that never resets, so I do not ask it. "
     "Please set one there and try again."
@@ -71,6 +74,8 @@ class Times:
     think: float = 35.0  #: Until it writes, even if it goes on thinking. A session waits 40.
     between: float = 10.0  #: Between two signs of that.
     read_on: float = 1.5  #: For what comes after the part of an answer that was needed.
+    #: For the name of a question that nobody waits for any more. Only with it can its cost be asked for.
+    name: float = 20.0
     #: When to ask what a question did cost. Until then, the most may count, so this goes on for long.
     ask_cost: tuple[float, ...] = (1.0, 3.0, 10.0, 30.0, 120.0, 600.0, 1800.0, *(_HOUR,) * 8)
     offer: float = _HOUR  #: How long the prices of the service are taken as known.
@@ -148,8 +153,11 @@ class Service:
         """Whether the key and the model are good. Asks no question and costs nothing."""
         try:
             await self.offers()
-        except NeedsLimit as error:  # the server starts all the same, so that the person can be told
-            log.error("%s. Nothing is asked until it has one", error)
+        except (
+            NeedsLimit,
+            NoCredit,
+        ) as error:  # the server starts all the same, so that the person can be told
+            log.error("%s. %s", error, error.tell)
             return
         if not self._limited:
             log.warning(
@@ -414,12 +422,24 @@ class _Question:
         return found
 
     def leave(self) -> None:
-        """Nobody waits for more. What is still written is read for a moment, for the sake of its cost."""
+        """Nobody waits for more. What is still written is read for a moment, for the sake of its cost.
+
+        Without a name, the most would count for good. So that is waited for, and longer.
+        """
         self._left = True
         if self._limit is None and not self._done:  # it has not even begun
             self._task.cancel()
             self._hold.settle(0.0)
-        else:
+            return
+        if not self._done:
+            self._hold.doubt()
+        self._wait(self._service.times.read_on if self._name else self._service.times.name)
+
+    def _is_named(self, name: str) -> None:
+        if self._name or not name:
+            return
+        self._name = name
+        if self._left:
             self._wait(self._service.times.read_on)
 
     def _wait(self, seconds: float) -> None:
@@ -483,7 +503,7 @@ class _Question:
             "POST", service.address("/chat/completions"), **self._post
         ) as response:
             self._post = {}  # the pictures are not needed any more
-            self._name = _name(response.headers.get("x-generation-id"))
+            self._is_named(_name(response.headers.get("x-generation-id")))
             if response.status_code != 200:
                 self._failed = True
                 self._cost = 0.0 if response.status_code in FREE else None
@@ -515,13 +535,14 @@ class _Question:
         if (end.prompt_tokens or 0) > self._most_read:
             self._service.learn(self._size, end.prompt_tokens or 0)
         if self._empty:  # some providers do that with 200, or put all of it into the thoughts
+            self._tell_empty(reason, usage)
             self._failed = reason in ("stop", "error")  # with ``length``, it has used all its room
             raise Fault("the model service sent an empty answer")
         return end
 
     def _check(self, event: Mapping[str, Any]) -> None:
         """Errors that come after the answer has begun, and answers of somebody else."""
-        self._name = self._name or _name(event.get("id"))
+        self._is_named(_name(event.get("id")))
         choices = event.get("choices") or ()
         failed = event.get("error") or next((c["error"] for c in choices if c.get("error")), None)
         if failed or any(c.get("finish_reason") == "error" for c in choices):
@@ -546,6 +567,18 @@ class _Question:
             self._began = self._began or time.monotonic()
             self._empty = self._empty and not text.strip()
             self._found.put_nowait(text)
+
+    @staticmethod
+    def _tell_empty(reason: str | None, usage: Mapping[str, Any]) -> None:
+        """Why there may have been no text: how it ended, and how much was thinking. Only known words."""
+        known = reason if reason in REASONS else "none" if reason is None else "other"
+        more = usage.get("completion_tokens_details")
+        thinking = _tokens(more.get("reasoning_tokens")) if isinstance(more, dict) else None
+        written = _tokens(usage.get("completion_tokens"))
+        log.warning(
+            "an answer without text: finish reason %s, %s tokens written, %s of them thinking",
+            known, written, thinking,
+        )  # fmt: skip
 
     def _tell(self, end: End) -> None:
         """How fast it was and what it did cost, without a word of it."""

@@ -59,12 +59,13 @@ fn in_the_dock(role: &str) -> Value {
     json!({"role":role,"app":"Dock","bundle":"com.apple.dock"})
 }
 
-/// Icons grow under the pointer and move when an app opens, so another icon may be there. That only opens an app.
+/// Icons grow under the pointer and move when an app opens, so another icon may be there.
 #[test]
-fn a_dock_icon_runs_under_any_name() {
-    for label in ["Claude", "Finder", "Claude — 2 notifications"] {
+fn a_dock_icon_runs_under_its_name() {
+    for label in ["Claude", "Claude — 2 notifications"] {
         assert_eq!(click("Claude", label, in_the_dock("AXDockItem")), "runs", "{label}");
     }
+    assert_eq!(click("Claude", "Finder", in_the_dock("AXDockItem")), "target_changed");
     // The level still comes from the icon that is really there.
     assert_eq!(click("Claude", "System Settings", in_the_dock("AXDockItem")), "target_changed");
     assert_eq!(click("System Settings", "System Settings", in_the_dock("AXDockItem")), "asks");
@@ -110,7 +111,7 @@ fn told(effects: &[Value]) -> (String, Value, Value) {
 
 #[test]
 fn a_click_says_what_it_hit() {
-    let button = json!({"label":"Search","role":"button"});
+    let button = json!({"label":"Mom","role":"button"});
     for (kind, ending) in [("click", "done"), ("double_click", "done"), ("right_click", "done")] {
         let effects =
             onto(button.clone(), json!({ "kind": kind }), json!({"label":"Mom","role":"AXRow","app":"WhatsApp"}));
@@ -129,7 +130,7 @@ fn a_field_is_not_an_area_without_a_name() {
                 assert_eq!((ending.as_str(), &target["label"]), ("target_changed", &json!("")), "{said} {real} {kind}");
             }
         }
-        // It may be one all the same, or is called something else.
+        // It may be one all the same.
         for real in ["text area", "web area", "canvas", "scroll area"] {
             assert_eq!(
                 told(&onto(field(said), json!({}), json!({"role":real,"app":"WhatsApp"}))).0,
@@ -137,7 +138,11 @@ fn a_field_is_not_an_area_without_a_name() {
                 "{said} {real}"
             );
         }
-        assert_eq!(told(&onto(field(said), json!({}), json!({"label":"Hello","role":"row"}))).0, "done", "{said}");
+        assert_eq!(
+            told(&onto(field(said), json!({}), json!({"label":"Hello","role":"row"}))).0,
+            "target_changed",
+            "{said}"
+        );
     }
     // Icons without a name are common, and a step need not say what it is for.
     for said in [json!({"label":"Search","role":"button"}), json!({"label":"Search"}), json!({})] {

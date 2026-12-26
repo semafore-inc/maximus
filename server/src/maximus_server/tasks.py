@@ -2,16 +2,26 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from .messages import Action, TaskState
+from .messages import Action, Target, TaskState
 from .prompt import quoted
+from .rules import needs_finished_speech, plain
 
 #: A second click this close to the first is taken for the same click.
 SAME_PLACE = 15
+_MOVES = frozenset({"up", "down", "left", "right", "tab", "pageup", "pagedown", "home", "end"})
+_ARROWS = frozenset({"up", "down", "left", "right"})
+_CARET = _ARROWS | {"home", "end"}
+_TABS = frozenset({("tab",), ("shift", "tab")})
+CELL = "cell"  #: The role of a cell in a table, as the device names it.
+#: Shortcuts that work on what is selected, and open nothing.
+_STAYS = frozenset(("cmd", key) for key in "acvxzbiu")
+_SELECTS = frozenset({("cmd", "a"), ("cmd", "c"), *_TABS})
 #: Entries that hold what the person said, or what the model made of it.
-FROM_WORDS = frozenset({"request", "changed", "restated", "said"})
+FROM_WORDS = frozenset({"request", "changed", "restated", "said", "remembered"})
 
 
 @dataclass(frozen=True)
@@ -30,8 +40,12 @@ class Task:
     utterances: tuple[str, ...] = ()
     noes: tuple[str, ...] = ()  #: Left out as side talk, but they hold a "don't".
     failed_checks: int = 0
+    insisted: int = 0  #: How often the model wrote a step again that had led nowhere before.
+    afresh: bool = False  #: Whether the model has looked at the request afresh because nothing worked.
     setbacks: int = 0  #: Steps in a row that the device could not carry out.
     misses: int = 0  #: Steps in a row that ran but changed nothing.
+    turned_down: int = 0  #: Steps in a row that did not run, because a name or place did not fit.
+    helped: bool = False  #: Whether the person was asked already because nothing worked.
 
 
 @dataclass(frozen=True)
@@ -51,17 +65,35 @@ class Step:
         None  #: The newest picture that the device had then. Only a later one shows the effect.
     )
     sent: float = 0.0
+    partial: bool = False  #: From unfinished speech. The device waits a moment with an edit then.
     ended: float = 0.0
     verdict: str | None = None
+    proved: int = 0  #: How many pictures had arrived when that was judged.
     overdue: bool = False  #: No newer picture came in time. It is checked as soon as one does.
     assumed: bool = False  #: ``unknown`` only because the connection was lost. The device may still tell.
+
+    found: Target | None = None  #: The control that it really hit, or that was there instead.
+    missed: bool = False  #: It ran, but needs a text field and there was none.
+    astray: bool = False  #: Its text was typed, perhaps into another field than was meant.
+    put_off: bool = False  #: A key that did not run, because nobody had seen yet where such a text is.
 
     @property
     def waiting(self) -> bool:
         """Whether the device still has to say how it ended."""
         return self.status == "sent" and not self.action.draws
 
-    def ends(self, status: str, arrivals: int, now: float, *, after: int | None = None) -> Step:
+    def ends(
+        self,
+        status: str,
+        arrivals: int,
+        now: float,
+        *,
+        after: int | None = None,
+        found: Target | None = None,
+        missed: bool = False,
+        astray: bool = False,
+        put_off: bool = False,
+    ) -> Step:
         """This step with its result."""
         return replace(
             self,
@@ -71,6 +103,10 @@ class Step:
             after=after,
             verdict=None,
             assumed=False,
+            found=found,
+            missed=missed,
+            astray=astray,
+            put_off=put_off,
         )
 
 
@@ -106,6 +142,21 @@ def told(action: Action) -> str:
     return f"clicked{into}"
 
 
+def could_not(action: Action) -> str:
+    """The same for what did not work, to go after "I could not"."""
+    label = f" {quoted(action.target.label)}" if action.target and action.target.label else ""
+    match action.kind:
+        case "key":
+            return f"press {'+'.join(action.keys or ())}"
+        case "type":
+            return f"type into{label}" if label else "type"
+        case "open_app":
+            return f"open {action.app}"
+        case "scroll" | "drag":
+            return f"{action.kind}{label}"
+    return f"click{label}"
+
+
 def same_step(a: Action, b: Action) -> bool:
     """Whether two actions would do the same thing in the same place."""
     if a.kind != b.kind or a.text != b.text or a.keys != b.keys or a.app != b.app:
@@ -117,9 +168,91 @@ def same_step(a: Action, b: Action) -> bool:
     return near(a, b) or (a.target is not None and a.target == b.target and a.kind != "drag")
 
 
+def _label(action: Action) -> str:
+    return plain(action.target.label) if action.target is not None else ""
+
+
+def is_again(a: Action, b: Action) -> bool:
+    """Whether two steps are the same one: the same key, text or app, or the same label wherever it is now."""
+    if (a.kind, a.text, a.keys, a.app, a.dx, a.dy) != (b.kind, b.text, b.keys, b.app, b.dx, b.dy):
+        return False
+    if a.x is None or b.x is None:
+        return _label(a) == _label(b)
+    ends = near(replace(a, x=b.x, y=b.y), b)  # a slider may be dragged on from where it is now
+    return _label(a) == _label(b) and ends if _label(a) or _label(b) else near(a, b)
+
+
 def same_place(a: Action, b: Action) -> bool:
-    """As :func:`same_step`, but two buttons "Delete" in different places are two steps."""
-    return same_step(a, b) and near(a, b)
+    """As :func:`is_again`, but two buttons "Remove" in different places are two steps."""
+    return is_again(a, b) and near(a, b)
+
+
+def presses_again(a: Action, b: Action) -> bool:
+    """Whether one of two steps in a row is Return and the other a button such as "Send". Both may send."""
+    keys = [one for one in (a, b) if one.keys is not None and one.keys[-1] == "enter"]
+    buttons = [one for one in (a, b) if one.kind == "click" and needs_finished_speech(one)]
+    return len(keys) == len(buttons) == 1
+
+
+def ends_with(earlier: Action, action: Action) -> bool:
+    """Whether a text is the end of one that was typed into the same field.
+
+    A picture from the middle of the typing invites the model to complete it. If the last picture gets lost,
+    nothing newer ever comes.
+    """
+    both = earlier.kind == action.kind == "type" and earlier.target == action.target
+    return both and bool(action.text) and (earlier.text or "").endswith(action.text or "")
+
+
+def may_have_sent(action: Action, then: Sequence[Action]) -> bool:
+    """Whether a step, with the next one, may have sent something. No picture then proves that it did not.
+
+    A button such as "Send", or a text with Return after it.
+    """
+    if action.kind == "click":
+        return needs_finished_speech(action)
+    return action.kind == "type" and any(one.keys is not None and one.keys[-1] == "enter" for one in then[:1])
+
+
+def moves_on(action: Action) -> bool:
+    """Whether several of these in a row are meant: they move through something and change nothing."""
+    if action.keys is not None:
+        return action.keys[-1] in _MOVES
+    return action.kind == "scroll"
+
+
+def leaves(key: Action, text: Action) -> bool:
+    """Whether a key goes on to another field than the one of ``text``.
+
+    Tab does. An arrow key does in a table. In any other field, it only moves the caret.
+    """
+    keys = key.keys or ("",)
+    in_a_cell = text.target is not None and text.target.role == CELL
+    return keys in _TABS or (in_a_cell and len(keys) == 1 and keys[0] in _ARROWS)
+
+
+def only_selects(action: Action) -> bool:
+    """Whether a key only moves the caret or selects, so that it does no harm wherever the keyboard is.
+
+    With ctrl, an arrow key goes to another space.
+    """
+    keys = action.keys or ("",)
+    return keys in _SELECTS or (keys[-1] in _CARET and "ctrl" not in keys)
+
+
+def opens(action: Action) -> bool:
+    """Whether a step is meant to open or change a view, so that nobody knows yet what comes next."""
+    if only_selects(action) or action.keys in _STAYS:
+        return False
+    if action.keys is not None:
+        return action.keys[-1] == "enter" or len(action.keys) > 1
+    return action.kind in ("open_app", "click", "double_click", "right_click")
+
+
+def is_named(action: Action) -> bool:
+    """Whether the device can compare a label with the real control before it does this. "+" is one too."""
+    named = action.target is not None and bool(action.target.label.strip())
+    return named or action.kind in ("open_app", "scroll")
 
 
 def near(a: Action, b: Action) -> bool:

@@ -50,9 +50,9 @@ fn text_does_not_go_into_another_field() {
     let mut app = knowing();
     assert_eq!(step(&mut app, "a", &type_into("Message"), &subject), (MOVED.into(), was_there.clone()));
     // Also after a click on another one, or on this one for another purpose.
-    assert_eq!(step(&mut app, "b", &click("Message"), &field("two", "Body")).0, "run");
+    assert_eq!(step(&mut app, "b", &click("Body"), &field("two", "Body")).0, "run");
     assert_eq!(step(&mut app, "c", &type_into("Message"), &subject), (MOVED.into(), was_there.clone()));
-    assert_eq!(step(&mut app, "d", &click("Topic"), &subject).0, "run");
+    assert_eq!(step(&mut app, "d", &click("Subject"), &subject).0, "run");
     assert_eq!(step(&mut app, "e", &type_into("Message"), &subject), (MOVED.into(), was_there));
     // With its real name it runs, and so does a field without a name.
     assert_eq!(step(&mut app, "f", &type_into("Subject"), &subject).0, "run");
@@ -114,12 +114,9 @@ fn a_click_and_the_keyboard_may_have_different_controls() {
     };
     assert_eq!(after(&shell, &clears, "Message", &inner), "run");
 
-    assert_eq!(after(&field("shell", "Compose"), &nothing, "Message", &inner), "run", "both have the same name");
-
     // These are clearly another field.
     assert_eq!(after(&shell, &nothing, "Subject", &inner), MOVED, "clicked for something else");
     assert_eq!(after(&field("shell", "Message"), &nothing, "Message", &inner), MOVED, "it has left the field");
-    assert_eq!(after(&field("two", "Body"), &nothing, "Message", &inner), MOVED, "both have a name");
     assert_eq!(
         after(&shell, &nothing, "Message", &merged(inner.clone(), &json!({"app":"Mail"}))),
         MOVED,
@@ -136,12 +133,13 @@ fn a_click_and_the_keyboard_may_have_different_controls() {
     assert_eq!(after(&shell, &person, "Message", &inner), MOVED, "the person did something");
 }
 
-/// The name that shows is often not the one that the app gives.
+/// Some fields have a name only once they have the keyboard.
 #[test]
-fn a_field_that_was_clicked_may_have_another_name() {
+fn a_field_that_was_clicked_may_get_another_name() {
     let bar = field("one", "smart search field");
     let mut app = knowing();
-    assert_eq!(step(&mut app, "a", &click("Search or enter website name"), &bar).0, "run");
+    assert_eq!(step(&mut app, "z", &click("Search or enter website name"), &bar).0, MOVED);
+    assert_eq!(step(&mut app, "a", &click("Search or enter website name"), &field("one", "")).0, "run");
     assert_eq!(step(&mut app, "b", &keys(&["cmd", "a"]), &bar).0, "run");
     assert_eq!(step(&mut app, "c", &type_into("Search or enter website name"), &bar).0, "run");
     assert_eq!(step(&mut app, "d", &type_into("Search or enter website name"), &bar).0, "run");

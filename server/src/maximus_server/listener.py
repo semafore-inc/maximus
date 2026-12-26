@@ -14,17 +14,20 @@ from types import MappingProxyType
 from . import messages as m
 from .announcer import short_title
 from .asking import adds_nothing, asks_for_something, only_warns, says_the_same
-from .hearing import Utterance, is_side_talk
+from .hearing import Relation, Utterance, is_side_talk
 from .joining import Joined, Part
 from .noises import says_nothing_yet
 from .refusals import is_no, is_yes, named_verbs, negated_verbs
 from .results import Results
-from .rules import plain
+from .rules import has_negation, plain
+from .tasks import describe
 
 LOST = (
     "The end of an earlier sentence was lost, so all of it is left out here. Do nothing because of it. "
     "If the words after it make no sense alone, or only say no or wait, do nothing, or ask."
 )
+#: The device waits so long before it begins an edit from unfinished speech: ``edit_wait_ms`` in the contract.
+EDIT_WAIT = 0.4
 UNHEARD = "I did not hear all of that. Please say it again."
 #: All of a request is read again with every step and every change, on the event loop that everybody shares.
 #: This is more than 15 minutes of speech without a pause.
@@ -36,7 +39,6 @@ class Listener(Results):
     """The part of a session that tells next words from noises, and from words that Stop has ended."""
 
     _others: Mapping[str, float] = MappingProxyType({})  # unfinished talk with somebody else, like ``_open``
-    _began: tuple[str, float] = ("", -1.0)  # the newest sentence, and when its first word came
     _whole: tuple[str, float] = ("", -1.0)  # the same for the last one that was heard to its end
 
     _too_much: frozenset[str] = frozenset()  # utterances that made a request too long, and may still go on
@@ -224,6 +226,30 @@ class Listener(Results):
             self._unlearn(update.utterance)  # other words came in its place
         if ours and self._began[0] == update.utterance:
             self._whole = self._began
+
+    def _take_back_at_once(self, relation: Relation, text: str, before: str) -> None:
+        """Takes back what the device cannot have begun, if the newest words may mean that it should not.
+
+        The end of the sentence would come too late. Only the rules for corrections and for "do not" count
+        here, and they know English. They may be wrong, so they never break off a text that is being typed.
+        """
+        task = self.task
+        if task is None or relation in (Relation.ASIDE, Relation.SAME):
+            return
+        if relation is not Relation.HOLD and (has_negation(before) or not has_negation(text)):
+            return
+        out = [s for s in self._mine() if s.rev == task.rev and self._runs(s)]
+        waits = {s.id for s in out if s.partial and self._now() - s.sent < EDIT_WAIT}
+        if not waits or any(s.action.kind == "type" and s.id not in waits for s in out):
+            return  # a higher ``rev`` would break off that text too
+        self.counters["taken_back_at_once"] += 1
+        self._recalled = frozenset({s.id for s in out} | (self._recalled & {s.id for s in self._mine()}))
+        self._drop_queue()
+        names = ", ".join(describe(s.action) for s in out)
+        # The result says what came of it, see :meth:`_take_in`.
+        self._raise_rev(
+            "halted", f"Taken back, because more was said: {names}. It may have run, so look first."
+        )
 
     def _notice_silence(self, utterance: str) -> None:
         """An end may be missing that nobody has noticed yet."""

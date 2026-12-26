@@ -16,10 +16,10 @@ import os
 import threading
 import time
 from collections.abc import AsyncGenerator, Callable, Iterator, Mapping
-from contextlib import contextmanager
-from dataclasses import dataclass, field
+from contextlib import aclosing, contextmanager
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 import httpx
@@ -141,6 +141,25 @@ class Answer:
     text: str
     end: End
     provider: str
+    took: Mapping[str, Any] | None = None  #: Real times. Only a server of our own has them.
+
+
+class Asks(Protocol):
+    """Whatever answers the questions of a run: this service, or a server of our own (:mod:`bench.own`)."""
+
+    stopped: str
+    tried_again: int
+    providers: frozenset[str]
+
+    def model(self, route: Route) -> HostedModel:
+        """The model, for one play."""
+        ...
+
+    def ask(
+        self, route: Route, conversation: Conversation, max_tokens: int, pattern: str | None = None
+    ) -> Answer:
+        """Blocks until there is an answer. Raises :class:`Stopped` when there will be none."""
+        ...
 
 
 class Service:
@@ -195,8 +214,17 @@ class Service:
         except (httpx.HTTPError, ValueError, KeyError) as error:
             raise Unfit(f"the service could not be asked: {type(error).__name__}") from None
 
-    def ask(self, route: Route, conversation: Conversation, max_tokens: int) -> Answer:
-        """Asks until there is an answer. Raises :class:`Stopped` when there will be none."""
+    def model(self, route: Route) -> HostedModel:
+        """The model, for one play."""
+        return HostedModel(self, route)
+
+    def ask(
+        self, route: Route, conversation: Conversation, max_tokens: int, pattern: str | None = None
+    ) -> Answer:
+        """Asks until there is an answer. Raises :class:`Stopped` when there will be none.
+
+        No ``pattern`` is sent: the service has none that works with every provider.
+        """
         room = max_tokens + (THINK_TOKENS if route.thinks else 0)
         body = body_of(route, conversation, room)
         most = _most(route, conversation, room)
@@ -341,25 +369,39 @@ class Said:
     prompt_tokens: int
     output_tokens: int
     thought: bool
+    took: Mapping[str, Any] | None = None
+
+    def kept(self) -> dict[str, Any]:
+        """For the results."""
+        return {name: value for name, value in asdict(self).items() if name != "took" or value}
 
 
 class HostedModel:
     """An :class:`~maximus_server.models.ActionModel`. It needs a loop with a virtual clock."""
 
-    def __init__(self, service: Service, route: Route) -> None:
+    def __init__(self, service: Asks, route: Route) -> None:
         self.name = route.model
         self.said: tuple[Said, ...] = ()
         self._service, self._route = service, route
 
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """The whole answer, line by line, after a time that is the same for every model."""
+        async with aclosing(self._say(conversation, max_tokens, None)) as pieces:
+            async for piece in pieces:
+                yield piece
+
+    async def _say(
+        self, conversation: Conversation, max_tokens: int, pattern: str | None
+    ) -> AsyncGenerator[str | End, None]:
         try:
-            answer = self._service.ask(self._route, conversation, max_tokens)  # the clock stands still
+            answer = self._service.ask(
+                self._route, conversation, max_tokens, pattern
+            )  # the clock stands still
         except Stopped as stopped:
             raise ModelError(str(stopped)) from None
         end, asked = answer.end, conversation.messages[-1].text
         counts = (end.prompt_tokens or 0, end.output_tokens or 0, end.thought)
-        self.said = (*self.said, Said(asked, answer.text, end.complete, *counts))
+        self.said = (*self.said, Said(asked, answer.text, end.complete, *counts, answer.took))
         await asyncio.sleep(FIRST_S)
         for line in answer.text.splitlines(keepends=True):
             yield line

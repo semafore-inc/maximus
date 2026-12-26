@@ -15,7 +15,7 @@ from . import messages as m
 from .announcer import short_title
 from .asking import asks_for_something
 from .conversation import Conversation
-from .hearing import KEEP, Judgement, Relation, wants_nothing
+from .hearing import KEEP, Judgement, Relation, Utterance, wants_nothing
 from .joining import Joined, Part, alone_if_it_stops
 from .listener import UNHEARD
 from .once import one_message
@@ -39,6 +39,7 @@ class LiveSession(Watcher):
     _joined_count: int = 0
     _asked_for: str | None = None  # the cut speech that the person was asked to say again
     _words_before: tuple[m.Word, ...] = ()
+    _words_before_in: str | None = None  # the speech from the microphone that they belong to
     _unheard: bool = False  # the connection was lost during speech that is not in ``_open``
     _late: frozenset[str] = frozenset()  # utterances that go on although the device has closed their number
 
@@ -47,6 +48,10 @@ class LiveSession(Watcher):
     @one_message()
     def heard(self, update: m.WordUpdate) -> None:
         """Speech that the device recognised, finished or not."""
+        if update.cut:  # words that go on, and then an end of which nothing was heard
+            self.heard(replace(update, final=False, cut=False))
+            self.heard(replace(update, text="", words=(), cut=False))
+            return
         speech, name, said = self._speech, update.utterance, update.text
         warned = False
         if update.epoch is not None:
@@ -152,12 +157,23 @@ class LiveSession(Watcher):
             self._keep_late_no(part)
             return
         self._goes_on(joined, f"{part.source}-{part.number}")
-        whole = alone_if_it_stops(joined.update, part.text)
+        whole = self._with_times(alone_if_it_stops(joined.update, part.text), part, cut, joined)
         self._take_words(whole, typed=False, new=None if part.state == "over" else part.text)
         if unclear or warned:
             self._asks.accept((joined.update.utterance,))
             self._ask_about(f"{part.source}-{part.number}")
         self._ask_for_the_rest(joined)
+
+    def _with_times(
+        self, whole: m.WordUpdate, part: Part, known: Utterance | None, joined: Joined
+    ) -> m.WordUpdate:
+        """The words with their times on the device's clock. Without any if not all of them are known."""
+        if joined.goes_on or self._words_before_in != whole.utterance:
+            self._words_before = known.words if joined.goes_on and known is not None else ()
+            self._words_before_in = whole.utterance
+        own = tuple(m.Word(word, self._device_clock.at(moment)) for word, moment in part.words)
+        words = known.words if part.state == "over" and known is not None else (*self._words_before, *own)
+        return replace(whole, words=words if len(words) == len(whole.text.split()) else ())
 
     def _leave_late(self, part: Part | None, text: str) -> None:
         """The device had closed the number of a sentence that went on, and then that was cut off.
@@ -215,6 +231,7 @@ class LiveSession(Watcher):
 
     def pointer(self, point: m.Pointer) -> None:
         """Where the person's own pointer is."""
+        self._device_clock.saw(point.at, self._now())
         self.adopt_epoch(point.epoch)
         if point.epoch == self.epoch:
             self._trail.add(point)
@@ -331,6 +348,7 @@ class LiveSession(Watcher):
     def reconnected(self, runtime: Runtime, hello: m.Hello) -> None:
         """The device is back on a new connection. Anything not answered may or may not have run."""
         self.runtime, self._back = runtime, self._now()
+        self._device_clock.forget()
         self._working = self._checking = self._tidying = False
         self._paused = False  # "resume" may have been lost. The device says it again if the person is busy
         self._old_view = self.frames.arrivals
@@ -636,6 +654,7 @@ class LiveSession(Watcher):
             self._asks.finished(update.utterance)
         self._listen_until(self.options.silence)
         self._respond(judged, update)
+        self._take_back_at_once(judged.relation, update.text, before.text if before is not None else "")
         self._release()
         if update.final:
             self._settle()
@@ -643,6 +662,7 @@ class LiveSession(Watcher):
             self._answer_asks()
         self._notice()
         self._poke()
+        self._do_not_wait()
 
     def _notice_cut(self, utterance: str) -> None:
         """The end can go missing in an update that has no new words."""
@@ -743,6 +763,18 @@ class LiveSession(Watcher):
         for name in cut:
             self._unlearn(name)
         self._briefing.note("The person gave up the earlier request.")
+
+    def _question_runs_out(self) -> bool:
+        """After that, a "yes" cannot be the answer any more, and another order has nothing to do with it."""
+        if self.task is None:
+            return False
+        if self._speaking or self._turn is not None:
+            return True
+        self.log.add("unanswered", self.task.id, self.task.rev)
+        self._dismiss()
+        self._drop_request()
+        self._briefing.note("Nobody answered the question. That request is over.")
+        return False
 
     def _put_away_steps(self) -> None:
         """The person may still be looking at a question about one of them."""

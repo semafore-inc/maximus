@@ -103,7 +103,7 @@
      "x": 500,
      "y": 900,
      "target": {
-      "label": "Type a message",
+      "label": "Hello",
       "role": "text field"
      }
     }
