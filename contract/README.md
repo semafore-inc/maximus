@@ -543,6 +543,29 @@ keeps `resume` in memory and never shows it to anything but the core.
 
 `now_ms` has to go on while the computer sleeps. Otherwise everything that should run out waits as well.
 
+### What asks
+
+A step runs at once unless the real control says that it does one of these:
+
+1. It sends or publishes something to other people: Send, Submit, Post, Publish, Share, Invite, a call, Command and Return,
+   or Return in a field for messages.
+2. It pays, buys, orders or moves money, or is a button with a price.
+3. It deletes for good, empties the bin, or closes without saving. Moving something to the bin runs.
+4. It installs or runs a program, types or presses a key in a terminal, a code editor or a remote screen, grants access,
+   or agrees to a contract.
+
+Everything else runs without a question: names and languages the core does not know, buttons without a name, links, rows,
+tabs, menus, shortcuts, saving, downloading, printing, opening ordinary apps and documents, and drags inside one app.
+
+- Rows and tabs are named after what they show, so a mail about a payment opens without a question.
+- If a control has no name of its own, or is only a page or a canvas, the core uses `target.label` to look for the four
+  above. The server's words can only make a step stricter.
+- A field with many lines asks before Return, unless it is known to be a document or the text of a mail, because nobody
+  can tell whether Return sends. Shift and Return starts a new line and runs.
+- Return with no focused control asks, because it presses the main button of a dialog.
+- An app that could not be named, and a drag to another app, ask as well.
+- The core still never touches password fields, security settings and its own controls, whatever anybody says.
+
 ### Approvals
 
 1. The app reads `context` from the real window: for a message, the recipients, subject, attachments and the message
@@ -567,9 +590,10 @@ keeps `resume` in memory and never shows it to anything but the core.
      and left to the person. The same goes for a drag whose `to` is missing or was not `found`.
    - The core never shows it in an approval and never sends it to the server.
    - The core may check an action more than once without asking. The last `target_checked` before `perform` counts.
-8. If the app could not read the window to its end, it sends `incomplete` true. The core then never asks for a yes,
-   because nobody could see all of what it means. An action that needs one is `refused` with the reason
-   `not_fully_read`, and left to the person. An action that needs no yes still runs.
+8. If the app could not read the window to its end, it sends `incomplete` true. The core still asks where a yes is
+   needed, and `details` has an entry `Not read` that says so. The person can say yes or no. `incomplete` is part of what
+   they approve: if it changes, the core asks again. An action that needs no yes runs. Keep `context` empty then, or the
+   same from one look to the next, so that the question stays on the screen.
 9. A no covers the same step under a new `id`. The core then does not ask, and the action ends as `denied` with the
    reason `already_denied`, until the person asks for something again, as below. It is the same step if everything the
    approval showed is equal: `summary` and every entry of `details`, except a warning that it may already have
@@ -605,16 +629,16 @@ the latest `check_target`.
 | `target_checked` | `bundle` | The app's bundle identifier. App names change with the language, so send it when known |
 | | `names` | Every other name of the control, as a list of texts: its title, description, placeholder and help, whichever are not `label`. Never what it holds. See below |
 | | `own` | True when the control belongs to Maximus |
-| | `incomplete` | True when the app could not read the window to its end. An action that needs a yes is then left to the person |
+| | `incomplete` | True when the app could not read the window to its end. The approval then says so |
 | | `window` | The window's title |
-| | `browser_ui` | True only when the control is part of the browser's own bar, outside the page's content and not in a panel or a dialog that opens from it. Without it, Return in an address bar asks, because a page can name its own field "Address bar". With it, the name of the field does not matter, so it works in every language |
-| | `value` | What the control holds now. An address bar needs it, or Return there asks |
+| | `browser_ui` | True only when the control is part of the browser's own bar, outside the page's content and not in a panel or a dialog that opens from it. With it, the core also looks at the address before Return opens it. The name of the field does not matter, so it works in every language |
+| | `value` | What the control holds now. An address bar and a launcher such as Spotlight need it, or Return there asks |
 | | `to` | For a drag: `found`, `element`, `label`, `names`, `role`, `secure`, `app`, `bundle` and `own` of the control at the end |
 | `check_target` | `x2`, `y2` | For a drag: where it ends. Read that control into `to` |
 
 - `label` is the main name of a control. If it is empty, the first of `names` takes its place. A `target` may fit any of
   them. The strictest one counts: a word for sending, paying or deleting in any of them asks, and one for a password or a
-  security setting refuses. Only the main name can say that a button is harmless. An approval shows them all, and
+  security setting refuses. A long sentence, as in a help text, counts only for the last two. An approval shows them all, and
   `digest` covers them.
 - With more than 50 `names`, or one that is not text, every step on the control counts as consequential. The first 50 are
   judged all the same.
