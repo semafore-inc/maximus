@@ -7,21 +7,28 @@
 #
 # PICTURES OF YOUR SCREEN AND YOUR WORDS GO TO THE SERVICE, and each request costs money there. The key is not stored.
 # All tries together may cost 4.80 USD, or MAXIMUS_MODEL_USD_IN_ALL. What was spent stands in
-# ~/.local/state/maximus/spent.json, so the limit also holds after a new start. Delete it to begin again.
+# ~/.local/state/maximus/spent.json, so the limit also holds after a new start. To begin again, first stop the
+# server, and then delete that file. A server that runs while it is deleted or changed asks nothing any more.
 set -eu
 cd "$(dirname "$0")"
 
 state=$HOME/.local/state/maximus  # always there, because a second place would allow the money once more
-running() {  # whether the last one that was started is still there, and is really this server
-    [ -s "$state/try.pid" ] && ps -p "$(cat "$state/try.pid")" -o command= 2>/dev/null | grep -q maximus_server
+since() { TZ=UTC0 LC_ALL=C ps -p "$1" -o lstart= 2>/dev/null; }  # when a program has started
+running() {  # whether the last one is still there. Its number alone may belong to another program by now
+    [ -s "$state/try.pid" ] || return 1
+    { read -r pid && read -r begun; } < "$state/try.pid" || return 1
+    [ -n "$begun" ] && [ "$(since "$pid" | xargs)" = "$(echo "$begun" | xargs)" ]
 }
 
 if [ "${1:-}" = stop ]; then
     running || { echo "It is not running"; exit 0; }
-    kill -INT "$(cat "$state/try.pid")"
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
-        running || { echo "Stopped"; exit 0; }
-        sleep 1
+    # A server that a script has started with & ignores INT. TERM ends it at once, and what is open then counts in full.
+    for signal in INT TERM KILL; do
+        kill "-$signal" "$pid" 2>/dev/null || true
+        for _ in 1 2 3 4 5; do
+            running || { rm -f "$state/try.pid"; echo "Stopped"; exit 0; }
+            sleep 1
+        done
     done
     echo "It does not stop. Close its window" >&2
     exit 1
@@ -30,6 +37,8 @@ fi
 model=${1:-inkling-2-small}
 [ -f "deploy/models/$model.json" ] || { echo "There is no deploy/models/$model.json" >&2; exit 2; }
 ! running || { echo "It is already running. This ends it: server/try-hosted.sh stop" >&2; exit 1; }
+mkdir -p "$state"
+{ echo $$; since $$; } > "$state/try.pid"  # the server takes the place of this script, and keeps both
 
 python=${PYTHON:-}
 if [ -z "$python" ]; then
@@ -59,6 +68,4 @@ export MAXIMUS_MODEL_FILE="deploy/models/$model.json"
 export MAXIMUS_MODEL_SPENT_FILE="$state/spent.json"
 export MAXIMUS_MODEL_USD_IN_ALL="${MAXIMUS_MODEL_USD_IN_ALL:-4.80}"
 export PYTHONPATH=src
-mkdir -p "$state"
-echo $$ > "$state/try.pid"
 exec "$python" -m maximus_server --host 127.0.0.1 --port "${MAXIMUS_TRY_PORT:-8765}" --ask-for-key

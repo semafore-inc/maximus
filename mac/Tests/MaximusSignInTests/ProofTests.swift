@@ -44,8 +44,9 @@ struct ProofTests {
         #expect(Known().device.count == 43)
     }
 
-    /// Nothing is saved: the chip makes a key and forgets it.
-    @Test(.enabled(if: SecureEnclave.isAvailable)) func theChipOfThisMacSigns() throws {
+    /// Nothing is saved: the chip makes a key and forgets it. But it answers only while the Mac is unlocked, and until then this
+    /// waits for ever. So never on a Mac that somebody uses.
+    @Test(.enabled(if: SecureEnclave.isAvailable && ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true")) func theChipOfThisMacSigns() throws {
         let key = try KeychainKeys(service: "https://nowhere.example", hasEnclave: true).make()
         let signature = try P256.Signing.ECDSASignature(rawRepresentation: key.sign(Data("words".utf8)))
         #expect(try P256.Signing.PublicKey(rawRepresentation: key.publicKey).isValidSignature(signature, for: Data("words".utf8)))

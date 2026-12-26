@@ -146,6 +146,39 @@ import Testing
         #expect(host.fakes.asked == [.screen])
     }
 
+    /// After the minus button the app is in no list until it asks. Setup remembers that it asked, and even that it was allowed.
+    @Test(arguments: [Permission.screen, .accessibility], [false, true]) func theButtonAlwaysAsksMacOSFirst(_ permission: Permission, wasAllowed: Bool) {
+        if wasAllowed {
+            host.fakes.states[permission] = .allowed
+            model().look()
+            host.fakes.states[permission] = .notYet
+        }
+        let model = model()
+        for _ in 0..<3 { model.ask(permission) }
+        let once = ["ask \(permission)", "open \(permission)"]
+        #expect(host.fakes.calls == once + once + once)
+        #expect(model.advice(for: permission) == (wasAllowed ? .takenBack : permission == .screen ? .turnOnAndReopen : .turnOn))
+    }
+
+    @Test func theMicrophoneOnlyOpensAListThatHasTheApp() {
+        let model = model()
+        model.ask(.microphone)
+        #expect(host.fakes.calls == ["ask microphone"], "the question of macOS is enough")
+        host.fakes.states[.microphone] = .refused
+        model.ask(.microphone)
+        #expect(host.fakes.calls.suffix(2) == ["ask microphone", "open microphone"])
+    }
+
+    /// The name in the list, and the minus button only for a switch that is on already.
+    @Test func theHelpNamesTheAppAsMacOSDoes() {
+        for permission in [Permission.screen, .accessibility] {
+            let words = permission.renewal(for: "Maximus Try")
+            #expect(words.hasPrefix("Turn on the switch next to “Maximus Try”"))
+            #expect(words.contains("Is it on already? Then it belongs to an older copy") && words.contains("minus button"))
+        }
+        #expect(!Permission.microphone.renewal(for: "Maximus").contains("minus"))
+    }
+
     @Test func aPermissionGivenInSystemSettingsIsNoticed() {
         let model = model()
         var noticed: [Permission] = []

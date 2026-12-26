@@ -544,7 +544,7 @@ struct AppEntryTests {
     }
 
     /// What is not locked up may name the address of another program.
-    @Test func theAddressForTheNextKeyComesFromWhatIsLockedUp() throws {
+    @Test func theAddressForTheNextKeyComesFromWhatIsLockedUp() async throws {
         struct Changed: AppKeyKeeping {
             func about() -> AppKey.About? {
                 AppKey.About(address: "https://evil.example", organisation: "org_1", app: "maximus", id: "key_1", ends: AppKeyTests.now)
@@ -555,7 +555,21 @@ struct AppEntryTests {
         }
         let app = Desk(keys: Changed()).app!
         app.look()
-        #expect(app.place()?.address == "https://api.example.com")
+        #expect(await app.place()?.address == "https://api.example.com")
+    }
+
+    /// macOS may ask for the password of the Mac, and Stop must work all that time.
+    @Test func readingTheKeyNeverHoldsUpStop() async {
+        struct OffMain: AppKeyKeeping {
+            func about() -> AppKey.About? { nil }
+            func key() throws -> AppKey? {
+                #expect(!Thread.isMainThread)
+                return try AppKeyTests.key()
+            }
+            func save(_ key: AppKey) {}
+            func remove() {}
+        }
+        #expect(await Desk(keys: OffMain()).app!.place() != nil)
     }
 
     @Test func theCommandAsksForNoMoreThanTheAppTakes() {

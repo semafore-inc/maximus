@@ -49,6 +49,9 @@ struct VoiceGate {
     /// Someone spoke less than a second ago, so what comes next may be the rest of it.
     var isMidSentence: Bool { sinceSpeech.map { $0 < Self.quietBlocks } ?? false }
 
+    /// Nothing was heard for so long that whatever was being said is over.
+    mutating func forgetSentence() { (run, sinceSpeech) = (0, nil) }
+
     mutating func shut() {
         isShut = true
         forget()

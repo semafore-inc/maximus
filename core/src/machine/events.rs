@@ -72,7 +72,9 @@ impl Core {
             "names" => self.controls_named(event),
             "screen" => self.screen(event),
             "settings" => {
-                self.settings = self.settings.changed_by(event.get("settings").unwrap_or(&Value::Null));
+                let given = event.get("settings").unwrap_or(&Value::Null);
+                self.settings = self.settings.changed_by(given);
+                self.wishes.change(given, self.now);
             }
             "typed" => self.typed(event.get("text").and_then(Value::as_str).unwrap_or_default()),
             "pointer" => self.pointer = pointer(event, self.now),

@@ -55,7 +55,8 @@ protocol `SetupHost`, and the tests put a made-up one in its place.
 
 **A permission of an older copy.** macOS ties each entry under Privacy & Security to the signature of one copy of the app. For a copy with another
 signature, the entry stays in the list with its switch on, but does nothing, and turning it off and on does not help. If macOS allowed something before
-and refuses it now, setup and the bar say so: select Maximus in the list, press the minus button, and allow it again.
+and refuses it now, setup and the bar say so: if the switch is on already, select the app in the list, press the minus button, and allow it again. After
+that the app is in no list until it asks macOS again, so the button in setup always asks first and then opens System Settings.
 
 **What is missing is said at once.** Without a server, or without Screen Recording, a request is not sent. The bar says what is missing, has a button that
 leads there, and keeps your words in the field. "Stop" and "Clear the drawings" always work.
@@ -136,6 +137,9 @@ Nobody has to sign in for "This Mac" or for a server of their own. `Sources/Maxi
 - **Connected only while it is used.** The service counts the time that a session is open. The app connects when you open the bar, begin to type,
   press Talk or begin to speak while the microphone is on. Until then all sound stays on this Mac. Loud noise can count as speech and connect too. What you write or say before the connection is there waits on this Mac, up to a second and a half of speech, and then goes out in order.
   If you said more than that, nothing of it goes out, and the bar asks you to say it again.
+  A typed request waits up to three minutes for a server that is starting. After that it is not sent, and its words are back in the field.
+- **Nobody listens for nobody.** When the server is lost or refuses, the microphone goes off, and it comes back with the connection. Stop during a start keeps it off
+  until you ask for something, press Talk or press Retry.
   Five minutes after the last use the app ends the session, and at once if the screen is locked or goes to sleep. The bar then says "Ready". It never
   connects only because it runs, except for the live view below, which keeps it connected until you pause it. `Staying.swift` has the rule. Other servers
   stay connected all the time.
@@ -318,11 +322,11 @@ The last three commands measure everything but the model. The first one, on an M
 
 | From | To the action's arrival, p50 / p95 | To `perform`, p50 / p95 |
 |---|---|---|
-| Finished words | 7 / 9 ms | 99 / 101 ms |
-| A changed picture of 1470 × 956 | 11 / 15 ms | 103 / 106 ms |
+| Finished words | 7 / 18 ms | 8 / 19 ms |
+| A changed picture of 1470 × 956, with 90 ms for the cursor | 11 / 15 ms | 103 / 106 ms |
 
-90 ms of the time to `perform` is the visible way of the cursor at the action speed "Fast". It is 280 ms at "Balanced". The time that macOS takes
-to give a new picture, and the network, are not in it. The server takes four pictures a second, or one with semafore 0.1.1. A picture that comes sooner
+The first line is at the action speed "Fast", where nothing waits for the cursor. The visible way of the cursor before a click adds 90 ms at "Balanced" and 400 ms at
+"Deliberate". The time that macOS takes to give a new picture, and the network, are not in it. The server takes four pictures a second, or one with semafore 0.1.1. A picture that comes sooner
 after the last one waits for up to that long.
 
 The other two compare changed areas with full pictures: bytes that Maximus sends, and the time from the change until the server has the
@@ -463,7 +467,8 @@ without a mouse.
   then takes the server for silent, although it got no picture that it could confirm.
 - An older server does not know the live view. Maximus says so, and sends the screen for requests only.
 - Without a server, asking for something in the real mode gets one fixed answer.
-- Model speed, keep focus and custom instructions are saved but do nothing yet. The server does not take them.
+- Model speed and keep focus are saved but do nothing yet. The server does not take them.
+- An older server ignores the custom instructions, and the app cannot tell.
 - After a lost connection in the middle of a task, a server with the live view cannot see whether the last step worked. It says so and ends the task. It does not
   repeat the step. A server with the live view deletes its pictures when a connection ends, so it has none from before the step to compare with.
 - An answer without any step may not be shown: the server sends it before it names the task, and the core shows only answers for a task it knows.

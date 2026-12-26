@@ -24,7 +24,9 @@ import Testing
             func disconnect() {}
             func send(track: String, payload: JSONValue) { if let text = payload["text"]?.string { asked.append(text) } }
             func send(_ frame: CapturedFrame) {}
-            func send(samples: [Float]) {}
+            var samples = 0, needs: [Need] = []
+            func send(samples: [Float]) { self.samples += samples.count }
+            func need(_ need: Need) { needs.append(need) }
             func drop(_ why: Dropping) {}
         }
 
@@ -115,7 +117,100 @@ import Testing
         #expect(!desk.isOn)
     }
 
+    // MARK: Talk after Mute
+
+    @Test func talkAfterMuteConnectsWhileTheLinkRests() {
+        let desk = Desk()
+        desk.ready()
+        desk.links[0].onEvent?(.link(.resting))
+        desk.links[0].onEvent?(.connection(up: false))
+        desk.model.press(.mute)
+        desk.links[0].needs = []
+        desk.model.press(.talk)
+        #expect(desk.isOn && desk.links[0].needs.contains(.listening))
+        desk.microphones[0].hear(FakeMicrophone.hum(16_000))
+        #expect(desk.links[0].samples == 0)
+        desk.ready()
+        #expect(desk.links[0].samples == 16_000, "the whole sentence")
+    }
+
+    /// Whether somebody was in the middle of a sentence is only known for the time in which the microphone was on.
+    @Test(arguments: [(5, false), (20, true)] as [(UInt64, Bool)]) func aSentenceThatWasCutLongAgoIsOver(_ seconds: UInt64, _ isNew: Bool) {
+        let desk = Desk()
+        desk.ready()
+        desk.model.press(.mute)
+        desk.model.press(.talk)
+        desk.microphones[0].hear(FakeMicrophone.hum(3200))
+        desk.model.press(.mute)
+        desk.clock.advance(by: seconds * 1000)
+        desk.model.press(.talk)
+        desk.links[0].samples = 0
+        desk.microphones[0].hear(FakeMicrophone.hum(3200))
+        #expect((desk.links[0].samples > 0) == isNew, "the rest of a sentence can mean the opposite of the whole one")
+    }
+
     // MARK: What is missing
+
+    /// Maximus can explain and point without it, so the request goes out.
+    @Test(arguments: [false, true]) func withoutAccessibilityTheBarSaysSo(_ wasAllowed: Bool) {
+        let desk = Desk(refused: [.accessibility])
+        desk.model.wasAllowed = { _ in wasAllowed }
+        desk.ready()
+        #expect(desk.model.missing == nil, "nobody asked for anything")
+        desk.model.fieldText = "Open the garden page"
+        desk.model.submitField()
+        #expect(desk.links[0].asked == ["Open the garden page"] && desk.model.fieldText.isEmpty)
+        #expect(desk.model.missing == .permission(.accessibility, wasAllowed: wasAllowed))
+        let words = desk.model.missing?.words(for: "Maximus Try") ?? ""
+        #expect(words.contains("cannot click and type") && !words.contains("nothing was sent"))
+        #expect(words.contains("press the minus button") == wasAllowed)
+        desk.model.clearMissing()
+        desk.model.fieldText = "Open the next page"
+        desk.model.submitField()
+        #expect(desk.model.missing == nil, "whoever put it away knows it")
+        desk.model.press(.talk)
+        #expect(desk.model.missing == nil)
+    }
+
+    @Test func theNoteAboutAccessibilityGoesOnceItIsAllowed() {
+        let desk = Desk(refused: [.accessibility])
+        desk.ready()
+        desk.model.press(.mute)
+        desk.model.press(.talk)
+        #expect(desk.isOn && desk.model.missing == .permission(.accessibility, wasAllowed: false))
+        desk.permissions.states = .all(but: [.accessibility, .microphone])
+        desk.model.lookAtPermissions()
+        #expect(desk.model.missing == .permission(.accessibility, wasAllowed: false))
+        desk.permissions.states = .all()
+        desk.model.lookAtPermissions()
+        #expect(desk.model.missing == nil)
+    }
+
+    /// What was typed at the beginning of a very long start is not sent, and not lost either.
+    @Test func wordsThatBecameTooOldGoBackIntoTheField() {
+        let desk = Desk()
+        desk.links[0].onEvent?(.connection(up: false))
+        desk.model.fieldText = "Open the garden page"
+        desk.model.submitField()
+        desk.links[0].onEvent?(.link(.waiting(.starting(minutes: 5))))
+        desk.clock.advance(by: 300_000)
+        desk.ready()
+        #expect(desk.links[0].asked.isEmpty && desk.model.fieldText == "Open the garden page")
+        desk.model.submitField()
+        #expect(desk.links[0].asked == ["Open the garden page"] && desk.model.fieldText.isEmpty)
+    }
+
+    @Test func wordsThatAreBeingWrittenAreNotReplaced() {
+        let desk = Desk()
+        desk.links[0].onEvent?(.connection(up: false))
+        desk.model.fieldText = "Open the garden page"
+        desk.model.submitField()
+        desk.model.fieldText = "And then"
+        desk.links[0].onEvent?(.link(.waiting(.starting(minutes: 5))))
+        desk.clock.advance(by: 300_000)
+        desk.ready()
+        #expect(desk.model.fieldText == "And then" && desk.model.session.unfinished == "Open the garden page")
+    }
 
     @Test(arguments: [false, true]) func withoutTheScreenNothingIsSent(_ wasAllowed: Bool) {
         let desk = Desk(refused: [.screen])
@@ -125,7 +220,7 @@ import Testing
         desk.model.submitField()
         #expect(desk.links[0].asked.isEmpty && !desk.model.session.isBusy)
         #expect(desk.model.missing == .permission(.screen, wasAllowed: wasAllowed))
-        #expect(desk.model.missing?.words.contains("minus button") == wasAllowed)
+        #expect(desk.model.missing?.words(for: "Maximus Try").contains("select “Maximus Try” in the list, press the minus button") == wasAllowed)
         #expect(desk.model.fieldText == "Open the garden page", "it can be sent later")
         var opened: [Permission] = []
         desk.model.onOpenPermission = { opened.append($0) }

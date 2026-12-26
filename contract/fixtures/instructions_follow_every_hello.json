@@ -1,0 +1,102 @@
+{
+ "name": "instructions_follow_every_hello",
+ "why": "The person's lasting wishes come from the settings only. A new connection may lead to a server that knows nothing, so they go out again.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "instructions": "  Use British spelling.\n"
+    }
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions"
+    }
+   ]
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.hello"
+    },
+    {
+     "effect": "send",
+     "track": "maximus.instructions",
+     "payload": {
+      "v": 1,
+      "text": "Use British spelling."
+     }
+    }
+   ]
+  },
+  {
+   "at": 100,
+   "in": {
+    "event": "clear_memory"
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions"
+    }
+   ]
+  },
+  {
+   "at": 200,
+   "in": {
+    "event": "connection",
+    "up": false
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions"
+    }
+   ]
+  },
+  {
+   "at": 300,
+   "in": {
+    "event": "connection",
+    "up": true,
+    "resume": "r"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.hello"
+    },
+    {
+     "effect": "send",
+     "track": "maximus.instructions",
+     "payload": {
+      "v": 1,
+      "text": "Use British spelling."
+     }
+    }
+   ]
+  },
+  {
+   "at": 400,
+   "in": {
+    "event": "typed",
+    "text": "make it bold"
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions"
+    }
+   ]
+  }
+ ]
+}

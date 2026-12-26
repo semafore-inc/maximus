@@ -48,8 +48,12 @@ import Observation
     }
 
     /// Where the key that is there belongs, for a new one. Only from what is locked up with the key: another program could
-    /// change the rest, and the next key would go to its address. macOS may ask the person.
-    func place() -> AppKey.About? { try? keys.key()?.about }
+    /// change the rest, and the next key would go to its address. macOS may ask the person, and
+    /// waits for the answer. So this is never done on the main thread, where it would hold up Stop.
+    func place() async -> AppKey.About? {
+        let keys = keys
+        return await Task.detached { try? keys.key()?.about }.value
+    }
 
     /// Whether the key can be used, and is kept.
     @discardableResult public func use(_ pasted: String, address: String, organisation: String) -> Bool {
