@@ -484,34 +484,54 @@ struct Element {
         if let title = try text(kAXTitleAttribute) ?? text(kAXDescriptionAttribute) { return title }
         if let title = try (read(kAXTitleUIElementAttribute) as? Element)?.text(kAXValueAttribute) { return title }
         if role == "AXStaticText", let text = try text(kAXValueAttribute) { return text }
-        if isPressable, let inside = try (read(kAXChildrenAttribute) as? [Element])?.first(where: { $0.role == "AXStaticText" })?.text(kAXValueAttribute) {
-            return inside
-        }
+        if isPressable, let inside = try wordsInside() { return inside }
         return try text(kAXPlaceholderValueAttribute) ?? text(kAXHelpAttribute) ?? ""
+    }
+
+    private func wordsInside() throws -> String? {
+        try (read(kAXChildrenAttribute) as? [Element])?.first { $0.role == "AXStaticText" }?.text(kAXValueAttribute)
+    }
+
+    /// The core turns down a control with a much longer name.
+    private static let longestName = 2_000
+    private static let nameAttributes = [
+        kAXRoleAttribute, kAXSubroleAttribute, kAXChildrenAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXTitleUIElementAttribute,
+        kAXPlaceholderValueAttribute, kAXHelpAttribute,
+    ]
+
+    /// Every name besides `label`, each one once. What a person sees on a control is often one of these. Never what a field
+    /// holds. One that does not answer is left out, because some apps never answer for all of them.
+    var otherNames: [String] {
+        let all: [() throws -> String?] = [
+            { try text(kAXTitleAttribute) }, { try text(kAXDescriptionAttribute) },
+            { try (read(kAXTitleUIElementAttribute) as? Element)?.text(kAXValueAttribute) },
+            { role == "AXStaticText" ? try text(kAXValueAttribute) : nil }, { isPressable ? try wordsInside() : nil },
+            { try text(kAXPlaceholderValueAttribute) }, { try text(kAXHelpAttribute) },
+        ]
+        let found = all.compactMap { (try? $0()) ?? nil }
+        return found.reduce(into: [label]) { if !$0.contains($1) { $0.append($1) } }.dropFirst().map { CardText.start($0, Self.longestName) }
     }
 
     var openText: String? { try? readOpenText() }
 
     /// What a text field holds, unless it hides it.
     func readOpenText() throws -> String? {
-        guard role.contains("Text") || role == "AXComboBox", role != "AXStaticText", place.secure == false else { return nil }
+        guard role.contains("Text") || role == "AXComboBox", role != "AXStaticText", node.owner != nil, isSecret == false else { return nil }
         return try text(kAXValueAttribute)
     }
 
-    /// Nothing when the app did not answer, which the core treats as a yes.
-    private func hidesText(_ isText: Bool) -> Bool? {
-        guard !role.isEmpty, let kind = try? read(kAXSubroleAttribute) as? String? else { return nil }
-        return kind == "AXSecureTextField" || (isText && node.isSecureInputOn)
+    /// Whether it hides what is typed. Nothing when the app did not answer, which the core treats as a yes: a name that could
+    /// not be read could have been "Password".
+    private var isSecret: Bool? {
+        guard (try? readLabel()) != nil, !role.isEmpty, let kind = try? read(kAXSubroleAttribute) as? String? else { return nil }
+        return kind == "AXSecureTextField" || ((role.contains("Text") || role == "AXComboBox") && node.isSecureInputOn)
     }
 
     var place: Place {
         guard let owner = node.owner else { return Place(found: false, secure: nil) }
-        let isText = role.contains("Text") || role == "AXComboBox"
-        // A name that could not be read could have been "Password".
-        let label = try? readLabel()
+        let known = asked(Self.nameAttributes)
         return Place(
-            found: true, label: label ?? "", role: Roles.words(role: role, subrole: subrole),
-            secure: label == nil ? nil : hidesText(isText),
+            found: true, label: known.label, role: Roles.words(role: known.role, subrole: known.subrole), secure: known.isSecret,
             app: owner.name, bundle: owner.bundle, own: owner.isMaximus)
     }
 }
