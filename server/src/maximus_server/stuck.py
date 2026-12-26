@@ -16,7 +16,7 @@ from .changes import has_changed
 from .runtime import Publish
 from .speed import Timed
 from .state import Turn
-from .tasks import Step, could_not, describe, is_again, may_not_show, moves_on, told
+from .tasks import Step, could_not, describe, is_again, may_not_show, moves_on, same_place, told
 from .trying import (
     MAY_BE_OUT,
     TRIES,
@@ -50,6 +50,8 @@ WAYS = "another control or name, a key, the menu, scrolling or open."
 MISSES = 2
 #: The most new plans for one request. Another one needs a step that did something since the last.
 PLANS = 3
+#: So long may the next picture take after the screen has changed: about a second, and its way.
+NEXT_PICTURE = 1.2
 #: What the model is told when it looks at the request afresh.
 AFRESH = (
     "What you tried did not work, so look at the request afresh. This led nowhere: {failed}. "
@@ -114,6 +116,43 @@ class Stuck(Timed):
         self._go_on, self._rest_until = True, last.ended + self.options.proof
         return True
 
+    def _is_from_an_old_picture(self, action: m.Action, turn: Turn) -> bool:
+        """Whether the model writes a step again that did not fit, and its picture is from before that.
+
+        The screen has changed there, and the next picture may show how. Until then, that is no failed try.
+        """
+        ended = [
+            s.ended
+            for s in self._did_not_fit()
+            if same_place(action, s.action) or is_something_else(action, s)
+        ]
+        until = max(ended, default=-NEXT_PICTURE) + NEXT_PICTURE
+        if turn.frame is None or self._now() >= until - 0.002:
+            return False
+        self._briefing.note(f"not sent again: {describe(action)}. Look at the newest picture first.")
+        turn.ended = "look"
+        self._go_on, self._rest_until = True, until
+        self._awaited = (action, turn.frame)
+        return True
+
+    def _did_not_fit(self) -> list[Step]:
+        """The steps whose control had moved or changed, and no newer picture shows yet what is there."""
+        stale = [s for s in self._mine() if s.status == "stale"]
+        return [s for s in stale if not (self._is_excused(s) or self._was_dropped(s) or self._shows(s))]
+
+    def _gets_a_newer_picture(self) -> bool:
+        stale = [s for s in self._mine() if s.status == "stale" and s.arrivals >= self._asked_with]
+        if any(self._shows(s) and not (self._is_excused(s) or self._was_dropped(s)) for s in stale):
+            self._go_on = True  # it came while the model was still writing
+            return True
+        latest = self.frames.latest
+        last = max(self._did_not_fit(), key=lambda s: s.ended, default=None)
+        if last is None or latest is None or self._now() >= last.ended + NEXT_PICTURE - 0.002:
+            return False
+        self._go_on, self._rest_until = True, last.ended + NEXT_PICTURE
+        self._awaited = (last.action, latest)
+        return True
+
     def _waits_for_the_person(self) -> bool:
         return self.task is None or self.task.state == "asking"
 
@@ -168,7 +207,7 @@ class Stuck(Timed):
         since = max(self._asked_at, self._began[1])
         if self.task is None or action.draws:
             return False
-        if self._waits_for_the_last(action, turn):
+        if self._waits_for_the_last(action, turn) or self._is_from_an_old_picture(action, turn):
             return True
         other = self._what_is_there(action, since)
         if other is not None:
