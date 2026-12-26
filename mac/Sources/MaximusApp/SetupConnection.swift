@@ -53,6 +53,9 @@ import MaximusUpdate
         return model.useServer(address: address, token: token) ? nil : model.serverProblem ?? "This server cannot be used."
     }
 
+    var hearing: (any HearingFilesLoading)? { model.hearing }
+    var heardHere: HeardHere { model.heardHere }
+
     func openSettings() { showSettings() }
 
     var looksForUpdates: Bool? {

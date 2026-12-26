@@ -73,6 +73,20 @@ def test_what_is_not_enough_is_said(look, change, why):
     assert "Good" not in said
 
 
+@pytest.mark.parametrize("change", [{"limit": None}, {"limit_reset": "daily"}])
+def test_a_key_without_a_limit_is_good_only_for_whoever_wants_that(look, change):
+    service = MadeUpService()
+    for name, value in change.items():
+        setattr(service, name, value)
+    service.left, service.account = 3, (10, 2.5)
+    code, said = look(service, "--usd-per-day", "2", "--key-without-limit")
+    assert code == 0
+    assert "no credit limit that never resets" in said
+    assert "The account has 7.50 USD left" in said
+    service.account = (5.0, 4.0)  # the account still has to have enough
+    assert look(service, "--usd-per-day", "2", "--key-without-limit")[0] == 1
+
+
 def test_an_account_that_the_key_may_not_see_has_to_be_looked_at_by_a_person(look):
     service = MadeUpService()
     service.account = None

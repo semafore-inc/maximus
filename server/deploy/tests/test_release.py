@@ -101,6 +101,27 @@ def test_a_hosted_model_needs_no_gpu_no_engine_and_no_weights(tmp_path, monkeypa
     assert Hosting.from_env(given).service.hosted.usd_per_day == 3
 
 
+def test_a_key_without_a_limit_has_to_be_wanted(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(release.assemble, "__defaults__", (tmp_path / "project",))
+    monkeypatch.setenv("SEMA_APP", tool(tmp_path, 0))
+    app, key = tmp_path / "project/app.json", tmp_path / "model-key"
+    key.write_text("k")
+
+    def needs_limit():
+        env = dict(line.split("=", 1) for line in json.loads(app.read_text())["env"])
+        given = {"MAXIMUS_MODEL_KEY_FILE": str(key), "MAXIMUS_MODELS": str(tmp_path / "project/deploy/models")}
+        return Hosting.from_env({**env, **given}).service.hosted.key_needs_limit
+
+    assert release.main(["--service", "openrouter"]) == 0
+    assert needs_limit()
+    capsys.readouterr()
+    assert release.main(["--service", "openrouter", "--key-without-limit"]) == 0
+    assert not needs_limit()
+    assert "because you said so" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        release.main(["--key-without-limit"])
+
+
 def test_the_first_deployment_with_a_key_says_what_is_left_to_do(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(release.assemble, "__defaults__", (tmp_path / "project",))
     made_up = tmp_path / "sema-app"

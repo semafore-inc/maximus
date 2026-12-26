@@ -367,6 +367,27 @@ def test_without_a_count_that_lasts_a_key_needs_a_limit_that_lasts(limit, reset)
     assert (asked, text) == (0, "done")
 
 
+@NO_LIMITS
+def test_whoever_runs_the_server_can_do_without_the_limit_of_the_key(limit, reset, caplog):
+    """The limit for a day still holds after a new start, because the service says what the key has spent."""
+    service = MadeUpService(then="done")
+    service.limit, service.limit_reset = limit, reset
+
+    async def main():
+        model = hosted(service, day=5.0, needs_limit=False)
+        await model.check()
+        text, _ = await whole(model)
+        asked = len(service.asked)
+        service.spent_today = 5.0
+        started_again = hosted(service, day=5.0, needs_limit=False)
+        return text, asked, await failure(started_again), len(service.asked)
+
+    text, asked, refused, after = run_virtual(main())
+    assert (text, asked, after) == ("done", 1, 1)
+    assert "limit for today is used up" in refused.tell
+    assert "never resets" in caplog.text
+
+
 def test_a_limit_that_is_taken_away_later_is_noticed():
     service = MadeUpService(then="done")
 
