@@ -42,7 +42,8 @@ def _list(s: State) -> tuple[Thing, ...]:
         for n, m in enumerate(shown)
     )  # fmt: skip
     dots = tuple(
-        Thing("unread", "text", 380, 98 + n * 82, 10, 16, fill="#2f6fe0", drawn="")
+        Thing("unread", "text", 380, 98 + n * 82, 10, 16, drawn="",
+              fill="#ffffff" if m.number == s["open"] else "#2f6fe0")
         for n, m in enumerate(shown) if m.unread
     )  # fmt: skip
     if s["folder"] == "Drafts" and s["draft"]:

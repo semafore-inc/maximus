@@ -1,0 +1,35 @@
+"""The prompt holds general rules. What it teaches is measured with ``bench``, not here."""
+
+import re
+
+import pytest
+
+from maximus_server.lines import parse_line
+from maximus_server.prompt import ACTION_PROMPT
+
+APPS = "whatsapp|telegram|slack|finder|safari|chrome|gmail|outlook|spotlight|excel|the dock"
+EXAMPLES = [
+    line
+    for line in ACTION_PROMPT.split("\nExample.", 1)[1].splitlines()[1:]
+    if not line.startswith("Example.")
+]
+
+
+def test_it_names_no_app():
+    """A rule for one app would help there and mislead elsewhere."""
+    assert not re.search(APPS, ACTION_PROMPT, re.IGNORECASE)
+
+
+def test_it_stays_short():
+    """Every question carries it. This is about 1,500 tokens."""
+    assert len(ACTION_PROMPT) < 6000
+
+
+def test_its_rules_are_numbered_without_a_gap():
+    numbers = [int(n) for n in re.findall(r"^(\d+)\. ", ACTION_PROMPT, re.MULTILINE)]
+    assert numbers == list(range(1, len(numbers) + 1))
+
+
+@pytest.mark.parametrize("line", EXAMPLES)
+def test_its_examples_are_in_the_format(line):
+    parse_line(line)
