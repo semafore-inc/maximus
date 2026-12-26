@@ -62,6 +62,7 @@ class Step:
         None  #: The newest picture that the device had then. Only a later one shows the effect.
     )
     sent: float = 0.0
+    partial: bool = False  #: From unfinished speech. The device waits a moment with an edit then.
     ended: float = 0.0
     verdict: str | None = None
     proved: int = 0  #: How many pictures had arrived when that was judged.

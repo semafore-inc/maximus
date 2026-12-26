@@ -64,7 +64,9 @@ class Worker(Tidier):
         self._last_end = "wait"
         self._replace_work("changed")
         if task.announced:
-            self._announce()
+            # With "listening", the device would drop nothing.
+            waits = task.state == "listening" and any(self._runs(s) for s in self._mine())
+            self._announce(state="working" if waits else None)
         self._maybe_check()  # a step may still wait for a look, and that check was cancelled just now
 
     @property
@@ -747,15 +749,16 @@ class Worker(Tidier):
             self._announce(publish)
         name = self._ids.action()
         step = Step(
-            name, m.Ids.short(name), self.task.id, self.task.rev, action, frame.number, sent=self._now()
-        )
+            name, m.Ids.short(name), self.task.id, self.task.rev, action, frame.number, sent=self._now(),
+            partial=self._unfinished,
+        )  # fmt: skip
         if action.ids is not None:
             known = {s.short: s.id for s in self.steps.values()}
             action = replace(action, ids=tuple(known.get(i, i) for i in action.ids))
         ask = self._asks.current
         message = m.action_message(
             self.epoch, self.task.id, self.task.rev, name, frame.number, frame.display, action,
-            from_partial=self._unfinished, ask=ask,
+            from_partial=step.partial, ask=ask,
         )  # fmt: skip
         self._asks.sent(ask)
         self._gate.sent(action)
