@@ -16,7 +16,7 @@ from .app import MaximusAgent, build_agent
 from .demo import demo_model
 from .models import ModelError
 from .models.hosted import HostedModel
-from .models.making import HostedInPixels, hosted_from, model_from
+from .models.making import HostedInPixels, hosted_from, model_from, sparing
 from .models.places import InPixelsHeld
 from .models.profile import DEFAULT, read_profile
 from .models.vllm import VllmModel
@@ -102,6 +102,8 @@ def agent_from(settings: Settings, speech: SpeechSource | None = None) -> Maximu
             special, settings.check_model, settings.check_model_url, api_key=settings.check_model_key
         )
     options = Options(read_ahead=settings.read_ahead, watch=settings.watch_minutes * 60.0)
+    if settings.hosted is not None:
+        options = sparing(options)
     return build_agent(model, check_model=check, speech=speech, options=options)
 
 

@@ -122,6 +122,13 @@ def test_wrong_settings_of_a_hosted_model_stop_the_start(changes):
         Hosting.from_env({**SERVED, **changes})
 
 
+def test_no_file_can_remember_the_costs_where_no_folder_lasts(tmp_path):
+    env = {**SERVED, "MAXIMUS_MODEL_KEY": "k", "MAXIMUS_MODEL_SPENT_FILE": str(tmp_path / "spent.json")}
+    with pytest.raises(BadSettings, match="no folder lasts"):
+        Hosting.from_env({**env, "MAXIMUS_ENTRY": "semafore"})
+    assert Hosting.from_env({**env, "MAXIMUS_ENTRY": "token", "MAXIMUS_TOKEN": "t" * 32}).service
+
+
 @pytest.mark.parametrize("text", ["{", "[]", '{"serve": "x"}', '{"serve": [1]}', '{"serve": [], "gpus": 0}'])
 def test_a_broken_model_file(tmp_path, text):
     (tmp_path / "bad.json").write_text(text)

@@ -96,6 +96,10 @@ class SharedModel:
         """See :class:`~maximus_server.models.PerSession`. What one session costs is counted apart."""
         return _OneSession(self, self._model.for_session()) if isinstance(self._model, PerSession) else self
 
+    def for_checks(self) -> ActionModel:
+        """See :class:`~maximus_server.models.PerSession`. Without this, nobody would ask for the one above."""
+        return _OneSession(self, self._model.for_checks()) if isinstance(self._model, PerSession) else self
+
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """See :class:`~maximus_server.models.ActionModel`."""
         async with aclosing(self.watched(self._model.stream(conversation, max_tokens=max_tokens))) as pieces:
@@ -171,6 +175,15 @@ class _OneSession:
     def __init__(self, shared: SharedModel, model: ActionModel) -> None:
         self.name = model.name
         self._shared, self._model = shared, model
+
+    def for_session(self) -> ActionModel:
+        """See :class:`~maximus_server.models.PerSession`."""
+        return self._shared.for_session()
+
+    def for_checks(self) -> ActionModel:
+        """See :class:`~maximus_server.models.PerSession`. Checks count for the same session."""
+        model = self._model.for_checks() if isinstance(self._model, PerSession) else self._model
+        return _OneSession(self._shared, model)
 
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """See :class:`~maximus_server.models.ActionModel`."""
