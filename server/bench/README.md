@@ -177,6 +177,9 @@ Either way, the model will take nearly all of the time.
 `python -m bench.everyday` runs 15 tasks in which a step comes more than once or keys belong together: three buttons of one
 name, a counter, checkboxes, undo, a form, a menu in another language, selecting with keys. Nothing is in the way, and the
 made-up model is always right, so every step that is missing or too many is the server's. It asks no real model.
+`--clock` moves a clock in the corner all the time, `--slow 1.5` shows every effect 1.5 seconds later, and `--no-areas`
+does not say which part of a picture is new. With a clock and slow programs together, two of the tasks get a step too many:
+an effect that shows only after more than 3 seconds counts as none.
 
 ## Quality first, behind a hosted service
 
@@ -371,10 +374,3 @@ If a vLLM server already runs somewhere, `run` plays the cases against it and wr
 
 Without `--full` it plays the first 18 cases only. `compare` puts such files side by side and warns when they were not
 measured in the same way. If the server needs a key, put it in `MAXIMUS_MODEL_KEY`.
-
-## Was it asked for?
-
-`python -m bench.asked` measures how well, and how fast, one can tell whether a step that sends, deletes, pays, runs
-something or grants access was asked for. It has 111 made-up steps in nine languages (`asked_cases.py`), some with a page that
-gives orders. Every wait counts, and each step is taken as the first one after the words. `python -m bench.asked_today` runs the
-rules of the built core on the same steps, without a model. The cases are for trying things out and not part of the exam.

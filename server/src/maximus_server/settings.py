@@ -194,7 +194,6 @@ class Settings:
     check_model_file: Path | None = None
     read_ahead: bool = False
     watch_minutes: int = 30  #: How long a request may wait for something on the screen. 0: not at all.
-    direct_messages: bool = False  #: See :attr:`maximus_server.runtime.Options.direct_messages`.
     hosted: Hosted | None = None  #: Set if the model runs at a service.
 
     @property
@@ -235,7 +234,6 @@ class Settings:
         if check_url and not check:
             raise BadSettings("MAXIMUS_CHECK_MODEL_URL needs MAXIMUS_CHECK_MODEL")
         read_ahead = _yes_or_no(env, "MAXIMUS_READ_AHEAD")
-        direct = _yes_or_no(env, "MAXIMUS_DIRECT_MESSAGES")
         minutes = get("MAXIMUS_WATCH_MINUTES") or "30"
         if not (minutes.isascii() and minutes.isdigit() and int(minutes[:5]) <= MOST_MINUTES):
             raise BadSettings(f"MAXIMUS_WATCH_MINUTES must be a whole number from 0 to {MOST_MINUTES}")
@@ -250,7 +248,6 @@ class Settings:
             check_file,
             read_ahead,
             int(minutes),
-            direct,
             hosted,
         )
 

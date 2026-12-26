@@ -75,9 +75,6 @@ class Options:
     #: Asks about every step whether it worked. The model sees that itself in its next picture. Without this,
     #: only the end of a request is checked, a step that may not have run, and one that it wants to repeat.
     check_each_step: bool = False
-    #: Tells the device with the step that sends a message that the person asked for it, so that an app that
-    #: knows this sends it without a question. ``False`` never does, and the device asks as before.
-    direct_messages: bool = False
     max_failed_checks: int = 3
     check: float = 8.0  #: How long the checker has to answer.
     check_late: float = 2.0  #: How much longer until a check counts as stuck.
