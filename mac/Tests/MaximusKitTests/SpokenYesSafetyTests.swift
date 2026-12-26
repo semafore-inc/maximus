@@ -105,6 +105,17 @@ import Testing
         #expect(session.hearsYes)
     }
 
+    /// The app hung for a moment, and nobody asked macOS what was playing meanwhile. The sound of that time comes all at once.
+    @Test func whatWasPlayedWhileTheAppHungSaysNoYes() {
+        ask()
+        clock.sleep(for: 900)
+        speak(ms: 400)
+        ear.says("yes")
+        quiet(ms: 520)
+        ear.end("yes")
+        #expect(core.answers.isEmpty)
+    }
+
     /// Sound takes a moment from the program to the air and back in.
     @Test func whatWasPlayedJustBeforeSaysNoYesEither() {
         ask()
@@ -134,6 +145,99 @@ import Testing
         let before = speakers.looks
         clock.advance(by: 2000)
         #expect(speakers.looks <= before + 1)
+    }
+
+    // MARK: A card that nobody sees
+
+    /// Somebody in the room says "yeah" to somebody else, while the bar is minimised or covered.
+    @Test func noYesCountsWhileTheCardIsHidden() throws {
+        ask()
+        session.card(isSeen: false)
+        #expect(!session.canSayYes && !session.hearsYes)
+        say("yeah")
+        quiet(ms: 1500)
+        session.answer(try #require(session.approval), yes: true)
+        #expect(core.answers.isEmpty && world.sentTo.isEmpty && session.approval != nil)
+        session.card(isSeen: true)
+        #expect(!session.canSayYes, "the person has to see it first")
+        quiet(ms: 500)
+        #expect(session.canSayYes && session.hearsYes)
+        say("yes")
+        #expect(core.answers == [true])
+    }
+
+    @Test func aYesThatWasBegunOrEndedOutOfSightIsNone() {
+        ask()
+        speak(ms: 400)
+        session.card(isSeen: false)
+        quiet(ms: 520)
+        ear.end("yes")
+        quiet(ms: 500)
+        speak(ms: 300)
+        session.card(isSeen: true)
+        speak(ms: 600)
+        quiet(ms: 520)
+        ear.end("yes")
+        #expect(core.answers.isEmpty)
+    }
+
+    @Test func aQuestionThatComesOutOfSightWaitsUntilItIsSeen() {
+        session.card(isSeen: false)
+        ask()
+        #expect(session.approval != nil && !session.canSayYes && !session.isRead)
+        session.card(isSeen: true)
+        quiet(ms: 380)
+        #expect(!session.canSayYes)
+        quiet(ms: 40)
+        #expect(session.canSayYes && session.isRead)
+    }
+
+    // MARK: A recogniser that fails
+
+    enum Failure: CaseIterable { case cut, silent }
+
+    @Test(arguments: Failure.allCases) func theCardOffersNoYesUntilTheRecogniserWorksAgain(_ how: Failure) {
+        ask()
+        speak(ms: 400)
+        quiet(ms: 520)
+        if how == .cut { ear.end("", isCut: true) } else { quiet(ms: 4000) }
+        quiet(ms: 1200)
+        #expect(session.approval != nil && !session.hearsYes)
+        say("is it on")
+        quiet(ms: 1200)
+        #expect(session.hearsYes, "one whole sentence shows that it works")
+    }
+
+    @Test func aRecogniserThatWasStartedAgainIsOffered() {
+        ask()
+        speak(ms: 400)
+        quiet(ms: 520)
+        ear.end("", isCut: true)
+        quiet(ms: 300)
+        #expect(!session.hearsYes)
+        ear.isReady = false
+        quiet(ms: 300)
+        ear.isReady = true
+        quiet(ms: 300)
+        #expect(session.hearsYes)
+    }
+
+    /// Nobody asked for a yes meanwhile, so nothing looked at the recogniser because of a card.
+    @Test func aRecogniserThatWasStartedAgainWithoutACardIsOfferedWithTheNextOne() throws {
+        ask()
+        speak(ms: 400)
+        quiet(ms: 520)
+        ear.end("", isCut: true)
+        session.answer(try #require(session.approval), yes: false)
+        #expect(session.approval == nil)
+        ear.isReady = false
+        quiet(ms: 300)
+        ear.isReady = true
+        session.submit("Send it after all")
+        server.task(rev: 2, ask: 2)
+        server.click("b", on: "Send", rev: 2)
+        quiet(ms: 1500)
+        #expect(session.approval != nil && session.hearsYes)
     }
 
     // MARK: A recogniser that was let go of
@@ -219,6 +323,46 @@ import Testing
         #expect(core.speech == ["started", "started", "ended"] && world.sentTo.isEmpty && session.approval != nil)
     }
 
+    enum Closing: CaseIterable { case device, mute, password, failure }
+
+    /// Headphones connect right after the yes, for example. Nobody hears "but change the time" then.
+    @Test(arguments: Closing.allCases) func aYesIsTakenBackIfNobodyHearsWhatComesAfterIt(_ why: Closing) {
+        ask()
+        say("yes")
+        #expect(core.answers == [true] && world.sentTo.isEmpty)
+        switch why {
+        case .device: microphone.onGap?()
+        case .mute: session.setMicrophone(on: false)
+        case .password: session.passwordField(focused: true)
+        case .failure: microphone.onFailure?("Gone")
+        }
+        #expect(core.speech == ["started", "ended"])
+        clock.advance(by: 3000)
+        #expect(world.sentTo.isEmpty)
+    }
+
+    /// Nothing that is said reaches anybody then either.
+    @Test(arguments: ["pause", "connection", "locked"]) func theStepDoesNotRunIfTheScreenOrTheServerIsGoneAfterTheYes(_ why: String) {
+        ask()
+        say("yes")
+        #expect(core.answers == [true] && world.sentTo.isEmpty)
+        switch why {
+        case "pause": session.pauseScreen(true)
+        case "connection": server.onEvent?(.connection(up: false))
+        default: session.screen(isAway: true)
+        }
+        clock.advance(by: 3000)
+        #expect(world.sentTo.isEmpty)
+    }
+
+    @Test func aNoCountsWhileTheCardIsHidden() {
+        ask()
+        session.card(isSeen: false)
+        quiet(ms: 500)
+        say("no")
+        #expect(core.answers == [false])
+    }
+
     /// The server heard nothing in it, and never will. The question is there again.
     @Test func aNoiseAfterAYesOnlyAsksAgain() {
         ask()
@@ -257,6 +401,19 @@ import Testing
         speakers.isAloud = false
         quiet(ms: 1000)
         #expect(session.hearsYes)
+        say("yes")
+        #expect(core.answers == [true] && session.remembered != nil)
+    }
+
+    @Test func aLineThatNobodySeesIsNotSaved() throws {
+        askAboutALine()
+        session.card(isSeen: false)
+        #expect(!session.canSayYes && !session.hearsYes)
+        say("yes")
+        session.answer(try #require(session.approval), yes: true)
+        #expect(core.answers.isEmpty && session.remembered == nil)
+        session.card(isSeen: true)
+        quiet(ms: 500)
         say("yes")
         #expect(core.answers == [true] && session.remembered != nil)
     }

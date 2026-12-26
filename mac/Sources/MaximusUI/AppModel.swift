@@ -44,7 +44,7 @@ public struct LiveWish: Sendable {
     public private(set) var settings: AppSettings
     public private(set) var live: LiveComputer
     public private(set) var session: Session
-    public var isMinimised = false
+    public var isMinimised = false { didSet { tellCard() } }
     public var fieldText = "" {
         didSet {
             if oldValue.isEmpty, !fieldText.isEmpty {
@@ -204,7 +204,11 @@ public struct LiveWish: Sendable {
     public func bar(isShown: Bool) {
         isBarShown = isShown
         session.sendingIsShown(isShown)
+        tellCard()
     }
+
+    /// Minimised, only the strip is left, which has no card.
+    private func tellCard() { session.card(isSeen: isBarShown && !isMinimised) }
 
     /// Even a minimised bar has to say that the screen is sent, or that the microphone is on.
     public var needsStrip: Bool { session.isCapturing && session.linkState != .none || session.microphone == .on }
@@ -380,6 +384,7 @@ public struct LiveWish: Sendable {
         session.pauseScreen(settings.screenPaused)
         session.screen(isAway: isAway, why: awayWhy)
         session.sendingIsShown(isBarShown)
+        tellCard()
         if let memory { session.use(memory) }
         allowed = Set(Permission.allCases.filter { permissions.state($0) == .allowed })
         live.start()
@@ -462,7 +467,8 @@ public struct LiveWish: Sendable {
     /// Typing "yes" is the same as the button on the card. True if nothing is left to send.
     private func answers(_ text: String, to question: Approval) -> Bool {
         let answer = ShortAnswer(text, to: question.summary)
-        let isMeant = questionBefore == question
+        // For a yes, the card must also be there now, and not only when the person began to write.
+        let isMeant = questionBefore == question && (answer != .yes || session.isRead)
         if case .no(goesOn: true) = answer {
             if isMeant { session.answerTyped(question, yes: false) }
             return false
