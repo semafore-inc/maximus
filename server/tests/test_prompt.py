@@ -39,3 +39,11 @@ def test_its_rules_are_numbered_without_a_gap():
 @pytest.mark.parametrize("line", EXAMPLES)
 def test_its_examples_are_in_the_format(line):
     parse_line(line)
+
+
+def test_a_mark_carries_the_name_of_its_control():
+    """The app finds the real control by it. The example marks the button that the next one clicks."""
+    marks = [parse_line(line) for line in EXAMPLES if line.startswith("highlight")]
+    clicked = [line for line in EXAMPLES if line.startswith("click")]
+    assert marks
+    assert all(any(f'"{mark.action.text}"' in line for line in clicked) for mark in marks)

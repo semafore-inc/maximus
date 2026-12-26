@@ -37,7 +37,7 @@ to the model. Both must change together with this page.
 | `type ROLE "LABEL" "TEXT"` | `type`, into the field with that label. TEXT may be only spaces |
 | `key cmd+shift+s` | `key`. Any of `cmd`, `ctrl`, `alt`, `shift`, `fn`, then one key |
 | `open "APP"` | `open_app` |
-| `point X Y "TEXT"` | `point`. Also `highlight` and `circle`. A size may follow the place: `X Y W H`. The text is optional |
+| `point X Y "TEXT"` | `point`. Also `highlight` and `circle`. A size may follow the place: `X Y W H`. The text is optional, and should be the exact name of the control on the screen |
 | `arrow X Y X2 Y2 "TEXT"` | `arrow`. The text is optional |
 | `note "TEXT"` or `note X Y "TEXT"` | `note` |
 | `clear` or `clear a12 a13` | `clear`, everything or these drawings |
