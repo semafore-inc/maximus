@@ -73,6 +73,16 @@ def test_incoming_messages():
     assert not m.parse_words({**said, "final": False}).cut
 
 
+@pytest.mark.parametrize("final", [True, False])
+@pytest.mark.parametrize(("count", "kept"), [(2000, 2000), (2001, 0), (5000, 0)])
+def test_too_many_words_cost_only_their_times(final, count, kept):
+    """Without its end, a sentence would stay open, and the person would have to say it again."""
+    words = [{"w": "a", "at": n} for n in range(count)]
+    said = {"v": 1, "epoch": 3, "utterance": "u1", "text": "a long one", "final": final, "words": words}
+    heard = m.parse_words(said)
+    assert (heard.text, heard.final, len(heard.words)) == ("a long one", final, kept)
+
+
 @pytest.mark.parametrize(
     ("parse", "value"),
     [
@@ -88,6 +98,8 @@ def test_incoming_messages():
         (m.parse_pointer, {"v": 1, "epoch": 3, "at": 5, "display": 1, "x": float("nan"), "y": 2}),
         (m.parse_words, {"v": 1, "epoch": 3, "utterance": "", "text": "a"}),
         (m.parse_words, {"v": 1, "epoch": 3, "utterance": "u", "text": "a", "words": [1]}),
+        (m.parse_words, {"v": 1, "epoch": 3, "utterance": "u", "text": "a", "words": "a"}),
+        (m.parse_words, {"v": 1, "epoch": 3, "utterance": "u", "text": "x" * 8001}),
         (m.parse_hello, {"v": 1, "epoch": 3, "waiting": "a17"}),
     ],
 )
