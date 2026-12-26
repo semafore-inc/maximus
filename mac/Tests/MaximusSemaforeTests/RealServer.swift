@@ -14,6 +14,7 @@ final class RealServer: @unchecked Sendable {
 
     private let process = Process()
     private let input = Pipe(), output = Pipe()
+    private let ended = DispatchSemaphore(value: 0)
     private let lock = NSLock()
     private var rest = Data()
     private var told: [JSONValue] = []
@@ -41,6 +42,7 @@ final class RealServer: @unchecked Sendable {
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         output.fileHandleForReading.readabilityHandler = { [weak self] in self?.take($0.availableData) }
+        process.terminationHandler = { [ended] _ in ended.signal() }
         try process.run()
         try await eventually(within: 30) { self.port != 0 }
     }
@@ -52,7 +54,8 @@ final class RealServer: @unchecked Sendable {
         guard process.isRunning else { return }
         process.terminate()
         kill(process.processIdentifier, SIGCONT)
-        process.waitUntilExit()
+        // `waitUntilExit` can miss the end and then waits for ever.
+        if ended.wait(timeout: .now() + 5) == .timedOut { kill(process.processIdentifier, SIGKILL) }
     }
 
     /// Takes nothing from the network any more, as when the connection is stuck.

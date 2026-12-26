@@ -6,6 +6,10 @@ window. Without them, any difference counts.
 
 from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Iterable
+from itertools import pairwise
+
 from .messages import Action
 from .seeing import Area, Frame
 
@@ -13,11 +17,44 @@ from .seeing import Area, Frame
 SMALL = 0.02
 #: How close to the place of a step a change matters, in thousandths of the picture.
 NEAR = 25
+#: What a step does shows in one or two pictures. What changes more often for each step moves by itself.
+MOVES = 2
 
 
 def _touches(area: Area, x: int, y: int) -> bool:
     right, bottom = area.x + area.width, area.y + area.height
     return area.x - NEAR <= x <= right + NEAR and area.y - NEAR <= y <= bottom + NEAR
+
+
+def _covered(areas: Iterable[Area]) -> int:
+    """How much of the picture these areas cover. A clock that moves on ten times covers its place once."""
+    shapes = {(a.x, a.y, a.x + a.width, a.y + a.height) for a in areas}
+    edges = sorted({edge for left, _, right, _ in shapes for edge in (left, right)})
+    total = 0
+    for left, right in pairwise(edges):
+        down_to = high = 0
+        for top, bottom in sorted((t, b) for x, t, end, b in shapes if x <= left < end):
+            high += max(0, bottom - max(top, down_to))
+            down_to = max(down_to, bottom)
+        total += high * (right - left)
+    return total
+
+
+def moved_by_itself(before: Frame, now: Frame, steps: int, *, since: int = 0) -> bool:
+    """Whether only places changed that move without any step: a clock, a caret or a film.
+
+    They moved ``before`` too, after the picture number ``since``, or far more often than ``steps`` went out.
+    """
+    if now.areas is None:
+        return False  # nobody knows
+    earlier = {_place(a) for a in now.areas if since < a.number <= before.number}
+    earlier |= {_place(a) for a in before.areas or () if a.number > since}
+    new = Counter(_place(a) for a in now.areas if a.number > before.number)
+    return all(place in earlier or often > MOVES * steps for place, often in new.items())
+
+
+def _place(area: Area) -> tuple[int, int, int, int]:
+    return area.x, area.y, area.width, area.height
 
 
 def has_changed(saw: Frame, now: Frame, action: Action) -> bool:
@@ -31,7 +68,7 @@ def has_changed(saw: Frame, now: Frame, action: Action) -> bool:
     if now.areas is None or not now.since <= saw.number < now.number:
         return True
     areas = [area for area in now.areas if area.number > saw.number]
-    if sum(area.width * area.height for area in areas) > SMALL * 1_000_000:
+    if _covered(areas) > SMALL * 1_000_000:
         return True
     places = [
         (x, y) for x, y in ((action.x, action.y), (action.x2, action.y2)) if x is not None and y is not None

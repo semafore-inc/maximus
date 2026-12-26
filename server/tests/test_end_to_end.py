@@ -124,10 +124,11 @@ def follow(talk):
     return "wait"
 
 
-def serve(answers=(), *, then=follow, checks=(), first=0.03, piece_chars=8):
+def serve(answers=(), *, then=follow, checks=(), first=0.03, piece_chars=8, speech=None):
     model = ScriptedModel(answers, then=then, first=first, per_piece=0.002, piece_chars=piece_chars)
     checker = ScriptedModel(checks, then=YES, first=0.02)
-    return serve_in_thread(build_agent(model, check_model=checker, options=Options())), model
+    agent = build_agent(model, check_model=checker, options=Options(), speech=speech)
+    return serve_in_thread(agent), model
 
 
 def test_an_action_starts_before_the_sentence_ends_and_a_correction_changes_course():

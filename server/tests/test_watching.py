@@ -1,6 +1,7 @@
 """A request such as "tell me when the download is finished" stays open, and looks at the screen when it changes."""
 
 import asyncio
+from dataclasses import replace
 from itertools import pairwise
 
 import pytest
@@ -674,3 +675,94 @@ def test_a_host_counts_it_as_open():
         s.open = s.session.is_open
 
     assert watch(scene, then=WAIT).open
+
+
+# ---- The first looks are quick -------------------------------------------------------------------
+
+QUICK = Options(watch_often=10.0, watch_seldom=30.0, watch_quick=3)
+
+
+def test_what_comes_soon_is_seen_at_once_although_later_looks_are_rare():
+    """A hosted model is asked rarely, and a button that came after a second was clicked ten seconds later."""
+
+    async def scene(s):
+        await ask(s)
+        await asyncio.sleep(1.5)
+        s.shown = 99
+        s.show()
+        s.shown_at = asyncio.get_running_loop().time()
+
+    s = watch(scene, then=until(100), options=QUICK, seconds=15)
+    assert s.said == ["It is finished."]
+    assert s.asked_at[-1] - s.shown_at < 0.05
+
+
+def test_quick_looks_are_used_up_and_then_it_is_as_rare_as_before():
+    async def scene(s):
+        await ask(s)
+        for _ in range(200):
+            await asyncio.sleep(0.25)
+            s.show()
+
+    s = watch(scene, then=WAIT, options=QUICK, seconds=0)
+    gaps = [round(b - a, 1) for a, b in pairwise(s.asked_at)]
+    assert all(gap < 1 for gap in gaps[:3])
+    assert all(gap >= 9.9 for gap in gaps[4:])
+
+
+def test_after_a_quiet_time_a_change_is_looked_at_at_once_again():
+    async def scene(s):
+        await ask(s)
+        for _ in range(100):
+            await asyncio.sleep(0.25)
+            s.show()
+        await asyncio.sleep(60)
+        s.show()
+        s.shown_at = asyncio.get_running_loop().time()
+
+    s = watch(scene, then=WAIT, options=QUICK, seconds=2)
+    assert 0 <= s.asked_at[-1] - s.shown_at < 0.3
+
+
+def test_while_something_turns_the_time_between_looks_grows():
+    async def scene(s):
+        await ask(s)
+        for _ in range(100):
+            await asyncio.sleep(0.1)
+            s.show()
+
+    s = watch(scene, then=WAIT, options=replace(QUICK, watch_quick=20), seconds=0)
+    gaps = [b - a for a, b in pairwise(s.asked_at)]
+    assert gaps[0] < 0.5
+    assert all(b >= a - 0.11 for a, b in pairwise(gaps))
+    assert 1.8 < gaps[-1] < 2.3
+
+
+def test_once_it_stops_turning_the_next_look_comes_at_once():
+    """A page that has loaded rests. Otherwise the person would wait until the end of the grown time."""
+
+    async def scene(s):
+        await ask(s)
+        for _ in range(97):
+            await asyncio.sleep(0.1)
+            s.show()
+        s.shown = 199
+        s.show()
+        s.shown_at = asyncio.get_running_loop().time()
+
+    s = watch(scene, then=until(200), options=replace(QUICK, watch_quick=20), seconds=5)
+    assert s.said == ["It is finished."]
+    assert s.asked_at[-1] - s.shown_at < 0.35
+
+
+def test_a_clock_with_seconds_uses_the_quick_looks_up():
+    """It changes and rests all the time. Without a limit, each second would cost a question."""
+
+    async def scene(s):
+        await ask(s)
+        for _ in range(120):
+            await asyncio.sleep(1.0)
+            s.show()
+
+    s = watch(scene, then=WAIT, options=replace(QUICK, watch_quick=5), seconds=0)
+    assert len(s.asked_at) <= 1 + 5 + 120 / 10 + 1

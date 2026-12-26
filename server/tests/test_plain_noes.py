@@ -251,6 +251,7 @@ def test_a_no_at_the_end_of_a_sentence_that_stop_ended_is_kept(track, state):
 @pytest.mark.parametrize("late", [0.1, 1.3, 2.5])
 def test_the_same_step_again_is_not_done_after_the_first(late):
     async def scene(s):
+        stage.append(s)
         finished = set()
         await s.say("click next twice")
         for _ in range(16):
@@ -261,8 +262,15 @@ def test_the_same_step_again_is_not_done_after_the_first(late):
                     asyncio.get_running_loop().call_later(late, s.show)
             await asyncio.sleep(0.5)
 
-    s = play(scene, [NEXT + "wait", NEXT + "done", NEXT + "done"], then="done", obey=False, seconds=15)
-    assert s.labels[:2] == ["Next", "Next"]
+    stage = []
+
+    def answer(_):
+        if len(stage[0].actions) >= 2:
+            return "done"
+        return NEXT + ("done" if stage[0].actions else "wait")
+
+    s = play(scene, then=answer, obey=False, seconds=15)
+    assert s.labels == ["Next", "Next"]
 
 
 @pytest.mark.parametrize("empty", ["", "..."])

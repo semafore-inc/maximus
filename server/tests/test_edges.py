@@ -169,7 +169,7 @@ def test_a_waiting_step_goes_out_when_the_words_after_it_were_for_someone_else()
         await s.say("send it", gap=0.03)
         await s.say("yes the blue mug is mine", utterance="u2", final=False, gap=1)
 
-    s = play(scene, [SEND, "ignore", SEND], first=0.1)
+    s = play(scene, [SEND, "ignore"], first=0.1)
     assert s.labels == ["Send"]
 
 

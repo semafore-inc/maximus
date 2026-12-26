@@ -41,7 +41,9 @@ public enum WireEvent: Sendable, Equatable {
     case opened(WireLimits)
     /// An app event of the server.
     case message(topic: String, JSONValue)
-    case speech(SpeechState, text: String)
+    case speech(SpeechState, text: String, sentence: UInt64? = nil)
+    /// Nothing more comes for this sentence. `isCut`: its end was not understood.
+    case sentenceOver(UInt64, isCut: Bool)
     /// The server cannot use the areas that it has. Areas that only waited are dropped, and have no number.
     case needsWhole
     /// The connection is gone. Another one may work.

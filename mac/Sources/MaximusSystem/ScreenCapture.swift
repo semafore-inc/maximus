@@ -92,23 +92,28 @@ struct PictureGate {
         Task { try? await old?.stopCapture() }
     }
 
+    /// Without the sound of the Mac. Only what the microphone hears in the room may answer a question.
+    static func settings(for size: CGSize) -> SCStreamConfiguration {
+        let settings = SCStreamConfiguration()
+        let scale = min(1, 1600 / max(size.width, size.height))
+        settings.width = Int(size.width * scale)
+        settings.height = Int(size.height * scale)
+        settings.minimumFrameInterval = CMTime(value: 1, timescale: 10)
+        settings.queueDepth = 3
+        settings.showsCursor = false
+        settings.capturesAudio = false
+        return settings
+    }
+
     private func open(_ mine: Int) async {
         guard Self.isAllowed else { return fail(CaptureFailure("Screen Recording is not allowed yet", .lasting), mine) }
         do {
             let (filter, privacy, size) = try await makeFilter()
             guard turn == mine, stream == nil else { return }
-            let settings = SCStreamConfiguration()
-            let scale = min(1, 1600 / max(size.width, size.height))
-            settings.width = Int(size.width * scale)
-            settings.height = Int(size.height * scale)
-            settings.minimumFrameInterval = CMTime(value: 1, timescale: 10)
-            settings.queueDepth = 3
-            settings.showsCursor = false
-            settings.capturesAudio = false
             let receiver = Receiver { [weak self] image, changed, taken in self?.received(image, changed, taken, mine) }
                 failed: { [weak self] in self?.fail($0, mine) }
                 missed: { [weak self] in if self?.turn == mine { self?.onMissing?() } }
-            let stream = SCStream(filter: filter, configuration: settings, delegate: receiver)
+            let stream = SCStream(filter: filter, configuration: Self.settings(for: size), delegate: receiver)
             try stream.addStreamOutput(receiver, type: .screen, sampleHandlerQueue: receiver.queue)
             self.stream = stream
             self.receiver = receiver

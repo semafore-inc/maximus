@@ -71,10 +71,8 @@ class Briefing:
 
     def was_told_all(self, transcript: Transcript, utterances: tuple[str, ...]) -> bool:
         """Whether nothing was said that the model does not know, but for an "um" or a cough."""
-        return all(
-            adds_nothing(self._told.get(u.id, ("", False))[0], u.text, final=False)
-            for u in _heard(transcript, utterances)
-        )
+        said = ((self._told.get(u.id, ("", False))[0], u.text) for u in _heard(transcript, utterances))
+        return all(known == text or adds_nothing(known, text, final=False) for known, text in said)
 
     def unread(self, transcript: Transcript, utterances: tuple[str, ...]) -> str:
         """The words that the model has not been told, with two before them: "do" may be known, "not" new."""
@@ -195,7 +193,9 @@ class Briefing:
                 f'"{meant.word}" was said while the person pointed at {meant.x} {meant.y} '
                 f"in picture {meant.frame}"
             )
-        return [line, *parts]
+        whole = said.final and before and grew and not said.typed
+        # Its last piece alone could be taken for a request of its own.
+        return [line, *([f"All of that sentence: {quoted(said.text)}"] if whole else []), *parts]
 
 
 def picture_parts(frame: Frame) -> list[Part]:

@@ -11,19 +11,21 @@ import json
 import logging
 from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Mapping
+from contextlib import aclosing
 from typing import Any
 
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
 
-from . import RecogniserError
+from . import RecogniserError, Spoken
+from .beside import Beside
 
 SAMPLE_RATE = 16_000
 OPEN_SECONDS = 3.0
 CLOSE_SECONDS = 2.0
 #: From the end of the speech to its last word, and for each piece of sound to be taken. One that is stuck
-#: can keep its connection open for ever.
-STUCK_SECONDS = 5.0
+#: can keep its connection open for ever. semafore stops waiting after 5 s, and then nobody would hear why.
+STUCK_SECONDS = 4.0
 #: Of one utterance. Nobody says that much in one breath, so the model is repeating itself.
 MOST_CHARACTERS = 20_000
 #: The kinds of errors that vLLM and NeMo-Speech.cpp report. Anything else could hold words of the person.
@@ -47,6 +49,28 @@ CODES = frozenset(
 #: ``websockets`` writes the key and the words of the person to its log when somebody turns on debugging.
 _WIRE = logging.getLogger("maximus.recogniser.wire")
 _WIRE.setLevel(logging.WARNING)
+#: Times and nothing else, as from the rest of the server.
+_SPEED = logging.getLogger("maximus.speed")
+
+
+class Stuck(RecogniserError):
+    """It is there, but does nothing."""
+
+
+class _Sent:
+    """How much sound the recogniser has got."""
+
+    def __init__(self) -> None:
+        self.all = asyncio.Event()
+        self.seconds = 0.0
+        self.at = 0.0  #: When that was all, on the loop's clock.
+
+    def add(self, piece: bytes) -> None:
+        self.seconds += len(piece) / 2 / SAMPLE_RATE
+
+    def end(self) -> None:
+        self.at = asyncio.get_running_loop().time()
+        self.all.set()
 
 
 class _Connect(connect):
@@ -60,6 +84,8 @@ class Writing(ABC):
     """The text of one utterance, as it is put together from what the recogniser says."""
 
     text = ""
+    #: The words of the text with their times, as in :class:`Spoken`, if the recogniser tells them.
+    words: tuple[tuple[str, float, float], ...] = ()
     over = False  #: Whether this was the last of it.
 
     @abstractmethod
@@ -73,8 +99,12 @@ class Realtime(ABC):
     sample_rate = SAMPLE_RATE
     path = ""
 
-    def __init__(self, name: str, base_url: str, *, key: str | None = None) -> None:
+    def __init__(
+        self, name: str, base_url: str, *, key: str | None = None, beside: Beside | None = None
+    ) -> None:
+        """``beside`` is the program at that address, if this server started it."""
         self.name = name
+        self._beside = beside
         scheme, _, rest = base_url.rstrip("/").partition("://")
         self.url = f"{'wss' if scheme.lower() in ('https', 'wss') else 'ws'}://{rest}{self.path}"
         self._headers = {"Authorization": f"Bearer {key}"} if key else {}
@@ -96,32 +126,46 @@ class Realtime(ABC):
     async def _end(self, connection: ClientConnection) -> None:
         """Says that this was all the sound."""
 
-    async def hear(self, sound: AsyncIterable[bytes]) -> AsyncGenerator[str, None]:
+    async def hear(self, sound: AsyncIterable[bytes]) -> AsyncGenerator[str | Spoken, None]:
         """See :class:`~maximus_server.recognisers.Recogniser`."""
+        try:
+            async with aclosing(self._hear(sound)) as texts:
+                async for text in texts:
+                    yield text
+        except Stuck:
+            if self._beside is not None:
+                self._beside.was_stuck()
+            raise
+
+    async def _hear(self, sound: AsyncIterable[bytes]) -> AsyncGenerator[str | Spoken, None]:
         pieces = (piece async for piece in sound if piece)  # vLLM refuses an empty one
         first = await anext(pieces, None)
         if first is None:
             return
         connection = await self._open()
-        all_sent = asyncio.Event()
-        sending = asyncio.create_task(self._send(connection, first, pieces, all_sent))
-        leaving = asyncio.create_task(_leave_if_stuck(connection, all_sent))
+        sent = _Sent()
+        sending = asyncio.create_task(self._send(connection, first, pieces, sent))
+        leaving = asyncio.create_task(_leave_if_stuck(connection, sent.all))
         writing = self._writing()
         try:
             async for event in _events(connection):
                 if event.get("type") == "error":
                     raise RecogniserError(f"the recogniser reported {_code(event)}")
-                told = writing.take(event, all_sent=all_sent.is_set())
+                told = writing.take(event, all_sent=sent.all.is_set())
                 if len(writing.text) > MOST_CHARACTERS:
                     raise RecogniserError("the recogniser wrote far too much")
                 if told:
-                    yield writing.text.strip()
+                    text = writing.text.strip()
+                    yield Spoken(text, writing.words) if writing.words else text
                 if writing.over:
+                    if self._beside is not None:
+                        self._beside.was_heard()
+                    _tell_times(writing, sent)
                     return
             if sending.done() and not sending.cancelled() and (fault := sending.exception()) is not None:
                 raise fault  # that is why the connection is gone
             if leaving.done():
-                raise RecogniserError("the recogniser did not finish after the end of the speech")
+                raise Stuck("the recogniser did not finish after the end of the speech")
             raise RecogniserError("the connection to the recogniser ended before the text did")
         finally:
             sending.cancel()
@@ -130,8 +174,10 @@ class Realtime(ABC):
             await asyncio.gather(sending, leaving, return_exceptions=True)
 
     async def _open(self) -> ClientConnection:
+        if self._beside is not None:
+            await self._beside.ready()
         try:
-            return await _Connect(
+            connection = await _Connect(
                 self.url,
                 additional_headers=self._headers,
                 proxy=None,  # one that is set for something else must not get the sound or the key
@@ -142,31 +188,43 @@ class Realtime(ABC):
             )
         except InvalidStatus as refused:
             raise RecogniserError(f"the recogniser answered {refused.response.status_code}") from None
-        except (OSError, TimeoutError, WebSocketException) as error:
+        except TimeoutError:
+            raise Stuck("the recogniser does not answer") from None
+        except (OSError, WebSocketException) as error:
             raise RecogniserError(f"cannot reach the recogniser: {type(error).__name__}") from None
+        try:
+            # Before any sound goes out and any word counts.
+            if self._beside and not await asyncio.to_thread(self._beside.holds, connection.local_address[1]):
+                raise RecogniserError("another program answered in the place of the recogniser")
+        except BaseException:  # also if the person presses Stop just now
+            connection.transport.abort()
+            raise
+        return connection
 
     async def _send(
         self,
         connection: ClientConnection,
         first: bytes,
         pieces: AsyncIterator[bytes],
-        all_sent: asyncio.Event,
+        sent: _Sent,
     ) -> None:
         try:
             async with asyncio.timeout(STUCK_SECONDS):
                 await self._begin(connection)
                 await self._piece(connection, first)
+            sent.add(first)
             async for piece in pieces:
                 async with asyncio.timeout(STUCK_SECONDS):
                     await self._piece(connection, piece)
-            all_sent.set()
+                sent.add(piece)
+            sent.end()
             async with asyncio.timeout(STUCK_SECONDS):
                 await self._end(connection)
         except ConnectionClosed:
             return  # whoever reads the answers finds that out too
         except TimeoutError:
             connection.transport.abort()
-            raise RecogniserError("the recogniser does not take the sound") from None
+            raise Stuck("the recogniser does not take the sound") from None
         except Exception:
             connection.transport.abort()  # or the reader would wait for an answer to half a sentence
             raise
@@ -186,6 +244,24 @@ async def _leave_if_stuck(connection: ClientConnection, all_sent: asyncio.Event)
     await all_sent.wait()
     await asyncio.sleep(STUCK_SECONDS)
     connection.transport.abort()
+
+
+def _tell_times(writing: Writing, sent: _Sent) -> None:
+    """The recogniser's own time, and all since the last word, with the silence that ends the speech."""
+    if not writing.text.strip():
+        return
+    own = asyncio.get_running_loop().time() - sent.at
+    since = (
+        f"{(own + max(0.0, sent.seconds - writing.words[-1][2])) * 1000:.0f} ms"
+        if writing.words
+        else "unknown"
+    )
+    _SPEED.info(
+        "the finished text of %.1f s of sound: %.0f ms after its end, %s after the last word",
+        sent.seconds,
+        own * 1000,
+        since,
+    )
 
 
 async def _events(connection: ClientConnection) -> AsyncIterator[Mapping[str, Any]]:

@@ -9,7 +9,6 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 
 from .messages import Action
-from .once_more import asks_once_more, is_about, same_message
 from .refusals import allows, does, is_refused, may_be_refused, says_again
 from .rules import plain
 from .seeing import Frame
@@ -31,8 +30,6 @@ class Refusal:
 
     def covers(self, action: Action) -> bool:
         """Whether an action is that step, or another way to do the same."""
-        if self.by_person and same_message(action, self.action):
-            return True
         if self.old:
             return self._covers_later(action)
         if same_step(action, self.action) or _nearly_same(action, self.action):
@@ -96,37 +93,17 @@ def _nearly_same(a: Action, b: Action) -> bool:
     return a.kind == "drag" and near(replace(a, x=b.x, y=b.y), b)
 
 
-@dataclass(frozen=True)
-class Out:
-    """A step that sends a message and went to the device, and the utterances that were open then."""
-
-    action: Action
-    during: frozenset[str] = frozenset()
-
-
-@dataclass(frozen=True)
-class TakenBack:
-    """What the words of one utterance took back."""
-
-    refusals: tuple[Refusal, ...] = ()
-    doubtful: dict[str, Action] = field(default_factory=dict)
-    gone: dict[str, Out] = field(default_factory=dict)
-
-
 @dataclass
 class Gate:
     """Remembers what was refused, what may already have run, and what is waiting."""
 
     queue: list[tuple[Action, Frame]] = field(default_factory=list)
     doubtful: dict[str, Action] = field(default_factory=dict)  # by step id: may have run
-    #: Steps that send a message, by id, of earlier requests too, unless they surely did nothing. Such a
-    #: message goes out again only if the person asks for it once more.
-    gone: dict[str, Out] = field(default_factory=dict)
     refusals: tuple[Refusal, ...] = ()
     #: The step that was turned down last, or that may have run, if none was sent since. "Again" means it.
     latest: Action | None = None
     #: What the words of each utterance took back. They may turn out to be for somebody else.
-    taken_back: dict[str, TakenBack] = field(default_factory=dict)
+    taken_back: dict[str, tuple[tuple[Refusal, ...], dict[str, Action]]] = field(default_factory=dict)
     #: What the person perhaps refused, and the model is told about with the next question.
     in_doubt: frozenset[str] = frozenset()
     #: The same, once the model was told. In its next answer it may decide that the person wants it.
@@ -138,7 +115,6 @@ class Gate:
         """The work is over. What the person said no to stays refused until they say otherwise."""
         self.in_doubt = self.weighed = self.decided = frozenset()
         self.queue = []
-        self.gone = dict([*self.gone.items()][-KEEP:])
         self.doubtful = {}
         self.taken_back = {}
         self.refusals = tuple(replace(r, old=r.old + 1) for r in self.refusals if r.by_person)
@@ -146,7 +122,7 @@ class Gate:
     def forget(self) -> None:
         """Forgets all of it."""
         self.end_work()
-        self.refusals, self.gone = (), {}
+        self.refusals = ()
 
     def refuse(self, action: Action, *, during: Iterable[str], by_person: bool, old: int = 0) -> None:
         """The person or the device said no to a step. ``old`` is 1 if the work it was for has just ended."""
@@ -162,10 +138,8 @@ class Gate:
         """This step was not done, or perhaps. A question whether to try again is about it."""
         self.latest = action
 
-    def sent(self, step_id: str, action: Action, *, during: Iterable[str] = ()) -> None:
+    def sent(self, action: Action) -> None:
         """A step went to the device. Unless it only looks, a question to try again is about this one now."""
-        if action.message is not None:
-            self.gone = {**self.gone, step_id: Out(action, frozenset(during))}
         if not (action.draws or action.kind == "scroll"):
             self.latest = None
 
@@ -181,52 +155,28 @@ class Gate:
         """
         self.in_doubt = self.weighed = self.decided = frozenset()  # the model decided about older words
         back = tuple(
-            r for r in self.refusals if utterance not in r.during and self._allows(r, words, question)
+            r
+            for r in self.refusals
+            if utterance not in r.during
+            and allows(r.action, words, question=question, old=r.old > 1, latest=self._is_latest(r.action))
         )
-        ran = {k: a for k, a in self.doubtful.items() if self._once_more(a, words, question)}
-        newest = [*self.gone][-1:]
-        gone = {
-            k: out
-            for k, out in self.gone.items()
-            if utterance not in out.during  # it went out because of the beginning of these words
-            and out.action.message is not None
-            and asks_once_more(out.action.message, words, question=question, latest=k in newest)
+        # "Send it" is no reason to send twice. The person has to say "again", or to answer that question.
+        ran = {
+            k: a
+            for k, a in self.doubtful.items()
+            if (question or says_again(words))
+            and allows(a, words, question=question, latest=self._is_latest(a), ran=True)
         }
-        if back or ran or gone:
+        if back or ran:
             self.refusals = tuple(r for r in self.refusals if r not in back)
             self.doubtful = {k: a for k, a in self.doubtful.items() if k not in ran}
-            self.gone = {k: a for k, a in self.gone.items() if k not in gone}
-            self.taken_back = {**self.taken_back, utterance: TakenBack(back, ran, gone)}
-
-    def _allows(self, refusal: Refusal, words: str, question: str) -> bool:
-        """Whether these words take a "no" back."""
-        action = refusal.action
-        if action.message is not None and not is_about(action.message, words, question=question):
-            return False
-        latest = self._is_latest(action)
-        return allows(action, words, question=question, old=refusal.old > 1, latest=latest)
-
-    def _once_more(self, action: Action, words: str, question: str) -> bool:
-        """Whether a step that may have run is to run again.
-
-        "Send it" is no reason to send twice. The person has to say "again", or to answer that question.
-        """
-        latest = self._is_latest(action)
-        if action.message is not None:
-            return asks_once_more(action.message, words, question=question, latest=latest)
-        asked = bool(question) or says_again(words)
-        return asked and allows(action, words, question=question, latest=latest, ran=True)
+            self.taken_back = {**self.taken_back, utterance: (back, ran)}
 
     def not_for_us(self, utterance: str) -> None:
         """These words were for somebody else, so they took nothing back."""
-        back = self.taken_back.pop(utterance, TakenBack())
-        self.refusals = (*self.refusals, *back.refusals)[-KEEP:]
-        self.doubtful = {**self.doubtful, **back.doubtful}
-        self.gone = {**self.gone, **back.gone}
-
-    def did_nothing(self, step_id: str) -> None:
-        """This step did not run, says the device, or it surely did not work. So its message is not out."""
-        self.gone = {k: out for k, out in self.gone.items() if k != step_id}
+        refusals, doubtful = self.taken_back.pop(utterance, ((), {}))
+        self.refusals = (*self.refusals, *refusals)[-KEEP:]
+        self.doubtful = {**self.doubtful, **doubtful}
 
     def objection(
         self, action: Action, frame: Frame | None, noes: tuple[frozenset[str], frozenset[str]]
@@ -245,12 +195,8 @@ class Gate:
             )
         if any(r.covers(action) for r in self.refusals):
             return "refused", "it was refused before. Ask, and name the step"
-        if any(same_message(action, out.action) for out in self.gone.values()):
-            return "may_have_run", "it went out before, or may have. Ask the person whether to send it again"
-        if any(
-            same_message(action, a) or same_step(action, a) or presses_again(action, a)
-            for a in self.doubtful.values()
-        ):
+        # Return and then "Send" or "Pay" would do it twice, so either may stand for the other here.
+        if any(same_step(action, a) or presses_again(action, a) for a in self.doubtful.values()):
             return "may_have_run", "it may already have run. Ask the person"
         return None
 

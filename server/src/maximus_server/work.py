@@ -14,14 +14,13 @@ from .gate import NO_PICTURE
 from .hearing import must_finish
 from .lines import FAULTS, BadLine, Line, LineAssembler, parse_line, was_step
 from .models import End, ModelError
-from .requested import is_asked_for, sends
 from .rules import may_limit, needs_finished_speech
 from .runtime import Publish
 from .seeing import Frame
 from .state import Turn
-from .tasks import Step, before_this, describe, ends_with, is_again, may_have_sent, moves_on, told
+from .tasks import Step, describe, ends_with, same_place
 from .tidying import Tidier
-from .trying import but_first
+from .trying import AIMS, but_first
 
 log = logging.getLogger("maximus.session")
 
@@ -32,8 +31,6 @@ NO_MODEL = "I cannot reach the model right now."
 NO_SCREEN = "I cannot see your screen. Press Continue in the bar, or allow Screen Recording."
 #: After this long without news of a request, the device closes it by itself.
 DEVICE_GIVES_UP = 75.0
-#: How often the same step goes out, unless the person says more.
-MOST = 2
 DECIDE = (
     "The person has finished speaking, so do not wait. If everything is done, answer done. "
     "If not, go on, or answer ask or ignore."
@@ -45,7 +42,6 @@ class Worker(Tidier):
 
     _start_over = ""  #: What the model is told when it looks at the request afresh. Empty: it does not.
     _look: object | None = None  # a question that is forgotten if nothing comes of it
-    _began: tuple[str, float] = ("", -1.0)  # the newest sentence, and when its first word came
 
     def _change(self, title: str, *, kind: str = "changed") -> None:
         """A real change: the device drops what is waiting, and the model starts again from here."""
@@ -149,14 +145,15 @@ class Worker(Tidier):
         elif words and self._speaking and not any(map(must_finish, map(self._transcript.text, self._open))):
             due.append(self._last_words + self.options.pause - now)
         if self._go_on and self._finishing is None and not self._undecided():
-            due.append(max(self._until_seen(now), self._until_newer(), self._rest_until - now))
+            waits = (self._until_seen(now), self._until_newer(), self._until_last_shows(now))
+            due.append(max(*waits, self._rest_until - now))
         if self._nudge_at is not None and not self._speaking:
             due.append(self._nudge_at - now)
         due += self._more_due(now)
         if not due:
             return None
-        # A picture from the middle of the typing shows a part of the text, and the model would add the rest.
-        delay = max(0.0, min(due), self._asks.wait_for_number(now), self._until_seen(now, typed=True))
+        # Without a picture of the last step, the model may do it again, or add the rest of a text once more.
+        delay = max(0.0, min(due), self._asks.wait_for_number(now), self._until_seen(now, words=True))
         if not self._has_current_picture():
             delay = max(delay, self.task.started + self.options.first_picture - now)
         return delay
@@ -172,14 +169,15 @@ class Worker(Tidier):
     def _repeats(self, action: m.Action, turn: Turn) -> bool:
         """Whether the model asks for a step again only because it has not seen the first one work.
 
-        It goes out once more at most, and only once the model was shown a picture from after the first one.
-        "Next", an arrow key or a scroll may come several times. That is on purpose.
+        A step may come as often as the task needs, as long as the one before it had an effect or was at
+        another place. A key or a scroll may come several times in one answer. That is on purpose, and so is a
+        click with other steps in between, as on the keys of a calculator.
         """
-        if any(is_again(action, waiting) for waiting in turn.queued):
-            turn.again = (*turn.again, action)
+        if self._still_waits(action, turn):
             return True
-        several = moves_on(action)
-        if not several and before_this(action, turn.wrote):
+        several = action.kind in ("key", "scroll")
+        twice = not several and any(same_place(action, wrote) for wrote in turn.wrote)
+        if twice and (action.kind != "click" or same_place(action, turn.wrote[-1])):
             turn.twice += 1
             self._briefing.note(
                 f"not sent: {describe(action)} was twice in one answer, and nothing after it was sent. Look "
@@ -190,49 +188,30 @@ class Worker(Tidier):
             return True
         if self._older_runs():
             return False  # it is held, and planned again if that one ran
+        missed = self._missed_before(action, turn)
+        until = max((s.ended + self.options.proof for s in missed), default=0.0)
+        if self._now() < until - 0.002:
+            self._wait_for_effect(action, until, turn)
+            return True
         mine = [s for s in self._mine() if not (s.action.draws or s.missed or self._was_dropped(s))]
-        same = [mine[n] for n in before_this(action, [s.action for s in mine])]
-        same += [s for s in mine if ends_with(s.action, action) and s not in same and not self._shows(s)]
-        if missed := self._missed_before(action, same):
-            ended = max(s.ended for s in missed)
-            if self._now() < ended + self.options.proof - 0.002:
-                self._wait_for_effect(action, ended, turn)
-                return True
-            same = [s for s in same if s not in missed]
-        if any(s.status == "done" and s.id in turn.unseen and not self._shows_effect(s) for s in same):
+        mine = [s for s in mine if not (twice and s.sent >= turn.at)]
+        moved = self._moved(action, turn, mine)
+        same = [s for s in self._may_repeat(action, mine) if same_place(action, s.action) or s.id in moved]
+        same = [s for s in same if s not in missed]
+        # A picture from the middle of the typing shows a part of it, so it does not count as one of the step.
+        new = [s for s in mine if s.id in turn.unseen or not self._shows(s)]
+        same += [s for s in new if ends_with(s.action, action) and s not in same]
+        blind = any(s.status == "done" and s.id in turn.unseen and not self._shows_effect(s) for s in same)
+        if blind or len(missed) >= AIMS:
             self._wait_for_picture(action)
             return True
         if any(s.id in turn.unseen or (self._runs(s) and not several) for s in same):
             return True
         done = [s for s in same if s.status == "done"]
-        ended = max((s.ended for s in done), default=-self.options.proof)
-        if done and not several and self._now() < ended + self.options.proof - 0.002:
-            self._wanted_again = frozenset(s.id for s in done)  # so somebody has to look what it did
-            self._wait_for_effect(action, ended, turn)
+        if not several and turn.at < (until := self._until_told_apart(done)) - 0.002:
+            self._wait_for_effect(action, until, turn)
             return True
-        ran = [s for s in done if s.sent >= self._began[1]]
-        if any(may_have_sent(s.action, [one.action for one in mine if one.sent > s.sent]) for s in ran):
-            # The device has asked the person, and they said yes to one. The model may look a few times more.
-            self._briefing.note(
-                f"not sent again: {describe(action)} is done. The person has to ask for another."
-            )
-            self._try_again(about_step=True)
-            if self.task is not None:
-                self._go_on, self._rest_until = True, self._now() + self.options.after_step * self._errors
-            turn.ended = "look"
-            return True
-        if len(ran) >= MOST and not several and self.task is not None and not self.task.insisted:
-            self.task = replace(self.task, insisted=1)
-            self._briefing.note(
-                f"not sent again: {describe(action)} went out {MOST} times. Look whether it worked. If not, "
-                "choose another way: another control, a key, the menu or open."
-            )
-            turn.ended, self._go_on = "look", True
-            return True
-        if len(ran) >= MOST and not several:
-            self._pause(f"I have {told(action)} {MOST} times. Shall I do it again?", self.runtime.publish)
-            return True
-        return False
+        return self._needs_a_look(action, done, turn, moved)
 
     def _pause(self, question: str, publish: Publish) -> None:
         """Nothing is asked of the model or sent until the person has answered."""
@@ -249,7 +228,9 @@ class Worker(Tidier):
     def _wait_for_picture(self, action: m.Action) -> None:
         """The model cannot see yet that a step is done. It is asked again later, but not for ever."""
         self._blind += 1
-        self._briefing.note(f"not sent again: {describe(action)} is done, but no picture shows it yet.")
+        self._briefing.note(
+            f"not sent again: {describe(action)} is done, but your picture did not show it yet."
+        )
         if self._blind > self.options.max_model_errors:
             self._give_up(
                 "I cannot see whether it worked. Please have a look.", self.runtime.publish, rule="unseen"
@@ -289,7 +270,8 @@ class Worker(Tidier):
         if self._nudge_at is not None and self._now() >= self._nudge_at - 0.002:
             self._nudged = True
             self._briefing.note(self._decide)
-        self._nudge_at, self._rest_until = None, 0.0
+        self._nudge_at, self._rest_until, self._waits_for_last = None, 0.0, False
+        self._note_what_is_unseen()
         parts = self._briefing.compose(
             self._transcript, task.utterances, self.frames, self._trail, self._read_already()
         )
@@ -548,22 +530,9 @@ class Worker(Tidier):
         self.counters["lines"] += 1
         if line.action is not None:
             self._asks.accept(turn.read)  # it would have said that they were not for us
-            self._propose(self._with_message(line.action, turn), turn, publish)
-            return
-        if line.message is not None:
-            turn.message = line.message
+            self._propose(line.action, turn, publish)
             return
         self._say_or_end(line, turn, publish)
-
-    def _with_message(self, action: m.Action, turn: Turn) -> m.Action:
-        """Says with the step that sends a message that the person asked for it, if their own words do."""
-        message = turn.message
-        if message is None or self.task is None or not sends(action):
-            return action
-        turn.message = None
-        said = [text for _, text in self._transcript.texts(self.task.utterances)]
-        asked = self.options.direct_messages and is_asked_for(message, said)
-        return replace(action, message=message, requested=message if asked else None)
 
     def _say_or_end(self, line: Line, turn: Turn, publish: Publish) -> None:
         text = line.text or ""
@@ -631,7 +600,9 @@ class Worker(Tidier):
             return False
         if self._briefing.unread(self._transcript, (last.id,)):
             self.counters["ignored_early"] += 1
-            self._briefing.note("not ignored yet: that sentence went on. Read the rest first.")
+            self._briefing.note("not ignored yet: that sentence went on. This is all of it so far.")
+            # Its rest alone, after words that the model has left out, would look like a part of the request.
+            self._briefing.forget_utterance(last.id)
             return True
         self._transcript.mark_aside(last.id)
         self.counters["ignored"] += 1
@@ -687,7 +658,7 @@ class Worker(Tidier):
         if self.task is None:
             return
         objection = self._gate.objection(action, turn.frame, self._refused_verbs())
-        frame = turn.frame or NO_PICTURE
+        frame, blind = turn.frame or NO_PICTURE, self._blind
         if objection is not None:
             self._block(action, *objection)
         elif self._hold_doubtful(action):
@@ -711,10 +682,12 @@ class Worker(Tidier):
                 # It may want the same once more, as in "next, and next again". For a step like "Send" that is
                 # too unlikely to ask, and the check still has to find that the request is finished.
                 turn.held += 1
-                self._briefing.note(
-                    f"not sent again: {describe(action)}. Look at what the first one did. Write it again if "
-                    "one was not enough."
-                )
+                self._waits_for_last = True
+                if self._blind == blind:
+                    self._briefing.note(
+                        f"not sent again: {describe(action)} was already under way when you wrote this. Look "
+                        "at what came of it. Write it again only if one more is needed."
+                    )
         else:
             if not action.draws:
                 self._finishing = self._was_done = None  # an earlier "done" did not count on this step
@@ -785,7 +758,9 @@ class Worker(Tidier):
             from_partial=self._unfinished, ask=ask,
         )  # fmt: skip
         self._asks.sent(ask)
-        self._gate.sent(name, action, during=self._open)
+        self._gate.sent(action)
+        if self._is_checked_at_once(action):
+            self._wanted_again |= {name}
         self._looked = False
         self.steps = {**self.steps, name: step}
         self.counters["actions"] += 1

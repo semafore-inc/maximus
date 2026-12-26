@@ -269,7 +269,7 @@ def test_a_text_that_was_cut_by_its_own_quote_is_never_sent():
     assert "type" not in [a["kind"] for a in s.actions]
 
 
-@pytest.mark.parametrize("bad", ['type field "Message" "a "b" c"', 'message "Mom" hi', "click 5 field"])
+@pytest.mark.parametrize("bad", ['type field "Message" "a "b" c"', "open Mom hi", "click 5 field"])
 def test_return_waits_for_another_look_if_a_step_before_it_was_dropped(bad):
     """It would send what stood in the field before."""
 
@@ -359,9 +359,9 @@ def test_nobody_aims_for_ever():
 
 
 @pytest.mark.parametrize(
-    ("ys", "label"), [((400, 404, 404, 404), "Hello"), ((400, 440, 440, 440), "Send"), ((400, 440), "Delete")]
+    ("ys", "label"), [((400, 404, 404, 404), "Hello"), ((400, 404), "Send"), ((400, 404), "Delete")]
 )
-def test_the_same_place_and_a_button_that_sends_are_no_new_aim(ys, label):
+def test_the_same_place_is_no_new_aim(ys, label):
     assert len(aim(*ys, label=label, verb="click").actions) == 1
 
 

@@ -40,18 +40,32 @@ import SwiftUI
 
     private func drawings(_ dark: Bool) -> [(name: String, image: NSImage)] {
         let bars = Self.moments.map { ("bar-\($0.state)", bar(Self.model(at: $0.state, in: $0.chapter), dark)) }
-        let partly = Approval(
-            id: "a", digest: "d", summary: "Click “Send” in Mail?",
-            details: [
-                Detail("App", "Mail"), Detail("Control", "Send"),
-                .notShown(53_000, of: 173_000, code: String(repeating: "0a1b2c3d", count: 8)), Detail("Subject", "Spring"),
-            ])
-        let long = Approval(
-            id: "a", digest: "d", summary: "Type into “Message” in Mail?",
-            details: [
-                Detail("App", "Mail"), Detail("Control", "Message"),
-                Detail("Text", String(repeating: "Hello everyone,\nthe garden party is on Saturday at three. Please bring a chair.\n", count: 60)),
-            ])
+        let chat = [
+            Detail("App", "WhatsApp"), Detail("Control", "Send"), Detail("Type a message to Mom", "Hi"),
+            Detail("Text", String(repeating: "The garden party is on Saturday at three.\nPlease bring a chair.\n", count: 60)),
+        ]
+        let manyLinks = chat + (1...40).map { Detail("Link", "https://garden.example.com/plants/\($0)") }
+        func question(_ sentence: String, _ lines: [Detail], _ details: [Detail]) -> Approval {
+            Approval(id: "a", digest: "d", summary: sentence, lines: lines, details: details)
+        }
+        let cut = Detail.notShown(53_000, of: 173_000, code: String(repeating: "0a1b2c3d", count: 8))
+        let long = "Send “Hello everyone, the garden party is … and bring a chair.” (1240 characters) to Mom in WhatsApp?"
+        let questions = [
+            ("short", question("Send “Hi” to Mom in WhatsApp?", [], chat), false),
+            ("details", question("Send “Hi” to Mom in WhatsApp?", [], chat), true),
+            ("file", question("Send “Hi” to Mom in WhatsApp?", [Detail("With it", "garden.pdf")], chat), false),
+            ("long", question(long, [], chat), false),
+            ("chat", question("Send “Dear neighbours, thank you for the … see you all on Sunday!” (640 characters) to Garden club in WhatsApp?", [], manyLinks), false),
+            ("chat-details", question("Send “Dear neighbours, thank you for the … see you all on Sunday!” (640 characters) to Garden club in WhatsApp?", [], manyLinks), true),
+            ("mail-key", question("Send “See you on Sunday” to mom@example.com in Safari?", [Detail("Files in the window", "garden.pdf"), Detail("Subject", "Garden")], manyLinks), false),
+            ("terminal", question("Run “/” in Terminal, together with “$ rm -rf”?", [Detail("Not certain", "The whole command. Look at the window first"), Detail("Runs", "At once, because it ends the line")], chat), false),
+            ("lines", question("Run “cd garden && ⏎ rm -rf build” in Terminal?", [Detail("Runs", "Each of its 2 lines by itself")], chat), false),
+            ("middle", question("Type “tmp/” into “shell” in Terminal, together with “$ rm -rf build”?", [Detail("Not certain", "The whole command. Look at the window first")], chat), false),
+            ("pay", question("Click “Place your order” in Safari?", [Detail("Total", "$12.99"), Detail("Window", "Garden shop")], chat), false),
+            ("not-read", question("Send in Mail?", [Detail("Not read", "A part of this window. Look at it first"), Detail("Not certain", "Whom it goes to. Look at the window first")], [cut]), false),
+        ].map { name, asked, isOpen in
+            ("approval-\(name)", draw(ApprovalCard(approval: asked, showsDetails: isOpen) { _ in }.frame(width: 420).background(Look.card), nil, dark))
+        } + [("approval-spoken", draw(ApprovalCard(approval: question("Send “Hi” to Mom in WhatsApp?", [], chat), hearsYes: true) { _ in }.frame(width: 340).background(Look.card), nil, dark))]
         let (talkative, server, _) = Self.pretendServer()
         talkative.session.submit("Tell me about gardens")
         let task: [String: JSONValue] = ["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1]
@@ -63,8 +77,6 @@ import SwiftUI
         stopped.session.setMicrophone(on: true)
         stopped.session.stop()
         let extra = [
-            ("approval-cut-short", draw(ApprovalCard(approval: partly) { _ in }.frame(width: 420).background(Look.card), nil, dark)),
-            ("approval-in-parts", draw(ApprovalCard(approval: long) { _ in }.frame(width: 420).background(Look.card), nil, dark)),
             ("bar-stopped-microphone-on", bar(stopped, dark)),
             ("bar-long-answer", bar(talkative, dark)),
         ]
@@ -123,8 +135,14 @@ import SwiftUI
         let ownApps = Self.ownApps.map { name, app in
             (name, draw(SettingsView(model: Self.pretendServer(ownApp: app, state: .resting).model), NSSize(width: 560, height: 1750), dark))
         }
+        let hearing = Self.hearing.map { name, state in
+            (name, draw(SettingsView(model: Self.pretendServer(hearing: FakeHearingFiles(state)).model), NSSize(width: 560, height: 1650), dark))
+        }
+        let hearsAll = [("settings-hears-everything", draw(
+            SettingsView(model: Self.pretendServer(hearing: FakeHearingFiles(Self.hearing[0].state), heardHere: .everything).model), NSSize(width: 560, height: 1650), dark))]
         let reminder = [("bar-key-runs-out", bar(Self.pretendServer(ownApp: .pretend(endsIn: 4)).model, dark))]
         let gaps: [(String, Missing)] = [
+            ("paused", .paused),
             ("server", .server), ("connection", .connection), ("screen", .permission(.screen, wasAllowed: false)),
             ("screen-older-copy", .permission(.screen, wasAllowed: true)), ("microphone", .permission(.microphone, wasAllowed: false)),
             ("clicking", .permission(.accessibility, wasAllowed: false)),
@@ -136,7 +154,7 @@ import SwiftUI
         ]
         let overlay = [("drawings", draw(
             OverlayView(session: Self.model(in: "drawings") { $0.drawings.count == 4 }.session).background(Color(nsColor: .windowBackgroundColor)), NSSize(width: 980, height: 600), dark))]
-        return (bars + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + reminder + missing + listening + overlay).compactMap { name, image in image.map { (name, $0) } }
+        return (bars + questions + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + hearing + hearsAll + reminder + missing + listening + overlay).compactMap { name, image in image.map { (name, $0) } }
     }
 
     static var accounts: [(name: String, account: Account, state: LinkState)] {
@@ -152,6 +170,11 @@ import SwiftUI
             ("settings-hosted-daily-limit", .pretend(.signedIn, devices: devices), .refused(ServiceProblem.dailyLimit.words)),
         ]
     }
+
+    static let hearing: [(name: String, state: HearingFilesState)] = [
+        ("settings-speech-missing", .missing(left: 707_000_000, of: 707_000_000)), ("settings-speech-loading", .loading(done: 210_000_000, of: 707_000_000)),
+        ("settings-speech-ready", .ready), ("settings-speech-offline", .failed(.offline, left: 300_000_000)),
+    ]
 
     static var ownApps: [(name: String, app: OwnApp)] {
         let forgotten = OwnApp.pretend(endsIn: 20)
@@ -217,7 +240,9 @@ import SwiftUI
         case .server: pretendServer(destination: .notChosen)
         case .connection: pretendServer(canConnect: false)
         case .permission(let permission, _): pretendServer(refused: [permission])
+        case .paused: pretendServer(isLive: true)
         }
+        if missing == .paused { model.pauseScreen(true) }
         if case .permission(_, let wasAllowed) = missing { model.wasAllowed = { _ in wasAllowed } }
         if missing == .permission(.microphone, wasAllowed: false) { model.toggleMicrophone() } else {
             model.fieldText = "Open the garden page"
@@ -234,7 +259,7 @@ import SwiftUI
     }
 
     /// Looks as if it was connected to a server. The link in it reaches nothing.
-    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, ownApp: OwnApp? = nil, state: LinkState = .connected, isLive: Bool = false,
+    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, ownApp: OwnApp? = nil, hearing: (any HearingFilesLoading)? = nil, heardHere: HeardHere = .answers, state: LinkState = .connected, isLive: Bool = false,
         destination: Destination = .server(address: "maximus.example.com"), canConnect: Bool = true, refused: [Permission] = []
     ) -> (model: AppModel, link: NoLink, clock: ManualClock) {
         let clock = ManualClock(), link = NoLink()
@@ -243,7 +268,7 @@ import SwiftUI
         settings.textSize = size
         (settings.finishedSetup, settings.askedLiveScreen, settings.liveScreen) = (true, true, isLive)
         let model = AppModel(
-            store: MemorySettings(settings), permissions: FakePermissions(.all(but: refused)), clock: clock, canConnect: canConnect, account: account, ownApp: ownApp
+            store: MemorySettings(settings), permissions: FakePermissions(.all(but: refused)), clock: clock, canConnect: canConnect, account: account, ownApp: ownApp, hearing: hearing, heardHere: { heardHere }
         ) { wish in
             let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
             return LiveComputer(

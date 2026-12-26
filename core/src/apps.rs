@@ -86,14 +86,8 @@ const OFF_LIMITS: Family = Family {
 
 /// Everything in these has lasting effects.
 const ALWAYS_ASK: Family = Family {
-    names: &["installer", "disk utility", "app store", "migration assistant", "wallet", "open and save panel service"],
-    bundles: &[
-        "com.apple.installer",
-        "com.apple.diskutility",
-        "com.apple.appstore",
-        "com.apple.migrateassistant",
-        "com.apple.appkit.xpc.openandsavepanelservice",
-    ],
+    names: &["installer", "disk utility", "app store", "migration assistant", "wallet"],
+    bundles: &["com.apple.installer", "com.apple.diskutility", "com.apple.appstore", "com.apple.migrateassistant"],
 };
 
 /// Text and shortcuts in these can run programs at once.
@@ -178,6 +172,52 @@ const DOCUMENTS: Family = Family {
     names: &["textedit", "notes", "pages", "microsoft word"],
     bundles: &["com.apple.textedit", "com.apple.notes", "com.apple.iwork.pages", "com.microsoft.word"],
 };
+
+/// Return in the text of a mail starts a new line.
+const MAIL: Family = Family {
+    names: &["mail", "microsoft outlook", "thunderbird", "airmail", "spark"],
+    bundles: &["com.apple.mail", "com.microsoft.outlook", "org.mozilla.thunderbird", "com.readdle.spark"],
+};
+
+/// What is deleted here stays in a bin for some weeks. The titles of the windows of other such apps are not known yet.
+const KEEPS_A_BIN: Family = Family { names: &["notes"], bundles: &["com.apple.notes"] };
+
+/// Return here sends what was typed.
+const MESSENGERS: Family = Family {
+    names: &[
+        "messages",
+        "whatsapp",
+        "slack",
+        "telegram",
+        "signal",
+        "discord",
+        "microsoft teams",
+        "messenger",
+        "wechat",
+        "viber",
+        "skype",
+        "element",
+        "mattermost",
+        "beeper",
+    ],
+    bundles: &[
+        "com.apple.mobilesms",
+        "net.whatsapp.whatsapp",
+        "com.tinyspeck.slackmacgap",
+        "ru.keepcoder.telegram",
+        "org.telegram.desktop",
+        "org.whispersystems.signal",
+        "com.hnc.discord",
+        "com.microsoft.teams",
+        "com.microsoft.teams2",
+        "com.facebook.archon",
+        "com.tencent.xinwechat",
+        "com.viber.osx",
+        "com.skype.skype",
+    ],
+};
+const MESSENGER_PAGES: [&str; 9] =
+    ["whatsapp", "messenger", "telegram", "slack", "discord", "microsoft teams", "google chat", "signal", "wechat"];
 
 const SPREADSHEETS: Family =
     Family { names: &["numbers", "microsoft excel"], bundles: &["com.apple.iwork.numbers", "com.microsoft.excel"] };
@@ -265,6 +305,29 @@ pub(crate) fn is_launcher(place: &Place) -> bool {
     restricted(place, &LAUNCHERS)
 }
 
+pub(crate) fn is_mail(place: &Place) -> bool {
+    restricted(place, &MAIL)
+}
+
+pub(crate) fn keeps_a_bin(place: &Place) -> bool {
+    trusted(place, &KEEPS_A_BIN)
+}
+
+/// The title says no more than which app it is.
+pub(crate) fn is_only_its_name(title: &str, place: &Place) -> bool {
+    text::words(title) == text::words(&place.app)
+}
+
+pub(crate) fn is_messenger(place: &Place) -> bool {
+    restricted(place, &MESSENGERS)
+}
+
+/// The title of a browser window names a page for messages.
+pub(crate) fn is_messenger_page(title: &str) -> bool {
+    let title = format!(" {} ", text::words(title).join(" "));
+    MESSENGER_PAGES.iter().any(|page| title.contains(&format!(" {page} ")))
+}
+
 pub(crate) fn is_document_editor(place: &Place) -> bool {
     trusted(place, &DOCUMENTS)
 }
@@ -275,6 +338,11 @@ pub(crate) fn is_spreadsheet(place: &Place) -> bool {
 
 pub(crate) fn is_browser(place: &Place) -> bool {
     trusted(place, &BROWSERS)
+}
+
+/// Only by its bundle, because this turns a click down that would do nothing.
+pub(crate) fn is_the_dock(place: &Place) -> bool {
+    place.bundle.as_deref().is_some_and(|bundle| bundle.eq_ignore_ascii_case("com.apple.dock"))
 }
 
 pub(crate) fn is_file_manager(place: &Place) -> bool {
