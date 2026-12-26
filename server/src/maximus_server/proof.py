@@ -73,6 +73,11 @@ class Prover(State):
             self._gate.refuse(step.action, during=self._open, by_person=step.status == "denied")
             who = "the person said no" if step.status == "denied" else "it is not allowed here"
             note += f": {who}. Do not try it again"
+        elif step.put_off:
+            note += (
+                ": nothing was done, because nobody knows yet whether the text before it is in the right "
+                "field. Look in the picture where that text is, and then decide again"
+            )
         elif step.status == "stale":
             missed = reason is None or reason.startswith("target_")
             why = "that control was not at that place" if missed else "the screen had changed"

@@ -200,7 +200,9 @@ class Worker(Tidier):
         moved = self._moved(action, turn, mine)
         same = [s for s in self._may_repeat(action, mine) if same_place(action, s.action) or s.id in moved]
         same = [s for s in same if s not in missed]
-        same += [s for s in mine if ends_with(s.action, action) and s not in same and not self._shows(s)]
+        # A picture from the middle of the typing shows a part of it, so it does not count as one of the step.
+        new = [s for s in mine if s.id in turn.unseen or not self._shows(s)]
+        same += [s for s in new if ends_with(s.action, action) and s not in same]
         blind = any(s.status == "done" and s.id in turn.unseen and not self._shows_effect(s) for s in same)
         if blind or len(missed) >= AIMS:
             self._wait_for_picture(action)
@@ -600,7 +602,9 @@ class Worker(Tidier):
             return False
         if self._briefing.unread(self._transcript, (last.id,)):
             self.counters["ignored_early"] += 1
-            self._briefing.note("not ignored yet: that sentence went on. Read the rest first.")
+            self._briefing.note("not ignored yet: that sentence went on. This is all of it so far.")
+            # Its rest alone, after words that the model has left out, would look like a part of the request.
+            self._briefing.forget_utterance(last.id)
             return True
         self._transcript.mark_aside(last.id)
         self.counters["ignored"] += 1
