@@ -58,6 +58,9 @@ class Holder(Prover):
             why = "a step before it was not in the format"
         elif before is not None and opens(before) and not self._goes_with(action, before):
             why = "the step before it may have opened something"
+        elif not is_named(action) and self._may_be_astray(frame):
+            why = "nobody knows whether the text before it is in the right field"
+            self._blind = max(1, self._blind)  # so the next question waits for a picture of that text
         elif not self._looked and self._is_for_another_screen(action, frame):
             self._looked, why = True, "the screen has changed since you were asked"
         else:
@@ -73,6 +76,14 @@ class Holder(Prover):
             self._turn.ended = "look"
         self._go_on = True
         return True
+
+    def _may_be_astray(self, frame: Frame) -> bool:
+        """Whether a text may be in a wrong field, and the model has not seen yet where it is.
+
+        Return would send what is in that field. If no picture comes, this ends after a while.
+        """
+        texts = [s for s in self._mine() if s.astray and s.verdict != "yes" and self._has_time(s)]
+        return any(frame.number <= (s.after or s.frame) for s in texts)
 
     @staticmethod
     def _goes_with(action: m.Action, before: m.Action) -> bool:

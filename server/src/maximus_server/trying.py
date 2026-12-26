@@ -70,6 +70,11 @@ def what_it_hit(step: Step) -> str:
             ", but no text field had the keyboard. If the text was for a field, click that field first, "
             "look, and type it again"
         )
+    if step.astray:
+        return (
+            ", but nobody knows whether that was the right field. Look in the picture where the text is "
+            "before you go on"
+        )
     meant, hit = step.action.target, step.found
     if meant is None or hit is None or plain(hit.label) == plain(meant.label):
         return ""

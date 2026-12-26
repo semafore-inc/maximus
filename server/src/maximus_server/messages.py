@@ -125,6 +125,7 @@ class Result:
     #: The control that the step really hit, or that was there instead. Without a name, its label is empty.
     target: Target | None = None
     no_field: bool = False  #: A text or a key had no text field to go to.
+    field_unknown: bool = False  #: A text was typed, and nobody knows whether that is the right field.
 
 
 @dataclass(frozen=True)
@@ -372,7 +373,8 @@ def parse_result(value: Any) -> Result:
     known = reason if isinstance(reason, str) and len(reason) <= MAX_ID_CHARS else None
     target = _real_control(body.get("target"))
     status, no_field = _one_of(body, "status", STATUSES), body.get("no_field") is True
-    return Result(epoch, _name(body, "id"), status, frame, known, target, no_field)
+    unknown = body.get("field_unknown") is True
+    return Result(epoch, _name(body, "id"), status, frame, known, target, no_field, unknown)
 
 
 def _real_control(value: Any) -> Target | None:

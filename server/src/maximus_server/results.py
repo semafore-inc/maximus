@@ -35,18 +35,22 @@ class Results(Stuck):
         over = self.task is None or step.task != self.task.id
         if over and result.status == "denied":  # the person's "no" counts all the same
             self._gate.refuse(step.action, during=self._open, by_person=True, old=1)
+        ran = result.status == "done"
         ended = step.ends(
             result.status,
             self.frames.arrivals,
             self._now(),
             after=result.frame,
             found=result.target,
-            missed=result.no_field and result.status == "done" and needs_a_field(step.action),
+            missed=result.no_field and not result.field_unknown and ran and needs_a_field(step.action),
+            astray=result.field_unknown and ran and step.action.kind == "type",
         )
         if step.id in self._past:
             self._past = {name: past for name, past in self._past.items() if name != step.id}
             return
         self._last_result = self._now()
+        if ended.astray:
+            self._wanted_again |= {ended.id}  # the check looks where the text is
         self._take_in(ended, result.reason)
         self._expect_results()
 
