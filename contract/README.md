@@ -534,7 +534,7 @@ void maximus_core_free(maximus_core *core);
 | `perform` | `id`, `action`. Carry it out now. For `open_app`, `action` also has `bundle` when it is known: open exactly that app |
 | `draw`, `clear` | `action`, or `ids` |
 | `release_all` | none. Let go of every key and button, and abandon the action being carried out, including the rest of a long `type`. Then report `performed` with `ok` false |
-| `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs. Optional `not_as_requested`: why a step with `requested` still asks. See [Messages that were asked for](#messages-that-were-asked-for) |
+| `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs, and `card`: what the person reads, see [Approvals](#approvals). Optional `not_as_requested`: why a step with `requested` still asks. See [Messages that were asked for](#messages-that-were-asked-for) |
 | `approval_hide` | `approval` |
 | `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused`, `offline` or `failed`, and `text` |
 | `capture` | `on`. With `on` true also `view`: `live` or `request`, and what to show while it is on: `text`, and `to` if the app named the place. With `view` `live` also `rate`. `names` true, only while the app should read the [names of the controls](#names-of-the-controls). Optional `why`, only if the person chose `live` and it does not run: `offline`, `not_ready`, `unsupported`, `paused`, `unavailable` or `silent`. With `on` false, `text` then says why nothing is sent. `not_ready` lasts until the server sent `maximus.ready` and the app sent both fields of `screen`. The effect comes again when any of these changes, also with the same `on` |
@@ -738,7 +738,7 @@ the latest `check_target`.
 | | `own` | True when the control belongs to Maximus |
 | | `incomplete` | True when the app could not read the window to its end. The approval then says so |
 | | `window` | The window's title |
-| | `around` | What is right around the control, as a list like `context`: for a message field, the bar with the field, its buttons and the files that go out with it. It is the largest group around the control with at most 300 parts that is no window, page, list or scroll area. Send it whenever that part was read to its end, also with `incomplete`. An empty list and a missing one are different things: empty means that the part was read and nothing is there, missing that it was not read to its end or that there is no such group. The core uses it only for [messages that were asked for](#messages-that-were-asked-for) and to find text that Maximus typed, and never shows or sends it |
+| | `around` | What is right around the control, as a list like `context`: for a message field, the bar with the field, its buttons and the files that go out with it. It is the largest group around the control with at most 300 parts that is no window, page, list or scroll area. Send it whenever that part was read to its end, also with `incomplete`. An empty list and a missing one are different things: empty means that the part was read and nothing is there, missing that it was not read to its end or that there is no such group. The core uses it for [messages that were asked for](#messages-that-were-asked-for) to find text that Maximus typed, and for the message and the files that the `card` names. It never sends it |
 | | `front` | The bundle identifier of the app in front at that look. Left out if it is not known, or if it is Maximus. See [Another app in front](#another-app-in-front) |
 | | `browser_ui` | True only when the control is part of the browser's own bar, outside the page's content and not in a panel or a dialog that opens from it. With it, the core also looks at the address before Return opens it. The name of the field does not matter, so it works in every language |
 | | `value` | What the control holds now. An address bar and a launcher such as Spotlight need it, or Return there asks |
@@ -757,7 +757,12 @@ the latest `check_target`.
 - A control that was found without `secure` counts as secure, except a row, a tab, a cell or an icon of the Dock. Such a one
   cannot hide what is typed. If it has no name either, every step on it asks.
 - A click on the Dock beside its icons does nothing, so it ends as `stale` with `target_changed`.
-- Show every entry of `details` in an approval. If anything it was based on changes while it is showing, send
+- Show the `card` of an approval: its `sentence`, such as `Send “Hi” to Mom in WhatsApp?`, and its `lines`, at most three pairs of
+  `name` and `value`. It names whatever goes out, to whom and for how much, and says what is not certain. It is part of what the
+  `digest` covers. Its `about` stays the same as long as the question is about the same, also in what the words had to cut. If a
+  question comes back with the same `about`, the app need not make the person look again. Every entry of `details` has to be within
+  reach as well, such as behind a button, but nobody has to open them before a yes. If anything it was based on changes while it is
+  showing, send
   `target_checked` again, with the number of the latest look, and the core replaces it.
 - `context` may hold 200 entries, and together with `value` 200,000 characters. With more, a consequential action is
   `refused`, because nobody could review it. An event longer than 4 MiB is ignored, so leave out a `value` that long.

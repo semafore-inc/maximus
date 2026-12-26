@@ -6,6 +6,8 @@ import SwiftUI
 public struct BarView: View {
     @Bindable var model: AppModel
     @FocusState private var isTyping: Bool
+    /// The question whose details are open. It stays so if the question goes away and comes back.
+    @State private var openDetails: String?
     @Environment(\.textScale) private var scale
     @Environment(\.accessibilityReduceMotion) private var calm
 
@@ -22,13 +24,15 @@ public struct BarView: View {
                 statusRow
                 if session.looking.isSentence { SendingRow(model: model).padding(.horizontal, 9).padding(.bottom, 5) }
                 if let approval = session.approval {
+                    let words = "\(approval.summary)\n\(approval.lines)"
                     Divider()
                     ApprovalCard(
                         approval: approval, changed: session.approvalChanged, canSayYes: session.canSayYes,
-                        // Someone writing to Maximus may press Command and Return to send it. That is not a yes.
-                        keysAnswer: model.fieldText.isEmpty, focusRequests: model.reviewRequests
+                        // Someone writing to Maximus may press Return to send it. That is not a yes.
+                        keysAnswer: model.fieldText.isEmpty, showsDetails: openDetails == words, onDetails: { openDetails = $0 ? words : nil }
                     ) { session.answer(approval, yes: $0) }
-                        .id(approval.digest)
+                        // Another question starts with its details closed.
+                        .id(words)
                 }
             }
             .panelShape()
@@ -51,9 +55,11 @@ public struct BarView: View {
         .frame(width: 400 * scale)
         .padding(10)
         .onChange(of: model.fieldRequests) { isTyping = true }
+        // Return and Escape in the empty field answer the question.
+        .onChange(of: model.reviewRequests) { isTyping = true }
         .onChange(of: words.state) { _, state in announce(state == "Working" ? state : "\(state). \(words.headline)") }
         .onChange(of: session.approval) { old, new in
-            if let new, old != nil || session.approvalChanged { announce("This changed. \(new.summary)") }
+            if let new, new != old, session.approvalChanged { announce("This changed. \(new.summary)") }
         }
         .onChange(of: session.problem) { _, problem in announce(problem ?? "") }
         .onChange(of: model.missing) { _, missing in announce(missing?.words(for: model.permissions.appName) ?? "") }
@@ -95,7 +101,8 @@ public struct BarView: View {
             TextField("Ask Maximus", text: $model.fieldText, prompt: Text(showsHeadline ? "" : "Type to Maximus"))
                 .textFieldStyle(.plain)
                 .focused($isTyping)
-                .onSubmit { model.submitField() }
+                // A key that is still held down was meant for whatever was there before.
+                .onSubmit { if NSApp?.currentEvent.map({ $0.type == .keyDown && $0.isARepeat }) != true { model.submitField() } }
                 .accessibilityLabel("Ask Maximus")
                 .accessibilityHint(words.headline)
             if showsHeadline, model.fieldText.isEmpty {
@@ -308,71 +315,82 @@ struct TightLabel: LabelStyle {
     }
 }
 
-/// What will happen, in full, and two ordinary buttons. There is no countdown. Maximus cannot press either one: the
+/// What will happen, in one sentence, and two ordinary buttons. There is no countdown. Maximus cannot press either one: the
 /// core refuses its own windows, the input layer checks again, and the window drops events with Maximus's mark.
 public struct ApprovalCard: View {
     let approval: Approval
     let changed: Bool
     let canSayYes: Bool
     let keysAnswer: Bool
-    let focusRequests: Int
+    let onDetails: (Bool) -> Void
     let answer: (Bool) -> Void
-    /// A long message has to be seen to its end before a yes counts.
-    @State private var sawEnd = false
-    /// For tests.
-    var onEnd: () -> Void = {}
-    @FocusState private var onNo: Bool
+    /// Everything that was read of the window. Nobody needs it for an answer.
+    @State private var showsDetails: Bool
     @Environment(\.textScale) private var scale
+    @Environment(\.controlActiveState) private var activity
 
     public init(
-        approval: Approval, changed: Bool = false, canSayYes: Bool = true, keysAnswer: Bool = true, focusRequests: Int = 0,
-        answer: @escaping (Bool) -> Void
+        approval: Approval, changed: Bool = false, canSayYes: Bool = true, keysAnswer: Bool = true,
+        showsDetails: Bool = false, onDetails: @escaping (Bool) -> Void = { _ in }, answer: @escaping (Bool) -> Void
     ) {
         self.approval = approval
         self.changed = changed
         self.canSayYes = canSayYes
         self.keysAnswer = keysAnswer
-        self.focusRequests = focusRequests
+        _showsDetails = State(initialValue: showsDetails)
+        self.onDetails = onDetails
         self.answer = answer
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(approval.summary).sized(14, .semibold).fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
             if changed {
-                Label("This changed. Please read it again.", systemImage: "exclamationmark.arrow.circlepath")
+                Label("This changed. Please look again.", systemImage: "exclamationmark.arrow.circlepath")
                     .sized(12, .semibold).labelStyle(TightLabel())
             }
-            details
+            if !approval.lines.isEmpty { lines }
             HStack(spacing: 8) {
-                Button("No, don't") { answer(false) }
-                    .buttonStyle(PillButton(kind: .dark)).focused($onNo)
-                    .keyboardShortcut(keysAnswer ? KeyboardShortcut(.delete, modifiers: .command) : nil)
-                    .help("Command and Delete")
-                Button("Yes, go ahead") { answer(true) }.buttonStyle(PillButton())
-                    .keyboardShortcut(keysAnswer ? KeyboardShortcut(.return, modifiers: .command) : nil)
-                    .help("Command and Return")
-                    .disabled(!canSayYes || !sawEnd).opacity(canSayYes && sawEnd ? 1 : 0.5)
+                Button("Yes") { answer(true) }.buttonStyle(PillButton(kind: .hot))
+                    .keyboardShortcut(keysAnswer ? KeyboardShortcut(.return, modifiers: []) : nil)
+                    .help("Return").accessibilityLabel("Yes, go ahead")
+                    .disabled(!canSayYes)
+                // Escape is counted for the whole app in one place, and says no as well.
+                Button("No") { answer(false) }.buttonStyle(PillButton(kind: .dark))
+                    .help("Escape").accessibilityLabel("No, don't")
+                // Without the keyboard, Return would go to the app that Maximus works in.
+                if keysAnswer, activity == .key { Text("Return is yes, Escape is no").sized(11).foregroundStyle(Look.quiet) }
                 Spacer(minLength: 0)
+                Button {
+                    showsDetails.toggle()
+                    onDetails(showsDetails)
+                } label: {
+                    Label("Details", systemImage: showsDetails ? "chevron.up" : "chevron.down").labelStyle(TightLabel())
+                        .sized(11).foregroundStyle(Look.quiet).contentShape(.rect)
+                }
+                .buttonStyle(.plain).keyboardShortcut(keysAnswer ? KeyboardShortcut("i") : nil)
+                .help("All that Maximus read of the window. Command and I")
+                .accessibilityValue(showsDetails ? "Open" : "Closed")
             }
-            Label(
-                keysAnswer ? "No time limit. Yes is ⌘ Return, no is ⌘ Delete." : "No time limit. The keys work once the field above is empty.",
-                systemImage: "clock"
-            )
-            .sized(11).foregroundStyle(Look.quiet).labelStyle(TightLabel())
+            if showsDetails { details }
         }
         .padding(11)
-        .onChange(of: focusRequests) { onNo = true }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Maximus asks: \(approval.summary)")
     }
 
+    private var lines: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(approval.lines.enumerated()), id: \.offset) { _, line in
+                Text("\(Text(line.name).foregroundStyle(Look.quiet))  \(line.value)").lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .sized(12)
+    }
+
     private var details: some View {
-        PartsView(count: approval.parts.count, height: 220 * scale, name: "the question", hasKeys: keysAnswer) {
-            sawEnd = true
-            onEnd()
-        } content: { part in
+        PartsView(count: approval.parts.count, height: 220 * scale, name: "the details", hasKeys: keysAnswer) { part in
             Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 4) {
                 ForEach(Array(approval.parts[part].enumerated()), id: \.offset) { _, row in
                     GridRow {

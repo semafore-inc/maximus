@@ -328,7 +328,7 @@ fn is_currency(c: char) -> bool {
 }
 
 /// An amount of money, such as `Pay $20` or `5 USD`. A button with only a price buys. Putting something in a cart does not.
-fn names_a_price(label: &str) -> bool {
+pub(crate) fn names_a_price(label: &str) -> bool {
     let words = text::words(label);
     let has_number = label.chars().any(|c| c.is_ascii_digit());
     let has_currency = label.chars().any(is_currency) || words.iter().any(|w| listed(CURRENCY_CODES, w));

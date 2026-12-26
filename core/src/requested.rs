@@ -98,9 +98,6 @@ impl Requested {
         if !(names_them || is_message) || field.iter().any(|name| has_word(name, "caption")) {
             return false;
         }
-        let is_recipient = |name: &str| {
-            matches!(text::words(name).join(" ").as_str(), "to" | "recipient" | "recipients" | "an" | "à" | "para")
-        };
         let is_this = |name: &str| text::words(name) == text::words(&self.to);
         let mut addressed = entries(seen).filter(|(name, _)| is_recipient(name)).peekable();
         if addressed.peek().is_some() {
@@ -112,12 +109,10 @@ impl Requested {
 
     /// `Type a message to Mom`, and not `Type a message to Mom and Dad`.
     fn names(&self, field: &str) -> bool {
-        const BEFORE: &str = "type write send enter a new message messages text to with chat reply imessage
-            nachricht an schreibe eine mensaje para escribe un mensagem escreva uma message pour écrire à";
         let (words, to) = (text::words(field), text::words(&self.to));
-        words.strip_suffix(to.as_slice()).is_some_and(|before| {
-            !before.is_empty() && before.iter().all(|word| BEFORE.split_whitespace().any(|known| known == word))
-        })
+        words
+            .strip_suffix(to.as_slice())
+            .is_some_and(|before| !before.is_empty() && before.iter().all(|word| comes_before_a_name(word)))
     }
 }
 
@@ -130,18 +125,30 @@ fn entries(seen: &Observed) -> impl Iterator<Item = &(String, String)> {
     seen.context.iter().chain(&seen.around).flatten()
 }
 
-fn is_a_chat(seen: &Observed) -> bool {
+pub(crate) fn is_a_chat(seen: &Observed) -> bool {
     let is_page = apps::is_browser(&seen.at) && !seen.browser_ui;
     apps::is_messenger(&seen.at) || (is_page && seen.window.as_deref().is_some_and(apps::is_messenger_page))
 }
 
+/// In the name of a message field, such as `Type a message to Mom`.
+pub(crate) fn comes_before_a_name(word: &str) -> bool {
+    const BEFORE: &str = "type write send enter a new message messages text to with chat reply imessage
+        nachricht an schreibe eine mensaje para escribe un mensagem escreva uma message pour écrire à";
+    BEFORE.split_whitespace().any(|known| known == word)
+}
+
+/// A line for whom a message goes to.
+pub(crate) fn is_recipient(name: &str) -> bool {
+    matches!(text::words(name).join(" ").as_str(), "to" | "recipient" | "recipients" | "an" | "à" | "para")
+}
+
 /// Something besides the words goes out as well.
-fn names_a_file(name: &str) -> bool {
+pub(crate) fn names_a_file(name: &str) -> bool {
     text::words(name).iter().any(|w| matches!(w.as_str(), "file" | "files" | "attachment" | "attachments" | "attached"))
 }
 
 /// A button that sends a message and says nothing else, such as an amount.
-fn only_sends(place: &Place) -> bool {
+pub(crate) fn only_sends(place: &Place) -> bool {
     const SEND: &str = "send senden absenden envoyer enviar invia inviare verzenden versturen skicka wyślij отправить
         надіслати gönder kirim gửi 送信 发送 發送 보내기 전송";
     const WITH_IT: &str = "message now text enter return nachricht";
