@@ -31,7 +31,7 @@ import SwiftUI
     override init() {
         let keyboard = KeyboardKeeper()
         self.keyboard = keyboard
-        if !isDemo { Updates.takeSignIns() }
+        Updates.takeSignIns()
         model = AppModel(
             store: SavedSettings(), permissions: SystemPermissions(), clock: SystemClock(), canConnect: Self.canConnect, tokens: KeychainTokens(),
             account: HostedService.shipped().map { Account(service: $0, keys: KeychainKeys(for: $0), page: SystemPage()) },
@@ -97,7 +97,7 @@ import SwiftUI
 
     func applicationWillTerminate(_ notification: Notification) {
         model.quit()
-        if !options.isDemoRun { updates.quit() }
+        updates.quit()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
