@@ -159,6 +159,9 @@ Messages between the server and the device follow the [contract](../contract/REA
   keys in one answer are on purpose. If a click shows nothing close to it, it goes out again only after 3 seconds or once
   the check has seen its effect. After two without an effect the model has to look, and then the person is asked. A key
   has no place, so any change counts until the check has looked. For a step that sends, the device asks each time.
+- **After a step that was not sent again, the model gets a picture.** It may write steps again that are still under way.
+  Then it is asked only once a picture shows the last of them, or after 3 seconds if nothing changes. Without that it
+  takes them for failed and undoes them. New words do not wait for this.
 - **A message says whose wish it is.** The step that sends it carries the recipient and the text (`requested`), but only
   if both stand in one sentence of the person. The device then need not ask. A name or a text that only the screen or the
   model knows is never passed on like that. **This is off** unless `MAXIMUS_DIRECT_MESSAGES=yes` is set.
