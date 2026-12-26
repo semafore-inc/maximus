@@ -265,8 +265,8 @@ Messages between the server and the device follow the [contract](../contract/REA
   it. The gain has not been measured on a GPU yet.
 - **The conversation stays short.** Everything in it costs time with each question. After three earlier pictures a
   shorter one begins, with what was done so far in words, what the model wrote down with `remember`, and the newest
-  picture. With `MAXIMUS_READ_AHEAD=yes` old text costs
-  little, so it may hold up to 12 pictures.
+  picture. `MAXIMUS_KEEP_PICTURES` sets another number, from 1 to 8. With `MAXIMUS_READ_AHEAD=yes` old text costs
+  little, so it may hold up to 12 pictures, and that setting changes nothing.
 - **An empty answer is a fault, not "done" and not "wait".** The model is asked again, and after three faults in a row the
   person is told.
 - **A model that hangs does not hold up the person.** If it has not answered at all for 8 seconds, new words end the wait,

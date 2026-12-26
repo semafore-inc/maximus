@@ -18,6 +18,7 @@ from types import MappingProxyType
 from typing import Any
 
 from maximus_server.models import ActionModel, ModelError
+from maximus_server.runtime import Options
 from maximus_server.testing.virtual import run_virtual
 
 from . import points, setup
@@ -58,6 +59,8 @@ class Plan:
     second: str = ""  #: A second model for what matters, and how it gives places.
     second_places: str = "thousandths"
     places: str = ""  #: How the model gives places. Empty: whichever hits more.
+    #: As in the server's options, for the cases. ``None``: as the server does without a setting.
+    keep_pictures: int | None = None
 
     def wanted(self) -> set[tuple[str, str]]:
         """What has to be in the results when everything was played."""
@@ -76,6 +79,7 @@ class Plan:
             **({"names": self.names} if self.names else {}),
             **({"second": self.second} if self.second else {}),
             **({"places": self.places} if self.places else {}),
+            **({"keep_pictures": self.keep_pictures} if self.keep_pictures is not None else {}),
         }  # fmt: skip
 
 
@@ -146,9 +150,13 @@ def _pointing(manner: Manner, plan: Plan) -> Iterator[_Job]:
 
 
 def _playing(manner: Manner, plan: Plan) -> Iterator[_Job]:
+    options = None if plan.keep_pictures is None else Options(keep_pictures=plan.keep_pictures)
+
     def case(shown: Case, look: int, model: ActionModel) -> object:
         return run_virtual(
-            try_case(shown, lambda c, frames, _: knowing(model, c.app, frames, plan.names), look, run=MARK)
+            try_case(
+                shown, lambda c, frames, _: knowing(model, c.app, frames, plan.names), look, options, run=MARK
+            )
         )
 
     def check(asked: Check, look: int, model: ActionModel) -> object:

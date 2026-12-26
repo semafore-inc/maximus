@@ -178,6 +178,8 @@ def _is_service(url: str) -> bool:
 
 #: The longest watch that can be set, in minutes. Each one keeps a request open.
 MOST_MINUTES = 24 * 60
+#: The most earlier pictures that can be kept. One question may add a few more.
+MOST_PICTURES = 8
 
 
 @dataclass(frozen=True)
@@ -196,6 +198,7 @@ class Settings:
     watch_minutes: int = 30  #: How long a request may wait for something on the screen. 0: not at all.
     direct_messages: bool = False  #: See :attr:`maximus_server.runtime.Options.direct_messages`.
     hosted: Hosted | None = None  #: Set if the model runs at a service.
+    keep_pictures: int = 3  #: See :attr:`maximus_server.runtime.Options.keep_pictures`.
 
     @property
     def pictures_go_to(self) -> str | None:
@@ -236,9 +239,8 @@ class Settings:
             raise BadSettings("MAXIMUS_CHECK_MODEL_URL needs MAXIMUS_CHECK_MODEL")
         read_ahead = _yes_or_no(env, "MAXIMUS_READ_AHEAD")
         direct = _yes_or_no(env, "MAXIMUS_DIRECT_MESSAGES")
-        minutes = get("MAXIMUS_WATCH_MINUTES") or "30"
-        if not (minutes.isascii() and minutes.isdigit() and int(minutes[:5]) <= MOST_MINUTES):
-            raise BadSettings(f"MAXIMUS_WATCH_MINUTES must be a whole number from 0 to {MOST_MINUTES}")
+        minutes = _whole(env, "MAXIMUS_WATCH_MINUTES", 30, 0, MOST_MINUTES)
+        keep = _whole(env, "MAXIMUS_KEEP_PICTURES", 3, 1, MOST_PICTURES)
         return cls(
             model,
             url,
@@ -249,10 +251,19 @@ class Settings:
             file,
             check_file,
             read_ahead,
-            int(minutes),
+            minutes,
             direct,
             hosted,
+            keep,
         )
+
+
+def _whole(env: Mapping[str, str], name: str, usual: int, least: int, most: int) -> int:
+    """A whole number between two others."""
+    text = env.get(name, "").strip() or str(usual)
+    if not (text.isascii() and text.isdigit() and len(text) <= 5 and least <= int(text) <= most):
+        raise BadSettings(f"{name} must be a whole number from {least} to {most}")
+    return int(text)
 
 
 def _yes_or_no(env: Mapping[str, str], name: str) -> bool:

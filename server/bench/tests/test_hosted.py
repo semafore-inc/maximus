@@ -336,6 +336,19 @@ def test_a_good_model_gets_everything_right_whatever_places_it_gives(tmp_path, k
     assert "spent" not in content
 
 
+def test_a_plan_can_begin_a_shorter_conversation_later(tmp_path, known):
+    cases = tuple(c for c in FULL if c.name == "no_the_other_one")
+    shortened = {}
+    for keep in (None, 1, 8):
+        made = Made(known=known)
+        plan = little(cases=cases, checks=(), targets=(), live=(), places="thousandths", keep_pictures=keep)
+        play(tmp_path / str(keep), made, plan)
+        shortened[keep] = sum("What happened earlier" in json.dumps(body) for body in made.asked)
+        assert plan.described().get("keep_pictures") == keep  # so that nobody compares the two by mistake
+    assert shortened[1] > shortened[8] == 0
+    assert little().described() == little(keep_pictures=None).described()
+
+
 def test_a_run_that_stopped_goes_on_and_blames_no_model(tmp_path, known, capsys):
     made = Made(known=known)
     made.faults = [None] * 20 + [httpx.Response(402)]

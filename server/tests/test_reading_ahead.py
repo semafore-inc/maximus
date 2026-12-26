@@ -319,6 +319,15 @@ def test_how_long_to_watch_can_be_set_from_outside():
             Settings.from_env({**env, "MAXIMUS_WATCH_MINUTES": wrong})
 
 
+def test_how_many_pictures_are_kept_can_be_set_from_outside():
+    env = {"MAXIMUS_MODEL": "x", "MAXIMUS_MODEL_URL": "http://127.0.0.1:1/v1"}
+    assert Settings.from_env(env).keep_pictures == Options().keep_pictures == 3
+    assert Settings.from_env({**env, "MAXIMUS_KEEP_PICTURES": "8"}).keep_pictures == 8
+    for wrong in ("0", "-1", "9", "1.5", "many", "9" * 400, "²"):
+        with pytest.raises(BadSettings, match="MAXIMUS_KEEP_PICTURES"):
+            Settings.from_env({**env, "MAXIMUS_KEEP_PICTURES": wrong})
+
+
 def test_it_has_to_be_switched_on_from_outside():
     env = {"MAXIMUS_MODEL": "x", "MAXIMUS_MODEL_URL": "http://127.0.0.1:1/v1"}
     assert Settings.from_env(env).read_ahead is False

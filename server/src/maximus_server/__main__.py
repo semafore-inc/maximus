@@ -106,6 +106,7 @@ def agent_from(settings: Settings, speech: SpeechSource | None = None) -> Maximu
         watch=settings.watch_minutes * 60.0,
         watch_quick=QUICK_LOOKS,
         direct_messages=settings.direct_messages,
+        keep_pictures=settings.keep_pictures,
     )
     if settings.hosted is not None:
         options = sparing(options)
