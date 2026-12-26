@@ -169,12 +169,13 @@ Messages between the server and the device follow the [contract](../contract/REA
   if both stand in one sentence of the person. The device then need not ask. A name or a text that only the screen or the
   model knows is never passed on like that. **This is off** unless `MAXIMUS_DIRECT_MESSAGES=yes` is set.
 - **A message goes out once, if the model says that it is one.** It is told to only with `MAXIMUS_DIRECT_MESSAGES=yes`.
-  Without it, a step that sends is one like any other here, and the device asks each time. With it: after it went out,
-  or a "no", it is not proposed again by any button or key, also not with another case or punctuation, until the person
-  asks for it once more: with "again" and the name of the recipient, with recipient and text, or with a yes to that
-  question. "Did it work?" or an "again" about something else is no such request. If nobody knows whether it went out,
-  a picture without it is no proof. It is free again only if the device says that the step did not run, or if it ran
-  and the check sees that it did not work. All this holds for later requests too.
+  Without it, a step that sends is one like any other here, and the device asks each time. A "no" to that step counts
+  as for any other. With it: after it went out, or a "no", it is not proposed again by any button or key, also not with
+  another case or punctuation, until the person asks for it once more: with "again" and the name of the recipient, with
+  recipient and text, or with a yes to that question. "Did it work?" or an "again" about something else is no such
+  request. If nobody knows whether it went out, a picture without it is no proof. It is free again only if the device
+  says that the step did not run, or if it ran and the check sees that it did not work. All this holds for later
+  requests too.
 - **The model hears what is really there.** If a name or a place did not fit, it hears the real name of the control, as
   quoted text and at most 80 characters of it. It also hears if a step ran but hit something else, or if a text had no
   field to go to.
