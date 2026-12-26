@@ -136,7 +136,7 @@ class Watcher(Reader):
 
     @property
     def _decide(self) -> str:
-        return DECIDE if self._prompt != ACTION_PROMPT else super()._decide
+        return DECIDE if self._rules != ACTION_PROMPT else super()._decide
 
     # ---- when to look --------------------------------------------------------------------------
 
@@ -277,6 +277,7 @@ class Watcher(Reader):
             said = Conversation(self.conversation.messages[kept:]).without_pictures()
             self.conversation = Conversation((*look.talk.messages, *said.messages))
             self._look_later(self._watch)
+        self._tell_rules()  # the conversation from before the look can hold older ones
 
     async def _model_failed(self, error: ModelError, publish: Publish) -> None:
         watch = self._watch
@@ -301,14 +302,10 @@ class Watcher(Reader):
         super().view(view)
         if view.view != m.OFF:
             live = view.view == m.LIVE and self.options.watch > 0
-            self._use_prompt(ACTION_PROMPT + LIVE_RULE if live else ACTION_PROMPT)
+            self._rules = ACTION_PROMPT + LIVE_RULE if live else ACTION_PROMPT
+            self._tell_rules()
         if view.view == m.REQUEST and self._watch is not None:
             self._give_up(NO_LIVE_VIEW, self.runtime.publish, about_step=False)
-
-    def _use_prompt(self, prompt: str) -> None:
-        if prompt != self._prompt:
-            self._prompt = prompt
-            self.conversation = self.conversation.with_system(prompt)
 
 
 def _came_of(turn: Turn) -> bool:
