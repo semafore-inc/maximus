@@ -23,16 +23,6 @@ without() {
     return 1
 }
 
-download() {  # an address, the name of the file, and its SHA-256. What was cut off goes on where it stopped
-    curl -fL --progress-bar --retry 3 -C - -o "$folder/$2.part" "$1" || return 1
-    if ! echo "$3  $folder/$2.part" | shasum -a 256 -c - > /dev/null 2>&1; then
-        rm -f "$folder/$2.part"
-        echo "$2 is not the file that its maker published" >&2
-        return 1
-    fi
-    mv "$folder/$2.part" "$folder/$2"
-}
-
 model() {
     [ "$(uname -s) $(uname -m)" = "Darwin arm64" ] || without "it needs a Mac with Apple silicon" || return 1
     mkdir -p "$folder"

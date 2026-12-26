@@ -9,15 +9,15 @@ import struct
 import pytest
 import semafore as sf
 from semafore.client import connect_agent
+from test_live_speech import needs_live
 
-from maximus_server import door, guests, newer
+from maximus_server import door, guests
 from maximus_server import messages as m
 from maximus_server.app import build_agent
 from maximus_server.demo import demo_model
 from maximus_server.settings import Door
 from maximus_server.speech import FinishedSpeech, LiveSpeech
 
-needs_live = pytest.mark.skipif(not newer.HAS_LIVE_SPEECH, reason="semafore has no live speech")
 TOKEN = "correct-horse-battery-staple"
 FEATURES = ("text.control", "app.events")
 HELLO = {"v": 1, "epoch": 1}
