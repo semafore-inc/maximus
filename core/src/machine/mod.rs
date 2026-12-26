@@ -22,6 +22,7 @@ use self::names::Names;
 use crate::action::Action;
 use crate::approval::Approval;
 use crate::effect::{self, BarState, Pictures, View};
+use crate::requested::Requested;
 use crate::settings::Settings;
 
 /// Waiting input actions. More than this means the server is not looking at what it does.
@@ -29,11 +30,15 @@ const MAX_WAITING: usize = 64;
 /// Action names remembered for "at most once". When they are used up, new actions are refused.
 const MAX_NAMES: usize = 200_000;
 const MAX_DISPLAYS: usize = 64;
+/// Pictures of which the core still knows the app in front. That is several minutes.
+const MAX_PICTURED: usize = 2_000;
 const MAX_PAST_TASKS: usize = 256;
 const MAX_UNSENT: usize = 1_000;
 const MAX_UNCERTAIN: usize = 64;
 /// Steps the person said no to, remembered while they have not asked for something again.
 const MAX_DENIED: usize = 64;
+/// So many messages go out for one request without a question.
+const MAX_SENT: usize = 5;
 /// Two Escapes this close together mean Stop.
 const ESCAPE_WINDOW_MS: u64 = 1_000;
 /// How long the app may take to read a control.
@@ -88,6 +93,8 @@ struct Item {
     stage: Stage,
     /// The digest the person said yes to. It is used up by the next check, whatever that finds.
     approved: Option<String>,
+    /// The app that was in front in the picture it is based on, if that is known.
+    pictured: Option<String>,
     /// The last question about it. Once there is one, it runs only with a yes.
     asked: Option<Approval>,
 }
@@ -131,6 +138,10 @@ pub struct Core {
 
     /// The newest picture of each display.
     frames: BTreeMap<u64, u64>,
+    /// The app in front in each of the last pictures, by picture and display.
+    pictured: BTreeMap<(u64, u64), String>,
+    /// The app that a step opened last, and the newest picture at that time. Later steps may have been planned with it.
+    opened: Option<(String, u64)>,
     /// After a lost connection, the first new picture of each display. Older ones no longer count.
     looked_again: Option<BTreeMap<u64, u64>>,
 
@@ -149,6 +160,10 @@ pub struct Core {
 
     /// The request was lost with the connection, and the person has to repeat it.
     ask_again: bool,
+    /// All words that the person typed for the open requests. Nothing once they spoke, because the core hears no words.
+    said: Option<Vec<String>>,
+    /// The messages that went out without a question, and the newest request at that time.
+    went_out: Vec<(u64, Requested)>,
     /// How long the server has said nothing while it should have.
     silent_ms: u64,
     /// It was silent for too long, and has not answered anything newer since.
@@ -201,6 +216,8 @@ impl Core {
             pointer: None,
             reply: String::new(),
             frames: BTreeMap::new(),
+            pictured: BTreeMap::new(),
+            opened: None,
             looked_again: None,
             names: BTreeMap::new(),
             name_limit: MAX_NAMES,
@@ -211,6 +228,8 @@ impl Core {
             uncertain: VecDeque::new(),
             denied: VecDeque::new(),
             ask_again: false,
+            said: None,
+            went_out: Vec::new(),
             silent_ms: 0,
             unreachable: false,
             live: Live::default(),

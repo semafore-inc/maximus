@@ -71,6 +71,40 @@ struct AccessibilityTests {
         #expect(Element(FakeNode("AXButton")).label.isEmpty)
     }
 
+    /// A field can be called "smart search field" and show "Search or enter website name".
+    @Test func everyNameOfAControlIsRead() {
+        let title = Element(FakeNode("AXStaticText", [kAXValueAttribute: "Where to"]))
+        let field = FakeNode(
+            "AXTextField",
+            [
+                kAXTitleAttribute: " ", kAXDescriptionAttribute: "smart search field", kAXTitleUIElementAttribute: title,
+                kAXPlaceholderValueAttribute: "Search or enter website name", kAXHelpAttribute: "Goes to a page", kAXValueAttribute: "my words",
+            ])
+        #expect(Element(field).label == "smart search field")
+        #expect(Element(field).otherNames == ["Where to", "Search or enter website name", "Goes to a page"], "never what it holds")
+        #expect(Element(field).place.names == Element(field).otherNames, "the core gets them")
+
+        let button = FakeNode("AXButton", [kAXTitleAttribute: "Next", kAXDescriptionAttribute: "Next", kAXHelpAttribute: "Send to all"])
+        tree(button, [FakeNode("AXImage"), FakeNode("AXStaticText", [kAXValueAttribute: "Pay"])])
+        #expect(Element(button).otherNames == ["Pay", "Send to all"], "each one once")
+
+        let words = FakeNode("AXStaticText", [kAXDescriptionAttribute: "Next", kAXValueAttribute: String(repeating: "a", count: 9_000)])
+        #expect(Element(words).otherNames.map(\.count) == [2_000], "the core turns down a control with a longer one")
+        #expect(Element(FakeNode("AXButton", [kAXHelpAttribute: "Opens a list"])).otherNames.isEmpty, "that is its main name")
+        #expect(Element(FakeNode("AXButton")).otherNames.isEmpty)
+    }
+
+    /// Some apps never answer for one of them. As before, a control with a name can be used all the same.
+    @Test func anExtraNameThatDoesNotAnswerIsLeftOut() {
+        let button = FakeNode("AXButton", [kAXTitleAttribute: "Bold", kAXHelpAttribute: "Makes words bold"])
+        button.silent = [kAXPlaceholderValueAttribute, kAXTitleUIElementAttribute, kAXDescriptionAttribute, kAXChildrenAttribute]
+        #expect(Element(button).place.label == "Bold" && Element(button).place.secure == false)
+        #expect(Element(button).otherNames == ["Makes words bold"])
+        // The main name is another matter.
+        button.silent = [kAXTitleAttribute]
+        #expect(Element(button).place.secure == nil)
+    }
+
     @Test func passwordsAreNeverRead() {
         let field = FakeNode("AXTextField", [kAXSubroleAttribute: "AXSecureTextField", kAXValueAttribute: "hunter2"])
         let hidden = AccessibilityReader.reading(of: Element(field), isFocus: true)
@@ -143,6 +177,64 @@ struct AccessibilityTests {
         #expect(WindowReader.context(Element(mail.window), within: 0) == nil, "it takes too long")
         let crowded = self.mail([text("Subject", "Spring")] + (0...WindowReader.mostParts).map { _ in FakeNode("AXGroup") })
         #expect(AccessibilityReader.reading(of: crowded.send, isFocus: false).isIncomplete, "too much to read")
+    }
+
+    /// A long chat, and below it the bar with the message, its buttons and what goes out with it.
+    private func chat(_ messages: Int, bar: [FakeNode]) -> (window: FakeNode, field: FakeNode, send: FakeNode) {
+        let window = FakeNode("AXWindow", [kAXTitleAttribute: "Chat"])
+        let (page, history, row, frame) = (FakeNode("AXWebArea"), FakeNode("AXGroup"), FakeNode("AXGroup"), FakeNode("AXGroup"))
+        let field = text("Type a message to Mom", "Hi", role: "AXTextArea")
+        let send = FakeNode("AXButton", [kAXTitleAttribute: "Send"])
+        tree(frame, [field], window: window)
+        tree(row, [frame, send] + bar, window: window)
+        tree(history, (0..<messages).map { FakeNode("AXStaticText", [kAXValueAttribute: "old\($0).pdf"]) }, window: window)
+        let main = FakeNode("AXGroup")
+        tree(main, [history, row], window: window)
+        tree(page, [main], window: window)
+        tree(window, [page], window: window)
+        return (window, field, send)
+    }
+
+    @Test func onlyWhatIsAroundAMessageCounts() throws {
+        let file = FakeNode("AXStaticText", [kAXValueAttribute: "taxes.pdf"])
+        for (bar, hasFile) in [([], false), ([file], true)] as [([FakeNode], Bool)] {
+            let chat = chat(400, bar: bar)
+            for (control, isFocus) in [(chat.field, true), (chat.send, false)] {
+                let reading = AccessibilityReader.reading(of: Element(control), isFocus: isFocus)
+                let around = try #require(reading.around)
+                #expect(around.contains(Detail("Type a message to Mom", "Hi")))
+                #expect(around.filter { $0.name == "File named here" }.map(\.value) == (hasFile ? ["taxes.pdf"] : []))
+            }
+        }
+    }
+
+    /// The history is short enough here, so it counts as well.
+    @Test func theLargestSmallGroupIsTaken() throws {
+        let chat = chat(3, bar: [])
+        let around = try #require(AccessibilityReader.reading(of: Element(chat.field), isFocus: true).around)
+        #expect(around.contains(Detail("File named here", "old2.pdf")))
+    }
+
+    @Test func whatIsAroundIsMissingIfItIsNotCertain() {
+        // The chat does not answer, and that does not matter. The bar does not, and that does.
+        let slow = chat(400, bar: [])
+        slow.window.silent = [kAXTitleAttribute]
+        let reading = AccessibilityReader.reading(of: Element(slow.field), isFocus: true)
+        #expect(reading.isIncomplete && reading.around != nil)
+        let broken = FakeNode("AXGroup")
+        let chat = chat(400, bar: [broken])
+        broken.silent = [kAXChildrenAttribute]
+        #expect(AccessibilityReader.reading(of: Element(chat.field), isFocus: true).around == nil)
+        // Files and buttons are somewhere else, so the frame around the field proves nothing.
+        let (window, page, frame, field) = (FakeNode("AXWindow"), FakeNode("AXWebArea"), FakeNode("AXGroup"), text("Message", "Hi"))
+        tree(frame, [field], window: window)
+        tree(page, [frame], window: window)
+        tree(window, [page], window: window)
+        #expect(AccessibilityReader.reading(of: Element(field), isFocus: true).around == nil)
+        // A password is not looked around at all.
+        let secret = self.chat(3, bar: [])
+        secret.field.values[kAXSubroleAttribute] = "AXSecureTextField"
+        #expect(AccessibilityReader.reading(of: Element(secret.field), isFocus: true).around == nil)
     }
 
     @Test func everyFailedReadIsSaid() {
@@ -496,6 +588,24 @@ struct AccessibilityTests {
         let node = KnownNode(node: live, known: answers)
         #expect(try node.read(kAXRoleAttribute) as? String == "AXButton" && node.read(kAXValueAttribute) as? String == "live")
         #expect(try node.read(kAXTitleAttribute) == nil && node.id == live.id, "no title is an answer too")
+    }
+
+    /// What macOS answers for the text area of a plain document, such as in TextEdit: an error in place of "no description".
+    @Test func aTextAreaWithoutADescriptionIsAnOpenField() throws {
+        var (failure, none) = (AXError.failure, AXError.attributeUnsupported)
+        let failed = try #require(AXValueCreate(.axError, &failure)), nothing = try #require(AXValueCreate(.axError, &none))
+        let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute]
+        let area = KnownNode(
+            node: FakeNode("AXTextArea"), known: KnownNode.answers(names, ["AXTextArea" as CFString, nothing, nothing, failed]))
+        #expect(Element(area).place.secure == false && Element(area).place.label.isEmpty)
+        // For everything else an error stays an error, above all for what tells a password field.
+        let unclear = KnownNode(
+            node: FakeNode("AXTextArea"), known: KnownNode.answers(names, ["AXTextArea" as CFString, failed, nothing, nothing]))
+        #expect(Element(unclear).place.secure == nil)
+        let secret = KnownNode(
+            node: FakeNode("AXTextField"),
+            known: KnownNode.answers(names, ["AXTextField" as CFString, "AXSecureTextField" as CFString, nothing, failed]))
+        #expect(Element(secret).place.secure == true)
     }
 
     /// A card can be the button itself.

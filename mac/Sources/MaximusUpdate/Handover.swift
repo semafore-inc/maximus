@@ -28,6 +28,8 @@ struct Handover {
 
     private struct Entry {
         let service: String, account: String, label: String, secret: Data
+        /// What some entries say about the secret, for everybody to read.
+        let readable: Data?
 
         var place: [String: Any] {
             [
@@ -35,7 +37,10 @@ struct Handover {
                 kSecAttrAccount as String: account,
             ]
         }
-        var new: [String: Any] { place.merging([kSecAttrLabel as String: label, kSecValueData as String: secret]) { $1 } }
+        var new: [String: Any] {
+            let open = readable.map { [kSecAttrGeneric as String: $0] } ?? [:]
+            return place.merging([kSecAttrLabel as String: label, kSecValueData as String: secret]) { $1 }.merging(open) { $1 }
+        }
     }
 
     /// Only while the app quits for a new version that starts at once. Returns how many entries were passed on.
@@ -145,7 +150,9 @@ struct Handover {
             let secret = item[kSecValueData as String] as? Data, let service = item[kSecAttrService as String] as? String,
             let account = item[kSecAttrAccount as String] as? String
         else { return nil }
-        return Entry(service: service, account: account, label: item[kSecAttrLabel as String] as? String ?? service, secret: secret)
+        return Entry(
+            service: service, account: account, label: item[kSecAttrLabel as String] as? String ?? service, secret: secret,
+            readable: item[kSecAttrGeneric as String] as? Data)
     }
 
     private func within(_ chain: SecKeychain?, _ query: [String: Any]) -> [String: Any] {

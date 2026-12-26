@@ -23,6 +23,7 @@ import Security
             for account in words[4...] {
                 let new = entry(account).merging([
                     kSecValueData as String: Data("secret of \(account)".utf8), kSecAttrLabel as String: "Label of \(account)",
+                    kSecAttrGeneric as String: Data("about \(account)".utf8),
                 ]) { $1 }
                 print(SecItemAdd(new as CFDictionary, nil))
             }
@@ -37,7 +38,8 @@ import Security
                 let status = SecItemCopyMatching(wanted as CFDictionary, &found)
                 let item = found as? [String: Any]
                 let secret = (item?[kSecValueData as String] as? Data).map { String(decoding: $0, as: UTF8.self) }
-                print(status, secret ?? "-", item?[kSecAttrLabel as String] as? String ?? "-")
+                let about = (item?[kSecAttrGeneric as String] as? Data).map { String(decoding: $0, as: UTF8.self) }
+                print(status, secret ?? "-", item?[kSecAttrLabel as String] as? String ?? "-", about ?? "-")
             }
         }
     }

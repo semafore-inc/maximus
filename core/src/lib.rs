@@ -16,6 +16,7 @@ mod ffi;
 mod keys;
 mod machine;
 mod observed;
+mod requested;
 mod safety;
 mod settings;
 mod text;

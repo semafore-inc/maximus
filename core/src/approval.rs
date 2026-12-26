@@ -91,6 +91,7 @@ fn details(action: &Action, seen: &Observed, may_repeat: bool) -> Vec<Value> {
         rows.push(row("Identifier", place.bundle.as_deref().unwrap_or("It has none")));
     } else {
         rows.extend([row("App", &place.app), row("Control", &place.label)]);
+        rows.extend(place.names.iter().map(|name| row("Also called", name)));
     }
     if let Some(window) = &seen.window {
         rows.push(row("Window", window));
@@ -100,12 +101,17 @@ fn details(action: &Action, seen: &Observed, may_repeat: bool) -> Vec<Value> {
     }
     if let Some(to) = &seen.to {
         rows.push(row("Drop on", &format!("{} ({})", to.label, to.app)));
+        rows.extend(to.names.iter().map(|name| row("Drop on, also called", name)));
     }
     if let Some(value) = seen.value.as_ref().filter(|v| !v.is_empty()) {
         rows.push(row("Contains", value));
     }
     match seen.context.as_deref() {
         None | Some([]) => rows.push(row("Not read", "What this would affect could not be read. Look at it first.")),
+        Some(_) if seen.incomplete => {
+            rows.push(row("Not read", "Not all of this window could be read. Look at it first."));
+            rows.extend(seen.context.iter().flatten().map(|(name, value)| row(name, value)));
+        }
         Some(context) => rows.extend(context.iter().map(|(name, value)| row(name, value))),
     }
     rows
@@ -121,10 +127,14 @@ impl Approval {
         }
     }
 
-    pub(crate) fn show(&self, action: &Action, seen: &Observed, may_repeat: bool) -> Value {
-        json!({
+    pub(crate) fn show(&self, action: &Action, seen: &Observed, may_repeat: bool, why: Option<&str>) -> Value {
+        let mut effect = json!({
             "effect": "approval_show", "approval": self.name, "digest": self.digest, "summary": self.summary,
             "details": details(action, seen, may_repeat),
-        })
+        });
+        if let (Some(why), Some(fields)) = (why, effect.as_object_mut()) {
+            fields.insert("not_as_requested".to_owned(), json!(why));
+        }
+        effect
     }
 }

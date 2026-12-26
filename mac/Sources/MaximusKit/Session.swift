@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
 import Observation
+import os
+
+private let logger = Logger(subsystem: "inc.semafore.maximus", category: "asking")
 
 /// Maximus's own cursor. It is a drawing, not the person's pointer.
 public struct OwnCursor: Sendable, Equatable {
@@ -157,18 +160,22 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var changesInARow = 0
     static let mostChanges = 10
     /// The person said yes to this card, and how often a changed one followed for the same step.
-    @ObservationIgnored private var agreed: (step: String?, digest: String)?
+    @ObservationIgnored private var agreed: (step: String?, digest: String, reading: ControlReading?)?
     @ObservationIgnored private var lostYeses = 0
     static let mostYeses = 3
     /// A server could draw without end, and every drawing takes time to show.
     static let mostDrawings = 64
-    /// The step that the person has to do, because Maximus cannot say what a yes would be for.
+    /// The step whose window never stands still. Its card says that the window was not read, and shows nothing that moves.
+    @ObservationIgnored private var unsteady: String?
+    /// The step that the person has to do, because its control is another one at every look.
     @ObservationIgnored private var leftToPerson: String?
     /// The step whose window has to be read in any case.
     @ObservationIgnored private var needsWindow: String?
     @ObservationIgnored private var names = ControlNames()
     /// Reads the controls that a picture shows, if there is something that can.
     @ObservationIgnored private var lists: ListKeeper?
+    /// The bundle of the app that was in front at a time, or now. Nothing if that is not certain, or if it is Maximus.
+    @ObservationIgnored public var frontApp: ((_ time: UInt64?) -> String?)?
     /// Called when a password pauses the looking and listening.
     @ObservationIgnored public var onPassword: (() -> Void)?
     /// Called before each picture is used, and before the pictures begin again. It may say that the screen is locked, and then
@@ -349,7 +356,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public func answer(_ approval: Approval, yes: Bool) {
         guard self.approval == approval, canSayYes || !yes else { return }
         note(yes ? "You said yes: \(approval.summary)" : "You said no: \(approval.summary)")
-        if yes { agreed = (asked?.id, approval.digest) }
+        if yes { agreed = (asked?.id, approval.digest, asked.flatMap { readings[$0.id] }) }
         tell(.approval(id: approval.id, digest: approval.digest, yes: yes))
     }
 
@@ -812,7 +819,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let now = clock.nowMs
         pictures = (pictures + [(frame.number, min(frame.takenAt ?? now, now))]).suffix(Self.mostPictures)
         if let taken = frame.takenAt, let ended = stepEndedAt { frame.isLate = taken <= ended }
-        tell(.frame(frame.number, display: frame.display))
+        tell(.frame(frame.number, display: frame.display, app: frame.takenAt.flatMap { frontApp?($0) }))
         if frame.display != 1 {
             sendMarked("maximus.screen", ["frame": .number(Double(frame.number)), "display": .number(Double(frame.display))])
         }
@@ -956,7 +963,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if next == .speech(.partial), !isSpeaking { continue }
             do {
                 let effects = try core.handle(next, nowMs: clock.nowMs)
-                if case .targetChecked(let id, _, _, _) = next, effects.contains(where: \.isQuestion) { asked = checks[id] }
+                if case .targetChecked(let id, _, _, _, _) = next, effects.contains(where: \.isQuestion) { asked = checks[id] }
                 effects.forEach(carryOut)
                 if case .say(let message) = next { hearAgain(message) }
                 if isFailure(effects) { fail("The safety core stopped working") }
@@ -994,6 +1001,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             letGo()
         case .approvalShow(let approval):
             guard wasWindowRead(), !asksForEver(approval) else { return }
+            if let why = approval.notAsRequested { logger.notice("a message that was asked for needs a yes: \(why, privacy: .public)") }
             show(approval)
             watchQuestion()
         case .approvalHide(let id): if approval?.id == id { approval = nil }
@@ -1100,12 +1108,23 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func tellRead(_ check: TargetCheck, _ reading: ControlReading) {
-        var reading = reading
-        // The core asks about nothing that was not read to its end.
-        if check.id == leftToPerson { reading.isIncomplete = true }
+        let reading = steadied(reading, for: check.id)
         readings[check.id] = reading
         let given = ReadingNames(element: names.name(for: reading.identity), end: names.name(for: reading.endIdentity))
-        tell(.targetChecked(id: check.id, check: check.check, reading, given))
+        tell(.targetChecked(id: check.id, check: check.check, reading, given, front: frontApp?(nil)))
+    }
+
+    private func steadied(_ reading: ControlReading, for id: String) -> ControlReading {
+        guard id == unsteady || id == leftToPerson else { return reading }
+        var steady = reading.withoutWindow
+        // The core asks about no control that has no name.
+        if id == leftToPerson { (steady.identity, steady.endIdentity) = (nil, nil) }
+        return steady
+    }
+
+    /// If only the window moves, the card can leave it out. If the control does, nobody can tell what a yes would be for.
+    private func giveUp(_ id: String, _ now: ControlReading, after before: ControlReading?) {
+        if id != unsteady, now.withoutWindow == before?.withoutWindow { unsteady = id } else { leftToPerson = id }
     }
 
     /// Most clicks on a group or a word need no yes, so its window was not read. This one does: the core is told, which
@@ -1118,15 +1137,16 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         return false
     }
 
-    /// If what a step would do changes after every yes, no yes will ever count. The core is told, which ends the step.
+    /// If what a step would do changes after every yes, no yes will ever count. The core is told less of it then.
     private func asksForEver(_ next: Approval) -> Bool {
         guard let asked, let reading = readings[asked.id] else { return false }
         if lastQuestion?.step != asked.id { lostYeses = 0 }
+        let before = agreed?.reading
         if let agreed, agreed.step == asked.id, agreed.digest != next.digest { lostYeses += 1 }
         agreed = nil
         guard lostYeses >= Self.mostYeses else { return false }
         lostYeses = 0
-        leftToPerson = asked.id
+        giveUp(asked.id, reading, after: before)
         tellRead(asked, reading)
         return true
     }
@@ -1139,8 +1159,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         guard result["status"]?.string == "refused", let id = result["id"]?.string else { return }
         let why: String? =
             switch result["reason"]?.string {
-            case "not_fully_read" where id == leftToPerson: "This window changes all the time"
-            case "not_fully_read": "Maximus could not read all of this window"
+            case "bad_element" where id == leftToPerson: "This control changes all the time"
             case "element_unknown": "Maximus could not tell which control this is for"
             default: nil
             }
@@ -1156,14 +1175,15 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             guard let self, watching == turn, approval != nil, let asked else { return }
             targets.read(asked) { [weak self] reading in
                 guard let self, watching == turn, approval != nil else { return }
-                changesInARow = reading == readings[asked.id] ? 0 : changesInARow + 1
+                let isSame = steadied(reading, for: asked.id).shown == readings[asked.id]?.shown
+                changesInARow = isSame ? 0 : changesInARow + 1
                 // A clock changes the card every second, so it could never be read and answered. And if an app builds its
                 // controls anew all the time, nobody can tell which one the yes was for.
                 if changesInARow >= Self.mostChanges {
                     changesInARow = 0
-                    leftToPerson = asked.id
+                    giveUp(asked.id, reading, after: readings[asked.id])
                     tellRead(asked, reading)
-                } else if reading != readings[asked.id] {
+                } else if !isSame {
                     tellRead(asked, reading)
                 }
                 if watching == turn { watchQuestion() }

@@ -145,6 +145,7 @@ public struct LiveWish: Sendable {
     public func pauseScreen(_ on: Bool) {
         change { $0.screenPaused = on }
         session.pauseScreen(on)
+        if !on, missing == .paused { missing = nil }
         stay()
     }
 
@@ -203,7 +204,11 @@ public struct LiveWish: Sendable {
     private func lack(forVoice: Bool = false) -> Missing? {
         guard usesServer else { return canConnect ? .server : .connection }
         let needed: [Permission] = forVoice ? [.screen, .microphone] : [.screen]
-        return needed.first { permissions.state($0) != .allowed }.map { .permission($0, wasAllowed: wasAllowed($0)) }
+        if let permission = needed.first(where: { permissions.state($0) != .allowed }) {
+            return .permission(permission, wasAllowed: wasAllowed(permission))
+        }
+        // The microphone may stay on during a pause.
+        return session.isPaused && !forVoice ? .paused : nil
     }
 
     /// Without Accessibility, Maximus can still explain and point, so a request goes out. Said until the person puts it away.
@@ -237,6 +242,9 @@ public struct LiveWish: Sendable {
         switch missing {
         case .permission(let permission, _): onOpenPermission(permission)
         case .server, .connection: onOpenSettings()
+        case .paused:
+            pauseScreen(false)
+            submitField()
         case nil: break
         }
     }

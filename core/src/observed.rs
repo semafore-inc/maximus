@@ -12,8 +12,12 @@ pub struct Place {
     /// Tells it apart from another control that looks the same. Empty when nothing was found that a yes could be for,
     /// and `None` when the app broke the rules for it. Never shown or sent.
     pub element: Option<String>,
-    /// Its words.
+    /// The name that an approval shows.
     pub label: String,
+    /// Its other names, such as a description, a placeholder or a help text. None of them is blank.
+    pub names: Vec<String>,
+    /// The app sent other names that could not be read, so one of them may say something serious.
+    pub has_unread_names: bool,
     /// Its role, in plain lower-case words.
     pub role: String,
     /// It hides what is typed. `None` when the app did not say.
@@ -48,15 +52,21 @@ pub struct Observed {
     pub too_much_context: bool,
     /// The app could not read the window to its end.
     pub incomplete: bool,
+    /// What is right around the control, such as the files that go out with a message. `None` if that part was not read to
+    /// its end. It only decides whether a message that was asked for needs a question.
+    pub around: Option<Vec<(String, String)>>,
+    /// The bundle identifier of the app in front. `None` if that is not known, or if it is Maximus.
+    pub front: Option<String>,
 }
 
 const MAX_ELEMENT: usize = 64;
+const MAX_NAMES: usize = 50;
 const MAX_CONTEXT_ENTRIES: usize = 200;
 const MAX_CONTEXT_CHARS: usize = 200_000;
 
 /// All of the context, or nothing. A list that is only partly readable must not look complete.
-fn context(event: &Value) -> Option<Vec<(String, String)>> {
-    let entries = event.get("context")?.as_array()?;
+fn details(event: &Value, name: &str) -> Option<Vec<(String, String)>> {
+    let entries = event.get(name)?.as_array()?;
     entries.iter().map(|entry| Some((string(entry, "name")?, string(entry, "value")?))).collect()
 }
 
@@ -74,13 +84,29 @@ fn may_be_true(value: &Value, name: &str) -> bool {
     value.get(name).is_some_and(|v| v != &Value::Bool(false) && !v.is_null())
 }
 
+/// The other names of a control, and whether some of them could not be read.
+fn other_names(value: &Value) -> (Vec<String>, bool) {
+    let Some(given) = value.get("names").filter(|v| !v.is_null()) else { return (Vec::new(), false) };
+    let all = given.as_array().map(Vec::as_slice).unwrap_or_default();
+    let names: Vec<String> = all.iter().take(MAX_NAMES).filter_map(Value::as_str).map(str::to_owned).collect();
+    let is_whole = given.is_array() && names.len() == all.len();
+    (names, !is_whole)
+}
+
 impl Place {
     fn parse(value: &Value) -> Self {
         let found = value.get("found") == Some(&Value::Bool(true));
+        let (names, has_unread_names) = other_names(value);
+        let label = string(value, "label").unwrap_or_default();
+        let mut names = names.into_iter().filter(|name| !name.trim().is_empty());
+        // The first of the others stands in for a missing one.
+        let label = if label.trim().is_empty() { names.next().unwrap_or(label) } else { label };
         Self {
             found,
             element: string(value, "element").filter(|e| e.chars().count() <= MAX_ELEMENT && !(found && e.is_empty())),
-            label: string(value, "label").unwrap_or_default(),
+            label,
+            names: names.collect(),
+            has_unread_names,
             role: text::normal_role(&string(value, "role").unwrap_or_default()),
             secure: value.get("secure").and_then(Value::as_bool),
             app: string(value, "app").unwrap_or_default(),
@@ -91,16 +117,22 @@ impl Place {
 
     fn to_json(&self) -> Value {
         json!({
-            "found": self.found, "element": self.element, "label": self.label, "role": self.role, "secure": self.secure,
-            "app": self.app, "bundle": self.bundle, "own": self.own,
+            "found": self.found, "element": self.element, "label": self.label, "names": self.names,
+            "has_unread_names": self.has_unread_names, "role": self.role, "secure": self.secure, "app": self.app,
+            "bundle": self.bundle, "own": self.own,
         })
+    }
+
+    /// Whether this holds for any of its names.
+    pub(crate) fn any_name(&self, is_so: impl Fn(&str) -> bool) -> bool {
+        is_so(&self.label) || self.names.iter().any(|name| is_so(name))
     }
 }
 
 impl Observed {
     /// Reads a `target_checked` event. Whatever is missing stays unknown, and unknown is never treated as safe.
     pub(crate) fn parse(event: &Value) -> Self {
-        let (context, value) = (context(event), string(event, "value"));
+        let (context, value) = (details(event, "context"), string(event, "value"));
         Self {
             at: Place::parse(event),
             to: event.get("to").filter(|v| v.is_object()).map(Place::parse),
@@ -111,10 +143,19 @@ impl Observed {
             context,
             raw_context: event.get("context").cloned().unwrap_or_default(),
             incomplete: may_be_true(event, "incomplete"),
+            around: details(event, "around").filter(|around| !is_too_much(around, "")),
+            front: string(event, "front").filter(|b| !b.is_empty()),
         }
     }
 
-    /// Everything an approval depends on. If any of it changes, the approval no longer fits.
+    /// The control belongs to the app in front, and that is not the one that was in front in the picture.
+    pub(crate) fn is_in_another_app_than(&self, pictured: &str) -> bool {
+        let is_front = |bundle: &str| self.front.as_deref().is_some_and(|front| front.eq_ignore_ascii_case(bundle));
+        self.front.is_some() && !is_front(pictured) && self.at.bundle.as_deref().is_some_and(is_front)
+    }
+
+    /// Everything an approval depends on. If any of it changes, the approval no longer fits. The app in front is left out,
+    /// because a click on the approval may change it, and so is what is around the control, because it is not shown.
     pub(crate) fn to_json(&self) -> Value {
         json!({
             "at": self.at.to_json(),
@@ -135,9 +176,6 @@ impl Observed {
     /// Why nobody could say yes to this, so that it is left to the person.
     pub(crate) fn reason_not_to_ask(&self, is_drag: bool) -> Option<&'static str> {
         let is_known = |place: &Place| place.element.as_ref().is_some_and(|e| !e.is_empty());
-        if self.incomplete {
-            return Some("not_fully_read");
-        }
         if !is_known(&self.at) || (is_drag && !self.to.as_ref().is_some_and(|to| to.found && is_known(to))) {
             return Some("element_unknown");
         }
