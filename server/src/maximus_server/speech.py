@@ -7,8 +7,9 @@ needs a newer semafore than 0.1.1. :class:`FinishedSpeech` gives text only once 
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import aclosing
 from typing import Any, Protocol
 
@@ -16,7 +17,7 @@ import semafore as sf
 
 from . import newer
 from .joining import Part, PartState
-from .recognisers import Recogniser, RecogniserError
+from .recognisers import Recogniser, RecogniserError, Spoken
 
 log = logging.getLogger("maximus.speech")
 
@@ -31,6 +32,63 @@ Began = Callable[[str, int, float], bool]
 PAUSE_S = 0.5
 #: The same for the beginning. Nobody speaks sooner after pressing Stop.
 NOTICE_S = 0.3
+
+
+#: How many of the last speeches to remember the time of, in all sessions together.
+KEEP_TIMES = 200
+
+
+class SoundClock:
+    """When each sound was made, on the clock of the event loop.
+
+    semafore counts the seconds of a track by its sound alone. The end of each piece was heard just before it
+    arrived, so the piece that came quickest ties both together.
+    """
+
+    def __init__(self) -> None:
+        self._ahead: dict[tuple[str, int], float] = {}
+
+    def __len__(self) -> int:
+        return len(self._ahead)
+
+    def note(self, session_id: str, utterance: int, ahead: float) -> None:
+        """Sound of this speech arrived ``ahead`` seconds after its place on the track."""
+        key = (session_id, utterance)
+        if key in self._ahead and self._ahead[key] <= ahead:
+            return
+        others = [(k, v) for k, v in self._ahead.items() if k != key]
+        self._ahead = {**dict(others[-KEEP_TIMES + 1 :]), key: ahead}
+
+    def place(self, session_id: str, utterance: int, words: Iterable[Any]) -> tuple[tuple[str, float], ...]:
+        """Each word and when it began. Nothing if no sound of this speech was seen."""
+        ahead = self._ahead.get((session_id, utterance))
+        return () if ahead is None else tuple((word.text, word.start + ahead) for word in words)
+
+    def follow(self, speech: Any) -> Any:
+        """The same speech. Whoever reads it tells this clock when its sound came."""
+        return _Followed(speech, self)
+
+
+class _Followed:
+    """An iterator like semafore's own, because a transcriber may ask for the pieces one by one."""
+
+    def __init__(self, speech: Any, clock: SoundClock) -> None:
+        self._speech, self._clock, self._pieces = speech, clock, aiter(speech)
+        self._session = speech.context.session_id if speech.context is not None else ""
+        self._bytes = 0
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._speech, name)
+
+    def __aiter__(self) -> _Followed:
+        return self
+
+    async def __anext__(self) -> bytes:
+        piece: bytes = await anext(self._pieces)
+        self._bytes += len(piece)
+        at = self._speech.audio_start + self._bytes / 2 / self._speech.sample_rate
+        self._clock.note(self._session, self._speech.utterance, asyncio.get_running_loop().time() - at)
+        return piece
 
 
 class SpeechSource(Protocol):
@@ -64,6 +122,7 @@ class LiveSpeech:
         if not newer.HAS_LIVE_SPEECH:
             raise newer.NeedsNewerSemafore("live speech")
         self._transcriber = transcriber
+        self._clock = SoundClock()
 
     def options(self, deliver: Deliver, began: Began) -> dict[str, Any]:
         """See :class:`SpeechSource`."""
@@ -71,20 +130,25 @@ class LiveSpeech:
         async def over(ctx: sf.Context, transcript: Any) -> bool:
             # semafore asks this only when it knows all of the speech, also across a gap.
             if transcript.track_id == MIC:
-                deliver(ctx, _part(ctx, transcript, "over"))
+                deliver(ctx, self._part(ctx, transcript, "over"))
             return False  # the runtime must not start a chat reply of its own
 
-        return {"transcriber": _that_tells(self._transcriber, began), "speech_turns": over}
+        return {"transcriber": _that_tells(self._transcriber, began, self._clock), "speech_turns": over}
 
     def attach(self, agent: sf.Agent, deliver: Deliver, began: Began) -> None:
         """See :class:`SpeechSource`."""
 
         async def on_words(ctx: sf.Context, change: Any) -> None:
             if (transcript := change.transcript) is not None:
-                deliver(ctx, _part(ctx, transcript, state_of(transcript.state, transcript.reason)))
+                state = state_of(transcript.state, transcript.reason)
+                deliver(ctx, self._part(ctx, transcript, state))
 
         # Every update counts: "latest" can miss the end of a sentence when the next one has begun.
         newer.on(agent, f"speech.{MIC}", keep="all")(on_words)
+
+    def _part(self, ctx: sf.Context, transcript: Any, state: PartState) -> Part:
+        words = self._clock.place(ctx.session_id, transcript.utterance, getattr(transcript, "words", ()))
+        return Part(ctx.session_id, transcript.utterance, transcript.text, state, words)
 
 
 async def _nothing() -> AsyncIterator[Any]:
@@ -93,7 +157,7 @@ async def _nothing() -> AsyncIterator[Any]:
     yield
 
 
-def _that_tells(transcriber: Any, began: Began) -> Any:
+def _that_tells(transcriber: Any, began: Began, clock: SoundClock) -> Any:
     """The same transcriber, which also says when somebody begins to speak: semafore calls it then."""
 
     class Telling(vars(sf.models)["StreamingTranscriber"]):  # type: ignore[misc]
@@ -103,7 +167,7 @@ def _that_tells(transcriber: Any, began: Began) -> Any:
             who = speech.context.session_id if speech.context is not None else ""
             if speech.track_id != MIC or not began(who, speech.utterance, NOTICE_S):
                 return _nothing()
-            heard: AsyncIterator[Any] = transcriber.stream(speech)
+            heard: AsyncIterator[Any] = transcriber.stream(clock.follow(speech))
             return heard
 
     return Telling()
@@ -124,11 +188,16 @@ class _Recognised:
         self._recogniser = recogniser
 
     async def stream(self, speech: Any) -> AsyncIterator[Any]:
-        heard = vars(sf.models)["Heard"]
+        heard, timed = vars(sf.models)["Heard"], vars(sf.models)["Word"]
         try:
             async with aclosing(self._recogniser.hear(speech)) as texts:
-                async for text in texts:
-                    yield heard(pending=text)  # once this ends, semafore takes the last one as settled
+                async for said in texts:  # once this ends, semafore takes the last one as settled
+                    if isinstance(said, Spoken):
+                        start = speech.audio_start
+                        words = tuple(timed(w, start + begin, start + end) for w, begin, end in said.words)
+                        yield heard(pending=said.text, words=words)
+                    else:
+                        yield heard(pending=said)
         except RecogniserError as error:
             log.warning("speech was lost: %s", error)
             raise  # semafore then reports words without an end, and nothing is done with those
@@ -141,11 +210,6 @@ def state_of(state: str, reason: str | None) -> PartState:
     if state == "incomplete":
         return "gap" if reason in ("audio_stopped", "track_closed") else "lost"
     return "live"
-
-
-def _part(ctx: sf.Context, transcript: Any, state: PartState) -> Part:
-    # Word times are left out: they count from the start of the track, not on the device's clock.
-    return Part(ctx.session_id, transcript.utterance, transcript.text, state)
 
 
 class FinishedSpeech:
