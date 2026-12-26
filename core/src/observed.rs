@@ -2,6 +2,7 @@
 
 use serde_json::{Value, json};
 
+use crate::controls;
 use crate::text;
 
 /// The place a drag would end.
@@ -28,6 +29,8 @@ pub struct Place {
     pub bundle: Option<String>,
     /// It belongs to Maximus itself.
     pub own: bool,
+    /// The middle of the part that shows, in thousandths of the display. Only the server is told, and no yes depends on it.
+    pub middle: Option<(u64, u64)>,
 }
 
 /// The control an action would reach.
@@ -120,6 +123,7 @@ impl Place {
             app: string(value, "app").unwrap_or_default(),
             bundle: string(value, "bundle").filter(|b| !b.is_empty()),
             own: may_be_true(value, "own"),
+            middle: value.get("x").and_then(controls::place).zip(value.get("y").and_then(controls::place)),
         }
     }
 

@@ -233,7 +233,7 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     if action.target().is_some_and(|hint| misses_the_field(hint, &seen.at)) {
         return Verdict::Stale("target_changed");
     }
-    let needs_its_name = !runs_under_any_name(action, level, &seen.at);
+    let needs_its_name = !runs_under_any_name(action, level, seen);
     if needs_its_name && action.target().is_some_and(|hint| !fits(hint, &seen.at)) {
         return Verdict::Stale("target_changed");
     }
@@ -242,11 +242,21 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
 
 /// What an app calls a control is often not what a person sees on it. The level comes from the real control, so a step that
 /// changes nothing, or only fills an ordinary text field, does no harm if the screen moved. A surface, such as a page or a
-/// canvas, is not named after what is drawn on it.
-fn runs_under_any_name(action: &Action, level: Level, place: &Place) -> bool {
+/// canvas, is not named after what is drawn on it. A click on a control of the kind that was meant runs as well: were it one
+/// that needs a question, its level would say so. The result tells the server what it hit. Something is only put into a bin
+/// under its own name.
+fn runs_under_any_name(action: &Action, level: Level, seen: &Observed) -> bool {
+    let place = &seen.at;
     let fills_a_field = matches!(action.kind, Kind::Type { .. }) && holds_text(role(place));
     let is_on_a_surface = matches!(action.kind, Kind::Click { .. }) && role(place) == Role::Container;
-    level <= Navigate || (level == Edit && (fills_a_field || is_on_a_surface))
+    let is_of_that_kind = |hint: &Target| {
+        let meant = role_named(&text::normal_role(&hint.role));
+        meant == role(place) && meant == Role::Press
+    };
+    let is_meant = matches!(action.kind, Kind::Click { .. })
+        && !lands_in_a_bin(seen)
+        && action.target().is_some_and(is_of_that_kind);
+    level <= Navigate || (level == Edit && (fills_a_field || is_on_a_surface || is_meant))
 }
 
 /// A field was meant, and what is there is no field and has no name. A page, a canvas or the space around a text may take

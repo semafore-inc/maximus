@@ -434,9 +434,15 @@ screen may have moved, or that the app has another name for the control.
 
 - A step runs all the same if it only draws or navigates, or if it types into an ordinary text field. Typing into a
   password field or a terminal, or typing a line break that could send something, is none of these.
+- A click on a button runs too if `target` also says a button, and the real one needs no question by its own names. A
+  menu item, a check box and a switch count as buttons here. `target` in the result says what was hit, so the server
+  compares it. A button that puts something into a bin runs only under its own name.
 - Any other step does not run and does not ask. It ends as `stale` with the reason `target_changed`, and `target` gives
   the main name and the role of the real control. If it is the one that was meant, the server may propose the step again,
   as a new action with that name. A step that needs a yes then asks as always.
+- `x` and `y` in the `target` of a result are optional: the middle of the part of the real control that shows, in whole
+  numbers from 0 to 1000 across the display of the step. They are there if the app gave the same two in `target_checked`,
+  and never change what the core decides.
 - If `target` says that it is a field, and the real control is no field and has no name, the step ends the same way, also a
   click. The server then looks for the field in the [names of the controls](#names-of-the-controls) and clicks there. A page,
   a canvas and a scroll area are left out of this rule, because they may take text without saying so.

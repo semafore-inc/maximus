@@ -35,7 +35,11 @@ fn control(given: &Value) -> Option<Value> {
 
 /// The real control that a step would have reached, so that the server can name it as its app does.
 pub(crate) fn named(at: &Place) -> Value {
-    json!({"label": short(&at.label), "role": known(&at.role)})
+    let mut control = json!({"label": short(&at.label), "role": known(&at.role)});
+    if let (Some(fields), Some((x, y))) = (control.as_object_mut(), at.middle) {
+        fields.extend([("x".to_owned(), json!(x)), ("y".to_owned(), json!(y))]);
+    }
+    control
 }
 
 fn known(role: &str) -> &str {
@@ -43,7 +47,7 @@ fn known(role: &str) -> &str {
 }
 
 /// A whole number of thousandths.
-fn place(given: &Value) -> Option<u64> {
+pub(crate) fn place(given: &Value) -> Option<u64> {
     let exact = given.as_f64().filter(|exact| (0.0..=1000.0).contains(exact))?;
     format!("{:.0}", exact.abs()).parse().ok()
 }
