@@ -176,9 +176,17 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// Called when the pictures ended by themselves. Says whether the person ended them.
     @ObservationIgnored public var onEnded: ((_ byPerson: Bool) -> Void)?
     /// The step the last question was about, and what it said. A core may give every card a new name.
-    @ObservationIgnored private var lastQuestion: (step: String?, digest: String)?
+    @ObservationIgnored private var lastQuestion: (step: String?, approval: Approval)?
+    /// When the last question went away.
+    @ObservationIgnored private var hiddenAt: UInt64?
+    /// The step that the person said yes to. If it asks again, something changed in between.
+    @ObservationIgnored private var saidYes: String?
+    /// How often it asked since it had nothing to do.
+    @ObservationIgnored private var questions = 0
     @ObservationIgnored private var settling = 0
     public static let settleMs: UInt64 = 700
+    /// A question that comes back within this time is still the one that the person was reading.
+    static let sameQuestionMs: UInt64 = 3000
     /// Called with the points that the next step needs, and the display, before anything is read there. Nothing in the way of
     /// Maximus's own may stay. Says whether something had to move. Called without points when the work is over.
     @ObservationIgnored public var onAim: ((_ points: [ScreenPoint], _ display: Int) -> Bool)?
@@ -336,7 +344,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// Only the approval card calls this, for the person's own press.
     public func answer(_ approval: Approval, yes: Bool) {
         guard self.approval == approval, canSayYes || !yes else { return }
-        note(yes ? "You said yes: \(approval.summary)" : "You said no: \(approval.summary)")
+        // Without the question, because that can hold a message and a name.
+        note(yes ? "You said yes" : "You said no")
+        saidYes = yes ? asked?.id : nil
         if yes { agreed = (asked?.id, approval.digest, asked.flatMap { readings[$0.id] }) }
         tell(.approval(id: approval.id, digest: approval.digest, yes: yes))
     }
@@ -937,7 +947,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if let why = approval.notAsRequested { logger.notice("a message that was asked for needs a yes: \(why, privacy: .public)") }
             show(approval)
             watchQuestion()
-        case .approvalHide(let id): if approval?.id == id { approval = nil }
+        case .approvalHide(let id):
+            guard approval?.id == id else { return }
+            approval = nil
+            hiddenAt = clock.nowMs
         case .bar(let state, let text):
             isWaiting = false
             show(state, text)
@@ -964,10 +977,21 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     private func show(_ next: Approval) {
         guard next != approval else { return }
-        if lastQuestion?.step != asked?.id { changesInARow = 0 }
-        approvalChanged = lastQuestion.map { $0.step == asked?.id && $0.digest != next.digest } ?? false
-        lastQuestion = (asked?.id, next.digest)
+        let isSameStep = lastQuestion?.step == asked?.id && asked != nil
+        if !isSameStep { changesInARow = 0 }
+        let isSame = isSameStep && lastQuestion.map { next.asksTheSame(as: $0.approval) } == true
+        let isLostYes = isSameStep && saidYes == asked?.id
+        approvalChanged = isSameStep && (!isSame || isLostYes)
+        saidYes = nil
+        lastQuestion = (asked?.id, next)
+        questions += 1
+        let kind = !isSameStep ? "new" : isLostYes ? "again after a yes" : isSame ? "same words" : "changed"
+        logger.notice("question \(self.questions): \(kind, privacy: .public), with \(next.lines.map(\.name).joined(separator: ", "), privacy: .public)")
+        // Something else in the window changed. The person reads the same as a moment ago, so nothing has to begin again.
+        let isStillThere = approval != nil || hiddenAt.map { clock.nowMs < $0 + Self.sameQuestionMs } ?? false
+        let goesOn = isSame && !isLostYes && canSayYes && isStillThere
         approval = next
+        guard !goesOn else { return }
         canSayYes = false
         settling += 1
         let turn = settling
@@ -977,6 +1001,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func show(_ state: BarState, _ text: String) {
+        if state == .idle { questions = 0 }
         // The end of a connection that nobody used is no loss, and the log has it already.
         let isResting = state == .offline && linkState == .resting
         if state != bar || text != barText, state != .idle, !isResting { note(text.isEmpty ? state.rawValue.capitalized : text) }
