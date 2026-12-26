@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""A made-up vLLM for rehearsals and tests: the same command, a little of the same interface, and no model.
+
+Everything after ``--rehearse`` is its own: how it answers, and what goes wrong.
+"""
+
+import argparse
+import json
+import os
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+parser = argparse.ArgumentParser()
+parser.add_argument("serve", choices=["serve"])
+parser.add_argument("weights")
+parser.add_argument("--host", required=True)
+parser.add_argument("--port", type=int, required=True)
+parser.add_argument("--served-model-name", required=True)
+parser.add_argument("--disable-uvicorn-access-log", action="store_true")
+parser.add_argument("--rehearse", action="store_true")
+parser.add_argument("--answer", default='point 500 500 "ok"\ndone')
+parser.add_argument("--first", type=float, default=0.05, help="seconds before an answer begins")
+parser.add_argument("--load", type=float, default=0.1, help="seconds before it is ready")
+parser.add_argument("--dies-after", type=float)
+parser.add_argument("--leaks", action="store_true", help="prints what it is asked, as a careless one would")
+options = parser.parse_args()
+begun = time.monotonic()
+
+
+class Handler(BaseHTTPRequestHandler):
+    """``/health`` and ``/v1/chat/completions``."""
+
+    def log_message(self, *_):
+        """Says nothing."""
+
+    def do_GET(self):
+        self.answer(200 if time.monotonic() - begun > options.load else 503)
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers["content-length"]))
+        if self.headers["authorization"] != f"Bearer {os.environ['VLLM_API_KEY']}":
+            self.answer(401)
+            return
+        body = json.loads(raw)
+        if body["model"] != options.served_model_name or not body["cache_salt"]:
+            self.answer(400)
+            return
+        if options.leaks:
+            print("ValueError: cannot read", raw.decode(), flush=True)
+        if not body["stream"]:
+            self.answer(200, b'{"choices": []}')
+            return
+        time.sleep(options.first)
+        asks_for_a_check = "You compare two pictures" in str(body["messages"][0])
+        text = "yes goal" if asks_for_a_check else options.answer
+        piece = {"choices": [{"delta": {"content": text}, "finish_reason": "stop"}]}
+        self.answer(200, f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n".encode())
+
+    def answer(self, status, data=b""):
+        self.send_response(status)
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+print("engine: loading", flush=True)
+if options.dies_after is not None:
+    threading.Timer(options.dies_after, lambda: os._exit(7)).start()
+ThreadingHTTPServer((options.host, options.port), Handler).serve_forever()

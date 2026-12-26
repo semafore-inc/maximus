@@ -7,11 +7,21 @@ from collections.abc import AsyncGenerator, Iterator
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
+from ..controls import Controls
 from ..conversation import Conversation, Picture
 
 
 class ModelError(RuntimeError):
-    """The model could not answer. The text never repeats what was sent or received."""
+    """The model could not answer. The text never repeats what was sent or received.
+
+    ``tell`` is what the person reads about it, if there is something better to say than that the model
+    cannot be reached. ``again`` is false if the same question would only fail again. ``after`` is how many
+    seconds to wait before the next one.
+    """
+
+    def __init__(self, why: str, *, tell: str = "", again: bool = True, after: float = 0.0) -> None:
+        super().__init__(why)
+        self.tell, self.again, self.after = tell, again, after
 
 
 @dataclass(frozen=True)
@@ -53,6 +63,19 @@ class TakesPattern(Protocol):
         ...
 
 
+@runtime_checkable
+class PerSession(Protocol):
+    """A model that keeps something for each session, such as what it has cost."""
+
+    def for_session(self) -> ActionModel:
+        """The same model for one more session."""
+        ...
+
+    def for_checks(self) -> ActionModel:
+        """The same model and session, for looking whether steps have worked."""
+        ...
+
+
 def as_openai(conversation: Conversation) -> Iterator[bytes]:
     """The conversation as a JSON list of OpenAI chat messages, in pieces. Each picture is one of its own.
 
@@ -72,9 +95,10 @@ def as_openai(conversation: Conversation) -> Iterator[bytes]:
                 yield part.json
                 text = ""
             else:
-                text += json.dumps({"type": "text", "text": part})
+                said = part.text if isinstance(part, Controls) else part
+                text += json.dumps({"type": "text", "text": said})
         text += "]}"
     yield f"{text}]".encode()
 
 
-__all__ = ["ActionModel", "End", "ModelError", "TakesPattern", "as_openai"]
+__all__ = ["ActionModel", "End", "ModelError", "PerSession", "TakesPattern", "as_openai"]

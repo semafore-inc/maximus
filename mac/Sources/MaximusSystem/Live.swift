@@ -4,13 +4,11 @@ import CoreGraphics
 import MaximusKit
 import MaximusRustCore
 
-/// Proof that the person turned on the real computer. Real input cannot be created without one, and only this file can
-/// make one, so neither the practice window nor a test can reach the person's mouse and keyboard.
+/// Proof that the app itself was started. Real input cannot be created without one, and only this file can make one, so no
+/// test can reach the person's mouse and keyboard.
 public struct RealInputPermit: Sendable {
     fileprivate init() {}
 }
-
-public enum LiveError: Error, Equatable { case notTurnedOn, noLink }
 
 /// Joins the real screen, microphone, Accessibility and input to the Rust core.
 @MainActor public final class Live {
@@ -20,11 +18,15 @@ public enum LiveError: Error, Equatable { case notTurnedOn, noLink }
     private let watcher: PersonWatcher
 
     private let hidden: HiddenApps
+    private let front = FrontApps()
     private var displays: (any NSObjectProtocol)?
 
+    /// The computer below is the person's own. Tests have to bring a made-up one.
+    static let isTest = NSClassFromString("XCTestCase") != nil || CommandLine.arguments.contains { $0.contains(".xctest") }
+
     /// - Parameter server: the connection, and what the bar calls the place that the screen goes to.
-    public init(settings: AppSettings, keyboard: OwnKeyboard, server: (link: any ServerLink, name: String)? = nil) throws {
-        guard settings.useThisComputer else { throw LiveError.notTurnedOn }
+    public init(settings: AppSettings, keyboard: OwnKeyboard, server: (link: any ServerLink, name: String)? = nil) {
+        precondition(!Self.isTest, "A test must never reach the real screen, microphone or input")
         let core = RustCore(settings: settings.core)
         let clock = SystemClock()
         // Only the main display for now: the contract's display 1.
@@ -33,20 +35,18 @@ public enum LiveError: Error, Equatable { case notTurnedOn, noLink }
         let lister = ControlLister(hidden: hidden, screen: .real, clock: clock, displays: display)
         let finder = ControlFinder.real(isOwnKeyboard: { keyboard.isHeld })
         let reader = AccessibilityReader(hidden: hidden, finder: finder, displays: display)
-        let tryOut =
-            server != nil
-            ? nil
-            : TryOutLink(reader: reader, clock: clock, checkWindow: { reader.checkWindow(reply: $0) }) {
-                guard let point = CGEvent(source: nil)?.location, let area = display(1), area.contains(point) else { return nil }
-                return DisplaySpace.point(point, in: area)
-            }
-        guard let link: any ServerLink = server?.link ?? tryOut else { throw LiveError.noLink }
+        let stand = TryOutLink(reader: reader, clock: clock, checkWindow: { reader.checkWindow(reply: $0) }) {
+            guard let point = CGEvent(source: nil)?.location, let area = display(1), area.contains(point) else { return nil }
+            return DisplaySpace.point(point, in: area)
+        }
+        let tryOut = server == nil ? stand : nil
         let session = Session(
             core: core, screen: ScreenCapture(hidden: { hidden.now }), microphone: Microphone(), targets: reader,
             input: RealInput(
                 permit: RealInputPermit(), reader: reader, hidden: hidden, keyboard: keyboard, displays: display),
-            link: link, clock: clock, destination: server?.name ?? "this Mac only", speed: settings.actionSpeed, keyboard: keyboard, controls: lister,
+            link: server?.link ?? stand, clock: clock, destination: server?.name ?? "this Mac only", speed: settings.actionSpeed, keyboard: keyboard, controls: lister,
             isTypingPassword: { IsSecureEventInputEnabled() })
+        session.frontApp = { [front] in front.bundle(at: $0) }
         tryOut?.session = session
         if let tryOut { lister.onEnd = { [weak tryOut] in tryOut?.read($0) } }
         let pointer = PointerGate.real(hidden, clock: clock) { [weak session] point in
@@ -72,6 +72,7 @@ public enum LiveError: Error, Equatable { case notTurnedOn, noLink }
 
     public func start() {
         watcher.start()
+        front.start()
         // The pictures would go on showing a display that is no longer the main one.
         displays = displays ?? NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -79,6 +80,7 @@ public enum LiveError: Error, Equatable { case notTurnedOn, noLink }
     }
     public func end() {
         watcher.stop()
+        front.stop()
         displays.map(NotificationCenter.default.removeObserver)
         displays = nil
     }

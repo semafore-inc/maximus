@@ -10,6 +10,7 @@ mod asks;
 mod events;
 mod live;
 mod names;
+mod own_text;
 mod report;
 mod sent;
 
@@ -129,6 +130,8 @@ struct Running {
     interrupted: bool,
     /// It belongs to a request that changed or closed, so how it ends says nothing about later steps.
     outdated: bool,
+    /// Set for a consequential action: the app where typed text is no longer waiting once this is done.
+    settles: Option<String>,
     /// Set for a consequential action, to warn before it is tried a second time.
     likeness: Option<String>,
     /// What it was really carried out on.
@@ -193,6 +196,8 @@ pub struct Core {
     has_unheard: bool,
     /// The messages that went out, or that the person said no to.
     sent: sent::Sent,
+    /// What Maximus typed and may not have sent yet.
+    own_text: own_text::OwnText,
     /// The app does all that a message needs to go out without a question.
     protects_messages: bool,
     /// How long the server has said nothing while it should have.
@@ -267,6 +272,7 @@ impl Core {
             typed: Vec::new(),
             has_unheard: true,
             sent: sent::Sent::default(),
+            own_text: own_text::OwnText::default(),
             protects_messages: settings::protects_messages(&given),
             silent_ms: 0,
             unreachable: false,

@@ -2,11 +2,25 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
+from .controls import Controls
 from .conversation import Part, Picture
 from .hearing import Transcript, Utterance
 from .prompt import quoted
 from .rules import plain
 from .seeing import Frame, Frames, PointerTrail, what_was_meant
+
+
+@dataclass(frozen=True)
+class Mark:
+    """What the model knew, and was about to be told, at some moment."""
+
+    pictures: frozenset[int]
+    latest: Frame | None
+    shown_as: int | None
+    named: frozenset[int]
+    notes: tuple[Part, ...]
 
 
 class Briefing:
@@ -17,13 +31,29 @@ class Briefing:
 
     def _reset(self) -> None:
         self._told: dict[str, tuple[str, bool]] = {}
-        self._notes: list[str] = []
+        self._notes: list[Part] = []
         self._pictures: set[int] = set()
         self._latest: Frame | None = None
+        self._shown_as: int | None = None  # its number in the conversation
+        self._named: frozenset[int] = frozenset()  # pictures whose controls the model was told
 
     def note(self, text: str) -> None:
         """Adds a line to the next message."""
         self._notes = [*(note for note in self._notes if note != text), text]
+
+    def show(self, frame: Frame) -> None:
+        """Adds a picture to the next message."""
+        self._notes.extend(self._show(frame))
+
+    def mark(self) -> Mark:
+        """See :meth:`back_to`."""
+        return Mark(frozenset(self._pictures), self._latest, self._shown_as, self._named, tuple(self._notes))
+
+    def back_to(self, mark: Mark) -> None:
+        """The model forgets the pictures that it was shown since. Notes from before are told again."""
+        self._pictures, self._latest = set(mark.pictures), mark.latest
+        self._shown_as, self._named = mark.shown_as, mark.named
+        self._notes = [*mark.notes, *self._notes]
 
     def has_words(self, transcript: Transcript, utterances: tuple[str, ...]) -> bool:
         """Whether something was said, or finished, that the model has not been told."""
@@ -70,6 +100,8 @@ class Briefing:
         """A new, shorter conversation holds only this picture."""
         self._pictures = set() if picture is None else {picture.number}
         self._latest = picture
+        self._shown_as = None if picture is None else picture.number
+        self._named = frozenset()
 
     def forget_words(self) -> None:
         """The request is over. What was said for it is in the conversation, and not needed here."""
@@ -85,24 +117,42 @@ class Briefing:
         utterances: tuple[str, ...],
         frames: Frames,
         trail: PointerTrail,
+        read: Frame | None = None,
     ) -> tuple[Part, ...]:
-        """The next message. The newest picture comes last, next to the words about it."""
-        parts: list[Part] = list(self._notes)
+        """The next message. The newest picture comes last, next to the words about it.
+
+        Unless it was ``read`` already: then it comes first, as it did when it was read. The names of its
+        controls follow it, or come in a later message if they arrive later. Nobody waits for them.
+        """
+        parts: list[Part] = []
+        if read is not None and frames.latest is not self._latest:
+            self._latest, self._shown_as = frames.latest, read.number
+            parts = [*self._show(read), *self._name(frames, frames.latest, read.number)]
+        parts += self._notes
         self._notes = []
         self._told = {name: told for name, told in self._told.items() if name in utterances}
         for utterance in _heard(transcript, utterances):
             parts += self._words(utterance, frames, trail)
             self._told = {**self._told, utterance.id: (utterance.text, utterance.final)}
         if frames.latest is not None and frames.latest is not self._latest:
-            self._latest = frames.latest
+            self._latest, self._shown_as = frames.latest, frames.latest.number
             parts += self._show(frames.latest)
+        parts += self._name(frames, frames.latest, self._shown_as)
         return tuple(parts) or ("Go on.",)
 
     def _show(self, frame: Frame) -> list[Part]:
         if frame.number in self._pictures:
             return []
         self._pictures.add(frame.number)
-        return [f"picture {frame.number}:", Picture(frame.number, frame.media_type, frame.data)]
+        return picture_parts(frame)
+
+    def _name(self, frames: Frames, frame: Frame | None, shown_as: int | None) -> list[Part]:
+        """The controls of a picture that the model was shown, unless it knows them."""
+        known = frames.names(frame.number) if frame is not None else None
+        if known is None or shown_as is None or shown_as not in self._pictures - self._named:
+            return []
+        self._named = self._named | {shown_as}
+        return [Controls(shown_as, known)]
 
     def _words(self, said: Utterance, frames: Frames, trail: PointerTrail) -> list[Part]:
         told, was_final = self._told.get(said.id, ("", False))
@@ -127,12 +177,17 @@ class Briefing:
                 continue
             frame = frames.get(meant.frame)
             if frame is not None:
-                parts += self._show(frame)
+                parts += [*self._show(frame), *self._name(frames, frame, frame.number)]
             parts.append(
                 f'"{meant.word}" was said while the person pointed at {meant.x} {meant.y} '
                 f"in picture {meant.frame}"
             )
         return [line, *parts]
+
+
+def picture_parts(frame: Frame) -> list[Part]:
+    """How a picture is shown to the model."""
+    return [f"picture {frame.number}:", Picture(frame.number, frame.media_type, frame.data)]
 
 
 def _same(told: str, text: str) -> bool:

@@ -10,16 +10,17 @@ from dataclasses import dataclass
 from . import messages as m
 from .announcer import Announcer
 from .briefing import Briefing
-from .checker import Checker
+from .checker import Checker, Verdict
 from .conversation import Conversation
 from .gate import Gate
 from .joining import OneSpeech
 from .leftovers import Leftovers
-from .models import ActionModel
+from .models import ActionModel, PerSession
 from .prompt import ACTION_PROMPT
 from .runtime import Options, Runtime
 from .seeing import Frame, Frames, PointerTrail
 from .tasks import Step
+from .traffic import Traffic
 
 
 @dataclass
@@ -60,14 +61,17 @@ class State(Announcer):
         checker: Checker | None = None,
         options: Options | None = None,
         epoch: int = 1,
+        traffic: Traffic | None = None,
     ) -> None:
         super().__init__(runtime, options, epoch)
         self._model = model
+        self._traffic = traffic or Traffic()
+        self._prompt = ACTION_PROMPT
         self._leftovers = Leftovers()
-        self._checker = checker or Checker(model)
+        self._checker = checker or Checker(model.for_checks() if isinstance(model, PerSession) else model)
         self.steps: dict[str, Step] = {}
         self.frames = Frames()
-        self.conversation = Conversation().add("system", ACTION_PROMPT)
+        self.conversation = Conversation().add("system", self._prompt)
         #: What happened, as numbers only. Safe to log.
         self.counters: Counter[str] = Counter()
         self._trail = PointerTrail()
@@ -83,6 +87,8 @@ class State(Announcer):
         self._open: dict[str, float] = {}  # utterances that are still being said, and when each last grew
         self._speech = OneSpeech()
         self._ready: frozenset[str] = frozenset()  # utterances with words worth asking about now
+        self._asked_with = 0  # the newest picture when the model was asked last
+        self._saw_too_early: int | None = None  # the newest picture then, see :meth:`_wait_for_newer`
         self._blind = 0  # times that a step was proposed again before a picture showed it
         self._go_on = False
         self._last_words = 0.0
@@ -96,11 +102,12 @@ class State(Announcer):
         self._gate = Gate()
         self._finishing: m.Reply | None = None
         self._was_done: m.Reply | None = None  # until it is clear whether newer words were for us
-        self._failure: str | None = None  # said once the person has finished speaking
+        self._failure: tuple[str, bool] | None = None  # said once the person has finished speaking
         self._alone = 0  # questions to the model since the person last said something
         self._errors = 0
         self._check_timer: asyncio.TimerHandle | None = None
         self._silent_checks = 0  # in a row
+        self._looking: asyncio.Future[dict[str, Verdict] | None] | None = None  # the check that is under way
         self._said: tuple[str, ...] = ()  # replies shown for this request
         self._question = ""  # what the model asked the person last, until they say something
         self._told_no = False  # the last step was blocked because the person had said no to it
@@ -112,6 +119,11 @@ class State(Announcer):
     def _speaking(self) -> bool:
         """Whether the person is in the middle of a sentence. Two can overlap."""
         return bool(self._open)
+
+    @property
+    def _rests(self) -> bool:
+        """Whether nothing is to be asked now, because the person uses the computer."""
+        return self._paused
 
     def _shut(self, utterance: str | None) -> None:
         """This utterance is not being said any more."""
@@ -169,6 +181,37 @@ class State(Announcer):
         ]
         return max(waits, default=0.0)
 
+    def _has_time(self, step: Step) -> bool:
+        """Whether this step has just run, and nobody has seen it work yet.
+
+        The program may take a moment to react. So a picture without the effect proves nothing until then.
+        """
+        just_ran = step.status == "done" and self._now() < step.ended + self.options.proof - 0.002
+        return just_ran and step.verdict != "yes" and not step.action.draws
+
+    def _may_still_show(self) -> bool:
+        """Whether a later picture may show what the last step did."""
+        last = self._last_ended()
+        return last is not None and last.status == "done" and any(map(self._has_time, self._mine()))
+
+    def _last_ended(self) -> Step | None:
+        """The step whose result came last."""
+        ended = [s for s in self._mine() if s.ended and not s.action.draws]
+        return max(reversed(ended), key=lambda s: s.ended, default=None)  # the later one of two at once
+
+    def _wait_for_newer(self, seen: int) -> None:
+        """What was decided with the picture ``seen`` came too early. The next picture or the time decides."""
+        self._saw_too_early = max(seen, self._saw_too_early or 0)
+
+    def _until_newer(self) -> float:
+        """Seconds until it makes sense to look again."""
+        if self._saw_too_early is None or self.frames.seen > self._saw_too_early:
+            return 0.0
+        now = self._now()
+        return max(
+            (s.ended + self.options.proof - now for s in self._mine() if self._has_time(s)), default=0.0
+        )
+
     def _unseen(self) -> frozenset[str]:
         """Steps that are still running, or whose effect no picture shows yet, however long ago they ended.
 
@@ -178,6 +221,10 @@ class State(Announcer):
         return frozenset(
             s.id for s in mine if self._runs(s) or (s.status == "done" and not self._shows_effect(s))
         )
+
+    def _has_current_picture(self) -> bool:
+        """Whether the newest picture is from this request. Between two, the screen may have been off."""
+        return self.frames.seen > self._seen_before
 
     def _sees_nothing_new(self) -> bool:
         """Whether the newest picture is from before the connection was lost."""

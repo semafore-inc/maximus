@@ -1,0 +1,81 @@
+# The hosted server on a GPU machine of your own, for several people who sign in. README.md explains it.
+# For yourself alone, ../compose.yaml is simpler: it needs no sign-in service.
+name: maximus-hosted
+
+services:
+  maximus:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: hosted
+      args:
+        # What the file of the model says under "engine", if it is not the usual one.
+        ENGINE: ${MAXIMUS_ENGINE:-vllm/vllm-openai:v0.32.0-cu129@sha256:bc0445dac61accbf1c3b17fbb524a71eee0b1b32f55ba45952095e3be8991c3f}
+    environment:
+      MAXIMUS_ENTRY: grants
+      MAXIMUS_GRANT_KEY: ${MAXIMUS_GRANT_KEY:?the public key, with \n for the ends of lines}
+      MAXIMUS_HOSTED_MODEL: ${MAXIMUS_HOSTED_MODEL:-holo4-35b-fp8}
+      MAXIMUS_WEIGHTS: /weights
+      MAXIMUS_PLACES: ${MAXIMUS_PLACES:-8}
+      MAXIMUS_STOP_SECONDS: "30"
+    volumes: ["${MAXIMUS_WEIGHTS_FOLDER:?where models/fetch.py has put the model}:/weights:ro"]
+    networks: [inside]
+    init: true
+    read_only: true
+    tmpfs: ["/tmp:size=8g"]
+    shm_size: 64g  # the GPUs talk through it when there are several. Only what is used counts
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 40s
+    deploy:
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: "${MAXIMUS_GPUS:-1}", capabilities: [gpu]}]
+    restart: unless-stopped
+
+  signin:
+    build: {context: .., dockerfile: deploy/Dockerfile, target: signin}
+    environment:
+      MAXIMUS_SIGNIN_URL: https://${MAXIMUS_SIGNIN_NAME:?such as sign-in.example.com}
+      MAXIMUS_SIGNIN_ALLOW: ${MAXIMUS_SIGNIN_ALLOW:?who may use it, such as @example.com}
+      MAXIMUS_SIGNIN_PLATFORM: own
+      MAXIMUS_SERVER_URL: wss://${MAXIMUS_SERVER_NAME:?such as maximus.example.com}/agent
+      MAXIMUS_GRANT_PRIVATE_FILE: /run/secrets/grant
+      OIDC_ISSUER: ${OIDC_ISSUER:?the address of the identity provider}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?from the identity provider}
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-maximus://signed-in}
+      # Only the door can reach this service, and it says from which address a request comes.
+      FORWARDED_ALLOW_IPS: "*"
+    secrets: [grant]
+    volumes: ["people:/data"]
+    networks: [inside, outside]
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  door:
+    image: caddy:2.11.2-alpine@sha256:834468128c7696cec0ceea6172f7d692daf645ae51983ca76e39da54a97c570d
+    environment:
+      MAXIMUS_SERVER_NAME: ${MAXIMUS_SERVER_NAME:?such as maximus.example.com}
+      MAXIMUS_SIGNIN_NAME: ${MAXIMUS_SIGNIN_NAME:?such as sign-in.example.com}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    networks: [inside, outside]
+    restart: unless-stopped
+
+networks:
+  # Without a way to the internet, so that pictures and words can only leave through the door.
+  inside: {internal: true}
+  outside:
+
+secrets:
+  grant:
+    file: ${MAXIMUS_GRANT_PRIVATE_FILE:?the file with the private key}
+
+volumes:
+  certificates:
+  people:

@@ -12,6 +12,7 @@ from bench.__main__ import main
 from bench.cases import CASES
 from bench.fake import FAKES, FakeModel
 from bench.run import as_dict, run_all, run_case
+from maximus_server.models.profile import DEFAULT
 from maximus_server.testing.virtual import run_virtual
 
 BY_NAME = {c.name: c for c in CASES}
@@ -139,7 +140,7 @@ def test_a_real_run_must_say_what_it_measures(left_out, tmp_path, capsys):
 def test_a_branch_name_is_not_a_revision():
     facts = {"model": "m", "revision": "main", "precision": "BF16", "hardware": "x", "server": "vllm 1"}
     with pytest.raises(setup.Unfit, match="40-character"):
-        setup.real(facts, 1, 0)
+        setup.real(facts, 1, DEFAULT)
 
 
 class _StandIn(BaseHTTPRequestHandler):

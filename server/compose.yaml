@@ -6,6 +6,9 @@ services:
     build: .
     environment:
       MAXIMUS_TOKEN: ${MAXIMUS_TOKEN:?a long random token, see SELF_HOSTING.md}
+      MAXIMUS_BEHIND_PROXY: "yes" # the door below writes X-Forwarded-For anew, whatever a device sends
+      MAXIMUS_MOST_SESSIONS_PER_ADDRESS: ${MAXIMUS_MOST_SESSIONS_PER_ADDRESS:-}
+      MAXIMUS_MOST_SESSIONS: ${MAXIMUS_MOST_SESSIONS:-}
       MAXIMUS_MODEL: ${MAXIMUS_MODEL:?the name of the model, as its server knows it}
       MAXIMUS_MODEL_URL: ${MAXIMUS_MODEL_URL:-http://model:8000/v1}
       MAXIMUS_MODEL_KEY: ${MAXIMUS_MODEL_KEY:-}

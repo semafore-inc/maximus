@@ -1,12 +1,11 @@
 # Maximus for Mac
 
-The bar, the drawings on the screen, the approval card, setup, settings and a practice window. In the practice
-window a script plays the server. The app can also connect to a Maximus server, but only when it is built with a client library that is not
-published yet. See "Connect to a server".
+The bar, the drawings on the screen, the approval card, setup and settings. The app always works on the real screen, and needs a Maximus server
+to do anything. It can only connect to one when it is built with a client library that is not published yet. See "Connect to a server".
 
 ## Requirements
 
-- **macOS 14 or later.** The app uses Observation and pie marks in Swift Charts, and both need macOS 14. It has only been run on macOS 26.
+- **macOS 14 or later.** The app uses Observation, which needs macOS 14. It has only been run on macOS 26.
 - **Xcode 26 or its command line tools.** The package needs Swift 6. It is tested with Swift 6.3.
 - **Rust.** The safety core is written in it, and nothing here builds without that core.
 - **Python 3**, which comes with those tools, for the licence texts in the app.
@@ -19,29 +18,24 @@ Run these in `mac/`, the first one first. Without the core, `swift test` stops a
 |---|---|
 | `scripts/build-core.sh [core folder]` | Builds the Rust core from `../core`, or from another checkout. Run it again when the core changes |
 | `swift test` | All tests |
-| `swift run Maximus` | Opens the app: setup the first time, then the practice window |
-| `swift run Maximus --autoplay` | Plays the whole story in about a minute, answers for the person, and quits |
-| `swift run Maximus --autoplay --snapshots <folder>` | The same, and saves pictures of its own windows |
-| `swift run Maximus --render --snapshots <folder>` | Draws every bar state, setup page, settings and practice scene without showing a window |
+| `MAXIMUS_PICTURES=<folder> swift test --filter DrawsInLightAndDark` | Saves pictures of every bar state, setup page and settings page, without showing a window |
 | `scripts/make-app.sh` | Makes `dist/Maximus.app` for your own Mac, not for sharing. With `--keep-permissions`, macOS keeps its permissions after the next build |
 | `scripts/release.sh` | Makes the disk image that people download. [RELEASING.md](RELEASING.md) says how, and which keys it needs |
 
-Tests and demo runs use a made-up screen, microphone and mouse. They cannot turn on the real ones, and pictures are
-drawn by the windows themselves, so the screen is never read.
+Tests use a made-up screen, microphone and mouse. They cannot reach the real ones: the app stops at once if a test makes them. Pictures are
+drawn by the windows themselves, so the screen is never read. `swift run Maximus` opens the real app.
 
 ## One core, two computers
 
-The Rust core in `../core` decides everything, in the practice window, the tests and the real mode alike. What differs is
-the computer behind it:
+The Rust core in `../core` decides everything, in the tests and in the app alike. What differs is the computer behind it:
 
-| | Practice window and tests | The real mode |
+| | Tests | The app |
 |---|---|---|
 | Screen, microphone, controls | Made up | Yours, within the permissions macOS gives |
-| Clicks and keys | Change the made-up window only | Go to your apps |
-| Turned on by | Default | You, in Settings |
+| Clicks and keys | Change a made-up window only | Go to your apps |
 
-Sending real input needs a `RealInputPermit`. Only `Live.swift` can make one, and only when that setting is on. The
-practice window's code cannot even name the type, because it does not depend on `MaximusSystem`.
+Sending real input needs a `RealInputPermit`, and only `Live.swift` can make one. The made-up computer is in `Tests/MaximusDemo` and is no part
+of the app.
 
 `scripts/build-core.sh` also notes where the contract's examples for that core are, and the tests replay those.
 
@@ -54,11 +48,18 @@ that people see, and what is left out on purpose.
 ## Setup
 
 Setup opens the first time, and again from the Maximus menu under "Set up again...". It explains each permission before macOS asks, notices by itself when one
-is given, and offers to open Maximus again where macOS needs that. It then comes back to the same page. If a permission that was given is taken back while
-Maximus uses the real computer, setup opens at that page the next time you come to it. Everything can be left out. The page for the server
-checks the address and the token as Settings does, saves only with Continue, and says how the connection stands while Maximus uses the real
-computer. `Sources/MaximusSetup` knows nothing about the rest of the app: it reaches it through the
+is given, and offers to open Maximus again where macOS needs that. It then comes back to the same page. If a permission that was given is refused
+later, setup opens at that page the next time you come to it. Everything can be left out. The page for the server
+checks the address and the token as Settings does, saves only with Continue, and says how the connection stands. `Sources/MaximusSetup` knows nothing about the rest of the app: it reaches it through the
 protocol `SetupHost`, and the tests put a made-up one in its place.
+
+**A permission of an older copy.** macOS ties each entry under Privacy & Security to the signature of one copy of the app. For a copy with another
+signature, the entry stays in the list with its switch on, but does nothing, and turning it off and on does not help. If macOS allowed something before
+and refuses it now, setup and the bar say so: if the switch is on already, select the app in the list, press the minus button, and allow it again. After
+that the app is in no list until it asks macOS again, so the button in setup always asks first and then opens System Settings.
+
+**What is missing is said at once.** Without a server, or without Screen Recording, a request is not sent. The bar says what is missing, has a button that
+leads there, and keeps your words in the field. "Stop" and "Clear the drawings" always work.
 
 Keys: Tab moves between everything, the space bar presses, Return continues, and Command+[ goes back.
 
@@ -77,9 +78,12 @@ scripts/make-app.sh
 ### Keep the permissions after a new build
 
 Build with `scripts/make-app.sh --keep-permissions`. Otherwise macOS takes every build for another app and asks for Screen Recording and Accessibility again. The first time, this makes a certificate that is only
-for this Mac, in `~/Library/Application Support/Maximus/Local signing`. It needs no Apple account and no release key, and changes no keychain. After that, `scripts/make-app.sh` alone uses it too. If you allowed an earlier
+for this Mac, in `~/Library/Application Support/Maximus/Local signing`. It needs no Apple account and no release key, and changes neither your keychains nor their list. After that, `scripts/make-app.sh` alone uses it too. If you allowed an earlier
 build, remove that "Maximus" with the minus button under both permissions in System Settings first, and allow the new one once. The Keychain is stricter: it still asks after each build before Maximus may read a saved
 token or sign-in. Any program that you run could use this certificate to pass for your Maximus, so delete the folder, and the permissions, when you are done.
+
+It signs with a keychain that exists for some seconds, and cannot be interrupted during that time. If signing fails or is stopped before, it leaves no half-made app or certificate. macOS should ask nothing here. If it does ask for the
+password of a keychain named "release", press Cancel: that one is not yours, and no password of yours opens it.
 
 ### Try it on your own Mac
 
@@ -87,15 +91,14 @@ The stand-in for the model points at the middle of the screen and shows what it 
 
 1. In the `server` folder, start it as its README says, with `--demo`. It waits at `ws://127.0.0.1:8765/agent`, which only this Mac can reach.
 2. Build the app as above, with `--keep-permissions` if you will build it again. Run `open dist/Maximus.app`, and allow Screen Recording and Accessibility in setup.
-3. In Settings, choose "This Mac" at "Maximus runs on". Then turn on "Use my real screen, microphone and input" and read what it says.
-   The bar must say "Connected".
+3. In setup or in Settings, choose "This Mac" at "Maximus runs on". The bar must say "Connected".
 4. Type "hello" in the bar. While it works, the bar says "Screen → this Mac". A pointer with your words appears in the middle of the screen. Then the bar says "Not looking".
-   **Type, do not speak:** the server as it is started here has nothing that turns sound into words.
+   **Type, do not speak:** the server as it is started here has nothing that turns sound into words. The bar says so once.
 5. End the server with Control+C. The bar must say "Trying again". Start it again: after at most 15 seconds, or at once with Retry, the
    bar says "Connected".
 6. Type something and press Stop at once. Nothing may appear afterwards.
 7. Click in a password field. The bar must say that it is neither looking nor listening.
-8. Turn the setting off. The bar must say "Practice".
+8. Choose "Not chosen" at "Maximus runs on" and type "hello". The bar must ask you to choose first, and keep the word.
 
 With a token, start the server like this, and copy the token that it shows:
 
@@ -121,9 +124,9 @@ scripts/make-app.sh
 ```
 
 If the service runs on Semafore (`MAXIMUS_SIGNIN_PLATFORM=semafore`), the app tells it the name of each session, or the service ends the session after
-half a minute. The client library has that name as `AgentSession.platformSessionID`. An older one without it does not build.
+half a minute. The client library has that name as `AgentSession.platformSessionID`. An older one without it does not build. It also needs `AdmissionRefusal.kind`, which tells a server that is starting from one that is busy or cannot start.
 
-Nobody has to sign in for the practice window, for "This Mac" or for a server of their own. `Sources/MaximusSignIn` does all of it:
+Nobody has to sign in for "This Mac" or for a server of their own. `Sources/MaximusSignIn` does all of it:
 
 - **The key of this Mac.** Made at each sign-in, in the Secure Enclave. The Keychain only holds what that chip gives out for it, which is of no use on
   another Mac. A Mac without the chip keeps the key in the Keychain, marked so that it cannot be read out. Signing out removes it.
@@ -131,8 +134,12 @@ Nobody has to sign in for the practice window, for "This Mac" or for a server of
   end. The code works only for the key that asked for it.
 - **Each request** has a signature of its own, for this one request at this one service, and for one minute.
 - **Each connection** gets a grant of its own. It works once, is only ever in memory, and no log holds it.
-- **Connected only while it is used.** The service counts the time that a session is open. The app connects when you open the bar, begin to type or
-  press Talk. What you write or say before the connection is there waits on this Mac, up to a second and a half of speech, and then goes out in order.
+- **Connected only while it is used.** The service counts the time that a session is open. The app connects when you open the bar, begin to type,
+  press Talk or begin to speak while the microphone is on. Until then all sound stays on this Mac. Loud noise can count as speech and connect too. What you write or say before the connection is there waits on this Mac, up to a second and a half of speech, and then goes out in order.
+  If you said more than that, nothing of it goes out, and the bar asks you to say it again.
+  A typed request waits up to three minutes for a server that is starting. After that it is not sent, and its words are back in the field.
+- **Nobody listens for nobody.** When the server is lost or refuses, the microphone goes off, and it comes back with the connection. Stop during a start keeps it off
+  until you ask for something, press Talk or press Retry.
   Five minutes after the last use the app ends the session, and at once if the screen is locked or goes to sleep. The bar then says "Ready". It never
   connects only because it runs, except for the live view below, which keeps it connected until you pause it. `Staying.swift` has the rule. Other servers
   stay connected all the time.
@@ -143,7 +150,7 @@ Nobody has to sign in for the practice window, for "This Mac" or for a server of
 - **A server that is starting.** With a large model the first start can take more than half an hour. The bar says "Maximus is starting", with the rough
   time if the service knows it, and asks again as often as the service says. None of this counts as a failure, and it uses up nothing of the day. It
   goes on until the server is there, the screen is locked, or you press Stop or Pause. If you only opened the bar and asked for nothing, it ends after five
-  minutes, because a start costs whoever runs the server. With the live view on, it goes on. The microphone goes off meanwhile. What you typed more than a
+  minutes, because a start costs whoever runs the server. With the live view on, it goes on. The microphone goes off meanwhile and comes back by itself. What you typed more than a
   minute before the server is ready is not sent: the bar asks you to say it again, since you may be doing something else by then.
   The bar also says when all places are taken, when the server cannot start, and when somebody else needed your place. The last one comes back when
   you use Maximus, or after five minutes. The section "Before a session is open" of the contract has the messages.
@@ -159,6 +166,40 @@ export MAXIMUS_SERVER_PYTHON=/path/to/python
 swift test --filter MaximusSignInTests
 ```
 
+### Your own app at Semafore
+
+**For one person only.** Somebody who has [deployed the server to Semafore](../server/deploy/README.md#deploy-it-on-semafore) for themselves alone needs
+no sign-in service: the app asks the platform itself for a grant. As soon as anybody else is to use the same app, the sign-in service above takes the
+place of this. A key would let each of them in as the same person, for its whole life, and only all at once could be shut out.
+A copy with a `MaximusSignInAddress` therefore does not offer it, unless there is a key already.
+
+1. In Settings, choose "My own app at Semafore" at "Maximus runs on", and enter the address of the platform and the ID of your organisation.
+2. Run the command that Settings shows. It makes a key and puts it on the clipboard, without showing it.
+3. Press Paste. Maximus empties the clipboard. If a program on your Mac keeps a history of it, or shares it with your other devices, delete the key there.
+
+- **What the key can do.** It opens sessions of this one app, and nothing else. Maximus refuses any other: one with more scopes, one for all apps, one
+  that can renew itself, and one for longer than 30 days. It relies on what the command prints about the key. Only the platform enforces it.
+- **Where it is.** In your login Keychain, which does not hand it to your other devices. A backup of the Mac holds it as well. It goes to the address that was saved with it, always encrypted, and to no other. No settings
+  file and no log holds it, and the app is shipped without one.
+- **It runs out** after 30 days at most. From seven days before, Settings says so, and the bar once a day when Maximus connects. Press "Use another key…" then, and do steps 2 and 3 again.
+- **To take it back,** run `sema-app org-key revoke`. Settings shows the whole command. "Forget the key" removes it from this Mac only. No new session
+  opens after that. One that is open ends within an hour, because Maximus asks for no longer ones.
+- **After another key,** or after "Forget the key", Settings still shows the command that revokes the last one, until you press Done or the key has run out.
+  Only its name is kept for that, with the settings, and never the key.
+- **After an update** macOS may not let Maximus replace the key, because another build made that entry. Settings then says so. Open the app Keychain
+  Access, delete "Maximus key for your app at Semafore", and press Paste again: the new key is still on the clipboard.
+- **Starting.** The first connection can take two minutes or more, because Semafore starts the app only when you use it. The bar says "Maximus is
+  starting". If all places are taken it says that it is busy, and if the app is paused, suspended or broken, what you can do. Stop works all the time.
+  After four minutes, or twice the time that the server named, Maximus gives up and says so. Time without a network and sleep do not count. Press Retry
+  to go on. The hosted Maximus and a server of your own have no such limit.
+- **Connected only while it is used,** and waiting after failures, as with the hosted Maximus. Semafore counts the time of each session, and with the live
+  view on, there is one all the time.
+
+`AppKey.swift`, `AppKeys.swift` and `AppEntry.swift` do this. No automated test reaches Semafore. How macOS keeps the key is tested by
+`scripts/tests/test_own_key.py`, and only on GitHub: such a test can make macOS ask for passwords, and can stop the service that all keychains of a Mac
+need. Do not run it on a Mac that you use. With the variables above and
+`MAXIMUS_CLIENT`, one test opens a session of the real server through a stand-in for the platform.
+
 ### The live view
 
 Maximus can see your screen all the time while it is open, and not only while it works on a request. The [contract](../contract/README.md#the-live-view)
@@ -167,14 +208,16 @@ has the rules, and the core keeps them. This is what the app adds:
 - **Your choice.** Setup asks on the page "When it looks". In a new installation "all the time" is ticked, but it counts only after you went on from that
   page and finished setup. If you used Maximus before, it asks once, with "only while it works on a request" ticked. Closing that window changes
   nothing. Settings has the same choice under Privacy.
-- **Always visible.** While pictures may be sent, the bar says so, with the name of the server and a Pause button. A minimised bar leaves a small strip with the
+- **Always visible.** While pictures may be sent, the bar says so, with the name of the server and a Pause button. With a server on this Mac it says that
+  Maximus sees your screen, and that its server runs here. If the server says that it uses a hosted service (`hosted` in `maximus.ready`), the bar names it.
+  An older server does not say that, and then the bar does not claim that the pictures stay on this Mac. A minimised bar leaves a small strip with the
   same words. "Hide Others" in another app does not take them away. If they are not on the screen for any other reason, no picture is taken.
 - **Pause** also holds for requests, and stays when Maximus starts again. The menu bar and Command+P have it too. The button with which macOS
   ends screen recording counts as Pause.
 - **If the pictures end by themselves**, as just after the Mac wakes or when a display is unplugged, the bar says so, and Maximus tries again after 1, 2 and 4
   seconds, but not while the screen is locked. After that it pauses until you press Continue.
-- **Lock and sleep** end it at once, also when another person uses the Mac. It comes back by itself. The microphone goes off as well, with every
-  server, and stays off until you press Talk. What you said just before is dropped, and what the
+- **Lock and sleep** end it at once, also when another person uses the Mac. It comes back by itself. The microphone pauses as well, with every
+  server, and comes back by itself too. What you said just before is dropped, and what the
   server has to know, such as that you deleted its memory, goes out on the next connection.
 - **How Maximus knows of a lock.** Apple [documents](https://developer.apple.com/forums/thread/850327) no notice for it, so `Away.swift` uses several ways,
   and each one is enough. macOS sends `com.apple.screenIsLocked`. Maximus asks to hear it at once, because macOS otherwise keeps such notices back from every app
@@ -186,7 +229,17 @@ has the rules, and the core keeps them. This is what the app adds:
 - **A still screen sends nothing.** Pictures leave no faster than you and the server want, 10 a second at most. The newest one is never left out.
 - **After Stop, after hiding an app, after "Forget everything" and when the reason for the pictures changes** a new full picture follows, because on a still
   screen the server would go on with the old one, or have none.
-- **Without a server**, and in the practice window, there is no live view.
+- **Without a server**, or without the Screen Recording permission, there is no live view.
+
+### The microphone
+
+- **On by default.** After setup, Maximus listens as soon as it runs and the server can hear, without a press on Talk. It needs the Microphone and Screen
+  Recording permissions for that, and never asks for them by itself.
+- **Always visible.** The bar says "Mic on", and so does the strip of a minimised bar. One press there turns it off. So do Command+D and the switch in
+  Settings under Privacy. That choice stays when Maximus starts again.
+- **It pauses** while a password field has the focus and while the Mac is locked or asleep, and comes back by itself. The rest of a sentence that was
+  cut off is not sent.
+- **If the server cannot hear**, the bar says so once. The microphone comes on by itself with the first connection to a server that can.
 
 ### What goes where
 
@@ -225,8 +278,8 @@ has the rules, and the core keeps them. This is what the app adds:
 - **What a step did** only shows in a picture that was taken after the step's last input. Maximus compares the times that macOS gives for both, and
   tells the core with `performed` which picture was the last one before. A picture from before the end that comes late waits for 150 ms, and
   leaves only if no newer one comes, because then nothing has changed. A core that does not know this field yet ignores it.
-- **A server that cannot hear** can say so with `"voice": false` in `maximus.ready`. The microphone then goes off and stays off for
-  that connection, and the bar asks you to type.
+- **A server that cannot hear** can say so with `"voice": false` in `maximus.ready`. The microphone then goes off, the bar says it
+  once, and it comes on by itself when a later connection can hear.
 - **Stop always arrives.** If Maximus ends a connection itself, the server might miss what the core said just before. So the next connection
   begins with the results of steps, `stop` and "clear memory" that may not have arrived, in their order and once each. They say what happened, and hearing them twice
   changes nothing. If that connection ends as well, they go along to the one after it, up to ten times. It is the same if the client library ends a connection,
@@ -266,11 +319,11 @@ The last three commands measure everything but the model. The first one, on an M
 
 | From | To the action's arrival, p50 / p95 | To `perform`, p50 / p95 |
 |---|---|---|
-| Finished words | 7 / 9 ms | 99 / 101 ms |
-| A changed picture of 1470 × 956 | 11 / 15 ms | 103 / 106 ms |
+| Finished words | 7 / 18 ms | 8 / 19 ms |
+| A changed picture of 1470 × 956, with 90 ms for the cursor | 11 / 15 ms | 103 / 106 ms |
 
-90 ms of the time to `perform` is the visible way of the cursor at the action speed "Fast". It is 280 ms at "Balanced". The time that macOS takes
-to give a new picture, and the network, are not in it. The server takes four pictures a second, or one with semafore 0.1.1. A picture that comes sooner
+The first line is at the action speed "Fast", where nothing waits for the cursor. The visible way of the cursor before a click adds 90 ms at "Balanced" and 400 ms at
+"Deliberate". The time that macOS takes to give a new picture, and the network, are not in it. The server takes four pictures a second, or one with semafore 0.1.1. A picture that comes sooner
 after the last one waits for up to that long.
 
 The other two compare changed areas with full pictures: bytes that Maximus sends, and the time from the change until the server has the
@@ -294,7 +347,7 @@ whole picture. Made-up screen of 1470 × 956, 60 changes each, against a server 
 ## What the tests cover
 
 They run on made-up controls, pictures and events, and reach about 84% of the lines (`swift test --enable-code-coverage`).
-That does not count `Sources/MaximusApp`, which only a demo run uses as a whole. What is left, and why:
+That does not count `Sources/MaximusApp`, which only the running app uses as a whole. What is left, and why:
 
 | Left out | Why |
 |---|---|
@@ -340,7 +393,7 @@ Nothing here happens by itself, and no automated test covers it. Without a serve
 1. Run `scripts/build-core.sh`, then `scripts/make-app.sh --keep-permissions`, then `open dist/Maximus.app`.
 2. In setup, press "Allow..." for Seeing (Screen Recording), Clicking (Accessibility) and Listening (Microphone). Refuse one first: setup should
    say what still works, and let you go on. macOS may ask you to reopen Maximus after Screen Recording.
-3. Open Settings (Command+comma), go to "This computer", and turn on "Use my real screen, microphone and input".
+3. Open Settings (Command+comma) and go to "This computer". All three permissions must say "Allowed".
 4. Under "Try each part", press the buttons from top to bottom:
    - **Take pictures for 3 seconds:** a small picture of your screen appears, without Maximus's own windows. Hide an app in Settings and look
      again: that app must be missing.
@@ -364,7 +417,9 @@ Nothing here happens by itself, and no automated test covers it. Without a serve
      - After clicking in the document, click in Maximus's own field in the bar, still within the three seconds. The words must land in the
        document and none in the bar.
      - Click in the bar's field while it types. The typing must end at once, and the answer must not be "done".
-5. Drag the bar to each top corner. It should settle there when you let go.
+5. Drag the bar to each top corner. It should settle there when you let go. Then, with a server that has a model, put the bar over a browser's address bar
+   and ask for a page. Before the pointer gets there, the bar must move to another corner, and the click must reach the address bar. When the work is over, it
+   must come back. If Maximus says that the step was refused, please report that with your version of macOS.
 6. Hide an app in Settings and put its window over another one. "Name the control under my pointer" and "Press the control under
    my pointer" must say that you hid that app. Click in it and try "Type into a scratch document": nothing may be typed.
 7. Check that you can always stop it: press Stop, press Escape twice, and move the mouse while it types.
@@ -388,8 +443,16 @@ Nothing here happens by itself, and no automated test covers it. Without a serve
    - Click in another app and press Option+Command+H, which hides all others. The bar must stay, and still say that your screen is sent.
    - Use the button in the menu bar with which macOS ends screen recording. Maximus must say so and stay paused, also after you quit and open it. If the
      bar says "Trying again" instead, please report that with your version of macOS.
-10. Turn the setting off again when you are done. You can take the permissions back in System Settings, under Privacy &
-   Security.
+10. The microphone, with a server that can hear:
+   - Quit Maximus and open it. The bar must say "Mic on" without a press. Say something: it must be heard.
+   - Press the microphone in the bar. The orange dot of macOS must go away. Quit and open Maximus: it is still off. Turn it on again.
+   - Click in a password field, and lock the Mac: the orange dot must go away each time, and come back afterwards without a press.
+   - With the hosted Maximus, wait more than five minutes and then say a short sentence. The bar must connect and hear all of it.
+   - Leave it on for an hour in a room with music or people, and see how often the bar says "Connected" although nobody spoke to Maximus. Please report that.
+11. A permission of an older copy. Allow Screen Recording, quit, build the app again and open it. If macOS refuses it now, setup must open at "Seeing" and
+   tell you to remove Maximus with the minus button. Do that, allow it again and reopen Maximus: the page must say that it is allowed.
+12. Take Screen Recording back in System Settings, open Maximus and type "What is on my screen?". Nothing may be sent, and the bar must say what is missing.
+13. You can take the permissions back in System Settings, under Privacy & Security.
 
 Also worth checking by hand: Control+Space next to your keyboard language shortcut, VoiceOver, and using everything
 without a mouse.
@@ -402,12 +465,15 @@ without a mouse.
 - An older server does not know the live view. Maximus says so, and sends the screen for requests only.
 - Without a server, asking for something in the real mode gets one fixed answer.
 - Model speed, keep focus and custom instructions are saved but do nothing yet. The server does not take them.
-- If the server itself says that it is not ready, and not the sign-in service, the bar can only say "Maximus is starting", without a time, even if all
-  places are taken or it cannot start. The client library hands on the status of that answer, but not its text.
 - After a lost connection in the middle of a task, a server with the live view cannot see whether the last step worked. It says so and ends the task. It does not
   repeat the step. A server with the live view deletes its pictures when a connection ends, so it has none from before the step to compare with.
 - An answer without any step may not be shown: the server sends it before it names the task, and the core shows only answers for a task it knows.
-- Speaking needs a server that turns sound into words. An older server does not say whether it does.
+- Speaking needs a server that turns sound into words. If it says that it cannot, the bar shows "No voice", and Talk cannot be pressed. An older server
+  does not say whether it can.
+- If the server gives a request up, the bar says "Not finished" and names it. "Ask again" only puts your words back into the field, because some of the
+  request may have been done already. If the server cannot tell whether a step worked, it says so, and the bar goes back to "Ready".
+- The bar moves off the place that Maximus is about to press, and comes back after the work. It does not know where a control is that Maximus only types
+  into, so it can still cover that one from your sight. The keys reach the control all the same.
 - An approval lists the window's selected rows, fields, choices and all its text, as far as the app tells macOS about them. It says that it
   can miss others: a colour or a picture without a name, for example, is not noticed. A text that is too long for the card is cut, and the card says at the top how much is missing. It also gets a code made
   from the whole text, so any change asks again.
@@ -426,7 +492,7 @@ without a mouse.
   never answers, it stays paused until you switch to another one.
 - If you type in the bar at the moment Maximus begins to type, the bar loses the keyboard and your next letters go to the other
   app. That counts as taking over, so Maximus stops.
-- Maximus only types while its own windows do not have the keyboard. With Settings or the practice window in front, it does not type.
+- Maximus only types while its own windows do not have the keyboard. With Settings in front, it does not type.
 - A click where a hidden app's window lies in front is refused, although the picture shows what is behind it.
 - An app that builds its controls anew all the time can make Maximus say that a control changed, although it looks the same.
 - Only apps in the Applications folders can be opened, and not those made with AppleScript, Automator or Platypus, or
@@ -446,7 +512,7 @@ without a mouse.
   seen through is only noticed if its middle lets a press through.
 - Scrolling, dragging and shortcuts in real apps cannot be tried by hand yet, because "Try each part" has no
   button for them. They have only been tested without sending anything.
-- macOS ties permissions to one exact build, so it may ask again after a rebuild.
+- macOS ties permissions to the signature of the app. An app that is not signed by a developer has a new one after each build. See "Setup".
 - One action can type at most 20,000 characters. The core refuses more.
 
 ## Layout
@@ -459,7 +525,7 @@ without a mouse.
 | `Sources/MaximusLink` | The connection to a server: address, token, what waits and what is dropped |
 | `Sources/MaximusSignIn` | Signing in to the hosted Maximus: the key, the grants, the account |
 | `Sources/MaximusSemafore` | The only code that names the client library. Built only with `MAXIMUS_CLIENT` |
-| `Sources/MaximusDemo` | The practice world, the story and the scripted server |
+| `Tests/MaximusDemo` | A made-up computer, a story and a scripted server, for the tests only |
 | `Sources/MaximusUI`, `MaximusApp` | The windows, and the app itself |
 | `Sources/MaximusSetup` | The first-time setup |
 | `Sources/MaximusUpdate` | Looks for new versions, with Sparkle, and waits for the end of a task |

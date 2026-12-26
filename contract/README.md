@@ -142,7 +142,8 @@ for a picture. The person ends the live view with a pause or in `settings`.
 
 **It is always visible.** The same `capture` effect that turns the pictures on says what the app has to show for as
 long as they are on: `text`, with `to`, the place they go to. The app shows that text also between requests, and sends
-no picture while it cannot show it. Hidden apps and the windows of Maximus are left out of every picture, as during a
+no picture while it cannot show it. For a server on the same computer it may say in its own words that Maximus sees the
+screen, for how long, and that its server runs there. Hidden apps and the windows of Maximus are left out of every picture, as during a
 request. The app may always send less than `capture` allows, for example at a password field.
 
 **Pictures a second.** `rate` in `capture` is the most that the app sends in the live view. It is the lower one of the
@@ -154,6 +155,9 @@ these rules.
 such as a message that vanished. It never writes a picture, or what it read in one, to a disk or a log. It deletes what
 it kept at `clear_memory`, when `maximus.view` says `off`, when the connection ends, even if the task can be resumed,
 and at the end of the session. It throws away a picture that arrives after that `off`.
+A new picture may overtake the message that the screen is shown again, as they are on different tracks. So one that comes
+more than 0.3 s after the `off`, or as the first of all, waits for that message, for a second at most, and is thrown away
+without it. The model is not shown it before.
 
 ### Names of the controls
 
@@ -191,7 +195,9 @@ Mac app that is in [`mac/README.md`](../mac/README.md). This is one more reason 
 - What a field holds is never part of a list. If its name cannot be told from what it holds, its `label` is empty.
 
 **Limits.** At most 200 controls, and at most 15,000 bytes for the whole `maximus.names` message as JSON in UTF-8, so
-that it fits into one message of semafore-sdk. Above either, there is no list for this picture, and none is ever split.
+that it fits into one message of semafore-sdk. That counts the bytes as they are sent. A client that writes
+`ä` as `\u00e4` therefore reaches the end sooner, and its message is lost without an error. Above either limit, there is
+no list for this picture, and none is ever split.
 A `label` has at most 80 characters. A longer one ends with `…` after its last whole word that fits. White space in it,
 also a line break, becomes one space, and characters that cannot be seen are left out. The core does all this, and a
 step that repeats such a `label` in `target` still fits the real control. The app sends at most two lists a second, and
@@ -308,6 +314,11 @@ Sent as semafore-sdk app events.
 `state` is one of `listening`, `working`, `asking`, `done`, `failed`, `ignored`. `done` is sent only after the result was
 checked. If the last steps ran and changed nothing on the screen, as with copying, that cannot be checked: `done` then
 comes with a `maximus.say` that names them, says that the screen shows no change, and does not claim that they worked.
+If no newer picture came, it says that the server could not see it.
+The same holds if the last step ran and nobody can tell from the pictures whether it worked: `done` then comes with a
+`maximus.say` that names the step and asks the person to check. `failed` would make them do it again.
+A picture that comes right after a step may be from before the program reacts. Without the effect, it proves nothing, so
+the server waits for a newer picture that shows it, for up to 3 s after the step, before it calls the step a failure.
 `ignored` means the speech was not meant for Maximus; nothing is shown.
 
 `maximus.action`: one proposed step.
@@ -388,6 +399,12 @@ calculator or a shortcut. Otherwise the text went nowhere, and the server clicks
  "target": {"label": "Search", "role": "button"}}
 ```
 
+**Taking a step back.** The server is not told that a step waits for the person's yes, which can take as long as they are
+away. If it wants to stop waiting, it sends `maximus.task` with a higher `rev`. The core then drops each step that has
+not begun, with its approval, and answers `cancelled`. It interrupts one that is under way, and answers as soon as that
+has ended. Until that answer has come, the server sends no other step. If none comes, it ends the request as `failed` and
+asks the person to look. Otherwise the person could say yes to both. The server here waits 5 minutes, and then 10 s.
+
 `frame` in a result is the number of the last picture that was taken before the step's input ended, if the app said it. An
 app reacts when a key goes down and not when it comes up, so for a key it is the last picture before the key went down, and
 for text the last one before its last key. Without a number from the app, it is the newest one that the core knows. A
@@ -450,6 +467,9 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
   rules. It does not turn it on. `rate` is the most pictures a second that it wants there.
 - `names` is optional. `names` true says that the server wants the [names of the controls](#names-of-the-controls) and
   keeps their rules. Anything else means that it does not.
+- `hosted` is optional. A text such as `"models.example.com"` names a service outside the server that gets pictures of the
+  screen, for example because the model runs there. `false` says that no picture leaves the server. It counts for this
+  connection. The app says it next to the words of `capture`. Without the field, the app does not claim either.
 - `resume` lets a new connection continue the same task for a short time. Treat it like a password: keep it in memory
   and never log it.
 - `voice` is false if the server cannot turn `mic` into words. It counts for this connection. The app then sends no
@@ -570,12 +590,16 @@ A step runs at once unless the real control says that it does one of these:
 4. It installs or runs a program, types or presses a key in a terminal, a code editor or a remote screen, grants access,
    or agrees to a contract.
 
-Everything else runs without a question: names and languages the core does not know, buttons without a name, links, rows,
+Everything else runs without a question: names and languages the core does not know, most buttons without a name, links, rows,
 tabs, menus, shortcuts, saving, downloading, printing, opening ordinary apps and documents, and drags inside one app.
 
 - Rows and tabs are named after what they show, so a mail about a payment opens without a question.
 - If a control has no name of its own, or is only a page or a canvas, the core uses `target.label` to look for the four
   above. The server's words can only make a step stricter.
+- A button, a link or a picture without a readable name asks while text that Maximus typed in that app may still wait there,
+  because it may send it. That is so if the text stands in `context`, `around` or `value`, or if the window was not read. What
+  was typed into a search field, an address bar or a launcher does not count, nor does text after a later step in that app
+  that got a yes. With nothing typed, such a button runs.
 - A field with many lines asks before Return, unless it is known to be a document or the text of a mail, because nobody
   can tell whether Return sends. Shift and Return starts a new line and runs.
 - Return with no focused control asks, because it presses the main button of a dialog.
@@ -782,7 +806,7 @@ the latest `check_target`.
 | | `own` | True when the control belongs to Maximus |
 | | `incomplete` | True when the app could not read the window to its end. The approval then says so |
 | | `window` | The window's title |
-| | `around` | What is right around the control, as a list like `context`: for a message field, the bar with the field, its buttons and the files that go out with it. It is the largest group around the control with at most 300 parts that is no window, page, list or scroll area. Send it whenever that part was read to its end, also with `incomplete`. An empty list and a missing one are different things: empty means that the part was read and nothing is there, missing that it was not read to its end or that there is no such group. The core uses it only for [messages that were asked for](#messages-that-were-asked-for), and never shows or sends it |
+| | `around` | What is right around the control, as a list like `context`: for a message field, the bar with the field, its buttons and the files that go out with it. It is the largest group around the control with at most 300 parts that is no window, page, list or scroll area. Send it whenever that part was read to its end, also with `incomplete`. An empty list and a missing one are different things: empty means that the part was read and nothing is there, missing that it was not read to its end or that there is no such group. The core uses it only for [messages that were asked for](#messages-that-were-asked-for) and to find text that Maximus typed, and never shows or sends it |
 | | `front` | The bundle identifier of the app in front at that look. Left out if it is not known, or if it is Maximus. See [Another app in front](#another-app-in-front) |
 | | `browser_ui` | True only when the control is part of the browser's own bar, outside the page's content and not in a panel or a dialog that opens from it. With it, the core also looks at the address before Return opens it. The name of the field does not matter, so it works in every language |
 | | `value` | What the control holds now. An address bar and a launcher such as Spotlight need it, or Return there asks |

@@ -249,7 +249,8 @@ def test_a_failed_check_leads_to_another_try():
     async def scene(s):
         await s.say("make it a bar chart")
 
-    s = play(scene, [BAR + 'done "Done."', BAR + 'done "Done now."'], ['no a1 "Still a pie"\nno goal'])
+    no = 'no a1 "Still a pie"\nno goal'  # to the first picture, and when the step has had its time
+    s = play(scene, [BAR + 'done "Done."', BAR + 'done "Done now."'], [no, no])
     assert s.labels == ["Bar", "Bar"]
     assert 'check: a1 did not work: "Still a pie"' in s.heard_by_model(1)
     assert s.said == ["Done now."]
@@ -260,9 +261,9 @@ def test_it_gives_up_openly_when_nothing_can_be_confirmed():
     async def scene(s):
         await s.say("make it a bar chart")
 
-    s = play(scene, then=BAR + "done", then_check="unsure goal", seconds=20)
-    assert s.states[-1][0] == "failed"
-    assert "could not confirm" in s.said[-1]
+    s = play(scene, then=BAR + "done", then_check="unsure goal", seconds=40)
+    assert s.states[-1][0] == "done"
+    assert s.said == ['I clicked "Bar". I cannot tell whether that worked, so please check.']
 
 
 def test_unknown_looks_again_before_repeating():

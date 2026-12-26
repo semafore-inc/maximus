@@ -49,14 +49,16 @@ public enum CoreEvent: Sendable, Equatable {
     case seen(JSONValue)
     /// Whether the person paused every picture, and whether anybody can see the screen.
     case screen(paused: Bool, available: Bool)
-    /// `check` is the number of the look this answers, so that an old reading never passes for a new one.
-    case targetChecked(id: String, check: Int? = nil, ControlReading, ReadingNames = ReadingNames())
+    /// `check` is the number of the look this answers, so that an old reading never passes for a new one. `front` is the app
+    /// in front at that look.
+    case targetChecked(id: String, check: Int? = nil, ControlReading, ReadingNames = ReadingNames(), front: String? = nil)
     /// Where the person's own pointer is, or nothing over an app that they hid.
     case pointer(ScreenPoint?, display: Int)
     /// `frame` is the last picture that was taken before the step's input ended, and for keys and text before the last key went
     /// down. Only a later one shows what the step did.
     case performed(id: String, Outcome, frame: Int? = nil)
-    case frame(Int, display: Int)
+    /// `app` is the one that was in front when the picture was taken, if that is known and it was not Maximus.
+    case frame(Int, display: Int, app: String? = nil)
     /// Every control that this picture shows. The core decides whether the server gets them.
     case names(frame: Int, [ListedControl])
     case userInput(InputSource)
@@ -78,9 +80,9 @@ public enum CoreEvent: Sendable, Equatable {
         case .say(let message): ["event": "say", "message": message]
         case .seen(let message): ["event": "seen", "message": message]
         case .screen(let paused, let available): ["event": "screen", "paused": .bool(paused), "available": .bool(available)]
-        case .targetChecked(let id, let check, let reading, let names):
+        case .targetChecked(let id, let check, let reading, let names, let front):
             .fields(reading.json(names).merging([
-                "event": "target_checked", "id": .string(id), "check": check.map { .number(Double($0)) },
+                "event": "target_checked", "id": .string(id), "check": check.map { .number(Double($0)) }, "front": front.map(JSONValue.string),
             ]) { $1 })
         case .pointer(let point, let display):
             .fields([
@@ -91,8 +93,10 @@ public enum CoreEvent: Sendable, Equatable {
             .fields(outcome.json.merging([
                 "event": "performed", "id": .string(id), "frame": frame.map { .number(Double($0)) },
             ]) { $1 })
-        case .frame(let frame, let display):
-            ["event": "frame", "frame": .number(Double(frame)), "display": .number(Double(display))]
+        case .frame(let frame, let display, let app):
+            .fields([
+                "event": "frame", "frame": .number(Double(frame)), "display": .number(Double(display)), "app": app.map(JSONValue.string),
+            ])
         case .names(let frame, let controls):
             ["event": "names", "frame": .number(Double(frame)), "complete": true, "controls": .array(controls.map(\.json))]
         case .userInput(let source): ["event": "user_input", "source": .string(source.rawValue)]
@@ -126,7 +130,10 @@ public struct Approval: Sendable, Equatable, Identifiable {
     public let details: [Detail]
     /// As the card shows them, a part at a time: warnings first, and the rest in the core's order.
     public let parts: [[PartRow]]
-    public init(id: String, digest: String, summary: String, details: [Detail]) {
+    /// Why it asks although the server says that the person asked for just this message. One word, and only for the log.
+    public let notAsRequested: String?
+    public init(id: String, digest: String, summary: String, details: [Detail], notAsRequested: String? = nil) {
+        self.notAsRequested = notAsRequested
         self.id = id
         self.digest = digest
         self.summary = summary
@@ -207,7 +214,7 @@ public enum CoreEffect: Sendable, Equatable {
             self = .approvalShow(
                 Approval(
                     id: try need("approval"), digest: try need("digest"), summary: try need("summary"),
-                    details: Self.details(json["details"])))
+                    details: Self.details(json["details"]), notAsRequested: json["not_as_requested"]?.string))
         case "approval_hide": self = .approvalHide(id: try need("approval"))
         case "bar":
             guard let state = BarState(rawValue: try need("state")) else { throw ContractError.missing("state") }

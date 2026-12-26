@@ -1,0 +1,19 @@
+{
+  "name": "maximus",
+  "image": "set-by.invalid/maximus@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "command": ["python3", "-m", "maximus_hosting"],
+  "port": 8765,
+  "path": "/agent",
+  "protocol": "websocket",
+  "health": {"path": "/health", "startup_timeout_s": 1800},
+  "load": {"path": "/load"},
+  "startup": {"phases": "stdout", "image_timeout_s": 7200},
+  "sessions_per_replica": 8,
+  "session": {"idle_timeout_s": 600, "max_duration_s": 3600},
+  "recycle": "reuse",
+  "scaling": {"min_warm": 1, "max_replicas": 1},
+  "network": "none",
+  "process": {"strict": true},
+  "observe": {"capture": "off"},
+  "env": ["PORT=8765", "MAXIMUS_ENTRY=semafore", "MAXIMUS_STOP_SECONDS=4.5", "MAXIMUS_READY_SECONDS=1700"]
+}

@@ -75,10 +75,13 @@ class InOrder:
 class AfterHello:
     """Holds what arrives on a new connection until ``hello`` was handled, or ``patience`` seconds at most.
 
-    ``hello`` is sent first, but it can be overtaken. What it continues would then miss a result.
+    ``hello`` is sent first, but it can be overtaken. What it continues would then miss a result. Without
+    ``patience``, nothing is handled before it, and no more than ``MOST_HELD`` messages are kept.
     """
 
-    def __init__(self, *, patience: float = 0.3) -> None:
+    MOST_HELD = 500
+
+    def __init__(self, *, patience: float | None = 0.3) -> None:
         self._patience = patience
         self._held: list[Callable[[], None]] | None = []
         self._timer: asyncio.TimerHandle | None = None
@@ -88,8 +91,10 @@ class AfterHello:
         if self._held is None:
             handle()
             return
-        self._held.append(handle)
-        if self._timer is None:
+        if self._patience is None and len(self._held) >= self.MOST_HELD:
+            return
+        self._held = [*self._held, handle]
+        if self._timer is None and self._patience is not None:
             self._timer = asyncio.get_running_loop().call_later(self._patience, self.open)
 
     def open(self) -> None:

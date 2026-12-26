@@ -130,8 +130,8 @@ import Testing
     var states: [LinkState] { events.compactMap { if case .link(let state) = $0 { state } else { nil } } }
     var ups: [Bool] { events.compactMap { if case .connection(let up) = $0 { up } else { nil } } }
 
-    init(open: Bool = true, perSecond: Int = 1, takesAreas: Bool = false) {
-        link = ServerConnection(encoder: encoder, clock: clock, spread: { 1 }) { [unowned self] in
+    init(open: Bool = true, perSecond: Int = 1, takesAreas: Bool = false, hasLimit: Bool = false) {
+        link = ServerConnection(encoder: encoder, clock: clock, hasLimit: hasLimit, spread: { 1 }) { [unowned self] in
             wires.append(FakeWire())
             return wires.last!
         }
@@ -243,6 +243,165 @@ import Testing
         #expect(line.wires.count == count + 1)
         line.wire.accept()
         #expect(line.states.last == .connected && line.ups == [false, true])
+    }
+
+    /// The platform holds a caller while the server starts. The attempt goes on, and the person knows why nothing happens.
+    @Test func aCallThatIsHeldSaysThatMaximusIsStarting() {
+        let line = Line(open: false)
+        line.link.connect()
+        line.wire.onEvent?(.starting)
+        #expect(line.states.last == .waiting(.starting(minutes: nil)) && line.wires.count == 1 && !line.wire.closed)
+        line.clock.advance(by: 45_000)
+        line.wire.accept()
+        #expect(line.states.last == .connected && line.wires.count == 1)
+        line.clock.advance(by: 600_000)
+        #expect(line.states.last == .connected, "the end of the patience means nothing any more")
+    }
+
+    @Test func aHeldCallKeepsTheTimeThatTheServerSaid() {
+        let line = Line(open: false)
+        line.link.connect()
+        line.wire.onEvent?(.waiting(.starting(minutes: 2), askAgain: 1))
+        line.clock.advance(by: 1000)
+        line.wire.onEvent?(.starting)
+        #expect(line.states.last == .waiting(.starting(minutes: 2)))
+    }
+
+    /// Two minutes, as on the first day: one call without an answer, and one that takes a while.
+    @Test func aColdStartOfTwoMinutesLooksNormal() {
+        let line = Line(open: false)
+        line.link.connect()
+        for _ in 0..<2 {
+            line.clock.advance(by: 5000)
+            line.wire.onEvent?(.starting)
+            line.clock.advance(by: 54_000)
+            line.wire.onEvent?(.waiting(.starting(minutes: nil), askAgain: 1))
+            line.clock.advance(by: 1000)
+        }
+        line.wire.accept()
+        #expect(line.states.dropFirst().dropLast().allSatisfy { $0 == .waiting(.starting(minutes: nil)) } && line.states.last == .connected)
+    }
+
+    @Test(arguments: [ServerWait.starting(minutes: nil), .full, .busy]) func thePatienceEnds(_ why: ServerWait) {
+        let line = Line(open: false, hasLimit: true)
+        line.link.connect()
+        while line.clock.nowMs < 600_000 {
+            if !line.wire.closed { line.wire.onEvent?(.waiting(why, askAgain: 5)) }
+            line.clock.advance(by: 5000)
+        }
+        let asked = line.wires.count
+        #expect(line.states.last == .refused(why.overWords) && (45...50).contains(asked), "four minutes, not for ever: \(asked)")
+        // The way to try again asks at once, and has its own patience.
+        line.link.connect()
+        #expect(line.wires.count == asked + 1)
+        line.wire.onEvent?(.waiting(why, askAgain: 5))
+        #expect(line.states.last == .waiting(why))
+        line.clock.advance(by: 5000)
+        line.wire.accept()
+        #expect(line.states.last == .connected)
+    }
+
+    /// Also if nothing is heard at all any more, or the server asks for an hour.
+    @Test(arguments: [false, true]) func thePatienceEndsByItself(isHeld: Bool) {
+        let line = Line(open: false, hasLimit: true)
+        line.link.connect()
+        line.wire.onEvent?(isHeld ? .starting : .waiting(.starting(minutes: nil), askAgain: 3600))
+        line.clock.advance(by: 239_999)
+        #expect(line.states.last == .waiting(.starting(minutes: nil)))
+        line.clock.advance(by: 1)
+        #expect(line.states.last == .refused(ServerWait.starting(minutes: nil).overWords) && line.wire.closed)
+        line.clock.advance(by: 4_000_000)
+        #expect(line.wires.count == 1)
+        line.link.connect()
+        #expect(line.wires.count == 2)
+    }
+
+    /// The hosted Maximus and a server of one's own can take half an hour, and the bar promised to go on.
+    @Test(arguments: [ServerWait.starting(minutes: nil), .full, .busy]) func otherServersAreWaitedForWithoutAnEnd(_ why: ServerWait) {
+        let line = Line(open: false)
+        line.link.connect()
+        while line.clock.nowMs < 7_200_000 {
+            line.wire.onEvent?(.waiting(why, askAgain: 10))
+            line.clock.advance(by: 10_000)
+        }
+        #expect(line.states.last == .waiting(why))
+        line.wire.onEvent?(.starting)
+        line.clock.advance(by: 600_000)
+        #expect(line.states.last != .refused(why.overWords))
+        line.wire.accept()
+        #expect(line.states.last == .connected)
+    }
+
+    /// Without a network, nobody can know whether the server has started.
+    @Test func timeWithoutANetworkDoesNotCount() {
+        let line = Line(open: false, hasLimit: true)
+        line.link.connect()
+        line.wire.onEvent?(.waiting(.starting(minutes: nil), askAgain: 5))
+        line.clock.advance(by: 5000)
+        while line.clock.nowMs < 1_800_000 {
+            if !line.wire.closed { line.wire.onEvent?(.lost("No network")) }
+            line.clock.advance(by: 1000)
+        }
+        #expect(line.states.last == .tryingAgain("No network"))
+        // It goes on from there with what was left.
+        line.clock.advance(by: 60_000)
+        line.wire.onEvent?(.waiting(.starting(minutes: nil), askAgain: 3600))
+        line.clock.advance(by: 230_000)
+        #expect(line.states.last == .waiting(.starting(minutes: nil)))
+        line.clock.advance(by: 10_000)
+        #expect(line.states.last == .refused(ServerWait.starting(minutes: nil).overWords))
+    }
+
+    /// The clock of the app runs on while the Mac sleeps, and then all that was due comes at once.
+    @Test func sleepDoesNotCount() {
+        let line = Line(open: false, hasLimit: true)
+        line.link.connect()
+        line.wire.onEvent?(.waiting(.starting(minutes: nil), askAgain: 20_000))
+        line.clock.advance(by: 100_000)
+        line.clock.sleep(for: 1_800_000)
+        #expect(line.states.last == .waiting(.starting(minutes: nil)))
+        line.clock.advance(by: 120_000)
+        #expect(line.states.last == .waiting(.starting(minutes: nil)))
+        line.clock.advance(by: 25_000)
+        #expect(line.states.last == .refused(ServerWait.starting(minutes: nil).overWords))
+    }
+
+    /// A large model can take ten minutes, and the server said so.
+    @Test func thePatienceIsLongerIfTheServerNamesATime() {
+        let line = Line(open: false, hasLimit: true)
+        line.link.connect()
+        var last = 0
+        while line.clock.nowMs < 3_000_000 {
+            if !line.wire.closed { line.wire.onEvent?(.waiting(.starting(minutes: 10), askAgain: 10)) }
+            line.clock.advance(by: 10_000)
+            if case .waiting = line.states.last { last = Int(line.clock.nowMs / 60_000) }
+        }
+        #expect((19...20).contains(last), "twice as long as it said first: \(last)")
+    }
+
+    /// Somebody has to look at it, and the bar says so. It is asked seldom.
+    @Test func aServerThatCannotStartIsAskedSeldomForAsLongAsSomebodyWants() {
+        let line = Line(open: false)
+        line.link.connect()
+        for _ in 0..<10 {
+            line.wire.onEvent?(.waiting(.cannotStart, askAgain: nil))
+            line.clock.advance(by: 60_000)
+        }
+        #expect(line.wires.count == 11)
+    }
+
+    @Test func stopEndsAStartAtAnyMoment() {
+        for moment in 0..<3 {
+            let line = Line(open: false)
+            line.link.connect()
+            if moment > 0 { line.wire.onEvent?(.starting) }
+            if moment > 1 { line.wire.onEvent?(.waiting(.starting(minutes: nil), askAgain: 10)) }
+            line.link.rest()
+            #expect(line.wire.closed)
+            let (count, states) = (line.wires.count, line.states.count)
+            line.clock.advance(by: 900_000)
+            #expect(line.wires.count == count && line.states.count == states, "nothing is tried or said any more")
+        }
     }
 
     @Test func nobodyGetsAroundTheWait() {
