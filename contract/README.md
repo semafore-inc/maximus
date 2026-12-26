@@ -740,6 +740,9 @@ holds for all three.
   again. The server's recogniser may be slower than the one on the computer, so its `started` for the same words can come late.
 - A plain yes to a card that is gone is dropped: no `approval` and no `speech`. As new words it could take back a yes that the
   person has just given with the button. A no to such a card goes on as normal speech, which does take a yes back.
+- No spoken yes counts while the device plays sound through anything but headphones, because a page could say it. A spoken no does.
+- If the person goes on after a spoken yes, before `perform`, the app sends `speech` with `started` at once. It does not wait for the
+  server's recogniser, and does not send a second `started` for the same speech. If the server notices none, the app sends `ended`.
 - "No, make it five" is both: first `approval` with `yes` false, then the whole sentence as `speech` or `typed`. "Yes, but
   make it five" is no yes: the app sends only the sentence.
 - If `started` was sent before the answer, nothing is lost: the card stays, and the yes counts while the person speaks and

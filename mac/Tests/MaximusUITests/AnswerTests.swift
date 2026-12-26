@@ -115,6 +115,7 @@ import Testing
         clock.advance(by: Session.settleMs)
         model.submitField()
         #expect(answers.isEmpty)
+        clock.advance(by: Session.settleMs)
         model.submitField()
         #expect(answers == [true])
     }
@@ -132,8 +133,26 @@ import Testing
         clock.advance(by: Session.settleMs)
         model.submitField()
         #expect(answers.isEmpty && typed.isEmpty && model.fieldText == words)
+        clock.advance(by: Session.settleMs)
         model.submitField()
         #expect(answers == [yes] && model.fieldText.isEmpty, "the person sees the card and presses Return again")
+    }
+
+    /// Nobody has read the new card between two presses that come so close together.
+    @Test func aDoubleReturnSaysNoYesToACardThatChanged() {
+        show()
+        clock.advance(by: Session.settleMs)
+        model.fieldText = "yes"
+        show(digest: "e")
+        clock.advance(by: Session.settleMs)
+        for _ in 0..<3 {
+            model.submitField()
+            clock.advance(by: 150)
+        }
+        #expect(answers.isEmpty && typed.isEmpty && model.fieldText == "yes")
+        clock.advance(by: Session.settleMs)
+        model.submitField()
+        #expect(answers == [true])
     }
 
     @Test func aYesDoesNotCountForACardThatChanged() {

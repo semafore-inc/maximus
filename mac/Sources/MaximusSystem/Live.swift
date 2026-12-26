@@ -47,7 +47,7 @@ public struct RealInputPermit: Sendable {
             input: RealInput(
                 permit: RealInputPermit(), reader: reader, hidden: hidden, keyboard: keyboard, displays: display),
             link: server?.link ?? stand, clock: clock, destination: server?.name ?? "this Mac only", speed: settings.actionSpeed, keyboard: keyboard, controls: lister,
-            isTypingPassword: { IsSecureEventInputEnabled() }, answers: answers)
+            isTypingPassword: { IsSecureEventInputEnabled() }, answers: answers, sound: Speakers())
         session.frontApp = { [front] in front.bundle(at: $0) }
         tryOut?.session = session
         if let tryOut { lister.onEnd = { [weak tryOut] in tryOut?.read($0) } }
