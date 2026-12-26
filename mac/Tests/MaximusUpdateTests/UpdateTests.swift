@@ -99,7 +99,7 @@ import Testing
     /// If Sparkle showed it, it would wait for the app to come to the front and not ask us again by then.
     @Test func sparkleNeverShowsOrInstallsAnythingByItself() {
         for doing in [Doing.nothing, .working, .offline] {
-            let updates = Updates(bundle: Bundle(for: ManualClock.self), clock: clock) { doing }
+            let updates = Updates(bundle: Bundle(for: ManualClock.self), clock: clock, giveSignIns: {}) { doing }
             for isInFocus in [true, false] {
                 #expect(!updates.standardUserDriverShouldHandleShowingScheduledUpdate(.empty(), andInImmediateFocus: isInFocus))
             }
@@ -118,11 +118,7 @@ import Testing
     private final class Count { var given = 0 }
     private let clock = ManualClock()
     private let count = Count()
-    private var updates: Updates {
-        let updates = Updates(clock: clock) { .nothing }
-        updates.giveSignIns = { [count] in count.given += 1 }
-        return updates
-    }
+    private var updates: Updates { Updates(clock: clock, giveSignIns: { [count] in count.given += 1 }) { .nothing } }
 
     @Test func theSignInsMoveOnlyWhenTheNextVersionStartsAtOnce() {
         let updates = updates

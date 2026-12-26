@@ -22,7 +22,7 @@ import SwiftUI
     private var escapeMonitor: Any?
     private var hadApproval = false
     private var away: Away?
-    private lazy var updates = Updates { [model] in model.doing }
+    private lazy var updates = Updates(giveSignIns: Updates.giveSignIns) { [model] in model.doing }
     private lazy var setup: SetupWindow = .init(
         host: SetupConnection(
             model: model, updates: updates,
