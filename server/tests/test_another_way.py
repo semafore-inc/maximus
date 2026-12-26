@@ -91,16 +91,23 @@ def test_a_result_says_what_was_hit():
 # ---- another way
 
 
-@pytest.mark.parametrize("how", [("stale", "target_changed", CHAT), ("failed", "input_failed")])
-def test_a_step_goes_out_twice_at_most_at_the_same_place(how):
+@pytest.mark.parametrize(
+    ("how", "times", "why"),
+    [
+        (("stale", "target_changed", CHAT), 1, 'is still called "Type a message"'),
+        (("stale", "target_changed"), 2, "led nowhere 2 times"),  # an older app does not say what is there
+        (("failed", "input_failed"), 2, "led nowhere 2 times"),
+    ],
+)
+def test_a_step_goes_out_twice_at_most_at_the_same_place(how, times, why):
     async def scene(s):
         s.obey = False
         s.type("change the message")
         await answers(s, lambda a: how if a["target"]["label"] == "Edit message" else "done", seconds=8)
 
     s = play(scene, [EDIT, EDIT, EDIT], then='click 900 700 button "More"\ndone')
-    assert s.labels == ["Edit message", "Edit message", "More"]
-    assert "led nowhere 2 times" in "\n".join(q.messages[-1].text for q in s.model.asked)
+    assert s.labels == [*["Edit message"] * times, "More"]
+    assert why in "\n".join(q.messages[-1].text for q in s.model.asked)
     assert s.states[-1][0] == "done"
     assert "asking" not in [state for state, _ in s.states]
 
