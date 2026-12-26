@@ -41,7 +41,7 @@ def speech_from(settings: SpeechSettings | None) -> SpeechSource | None:
     beside = None
     if settings.program is not None:
         beside = Beside(settings.program)
-        recogniser = recogniser_from(replace(settings, url=beside.url, key=beside.key, beside=beside))
+        recogniser = recogniser_from(replace(settings, beside=beside))
     if settings.is_open_to_others:
         log.warning("MAXIMUS_SPEECH_URL has no encryption, so others on the way can hear what people say")
     try:

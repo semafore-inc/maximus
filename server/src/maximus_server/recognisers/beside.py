@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 import httpx
 
@@ -39,13 +40,25 @@ PASSED_ON = ("HOME", "LANG", "PATH", "TMPDIR", "USER", "MAXIMUS_VOICE_FOLDER")
 _LEASH = Path(__file__).with_name("leash.py")
 
 
+class Door(NamedTuple):
+    """Where one start of the program can be reached, and with which key. The next start has another one."""
+
+    port: int
+    key: str
+
+    @property
+    def url(self) -> str:
+        """As ``MAXIMUS_SPEECH_URL``."""
+        return f"http://127.0.0.1:{self.port}/v1"
+
+
 class Beside:
     """The program. It is started again if it ends, if it does not start, and if it hangs."""
 
     def __init__(self, path: Path) -> None:
         """Starts it, and does not wait for it: people can type at once."""
-        self._path, self._port, self.key = path, _free_port(), secrets.token_urlsafe(24)
-        self.url = f"http://127.0.0.1:{self._port}/v1"
+        self._path = path
+        self._door: Door | None = None
         self._over, self._can_hear = threading.Event(), threading.Event()
         self._lock = threading.Lock()  # nothing may be started once it is over
         self._process: subprocess.Popen[bytes] | None = None
@@ -62,19 +75,33 @@ class Beside:
             if self._process is not None and self._process.stdin is not None:
                 self._process.stdin.close()
 
-    async def ready(self) -> None:
-        """Waits while it starts. Raises :class:`RecogniserError` if it cannot start.
+    async def ready(self) -> Door:
+        """Waits while it starts, and says where it is. Raises :class:`RecogniserError` if it cannot start.
 
         What a person says meanwhile is kept, so the first sentence is heard too.
         """
-        while not self._can_hear.is_set():
+        while True:
+            with self._lock:
+                if self._can_hear.is_set() and self._door is not None:
+                    return self._door
             if self._over.is_set() or self.trouble is not None:
                 raise RecogniserError(self.trouble or "the recogniser on this computer was ended")
             await asyncio.sleep(LOOK_S)
 
-    def holds(self, ours: int) -> bool:
-        """Whether it is this program that answers on a connection from our port ``ours``, and no other."""
-        return self._process is not None and peer.holds(self._process.pid, self._port, ours)
+    def holds(self, door: Door, ours: int) -> bool:
+        """Whether it is this program that answers on a connection from our port ``ours``, and no other.
+
+        If not, another one has joined it on its port, and has seen the key. So the program is started anew,
+        with another key and on another port.
+        """
+        with self._lock:
+            process = self._process
+            if process is None or door != self._door:
+                return False
+        if peer.holds(process.pid, door.port, ours):
+            return True
+        self._give_up(door)
+        return False
 
     def was_heard(self) -> None:
         """It has finished a sentence."""
@@ -86,7 +113,14 @@ class Beside:
         if self._stuck >= MOST_STUCK:
             log.warning("the recogniser hangs, so it is ended")
             self._stuck = 0
-            self._kill()
+            self._give_up(self._door)
+
+    def _give_up(self, door: Door | None) -> None:
+        """Ends the program behind this door. ``_keep`` starts the next one."""
+        with self._lock:
+            if door == self._door and self._can_hear.is_set():  # or it has ended already
+                self._can_hear.clear()  # so that nobody goes there any more
+                self._kill()
 
     def _keep(self) -> None:
         """Starts it, and again each time that it has ended."""
@@ -108,10 +142,11 @@ class Beside:
             if self._over.is_set():
                 return None
             try:
-                process = self._process = self._start()
+                door = self._door = Door(_free_port(), secrets.token_urlsafe(24))
+                process = self._process = self._start(door)
             except OSError as error:
                 return f"the recogniser on this computer cannot be started: {type(error).__name__}"
-        trouble = self._wait(process)
+        trouble = self._wait(process, door)
         if trouble is None:
             self.trouble, self._stuck = None, 0
             self._can_hear.set()
@@ -120,17 +155,17 @@ class Beside:
         process.wait()
         return trouble
 
-    def _start(self) -> subprocess.Popen[bytes]:
+    def _start(self, door: Door) -> subprocess.Popen[bytes]:
         env = {name: os.environ[name] for name in PASSED_ON if name in os.environ}
         return subprocess.Popen(  # noqa: S603
             [sys.executable, "-I", str(_LEASH), str(self._path)],
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
-            env={**env, "PORT": str(self._port), "MAXIMUS_SPEECH_KEY": self.key},
+            env={**env, "PORT": str(door.port), "MAXIMUS_SPEECH_KEY": door.key},
             start_new_session=True,  # Control-C is for the server, and this ends with it
         )
 
-    def _wait(self, process: subprocess.Popen[bytes]) -> str | None:
+    def _wait(self, process: subprocess.Popen[bytes], door: Door) -> str | None:
         """Waits until it can hear. The answer is why it cannot, if so."""
         until = time.monotonic() + START_SECONDS
         with httpx.Client(trust_env=False, timeout=1.0) as client:
@@ -138,7 +173,7 @@ class Beside:
                 if process.poll() is not None:
                     return "the recogniser on this computer ended at once"
                 try:
-                    if client.get(f"http://127.0.0.1:{self._port}/health").status_code == httpx.codes.OK:
+                    if client.get(f"http://127.0.0.1:{door.port}/health").status_code == httpx.codes.OK:
                         return None
                 except httpx.HTTPError:
                     pass  # it does not listen yet

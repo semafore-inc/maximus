@@ -70,7 +70,7 @@ def start(program):
 
 
 def about(running):
-    return httpx.get(running.url.replace("/v1", "/health"), trust_env=False).json()
+    return httpx.get(running._door.url.replace("/v1", "/health"), trust_env=False).json()
 
 
 def is_there(pid):
@@ -101,8 +101,8 @@ def test_it_gets_a_port_and_a_key_and_none_of_our_secrets(start, monkeypatch):
     monkeypatch.setenv("MAXIMUS_MODEL_KEY", "made-up")
     running = start()
     env = about(running)["env"]
-    assert env["PORT"] in running.url
-    assert env["MAXIMUS_SPEECH_KEY"] == running.key
+    assert int(env["PORT"]) == running._door.port
+    assert env["MAXIMUS_SPEECH_KEY"] == running._door.key
     assert "MAXIMUS_MODEL_KEY" not in env
 
 
@@ -116,7 +116,7 @@ def test_it_ends_when_it_is_closed(start):
 def test_it_ends_with_the_server_even_if_that_is_killed(program):
     code = (
         "import asyncio, sys, time, httpx; from pathlib import Path; from maximus_server.recognisers.beside import Beside\n"
-        "b = Beside(Path(sys.argv[1])); asyncio.run(b.ready()); print(httpx.get(b.url[:-3] + '/health', trust_env=False).text, flush=True)\n"
+        "b = Beside(Path(sys.argv[1])); door = asyncio.run(b.ready()); print(httpx.get(door.url[:-3] + '/health', trust_env=False).text, flush=True)\n"
         "time.sleep(60)"
     )
     server = subprocess.Popen([sys.executable, "-c", code, program()], stdout=subprocess.PIPE)
@@ -142,12 +142,17 @@ def test_nothing_of_it_is_left(program, start, tmp_path, killed):
     assert until(lambda: not is_there(pid))
 
 
-def test_it_is_started_again_at_the_same_address(start):
+def test_it_is_started_again_with_another_port_and_key(start):
+    """Another program could have taken the port, or seen the key."""
     running = start()
-    pid = about(running)["pid"]
+    pid, before = about(running)["pid"], running._door
     os.kill(pid, signal.SIGKILL)
 
     assert until(lambda: is_back(running, pid))
+    after = asyncio.run(running.ready())
+    assert after.port != before.port
+    assert after.key != before.key
+    assert about(running)["env"]["MAXIMUS_SPEECH_KEY"] == after.key
 
 
 def test_one_that_ends_again_and_again_is_not_started_without_a_pause(start, program, monkeypatch, caplog):
@@ -204,10 +209,11 @@ def test_the_first_sentence_waits_until_it_can_hear():
         async def ready(self):
             await asyncio.sleep(0.3)
             came.append("ready")
+            return await super().ready()
 
     async def main():
         async with MadeUpNemo(last="Yes.").running() as url:
-            return [t async for t in NemoRecogniser("m", url, beside=Starting()).hear(sound())]
+            return [t async for t in NemoRecogniser("m", "", beside=Starting().at(url)).hear(sound())]
 
     assert asyncio.run(main()) == ["Yes."]
     assert came == ["ready"]
@@ -234,7 +240,7 @@ def test_a_sentence_without_an_answer_is_told(monkeypatch, where):
         make = asyncio.start_server(deaf, "127.0.0.1", 0) if where == "at the door" else None
         async with await make if make else serve(silent, "127.0.0.1", 0) as server:
             url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
-            async for _ in NemoRecogniser("m", url, beside=program).hear(sound()):
+            async for _ in NemoRecogniser("m", "", beside=program.at(url)).hear(sound()):
                 pass
 
     with pytest.raises(Stuck):
@@ -247,7 +253,7 @@ def test_a_sentence_with_an_answer_and_one_that_fails_are_not_stuck():
 
     async def main(server):
         async with server.running() as url:
-            return [t async for t in NemoRecogniser("m", url, beside=program).hear(sound())]
+            return [t async for t in NemoRecogniser("m", "", beside=program.at(url)).hear(sound())]
 
     asyncio.run(main(MadeUpNemo(last="Yes.")))
     with pytest.raises(RecogniserError):
