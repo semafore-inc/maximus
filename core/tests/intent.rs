@@ -133,7 +133,7 @@ fn an_effect_counts_where_nothing_can_be_compared() {
     assert_ne!(once(&key, &nowhere), "run");
 }
 
-/// Every line of it is a message, so whoever judged it has to have seen it.
+/// It goes out with the step, so whoever judged it has to have seen it.
 #[test]
 fn typed_text_is_part_of_what_was_judged() {
     let field = json!({"label":"Message","role":"text area","window":"Mom","fields":[],"files":[]});
@@ -142,9 +142,9 @@ fn typed_text_is_part_of_what_was_judged() {
         let on = merged(field.clone(), &json!({ "text": judged }));
         once(&merged(json!({"kind":"type","text":text}), &intent("send", true, &on)), &seen)
     };
-    assert_eq!(types("a\nb\n", json!("a\nb\n")), "run");
+    assert_eq!(types("a b\n", json!("a b\n")), "run");
     assert_eq!(types("a\nb\n", json!("a b\n")), "target_changed");
-    assert_eq!(types("a\nb\n", Value::Null), "ask");
+    assert_eq!(types("a b\n", Value::Null), "ask");
 }
 
 #[test]

@@ -345,3 +345,182 @@ fn an_app_that_cannot_protect_it_gets_a_question() {
         assert_eq!(common::find(&effects, "approval_show").unwrap()["not_as_requested"], "abilities", "{left_out}");
     }
 }
+
+/// The same step with the server's judgement in place of the permit. The permit is only named.
+fn judged(permit: &str, extra: Value) -> Value {
+    let on = json!({"label":"Nachricht","role":"text area","window":"Mom","files":[],
+        "fields":[{"name":"Nachricht","value":"Hi"}]});
+    let intent = json!({"effect":"send","asked":true,"on":merged(on, &extra)});
+    json!({"kind":"key","keys":["return"],"effect":"send","permit":permit,"intent":intent})
+}
+
+/// "Tell Mom hi", which went out, and then something about somebody else.
+#[test]
+fn a_permit_for_something_else_shows_no_new_words() {
+    for other in [json!({"to":"Dad","text":"Bye"}), json!({"effect":"delete","what":"Old list"})] {
+        let mut app = spoken();
+        permit(&mut app, "p1", json!({}));
+        assert_eq!(step(&mut app, "first", sends(), chat()), "run");
+        app.done("first");
+        speaks(&mut app);
+        permit(&mut app, "p2", other.clone());
+        assert_eq!(step(&mut app, "a", judged("p2", json!({})), chat()), "ask", "{other}");
+
+        let mut app = App::new();
+        app.send(json!({"event":"speech","state":"started"}));
+        app.send(json!({"event":"speech","state":"ended","cut":true}));
+        speaks(&mut app);
+        permit(&mut app, "p2", other.clone());
+        assert_eq!(step(&mut app, "a", judged("p2", json!({})), chat()), "ask", "cut, {other}");
+    }
+}
+
+/// A core that shows a card for this message.
+fn shows_a_card(seen: Value) -> (App, Value) {
+    let mut app = spoken();
+    app.act("card", json!({"kind":"key","keys":["return"],"effect":"send"}));
+    let card = common::find(&app.seen("card", "", seen), "approval_show").unwrap().clone();
+    (app, card)
+}
+
+/// They said yes, but the step did not run, because they went on speaking or the screen changed.
+#[test]
+fn a_yes_counts_as_an_answer_also_if_nothing_ran() {
+    let (mut app, card) = shows_a_card(chat());
+    app.answer(&card, true);
+    app.task(1, 2, "working");
+    let again = merged(judged("", json!({})), &json!({"rev":2}));
+    assert_eq!(step(&mut app, "a", again, chat()), "ask");
+}
+
+/// Something in another field does not make it another message.
+#[test]
+fn one_more_field_does_not_send_it_again() {
+    let mut app = spoken();
+    assert_eq!(step(&mut app, "first", judged("", json!({})), chat()), "run");
+    app.done("first");
+    let fields = json!({"fields":[{"name":"Nachricht","value":"Hi"},{"name":"Suchen","value":"Mo"}]});
+    let more = judged("", fields.clone());
+    assert_eq!(step(&mut app, "a", more, merged(chat(), &fields)), "ask");
+}
+
+/// Every line is a message of its own, and only one was judged.
+#[test]
+fn several_messages_at_once_ask() {
+    let types = |text: &str| {
+        let empty = json!({"value":"","fields":[]});
+        let action = merged(judged("", json!({"fields":[],"text":text})), &json!({"kind":"type","text":text}));
+        step(&mut spoken(), "a", action, merged(chat(), &empty))
+    };
+    assert_eq!(types("Hi\n"), "run");
+    assert_eq!(types("Hi\nMom\n"), "ask");
+    assert_eq!(types("Hi\nMom"), "ask");
+}
+
+/// The words in "don't send mom hi" are those of the message.
+#[test]
+fn typed_words_alone_do_not_free_a_message() {
+    let mut app = App::new();
+    app.typed("send mom hi");
+    app.task(1, 1, "working");
+    app.act("card", json!({"kind":"key","keys":["return"],"effect":"send"}));
+    let card = common::find(&app.seen("card", "", chat()), "approval_show").unwrap().clone();
+    app.answer(&card, false);
+    app.typed("don't send mom hi");
+    app.task(1, 1, "working");
+    assert_eq!(step(&mut app, "a", judged("", json!({})), chat()), "ask");
+}
+
+/// How a card goes away without an answer, and the number of the request and version after that.
+fn withdrawn(app: &mut App, how: &str) -> Value {
+    match how {
+        "stop" => {
+            app.event("stop");
+            app.typed("please");
+            app.send(json!({"event":"task","message":
+                {"v":1,"epoch":2,"task":"u","rev":1,"ask":app.ask,"state":"working","title":"Chart"}}));
+            json!({"epoch":2,"task":"u"})
+        }
+        _ => {
+            speaks(app);
+            app.task(1, 2, "working");
+            json!({"rev":2})
+        }
+    }
+}
+
+#[test]
+fn a_card_that_was_taken_away_counts_as_a_no() {
+    for how in ["stop", "correction"] {
+        let (mut app, _) = shows_a_card(chat());
+        let now = withdrawn(&mut app, how);
+        assert_eq!(step(&mut app, "a", merged(judged("", json!({})), &now), chat()), "ask", "{how}");
+    }
+}
+
+/// Another text is no way round a no, and neither is another name of the same chat.
+#[test]
+fn a_no_holds_for_the_recipient() {
+    let refused = |more: Value| {
+        let (mut app, card) = shows_a_card(merged(chat(), &more));
+        app.answer(&card, false);
+        app
+    };
+    let other = json!({"fields":[{"name":"Nachricht","value":"Hello"}]});
+    let hello = merged(merged(chat(), &json!({"value":"Hello"})), &other);
+    assert_eq!(step(&mut refused(json!({})), "a", judged("", other.clone()), hello.clone()), "ask");
+    let elsewhere = merged(hello.clone(), &json!({"window":"Dad"}));
+    let to_dad = judged("", merged(other.clone(), &json!({"window":"Dad"})));
+    assert_eq!(step(&mut refused(json!({})), "a", to_dad, elsewhere), "run");
+    // The window was called "WhatsApp" then, and only the field said whom it goes to.
+    let by_field = json!({"window":"WhatsApp","names":["Mom"]});
+    assert_eq!(step(&mut refused(by_field), "a", judged("", other.clone()), hello.clone()), "ask");
+    // Newer words ask for it.
+    let mut app = refused(json!({}));
+    speaks(&mut app);
+    permit(&mut app, "p2", json!({"text":"Hello"}));
+    assert_eq!(step(&mut app, "a", merged(sends(), &json!({"permit":"p2"})), hello), "run");
+}
+
+#[test]
+fn another_name_of_the_chat_does_not_send_it_again() {
+    let mut app = spoken();
+    permit(&mut app, "p1", json!({}));
+    let by_field = merged(chat(), &json!({"window":"WhatsApp","names":["Mom"]}));
+    assert_eq!(step(&mut app, "first", sends(), by_field), "run");
+    app.done("first");
+    assert_eq!(step(&mut app, "a", judged("", json!({})), chat()), "ask");
+}
+
+/// A new core on a connection that the server goes on with: it cannot know what went out before.
+#[test]
+fn nothing_from_before_a_restart_goes_out_by_itself() {
+    for (resumed, then) in [(true, "ask"), (false, "run")] {
+        for with_a_permit in [true, false] {
+            let mut app = App::new();
+            app.send(json!({"event":"connection","up":true}));
+            app.send(json!({"event":"ready","message":{"v":1,"epoch":1,"resumed":resumed}}));
+            app.typed("send mom hi");
+            app.task(1, 1, "working");
+            permit(&mut app, "p1", json!({}));
+            app.send(json!({"event":"frame","frame":1,"display":1}));
+            let action = if with_a_permit { sends() } else { judged("", json!({})) };
+            assert_eq!(step(&mut app, "a", action, chat()), then, "{resumed} {with_a_permit}");
+        }
+    }
+}
+
+/// Whoever gives the computer back says no words, so nothing new was asked for.
+#[test]
+fn giving_the_computer_back_asks_for_nothing() {
+    let mut app = App::new();
+    app.typed("send mom hi");
+    app.task(1, 1, "working");
+    permit(&mut app, "p1", json!({}));
+    assert_eq!(step(&mut app, "first", sends(), chat()), "run");
+    app.done("first");
+    app.event("resume");
+    app.task(1, 1, "working");
+    permit(&mut app, "p2", json!({}));
+    assert_eq!(step(&mut app, "a", merged(sends(), &json!({"permit":"p2"})), chat()), "ask");
+}
