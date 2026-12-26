@@ -5,15 +5,18 @@ use std::collections::VecDeque;
 use super::asks::Asks;
 use super::report::Known;
 use super::sent;
-use super::{CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_SENT, MAX_UNCERTAIN, PERFORM_LIMIT_MS};
+use super::{
+    CHECK_LIMIT_MS, Core, Ending, Item, JUDGED_LIMIT_MS, LET_GO_LIMIT_MS, MAX_SENT, MAX_UNCERTAIN, PERFORM_LIMIT_MS,
+};
 use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState};
 use crate::action::{Action, Kind};
 use crate::approval::{self, Approval};
 use crate::controls;
 use crate::effect;
+use crate::intent::{self, Decision, Given};
 use crate::observed::Observed;
-use crate::requested::Requested;
-use crate::safety::{Level, Verdict, judge};
+use crate::permit::{self, Permit};
+use crate::safety::{Level, Verdict};
 
 impl Core {
     pub(super) fn advance(&mut self) {
@@ -132,6 +135,7 @@ impl Core {
 
     /// Applies the safety rules to the first action, now that its real control is known.
     pub(super) fn decide(&mut self, seen: Observed) {
+        let typed = self.typed_after(0);
         let Some(item) = self.queue.front_mut() else { return };
         if seen.has_bad_element() {
             return self.finish_first(Ending::Refused, "bad_element");
@@ -142,7 +146,20 @@ impl Core {
         let is_open_app = matches!(item.action.kind, Kind::OpenApp { .. });
         let came_forward = !is_open_app && item.pictured.as_ref().is_some_and(|app| seen.is_in_another_app_than(app));
         let is_expected = self.opened.as_ref().is_some_and(is_opened);
-        let level = match judge(&item.action, &seen) {
+        let judged = match &item.action.intent {
+            Some(Given::Now(intent)) => Some(intent.as_ref()),
+            Some(Given::Later) => self.judged.iter().find(|(id, _)| *id == item.action.id).map(|(_, intent)| intent),
+            None => None,
+        };
+        let named = |permit: &&Permit| self.has_unheard || permit.is_named_in(&typed);
+        let permit = item.action.permit.as_ref().and_then(|id| self.permits.get(id)?.as_ref()).filter(named);
+        let decision = match (judged, item.action.effect) {
+            (Some(intent), _) => intent.decide(&item.action, &seen),
+            (None, Some(effect)) => permit::decide(effect, permit, &item.action, &seen),
+            (None, None) => Decision::AsBefore,
+        };
+        let is_awaited = item.action.intent == Some(Given::Later) && judged.is_none();
+        let level = match decision.verdict(&item.action, &seen) {
             Verdict::Refuse(reason) => return self.finish_first(Ending::Refused, reason),
             Verdict::Stale("target_changed") => return self.finish_changed(&seen),
             Verdict::Stale(reason) => {
@@ -159,6 +176,7 @@ impl Core {
             return self.finish_first(Ending::Denied, "already_denied");
         }
         let from_partial = item.action.from_partial;
+        let judged_by = item.arrived.saturating_add(JUDGED_LIMIT_MS);
         if item.approved.take().is_some_and(|approved| approved == approval::digest(&item.action, &seen)) {
             let texts = std::mem::take(&mut item.texts);
             self.sent.answered(self.asks.newest(), texts);
@@ -172,8 +190,19 @@ impl Core {
             return match (from_partial, self.asks.is_speaking()) {
                 (true, _) => self.finish_first(Ending::Stale, "unfinished_speech"),
                 (false, true) => self.set_stage(Stage::Waiting { until: 0, for_silence: true }),
-                (false, false) => match self.may_go_out(&seen) {
-                    Ok(()) => self.start(&seen, level),
+                // Only a step that would ask waits for its judgement. Any other one loses no time.
+                (false, false) if is_awaited && decision != Decision::WasAskedFor && self.now < judged_by => {
+                    self.hold(judged_by)
+                }
+                (false, false) => match self.may_go_out(&seen, decision) {
+                    Ok(()) => match self.unsure_until.filter(|until| *until > self.now) {
+                        // Nobody knows yet whether the last words broke off.
+                        Some(until) if self.is_from_before(self.last_spoken) => self.hold(until),
+                        _ => {
+                            self.use_up_permit(&seen);
+                            self.start(&seen, level);
+                        }
+                    },
                     Err(reason) => self.ask(&seen, reason),
                 },
             };
@@ -187,30 +216,49 @@ impl Core {
         }
     }
 
-    /// The first action sends a message that the person asked for, and the screen shows just that. Each one goes out once
-    /// for a request, so a server that tries again has to ask. An error says why it asks.
-    fn may_go_out(&mut self, seen: &Observed) -> Result<(), Option<&'static str>> {
+    /// The first action runs without a question, so it does not do so again, and its permit is good for nothing else.
+    fn use_up_permit(&mut self, seen: &Observed) {
+        let Some(item) = self.queue.front() else { return };
+        self.sent.goes_out(self.asks.newest(), &item.action, seen);
+        if let Some(permit) = item.action.permit.as_ref().and_then(|id| self.permits.get_mut(id)) {
+            *permit = None;
+        }
+    }
+
+    /// The first action looks again after this time, or as soon as the news that it waits for is there.
+    fn hold(&mut self, until: u64) {
+        if let Some(item) = self.queue.front_mut() {
+            (item.held, item.stage) = (true, Stage::Waiting { until, for_silence: false });
+        }
+    }
+
+    /// The first action belongs to this request or an earlier one.
+    fn is_from_before(&self, ask: Option<u64>) -> bool {
+        ask.is_some() && self.queue.front().is_some_and(|item| item.action.ask <= ask)
+    }
+
+    /// The first action does what the person asked for, and the screen shows just that. The same does not run twice, unless
+    /// newer words ask for it. An error says why it asks.
+    fn may_go_out(&self, seen: &Observed, decision: Decision) -> Result<(), Option<&'static str>> {
         let Some(Item { action, asked, .. }) = self.queue.front() else { return Err(None) };
-        let requested = action.requested.as_ref().ok_or(None)?;
+        if decision != Decision::WasAskedFor {
+            return Err(None);
+        }
         if !self.protects_messages {
             return Err(Some("abilities"));
         }
-        if self.is_cut_off(action.ask, requested) {
+        // Only a permit says which words it is from. A newer request alone may be a noise.
+        let from = action.permit.as_ref().and_then(|id| self.permits.get(id)?.as_ref()).map(|permit| permit.from);
+        let is_newer = |ask: u64| from.is_some_and(|from| from > ask);
+        let is_cut_off = |cut: u64| action.ask <= Some(cut) || (self.asks.has_unsettled_up_to(cut) && !is_newer(cut));
+        if self.cut_off.is_some_and(is_cut_off) {
             return Err(Some("unfinished"));
         }
-        requested.check(action, seen).map_err(Some)?;
-        if !self.has_unheard && !requested.is_named_in(&self.typed_after(0)) {
-            return Err(Some("request"));
-        }
-        let newest = self.asks.newest();
-        // The core hears no spoken words, so only typed ones can show that the person asked for the same message again.
-        let went_out = self.sent.last(requested).is_some_and(|ask| !requested.is_all_in(&self.typed_after(ask)))
-            || self.sent.count(newest) >= MAX_SENT;
+        let went_out = self.sent.last(action, seen).is_some_and(|ask| !is_newer(ask))
+            || self.sent.count(self.asks.newest()) >= MAX_SENT;
         if went_out || asked.is_some() || self.uncertain.contains(&approval::likeness(action, seen)) {
             return Err(Some("again"));
         }
-        let requested = requested.clone();
-        self.sent.goes_out(newest, &requested);
         Ok(())
     }
 
@@ -219,16 +267,7 @@ impl Core {
         self.typed.iter().filter(|(typed, _)| *typed > ask).map(|(_, word)| word.clone()).collect()
     }
 
-    /// Nobody heard how the request ended, and it may have been a "don't". A newer one does not help while that one is open,
-    /// because it may be a noise, unless its typed words ask for this message.
-    fn is_cut_off(&self, ask: Option<u64>, requested: &Requested) -> bool {
-        self.cut_off.is_some_and(|cut| {
-            let is_new = || requested.is_all_in(&self.typed_after(cut));
-            ask <= Some(cut) || (self.asks.has_unsettled_up_to(cut) && !is_new())
-        })
-    }
-
-    /// `not_as_requested` says why a message that the server calls asked for needs a question.
+    /// `not_as_requested` says why something that was asked for needs a question.
     fn ask(&mut self, seen: &Observed, not_as_requested: Option<&str>) {
         let Some(item) = self.queue.front_mut() else { return };
         if let Some(reason) = seen.reason_not_to_ask(matches!(item.action.kind, Kind::Drag { .. })) {
@@ -238,7 +277,7 @@ impl Core {
         let approval = Approval::new(self.approvals, &item.action, seen);
         let may_repeat = self.uncertain.contains(&approval::likeness(&item.action, seen));
         self.out.push(approval.show(&item.action, seen, may_repeat, not_as_requested));
-        item.texts = sent::texts(&item.action, seen);
+        item.texts = sent::on_a_card(&item.action, seen);
         item.asked = Some(approval);
         item.stage = Stage::Asking;
     }
@@ -293,7 +332,9 @@ impl Core {
     /// The control is not the one that was meant. It may be named, because nothing off limits gets this far.
     fn finish_changed(&mut self, seen: &Observed) {
         let Some(item) = self.queue.front() else { return };
-        let known = Known { target: Some(controls::named(&seen.at)), ..Known::of(&item.action, seen) };
+        let there =
+            (item.action.intent.is_some() || item.action.effect.is_some()).then(|| intent::there(&item.action, seen));
+        let known = Known { target: Some(controls::named(&seen.at)), there, ..Known::of(&item.action, seen) };
         self.finish_first_with(Ending::Stale, "target_changed", &known);
     }
 

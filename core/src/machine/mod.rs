@@ -24,6 +24,8 @@ use self::report::Known;
 use crate::action::Action;
 use crate::approval::Approval;
 use crate::effect::{self, BarState, Pictures, View};
+use crate::intent::Intent;
+use crate::permit::Permit;
 use crate::settings::{self, Settings};
 
 /// Waiting input actions. More than this means the server is not looking at what it does.
@@ -40,6 +42,14 @@ const MAX_UNCERTAIN: usize = 64;
 const MAX_DENIED: usize = 64;
 /// So many messages go out for one request without a question.
 const MAX_SENT: usize = 5;
+/// Judgements that came before their step.
+const MAX_JUDGED: usize = 64;
+/// Permits for the newest request, with those that are used up.
+const MAX_PERMITS: usize = 64;
+/// How long a step that would ask waits for its judgement.
+const JUDGED_LIMIT_MS: u64 = 1_000;
+/// How long a message waits for the news how the last words ended.
+const COMPLETE_LIMIT_MS: u64 = 1_000;
 /// Two Escapes this close together mean Stop.
 const ESCAPE_WINDOW_MS: u64 = 1_000;
 /// How long the app may take to read a control.
@@ -100,6 +110,8 @@ struct Item {
     asked: Option<Approval>,
     /// What on that card may be a message.
     texts: Vec<String>,
+    /// It waits for news from the app or the server, and goes on as soon as that comes.
+    held: bool,
 }
 
 impl Item {
@@ -164,6 +176,14 @@ pub struct Core {
     denied: VecDeque<(u64, String)>,
     /// The newest request when speech broke off. No message goes out without a question for it or an earlier one.
     cut_off: Option<u64>,
+    /// The request of the last words that ended.
+    last_spoken: Option<u64>,
+    /// Until when the app may still say how those words ended.
+    unsure_until: Option<u64>,
+    /// What the server judged about steps, by their names. The first judgement of a step counts.
+    judged: VecDeque<(String, Intent)>,
+    /// What the server took from the words of the newest request, by name. Nothing for one that was used or taken back.
+    permits: BTreeMap<String, Option<Permit>>,
 
     /// The request was lost with the connection, and the person has to repeat it.
     ask_again: bool,
@@ -239,6 +259,10 @@ impl Core {
             uncertain: VecDeque::new(),
             denied: VecDeque::new(),
             cut_off: None,
+            last_spoken: None,
+            unsure_until: None,
+            judged: VecDeque::new(),
+            permits: BTreeMap::new(),
             ask_again: false,
             typed: Vec::new(),
             has_unheard: true,

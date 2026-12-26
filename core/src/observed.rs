@@ -55,6 +55,14 @@ pub struct Observed {
     /// What is right around the control, such as the files that go out with a message. `None` if that part was not read to
     /// its end. It only decides whether a message that was asked for needs a question.
     pub around: Option<Vec<(String, String)>>,
+    /// The text fields that go with the control, such as the recipient and the message. `None` if the app did not say.
+    pub fields: Option<Vec<(String, String)>>,
+    /// The names of what is chosen, for a step that is done to it. `None` if the app did not say.
+    pub selected: Option<Vec<String>>,
+    /// The names of the files that go out with the step. `None` if the app did not say.
+    pub files: Option<Vec<String>>,
+    /// The control, or what is chosen, is a file that the computer would run or install. `None` if the app did not say.
+    pub program: Option<bool>,
     /// The bundle identifier of the app in front. `None` if that is not known, or if it is Maximus.
     pub front: Option<String>,
 }
@@ -68,6 +76,11 @@ const MAX_CONTEXT_CHARS: usize = 200_000;
 fn details(event: &Value, name: &str) -> Option<Vec<(String, String)>> {
     let entries = event.get(name)?.as_array()?;
     entries.iter().map(|entry| Some((string(entry, "name")?, string(entry, "value")?))).collect()
+}
+
+/// All of the names, or nothing.
+fn names(event: &Value, list: &str) -> Option<Vec<String>> {
+    event.get(list)?.as_array()?.iter().map(|name| name.as_str().map(str::to_owned)).collect()
 }
 
 fn is_too_much(context: &[(String, String)], value: &str) -> bool {
@@ -144,6 +157,10 @@ impl Observed {
             raw_context: event.get("context").cloned().unwrap_or_default(),
             incomplete: may_be_true(event, "incomplete"),
             around: details(event, "around").filter(|around| !is_too_much(around, "")),
+            fields: details(event, "fields"),
+            selected: names(event, "selected"),
+            files: names(event, "files"),
+            program: event.get("program").filter(|v| !v.is_null()).map(|v| v != &Value::Bool(false)),
             front: string(event, "front").filter(|b| !b.is_empty()),
         }
     }
@@ -165,6 +182,10 @@ impl Observed {
             "value": self.value,
             "context": self.raw_context,
             "incomplete": self.incomplete,
+            "fields": self.fields,
+            "selected": self.selected,
+            "files": self.files,
+            "program": self.program,
         })
     }
 

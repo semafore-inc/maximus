@@ -38,7 +38,7 @@ pub(crate) fn named(at: &Place) -> Value {
     json!({"label": short(&at.label), "role": known(&at.role)})
 }
 
-fn known(role: &str) -> &str {
+pub(crate) fn known(role: &str) -> &str {
     if safety::is_known_role(role) { role } else { OTHER_ROLE }
 }
 
@@ -49,7 +49,7 @@ fn place(given: &Value) -> Option<u64> {
 }
 
 /// One line with only what can be seen. It is cut between words, so that a step that repeats it still fits the real control.
-fn short(label: &str) -> String {
+pub(crate) fn short(label: &str) -> String {
     let line = plain(label).split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= MAX_LABEL {
         return line;

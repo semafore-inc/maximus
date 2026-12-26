@@ -3,17 +3,19 @@
 use serde_json::Value;
 
 use super::asks::{Asks, Source};
+use super::{COMPLETE_LIMIT_MS, MAX_JUDGED, MAX_PERMITS, MAX_WAITING, Pointer, READY, Stage, Task, TaskState};
 use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DENIED, MAX_DISPLAYS, MAX_PAST_TASKS, MAX_PICTURED};
-use super::{MAX_WAITING, Pointer, READY, Stage, Task, TaskState};
 use crate::action::{self, Action, Kind};
 use crate::effect;
+use crate::intent::Intent;
 use crate::observed::Observed;
+use crate::permit::Permit;
 use crate::text::shortened;
 
 const MAX_TITLE: usize = 200;
 const MAX_REPLY: usize = 2_000;
 
-const EVENTS: [&str; 22] = [
+const EVENTS: [&str; 24] = [
     "stop",
     "escape",
     "user_input",
@@ -24,6 +26,8 @@ const EVENTS: [&str; 22] = [
     "task",
     "action",
     "say",
+    "judged",
+    "permit",
     "target_checked",
     "performed",
     "frame",
@@ -62,12 +66,16 @@ impl Core {
             "approval" => self.answer(event),
             "connection" => self.connection(event),
             "speech" => {
-                let is_cut = event.get("cut").is_some_and(|cut| !matches!(cut, Value::Null | Value::Bool(false)));
-                self.speech(event.get("state").and_then(Value::as_str).unwrap_or_default(), is_cut);
+                let is_so =
+                    |name: &str| event.get(name).is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)));
+                let state = event.get("state").and_then(Value::as_str).unwrap_or_default();
+                self.speech(state, is_so("cut"), is_so("unsure"));
             }
             "task" => self.task_message(message),
             "action" => self.action_message(message),
             "say" => self.say_message(message),
+            "judged" => self.judged_message(message),
+            "permit" => self.permit_message(message),
             "target_checked" => self.target_checked(event),
             "performed" => self.performed(event),
             "frame" => self.frame(event),
@@ -98,6 +106,8 @@ impl Core {
             self.settle(&running.action.id, Ending::Unknown, "stopped");
         }
         self.cancel_waiting("stopped");
+        self.judged.clear();
+        self.permits.clear();
         self.epoch = self.epoch.saturating_add(1);
         self.asks.settle_all();
         self.task = None;
@@ -128,6 +138,8 @@ impl Core {
             self.silent_ms = 0;
         }
         self.ask_again = false;
+        // The new words may take back what the earlier ones asked for. The server says again what still holds.
+        self.permits.clear();
         if on_purpose {
             self.denied.clear();
         }
@@ -185,6 +197,12 @@ impl Core {
         let Some(approval) = &item.asked else { return };
         if text("approval") != Some(&approval.name) || text("digest") != Some(&approval.digest) {
             return;
+        }
+        if event.get("yes").is_some_and(Value::is_boolean)
+            && let Some(permit) = item.action.permit.as_ref().and_then(|id| self.permits.get_mut(id))
+        {
+            // The person decided about it themselves.
+            *permit = None;
         }
         match event.get("yes") {
             Some(Value::Bool(true)) if matches!(item.stage, Stage::Asking) => {
@@ -264,6 +282,9 @@ impl Core {
 
     fn lose_connection(&mut self) {
         self.online = false;
+        // What the server took back meanwhile would not be known here.
+        self.permits.clear();
+        self.judged.clear();
         self.asks.disconnect(self.now);
         self.drop_work("connection_lost");
         // Told on the next connection. If the person is still busy then, a new takeover follows.
@@ -282,7 +303,8 @@ impl Core {
     }
 
     /// `is_cut` says that nobody heard how the sentence ended, so it may have been a "don't".
-    fn speech(&mut self, state: &str, is_cut: bool) {
+    /// `is_unsure` says that the app will tell later whether it was so.
+    fn speech(&mut self, state: &str, is_cut: bool, is_unsure: bool) {
         match state {
             "started" => {
                 self.before_asking(false);
@@ -293,13 +315,81 @@ impl Core {
             }
             // `partial` says nothing new: the speech either started before, or it is over.
             "ended" => {
-                if is_cut && self.asks.is_speaking() {
-                    self.cut_off = Some(self.asks.newest());
+                if self.asks.is_speaking() {
+                    self.last_spoken = Some(self.asks.newest());
+                    // The news about earlier words may still be on its way.
+                    if is_unsure && !is_cut {
+                        self.unsure_until = Some(self.now.saturating_add(COMPLETE_LIMIT_MS));
+                    }
+                    if is_cut {
+                        self.cut_off = self.last_spoken;
+                    }
                 }
                 self.asks.stop_speaking(self.now);
                 self.drop_settled("task_finished");
             }
+            // How the last words that ended did end. New words may be under way by now.
+            "complete" => {
+                if is_cut {
+                    self.cut_off = self.cut_off.max(self.last_spoken);
+                }
+                self.unsure_until = None;
+                self.release_held();
+            }
             _ => {}
+        }
+    }
+
+    /// The news that the first step waited for is there, so it goes on.
+    fn release_held(&mut self) {
+        if let Some(item) = self.queue.front_mut().filter(|item| item.held) {
+            item.held = false;
+            if matches!(item.stage, Stage::Waiting { .. }) {
+                item.stage = READY;
+            }
+        }
+    }
+
+    /// The server took something from the person's words, or takes it back. Only the newest words count.
+    fn permit_message(&mut self, message: &Value) {
+        if !self.is_current(message) {
+            return;
+        }
+        let Some(id) = action::name(message.get("id")) else { return };
+        // Whatever is not a clear "no" takes it back.
+        if message.get("withdrawn").is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false))) {
+            if self.permits.len() < MAX_PERMITS || self.permits.contains_key(&id) {
+                self.permits.insert(id, None);
+            }
+            return;
+        }
+        let is_newest = message.get("ask").and_then(Value::as_u64) == Some(self.asks.newest());
+        if !is_newest || self.permits.len() >= MAX_PERMITS || self.permits.contains_key(&id) {
+            return;
+        }
+        if let Some(permit) = Permit::parse(message).filter(|permit| permit.from <= self.asks.newest()) {
+            self.permits.insert(id, Some(permit));
+        }
+    }
+
+    /// The server judged a step, which may not have come yet.
+    fn judged_message(&mut self, message: &Value) {
+        if !self.is_current(message) {
+            return;
+        }
+        let Some(id) = action::name(message.get("id")) else { return };
+        let is_over = matches!(self.names.get(&short_hash(&id)), Some(Some(_)));
+        if is_over || self.judged.iter().any(|(known, _)| *known == id) {
+            return;
+        }
+        let Some(intent) = message.get("intent").and_then(Intent::parse) else { return };
+        if self.judged.len() >= MAX_JUDGED {
+            self.judged.pop_front();
+        }
+        let is_first = self.queue.front().is_some_and(|item| item.action.id == id);
+        self.judged.push_back((id, intent));
+        if is_first {
+            self.release_held();
         }
     }
 
@@ -604,6 +694,7 @@ impl Core {
             pictured,
             asked: None,
             texts: Vec::new(),
+            held: false,
         });
     }
 

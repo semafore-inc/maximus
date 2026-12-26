@@ -129,7 +129,7 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     if !seen.at.found && !matches!(action.kind, Kind::Key { .. }) {
         return Verdict::Stale("target_not_found");
     }
-    if is_beside_an_icon(action, &seen.at) {
+    if misses(action, seen) {
         return Verdict::Stale("target_changed");
     }
     let judged = match &action.kind {
@@ -154,9 +154,6 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     };
     let unread = is_unread(&seen.at) || seen.to.as_ref().is_some_and(is_unread);
     let level = if named && !unread { judged } else { Consequential };
-    if action.target().is_some_and(|hint| misses_the_field(hint, &seen.at)) {
-        return Verdict::Stale("target_changed");
-    }
     let needs_its_name = !runs_under_any_name(action, level, &seen.at);
     if needs_its_name && action.target().is_some_and(|hint| !fits(hint, &seen.at)) {
         return Verdict::Stale("target_changed");
@@ -199,6 +196,79 @@ fn is_beside_an_icon(action: &Action, place: &Place) -> bool {
     matches!(action.kind, Kind::Click { .. })
         && apps::is_the_dock(place)
         && matches!(place.role.as_str(), "list" | "application")
+}
+
+/// What is there is not what was meant, going by what it is and not by what it is called.
+pub(crate) fn misses(action: &Action, seen: &Observed) -> bool {
+    is_beside_an_icon(action, &seen.at) || action.target().is_some_and(|hint| misses_the_field(hint, &seen.at))
+}
+
+/// Reasons to ask that do not depend on what a control is called: the app, the type of a file, or that it was not read.
+pub(crate) fn asks_by_fact(action: &Action, seen: &Observed) -> bool {
+    let is_unread = |place: &Place| {
+        !place.found
+            || place.has_unread_names
+            || (place.app.trim().is_empty() && place.bundle.is_none())
+            || (place.secure.is_none() && !place.any_name(words::has_words))
+    };
+    let place = &seen.at;
+    let is_drag = matches!(action.kind, Kind::Drag { .. });
+    let end = seen.to.as_ref().filter(|_| is_drag);
+    let mut both = std::iter::once(place).chain(end);
+    let commands = apps::runs_commands(place)
+        && match &action.kind {
+            Kind::Type { .. } => true,
+            Kind::Key { chord } => !moves_view(chord),
+            Kind::Click { name, .. } => *name == "right_click",
+            _ => false,
+        };
+    let dropped_on_commands = end.is_some_and(apps::runs_commands);
+    (is_drag && end.is_none())
+        || both.any(|place| is_unread(place) || apps::always_asks(place))
+        || commands
+        || dropped_on_commands
+        || opens_a_program(action, seen)
+}
+
+/// The app says which file is a program. Without that, its ending does.
+fn opens_a_program(action: &Action, seen: &Observed) -> bool {
+    let place = &seen.at;
+    let by_ending = || {
+        place.any_name(words::names_a_program_file)
+            || seen.selected.iter().flatten().any(|name| words::names_a_program_file(name))
+    };
+    let is_program = seen.program.unwrap_or_else(by_ending);
+    let is_in_files = apps::is_file_manager(place);
+    match &action.kind {
+        Kind::Click { name: "double_click", .. } => is_program,
+        Kind::Click { name: "click", .. } => {
+            let kind = role(place);
+            let opens_asker = place.role == "dock item" && place.any_name(|name| apps::opening(name) != Opening::Plain);
+            opens_asker || (is_program && kind != Role::Link && (!is_in_files || kind == Role::Press))
+        }
+        Kind::Key { chord } => {
+            let opens = chord.modifiers.contains(&"cmd") && matches!(chord.key.as_str(), "o" | "down");
+            is_program && ((is_in_files && opens) || (!is_in_files && matches!(chord.key.as_str(), "return" | "space")))
+        }
+        _ => false,
+    }
+}
+
+/// By what the control is, the step only moves the view or the cursor, or puts one line of words into a text field.
+pub(crate) fn only_moves(action: &Action, seen: &Observed) -> bool {
+    let place = &seen.at;
+    let kind = role(place);
+    match &action.kind {
+        Kind::Click { name, .. } => {
+            *name != "right_click"
+                && (holds_text(kind)
+                    || matches!(kind, Role::Opener | Role::Cell | Role::Container)
+                    || is_a_title(place)
+                    || place.role == "dock item")
+        }
+        Kind::Type { text, .. } => holds_text(kind) && !text.contains(text::is_line_break),
+        _ => false,
+    }
 }
 
 /// Reasons never to touch a control, whatever the action.

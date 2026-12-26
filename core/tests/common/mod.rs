@@ -58,7 +58,7 @@ pub fn merged(base: Value, extra: &Value) -> Value {
 impl App {
     /// With an app that does all that the contract asks for.
     pub fn new() -> Self {
-        let core = Core::new(&json!({"tells":["cut","front","around"]}).to_string());
+        let core = Core::new(&json!({"tells":["cut","front","fields","files"]}).to_string());
         Self { core, now: 0, ask: 0, check: 0 }
     }
 

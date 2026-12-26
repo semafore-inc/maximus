@@ -6,13 +6,15 @@ use std::collections::VecDeque;
 
 use sha2::{Digest, Sha256};
 
-use crate::action::{Action, Kind};
+use crate::action::Action;
+use crate::intent;
 use crate::observed::Observed;
-use crate::requested::{LONGEST_MESSAGE, Requested};
 use crate::text;
 
 /// Messages remembered, the oldest forgotten first. Every one of them went out or was shown to the person.
 const MAX_MESSAGES: usize = 1_000;
+/// Longer ones never go out without a question.
+const LONGEST_TEXT: usize = 20_000;
 
 #[derive(Clone, Debug)]
 struct Message {
@@ -20,6 +22,8 @@ struct Message {
     ask: u64,
     /// Whom it went to. Nothing if the core cannot tell, and then it may be anybody.
     to: Option<String>,
+    /// The person was not asked.
+    is_unasked: bool,
     /// All texts that may be the message.
     texts: Vec<String>,
 }
@@ -36,22 +40,25 @@ fn hash(given: &str) -> String {
     Sha256::digest(content.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Everything on a card that may be a message.
-pub(super) fn texts(action: &Action, seen: &Observed) -> Vec<String> {
-    let typed = match &action.kind {
-        Kind::Type { text, .. } => Some(text),
-        _ => None,
-    };
+/// Everything on a card that may be a message, or a name of what goes away.
+pub(super) fn on_a_card(action: &Action, seen: &Observed) -> Vec<String> {
     let listed = seen.context.iter().chain(&seen.around).flatten().map(|(_, value)| value);
-    let asked_for = action.requested.as_ref().map(|requested| &requested.text);
-    typed
-        .into_iter()
+    let goes = intent::what_goes(action, seen);
+    goes.iter()
         .chain(&seen.value)
-        .chain(asked_for)
         .chain(listed)
-        .filter(|text| !text.trim().is_empty() && text.chars().count() <= LONGEST_MESSAGE)
+        .filter(|text| !text.trim().is_empty() && text.chars().count() <= LONGEST_TEXT)
         .map(|text| hash(text))
         .collect()
+}
+
+/// Where the step goes, as the window says.
+fn place(seen: &Observed) -> Option<String> {
+    seen.window.as_deref().and_then(intent::title).map(|title| hash(&title))
+}
+
+fn what_goes(action: &Action, seen: &Observed) -> Vec<String> {
+    intent::what_goes(action, seen).iter().map(|text| hash(text)).collect()
 }
 
 impl Sent {
@@ -62,28 +69,30 @@ impl Sent {
         }
     }
 
-    /// It goes out without a question.
-    pub(super) fn goes_out(&mut self, ask: u64, requested: &Requested) {
-        self.add(Message { ask, to: Some(hash(&requested.to)), texts: vec![hash(&requested.text)] });
+    /// It runs without a question.
+    pub(super) fn goes_out(&mut self, ask: u64, action: &Action, seen: &Observed) {
+        self.add(Message { ask, to: place(seen), is_unasked: true, texts: what_goes(action, seen) });
     }
 
     /// The person answered a card with these texts.
     pub(super) fn answered(&mut self, ask: u64, texts: Vec<String>) {
         if !texts.is_empty() {
-            self.add(Message { ask, to: None, texts });
+            self.add(Message { ask, to: None, is_unasked: false, texts });
         }
     }
 
-    /// So many went out without a question for this request.
+    /// So many ran without a question for this request.
     pub(super) fn count(&self, ask: u64) -> usize {
-        self.messages.iter().filter(|message| message.ask == ask && message.to.is_some()).count()
+        self.messages.iter().filter(|message| message.ask == ask && message.is_unasked).count()
     }
 
-    /// The newest request at the time when this message last went out or got an answer.
-    pub(super) fn last(&self, requested: &Requested) -> Option<u64> {
-        let (to, text) = (hash(&requested.to), hash(&requested.text));
-        let is_same =
-            |message: &&Message| message.to.as_ref().is_none_or(|known| *known == to) && message.texts.contains(&text);
+    /// The newest request at the time when the same last went out or got an answer.
+    pub(super) fn last(&self, action: &Action, seen: &Observed) -> Option<u64> {
+        let (to, texts) = (place(seen), what_goes(action, seen));
+        let is_same = |message: &&Message| {
+            (message.to.is_none() || to.is_none() || message.to == to)
+                && texts.iter().all(|text| message.texts.contains(text))
+        };
         self.messages.iter().filter(is_same).map(|message| message.ask).max()
     }
 }

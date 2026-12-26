@@ -30,6 +30,8 @@ pub(super) struct Known {
     pub target: Option<Value>,
     /// It types or presses a key, and no text field had the keyboard.
     pub no_field: bool,
+    /// What is there, in the form of what the server judged.
+    pub there: Option<Value>,
 }
 
 impl Known {
@@ -41,6 +43,7 @@ impl Known {
             frame: None,
             target: (is_on_a_control && seen.at.found).then(|| controls::named(&seen.at)),
             no_field: types && !safety::takes_text(&seen.at),
+            there: None,
         }
     }
 }
@@ -92,6 +95,9 @@ impl Core {
             }
             if let Some(target) = &known.target {
                 fields.insert("target".to_owned(), target.clone());
+            }
+            if let Some(there) = &known.there {
+                fields.insert("there".to_owned(), there.clone());
             }
             if known.no_field {
                 fields.insert("no_field".to_owned(), json!(true));

@@ -28,9 +28,9 @@ pub struct Settings {
     pub live_wait_ms: u64,
 }
 
-/// What the app must do before a message goes out without a question: say that words broke off, which app is in front, and
-/// what is around the message field.
-const PROTECTIONS: [&str; 3] = ["cut", "front", "around"];
+/// What the app must do before anything that matters runs without a question: say that words broke off, which app is in
+/// front, and which text and files go out.
+const PROTECTIONS: [&str; 4] = ["cut", "front", "fields", "files"];
 
 /// The app named all of them in `tells` when it made the core. One that does not know them gets a question instead.
 pub(crate) fn protects_messages(given: &Value) -> bool {
