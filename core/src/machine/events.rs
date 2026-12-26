@@ -392,7 +392,7 @@ impl Core {
         if is_over || self.judged.iter().any(|(known, _)| *known == id) {
             return;
         }
-        let Some(intent) = message.get("intent").and_then(Intent::parse) else { return };
+        let Some(intent) = message.get("intent").map(Intent::parse) else { return };
         if self.judged.len() >= MAX_JUDGED {
             self.judged.pop_front();
         }

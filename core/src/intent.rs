@@ -291,17 +291,23 @@ pub(crate) fn there(action: &Action, seen: &Observed) -> Value {
 }
 
 impl Given {
-    /// Nothing for one that cannot be read, so that the step is judged as before.
+    /// Nothing if there is none.
     pub(crate) fn parse(value: Option<&Value>) -> Option<Self> {
         match value? {
+            Value::Null => None,
             Value::String(word) if word == "later" => Some(Self::Later),
-            given => Intent::parse(given).map(|intent| Self::Now(Box::new(intent))),
+            given => Some(Self::Now(Box::new(Intent::parse(given)))),
         }
     }
 }
 
 impl Intent {
-    pub(crate) fn parse(given: &Value) -> Option<Self> {
+    /// One that cannot be read, or does not name an effect, is not harmless.
+    pub(crate) fn parse(given: &Value) -> Self {
+        Self::read(given).unwrap_or(Self { effect: Effect::Unclear, asked: false, on: Facts::default() })
+    }
+
+    fn read(given: &Value) -> Option<Self> {
         Some(Self {
             effect: Effect::parse(given.get("effect")?.as_str()?)?,
             asked: given.get("asked") == Some(&Value::Bool(true)),

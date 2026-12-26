@@ -697,7 +697,8 @@ characters, the amount of white space, a counter such as "(2) " in front of a wi
   control that could not be read ask.
 - `send` and `delete` that were asked for still ask for the reasons [above](#what-the-person-asked-for). So does a `type` step
   with more than one line, because each may be a message of its own. Use Shift and Return between lines.
-- Without `intent`, or with one that cannot be read, the core judges by names, as in [What asks](#what-asks).
+- Without `intent`, the core judges by names, as in [What asks](#what-asks). One that cannot be read, or has no `effect` or one
+  that the core does not know, counts as `unclear`.
 
 **A judgement that comes by itself.** It may take longer than the step, or be there before it. Then the action has
 `"intent": "later"`, and the judgement comes as the app event `maximus.intent`:
