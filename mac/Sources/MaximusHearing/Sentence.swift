@@ -18,6 +18,7 @@ import Network
     private let queue: AsyncStream<Message>.Continuation
     private let isOurs: (UInt16) -> Bool
     private let onWords: (HeardWords) -> Void
+    private let patience: Duration
     private var tasks: [Task<Void, Never>] = []
     private var written = Written()
     private var waiting = 0
@@ -28,7 +29,7 @@ import Network
     private var reply: ((HeardWords) -> Void)?
 
     /// `isOurs` gets our own port of the connection. Before it says yes, no sound goes out and no word comes in.
-    init(_ door: Helper.Door, isOurs: @escaping (UInt16) -> Bool, onWords: @escaping (HeardWords) -> Void) {
+    init(_ door: Helper.Door, patience: Duration, isOurs: @escaping (UInt16) -> Bool, onWords: @escaping (HeardWords) -> Void) {
         let web = NWProtocolWebSocket.Options()
         web.autoReplyPing = true
         web.setAdditionalHeaders([("Authorization", "Bearer \(door.key)")])
@@ -38,7 +39,7 @@ import Network
         how.preferNoProxies = true  // one that is set for something else must not get the sound or the key
         how.defaultProtocolStack.applicationProtocols.insert(web, at: 0)
         connection = NWConnection(to: .url(door.url("ws", "/v1/audio/transcriptions/realtime")), using: how)
-        (self.isOurs, self.onWords) = (isOurs, onWords)
+        (self.patience, self.isOurs, self.onWords) = (patience, isOurs, onWords)
         (messages, queue) = AsyncStream.makeStream(of: Message.self)
         queue.yield(Message(data: Data(#"{"type":"session.update","session":{"sample_rate":16000,"language":"auto","automatic_punctuation":true}}"#.utf8)))
         connection.stateUpdateHandler = { [weak self] state in MainActor.assumeIsolated { self?.changed(state) } }
@@ -106,8 +107,8 @@ import Network
         queue.finish()
         // Whoever asked gives up earlier. This only lets go of a program that is stuck.
         tasks.append(
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(4))
+            Task { [weak self, patience] in
+                try? await Task.sleep(for: patience)
                 if !Task.isCancelled { self?.fail() }
             })
     }

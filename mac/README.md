@@ -349,7 +349,8 @@ uses the same files. Without them, `LocalHearing.isPossible()` is false, and peo
   no public function to refuse it, so the app looks for `responsibility_spawnattrs_setdisclaim` when it runs. If macOS does not
   have it any more, the program is not started.
 - **Its files are compared with known checksums before each start,** because other programs of the same person can write into that
-  folder. One that changes them between this check and the start is not noticed.
+  folder. Once the program runs, the app looks whether it has loaded exactly these files, and whether none of them was changed in the
+  meantime. If not, it is ended, and all of it is compared again. Another program could still change the model later, while it runs.
 - **The app only believes its own program.** The program shares its port, so another program of the same person could listen there
   too, take the sound and answer "yes". So for each sentence, the app checks that the program that it has started has the other end
   of the connection. Before that, no sound goes out and no word counts. If somebody else has it, the app starts its program again on

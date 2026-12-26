@@ -19,17 +19,20 @@ import Foundation
     }
 
     private(set) var door: Door?
+    /// What compares the files gives this. It looks at the program that runs, by its number.
+    typealias Look = @Sendable (pid_t) -> KnownFiles.Answer
+
     /// The files are not the published ones, so nothing was started.
     var onNotGenuine: (() -> Void)?
     private let command: @Sendable (UInt16) -> [String]
-    private let isGenuine: @Sendable () -> Bool
+    private let compare: @Sendable () -> Look?
     private let timing: Timing
     private let web: URLSession
     private var keeping: Task<Void, Never>?
     private var child: ChildProgram?
 
-    init(command: @escaping @Sendable (UInt16) -> [String], isGenuine: @escaping @Sendable () -> Bool, timing: Timing = Timing(), web: URLSession) {
-        (self.command, self.isGenuine, self.timing, self.web) = (command, isGenuine, timing, web)
+    init(command: @escaping @Sendable (UInt16) -> [String], compare: @escaping @Sendable () -> Look?, timing: Timing = Timing(), web: URLSession) {
+        (self.command, self.compare, self.timing, self.web) = (command, compare, timing, web)
     }
 
     func start() {
@@ -64,8 +67,8 @@ import Foundation
 
     /// One life of the program, and how long it could be used. Nil if trying again does not help.
     private func live() async -> Duration? {
-        let isGenuine = isGenuine
-        guard await Task.detached(operation: { isGenuine() }).value else {
+        let compare = compare
+        guard let look = await Task.detached(operation: { compare() }).value else {
             if !Task.isCancelled { onNotGenuine?() }
             return nil
         }
@@ -76,7 +79,7 @@ import Foundation
         environment["NEMO_SPEECH_HTTP_API_KEY"] = door.key
         guard let child = ChildProgram(command(port), environment: environment) else { return .zero }
         self.child = child
-        let waiting = Task { await opens(door, child) }
+        let waiting = Task { await opens(door, child, look) }
         let ended = Task {
             await child.end.value
             waiting.cancel()
@@ -89,11 +92,20 @@ import Foundation
         return isOpen ? opened.duration(to: .now) : .zero
     }
 
-    private func opens(_ door: Door, _ child: ChildProgram) async -> Bool {
+    /// Files that were swapped between the comparison and the start do not count as changed for good: the next start compares all
+    /// of them once more, and says so then.
+    private func opens(_ door: Door, _ child: ChildProgram, _ look: @escaping Look) async -> Bool {
         let latest = ContinuousClock.now + timing.start
         while !Task.isCancelled, ContinuousClock.now < latest {
             let answer = try? await web.data(from: door.url("http", "/health")).1 as? HTTPURLResponse
-            if answer?.statusCode == 200 { return child.listens(on: door.port) }
+            if answer?.statusCode == 200 {
+                guard let pid = child.listener(on: door.port) else { return false }
+                switch await Task.detached(operation: { look(pid) }).value {
+                case .yes: return true
+                case .no: return false
+                case .notYet: break
+                }
+            }
             try? await Task.sleep(for: .milliseconds(50))
         }
         return false

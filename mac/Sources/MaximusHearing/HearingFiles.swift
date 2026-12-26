@@ -21,9 +21,21 @@ struct HearingFiles: Sendable {
             + ["--asr.batching.enabled=false", "--no-warmup"]
     }
 
-    /// Any program of this person can write into the folder, so the files are compared before each start.
-    func areGenuine() -> Bool {
-        (try? Self.digest(ofCodeIn: release)) == Self.code && (try? Self.digest(of: model)) == Self.modelSum
+    /// Any program of this person can write into the folder, so the files are compared before each start. Nil if they are not the
+    /// published ones. Otherwise this can tell later whether the program that was started runs with them.
+    func compared() -> Helper.Look? {
+        let code = (try? Self.code(in: release)) ?? []
+        let known = KnownFiles(code + [model], needed: [release.appending(path: "bin/nemo-speech"), model])
+        let areGenuine = (try? Self.digest(ofCodeIn: release)) == Self.code && (try? Self.digest(of: model)) == Self.modelSum
+        guard areGenuine else { return nil }
+        return { pid in known.areAll(of: pid) }
+    }
+
+    private static func code(in release: URL) throws -> [URL] {
+        try ["bin", "lib"].flatMap { part in
+            let folder = release.appending(path: part)
+            return try FileManager.default.subpathsOfDirectory(atPath: folder.path).map { folder.appending(path: $0) }
+        }
     }
 
     static func digest(ofCodeIn release: URL) throws -> String {

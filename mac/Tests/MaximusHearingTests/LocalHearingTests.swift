@@ -1,28 +1,23 @@
 import Foundation
 import MaximusKit
 import Testing
+import os
 
 @testable import MaximusHearing
 
 /// With a made-up program that speaks the protocol of the real one. No microphone and no model.
 @MainActor @Suite(.serialized) final class LocalHearingTests {
     nonisolated static let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "made_up_nemo.py").path
+    nonisolated static let fits: Helper.Look = { _ in .yes }
     private var words: [String] = []
 
     private func hearing(_ how: String = "good", isGenuine: Bool = true, timing: Helper.Timing = .init()) -> LocalHearing {
-        let hearing = LocalHearing(command: { ["/usr/bin/python3", Self.script, String($0), how] }, isGenuine: { isGenuine }, timing: timing)
+        let hearing = LocalHearing(
+            command: { ["/usr/bin/python3", Self.script, String($0), how] }, compare: { isGenuine ? Self.fits : nil }, timing: timing,
+            patience: how == "mute" ? .milliseconds(300) : .seconds(60))
         hearing.onWords = { [weak self] in self?.words.append($0.text) }
         hearing.open()
         return hearing
-    }
-
-    private func until(_ seconds: Double = 20, _ wanted: () async -> Bool) async -> Bool {
-        let latest = ContinuousClock.now + .seconds(seconds)
-        while ContinuousClock.now < latest {
-            if await wanted() { return true }
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        return false
     }
 
     private func about(_ hearing: LocalHearing) async throws -> (pid: pid_t, environment: [String: String]) {
@@ -116,7 +111,7 @@ import Testing
         let environment = ["NEMO_SPEECH_HTTP_API_KEY": "", "PATH": "/usr/bin:/bin"]
         let thief = try #require(ChildProgram(["/usr/bin/python3", Self.script, String(port), "thief", mark.path], environment: environment))
         defer { thief.close() }
-        #expect(await until { thief.listens(on: port) })
+        #expect(await until { thief.listener(on: port) != nil })
         hearing.start()
         hearing.hear(sound(0.5))
         #expect(await final(hearing).isCut)
@@ -129,15 +124,18 @@ import Testing
     }
 
     @Test func oneThatNeverAnswersIsStartedLaterEachTime() async throws {
-        let log = FileManager.default.temporaryDirectory.appending(path: "starts-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: log) }
+        let starts = OSAllocatedUnfairLock(initialState: 0)
         let timing = Helper.Timing(start: .milliseconds(200), lived: .milliseconds(50), pauses: [.milliseconds(50), .seconds(60)])
-        let hearing = LocalHearing(command: { _ in ["/bin/sh", "-c", "echo x >> '\(log.path)'; sleep 30"] }, isGenuine: { true }, timing: timing)
+        let command: @Sendable (UInt16) -> [String] = { _ in
+            starts.withLock { $0 += 1 }
+            return ["/bin/sleep", "30"]
+        }
+        let hearing = LocalHearing(command: command, compare: { Self.fits }, timing: timing)
         defer { hearing.close() }
         hearing.open()
-        func starts() -> Int { ((try? String(contentsOf: log, encoding: .utf8)) ?? "").count / 2 }
-        #expect(await until { starts() == 2 })
-        #expect(await until(2) { starts() > 2 } == false)
+        #expect(await until { starts.withLock { $0 } == 2 })
+        try await Task.sleep(for: .seconds(2))
+        #expect(starts.withLock { $0 } == 2)
     }
 
     @Test func itGetsAKeyAndNothingElseOfOurs() async throws {
@@ -164,10 +162,9 @@ import Testing
         let hearing = hearing(timing: .init(pauses: [.milliseconds(100)]))
         defer { hearing.close() }
         #expect(await until { hearing.isReady })
-        let pid = try await about(hearing).pid
+        let (door, pid) = (hearing.door, try await about(hearing).pid)
         kill(pid, SIGKILL)
-        #expect(await until { !hearing.isReady })
-        #expect(await until { hearing.isReady })
+        #expect(await until { hearing.isReady && hearing.door != door })
         #expect(try await about(hearing).pid != pid)
     }
 
@@ -177,27 +174,72 @@ import Testing
         var isTold = false
         hearing.onNotGenuine = { isTold = true }
         #expect(await until { isTold })
-        #expect(await until(1) { hearing.isReady } == false)
-    }
-
-    @Test func aProgramThatNeverAnswersIsLetGo() async {
-        let marker = "987.\(Int.random(in: 1000...9999))"
-        let hearing = LocalHearing(command: { _ in ["/bin/sleep", marker] }, isGenuine: { true }, timing: .init(start: .milliseconds(300), pauses: [.seconds(60)]))
-        defer { hearing.close() }
-        hearing.open()
-        #expect(await until { isRunning(marker) })
-        #expect(await until { !isRunning(marker) })
+        try? await Task.sleep(for: .seconds(1))
         #expect(!hearing.isReady)
     }
 
-    private func isRunning(_ words: String) -> Bool {
-        let look = Process()
-        look.executableURL = URL(filePath: "/usr/bin/pgrep")
-        look.arguments = ["-f", "^/bin/sleep \(words)"]
-        look.standardOutput = FileHandle.nullDevice
-        try? look.run()
-        look.waitUntilExit()
-        return look.terminationStatus == 0
+    /// That says nothing about the files that are there now, so the person is not asked to load them again.
+    @Test func oneThatRunsWithOtherFilesIsEndedAndStartedAgain() async {
+        let looks = Looks([.no, .notYet, .notYet, .yes])
+        let look: Helper.Look = { pid in looks.next(pid) }
+        let hearing = LocalHearing(
+            command: { ["/usr/bin/python3", Self.script, String($0), "good"] }, compare: { look }, timing: .init(pauses: [.milliseconds(50)]))
+        defer { hearing.close() }
+        hearing.onNotGenuine = { Issue.record("the files are fine") }
+        hearing.open()
+        #expect(await until { hearing.isReady })
+        #expect(looks.left == 0 && looks.programs == 2)
+    }
+
+    private func running(_ program: String, in child: ChildProgram) -> pid_t? {
+        var (group, path) = ([pid_t](repeating: 0, count: 64), [CChar](repeating: 0, count: 4096))
+        proc_listpgrppids(child.pid, &group, Int32(MemoryLayout<pid_t>.stride * group.count))
+        return group.first { pid in
+            guard pid > 0, proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
+            return [program, "/private" + program].contains(String(cString: path))  // temporary files have both names
+        }
+    }
+
+    /// `/bin/sleep` belongs to root, and the made ones to us.
+    @Test func aProgramIsKnownByTheFilesThatItHasLoaded() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "known-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (one, other) = (folder.appending(path: "one"), folder.appending(path: "other"))
+        let code = folder.appending(path: "wait.c")
+        try Data("#include <unistd.h>\nint main(void) { sleep(30); return 0; }\n".utf8).write(to: code)
+        for program in [one, other] {
+            try #require(try Tool.succeeds("/usr/bin/cc", ["-o", program.path, code.path], within: .seconds(60)))
+        }
+        func answer(_ program: String, _ known: KnownFiles) async throws -> KnownFiles.Answer {
+            let child = try #require(ChildProgram([program, "30"], environment: [:]))
+            defer { child.close() }
+            #expect(await until { running(program, in: child) != nil })
+            return known.areAll(of: try #require(running(program, in: child)))
+        }
+        let known = KnownFiles([one], needed: [one])
+        #expect(try await answer(one.path, known) == .yes)
+        #expect(try await answer(other.path, known) == .no)
+        #expect(try await answer("/bin/sleep", known) == .notYet)
+        // Touched, though its bytes are the same. (macOS does not start a signed program whose bytes were written again in place.)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: one.path)
+        #expect(try await answer(one.path, known) == .no)
+        #expect(KnownFiles([folder.appending(path: "none")], needed: []).areAll(of: getpid()) == .no)
+    }
+
+    @Test func aProgramThatNeverAnswersIsLetGo() async throws {
+        let log = FileManager.default.temporaryDirectory.appending(path: "silent-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: log) }
+        let timing = Helper.Timing(start: .milliseconds(300), pauses: [.milliseconds(50)])
+        let hearing = LocalHearing(
+            command: { _ in ["/bin/sh", "-c", "echo $$ >> '\(log.path)'; exec /bin/sleep 987"] }, compare: { Self.fits }, timing: timing)
+        defer { hearing.close() }
+        hearing.open()
+        func first() -> pid_t? { (try? String(contentsOf: log, encoding: .utf8))?.split(separator: "\n").first.flatMap { pid_t($0) } }
+        #expect(await until { first() != nil })
+        let pid = try #require(first())
+        #expect(await until { !isThere(pid) })
+        #expect(!hearing.isReady)
     }
 
     @Test func anotherProgramOnThePortIsNotIt() async throws {
@@ -206,7 +248,7 @@ import Testing
         let hearing = hearing()
         defer { hearing.close() }
         #expect(await until { hearing.isReady })
-        #expect(!child.listens(on: try #require(hearing.door).port))
+        #expect(child.listener(on: try #require(hearing.door).port) == nil)
     }
 
     /// Only with the real program and model on this Mac: MAXIMUS_HEAR names a sound file of 16 kHz.
@@ -217,7 +259,7 @@ import Testing
         defer { hearing.close() }
         let began = ContinuousClock.now
         hearing.open()
-        #expect(await until(60) { hearing.isReady })
+        #expect(await until { hearing.isReady })
         print("ready after", began.duration(to: .now))
         for _ in 0..<3 {
             let start = ContinuousClock.now
@@ -231,4 +273,18 @@ import Testing
             print("final", await final(hearing).text, end.duration(to: .now))
         }
     }
+}
+
+/// Gives these answers one after the other.
+private final class Looks: Sendable {
+    private let state: OSAllocatedUnfairLock<(answers: [KnownFiles.Answer], pids: Set<pid_t>)>
+    init(_ answers: [KnownFiles.Answer]) { state = OSAllocatedUnfairLock(initialState: (answers, [])) }
+    func next(_ pid: pid_t) -> KnownFiles.Answer {
+        state.withLock {
+            $0.pids.insert(pid)
+            return $0.answers.isEmpty ? .no : $0.answers.removeFirst()
+        }
+    }
+    var left: Int { state.withLock { $0.answers.count } }
+    var programs: Int { state.withLock { $0.pids.count } }
 }

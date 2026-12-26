@@ -95,25 +95,26 @@ final class ChildProgram: Sendable {
         return isBound ? UInt16(bigEndian: address.sin_port) : nil
     }
 
-    /// Whether it is this program that listens there. Another one could have taken the port first.
-    func listens(on port: UInt16) -> Bool { hasSocket { $0.tcpsi_state == TSI_S_LISTEN && Self.number($0.tcpsi_ini.insi_lport) == port } }
+    /// Which process of this program listens there. Nil if none does: another program could have taken the port first.
+    func listener(on port: UInt16) -> pid_t? { holder { $0.tcpsi_state == TSI_S_LISTEN && Self.number($0.tcpsi_ini.insi_lport) == port } }
 
     /// Whether it is this program that has the other end of a connection from our port `ours`. NeMo-Speech.cpp shares its port
     /// (SO_REUSEPORT), so another program of the same person can listen there as well, and macOS gives it the new connections.
     func holds(_ port: UInt16, from ours: UInt16) -> Bool {
-        hasSocket {
+        let holder = holder {
             let ends = $0.tcpsi_ini
             return $0.tcpsi_state == TSI_S_ESTABLISHED && Self.number(ends.insi_lport) == port && Self.number(ends.insi_fport) == ours
                 && ends.insi_faddr.ina_46.i46a_addr4.s_addr == inet_addr("127.0.0.1")
         }
+        return holder != nil
     }
 
     private static func number(_ port: Int32) -> UInt16 { UInt16(bigEndian: UInt16(truncatingIfNeeded: port)) }
 
-    private func hasSocket(_ wanted: (tcp_sockinfo) -> Bool) -> Bool {
+    private func holder(_ wanted: (tcp_sockinfo) -> Bool) -> pid_t? {
         var group = [pid_t](repeating: 0, count: 64)
         proc_listpgrppids(pid, &group, Int32(MemoryLayout<pid_t>.stride * group.count))
-        return group.contains { $0 > 0 && Self.hasSocket($0, wanted) }
+        return group.first { $0 > 0 && Self.hasSocket($0, wanted) }
     }
 
     private static func hasSocket(_ pid: pid_t, _ wanted: (tcp_sockinfo) -> Bool) -> Bool {

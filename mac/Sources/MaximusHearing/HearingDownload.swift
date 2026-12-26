@@ -166,13 +166,9 @@ import Observation
         try? files.removeItem(at: unpacked)
         try files.createDirectory(at: unpacked, withIntermediateDirectories: false)
         defer { try? files.removeItem(at: unpacked) }
-        let tar = Process()
-        tar.executableURL = URL(filePath: "/usr/bin/tar")
-        tar.arguments = ["-xzf", part.path, "-C", unpacked.path]
-        try tar.run()
-        tar.waitUntilExit()
+        let isWhole = try Tool.succeeds("/usr/bin/tar", ["-xzf", part.path, "-C", unpacked.path], within: .seconds(60))  // it takes less than 1 s
         let release = unpacked.appending(path: plan.release)
-        guard tar.terminationStatus == 0 else { throw LoadFailure(.other) }
+        guard isWhole else { throw LoadFailure(.other) }
         guard try HearingFiles.digest(ofCodeIn: release) == plan.code else { throw LoadFailure(.damaged) }
         try files.moveItem(at: release, to: plan.folder.appending(path: plan.release))
         try files.removeItem(at: part)
