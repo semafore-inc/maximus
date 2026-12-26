@@ -253,13 +253,24 @@ fn runs_under_any_name(action: &Action, level: Level, seen: &Observed) -> bool {
     let fills_a_field = matches!(action.kind, Kind::Type { .. }) && holds_text(role(place));
     let is_on_a_surface = matches!(action.kind, Kind::Click { .. }) && role(place) == Role::Container;
     let is_of_that_kind = |hint: &Target| {
-        let meant = role_named(&text::normal_role(&hint.role));
-        meant == role(place) && meant == Role::Press
+        let said = text::normal_role(&hint.role);
+        let meant = kind_of_press(&said);
+        meant.is_some() && meant == kind_of_press(&place.role)
     };
     let is_meant = matches!(action.kind, Kind::Click { .. })
         && !lands_in_a_bin(seen)
         && action.target().is_some_and(is_of_that_kind);
     level <= Navigate || (level == Edit && (fills_a_field || is_on_a_surface || is_meant))
+}
+
+/// A switch changes something at once and a button may not, so for a control with another name they are not the same.
+fn kind_of_press(role: &str) -> Option<&str> {
+    match role {
+        "menuitem" => Some("menu item"),
+        "check box" | "checkbox" | "toggle" => Some("switch"),
+        "radio" => Some("radio button"),
+        _ => Some(role).filter(|role| role_named(role) == Role::Press),
+    }
 }
 
 /// A field was meant, and what is there is no field and has no name. A page, a canvas or the space around a text may take
@@ -268,6 +279,12 @@ fn misses_the_field(hint: &Target, place: &Place) -> bool {
     let may_be_one = holds_text(role(place))
         || matches!(place.role.as_str(), "web area" | "canvas" | "layout area" | "layout item" | "scroll area");
     is_said_to_be_a_field(hint) && !may_be_one && !has_a_name(place)
+}
+
+/// Text for a field goes to a place that says nothing about itself. A server that does not know `field_unknown` could take
+/// it that the text went nowhere, and type it again.
+pub(crate) fn needs_a_warning(action: &Action, place: &Place) -> bool {
+    matches!(action.kind, Kind::Type { .. }) && action.target().is_some_and(|hint| misses_the_field(hint, place))
 }
 
 /// Text typed onto a button or a link goes nowhere, and a space in it presses the button. A page, a canvas or the keys of a

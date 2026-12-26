@@ -5,6 +5,18 @@
   {
    "at": 0,
    "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "field_unknown": true
+    }
+   }
+  },
+  {
+   "at": 0,
+   "in": {
     "event": "typed",
     "text": "please help"
    }

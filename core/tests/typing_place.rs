@@ -6,6 +6,13 @@ mod common;
 use common::{App, has, merged};
 use serde_json::{Value, json};
 
+/// The server says that it knows `field_unknown`.
+fn knowing() -> App {
+    let mut app = App::working();
+    app.send(json!({"event":"ready","message":{"v":1,"epoch":1,"resumed":true,"field_unknown":true}}));
+    app
+}
+
 /// `run`, or the reason of the result and what it says was there.
 fn step(app: &mut App, id: &str, action: &Value, seen: &Value) -> (String, Value) {
     app.act(id, action.clone());
@@ -40,7 +47,7 @@ const MOVED: &str = "target_changed";
 fn text_does_not_go_into_another_field() {
     let subject = merged(field("one", "Subject"), &json!({"x":400,"y":205}));
     let was_there = json!({"label":"Subject","role":"text field","x":400,"y":205});
-    let mut app = App::working();
+    let mut app = knowing();
     assert_eq!(step(&mut app, "a", &type_into("Message"), &subject), (MOVED.into(), was_there.clone()));
     // Also after a click on another one, or on this one for another purpose.
     assert_eq!(step(&mut app, "b", &click("Message"), &field("two", "Body")).0, "run");
@@ -62,7 +69,7 @@ fn ran(app: &mut App, id: &str, action: &Value, seen: &Value) -> Value {
 fn a_place_that_says_nothing_about_itself_gets_the_text_and_the_result_says_so() {
     for role in ["text field", "text area", "group", "web area", "hologram"] {
         let place = json!({"element":"one","role":role,"app":"WhatsApp"});
-        let result = ran(&mut App::working(), "a", &type_into("Message"), &place);
+        let result = ran(&mut knowing(), "a", &type_into("Message"), &place);
         assert_eq!((&result["field_unknown"], &result["target"]["label"]), (&json!(true), &json!("")), "{role}");
     }
     // It may hide what is typed.
@@ -70,17 +77,17 @@ fn a_place_that_says_nothing_about_itself_gets_the_text_and_the_result_says_so()
         json!({"element":"one","role":"group","secure":null}),
         json!({"element":"one","role":"text field","secure":true}),
     ] {
-        assert_eq!(step(&mut App::working(), "a", &type_into("Message"), &place).0, "secure_field");
+        assert_eq!(step(&mut knowing(), "a", &type_into("Message"), &place).0, "secure_field");
     }
     // Nothing is unknown if the name fits, if it was clicked, or if no field was named.
-    let known = |action: Value, place: Value| ran(&mut App::working(), "a", &action, &place)["field_unknown"].is_null();
+    let known = |action: Value, place: Value| ran(&mut knowing(), "a", &action, &place)["field_unknown"].is_null();
     assert!(known(type_into("Subject"), field("one", "Subject")));
     assert!(known(json!({"kind":"type","text":"12*7","target":{}}), field("one", "Subject")));
     assert!(known(
         json!({"kind":"type","text":"12*7","target":{"label":"Keypad","role":"group"}}),
         json!({"role":"group"})
     ));
-    let mut app = App::working();
+    let mut app = knowing();
     ran(&mut app, "a", &click("Message"), &field("one", ""));
     assert_eq!(ran(&mut app, "b", &type_into("Message"), &field("one", ""))["field_unknown"], Value::Null);
 }
@@ -90,13 +97,13 @@ fn a_place_that_says_nothing_about_itself_gets_the_text_and_the_result_says_so()
 fn a_click_and_the_keyboard_may_have_different_controls() {
     let (shell, inner) = (field("shell", ""), field("inner", "Compose"));
     let after = |clicked: &Value, between: &dyn Fn(&mut App), said: &str, there: &Value| {
-        let mut app = App::working();
+        let mut app = knowing();
         assert_eq!(step(&mut app, "a", &click("Message"), clicked).0, "run");
         between(&mut app);
         step(&mut app, "b", &type_into(said), there).0
     };
     let nothing = |_: &mut App| {};
-    let mut app = App::working();
+    let mut app = knowing();
     ran(&mut app, "a", &click("Message"), &shell);
     for id in ["b", "c"] {
         assert_eq!(ran(&mut app, id, &type_into("Message"), &inner)["field_unknown"], json!(true), "{id}");
@@ -133,7 +140,7 @@ fn a_click_and_the_keyboard_may_have_different_controls() {
 #[test]
 fn a_field_that_was_clicked_may_have_another_name() {
     let bar = field("one", "smart search field");
-    let mut app = App::working();
+    let mut app = knowing();
     assert_eq!(step(&mut app, "a", &click("Search or enter website name"), &bar).0, "run");
     assert_eq!(step(&mut app, "b", &keys(&["cmd", "a"]), &bar).0, "run");
     assert_eq!(step(&mut app, "c", &type_into("Search or enter website name"), &bar).0, "run");
@@ -147,7 +154,7 @@ fn a_shortcut_goes_to_the_field_that_was_meant() {
     let page = json!({"element":"page","label":"News","role":"web area","app":"Safari"});
     let bar = field("one", "smart search field");
     let after = |chord: &[&str], before: &Value, between: &dyn Fn(&mut App)| {
-        let mut app = App::working();
+        let mut app = knowing();
         assert_eq!(step(&mut app, "a", &keys(chord), before).0, "run");
         between(&mut app);
         step(&mut app, "b", &type_into("Search or enter website name"), &bar).0
@@ -171,7 +178,7 @@ fn a_shortcut_goes_to_the_field_that_was_meant() {
 fn text_goes_nowhere_but_into_something_that_takes_it() {
     let onto = |said: Value, role: &str, label: &str| {
         let action = json!({"kind":"type","text":"Hi there","target":said});
-        step(&mut App::working(), "a", &action, &json!({"role":role,"label":label,"app":"Safari"})).0
+        step(&mut knowing(), "a", &action, &json!({"role":role,"label":label,"app":"Safari"})).0
     };
     // A space presses what has the keyboard.
     for role in ["button", "link", "check box", "pop up button", "tab", "row", "static text", "slider", "image"] {
@@ -191,7 +198,7 @@ fn text_goes_nowhere_but_into_something_that_takes_it() {
 
 #[test]
 fn a_step_for_another_app_says_what_is_in_front() {
-    let mut app = App::working();
+    let mut app = knowing();
     app.send(json!({"event":"frame","frame":10,"display":1,"app":"com.apple.Safari"}));
     let notes = json!({"front":"com.apple.Notes","bundle":"com.apple.Notes","label":"Title","role":"text field"});
     let action = merged(type_into("Title"), &json!({"frame":10}));
@@ -210,7 +217,7 @@ fn a_key_waits_for_a_picture_of_text_in_an_unknown_field() {
     let on = |frame: u64, action: Value| merged(action, &json!({ "frame": frame }));
     let (nameless, named) = (field("one", ""), field("one", "Search"));
     for chord in [&["return"][..], &["tab"], &["cmd", "s"]] {
-        let mut app = App::working();
+        let mut app = knowing();
         picture(&mut app, 10);
         app.act("a", on(10, type_into("Search")));
         app.act("b", on(10, keys(chord)));
@@ -228,23 +235,60 @@ fn a_key_waits_for_a_picture_of_text_in_an_unknown_field() {
     }
     // The screen has not changed, so there is no later picture.
     for (wait, ends) in [(2_900, "field_unknown"), (3_000, "run")] {
-        let mut app = App::working();
+        let mut app = knowing();
         picture(&mut app, 10);
         ran(&mut app, "a", &on(10, type_into("Search")), &nameless);
         app.now += wait;
         assert_eq!(step(&mut app, "b", &on(10, keys(&["cmd", "s"])), &nameless).0, ends, "{wait}");
     }
     // Nothing waits if the field is known.
-    let mut app = App::working();
+    let mut app = knowing();
     picture(&mut app, 10);
     assert_eq!(step(&mut app, "a", &on(10, type_into("Search")), &named).0, "run");
     assert_eq!(step(&mut app, "b", &on(10, keys(&["cmd", "s"])), &named).0, "run");
     // Without a picture, what came before the text had ended is too early.
-    let mut app = App::working();
+    let mut app = knowing();
     app.act("a", type_into("Search"));
     app.act("b", keys(&["cmd", "s"]));
     app.seen("a", "", nameless.clone());
     app.done("a");
     assert_eq!(common::results(&app.seen("b", "", nameless.clone())), [common::ended("b", "stale", "field_unknown")]);
     assert_eq!(step(&mut app, "c", &keys(&["cmd", "s"]), &nameless).0, "run");
+}
+
+/// An older server would take it that the text went nowhere, and type it a second time.
+#[test]
+fn a_server_that_does_not_know_field_unknown_never_meets_it() {
+    let place = |role: &str| json!({"element":"one","role":role,"app":"WhatsApp"});
+    let ready =
+        |known: Value| json!({"event":"ready","message":{"v":1,"epoch":1,"resumed":true,"field_unknown":known}});
+    let mut servers = vec![App::working()];
+    for known in [json!(false), json!(null), json!("true"), json!(1)] {
+        let mut app = App::working();
+        app.send(ready(known));
+        servers.push(app);
+    }
+    // What the last server knew says nothing about the next one.
+    let mut app = knowing();
+    app.send(json!({"event":"connection","up":false}));
+    app.send(json!({"event":"connection","up":true}));
+    app.send(json!({"event":"ready","message":{"v":1,"epoch":1,"resumed":true}}));
+    app.send(json!({"event":"frame","frame":1,"display":1}));
+    app.task(1, 1, "working");
+    servers.push(app);
+    for mut app in servers {
+        for (id, role) in [("a", "group"), ("b", "hologram")] {
+            assert_eq!(step(&mut app, id, &type_into("Message"), &place(role)).0, MOVED, "{role}");
+        }
+        for (id, role) in [("c", "text field"), ("d", "web area")] {
+            assert_eq!(ran(&mut app, id, &type_into("Message"), &place(role))["field_unknown"], Value::Null, "{role}");
+        }
+        // It can't switch this off by saying nothing.
+        assert_eq!(step(&mut app, "f", &type_into("Message"), &field("two", "Subject")).0, MOVED);
+        assert_eq!(
+            step(&mut app, "g", &type_into("Message"), &merged(place("button"), &json!({"label":"Go"}))).0,
+            MOVED
+        );
+        assert_eq!(step(&mut app, "e", &keys(&["cmd", "s"]), &place("text field")).0, "run", "no key waits");
+    }
 }

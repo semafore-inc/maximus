@@ -179,14 +179,14 @@ fn a_screen_that_moved_never_gets_a_serious_click() {
 #[test]
 fn an_ordinary_button_runs_under_another_name() {
     let bold = json!({"label":"Bold","role":"AXButton","x":512.4,"y":340});
-    for role in ["button", "AXButton", "menu item", "check box"] {
+    for role in ["button", "AXButton"] {
         let kind = json!({"target":{"label":"Thick letters","role":role}});
         let (mut app, effects) = step(kind, "", &bold);
         assert_eq!(outcome(&effects), "run", "{role}");
         assert_eq!(told(&app.done("a")), json!({"label":"Bold","role":"button","x":512,"y":340}));
     }
     // Another kind of control was meant, so this is another place.
-    for role in ["link", "text field", "row", "", "thing"] {
+    for role in ["link", "text field", "row", "menu item", "check box", "", "thing"] {
         let kind = json!({"target":{"label":"Thick letters","role":role}});
         assert_ne!(outcome(&step(kind, "", &bold).1), "run", "{role}");
     }
@@ -533,4 +533,37 @@ fn a_real_name_is_not_kept_for_a_later_connection() {
     effects.extend(app.send(json!({"event":"connection","up":true})));
     effects.extend(app.seen("a", "Search", json!({})));
     assert!(!json!(effects).to_string().contains("Search"), "{effects:?}");
+}
+
+/// The screen moved: a switch changes something at once, and the server would hear of it only afterwards.
+#[test]
+fn a_click_does_not_hit_another_kind_of_control_under_another_name() {
+    let kinds = [
+        &["button"][..],
+        &["menu item", "menuitem"],
+        &["check box", "checkbox", "switch", "toggle"],
+        &["radio button", "radio"],
+        &["image"],
+    ];
+    let click = |app: &mut App, meant: &str, said: &str, there: &str| {
+        app.act("a", json!({"target":{"label":said,"role":meant}}));
+        app.seen("a", "", json!({"element":"one","label":"Dark mode","role":there,"app":"Safari","x":400,"y":205}))
+    };
+    for (i, meant) in kinds.iter().enumerate() {
+        for (k, there) in kinds.iter().enumerate() {
+            for (meant, there) in meant.iter().flat_map(|m| there.iter().map(move |t| (*m, *t))) {
+                let effects = click(&mut App::working(), meant, "Next", there);
+                assert_eq!(has(&effects, "perform"), i == k, "{meant} was meant, {there} is there");
+                if i != k {
+                    let result = &effects.iter().find(|e| e["track"] == "maximus.result").unwrap()["payload"];
+                    assert_eq!((&result["status"], &result["reason"]), (&json!("stale"), &json!("target_changed")));
+                    assert_eq!(result["target"], json!({"label":"Dark mode","role":there,"x":400,"y":205}));
+                }
+                assert!(
+                    has(&click(&mut App::working(), meant, "Dark mode", there), "perform"),
+                    "its own name: {there}"
+                );
+            }
+        }
+    }
 }

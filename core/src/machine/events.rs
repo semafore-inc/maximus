@@ -256,6 +256,7 @@ impl Core {
         }
         self.live.meet(message);
         self.names_of_controls.meet(message);
+        self.keyboard.meet(message);
         self.told_view = None;
         if message.get("resumed") == Some(&Value::Bool(true)) {
             return;
@@ -275,6 +276,7 @@ impl Core {
         // Told on the next connection. If the person is still busy then, a new takeover follows.
         self.end_takeover();
         self.live.disconnect();
+        self.keyboard.disconnect();
         self.look_again();
     }
 

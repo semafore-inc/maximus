@@ -15,7 +15,9 @@ use crate::controls;
 use crate::effect;
 use crate::observed::Observed;
 use crate::requested::Requested;
-use crate::safety::{Level, Verdict, judge, may_be_sent_later, may_send, presses_without_a_name, types_a_letter};
+use crate::safety::{
+    Level, Verdict, judge, may_be_sent_later, may_send, needs_a_warning, presses_without_a_name, types_a_letter,
+};
 
 impl Core {
     pub(super) fn advance(&mut self) {
@@ -159,7 +161,8 @@ impl Core {
             }
             Verdict::Level(level) => level,
         };
-        if self.keyboard.aim(&item.action, &seen) == Aim::Another {
+        let is_unsaid = !self.keyboard.is_understood() && needs_a_warning(&item.action, &seen.at);
+        if is_unsaid || self.keyboard.aim(&item.action, &seen) == Aim::Another {
             return self.finish_elsewhere("target_changed", &seen);
         }
         if self.keyboard.is_too_early(&item.action, item.times.came) {
@@ -270,7 +273,7 @@ impl Core {
         };
         let limit = PERFORM_LIMIT_MS.saturating_add(characters.saturating_mul(PERFORM_LIMIT_PER_CHAR_MS));
         self.out.push(effect::perform(&item.action, seen));
-        let field_unknown = self.keyboard.aim(&item.action, seen) == Aim::Unknown;
+        let field_unknown = self.keyboard.is_understood() && self.keyboard.aim(&item.action, seen) == Aim::Unknown;
         self.keyboard.follow(&item.action, seen);
         let is_serious = level == Level::Consequential;
         let settles = is_serious && may_send(&item.action, &seen.at);

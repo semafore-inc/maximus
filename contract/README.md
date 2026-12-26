@@ -394,11 +394,12 @@ name, such as the space between two messages.
 `no_field` is optional and true if a text or a key had no text field and no cell to go to. That can be right, as for a
 calculator or a shortcut. Otherwise the text went nowhere, and the server clicks the field first.
 
-`field_unknown` is optional and true if text was typed into a place that does not say whether it is the field that was
-meant. The server then looks at the next picture to see where the text is, also if `no_field` is true. A key that was
-planned before that, such as Return in the same answer, does not run: it ends as `stale` with the reason `field_unknown`.
-It runs if its `frame` is higher than the one in the result of the text, or if it comes 3 s or more after the text
-ended. There is no later picture if nothing on the screen has changed.
+`field_unknown` is only there for a server that said in `maximus.ready` that it knows it. It is true if text was typed
+into a place that does not say whether it is the field that was meant. The server then looks at the next picture to see
+where the text is, also if `no_field` is true. A key that was planned before that, such as Return in the same answer, does
+not run: it ends as `stale` with the reason `field_unknown`. It runs if its `frame` is higher than the one in the result
+of the text, or if it comes 3 s or more after the text ended. There is no later picture if nothing on the screen has
+changed.
 
 ```json
 {"v": 1, "epoch": 3, "id": "a17", "status": "stale", "reason": "target_changed", "frame": 483,
@@ -450,9 +451,10 @@ screen may have moved, or that the app has another name for the control.
 - A control that takes no text, such as a button, a link or a row, never gets any. A page, a canvas, a group or a
   window may take it without saying so, and gets it if one of its names fits or if it has none. A password field never
   gets any.
-- A click on a button runs too if `target` also says a button, and the real one needs no question by its own names. A
-  menu item, a check box and a switch count as buttons here. `target` in the result says what was hit, so the server
-  compares it. A button that puts something into a bin runs only under its own name.
+- A click on a button, a menu item, a switch, a radio button, a group or an image runs too if `target` says the same kind,
+  and the real one needs no question by its own names. `target` in the result says what was hit, so the server compares
+  it. If both the kind and the name differ, the click does not run, because a switch changes something at once. A check box
+  counts as a switch. A button that puts something into a bin runs only under its own name.
 - Any other step does not run and does not ask. It ends as `stale` with the reason `target_changed`, and `target` gives
   the main name and the role of the real control. If it is the one that was meant, the server may propose the step again,
   as a new action with that name. A step that needs a yes then asks as always.
@@ -489,6 +491,9 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
   rules. It does not turn it on. `rate` is the most pictures a second that it wants there.
 - `names` is optional. `names` true says that the server wants the [names of the controls](#names-of-the-controls) and
   keeps their rules. Anything else means that it does not.
+- `field_unknown` is optional. True says that the server knows `field_unknown` in a result, as a field and as a reason. It
+  counts for this connection. Without it, the core sends neither. Text for a field then does not go into a place that is no
+  field and has no name, and ends as `stale` with the reason `target_changed`.
 - `hosted` is optional. A text such as `"models.example.com"` names a service outside the server that gets pictures of the
   screen, for example because the model runs there. `false` says that no picture leaves the server. It counts for this
   connection. The app says it next to the words of `capture`. Without the field, the app does not claim either.

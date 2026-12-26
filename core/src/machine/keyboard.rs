@@ -7,6 +7,7 @@ use super::own_text;
 use crate::action::{Action, Kind};
 use crate::observed::Observed;
 use crate::{safety, text};
+use serde_json::Value;
 
 /// The app has a new picture only if something has changed. If none came for so long, the text shows nowhere, and the
 /// server goes on with the picture it has.
@@ -43,6 +44,8 @@ struct Doubt {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Keyboard {
+    /// The server of this connection knows what `field_unknown` means.
+    is_understood: bool,
     /// The field that was clicked or written into last, and what the server called it.
     field: Option<(String, Vec<String>)>,
     clicked: Option<Clicked>,
@@ -53,6 +56,19 @@ pub(super) struct Keyboard {
 }
 
 impl Keyboard {
+    /// The server says in `maximus.ready` what it knows.
+    pub(super) fn meet(&mut self, message: &Value) {
+        self.is_understood = message.get("field_unknown") == Some(&Value::Bool(true));
+    }
+
+    pub(super) fn disconnect(&mut self) {
+        (self.is_understood, self.doubt) = (false, None);
+    }
+
+    pub(super) fn is_understood(&self) -> bool {
+        self.is_understood
+    }
+
     /// This step goes to the computer now.
     pub(super) fn follow(&mut self, action: &Action, seen: &Observed) {
         let is_sure = self.aim(action, seen) == Aim::Meant;
