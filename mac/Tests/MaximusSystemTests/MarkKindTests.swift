@@ -274,6 +274,39 @@ import Testing
         #expect(await rig.wait { rig.mark?.way == "further down" })
     }
 
+    /// A list whose app needs more than a second for all of it, and a button in another window.
+    private func slow() -> (rig: MarkRig, move: () -> Void) {
+        let names = (1...130).map { "Village \($0)" }, list = Self.list(names), made = MadeUpScreen()
+        for row in list.values[kAXChildrenAttribute] as? [Element] ?? [] { (row.node as? FakeNode)?.delay = 0.01 }
+        let button = MadeUpScreen.part("AXButton", CGRect(x: 620, y: 700, width: 80, height: 30), name: "Save")
+        made.window(10, CGRect(x: 0, y: 0, width: 450, height: 1000), [list], isFull: false)
+        made.window(11, CGRect(x: 600, y: 600, width: 300, height: 300), [button], isFull: false)
+        let rig = MarkRig(made)
+        return (rig, { rig.finder.queue.sync { button.values[kAXPositionAttribute] = CGPoint(x: 640, y: 720) } })
+    }
+
+    @Test func otherMarksMoveAlongDuringALongLook() async {
+        let (rig, move) = slow()
+        rig.point(650, 710, "Save", id: "a")
+        await expect(rig, Self.frame(620, 700, 80, 30))
+        rig.point(200, 280, "Village 120", id: "b")
+        move()
+        #expect(await rig.wait { rig.mark?.frame == Self.frame(640, 720, 80, 30) })
+        #expect(rig.session.drawings.last?.way == "", "the look goes on")
+        #expect(await rig.wait { rig.session.drawings.last?.way == "further down" }, "and it finds the row, however long that takes")
+    }
+
+    @Test func aLookForAMarkThatIsOverEndsEarly() async {
+        let rig = slow().rig
+        rig.point(200, 280, "Village 120", id: "a")
+        try? await Task.sleep(for: .milliseconds(100))
+        rig.session.clearDrawings()
+        let began = ContinuousClock.now
+        rig.point(650, 710, "Save", id: "b")
+        await expect(rig, Self.frame(620, 700, 80, 30))
+        #expect(ContinuousClock.now - began < .milliseconds(600))
+    }
+
     /// Such as a closed drawer beside a page.
     @Test(arguments: [(-400.0, 0.0), (0, -300)]) func whatNoScrollingBringsGetsNoArrow(_ x: Double, _ y: Double) async {
         let drawer = MadeUpScreen.part("AXButton", CGRect(x: 120 + x, y: 150 + y, width: 80, height: 30), name: "Settings")

@@ -34,7 +34,10 @@ struct MarkSearch {
     let own: pid_t
     /// For a look around the estimate, and for the whole window if nothing is there.
     private(set) var deadline: Date
-    static let longestEverywhere: TimeInterval = 1
+    /// The estimate shows meanwhile. A table with a few hundred cells can need more than a second.
+    static let longestEverywhere: TimeInterval = 2.5
+    /// The mark may be over before it was found.
+    private let isWanted: () -> Bool
 
     /// How far from the estimate a control may be, in thousandths of the display. A model can be far off, and still have the
     /// name right. With only a part of the name, a neighbour could be taken for it.
@@ -82,11 +85,11 @@ struct MarkSearch {
     private var away: [Candidate] = []
     private var terms: [String] = []
 
-    init(screen: ControlScreen, area: CGRect, hidden: Set<String>, own: pid_t, deadline: Date) {
-        (self.screen, self.area, self.hidden, self.own, self.deadline) = (screen, area, hidden, own, deadline)
+    init(screen: ControlScreen, area: CGRect, hidden: Set<String>, own: pid_t, deadline: Date, isWanted: @escaping () -> Bool = { true }) {
+        (self.screen, self.area, self.hidden, self.own, self.deadline, self.isWanted) = (screen, area, hidden, own, deadline, isWanted)
     }
 
-    private func isInTime() -> Bool { Date() < deadline }
+    private func isInTime() -> Bool { Date() < deadline && isWanted() }
 
     // MARK: Looking for it
 

@@ -1,6 +1,7 @@
 import ApplicationServices
 import Foundation
 import MaximusKit
+import os
 
 /// Puts marks on real controls, through Accessibility. Reads only: names and places, and never what a field holds.
 public final class MarkFinder: MarkPlacing, @unchecked Sendable {
@@ -9,8 +10,12 @@ public final class MarkFinder: MarkPlacing, @unchecked Sendable {
     /// An app may be busy for a moment, and then its control is not gone.
     nonisolated static let mostSilences = 4
 
-    /// Everything is read here. Tests change their made-up screen here, too.
+    /// New marks are looked for here, which can take a while in a long table.
+    let looks = DispatchQueue(label: "maximus.marks.looks", qos: .userInteractive)
+    /// Marks that are there follow their controls here, and never wait for a look.
     let queue = DispatchQueue(label: "maximus.marks", qos: .userInteractive)
+    /// The latest look for each mark. One that was forgotten has none, and its look ends early.
+    private let wanted = OSAllocatedUnfairLock(initialState: (count: 0, looks: [String: Int]()))
     private let screen: ControlScreen
     private let hidden: HiddenApps
     private let displays: @MainActor (Int) -> CGRect?
@@ -29,9 +34,20 @@ public final class MarkFinder: MarkPlacing, @unchecked Sendable {
 
     @MainActor public func find(_ wish: MarkWish, reply: @escaping @MainActor (MarkPlace) -> Void) {
         guard let area = displays(wish.display) else { return reply(.gone) }
-        queue.async { [self] in
-            let place = findNow(wish, in: area)
-            Task { @MainActor in reply(place) }
+        let look = wanted.withLock { state in
+            state.count += 1
+            state.looks[wish.id] = state.count
+            return state.count
+        }
+        looks.async { [self] in
+            let isWanted: @Sendable () -> Bool = { [wanted] in wanted.withLock { $0.looks[wish.id] == look } }
+            let (place, found) = findNow(wish, in: area, isWanted: isWanted)
+            // Handed over to the other queue, and not used here any more.
+            nonisolated(unsafe) let hit = found
+            queue.async { [self] in
+                if let hit, isWanted() { kept[wish.id] = Kept(hit: hit, area: area) }
+                Task { @MainActor in reply(place) }
+            }
         }
     }
 
@@ -43,23 +59,24 @@ public final class MarkFinder: MarkPlacing, @unchecked Sendable {
     }
 
     @MainActor public func forget(_ ids: [String]) {
+        wanted.withLock { state in ids.forEach { state.looks[$0] = nil } }
         queue.async { [self] in ids.forEach { kept[$0] = nil } }
     }
 
     /// Asks other apps and waits for their answers, so never call it on the main thread.
-    nonisolated func findNow(_ wish: MarkWish, in area: CGRect) -> MarkPlace {
+    private nonisolated func findNow(_ wish: MarkWish, in area: CGRect, isWanted: @escaping () -> Bool) -> (MarkPlace, MarkHit?) {
+        let estimate = MarkPlace.spot(moved: ScreenPoint(x: 0, y: 0))
         var search = MarkSearch(
             screen: screen, area: area, hidden: hidden.now, own: ProcessInfo.processInfo.processIdentifier,
-            deadline: Date().addingTimeInterval(Self.longest))
-        guard var hit = search.find(wish) else { return .spot(moved: ScreenPoint(x: 0, y: 0)) }
+            deadline: Date().addingTimeInterval(Self.longest), isWanted: isWanted)
+        guard isWanted(), var hit = search.find(wish) else { return (estimate, nil) }
         // What lies behind a window that the picture did not show is not marked on top of it.
         let now = screen.panes().flatMap { try? search.place(of: &hit, among: $0) }
-        kept[wish.id] = Kept(hit: hit, area: area)
-        if let now, now != .gone { return now }
-        return hit.isControl && !hit.isAway ? .control(DisplaySpace.frame(hit.shown, in: area), label: hit.label) : .spot(moved: ScreenPoint(x: 0, y: 0))
+        if let now, now != .gone { return (now, hit) }
+        return (hit.isControl && !hit.isAway ? .control(DisplaySpace.frame(hit.shown, in: area), label: hit.label) : estimate, hit)
     }
 
-    nonisolated func followNow(_ ids: [String]) -> [String: MarkPlace] {
+    private nonisolated func followNow(_ ids: [String]) -> [String: MarkPlace] {
         guard let panes = screen.panes() else { return [:] }
         var places: [String: MarkPlace] = [:]
         for id in ids {

@@ -95,7 +95,7 @@ import SwiftUI
         ]
         if let width { (fields["kind"], fields["w"], fields["h"]) = ("highlight", .number(width / area.width * 1000), 25) }
         link.onEvent?(.action(.object(fields)))
-        while session.drawings.first?.place == nil, ContinuousClock.now - began < .seconds(2) { try await Task.sleep(for: .milliseconds(1)) }
+        while session.drawings.first?.place == nil, ContinuousClock.now - began < .seconds(4) { try await Task.sleep(for: .milliseconds(1)) }
         return (ContinuousClock.now - began) / .milliseconds(1)
     }
 

@@ -25,7 +25,10 @@ final class FakeNode: AskableNode {
 
     /// Answers many questions at once as a real app does, and those answers stay what they were.
     var answersAtOnce = false
+    /// How long it takes to answer.
+    var delay: TimeInterval = 0
     func asked(_ names: [String]) -> any AccessibleNode {
+        if delay > 0 { Thread.sleep(forTimeInterval: delay) }
         guard answersAtOnce else { return self }
         let known = names.map { name in (name, Result { try read(name) }.mapError { _ in NoAnswer() }) }
         return KnownNode(node: self, known: Dictionary(uniqueKeysWithValues: known))

@@ -74,7 +74,7 @@ import SwiftUI
     }
 
     /// Changes the made-up screen while nobody reads it.
-    func change(_ change: () -> Void) { finder.queue.sync(execute: change) }
+    func change(_ change: () -> Void) { finder.looks.sync { finder.queue.sync(execute: change) } }
 
     var mark: Drawing? { session.drawings.first }
 
