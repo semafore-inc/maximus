@@ -42,7 +42,7 @@ import Testing
                     link: wish.server.map(link) ?? SilentLink(), clock: clock, destination: "test")
                 return LiveComputer(session: session, tryOut: nil, start: {}, end: {})
             }
-            let updates = Updates(bundle: Bundle(for: MemorySettings.self), clock: clock) { .nothing }
+            let updates = Updates(bundle: Bundle(for: MemorySettings.self), clock: clock, giveSignIns: {}) { .nothing }
             connection = SetupConnection(model: model, updates: updates, showSettings: {})
             setup = SetupModel(host: connection, store: MemoryProgress(), apps: NoApps(), place: .installed)
             setup.go(to: .server)

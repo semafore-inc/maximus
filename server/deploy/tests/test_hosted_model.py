@@ -23,9 +23,9 @@ def made_up(**options):
 
 
 @asynccontextmanager
-async def server(service, *, day=5.0, session=2.0):
+async def server(service, *, day=5.0, session=2.0, **more):
     async with service.running() as url:
-        paid = ModelService(Hosted("openrouter", usd_per_day=day, usd_per_session=session), url, KEY)
+        paid = ModelService(Hosted("openrouter", usd_per_day=day, usd_per_session=session, **more), url, KEY)
         async with hosted(model=MODEL, profile=PROFILE, service=paid, ready=5) as running:
             yield running
 
@@ -120,6 +120,27 @@ def test_a_refused_key_stops_the_start_and_a_service_that_is_away_does_not(run):
             await d.task("done")
 
     run(away())
+
+
+def test_a_key_without_a_limit_works_if_that_is_wanted_and_the_limits_here_still_hold(run):
+    service = made_up()
+    service.limit = None
+
+    async def scene(ends, **limits):
+        async with server(service, key_needs_limit=False, **limits) as s, device(s) as d:
+            d.show()
+            await d.ready()
+            d.type("please show it")
+            await d.task(ends)
+            return str(d.events)
+
+    run(scene("done"))
+    asked = len(service.asked)
+    assert asked
+    assert "limit for this session" in run(scene("failed", session=0.00001))
+    service.spent_today = 5.0  # before this start
+    assert "limit for today" in run(scene("failed"))
+    assert len(service.asked) == asked
 
 
 def test_a_key_without_a_limit_that_lasts_is_told_in_the_app(run):

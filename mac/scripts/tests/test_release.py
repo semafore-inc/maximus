@@ -66,6 +66,7 @@ elif me == "generate_appcast":
 
 
 class ReleaseTest(unittest.TestCase):
+    # Runs on the Macs of people too. No test here may start a real tool that can reach a keychain, such as security or codesign.
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -373,6 +374,7 @@ class ReleaseTest(unittest.TestCase):
 
 
 class FilesTest(unittest.TestCase):
+    # Runs on the Macs of people too. No test here may start a real tool that can reach a keychain, such as security or codesign.
     def test_there_is_one_version(self):
         self.assertRegex(VERSION, r"^\d+\.\d+\.\d+$")
         self.assertEqual(plistlib.loads((MAC / "App/Info.plist").read_bytes())["CFBundleVersion"], "0", "filled in by the build")
