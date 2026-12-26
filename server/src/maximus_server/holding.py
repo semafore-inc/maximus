@@ -193,15 +193,27 @@ class Holder(Prover):
         clear = last.id not in moved and self._shows_clearly(last, saw)
         until = last.ended + self.options.proof
         waits = self._now() < until - 0.002
-        if clear and (last.verdict == "yes" or not (waits and has_changed(saw, latest, action))):
+        # The model was asked before the step had its time. Its picture is no proof, however late it answers.
+        early = turn.at < until - 0.002
+        if clear and (last.verdict == "yes" or not (early and has_changed(saw, latest, action))):
             return False
         self._wanted_again |= {last.id}  # so somebody looks what it did
-        if waits:
-            came = has_changed(saw, latest, action) or last.verdict == "yes"
+        came = early and (last.verdict == "yes" or self._shows_more(saw, latest, last, action))
+        if waits or came:
             self._wait_for_effect(action, 0.0 if came else until, turn)
             self._awaited = None if came else (action, saw)
             return True
         return self._leads_to_nothing(action, ran, turn)
+
+    @staticmethod
+    def _shows_more(saw: Frame, latest: Frame, last: Step, action: m.Action) -> bool:
+        """Whether anything but a clock or a film is new since the picture that the model saw."""
+        if has_changed(saw, latest, action):
+            return True
+        if latest.areas is None or latest.data == saw.data:
+            return False
+        # What the steps before it changed did not move by itself.
+        return not moved_by_itself(saw, latest, 1, since=last.frame or 0)
 
     def _is_checked_at_once(self, action: m.Action) -> bool:
         """Whether this is one more of a step that only the check could tell worked. So nobody waits then."""
