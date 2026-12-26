@@ -274,37 +274,58 @@ import Testing
         #expect(await rig.wait { rig.mark?.way == "further down" })
     }
 
-    /// A list whose app needs more than a second for all of it, and a button in another window.
-    private func slow() -> (rig: MarkRig, move: () -> Void) {
-        let names = (1...130).map { "Village \($0)" }, list = Self.list(names), made = MadeUpScreen()
-        for row in list.values[kAXChildrenAttribute] as? [Element] ?? [] { (row.node as? FakeNode)?.delay = 0.01 }
-        let button = MadeUpScreen.part("AXButton", CGRect(x: 620, y: 700, width: 80, height: 30), name: "Save")
-        made.window(10, CGRect(x: 0, y: 0, width: 450, height: 1000), [list], isFull: false)
-        made.window(11, CGRect(x: 600, y: 600, width: 300, height: 300), [button], isFull: false)
-        let rig = MarkRig(made)
-        return (rig, { rig.finder.queue.sync { button.values[kAXPositionAttribute] = CGPoint(x: 640, y: 720) } })
+    /// A list whose app does not answer until the gate opens, and a button in another window.
+    private struct Busy {
+        let rig: MarkRig, button: FakeNode, last: FakeNode
+        let reached = DispatchSemaphore(value: 0), gate = DispatchSemaphore(value: 0), over = DispatchSemaphore(value: 0)
+
+        @MainActor init() throws {
+            let list = MarkKindTests.list((1...130).map { "Village \($0)" }), made = MadeUpScreen()
+            let rows = (list.values[kAXChildrenAttribute] as? [Element] ?? []).compactMap { $0.node as? FakeNode }
+            let first = try #require(rows.first)
+            last = try #require(rows.last)
+            button = MadeUpScreen.part("AXButton", CGRect(x: 620, y: 700, width: 80, height: 30), name: "Save")
+            made.window(10, CGRect(x: 0, y: 0, width: 450, height: 1000), [list], isFull: false)
+            made.window(11, CGRect(x: 600, y: 600, width: 300, height: 300), [button], isFull: false)
+            rig = MarkRig(made)
+            first.onAsked = { [reached, gate, over, weak first] in
+                first?.onAsked = {}
+                reached.signal()
+                _ = gate.wait(timeout: .now() + 10)
+                over.signal()
+            }
+        }
+
+        var isLooking: Bool { over.wait(timeout: .now()) == .timedOut }
+
+        /// The look for a row far down has begun, and waits for the app.
+        @MainActor func looks(id: String) async {
+            rig.point(200, 280, "Village 120", id: id)
+            #expect(await rig.wait { reached.wait(timeout: .now()) == .success })
+        }
     }
 
-    @Test func otherMarksMoveAlongDuringALongLook() async {
-        let (rig, move) = slow()
+    @Test func otherMarksMoveAlongDuringALongLook() async throws {
+        let busy = try Busy(), rig = busy.rig
+        defer { busy.gate.signal() }
         rig.point(650, 710, "Save", id: "a")
         await expect(rig, Self.frame(620, 700, 80, 30))
-        rig.point(200, 280, "Village 120", id: "b")
-        move()
+        await busy.looks(id: "b")
+        rig.finder.queue.sync { busy.button.values[kAXPositionAttribute] = CGPoint(x: 640, y: 720) }
         #expect(await rig.wait { rig.mark?.frame == Self.frame(640, 720, 80, 30) })
-        #expect(rig.session.drawings.last?.way == "", "the look goes on")
-        #expect(await rig.wait { rig.session.drawings.last?.way == "further down" }, "and it finds the row, however long that takes")
+        #expect(busy.isLooking, "the look still goes on")
     }
 
-    @Test func aLookForAMarkThatIsOverEndsEarly() async {
-        let rig = slow().rig
-        rig.point(200, 280, "Village 120", id: "a")
-        try? await Task.sleep(for: .milliseconds(100))
+    @Test func aLookForAMarkThatIsOverEndsEarly() async throws {
+        let busy = try Busy(), rig = busy.rig
+        var asked = 0
+        busy.last.onAsked = { asked += 1 }
+        await busy.looks(id: "a")
         rig.session.clearDrawings()
-        let began = ContinuousClock.now
+        busy.gate.signal()
         rig.point(650, 710, "Save", id: "b")
         await expect(rig, Self.frame(620, 700, 80, 30))
-        #expect(ContinuousClock.now - began < .milliseconds(600))
+        #expect(rig.finder.looks.sync { asked } == 0)
     }
 
     /// Such as a closed drawer beside a page.
