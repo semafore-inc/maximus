@@ -19,7 +19,7 @@ from .prompt import quoted
 from .runtime import Publish
 from .state import State
 from .tasks import Step, describe, may_have_sent, told
-from .trying import but_first, what_it_hit, what_was_there
+from .trying import but_first, is_text_for_a_button, what_it_hit, what_was_there
 
 log = logging.getLogger("maximus.session")
 
@@ -81,6 +81,8 @@ class Prover(State):
         elif step.status == "stale":
             missed = reason is None or reason.startswith("target_")
             why = "that control was not at that place" if missed else "the screen had changed"
+            if missed and is_text_for_a_button(step):
+                why = "what has the keyboard takes no text"
             there = what_was_there(step) if missed else ""
             note += f": nothing was done, because {why}{there or IN_PICTURE}"
         elif step.status == "done":

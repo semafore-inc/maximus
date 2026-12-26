@@ -57,6 +57,8 @@ pub struct Observed {
     /// What is right around the control, such as the files that go out with a message. `None` if that part was not read to
     /// its end. It only decides whether a message that was asked for needs a question.
     pub around: Option<Vec<(String, String)>>,
+    /// The spot looks different from the picture that the step was based on. Only the app can tell.
+    pub moved: bool,
     /// The bundle identifier of the app in front. `None` if that is not known, or if it is Maximus.
     pub front: Option<String>,
 }
@@ -157,6 +159,7 @@ impl Observed {
             context,
             raw_context: event.get("context").cloned().unwrap_or_default(),
             incomplete: may_be_true(event, "incomplete"),
+            moved: may_be_true(event, "moved"),
             around: details(event, "around").filter(|around| !is_too_much(around, "")),
             front: string(event, "front").filter(|b| !b.is_empty()),
         }

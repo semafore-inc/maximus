@@ -66,6 +66,8 @@ public enum ControlReadingEnd: Sendable, Equatable {
     private var isHeld = false
     /// How many steps there were, so that a reading knows if one came into it.
     private var steps = 0
+    /// Six seconds of them.
+    private static let mostPictures = 64
     private var pictures: [Picture] = []
     private var last: ControlList?
     /// The newest picture that a list was read for, whatever came of it.
@@ -111,7 +113,7 @@ public enum ControlReadingEnd: Sendable, Equatable {
         let now = clock.nowMs
         if pictures.last?.display != display { (pictures, last) = ([], nil) }
         pictures = (pictures + [Picture(number: number, display: display, at: min(takenAt ?? now, now), isExact: takenAt != nil)])
-            .suffix(Session.mostPictures)
+            .suffix(Self.mostPictures)
         look()
     }
 
