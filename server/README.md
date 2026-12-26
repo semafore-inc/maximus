@@ -110,7 +110,9 @@ results ------------------------- -+                                            
 | [`holding.py`](src/maximus_server/holding.py) | Keeps steps back: until a sentence is over, or until the model has seen a newer picture |
 | [`changes.py`](src/maximus_server/changes.py) | Whether the screen has changed since the model saw it, near a step or as a whole |
 | [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after, also when no step ran. Only a line with the exact label of a question counts |
-| [`shorten.py`](src/maximus_server/shorten.py) | Prepares a shorter conversation in a quiet moment |
+| [`tidying.py`](src/maximus_server/tidying.py), [`shorten.py`](src/maximus_server/shorten.py) | Keep the conversation with the model short |
+| [`stuck.py`](src/maximus_server/stuck.py) | What happens if steps do not work: another way, one question, then the end. Also the log of the steps |
+| [`requested.py`](src/maximus_server/requested.py) | Whether the person themself named the recipient and the text of a message |
 | [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, one for a hosted model, and a scripted model |
 | [`spending.py`](src/maximus_server/spending.py) | What a hosted model may cost, in a day and in a session |
 | [`speed.py`](src/maximus_server/speed.py) | How long each request waits for its first token and its first step. Numbers only |
@@ -147,10 +149,19 @@ Messages between the server and the device follow the [contract](../contract/REA
   that, since the device compares the label with the real control. After a click, a shortcut or Return in the same
   answer, a key needs a new look too, because nobody knows yet what has opened. Return right after a text does not.
   Where the device sends only the areas that changed, a clock or a blinking caret does not count.
-- **The same step goes out twice at most.** The second time only once the first one has ended and the model was shown a
-  picture from after that. It is the same step if the key or the label is the same, wherever the control is now. After
+- **The same step goes out twice at most.** The second time only 3 seconds after the first one has ended, however much
+  else moves on the screen, and only once the model was shown a picture from after that. It is the same step if the key or the label is the same, wherever the control is now. After
   that the person is asked. A button such as "Send" is never pressed again without new words, nor is Return right after
   it. "Next", arrow keys, Tab, page keys and scrolling may come several times.
+- **A message says whose wish it is.** The step that sends it carries the recipient and the text (`requested`), but only
+  if both stand in one sentence of the person. The device then need not ask. A name or a text that only the screen or the
+  model knows is never passed on like that.
+- **A step that did not run is no failed attempt.** If a name or a place did not fit, the model hears why, and the real name
+  of the control if the device sends it. The same refusal three times, or eight in a row, leads to a question.
+- **After four steps in a row that did not work, the person is asked once** whether to try something else. If that does
+  not help either, the request ends, and the reply names the step that did not work.
+- **The app is not opened a third time.** If it had to be opened again because the person uses another one, they are asked
+  whether to go on.
 - **There is one limit on questions to the model.** After 60 without new words, checks included, the person is asked
   whether to go on. A long watch spreads its questions so that they last.
 - **Where the words do not settle it, the model decides, with a second look.** In "don't save, just close it", "save" is
@@ -185,7 +196,10 @@ Messages between the server and the device follow the [contract](../contract/REA
   second one.
 - **Words without an open number start nothing.** The device would refuse what comes of them, for example when a sentence
   goes on after Stop. The server asks the person to say it again.
-- **`done` needs proof.** It is said only after the person has finished, and only when a picture taken after the last
+- **A reply can come before `done`.** If every step ran and the screen changed, it is shown at once, while the check still
+  runs. If the check says no, the work goes on and the model corrects itself. That something was sent is said only after
+  the check. Single steps are checked only if one may not have run, or if the model wants to repeat it.
+- **`done` needs proof.** It is sent only after the person has finished, and only when a picture taken after the last
   step shows it. Pictures that were on their way before the step ended do not count. If no step ran, the check looks at
   the screen as it was and as it is now, and at what the person was told. If a step of that answer was not sent, or a
   newer one was, its `done` does not count. Copying and the like change nothing on the
@@ -215,8 +229,10 @@ Messages between the server and the device follow the [contract](../contract/REA
   the words to read. Nothing is read while a question is open, and no check runs beside one: steps are checked when the
   model is not asked anything, at the latest before `done`. So a step that did not work can be noticed later than without
   it. The gain has not been measured on a GPU yet.
-- **A question never holds more than 12 pictures.** Before that, a shorter conversation begins, with what was done so far
-  and the newest picture.
+- **The conversation stays short.** Everything in it costs time with each question. After three earlier pictures a
+  shorter one begins, with what was done so far in words, what the model wrote down with `remember`, and the newest
+  picture. With `MAXIMUS_READ_AHEAD=yes` old text costs
+  little, so it may hold up to 12 pictures.
 - **An empty answer is a fault, not "done" and not "wait".** The model is asked again, and after three faults in a row the
   person is told.
 - **A model that hangs does not hold up the person.** If it has not answered at all for 2 seconds, new words end the wait,
@@ -248,7 +264,8 @@ Messages between the server and the device follow the [contract](../contract/REA
 
 ## Privacy
 
-Pictures, sound, words and typed text stay in memory. Nothing is written to disk, and logs hold only counts and reasons.
+Pictures, sound, words and typed text stay in memory. Nothing is written to disk, and logs hold only counts, times, kinds of steps and reasons:
+never a text, a label or the name of an app.
 In the live view, a picture is deleted after ten seconds, except for these. They too are only in memory:
 
 - The newest one, for as long as nothing on the screen changes, because no other comes.

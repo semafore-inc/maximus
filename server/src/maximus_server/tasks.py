@@ -19,7 +19,7 @@ _STAYS = frozenset(("cmd", key) for key in "acvxzbiu")
 #: Words on a field that finds or opens something, so that the same text may go in once more.
 _LOOKS_UP = frozenset({"search", "find", "address", "website", "url", "filter", "go"})
 #: Entries that hold what the person said, or what the model made of it.
-FROM_WORDS = frozenset({"request", "changed", "restated", "said"})
+FROM_WORDS = frozenset({"request", "changed", "restated", "said", "remembered"})
 
 
 @dataclass(frozen=True)
@@ -184,8 +184,8 @@ def may_have_sent(action: Action, then: Sequence[Action]) -> bool:
 
     A button such as "Send", or a text with Return after it. A search or a web address may be entered again.
     """
-    if action.kind == "click":
-        return needs_finished_speech(action)
+    if action.requested is not None or action.kind == "click":
+        return action.requested is not None or needs_finished_speech(action)
     if action.kind != "type" or not any(one.keys is not None and one.keys[-1] == "enter" for one in then[:1]):
         return False
     text = (action.text or "").strip()

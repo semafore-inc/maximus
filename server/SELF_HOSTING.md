@@ -237,7 +237,9 @@ that: it is for a model of your own. To go back to one, leave out `MAXIMUS_MODEL
   `MAXIMUS_READ_AHEAD=yes` and pay for each. **"Tell me when ..." does ask again and again while the screen changes:** every 10 to 30 seconds, which is
   about 60 paid questions in the half hour after which it stops. `MAXIMUS_WATCH_MINUTES` makes that shorter, or `0` turns it off.
 - **Failures.** A question that failed is asked again a few times, and never the steps that were already sent. After a
-  refused key, or when the money is used up, nothing is asked again, and the request ends with the reason.
+  refused key, or when the money is used up, nothing is asked again, and the request ends with the reason. If the account
+  is empty, that is "The model account has no credit left. Add credit at your model provider." It works again with the next
+  request after somebody has added some.
 
 The other keys in these files are for [running the model](deploy/README.md).
 

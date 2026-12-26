@@ -17,7 +17,7 @@ from .models import ModelError
 from .prompt import quoted
 from .runtime import Publish
 from .state import State
-from .tasks import Step, describe, told
+from .tasks import Step, describe, may_have_sent, told
 
 log = logging.getLogger("maximus.session")
 
@@ -89,7 +89,9 @@ class Prover(State):
             goal = goal and not self._way_out.closed
             goal = goal and not self._briefing.has_new_text(self._transcript, self.task.utterances)
         done = [s for s in mine if s.status == "done"]
-        if not goal and not (done and self.options.check_each_step):
+        if not goal and not self.options.check_each_step:
+            done = [s for s in done if s.id in self._wanted_again]
+        if not goal and not done:
             return None
         now = self._now()
         wait = max((s.ended + self.options.proof - now for s in self._not_shown()), default=0.0)
@@ -197,6 +199,8 @@ class Prover(State):
         # Then the whole request is not checked. A picture may come meanwhile.
         waited = bool(self._not_shown())
         saw = self.frames.seen
+        if goal and finishing is not None and not waited:
+            self._tell_early(finishing, publish)
         looking = self._looking = asyncio.ensure_future(self._verdicts(steps, goal))
         failed: ModelError | None = None
         found: dict[str, Verdict] | None = None
@@ -233,6 +237,24 @@ class Prover(State):
                 self._judge_goal((found or {}).get(GOAL, UNSURE), finishing, publish, saw)
         self._pin()
         self._poke()
+
+    def _tell_early(self, reply: m.Reply, publish: Publish) -> None:
+        """Shows the reply while it is still checked. The request stays open until then.
+
+        Only if all that is known speaks for it: every step ran, the screen changed after them, and no check
+        has said no. That something was sent is never said before the check.
+        """
+        mine = [s for s in self._mine() if not s.action.draws]
+        ran = bool(mine) and all(s.status == "done" and s.verdict in (None, "yes") for s in mine)
+        sent = any(may_have_sent(s.action, [t.action for t in mine if t.sent > s.sent]) for s in mine)
+        fits = ran and not sent and self.task is not None and not self.task.failed_checks
+        if fits and reply.shown and self._told_early is None:
+            self._told_early = reply
+            self._say(reply, publish)
+
+    def _after_early(self) -> str:
+        """What the model hears with a "no" if its reply was shown before the check."""
+        return "" if self._told_early is None else ". The person has read your reply. Now say what is true"
 
     async def _not_checked(self, error: ModelError, publish: Publish) -> None:
         """Says nothing about the work, so the model must not hear that it failed: it would do it again."""
@@ -280,7 +302,7 @@ class Prover(State):
         elif verdict.answer == "no":
             self._finishing = self._was_done = None
             self._go_on = True
-            self._briefing.note(f"check: {step.short} did not work{because}")
+            self._briefing.note(f"check: {step.short} did not work{because}{self._after_early()}")
             self._count_miss(now)
         elif verdict.answer == "yes" and self.task is not None:
             self.task = replace(self.task, misses=0)
@@ -313,7 +335,7 @@ class Prover(State):
             return
         because = f": {quoted(verdict.reason)}" if verdict.reason else ""
         state = "not finished" if verdict.answer == "no" else "the pictures do not show that it is finished"
-        self._briefing.note(f"check: {state}{because}")
+        self._briefing.note(f"check: {state}{because}{self._after_early()}")
         self._go_on = True
 
     def _end_unseen(self, steps: list[Step], publish: Publish) -> None:
@@ -342,7 +364,8 @@ class Prover(State):
             self._maybe_check()
 
     def _complete(self, reply: m.Reply, publish: Publish) -> None:
-        self._say(reply, publish, last=True)
+        if reply is not self._told_early:
+            self._say(reply, publish, last=True)
         self._announce(publish, state="done")
         self._end_task("done")
 
@@ -407,7 +430,8 @@ class Prover(State):
     def _start_clean(self) -> None:
         """Nothing of a request that is over may count for the next one."""
         self._finishing = self._was_done = None
-        self._failure = None
+        self._failure = self._told_early = None
+        self._wanted_again = frozenset()
         self._saw_too_early = None
         self._alone = self._checks_alone = self._blind = self._silent_checks = 0
         self._said = ()

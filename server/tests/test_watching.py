@@ -605,7 +605,9 @@ def test_looking_does_not_keep_a_step_from_being_checked():
         await ask(s, "press start and tell me when it is finished")
         await feed(s, 30)
 
-    s = watch(scene, ['click 5 5 button "Start"\n'], then=WAIT, seconds=0)
+    s = watch(
+        scene, ['click 5 5 button "Start"\n'], then=WAIT, options=Options(check_each_step=True), seconds=0
+    )
     assert s.session.counters["checks_put_off"] <= 1  # by the question about the result
     assert s.session.counters["checks"] == 1
 

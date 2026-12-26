@@ -14,6 +14,7 @@ from .gate import NO_PICTURE
 from .hearing import must_finish
 from .lines import BadLine, Line, LineAssembler, parse_line
 from .models import End, ModelError
+from .requested import is_asked_for, sends
 from .rules import may_limit, needs_finished_speech
 from .runtime import Publish
 from .seeing import Frame
@@ -188,6 +189,7 @@ class Worker(Tidier):
         done = [s for s in same if s.status == "done"]
         ended = max((s.ended for s in done), default=-self.options.proof)
         if done and not several and self._now() < ended + self.options.proof - 0.002:
+            self._wanted_again = frozenset(s.id for s in done)  # so somebody has to look what it did
             self._wait_for_effect(action, ended, turn)
             return True
         ran = [s for s in done if s.sent >= self._began[1]]
@@ -522,9 +524,24 @@ class Worker(Tidier):
         self.counters["lines"] += 1
         if line.action is not None:
             self._asks.accept(turn.read)  # it would have said that they were not for us
-            self._propose(line.action, turn, publish)
+            self._propose(self._with_message(line.action, turn), turn, publish)
+            return
+        if line.message is not None:
+            turn.message = line.message
             return
         self._say_or_end(line, turn, publish)
+
+    def _with_message(self, action: m.Action, turn: Turn) -> m.Action:
+        """Says with the step that sends a message that the person asked for it, if their own words do."""
+        message = turn.message
+        if message is None or self.task is None or not sends(action):
+            return action
+        turn.message = None
+        said = [text for _, text in self._transcript.texts(self.task.utterances)]
+        if not is_asked_for(message, said):
+            self.counters["message_not_asked"] += 1
+            return action
+        return replace(action, requested=message)
 
     def _say_or_end(self, line: Line, turn: Turn, publish: Publish) -> None:
         text = line.text or ""
@@ -542,6 +559,8 @@ class Worker(Tidier):
             turn.shown += 1
             self._said = (*self._said, text)[-20:]
             self._say(m.Reply(text), publish, read=turn.read)
+        elif line.verb == "remember":
+            self.log.add("remembered", self.task.id, self.task.rev, text=text)
         elif line.verb == "title" or (
             # The change is already known, or there is nothing yet that it could change.
             line.verb == "change" and (self._change_told or not self.task.announced)

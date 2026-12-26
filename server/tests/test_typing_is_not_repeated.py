@@ -66,7 +66,7 @@ def test_words_do_not_wait_long_for_a_picture_that_never_comes():
     async def scene(s):
         await typing(s, words_after=0.0, next_picture=None)
         s.words_at = asyncio.get_running_loop().time()
-        await asyncio.sleep(0.9)
+        await asyncio.sleep(0.5)
         s.asked_early = len(s.model.asked)
         await asyncio.sleep(0.3)
         s.asked_then = len(s.model.asked)

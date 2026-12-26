@@ -161,8 +161,8 @@ def test_each_session_has_its_own_limit_and_all_share_the_day():
     ("status", "headers", "again", "about"),
     [
         (401, {}, False, "key"),
-        (402, {}, False, "money"),
-        (402, {"retry-after": "3"}, True, "too much"),
+        (402, {}, False, "no credit left"),
+        (402, {"retry-after": "3"}, False, "no credit left"),
         (403, {}, False, "allow"),
         (404, {}, False, "keep nothing"),
         (429, {}, True, "too much"),
