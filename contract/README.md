@@ -469,8 +469,13 @@ update counts as a picture like any other: it has a number and a capture time of
 The core judges a step by the real control and never by `target`. So a `target` that does not fit only says that the
 screen may have moved, or that the app has another name for the control.
 
-- A step runs all the same if it only draws or navigates, or if it types into an ordinary text field. Typing into a
-  password field or a terminal, or typing a line break that could send something, is none of these.
+- A click runs only if one of the real control's names fits, whatever kind of control it is. If the control has no name, or
+  `label` is empty, there is nothing to compare, and its own rules decide. A page, a canvas, a list and other surfaces are
+  left out, because they are not named after what is drawn on them.
+- Names fit if one has all words of the other, such as "Dark mode" and "Dark mode, on". Case, signs and spaces do not
+  matter, so "WiFi" fits "Wi-Fi".
+- Any step but a click runs all the same if it only draws or navigates, or if it types into an ordinary text field.
+  Typing into a password field or a terminal, or typing a line break that could send something, is none of these.
 - Any other step does not run and does not ask. It ends as `stale` with the reason `target_changed`, and `target` gives
   the main name and the role of the real control. If it is the one that was meant, the server may propose the step again,
   as a new action with that name. A step that needs a yes then asks as always.

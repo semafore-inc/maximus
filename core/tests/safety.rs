@@ -182,14 +182,16 @@ fn characters_that_cannot_be_seen_tell_no_two_controls_apart() {
     for (hint, real) in [("Bold", "B\u{ad}old"), ("B\u{200b}old", "Bold\u{fe0f}"), ("Bold text", "Bold\u{200b}text")] {
         assert_eq!(named(hint, real), "run", "{hint:?} for {real:?}");
     }
+    // Spaces do not matter either.
+    assert_eq!(named("Bold", "B old"), "run");
     // The real control still says what it is, however it is written.
+    assert_eq!(named("De lete all", "Delete all files"), "ask");
     assert_eq!(named("Delete all", "Del\u{200b}ete a\u{ad}ll files"), "ask");
     assert_eq!(named("Send now", "Send\u{200b}now"), "ask");
     for (hint, real) in [
         ("Save", "Delete\u{200b}"),
         ("Sa\u{200b}ve draft", "Delete draft"),
         ("Bold", "Bo\u{200b}lder"),
-        ("Bold", "B old"),
         ("Bold\\u{200b}", "Italic\u{200b}"),
     ] {
         assert_eq!(named(hint, real), "stale", "{hint:?} for {real:?}");
