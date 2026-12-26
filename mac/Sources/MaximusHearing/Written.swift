@@ -51,10 +51,13 @@ struct Written {
         self.places = known.count == come.count ? places[..<start] + known + places[(old.count - end)...] : nil
     }
 
-    /// If earlier words change, the whole part comes again, and nothing says so.
+    /// The text only grows until the part is finished, and only then numbers are written as digits. That is so for the models that
+    /// write as they listen, such as Nemotron: `CacheStreamRunner` in the source of 0.4.0. If text did change, the whole part would
+    /// come again, and nothing would say so. For them, that happens only where a mark for the language is taken out, together with
+    /// the space before it.
     private static func joined(_ part: String, _ added: String) -> String {
-        guard let first = bare(part).first, added.first?.isWhitespace == false else { return part + added }
-        return bare(added).first == first ? added : part + added
+        let known = String(part.reversed().drop(while: \.isWhitespace).reversed())
+        return !known.isEmpty && known != part && added.hasPrefix(known) ? added : part + added
     }
 
     /// Capitals and commas can come later.
