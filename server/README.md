@@ -144,18 +144,21 @@ Messages between the server and the device follow the [contract](../contract/REA
   They block too much rather than too little, and are only a backstop behind the model and the question on the device.
 - **The device alone decides which step needs a yes.** It reads the real control, and its rules do not depend on the
   language. The server has no list of its own for that, and does not ask in its place.
-- **New words void what was planned.** Whatever the person says after the model was asked, in any language, the steps
-  that have not gone out are dropped and the model reads the new words first. Only an "um" or a cough does not count.
+- **The work goes on while the person speaks.** More words alone stop nothing. Words that may limit or change the request,
+  such as "but not" or "wait", hold every step until the model has read them. That first look goes by a list of English
+  words. Once the person has finished, the model reads whatever is new before any other step goes out, in every language.
+  Only an "um" or a cough does not count.
 - **Text and keys are for the screen that the model saw.** They go to whatever has the focus. If the screen changed while
   the model was writing, they are held once, and the model gets the newest picture. A click with a label never waits for
   that, since the device compares the label with the real control. After a click, a shortcut or Return in the same
-  answer, a key needs a new look too, because nobody knows yet what has opened. Return right after a text does not.
+  answer, a key needs a new look too, because nobody knows yet what has opened. Return right after a text does not, nor
+  does a key that only moves the caret or selects, or the same key once more.
   Where the device sends only the areas that changed, a clock or a blinking caret does not count.
-- **The same step goes out twice at most.** The second time only 3 seconds after the first one has ended, however much
-  else moves on the screen, and only once the model was shown a picture from after that. It is the same step if the key
-  or the label is the same, wherever the control is now. After that the person is asked. A button such as "Send" is
-  never pressed again without new words, nor is Return right after it. "Next", arrow keys, Tab, page keys and scrolling
-  may come several times. So may a key such as cmd+a in another field.
+- **A step goes out as often as the task needs, if the one before had an effect.** Three buttons "Remove" are three
+  steps, because they are in three places. "+" may be clicked ten times, each time as soon as the last one shows. Several
+  keys in one answer are on purpose. If a click shows nothing close to it, it goes out again only after 3 seconds or once
+  the check has seen its effect. After two without an effect the model has to look, and then the person is asked. A key
+  has no place, so any change counts until the check has looked. For a step that sends, the device asks each time.
 - **A message says whose wish it is.** The step that sends it carries the recipient and the text (`requested`), but only
   if both stand in one sentence of the person. The device then need not ask. A name or a text that only the screen or the
   model knows is never passed on like that. **This is off** unless `MAXIMUS_DIRECT_MESSAGES=yes` is set.
@@ -171,7 +174,7 @@ Messages between the server and the device follow the [contract](../contract/REA
 - **A step that led nowhere twice at the same place is not sent a third time.** The model has to choose another way, unless
   another step opened something in between or the person has spoken since.
 - **A click that changed nothing may aim anew.** If no picture shows a change 3 seconds after it, the same control may
-  be clicked at another place, four times in all. Never a button that may send something.
+  be clicked at another place, four times in all.
 - **If nothing works, the model looks at the request afresh, once.** That happens after four failed steps in a row, eight
   that did not fit, or if it insists on a step that led nowhere. It gets the request, a list of what failed and the newest
   picture, and is told to put right first what its steps changed and nobody asked for. This takes the place of the next
@@ -260,7 +263,7 @@ Messages between the server and the device follow the [contract](../contract/REA
   little, so it may hold up to 12 pictures.
 - **An empty answer is a fault, not "done" and not "wait".** The model is asked again, and after three faults in a row the
   person is told.
-- **A model that hangs does not hold up the person.** If it has not answered at all for 2 seconds, new words end the wait,
+- **A model that hangs does not hold up the person.** If it has not answered at all for 8 seconds, new words end the wait,
   and it is asked again with them.
 
 - **"Tell me when the download is finished" stays open.** This works in the live view only. The model says what it waits

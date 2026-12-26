@@ -13,11 +13,10 @@ from .rules import needs_finished_speech, plain
 #: A second click this close to the first is taken for the same click.
 SAME_PLACE = 15
 _MOVES = frozenset({"up", "down", "left", "right", "tab", "pageup", "pagedown", "home", "end"})
-_TURNS_PAGE = frozenset({"next", "previous", "prev", "back", "forward"})
+_CARET = frozenset({"up", "down", "left", "right", "home", "end"})
 #: Shortcuts that work on what is selected, and open nothing.
 _STAYS = frozenset(("cmd", key) for key in "acvxzbiu")
-#: Words on a field that finds or opens something, so that the same text may go in once more.
-_LOOKS_UP = frozenset({"search", "find", "address", "website", "url", "filter", "go"})
+_SELECTS = frozenset({("cmd", "a"), ("cmd", "c"), ("tab",), ("shift", "tab")})
 #: Entries that hold what the person said, or what the model made of it.
 FROM_WORDS = frozenset({"request", "changed", "restated", "said", "remembered"})
 
@@ -172,6 +171,11 @@ def is_again(a: Action, b: Action) -> bool:
     return _label(a) == _label(b) and ends if _label(a) or _label(b) else near(a, b)
 
 
+def same_place(a: Action, b: Action) -> bool:
+    """As :func:`is_again`, but two buttons "Remove" in different places are two steps."""
+    return is_again(a, b) and near(a, b)
+
+
 def presses_again(a: Action, b: Action) -> bool:
     """Whether one of two steps in a row is Return and the other a button such as "Send". Both may send."""
     keys = [one for one in (a, b) if one.keys is not None and one.keys[-1] == "enter"]
@@ -189,64 +193,38 @@ def ends_with(earlier: Action, action: Action) -> bool:
     return both and bool(action.text) and (earlier.text or "").endswith(action.text or "")
 
 
-def before_this(action: Action, earlier: Sequence[Action]) -> list[int]:
-    """Where in ``earlier`` this step was done before, or where the last one of them pressed the same.
-
-    A new text ends what came before it: Return then sends that text and not the last one, and a click on a
-    field with the same name is for the next one. A button such as "Send" is no field.
-    """
-    typed = [n for n, one in enumerate(earlier) if one.kind == "type"]
-    fresh = bool(typed) and not any(is_again(earlier[typed[-1]], earlier[n]) for n in typed[:-1])
-    enters = action.keys is not None and action.keys[-1] == "enter"
-    to_field = action.kind == "click" and not needs_finished_speech(action)
-    since = typed[-1] if fresh and (enters or to_field) else 0
-    if action.keys is not None and _is_for_its_field(action.keys):
-        since = max(since, _new_field(earlier))
-    same = [n for n, one in enumerate(earlier) if n >= since and is_again(action, one)]
-    pressed = bool(earlier) and presses_again(action, earlier[-1])
-    return [*same, len(earlier) - 1] if pressed else same
-
-
-def _is_for_its_field(keys: tuple[str, ...]) -> bool:
-    """Whether a key only works in the field or on the control that has the keyboard, and sends nothing."""
-    return keys in _STAYS or (len(keys) == 1 and keys[0] in ("delete", "backspace"))
-
-
-def _new_field(earlier: Sequence[Action]) -> int:
-    """Where in ``earlier`` the control was clicked that has the keyboard now."""
-    at = 0
-    before = ""
-    for n, one in enumerate(earlier):
-        if one.kind in ("click", "double_click") and _label(one) != before:
-            at, before = n, _label(one)
-    return at
-
-
 def may_have_sent(action: Action, then: Sequence[Action]) -> bool:
-    """Whether a step, with the next one after it, may have sent something that must not go out twice.
+    """Whether a step, with the next one, may have sent something. No picture then proves that it did not.
 
-    A button such as "Send", or a text with Return after it. A search or a web address may be entered again.
+    A button such as "Send", or a text with Return after it.
     """
     if action.message is not None or action.kind == "click":
         return action.message is not None or needs_finished_speech(action)
-    if action.kind != "type" or not any(one.keys is not None and one.keys[-1] == "enter" for one in then[:1]):
-        return False
-    text = (action.text or "").strip()
-    is_address = " " not in text and "." in text.strip(".")
-    return not (is_address or set(_label(action).split()) & _LOOKS_UP)
+    return action.kind == "type" and any(one.keys is not None and one.keys[-1] == "enter" for one in then[:1])
 
 
 def moves_on(action: Action) -> bool:
     """Whether several of these in a row are meant: they move through something and change nothing."""
     if action.keys is not None:
         return action.keys[-1] in _MOVES
-    return action.kind == "scroll" or (action.kind == "click" and _label(action) in _TURNS_PAGE)
+    return action.kind == "scroll"
+
+
+def only_selects(action: Action) -> bool:
+    """Whether a key only moves the caret or selects, so that it does no harm wherever the keyboard is.
+
+    With ctrl, an arrow key goes to another space.
+    """
+    keys = action.keys or ("",)
+    return keys in _SELECTS or (keys[-1] in _CARET and "ctrl" not in keys)
 
 
 def opens(action: Action) -> bool:
     """Whether a step is meant to open or change a view, so that nobody knows yet what comes next."""
+    if only_selects(action) or action.keys in _STAYS:
+        return False
     if action.keys is not None:
-        return action.keys[-1] == "enter" or (len(action.keys) > 1 and action.keys not in _STAYS)
+        return action.keys[-1] == "enter" or len(action.keys) > 1
     return action.kind in ("open_app", "click", "double_click", "right_click")
 
 

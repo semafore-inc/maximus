@@ -309,6 +309,8 @@ class Prover(State):
         if verdict.answer != "yes" and self._has_time(now):
             self._wait_for_newer(saw)
             return
+        if verdict.answer == "no" and now.status == "done" and self._is_overlaid(now):
+            verdict = replace(verdict, answer="unsure")
         self.steps = {**self.steps, step.id: replace(now, verdict=verdict.answer)}
         self.log.add("checked", step.task, step.rev, step=step.short, answer=verdict.answer)
         self._log_check(now, verdict.answer)
@@ -334,12 +336,18 @@ class Prover(State):
             self._tell_not_yet("no", self.runtime.publish)
             self._count_miss(now)
         elif verdict.answer == "yes" and self.task is not None:
+            if step.id in self._wanted_again and not self._errors:
+                self._rest_until = 0.0  # the same step may go out again at once
             self.task = replace(self.task, misses=0)
 
     def _may_be_out(self, step: Step) -> bool:
         """Whether a step may have sent something. A picture without it is then no proof that it did not."""
         earlier = [s.action for s in self._mine() if s.sent < step.sent and not s.action.draws][-1:]
         return may_have_sent(step.action, ()) or any(may_have_sent(a, [step.action]) for a in earlier)
+
+    def _is_overlaid(self, step: Step) -> bool:
+        """Whether a later step had an effect. :class:`~maximus_server.holding.Holder` knows."""
+        raise NotImplementedError
 
     def _count_miss(self, step: Step) -> None:
         """What follows if a step changed nothing. :class:`~maximus_server.stuck.Stuck` does it."""

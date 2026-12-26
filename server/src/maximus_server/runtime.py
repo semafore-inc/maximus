@@ -89,7 +89,8 @@ class Options:
     silence: float = 12.0
     unheard: float = 1.0  #: How long speech with a missing piece has to clear up before we ask again.
     say_again: float = 30.0  #: How long the person has to say it again. Then those words are left out.
-    silent: float = 2.0  #: After this long without any answer, new words are asked about at once instead.
+    #: After this long without any answer, new words are asked about at once. No model that works is so slow.
+    silent: float = 8.0
     #: So many earlier pictures may go with a question. After that, a shorter conversation begins: what
     #: happened in words, and the newest picture. With ``read_ahead`` only ``max_pictures`` counts.
     keep_pictures: int = 3

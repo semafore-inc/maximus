@@ -6,6 +6,9 @@ window. Without them, any difference counts.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from itertools import pairwise
+
 from .messages import Action
 from .seeing import Area, Frame
 
@@ -20,6 +23,20 @@ def _touches(area: Area, x: int, y: int) -> bool:
     return area.x - NEAR <= x <= right + NEAR and area.y - NEAR <= y <= bottom + NEAR
 
 
+def _covered(areas: Iterable[Area]) -> int:
+    """How much of the picture these areas cover. A clock that moves on ten times covers its place once."""
+    shapes = {(a.x, a.y, a.x + a.width, a.y + a.height) for a in areas}
+    edges = sorted({edge for left, _, right, _ in shapes for edge in (left, right)})
+    total = 0
+    for left, right in pairwise(edges):
+        down_to = high = 0
+        for top, bottom in sorted((t, b) for x, t, end, b in shapes if x <= left < end):
+            high += max(0, bottom - max(top, down_to))
+            down_to = max(down_to, bottom)
+        total += high * (right - left)
+    return total
+
+
 def has_changed(saw: Frame, now: Frame, action: Action) -> bool:
     """Whether this step may mean something else on the newer picture."""
     if saw is now:
@@ -31,7 +48,7 @@ def has_changed(saw: Frame, now: Frame, action: Action) -> bool:
     if now.areas is None or not now.since <= saw.number < now.number:
         return True
     areas = [area for area in now.areas if area.number > saw.number]
-    if sum(area.width * area.height for area in areas) > SMALL * 1_000_000:
+    if _covered(areas) > SMALL * 1_000_000:
         return True
     places = [
         (x, y) for x, y in ((action.x, action.y), (action.x2, action.y2)) if x is not None and y is not None
