@@ -56,6 +56,7 @@ to the model. Both must change together with this page.
 | `ignore` | The newest words were not for Maximus | No. Unfinished work may follow |
 | `say "TEXT"` | A short reply on the screen | No |
 | `remember "TEXT"` | What the model will need from this screen later. Older pictures are taken away, and this stays | No |
+| `keep` | The person asks for something to be remembered for good, or for the last such line to be taken back. The line has no text: a [separate question](src/maximus_server/keeping.py) that sees only the person's own words decides that, and what is kept. The model is told about this line only if the device has a lasting memory | No |
 | `title "TEXT"` | A few words for the bar | No |
 | `message "TO" "TEXT"` | The next step sends a message that the person asked for: who gets it, and all of its text. With it, the same message never goes out twice, or again after a no. With `MAXIMUS_DIRECT_MESSAGES=yes` the server also passes it on as `requested`, if both stand in the person's own words | No |
 | `ask "TEXT"` | A question that must be answered first | Yes |

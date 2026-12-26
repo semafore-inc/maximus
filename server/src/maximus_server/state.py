@@ -14,9 +14,10 @@ from .checker import Checker, Verdict
 from .conversation import Conversation
 from .gate import Gate
 from .joining import OneSpeech
+from .keeping import Judge
 from .leftovers import Leftovers
 from .models import ActionModel, PerSession
-from .prompt import ACTION_PROMPT, with_wishes
+from .prompt import ACTION_PROMPT, with_memory, with_wishes
 from .runtime import Options, Runtime
 from .seeing import Frame, Frames, PointerTrail
 from .tasks import Step
@@ -64,6 +65,7 @@ class State(Announcer):
         runtime: Runtime,
         *,
         checker: Checker | None = None,
+        judge: Judge | None = None,
         options: Options | None = None,
         epoch: int = 1,
         traffic: Traffic | None = None,
@@ -73,8 +75,11 @@ class State(Announcer):
         self._traffic = traffic or Traffic()
         self._rules = ACTION_PROMPT
         self._wishes = ""  # what the person always wants. Only the settings of the app change it
+        self._facts: tuple[str, ...] | None = None  # what they had remembered. ``None``: there is no memory
         self._leftovers = Leftovers()
         self._checker = checker or Checker(model.for_checks() if isinstance(model, PerSession) else model)
+        self._judge = judge or Judge(self._checker.model)
+        self._typed_as: dict[str, int] = {}  # the numbers of what was typed
         self.steps: dict[str, Step] = {}
         self.frames = Frames()
         self.conversation = Conversation().add("system", self._prompt)
@@ -121,6 +126,7 @@ class State(Announcer):
         self._silent_checks = 0  # in a row
         self._looking: asyncio.Future[dict[str, Verdict] | None] | None = None  # the check that is under way
         self._said: tuple[str, ...] = ()  # replies shown for this request
+        self._about_memory: tuple[str, ...] = ()  # what the app told the person about lines of the memory
         self._question = ""  # what the model asked the person last, until they say something
         self._told_no = False  # the last step was blocked because the person had said no to it
         self._past: dict[str, Step] = {}  # steps of work that is over. The person may still say no to one
@@ -128,14 +134,14 @@ class State(Announcer):
         self._last_end: str | None = "wait"
 
     def instructions(self, given: m.Instructions) -> None:
-        """What the person always wants. It is no request, and ``forget`` keeps it."""
-        self._wishes = given.text
+        """What the person always wants, and had remembered. It is no request, and ``forget`` keeps it."""
+        self._wishes, self._facts = given.text, given.facts
         self._tell_rules()
 
     @property
     def _prompt(self) -> str:
         """What the model is told first."""
-        return with_wishes(self._rules, self._wishes)
+        return with_wishes(with_memory(self._rules, self._facts), self._wishes)
 
     def _tell_rules(self) -> None:
         """Puts the rules as they are now before the conversation, unless they are there already."""

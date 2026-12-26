@@ -177,13 +177,21 @@ class Prover(State):
                         self._request(),
                         self._told_person(),
                         wishes=self._wishes,
+                        remembered=self._facts or (),
                         seconds=self.options.check,
                     )
                 if before is None:
                     return {}
                 goal_text = self._request() if proof else None
                 return await self._checker.check(
-                    before, after, what, goal_text, wishes=self._wishes, seconds=self.options.check
+                    before,
+                    after,
+                    what,
+                    goal_text,
+                    wishes=self._wishes,
+                    remembered=self._facts or (),
+                    settled=self._about_memory,
+                    seconds=self.options.check,
                 )
         except TimeoutError:
             return None
