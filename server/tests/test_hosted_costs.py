@@ -9,7 +9,7 @@ from hosted_stage import KEY, RULES, TALK, URL, hosted, whole
 
 from maximus_server.models import ModelError
 from maximus_server.models.hosted import HostedModel, Service
-from maximus_server.models.openrouter import Size, limit_lasts
+from maximus_server.models.openrouter import FAILED_USD, Size, limit_lasts
 from maximus_server.spending import Limits, Spending
 from maximus_server.testing.service import Inside, MadeUpService, Says
 from maximus_server.testing.virtual import run_virtual
@@ -191,6 +191,23 @@ def test_a_finished_answer_of_somebody_else_is_still_refused():
         return await asyncio.gather(fails(model), fails(model.for_session()))
 
     assert all("provider" in refused.tell for refused in run_virtual(main()))
+
+
+@pytest.mark.parametrize(("finish", "is_failure"), [("stop", True), ("length", False)])
+def test_an_empty_answer_that_was_cut_off_is_no_failure(finish, is_failure):
+    """All the room went into something that nobody shows, so the model has worked."""
+    service = MadeUpService([Says("", finish=finish, counts=False, known_later=False)])
+
+    async def main():
+        model = hosted(service)
+        most = await most_of(model)
+        assert "empty" in str(await fails(model))
+        soon = model.spending.today
+        await asyncio.sleep(LATER)
+        return most, soon, model.spending.in_all
+
+    most, soon, later = run_virtual(main())
+    assert soon == later == pytest.approx(FAILED_USD if is_failure else most)
 
 
 def test_a_stream_that_just_ends_is_no_failure_that_the_service_names():

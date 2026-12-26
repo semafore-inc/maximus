@@ -29,6 +29,7 @@ def said_at_start(caplog, service, **limits):
         (5, (5, 3.25), "the account", "1.75"),
         (5, (5, 6), "the account", "0.00"),
         (1.999, (100, 0), "the key", "1.99"),
+        (-0.11, (100, 0), "the key", "0.00"),
     ],
 )
 def test_less_than_a_day_is_said_with_who_has_too_little(caplog, left, account, who, amount):
@@ -124,7 +125,14 @@ def test_a_server_without_enough_starts_and_the_person_is_told_when_nothing_is_l
     assert spent == 0
 
 
-@pytest.mark.parametrize("about", [{}, {"limit_remaining": None}, {"limit_remaining": "x"}])
+@pytest.mark.parametrize("left", [-0.11, -5, 0])
+def test_a_key_that_is_overdrawn_has_nothing_left(left):
+    assert key_left({"limit_remaining": left}) == 0
+
+
+@pytest.mark.parametrize(
+    "about", [{}, *({"limit_remaining": odd} for odd in (None, "x", True, float("-inf"), float("nan")))]
+)
 def test_a_key_that_nothing_is_said_about_is_unknown(about):
     assert key_left(about) is None
 

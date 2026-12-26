@@ -513,7 +513,7 @@ class _Question:
         if (end.prompt_tokens or 0) > self._most_read:
             self._service.learn(self._size, end.prompt_tokens or 0)
         if self._empty:  # some providers do that with 200, or put all of it into the thoughts
-            self._failed = reason is not None
+            self._failed = reason in ("stop", "error")  # with ``length``, it has used all its room
             raise Fault("the model service sent an empty answer")
         return end
 

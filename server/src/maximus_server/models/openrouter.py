@@ -275,8 +275,10 @@ def limit_lasts(key: Mapping[str, Any]) -> bool:
 
 
 def key_left(key: Mapping[str, Any]) -> float | None:
-    """What the key may still spend, or ``None`` if the service does not say."""
-    return _amount(key.get("limit_remaining"))
+    """What the key may still spend, or ``None`` if the service does not say. An overdrawn one has nothing."""
+    left = key.get("limit_remaining")
+    is_below = isinstance(left, int | float) and -math.inf < left < 0
+    return 0.0 if is_below else _amount(left)
 
 
 def account_left(content: object) -> float | None:

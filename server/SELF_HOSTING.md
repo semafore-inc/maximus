@@ -228,7 +228,8 @@ that: it is for a model of your own. To go back to one, leave out `MAXIMUS_MODEL
   nothing, all that was set aside does, until it says more. If a question took more than was set aside for it, that counts too,
   and the next ones set aside more. If the service itself says that it failed before it wrote anything, next to
   nothing counts, because it does not charge for that. If it was only too slow, or nobody waited for the answer, the most does
-  until the service names the cost. The day begins at midnight UTC.
+  until the service names the cost. If the service never gave the question an id, nobody can ask for its cost, and the most
+  counts for good. The day begins at midnight UTC.
   Without a file, the server reads at its start, and about once an hour, what the key has spent today, so the limit for a
   day also holds after a new start. **The key then needs a credit limit at the service that never resets**, and the
   service has to say so. Else nothing is asked, because nothing here holds over several days. Several servers with one key can go over the limit for a day together.
