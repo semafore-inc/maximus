@@ -125,6 +125,7 @@ import SwiftUI
         }
         let reminder = [("bar-key-runs-out", bar(Self.pretendServer(ownApp: .pretend(endsIn: 4)).model, dark))]
         let gaps: [(String, Missing)] = [
+            ("paused", .paused),
             ("server", .server), ("connection", .connection), ("screen", .permission(.screen, wasAllowed: false)),
             ("screen-older-copy", .permission(.screen, wasAllowed: true)), ("microphone", .permission(.microphone, wasAllowed: false)),
         ]
@@ -216,7 +217,9 @@ import SwiftUI
         case .server: pretendServer(destination: .notChosen)
         case .connection: pretendServer(canConnect: false)
         case .permission(let permission, _): pretendServer(refused: [permission])
+        case .paused: pretendServer(isLive: true)
         }
+        if missing == .paused { model.pauseScreen(true) }
         if case .permission(_, let wasAllowed) = missing { model.wasAllowed = { _ in wasAllowed } }
         if missing == .permission(.microphone, wasAllowed: false) { model.toggleMicrophone() } else {
             model.fieldText = "Open the garden page"
