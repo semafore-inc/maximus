@@ -95,6 +95,9 @@ class MadeUpService:
         self.hung_up = 0  #: How often somebody left before the end of an answer.
         self.limit: float | None = 5  #: Of the key, in USD.
         self.limit_reset: str | None = None  #: When that begins again, such as ``daily``.
+        self.left = 5.0  #: What the key may still spend. Without a limit, it says nothing about that.
+        #: What the account has bought and used. ``None``: this key may not see that.
+        self.account: tuple[float, float] | None = (100.0, 0.0)
         self.says_spent = True  #: ``False`` answers for the key without any data.
         self.counting = True  #: ``False``: for now, it cannot say what a question did cost.
         self.spent_today = 0.0  #: What the service says that the key has spent before.
@@ -157,7 +160,13 @@ class MadeUpService:
             if not self.says_spent:
                 return _json({})
             spent = {"usage_daily": self.spent_today, "byok_usage_daily": 0}
-            return _json({"data": {"limit": self.limit, "limit_reset": self.limit_reset, **spent}})
+            left = None if self.limit is None else self.left
+            limit = {"limit": self.limit, "limit_reset": self.limit_reset, "limit_remaining": left}
+            return _json({"data": {**limit, **spent}})
+        if path == "/credits":
+            if self.account is None:
+                return _error(403)
+            return _json({"data": {"total_credits": self.account[0], "total_usage": self.account[1]}})
         if path == f"/models/{self.model}/endpoints":
             all_of = [
                 {"tag": one, "provider_name": self._named(one), "pricing": self.prices}

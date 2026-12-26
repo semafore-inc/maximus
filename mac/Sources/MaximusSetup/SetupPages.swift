@@ -162,19 +162,20 @@ private struct PermissionPage: View {
     }
 
     private var list: String { permission.systemName }
+    private var app: String { model.host.permissions.appName }
 
     @ViewBuilder private var status: some View {
         switch model.advice(for: permission) {
         case .allowed: Notice(.good, "Allowed. You can take it back at any time in System Settings, under Privacy & Security.")
         case .ask:
-            Notice(.plain, permission == .microphone ? "macOS will ask you. Choose “Allow”." : "macOS will ask you and open System Settings. Turn on the switch next to Maximus there. You may have to enter your Mac's password.") {
+            Notice(.plain, permission == .microphone ? "macOS will ask you. Choose “Allow”." : "macOS will ask you and open System Settings. Turn on the switch next to “\(app)” there. You may have to enter your Mac's password.") {
                 SetupButton("Allow...", kind: .hot) { model.ask(permission) }
             }
         case .turnOn:
-            Notice(.plain, permission == .microphone ? "Waiting for your answer to macOS." : "Turn on the switch next to Maximus in System Settings. This page notices it by itself.") { openSettings }
+            Notice(.plain, permission == .microphone ? "Waiting for your answer to macOS." : "Turn on the switch next to “\(app)” in System Settings. This page notices it by itself.") { openSettings }
             if permission == .accessibility { stuck }
         case .turnOnAndReopen:
-            Notice(.plain, "Turn on the switch next to Maximus in System Settings. macOS often tells Maximus only after it was opened again. You come back to this page.") {
+            Notice(.plain, "Turn on the switch next to “\(app)” in System Settings. macOS often tells Maximus only after it was opened again. You come back to this page.") {
                 HStack {
                     openSettings
                     SetupButton("Reopen Maximus", icon: "arrow.clockwise") { model.reopen() }
@@ -182,14 +183,13 @@ private struct PermissionPage: View {
             }
             stuck
         case .refused:
-            Notice(.care, "You said no, and macOS does not ask twice. That is fine. If you change your mind, turn on Maximus in System Settings, under \(list).") { openSettings }
+            Notice(.care, "You said no, and macOS does not ask twice. That is fine. If you change your mind, turn on “\(app)” in System Settings, under \(list).") { openSettings }
         case .takenBack:
             Notice(.care, permission == .microphone
-                ? "This was on and is off now. If that was not on purpose: \(permission.renewal)"
-                : "macOS allowed this before and refuses it now. Most likely the entry in System Settings belongs to an older copy of Maximus. \(permission.renewal)") {
+                ? "This was on and is off now. If that was not on purpose: \(permission.renewal(for: app))"
+                : "macOS allowed this before and refuses it now. \(permission.renewal(for: app)) After the minus button, press “Open System Settings” here once more, or it is not in the list.") {
                 HStack {
                     openSettings
-                    if permission != .microphone { SetupButton("Allow again...") { model.ask(permission) } }
                     if permission == .screen { SetupButton("Reopen Maximus", icon: "arrow.clockwise") { model.reopen() } }
                 }
             }
@@ -197,11 +197,11 @@ private struct PermissionPage: View {
     }
 
     private var openSettings: some View {
-        SetupButton("Open System Settings", icon: "gear", kind: .hot) { model.host.permissions.openSettings(permission) }
+        SetupButton("Open System Settings", icon: "gear", kind: .hot) { model.ask(permission) }
     }
 
     private var stuck: some View {
-        Text("Is Maximus not in that list? Add it with the plus button. Is the switch on, but nothing changes here? Remove Maximus with the minus button first, and then add it again.")
+        Text("Is “\(app)” not in that list? Press “Open System Settings” here once more, and macOS adds it. Only if the switch is on and nothing changes here, even after you reopened Maximus: select “\(app)” in the list, press the minus button, and then “Open System Settings” here again.")
             .words(13).foregroundStyle(Tone.quiet)
     }
 }

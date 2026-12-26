@@ -9,15 +9,18 @@ public enum Missing: Sendable, Equatable {
     /// - Parameter wasAllowed: macOS allowed it before. Its entry then belongs to a copy with another signature, or was turned off.
     case permission(Permission, wasAllowed: Bool)
 
-    public var words: String {
+    /// - Parameter app: the name that macOS shows in its lists.
+    public func words(for app: String) -> String {
         switch self {
         case .server: "Choose where Maximus runs first. Nothing was sent."
         case .connection: "This copy of Maximus was made without the connection to a server. Nothing was sent."
         case .permission(.microphone, _): "Maximus cannot hear you, because macOS does not allow it the microphone."
+        case .permission(.accessibility, let wasAllowed):
+            "Maximus cannot click and type for you. It can still explain and point. "
+                + (wasAllowed ? "macOS allowed it before and refuses it now. " + Permission.accessibility.renewal(for: app) : "To change that, allow Accessibility.")
         case .permission(let permission, wasAllowed: true):
-            "\(Self.can(permission)), and nothing was sent. macOS allowed it before, most likely to an older copy of Maximus. "
-                + permission.renewal
-        case .permission(let permission, wasAllowed: false): "\(Self.can(permission)), and nothing was sent. Allow \(permission.systemName) first."
+            "Maximus cannot see your screen, and nothing was sent. macOS allowed it before and refuses it now. " + permission.renewal(for: app)
+        case .permission(let permission, wasAllowed: false): "Maximus cannot see your screen, and nothing was sent. Allow \(permission.systemName) first."
         }
     }
 
@@ -28,9 +31,5 @@ public enum Missing: Sendable, Equatable {
         case .connection: nil
         case .permission: "Allow…"
         }
-    }
-
-    private static func can(_ permission: Permission) -> String {
-        permission == .screen ? "Maximus cannot see your screen" : "Maximus cannot click and type for you"
     }
 }

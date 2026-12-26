@@ -79,12 +79,15 @@ public struct OverlayView: View {
                 }
                 if let cursor = session.cursor {
                     own(cursor).offset(place(cursor.point, area.size))
-                        .animation(calm ? nil : .easeInOut(duration: Double(cursor.travelMs) / 1000), value: cursor.point)
+                        .animation(calm ? nil : .easeOut(duration: Self.travel(cursor)), value: cursor.point)
                         .allowsHitTesting(false)
                 }
             }
         }
     }
+
+    /// Without any wait before the click the way is still drawn, so that the eye can follow. Nothing waits for that.
+    private static func travel(_ cursor: OwnCursor) -> Double { Double(max(cursor.travelMs, 90)) / 1000 }
 
     private func place(_ point: ScreenPoint, _ area: CGSize) -> CGSize {
         CGSize(width: point.x / 1000 * area.width, height: point.y / 1000 * area.height)
