@@ -85,11 +85,15 @@ fn a_new_request_lifts_it() {
 
 #[test]
 fn typed_text_and_resume_lift_it_at_once() {
-    for event in [json!({"event":"typed","text":"yes, send it"}), json!({"event":"resume"})] {
-        let mut app = denied();
-        app.send(event);
-        assert!(has(&again(&mut app, "b", json!({"ask":1}), &json!({})), "approval_show"));
-    }
+    let mut app = denied();
+    app.event("resume");
+    assert!(has(&again(&mut app, "b", json!({"ask":1}), &json!({})), "approval_show"));
+    // After typed words, the question comes up when the server has taken them up.
+    let mut app = denied();
+    app.typed("yes, send it");
+    assert!(results(&again(&mut app, "b", json!({"ask":1}), &json!({}))).is_empty());
+    assert!(has(&app.task(1, 1, "working"), "check_target"));
+    assert!(has(&app.seen("b", "Send", json!({"app":"Mail"})), "approval_show"));
 }
 
 #[test]
@@ -199,10 +203,10 @@ fn a_no_holds_when_the_same_step_needs_no_question_any_more() {
     // What was shown does not say what sort of control it is, and the page can change that.
     let mut app = App::working();
     app.act("a", json!({}));
-    let shown = find(&app.seen("a", "Bold", json!({"role":"group thing"})), "approval_show").unwrap().clone();
+    let shown = find(&app.seen("a", "Buy milk", json!({"role":"button"})), "approval_show").unwrap().clone();
     app.answer(&shown, false);
     app.act("b", json!({}));
-    assert!(is_denied(&app.seen("b", "Bold", json!({"role":"button"})), "b"));
+    assert!(is_denied(&app.seen("b", "Buy milk", json!({"role":"check box"})), "b"));
 }
 
 #[test]

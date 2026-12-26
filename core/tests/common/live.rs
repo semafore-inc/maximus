@@ -151,7 +151,9 @@ impl Live {
         if number == *newest {
             self.behind = 0;
         } else if number < *newest && self.confirmed.is_none_or(|before| number > before) {
-            let is_known = self.pictures.iter().any(|(picture, _)| *picture <= number);
+            // A number between two pictures says nothing new if the one before was confirmed already.
+            let is_new = |picture: u64| self.confirmed.is_none_or(|before| picture > before);
+            let is_known = self.pictures.iter().any(|(picture, _)| *picture <= number && is_new(*picture));
             let next = self.pictures.iter().find(|(picture, _)| *picture > number);
             if is_known {
                 self.behind = self.behind.min(now - next.unwrap().1);

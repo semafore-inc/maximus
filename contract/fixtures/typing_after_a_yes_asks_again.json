@@ -1,6 +1,6 @@
 {
  "name": "typing_after_a_yes_asks_again",
- "why": "The person typed something before the action ran. It may take the yes back, so the core asks again.",
+ "why": "The person typed something before the action ran. It may take the yes back, so the core asks again once the server has taken up the words.",
  "steps": [
   {
    "at": 0,
@@ -91,6 +91,30 @@
     "event": "typed",
     "text": "no, do not send it"
    }
+  },
+  {
+   "at": 45,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 2,
+     "state": "working",
+     "title": "Chart"
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ],
+   "never": [
+    "approval_show"
+   ]
   },
   {
    "at": 50,

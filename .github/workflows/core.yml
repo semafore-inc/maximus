@@ -2,7 +2,7 @@ name: core
 
 on:
   push:
-    branches: [main]
+    branches: [main, "claude/core*"]
     paths: [core/**, contract/**, .github/workflows/core.yml]
   pull_request:
     paths: [core/**, contract/**, .github/workflows/core.yml]
@@ -30,7 +30,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        # A branch gets the quick answer. Pull requests and main run on both.
+        os: ${{ fromJSON((github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && '["ubuntu-24.04","macos-15"]' || '["ubuntu-24.04"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,7 +45,7 @@ jobs:
       - name: Lint
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
-        run: cargo test --locked
+        run: cargo test --locked --no-fail-fast
       - name: C interface
         run: scripts/test-c.sh
       - name: Library for the Mac app
