@@ -16,13 +16,18 @@ public struct CapturedFrame: Sendable {
     public let takenAt: UInt64?
     /// It was taken before the last step ended, and only came after that. So it does not show what the step did.
     public var isLate = false
-    public init(number: Int, display: Int, image: CGImage, changed: [CGRect], isFull: Bool, takenAt: UInt64? = nil) {
+    /// To tell later whether a spot still looks the same. Without it, the main thread has to make one.
+    public let sketch: ScreenSketch?
+    public init(
+        number: Int, display: Int, image: CGImage, changed: [CGRect], isFull: Bool, takenAt: UInt64? = nil, sketch: ScreenSketch? = nil
+    ) {
         self.number = number
         self.display = display
         self.image = image
         self.changed = changed
         self.isFull = isFull
         self.takenAt = takenAt
+        self.sketch = sketch
     }
 }
 

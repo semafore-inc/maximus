@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{App, find, has, results};
+use common::{App, has, results};
 use serde_json::{Value, json};
 
 /// What becomes of a step on this control: `runs`, `asks`, or how it ended.
@@ -66,7 +66,7 @@ fn a_dock_icon_runs_under_any_name() {
         assert_eq!(click("Claude", label, in_the_dock("AXDockItem")), "runs", "{label}");
     }
     // The level still comes from the icon that is really there.
-    assert_eq!(click("Claude", "System Settings", in_the_dock("AXDockItem")), "target_changed");
+    assert_eq!(click("Claude", "System Settings", in_the_dock("AXDockItem")), "asks");
     assert_eq!(click("System Settings", "System Settings", in_the_dock("AXDockItem")), "asks");
 }
 
@@ -78,19 +78,6 @@ fn the_dock_beside_an_icon_is_not_the_icon() {
     }
     // The list of another app is no strip of icons.
     assert_eq!(click("Claude", "", json!({"role":"AXList","app":"Notes"})), "runs");
-}
-
-/// A Dock that is hidden shows what is behind it. The result says what that is.
-#[test]
-fn a_button_behind_a_hidden_dock_is_not_the_icon() {
-    let mut app = App::working();
-    app.act("a", json!({"target":{"label":"Claude","role":"button"}}));
-    let effects = app.seen("a", "Bold", json!({"role":"button","app":"Pages"}));
-    assert_eq!(results(&effects)[0].2, "target_changed");
-    let sent =
-        effects.iter().find(|e| e["payload"]["event"] == "maximus.result" || e.to_string().contains("target_changed"));
-    assert!(sent.unwrap().to_string().contains("Bold"), "{sent:?}");
-    assert!(find(&effects, "perform").is_none());
 }
 
 fn onto(target: Value, kind: Value, seen: Value) -> Vec<Value> {
@@ -113,33 +100,6 @@ fn a_click_says_what_it_hit() {
         let effects =
             onto(button.clone(), json!({ "kind": kind }), json!({"label":"Mom","role":"AXRow","app":"WhatsApp"}));
         assert_eq!(told(&effects), (ending.into(), json!({"label":"Mom","role":"row"}), Value::Null), "{kind}");
-    }
-}
-
-#[test]
-fn a_field_is_not_an_area_without_a_name() {
-    let field = |role: &str| json!({"label":"Type a message","role":role});
-    for said in ["text field", "AXTextArea", "input", "message field", "textbox"] {
-        for real in ["group", "row", "cell", "image", "list", "AXUnknown", "button"] {
-            for kind in ["click", "double_click"] {
-                let effects = onto(field(said), json!({ "kind": kind }), json!({"role":real,"app":"WhatsApp"}));
-                let (ending, target, _) = told(&effects);
-                assert_eq!((ending.as_str(), &target["label"]), ("target_changed", &json!("")), "{said} {real} {kind}");
-            }
-        }
-        // It may be one all the same, or is called something else.
-        for real in ["text area", "web area", "canvas", "scroll area"] {
-            assert_eq!(
-                told(&onto(field(said), json!({}), json!({"role":real,"app":"WhatsApp"}))).0,
-                "done",
-                "{said} {real}"
-            );
-        }
-        assert_eq!(told(&onto(field(said), json!({}), json!({"label":"Hello","role":"row"}))).0, "done", "{said}");
-    }
-    // Icons without a name are common, and a step need not say what it is for.
-    for said in [json!({"label":"Search","role":"button"}), json!({"label":"Search"}), json!({})] {
-        assert_eq!(told(&onto(said.clone(), json!({}), json!({"role":"button"}))).0, "done", "{said}");
     }
 }
 

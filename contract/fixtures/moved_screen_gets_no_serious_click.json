@@ -1,6 +1,6 @@
 {
  "name": "moved_screen_gets_no_serious_click",
- "why": "The step was meant for something harmless, and now it would land on Send. It does not run, and nobody is asked to agree to it.",
+ "why": "The spot no longer looks the way it did in the step's picture. So nothing runs, and nobody is asked. If it does look the same, what is serious by its own name asks.",
  "steps": [
   {
    "at": 0,
@@ -49,7 +49,8 @@
    "expect": [
     {
      "effect": "check_target",
-     "id": "a1"
+     "id": "a1",
+     "frame": 10
     }
    ]
   },
@@ -64,7 +65,8 @@
     "role": "AXButton",
     "secure": false,
     "app": "Mail",
-    "element": "el-1"
+    "element": "el-1",
+    "moved": true
    },
    "expect": [
     {
@@ -73,11 +75,7 @@
      "payload": {
       "id": "a1",
       "status": "stale",
-      "reason": "target_changed",
-      "target": {
-       "label": "Send",
-       "role": "button"
-      }
+      "reason": "screen_moved"
      }
     }
    ],
@@ -132,23 +130,10 @@
     ]
    },
    "expect": [
-    {
-     "effect": "send",
-     "track": "maximus.result",
-     "payload": {
-      "id": "a2",
-      "status": "stale",
-      "reason": "target_changed",
-      "target": {
-       "label": "Next",
-       "role": "button"
-      }
-     }
-    }
+    "approval_show"
    ],
    "never": [
-    "perform",
-    "approval_show"
+    "perform"
    ]
   }
  ]
