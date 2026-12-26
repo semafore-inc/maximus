@@ -21,6 +21,9 @@ import MaximusSignIn
     /// Saves the choice. Gives the problem in plain words if it cannot be used.
     func useServer(_ destination: Destination, token: String) -> String?
 
+    /// What speech needs on this Mac. Nothing if this copy cannot load it.
+    var hearing: (any HearingFilesLoading)? { get }
+
     /// macOS allowed something, or took it back.
     func permissionsChanged()
     func openSettings()

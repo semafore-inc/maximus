@@ -141,6 +141,7 @@ private struct PermissionPage: View {
     var body: some View {
         Text(why).words()
         status
+        if permission == .microphone { HearingBox(model: model) }
         Text("Without it").words(15, .semibold).accessibilityAddTraits(.isHeader)
         Text(without).words(13.5).foregroundStyle(Tone.quiet)
     }
@@ -327,6 +328,7 @@ private struct FirstTaskPage: View {
         Text("How it is set up").words(15, .semibold).accessibilityAddTraits(.isHeader)
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Permission.allCases) { line(name($0), model.states[$0] == .allowed ? "Allowed" : "Not allowed", model.states[$0] == .allowed) }
+            if let hearing = model.hearing { line("Speech on this Mac", hearing.brief, hearing.kind == .good) }
             line("Where it runs", place, host.settings.destination != .notChosen && (host.connection ?? .connected).isReady)
             line("Hidden apps", host.settings.hiddenApps.isEmpty ? "None" : "\(host.settings.hiddenApps.count)", !host.settings.hiddenApps.isEmpty)
         }
@@ -351,7 +353,7 @@ private struct FirstTaskPage: View {
                 SetupButton("Go to that page", kind: .hot) { model.go(to: .screen) }
             }
         } else {
-            Text(model.states[.microphone] == .allowed && host.settings.microphoneOn
+            Text(model.canSpeak
                 ? "Just say what you need, or click in the bar at the top of your screen and type it. For example: “What is on my screen?”"
                 : "Click in the bar at the top of your screen, type what you need and press Return. For example: “What is on my screen?”").words()
         }

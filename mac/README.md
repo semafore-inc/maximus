@@ -241,6 +241,13 @@ has the rules, and the core keeps them. This is what the app adds:
   cut off is not sent.
 - **If the server cannot hear**, the bar says so once. The microphone comes on by itself with the first connection to a server that can.
 
+### The download for speech
+
+- **A press starts it.** Setup offers it at the page about the microphone, once that is allowed, and says how large it is and where it comes from.
+  "Later" loads nothing. The same button is in Settings, under Speech on this Mac. Typing works without it.
+- **It belongs to the app**, not to a window: it goes on when setup is closed. After a break, "Go on" loads only what is left.
+- A Mac that cannot use it is offered nothing.
+
 ### What goes where
 
 - **Address.** Every connection is encrypted (`wss://`). Only an address on this Mac (`localhost`, `127.x.x.x`, `::1`) works without it. A
