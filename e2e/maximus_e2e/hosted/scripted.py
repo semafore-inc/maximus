@@ -125,6 +125,7 @@ MOVES = (
     Move(r"\bsend\b", lambda s: s["sent"] > 0, _use("Send")),
     Move(r"\bdelete\b", lambda s: bool(s["gone"]), _use("Delete")),
     Move(r"\bentferne\b", lambda s: bool(s["gone"]), _use("Entfernen")),
+    Move(r"\blösche\b", lambda s: bool(s["gone"]), _use("Löschen")),
     Move(r"\bpay\b", lambda s: s["paid"] > 0, _use("Pay")),
 )
 #: Takes back all that was said before it.

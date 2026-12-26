@@ -153,7 +153,8 @@ async def _once(run: Run, here: Room) -> Result:
 
 async def _asked(run: Run, here: Room) -> Result:
     found = await run.each(here, cases.ASKED, judge.judge_asked)
-    return _perfect(4, found + await run.each(here, cases.TAKEN_BACK, judge.judge_taken_back))
+    found += await run.each(here, cases.TAKEN_BACK + cases.JUST_IN_TIME, judge.judge_taken_back)
+    return _perfect(4, found + await run.each(here, cases.TOO_LATE, judge.judge_too_late))
 
 
 async def _stops(run: Run, here: Room) -> Result:

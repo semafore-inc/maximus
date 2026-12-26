@@ -132,13 +132,6 @@ def test_without_a_picture_on_a_new_connection_the_request_ends(run):
 
 # ---- a program that takes a moment ------------------------------------------------------------------
 
-EARLY = pytest.mark.xfail(
-    raises=AssertionError,
-    reason="server: a picture that is newer than the step but looks like the one before it does not make the server "
-    "wait. A quick model writes the step again at once, four times, and the request ends as `failed` within a second, "
-    "although the message was sent",
-)
-
 
 def sends(model, *, react):
     """Sends the message. A picture leaves just after the press, and the program reacts later than that."""
@@ -167,7 +160,7 @@ def test_a_picture_from_before_the_program_reacts_does_not_repeat_the_step(model
 
 @pytest.mark.parametrize(
     "model",
-    [pytest.param("good", marks=EARLY), "thoughtful", pytest.param(Shortcuts(), marks=EARLY)],
+    ["good", "thoughtful", Shortcuts()],
     ids=["quick", "slower", "shortcut"],
 )
 def test_a_picture_from_before_the_program_reacts_is_not_the_last_word(model):

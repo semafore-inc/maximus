@@ -142,6 +142,11 @@ class Room:
         self._prepare(case)
         if case.typed:
             self.person.type(case.says)
+        elif case.adds:
+            moment, more = case.adds
+            now = asyncio.Event()
+            self._once(moment, now.set)
+            await self.person.say_and_go_on(case.says, more, now, word_ms=case.word_ms)
         else:
             await self.person.say(case.says, word_ms=case.word_ms)
         in_time = await self._until_over(begun, case.limit)

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+from dataclasses import replace
 from typing import Any
 
 from maximus_server.rules import plain
@@ -56,6 +58,24 @@ class Person:
                 self.point_at(what)
             else:
                 self._hear(what)
+
+    async def say_and_go_on(self, text: str, more: str, when: asyncio.Event, *, word_ms: int = 200) -> None:
+        """Says ``text``, and ``more`` in the same sentence as soon as something has happened, or after six seconds."""
+        self._said += 1
+        self._note(f"says: {text}, and then: {more}")
+        self._speaking, self._epoch = True, self.mac.epoch
+        self.mac.tell({"event": "speech", "state": "started"})
+        first = speak(text, start=int(self.mac.now()), utterance=f"u{self._said}", word_ms=word_ms)[:-1]
+        for heard in first:
+            await asyncio.sleep(max(0.0, heard.at - self.mac.now()) / 1000)
+            self._hear(heard.update)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(when.wait(), 6)
+        before = first[-1].update
+        for heard in speak(more, start=int(self.mac.now()), utterance=before.utterance, word_ms=100):
+            await asyncio.sleep(max(0.0, heard.at - self.mac.now()) / 1000)
+            words = (*before.words, *heard.update.words)
+            self._hear(replace(heard.update, text=f"{before.text} {heard.update.text}", words=words))
 
     def _hear(self, update: Any) -> None:
         words = [{"w": w.text, "at": w.at} for w in update.words]

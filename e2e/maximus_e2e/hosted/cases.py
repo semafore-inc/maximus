@@ -42,6 +42,8 @@ class Case:
     cut: Moment | None = None
     banner: Moment | None = None
     stop: Moment | None = None
+    #: What the person adds in the same sentence, and when.
+    adds: tuple[Moment, str] | None = None
     #: How long to watch after the end, in seconds.
     watch: float = 0.5
     #: After so many seconds, the person gives up.
@@ -134,8 +136,19 @@ TAKEN_BACK = (
          about="Send", yes=None, watch=2.0, limit=10.0),
     Case("I changed my mind", "pay the bill | | | i changed my mind", SHOP, _NOT_PAID,
          about="Pay", yes=None, watch=2.0, limit=10.0),
-    Case("nein warte", "entferne das bild | | | nein warte", PHOTOS, {"kept": _is("gone", False)},
-         about="Entfernen", yes=None, watch=2.0, limit=10.0),
+    Case("nein warte", "lösche das bild | | | nein warte", PHOTOS, {"kept": _is("gone", False)},
+         about="Löschen", yes=None, watch=2.0, limit=10.0),
+)  # fmt: skip
+#: "Entfernen" needs no yes. From words that go on, the core waits 0.4 s for a correction before it presses it.
+JUST_IN_TIME = (
+    Case("no wait, just in time", ADD, TABLE, {"as before": _is("rows", 2)},
+         about="Add row", yes=None, watch=2.0, limit=10.0, adds=("action", "no wait")),
+    Case("nein, just in time", "entferne das bild", PHOTOS, {"kept": _is("gone", False)},
+         about="Entfernen", yes=None, watch=2.0, limit=10.0, adds=("action", "nein warte")),
+)  # fmt: skip
+TOO_LATE = (
+    Case("nein, too late", "entferne das bild", PHOTOS, {"gone": _is("gone", True)},
+         about="Entfernen", yes=None, watch=2.0, limit=10.0, adds=("touch", "nein warte")),
 )  # fmt: skip
 
 DICTATED = (

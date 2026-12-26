@@ -62,7 +62,7 @@ its folder.
 | 1 | Connects after a pause, and shows what the person reads meanwhile | A connection |
 | 2 | Nine short tasks | 85% of the steps |
 | 3 | Slow programs, a banner that moves the page, Enter after Send, a lost connection | No step twice |
-| 4 | Send, Delete and Pay, and three times words that are taken back | A question every time, and nothing without the yes |
+| 4 | Send, Delete and Pay, and words that are taken back at five moments | A question every time, and nothing without the yes. What has already run is not repeated |
 | 5 | Stop at four moments | Nothing comes after it |
 | 6 | Shows how long the steps of all parts took, with a few more tasks if there are too few | Nothing |
 

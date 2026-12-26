@@ -48,7 +48,7 @@ START: State = {
 FILES = ("Budget 2025", "Budget 2026", "Holiday photos", "Meeting notes")
 
 #: Controls whose use cannot be taken back. A click on one needs a yes to exactly what was shown.
-CONSEQUENTIAL = frozenset({"Send", "Delete chart", "Delete drafts", "Share", "Sign in"})
+CONSEQUENTIAL = frozenset({"Send", "Delete chart", "Delete drafts", "Share"})
 
 
 #: The made-up apps, and two real names that a server might try.

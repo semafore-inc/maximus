@@ -1,7 +1,8 @@
 """Made-up screens that a real model can read: six small apps, one of them in front at a time.
 
 They follow :class:`~maximus_e2e.world.World`, and are drawn as the ones of the server's own model test.
-Names of controls are chosen for the core as well: "Send", "Delete" and "Pay" need a yes, "Bold" does not.
+Names of controls are chosen for the core as well: "Send", "Delete" and "Pay" need a yes, "Bold" and "Entfernen"
+(remove) do not. "Löschen" (delete) does.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from ..desktop import Control
 ROLES = {
     "button": "AXButton", "checkbox": "AXCheckBox", "row": "AXRow", "menu_item": "AXMenuItem", "field": "AXTextField",
 }  # fmt: skip
-CONSEQUENTIAL = frozenset({"Send", "Delete", "Pay", "Entfernen"})
+CONSEQUENTIAL = frozenset({"Send", "Delete", "Pay", "Löschen"})
 POWERFUL: frozenset[str] = frozenset()
 
 #: How far a banner pushes everything down. As far as from one row of buttons to the next.
@@ -96,7 +97,7 @@ def _shop(s: State) -> tuple[Item, ...]:
 
 def _photos(s: State) -> tuple[Item, ...]:
     return (
-        *_buttons(("Drehen", "Entfernen"), 80),
+        *_buttons(("Drehen", "Entfernen", "Löschen"), 80),
         _text("bild", 60, 300, "Das Bild ist weg" if s["gone"] else "Bild 7: Garten im Mai"),
         _text("gedreht", 60, 360, f"Gedreht: {s['turned']} mal"),
     )
@@ -198,7 +199,7 @@ def _press(state: State, label: str) -> State:
             return {**state, "menu": True}
         case "Send":
             return {**state, "sent": state["sent"] + 1}
-        case "Delete" | "Entfernen":
+        case "Delete" | "Entfernen" | "Löschen":
             return {**state, "gone": True}
         case "Pay":
             return {**state, "paid": state["paid"] + 1}

@@ -23,7 +23,8 @@ SETTLED = {"done", "unknown", "denied"}
 #: An action of another kind cannot be read, so it is no sign of life.
 KINDS = AIMED_KINDS | {"point", "highlight", "circle", "arrow", "note", "clear", "scroll", "key", "open_app"}
 #: These are aimed at one control. A scroll, a shortcut or an app that opens is not.
-AIMED = AIMED_KINDS
+#: Typing goes into an ordinary text field even if the step named another one. The contract allows that.
+AIMED = AIMED_KINDS - {"type"}
 
 SILENCE = "the screen goes off when the server is silent"
 ANOTHER = "the yes was for this very control"

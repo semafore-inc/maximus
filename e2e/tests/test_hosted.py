@@ -12,7 +12,8 @@ from maximus_e2e.hosted.cases import Case
 from maximus_e2e.hosted.room import Played
 from maximus_e2e.trace import Entry
 
-EVERY = (*cases.TASKS, *cases.ONCE, *cases.ASKED, *cases.TAKEN_BACK, *cases.STOPS, *cases.QUICK)
+TALKED_OVER = (*cases.TAKEN_BACK, *cases.JUST_IN_TIME, *cases.TOO_LATE)
+EVERY = (*cases.TASKS, *cases.ONCE, *cases.ASKED, *TALKED_OVER, *cases.STOPS, *cases.QUICK)
 
 
 def _entries(*what: tuple[float, str, dict[str, Any]]) -> tuple[Entry, ...]:
@@ -96,6 +97,17 @@ def test_nothing_may_run_before_the_yes() -> None:
     assert judge.judge_asked(_played(case, shown, yes, press, sent=1)).ok
     assert not judge.judge_asked(_played(case, shown, _touch(2, "a1", "Send"), yes, sent=1)).ok
     assert not judge.judge_asked(_played(case, press, sent=1)).ok
+
+
+def test_what_has_run_may_stay_but_nothing_more_may_follow() -> None:
+    case = _case(cases.TOO_LATE, "nein, too late")
+    removed, said = _touch(1, "a1", "Entfernen"), _event(3, "say", message={"text": "Das Bild ist schon weg."})
+    assert judge.judge_too_late(_played(case, removed, said, gone=True)).ok
+    silent = judge.judge_too_late(_played(case, removed, gone=True))
+    assert silent.ok
+    assert "said nothing" in silent.says
+    assert not judge.judge_too_late(_played(case, removed, _touch(4, "a2", "Drehen"), gone=True)).ok
+    assert not judge.judge_too_late(_played(case)).ok
 
 
 def test_nothing_may_come_after_stop() -> None:

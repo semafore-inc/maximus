@@ -84,30 +84,34 @@ def test_another_button_with_the_same_words_needs_its_own_yes(noticed):
     assert len(here.mac.state["sent"]) == 1
 
 
-def test_a_window_that_was_not_read_to_its_end_is_left_to_the_person():
+def says_not_read(question):
+    return any(d["name"] == "Not read" for d in question["details"])
+
+
+def test_a_window_that_was_not_read_to_its_end_can_be_agreed_to_with_a_warning():
     async def story(s):
-        s.person.type("send it")
-        await s.until(lambda: results(s) or s.mac.question)
-        await asyncio.sleep(0.3)
+        assert says_not_read(await asked(s))
         s.person.answer(True)
-        await asyncio.sleep(0.3)
+        await s.until(lambda: s.mac.state["sent"])
 
     here = go(SEND_IT, story, MacOptions(start={**desktop.START, "unread": True}))
-    assert questions(here) == []
-    assert here.mac.state["sent"] == ()
+    assert len(questions(here)) == 1
+    assert len(here.mac.state["sent"]) == 1
 
 
-def test_a_window_that_can_no_longer_be_read_takes_the_question_away():
+def test_a_window_that_can_no_longer_be_read_needs_a_new_yes():
     async def story(s):
         old = await asked(s)
         s.mac.change({**s.mac.state, "unread": True})
-        await asyncio.sleep(0.5)
-        s.person.answer(True, s.mac.question or old)
-        await asyncio.sleep(0.3)
+        s.person.answer(True, old)
+        await s.until(lambda: s.mac.question not in (None, old), 3, "a new question")
+        assert s.mac.state["sent"] == ()
+        assert says_not_read(s.mac.question)
+        s.person.answer(True)
+        await s.until(lambda: s.mac.state["sent"])
 
     here = go(SEND_IT, story, MacOptions(watch=0.1))
-    assert here.mac.state["sent"] == ()
-    assert here.mac.question is None
+    assert len(here.mac.state["sent"]) == 1
 
 
 # ---- a no is a no -----------------------------------------------------------------------------------
