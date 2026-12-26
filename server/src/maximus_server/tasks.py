@@ -73,6 +73,8 @@ class Step:
 
     found: Target | None = None  #: The control that it really hit, or that was there instead.
     missed: bool = False  #: It ran, but needs a text field and there was none.
+    astray: bool = False  #: Its text was typed, perhaps into another field than was meant.
+    put_off: bool = False  #: A key that did not run, because nobody had seen yet where such a text is.
 
     @property
     def waiting(self) -> bool:
@@ -88,6 +90,8 @@ class Step:
         after: int | None = None,
         found: Target | None = None,
         missed: bool = False,
+        astray: bool = False,
+        put_off: bool = False,
     ) -> Step:
         """This step with its result."""
         return replace(
@@ -100,6 +104,8 @@ class Step:
             assumed=False,
             found=found,
             missed=missed,
+            astray=astray,
+            put_off=put_off,
         )
 
 
