@@ -120,7 +120,7 @@ def test_a_server_without_enough_starts_and_the_person_is_told_when_nothing_is_l
         return failed.value, model.spending.today
 
     refused, spent = run_virtual(main())
-    assert "no money left" in refused.tell
+    assert "no credit left" in refused.tell
     assert not refused.again
     assert spent == 0
 

@@ -1,6 +1,7 @@
 """After words whose end was lost, a noise releases nothing. Recognisers also make up "Thank you." from silence."""
 
 import asyncio
+from itertools import count
 
 import pytest
 from stage import play
@@ -283,7 +284,8 @@ def test_they_do_once_they_are_finished_with_the_same_words(name, cut):
         assert len(s.actions) == s.before
         await s.say("close the window", utterance=name)
 
-    s = play(scene, [], then=CLICK, first=0.2, seconds=3)
+    windows = count()
+    s = play(scene, then=lambda _: CLICK.replace('"', f'"{next(windows)} ', 1), first=0.2, seconds=3)
     assert len(s.actions) > s.before
 
 
@@ -365,11 +367,12 @@ def test_a_sentence_that_began_after_the_silence_counts_once_it_ends():
     async def scene(s):
         await s.say("sort the list and", final=False, gap=5)
         await s.say("close the window", utterance="u2", final=False, gap=9)
-        s.before = len(s.actions)
+        s.before = len(s.model.asked)
         await s.say("close the window", utterance="u2")
 
-    s = play(scene, [], then=CLICK, first=0.2, seconds=3)
-    assert len(s.actions) > s.before
+    s = play(scene, [], then=CLICK, first=0.2, seconds=8)
+    assert len(s.model.asked) > s.before
+    assert ("working", 1) in s.states[-3:]
 
 
 @pytest.mark.parametrize("track", ["mic", "words"])
@@ -512,7 +515,7 @@ def test_a_sound_during_work_may_have_been_the_start_of_stop(end):
         await s.say("um", end, utterance="u2", gap=0.05)
         s.sent = len(s.actions)
 
-    clicks = [f'click {n * 90} 5 button "B{n}"' for n in range(1, 11)]
+    clicks = [f'click {n * 90} 5 button "{n}"' for n in range(1, 11)]
     s = play(scene, clicks, first=0.2, seconds=5)
     assert (len(s.actions) > s.sent) == bool(end)
 
@@ -621,6 +624,8 @@ def test_a_sentence_that_overlaps_the_answer_can_be_cut_too(cut):
         assert s.actions
         await cut(s, "u2")
         s.before = len(s.actions)
+        if cut is fall_silent:
+            await s.say("and open the mail", utterance="u4")
 
     s = play(scene, [], then=CLICK, first=0.1, seconds=30)
     if cut is fall_silent:  # a whole sentence was said since, so that one counts

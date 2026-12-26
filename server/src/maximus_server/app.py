@@ -135,8 +135,9 @@ class Connections:
         guests: Guests,
         *,
         voice: Callable[[], bool],
+        hosted: str | None = None,
     ) -> None:
-        self._voice = voice
+        self._voice, self._hosted = voice, hosted
         self._guests = guests
         self._model = model
         self._checker = checker
@@ -206,8 +207,9 @@ class Connections:
             connection.live.adopt_epoch(hello.epoch)
         connection.token = secrets.token_urlsafe(24)
         ready = m.ready_message(
-            connection.live.epoch, connection.token, earlier is not None, voice=self._voice(), rate=newer.RATE
-        )
+            connection.live.epoch, connection.token, earlier is not None,
+            voice=self._voice(), rate=newer.RATE, hosted=self._hosted,
+        )  # fmt: skip
         connection.live.runtime.publish(m.READY, ready)
 
     def _still_open(self, token: str) -> str | None:
@@ -306,15 +308,16 @@ def build_agent(
     check_model: ActionModel | None = None,
     speech: SpeechSource | None = None,
     options: Options | None = None,
+    hosted: str | None = None,
 ) -> MaximusAgent:
-    """The agent that ``semafore`` serves."""
+    """The agent that ``semafore`` serves. ``hosted`` names the service that gets the pictures, if any."""
     guests = Guests()
     checker = Checker(check_model) if check_model is not None else None
     if speech is not None and not speech.live:
         # Without words while the person speaks, a long sentence must not be taken for a noise.
         options = replace(options or Options(), no_words=60.0)
     connections = Connections(
-        model, checker, options, guests, voice=lambda: speech is not None and speech.works
+        model, checker, options, guests, voice=lambda: speech is not None and speech.works, hosted=hosted
     )
 
     def heard(ctx: sf.Context, part: Part) -> None:
