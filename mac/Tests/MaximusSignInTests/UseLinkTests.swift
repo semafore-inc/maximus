@@ -8,7 +8,7 @@ import os
 @testable import MaximusSignIn
 
 /// A connection that does what the test says.
-@MainActor private final class Inner: ServerLink {
+@MainActor final class Inner: ServerLink {
     var onEvent: ((ServerEvent) -> Void)?
     var connects = 0, disconnects = 0
     var needs: [Need] = []
@@ -43,7 +43,7 @@ import os
     }
 }
 
-private final class Door: ServerEntry {
+final class Door: ServerEntry {
     let state = OSAllocatedUnfairLock(initialState: (obstacle: String?.none, rests: 0))
     var obstacle: String? { state.withLock { $0.obstacle } }
     func rested() { state.withLock { $0.rests += 1 } }
@@ -537,7 +537,10 @@ private final class Door: ServerEntry {
         test.inner.lose()
         test.session.setMicrophone(on: true)
         test.session.pauseScreen(true)
-        #expect(test.session.microphone == .on && !test.session.log.contains { $0.contains("You stopped it") })
+        #expect(!test.session.log.contains { $0.contains("You stopped it") })
+        test.inner.comeUp()
+        test.inner.onEvent?(.ready(["v": 1, "epoch": 1]))
+        #expect(test.session.microphone == .on)
     }
 
     /// Five minutes without a connection, and then nobody waits for it any more.
