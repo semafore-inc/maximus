@@ -224,7 +224,9 @@ Messages between the server and the device follow the [contract](../contract/REA
   worked, or 3 seconds have passed. Without the names, it counts as another button.
 - **The model hears what is really there.** If a name or a place did not fit, it hears the real name of the control, as
   quoted text and at most 80 characters of it. It also hears if a step ran but hit something else, or if a text had no
-  field to go to.
+  field to go to. If the device cannot tell whether a text went into the right field (`field_unknown`), the check looks
+  where it is, and Return and other steps for the keyboard that are not out yet wait for a picture of it. If the
+  device holds such a key back itself, that is no failed try.
 - **A step that led nowhere twice at the same place is not sent a third time.** The model has to choose another way, unless
   another step opened something in between or the person has spoken since.
 - **A click that changed nothing may aim anew.** If no picture shows a change 3 seconds after it, the same control may
