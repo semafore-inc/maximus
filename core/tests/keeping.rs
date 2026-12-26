@@ -1,4 +1,5 @@
 //! The lasting memory: what gets into it, who is asked, and how a line is taken back.
+#![allow(clippy::arithmetic_side_effects)]
 
 mod common;
 
