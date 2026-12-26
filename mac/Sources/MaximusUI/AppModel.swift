@@ -50,8 +50,10 @@ public struct LiveWish: Sendable {
     /// Goes up when the approval card should take the keyboard.
     public private(set) var reviewRequests = 0
     public private(set) var problem: String?
-    /// Why the last request was not sent, until that is put right.
+    /// Why the last request was not sent, or could not do much, until that is put right.
     public private(set) var missing: Missing?
+    /// The person put the note about Accessibility away.
+    @ObservationIgnored private var knowsHandsAreMissing = false
     public private(set) var stopHint = false
 
     @ObservationIgnored public let permissions: any PermissionAsking
@@ -183,6 +185,7 @@ public struct LiveWish: Sendable {
         lookAtPermissions()
         if on, let missing = lack(forVoice: true) { return say(missing) }
         missing = nil
+        if on { sayHandsAreMissing() }
         change { $0.microphoneOn = on }
         session.setMicrophone(on: on)
     }
@@ -208,11 +211,31 @@ public struct LiveWish: Sendable {
         return session.isPaused && !forVoice ? .paused : nil
     }
 
+    /// Without Accessibility, Maximus can still explain and point, so a request goes out. Said until the person puts it away.
+    private func sayHandsAreMissing() {
+        guard !knowsHandsAreMissing, let hands = handsLack() else { return }
+        say(hands)
+    }
+    private func handsLack() -> Missing? {
+        permissions.state(.accessibility) == .allowed ? nil : .permission(.accessibility, wasAllowed: wasAllowed(.accessibility))
+    }
+    private var saysHands: Bool { if case .permission(.accessibility, _) = missing { true } else { false } }
+
+    /// What the note says now, after something was put right.
+    private func lookAtMissing() {
+        guard let missing else { return }
+        if saysHands { self.missing = handsLack(); return }
+        if case .permission(.microphone, _) = missing { self.missing = lack(forVoice: true) } else { self.missing = lack() }
+    }
+
     private func say(_ missing: Missing) {
         session.clearProblem()
         self.missing = missing
     }
-    public func clearMissing() { missing = nil }
+    public func clearMissing() {
+        if saysHands { knowsHandsAreMissing = true }
+        missing = nil
+    }
 
     /// The button next to what is missing.
     public func fixMissing() {
@@ -240,7 +263,8 @@ public struct LiveWish: Sendable {
         session.apply(given)
         stay()
         if allowed.contains(.screen), !before.contains(.screen), session.isPaused, !settings.screenPaused { session.pauseScreen(false) }
-        if case .permission(.microphone, _) = missing { missing = lack(forVoice: true) } else if missing != nil { missing = lack() }
+        if allowed.contains(.accessibility) { knowsHandsAreMissing = false }
+        lookAtMissing()
         if allowed.isSuperset(of: [.screen, .microphone]) { listen() } else { session.setMicrophone(on: false) }
     }
 
@@ -316,6 +340,7 @@ public struct LiveWish: Sendable {
             self?.lookAtBar()
         }
         session.onAim = { [weak self] in self?.makeWay($0, $1) ?? false }
+        session.onGivenBack = { [weak self] in self?.takeBack() }
         session.onEnded = { [weak self] in self?.picturesEnded(byPerson: $0) }
         session.pauseScreen(settings.screenPaused)
         session.screen(isAway: isAway, why: awayWhy)
@@ -345,7 +370,7 @@ public struct LiveWish: Sendable {
         live = makeLive(wish)
         session = live.session
         begin()
-        if missing != nil { missing = lack() }
+        lookAtMissing()
     }
 
     public func quit() {
@@ -375,6 +400,7 @@ public struct LiveWish: Sendable {
         // Before anything leaves. The words stay in the field, so that they can be sent once it is put right.
         if Session.isForServer(text), let missing = lack() { return say(missing) }
         missing = nil
+        if Session.isForServer(text) { sayHandsAreMissing() }
         fieldText = ""
         session.submit(text)
     }
@@ -386,6 +412,14 @@ public struct LiveWish: Sendable {
         session.clearUnfinished()
         fieldText = words
         fieldRequests += 1
+    }
+
+    /// It got too late for a request that waited for the server. Whatever the person is writing stays, and then the bar has the
+    /// old words with a button.
+    private func takeBack() {
+        guard fieldText.isEmpty, let words = session.unfinished else { return }
+        session.clearUnfinished()
+        fieldText = words
     }
 
     /// The shortcut: opens the bar ready to type, or minimises it. A task keeps going either way.

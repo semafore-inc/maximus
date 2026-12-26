@@ -9,6 +9,7 @@ from stage import Stage, rule_breaks
 
 from maximus_server import messages as m
 from maximus_server.checker import Checker
+from maximus_server.models.making import sparing
 from maximus_server.runtime import Options
 from maximus_server.testing.service import MadeUpService, Refuses, Says
 from maximus_server.testing.virtual import run_virtual
@@ -113,8 +114,8 @@ def test_after_one_fault_it_is_asked_again(fault):
         (Refuses(404), 1, "keep nothing"),
         (Refuses(429, {"retry-after": "900"}), 1, "in a minute"),
         (Refuses(429), 3, "in a minute"),
-        (Refuses(500), 3, "cannot reach the model"),
-        (Says("x", first=60), 3, "cannot reach the model"),
+        (Refuses(500), 3, "not answering"),
+        (Says("x", first=60), 3, "not answering"),
     ],
     ids=["key", "money", "forbidden", "privacy", "long rest", "too many", "broken", "silent"],
 )
@@ -156,7 +157,7 @@ def test_a_limit_ends_the_request_before_anything_is_asked(limits, said):
 
 def test_a_limit_that_is_reached_after_a_step_ends_the_request_as_well():
     """The step has run, but its check is not paid for any more. So nobody says that it is done."""
-    s = run(HostedStage([Says(CLICK, cost=4.99)], day=5.0, session=50))
+    s = run(HostedStage([Says(CLICK, cost=0.02)], day=0.045, session=50))
     assert s.labels == ["Bar"]
     assert s.states[-1][0] == "failed"
     assert "today" in s.said[-1]
@@ -275,3 +276,23 @@ def test_new_pictures_do_not_make_a_check_that_fails_ask_all_the_time(fault):
     assert "check" in s.said[-1] or "tell" in s.said[-1]
     assert s.is_closed
     assert len(s.service.asked) < 9
+
+
+def test_waiting_for_something_on_a_busy_screen_asks_seldom():
+    """Each look is paid for. Half an hour of a film in the background was 184 questions."""
+
+    async def main():
+        s = HostedStage(options=sparing(OPTIONS))
+        s.service.then = 'wait "the end of the download"'
+        s.session.view(m.View(s.session.epoch, m.LIVE))
+        s.show()
+        await s.say("tell me when the download is done")
+        for n in range(1800):
+            await asyncio.sleep(1)
+            s.show(b"film %d" % n)
+        await asyncio.sleep(30)
+        return s
+
+    s = run_virtual(main())
+    assert "stopped watching after 30 minutes" in s.said[-1]
+    assert 50 < len(s.service.asked) < 75

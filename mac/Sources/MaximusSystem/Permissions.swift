@@ -7,6 +7,12 @@ import MaximusKit
 @MainActor public final class SystemPermissions: PermissionAsking {
     public init() {}
 
+    /// The name of the app's file, unless the app has a name in the person's language. Someone may have renamed it.
+    public let appName: String = {
+        let name = FileManager.default.displayName(atPath: Bundle.main.bundlePath)
+        return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
+    }()
+
     public func state(_ permission: Permission) -> PermissionState {
         switch permission {
         case .screen: CGPreflightScreenCaptureAccess() ? .allowed : .notYet

@@ -24,7 +24,16 @@ def free_port():
         return one.getsockname()[1]
 
 
-async def started(tmp_path, url, key, *words, **more):
+def usual_signals():
+    """Whoever runs these tests with ``&`` has them ignore Control+C, and every program that they start."""
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+
+def as_in_the_background():
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
+async def started(tmp_path, url, key, *words, signals=usual_signals, **more):
     port = free_port()
     env = {
         "PATH": os.environ["PATH"], "HOME": str(tmp_path), "PYTHON": sys.executable, "PORT": "1", "MAXIMUS_TRY_PORT": str(port),
@@ -34,7 +43,13 @@ async def started(tmp_path, url, key, *words, **more):
     }  # fmt: skip
     pipe = asyncio.subprocess.PIPE
     process = await asyncio.create_subprocess_exec(
-        str(SCRIPT), *words, env=env, stdin=pipe, stdout=pipe, stderr=asyncio.subprocess.STDOUT
+        str(SCRIPT),
+        *words,
+        env=env,
+        stdin=pipe,
+        stdout=pipe,
+        stderr=asyncio.subprocess.STDOUT,
+        preexec_fn=signals,
     )
     process.stdin.write(key.encode() + b"\n")
     process.stdin.close()
@@ -134,6 +149,47 @@ def test_a_second_command_stops_it_and_what_was_spent_stays(tmp_path):
     assert "4.5000 are spent" in again
 
 
+def test_a_server_that_a_script_has_started_with_an_ampersand_stops_too(tmp_path):
+    service = MadeUpService(model="org/small", provider="somebody/fp4")
+    names = {"MAXIMUS_MODEL_PROVIDER": "somebody/fp4"}
+
+    async def scene():
+        async with service.running() as url:
+            server, port = await started(tmp_path, url, KEY, signals=as_in_the_background, **names)
+            try:
+                assert await healthy(port)
+                stop, _ = await started(tmp_path, url, KEY, "stop", **names)
+                said, _ = await asyncio.wait_for(stop.communicate(), 20)
+                await asyncio.wait_for(server.communicate(), 5)
+                return said.decode()
+            finally:
+                if server.returncode is None:
+                    server.kill()
+
+    assert asyncio.run(scene()) == "Stopped\n"
+    assert not (tmp_path / ".local/state/maximus/try.pid").exists()
+
+
+def test_stop_leaves_every_other_program_alone(tmp_path):
+    """Its number may belong to somebody else by now, even to another server of ours."""
+    state = tmp_path / ".local/state/maximus"
+    state.mkdir(parents=True)
+    words = [sys.executable, "-c", "import time; time.sleep(60)  # maximus_server"]
+
+    async def scene():
+        other = await asyncio.create_subprocess_exec(*words)
+        try:
+            (state / "try.pid").write_text(f"{other.pid}\nThu Jan  1 00:00:00 2026\n")
+            stop, _ = await started(tmp_path, "http://127.0.0.1:9/api/v1", KEY, "stop")
+            said, _ = await asyncio.wait_for(stop.communicate(), 20)
+            return said.decode(), other.returncode
+        finally:
+            other.kill()
+            await other.wait()
+
+    assert asyncio.run(scene()) == ("It is not running\n", None)
+
+
 @pytest.mark.parametrize(
     "keys", [b"\x03", b"\x04", KEY.encode() + b"\n"], ids=["control-c", "control-d", "a wrong key"]
 )
@@ -148,6 +204,7 @@ def test_a_key_at_the_keyboard_is_never_shown(tmp_path, keys):
     }
     child, terminal = pty.fork()
     if child == 0:
+        usual_signals()
         os.execve(str(SCRIPT), [str(SCRIPT)], env)  # noqa: S606
     said = b""
 
