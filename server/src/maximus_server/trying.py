@@ -64,8 +64,8 @@ def is_still_there(found: Target) -> str:
     if not found.label.strip():
         return "the control at that place has no name, and the screen has not changed there. Choose"
     return (
-        f"the control at that place is still called {_control(found)}. Use that name only if you mean that "
-        "control. Otherwise choose"
+        f"the control at that place is still called {_control(found)}. If you mean that control, use "
+        "exactly this name. Otherwise choose"
     )
 
 
@@ -91,8 +91,8 @@ def what_was_there(step: Step) -> str:
         return ". There is no control with a name there. Take the right one from the list of controls"
     meant = f", not {_name(step.action.target.label)}" if step.action.target is not None else ""
     return (
-        f". What is there is called {_control(step.found)}{meant}. Write the step again with that name only "
-        "if you mean that control"
+        f". What is there is called {_control(step.found)}{meant}. If you mean that control, write the step "
+        "again with exactly this name"
     )
 
 
