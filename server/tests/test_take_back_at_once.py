@@ -240,3 +240,31 @@ def test_a_no_about_something_else_leaves_the_step_wanted():
 
     ran, _ = speak("make it blue but don't delete the chart", answer)
     assert ran == [("click", True)]
+
+
+@pytest.mark.parametrize("idle", [0, 30, 4000])
+@pytest.mark.parametrize("first_ends", [0.1, 0.5, 3])
+def test_a_step_that_is_still_running_is_waited_for(idle, first_ends):
+    """The device needs a moment for its answer. Taking the other step back must not end the request."""
+
+    async def scene(s):
+        s.obey = s.drops = False
+        await asyncio.sleep(idle)
+        await s.say("open the view and add one row", final=False, gap=0.25)
+        assert len(s.actions) == 2
+        await s.say("open the view and add one row no wait", final=False, gap=0.05)
+        s.finish(s.actions[1]["id"], "cancelled")
+        await asyncio.sleep(first_ends)
+        assert s.states[-1][0] == "working"
+        s.finish(s.actions[0]["id"])
+        s.obey = True
+        await asyncio.sleep(1)
+        await s.say("open the view and add one row no wait")
+
+    def answer(call):
+        view = 'click 100 100 tab "View"'
+        return "done" if "finished" in heard(call) else "wait" if view in wrote(call) else f"{view}\n{ROW}"
+
+    s = play(scene, then=answer, first=0.05, seconds=3)
+    assert s.states[-1][0] == "done"
+    assert not any("do not know" in text for text in s.said)

@@ -21,7 +21,7 @@ class Results(Stuck):
 
     _late_timer: asyncio.TimerHandle | None = None
     _resumed: float = -1.0  #: When the person last let us go on.
-    _changed = 0.0  #: When the request last changed.
+    _changed = 0.0  #: When ``rev`` was last raised.
     _last_result = 0.0  #: Steps run one after the other, so the time of each starts again with this.
     #: Steps that the person did not change, see :meth:`_take_back`.
     _taken_back: frozenset[str] = frozenset()
@@ -90,9 +90,9 @@ class Results(Stuck):
 
     # ---- results that do not come --------------------------------------------------------------
 
-    def _change(self, title: str, *, kind: str = "changed") -> None:
-        self._changed = self._now()
-        super()._change(title, kind=kind)
+    def _raise_rev(self, kind: str, note: str, **detail: str) -> None:
+        self._changed = self._now()  # the device has to answer for each step from now on
+        super()._raise_rev(kind, note, **detail)
         self._expect_results()
 
     def _send(self, action: m.Action, frame: Frame, publish: Publish) -> None:
@@ -153,7 +153,6 @@ class Results(Stuck):
             self._cannot_tell(out)
             return
         self._taken_back = frozenset(s.id for s in out)
-        self._changed = self._now()
         names = ", ".join(s.short for s in out)
         self._raise_rev("taken_back", f"There was no news of {names} for a long time.")
 
