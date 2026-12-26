@@ -79,20 +79,21 @@ fn may_be_true(value: &Value, name: &str) -> bool {
     value.get(name).is_some_and(|v| v != &Value::Bool(false) && !v.is_null())
 }
 
-/// The other names of a control. All of them, or nothing.
-fn other_names(value: &Value) -> Option<Vec<String>> {
-    let Some(names) = value.get("names").filter(|v| !v.is_null()) else { return Some(Vec::new()) };
-    let names = names.as_array().filter(|names| names.len() <= MAX_NAMES)?;
-    names.iter().map(|name| name.as_str().map(str::to_owned)).collect()
+/// The other names of a control, and whether some of them could not be read.
+fn other_names(value: &Value) -> (Vec<String>, bool) {
+    let Some(given) = value.get("names").filter(|v| !v.is_null()) else { return (Vec::new(), false) };
+    let all = given.as_array().map(Vec::as_slice).unwrap_or_default();
+    let names: Vec<String> = all.iter().take(MAX_NAMES).filter_map(Value::as_str).map(str::to_owned).collect();
+    let is_whole = given.is_array() && names.len() == all.len();
+    (names, !is_whole)
 }
 
 impl Place {
     fn parse(value: &Value) -> Self {
         let found = value.get("found") == Some(&Value::Bool(true));
-        let names = other_names(value);
-        let has_unread_names = names.is_none();
+        let (names, has_unread_names) = other_names(value);
         let label = string(value, "label").unwrap_or_default();
-        let mut names = names.into_iter().flatten().filter(|name| !name.trim().is_empty());
+        let mut names = names.into_iter().filter(|name| !name.trim().is_empty());
         // The first of the others stands in for a missing one.
         let label = if label.trim().is_empty() { names.next().unwrap_or(label) } else { label };
         Self {

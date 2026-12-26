@@ -188,10 +188,12 @@ fn forbidden(place: &Place) -> Option<&'static str> {
 /// One of the control's own names agrees with the description. Either may say more than the other.
 fn fits(hint: &Target, place: &Place) -> bool {
     let within = |a: &[String], b: &[String]| a.iter().all(|w| b.contains(w));
+    // Signs alone are no name. A control that has nothing else is judged as unknown.
+    let is_named = place.any_name(|name| !text::words(name).is_empty());
     let agree = |wanted: &str, real: &str| {
         let (wanted, real) = (text::words(wanted), text::words(real));
-        // An empty description claims nothing. An unlabelled control is judged as unknown later on.
-        within(&wanted, &real) || within(&real, &wanted)
+        // An empty description claims nothing.
+        within(&wanted, &real) || (within(&real, &wanted) && !(real.is_empty() && is_named))
     };
     // A list of names leaves out what cannot be seen. A label that has such characters always asks before a click.
     place.any_name(|name| agree(&hint.label, name) || agree(&text::plain(&hint.label), &text::plain(name)))

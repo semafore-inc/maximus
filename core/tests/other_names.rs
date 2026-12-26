@@ -210,6 +210,8 @@ fn nothing_is_told_about_a_control_that_is_off_limits() {
         json!({"label":"Password for x","role":"AXTextField"}),
         json!({"label":"Field","role":"AXTextField","names":["Enter your password"]}),
         json!({"label":"Field","role":"AXTextField","names":["CVV"]}),
+        json!({"label":"Authentication code","role":"AXTextField"}),
+        json!({"label":"Code","role":"AXTextField","names":["Login code"]}),
         json!({"label":"Next","role":"AXButton","names":["Firewall"]}),
         json!({"label":"Next","role":"AXButton","app":"System Settings"}),
         json!({"label":"Next","role":"AXButton","own":true}),
@@ -235,6 +237,16 @@ fn any_name_of_a_control_fits() {
     assert_eq!(click("Next", button), MOVED);
     // An empty one is no name, so it fits nothing.
     assert_eq!(click("Next", json!({"label":"Search","role":"AXButton","names":[""," "]})), MOVED);
+    // Neither do signs, as in a shortcut.
+    for signs in ["⌘+", "…", "?", "★"] {
+        let bold = json!({"label":"Bold","role":"AXButton","names":[signs]});
+        assert_eq!(click("Next", bold.clone()), MOVED, "{signs}");
+        assert_eq!(click("Bold", bold), "run", "{signs}");
+        let send = json!({"label":"Send","role":"AXButton","names":[signs]});
+        assert_eq!(click("Next", send), MOVED, "{signs}");
+    }
+    // A control with nothing but signs has no name to compare, and a click on it asks.
+    assert_eq!(click("Close", json!({"label":"×","role":"AXButton"})), "ask");
 }
 
 #[test]
@@ -284,6 +296,13 @@ fn names_that_cannot_be_read_make_every_step_serious() {
         assert_eq!(click("Other", field.clone()), MOVED, "{names}");
         assert_eq!(outcome(&step(json!({"kind":"key","keys":["a"]}), "", &field).1), "ask", "{names}");
         assert_eq!(outcome(&step(json!({"kind":"scroll","dy":3}), "", &field).1), "ask", "{names}");
+    }
+    // What can be read of them still counts.
+    let mut many = vec![json!("Find"); 60];
+    many[40] = json!("Enter your password");
+    for names in [json!(["Password", 5]), json!([null, "Password"]), Value::from(many)] {
+        let field = json!({"label":"Code","role":"AXTextField","names":names});
+        assert_eq!(typing("Code", field), "refused secure_field", "{names}");
     }
     let huge = json!({"label":"Search","role":"AXLink","names":["a".repeat(8_001)]});
     assert_eq!(click("Search", huge), "refused label_too_long");
