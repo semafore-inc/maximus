@@ -306,7 +306,6 @@ final class FakeMac: @unchecked Sendable {
         watcher.stop()
     }
 
-    @Test func theLiveModeNeedsThePersonsSetting() {
-        #expect(throws: LiveError.notTurnedOn) { try Live(settings: AppSettings(), keyboard: OwnKeyboard()) }
-    }
+    /// The real screen, microphone and input stop at once if a test makes them by mistake.
+    @Test func aTestIsRecognised() { #expect(Live.isTest) }
 }

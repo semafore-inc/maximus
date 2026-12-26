@@ -91,7 +91,7 @@ finish_unsigned() {
   It never updates itself, and macOS may ask for its permissions again after every new build.
 
 TEXT
-  has_connection "$work/Maximus.app" || echo "  It was built without MAXIMUS_CLIENT, so it cannot connect to a server and only has the practice window.
+  has_connection "$work/Maximus.app" || echo "  It was built without MAXIMUS_CLIENT, so it cannot connect to a server and does nothing for people.
 "
 }
 

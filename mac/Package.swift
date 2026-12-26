@@ -2,7 +2,7 @@
 import Foundation
 import PackageDescription
 
-// The Rust safety core decides everything, also in the practice window and the tests, so nothing is built without it.
+// The Rust safety core decides everything, also in the tests, so nothing is built without it.
 let coreFolder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent(".core").path
 guard FileManager.default.fileExists(atPath: coreFolder + "/libmaximus_core.a") else {
     fatalError("The Rust safety core is missing. Run scripts/build-core.sh first. See mac/README.md.")
@@ -46,16 +46,14 @@ let package = Package(
             dependencies: ["MaximusKit", "CMaximusCore"],
             linkerSettings: [.unsafeFlags(["-L\(coreFolder)"]), .linkedLibrary("maximus_core")]
         ),
-        // Real screen, microphone, Accessibility and input. Only the app itself uses it: the practice window and the
-        // windows' code must never depend on it.
+        // Real screen, microphone, Accessibility and input. Only the app itself uses it: the windows' code and
+        // the made-up computer of the tests must never depend on it.
         .target(name: "MaximusSystem", dependencies: ["MaximusKit", "MaximusRustCore"]),
         // The connection to a server: its address, its token, what waits and what is dropped. It names no client library.
         .target(name: "MaximusLink", dependencies: ["MaximusKit"]),
         // Signing in to a hosted Maximus: the key of this Mac, the sign-in window, a grant for each session.
         .target(name: "MaximusSignIn", dependencies: ["MaximusKit", "MaximusLink"]),
-        // The practice window's world, the script and the fakes.
-        .target(name: "MaximusDemo", dependencies: ["MaximusKit", "MaximusRustCore"]),
-        .target(name: "MaximusUI", dependencies: ["MaximusKit", "MaximusLink", "MaximusSignIn", "MaximusRustCore", "MaximusDemo"]),
+        .target(name: "MaximusUI", dependencies: ["MaximusKit", "MaximusLink", "MaximusSignIn"]),
         // The guided setup. It asks for permissions only through what the app gives it, so tests use fakes.
         .target(name: "MaximusSetup", dependencies: ["MaximusKit", "MaximusSignIn"]),
         // The only code that names Sparkle.
@@ -63,9 +61,11 @@ let package = Package(
         .executableTarget(
             name: "MaximusApp",
             dependencies: [
-                "MaximusKit", "MaximusSystem", "MaximusLink", "MaximusSignIn", "MaximusDemo", "MaximusUI", "MaximusSetup", "MaximusUpdate",
+                "MaximusKit", "MaximusSystem", "MaximusLink", "MaximusSignIn", "MaximusUI", "MaximusSetup", "MaximusUpdate",
             ] + (hasClient ? ["MaximusSemafore"] : []),
             swiftSettings: hasClient ? [.define("HAS_CLIENT")] : []),
+        // For the tests alone: a made-up computer, and a script that plays the server. Nothing that the app is made of may depend on it.
+        .target(name: "MaximusDemo", dependencies: ["MaximusKit", "MaximusRustCore"], path: "Tests/MaximusDemo"),
         .testTarget(name: "MaximusKitTests", dependencies: ["MaximusKit", "MaximusDemo", "MaximusRustCore"]),
         .testTarget(name: "MaximusRustCoreTests", dependencies: ["MaximusRustCore"]),
         .testTarget(name: "MaximusSystemTests", dependencies: ["MaximusSystem", "MaximusDemo"]),
@@ -80,7 +80,7 @@ let package = Package(
         .testTarget(name: "MaximusUpdateTests", dependencies: ["MaximusUpdate"]),
         .testTarget(
             name: "MaximusAppTests",
-            dependencies: ["MaximusApp", "MaximusSetup", "MaximusLink", "MaximusSignIn", "MaximusRustCore"] + (hasClient ? ["MaximusSemafore"] : []),
+            dependencies: ["MaximusApp", "MaximusSetup", "MaximusLink", "MaximusSignIn", "MaximusDemo", "MaximusRustCore"] + (hasClient ? ["MaximusSemafore"] : []),
             swiftSettings: hasClient ? [.define("HAS_CLIENT")] : []),
     ] + clientTargets,
     swiftLanguageModes: [.v6]

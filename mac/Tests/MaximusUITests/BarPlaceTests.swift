@@ -73,7 +73,7 @@ import Testing
         #expect(aim([], 1) && bar.panel.frame == home)
         #expect(!aim([point(below)], 2) && bar.panel.frame == home, "another display")
         _ = aim([point(below)], 1)
-        model.useThisComputer(false)
+        model.choose(.notChosen)
         #expect(bar.panel.frame.midX == home.midX, "nothing is left to make way for")
         #expect(!bar.panel.isVisible && link.pictures == 0)
     }

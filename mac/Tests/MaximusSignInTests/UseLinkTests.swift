@@ -184,15 +184,43 @@ private final class Door: ServerEntry {
         #expect(inner.disconnects == 1)
     }
 
-    /// Or a forgotten microphone would use up the day.
-    @Test func aForgottenMicrophoneIsTurnedOff() {
+    /// A microphone that is only on uses up nothing: the connection ends, and until the next word all sound stays here.
+    @Test func aMicrophoneThatHearsNothingKeepsNoConnection() {
         session.connect()
         session.setMicrophone(on: true)
         inner.comeUp()
         #expect(session.words.state == "Listening")
         pass(seconds: 301)
         #expect(inner.connects == 1 && inner.disconnects == 1 && session.linkState == .resting)
-        #expect(session.microphone == .off && session.problem?.contains("microphone") == true)
+        #expect(session.microphone == .on && microphone.isOn && session.problem == nil)
+        for _ in 0..<100 { microphone.hear([Float](repeating: 0, count: 16_000)) }
+        pass(seconds: 3600)
+        #expect(inner.connects == 1 && inner.samples == 0)
+    }
+
+    @Test func itListensFromTheStartAndTheFirstWordConnects() {
+        session.connect()
+        session.listen()
+        #expect(session.microphone == .on && microphone.isOn && inner.connects == 0, "being on asks for nothing")
+        microphone.hear([Float](repeating: 0, count: 20_000))
+        #expect(inner.connects == 0)
+        microphone.hear(FakeMicrophone.hum(16_000))
+        #expect(inner.connects == 1 && inner.samples == 0)
+        inner.comeUp()
+        #expect(inner.samples >= 16_000, "and nothing of it is lost")
+        #expect(session.microphone == .on && session.problem == nil)
+    }
+
+    /// More words than are kept. Half a sentence is worse than none.
+    @Test func whenTheConnectionTakesTooLongItAsksToSayItAgain() {
+        session.connect()
+        session.listen()
+        microphone.hear([Float](repeating: 0, count: 20_000))
+        for _ in 0..<10 { microphone.hear(FakeMicrophone.hum(16_000)) }
+        inner.comeUp()
+        inner.onEvent?(.ready(["v": 1, "epoch": 1]))
+        #expect(inner.samples == 0 && inner.connects == 1)
+        #expect(session.problem == "Maximus is connected now. Please say that again." && session.microphone == .on)
     }
 
     @Test(arguments: [true, false]) func aLockedScreenEndsItAtOnce(_ isLive: Bool) {
@@ -205,22 +233,22 @@ private final class Door: ServerEntry {
         session.setMicrophone(on: true)
         session.screen(isAway: true)
         #expect(inner.connects == 1 && inner.disconnects == 1 && session.linkState == .resting)
-        #expect(session.microphone == .off && !session.isCapturing && session.problem?.contains("locked") == true)
+        #expect(session.microphone == .resting && !microphoneIsOn(test) && !session.isCapturing && session.problem?.contains("locked") == true)
         session.getReady()
         test.pass(seconds: 1000)
         #expect(inner.connects == 1)
         session.screen(isAway: false)
         #expect(inner.connects == (isLive ? 2 : 1))
+        #expect(session.microphone == .on && microphoneIsOn(test), "it comes back by itself")
     }
+    private func microphoneIsOn(_ test: UseLinkTests) -> Bool { test.microphone.isOn }
 
-    /// The same words as with a server that stays connected.
-    @Test func aLockSaysWhyTheMicrophoneIsOff() {
+    @Test func aLockWithoutWorkSaysNothing() {
         session.connect()
         session.setMicrophone(on: true)
         inner.comeUp()
         session.screen(isAway: true)
-        #expect(session.microphone == .off)
-        #expect(session.problem == "The screen was locked or went to sleep, so the microphone is off. Press Talk to go on.")
+        #expect(session.microphone == .resting && session.problem == nil)
     }
 
     /// What ended while the screen was locked is told on the next connection, and nothing goes to one that is ending.
@@ -565,8 +593,20 @@ private final class Door: ServerEntry {
         pass(seconds: 20)
         inner.comeUp()
         #expect(session.problem == "Maximus is ready now. Please ask again.")
-        session.setMicrophone(on: true)
-        #expect(session.microphone == .on)
+        inner.onEvent?(.ready(["v": 1, "epoch": 1]))
+        #expect(session.microphone == .on, "it comes back by itself")
+    }
+
+    /// Nobody asked for anything, so there is nothing to ask again.
+    @Test func aMicrophoneThatCameByItselfIsNoRequest() {
+        session.connect()
+        session.listen()
+        session.getReady()
+        inner.wait(.starting(minutes: 2))
+        #expect(session.microphone == .off)
+        inner.comeUp()
+        inner.onEvent?(.ready(["v": 1, "epoch": 1]))
+        #expect(session.problem == nil && session.microphone == .on)
     }
 
     @Test(arguments: [false, true]) func aLockedScreenEndsTheWait(_ isLive: Bool) {

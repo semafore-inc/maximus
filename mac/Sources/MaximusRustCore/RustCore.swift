@@ -4,7 +4,7 @@ import MaximusKit
 
 /// The Rust core from `core/`, through the C interface in the contract.
 ///
-/// The practice window and the tests use it too, so it gives no way to real input. Only `Live` can do that.
+/// The tests use it too, so it gives no way to real input. Only `Live` can do that.
 public final class RustCore: Core {
     private let handle: OpaquePointer?
 

@@ -3,7 +3,7 @@ import Foundation
 public enum MicrophoneState: Sendable, Equatable {
     case off
     case on
-    /// Resting while a password field has the focus.
+    /// Resting while a password field has the focus, and while the screen is locked or asleep. Comes back by itself.
     case resting
     case blocked(String)
 

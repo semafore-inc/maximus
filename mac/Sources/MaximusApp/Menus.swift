@@ -50,7 +50,6 @@ import MaximusUI
             menu(
                 "Window",
                 [
-                    item("Practice window", #selector(AppDelegate.openPractice), "1", target),
                     item("Close", #selector(NSWindow.performClose(_:)), "w"),
                 ]),
         ].forEach(main.addItem)
@@ -69,7 +68,7 @@ import MaximusUI
         for (title, action) in [
             ("Show or minimise the bar", #selector(AppDelegate.toggleBar)), ("Stop", #selector(AppDelegate.stopTask)),
             ("Pause or continue sending the screen", #selector(AppDelegate.pauseScreen)),
-            ("Practice window", #selector(AppDelegate.openPractice)), ("Settings...", #selector(AppDelegate.openSettings)),
+            ("Settings...", #selector(AppDelegate.openSettings)),
             ("Set up again...", #selector(AppDelegate.openSetup)),
         ] {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
