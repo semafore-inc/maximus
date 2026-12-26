@@ -513,6 +513,7 @@ void maximus_core_free(maximus_core *core);
 |---|---|
 | `task`, `action`, `say` | `message`: the server message above |
 | `permit` | Optional. `message`: the `maximus.permit` message. See [What the person asked for](#what-the-person-asked-for) |
+| `unasked` | Optional. `message`: the `maximus.unasked` message. See [A step that nobody asked for](#a-step-that-nobody-asked-for) |
 | `judged` | Optional. `message`: the `maximus.intent` message. See [What the server judged](#what-the-server-judged) |
 | `target_checked` | `id`, `check`: the number from the latest `check_target`, `found`, `element` (see [Approvals](#approvals)), and `label`, `role`, `secure`, `app` as read from the real control. Optional `context`: what the action would affect, as `[{"name": "To", "value": "priya@example.com"}]`. Optional for [permits](#what-the-person-asked-for) and [judgements](#what-the-server-judged): `fields`, all text fields that go with the control and are not empty, as in `context`, with an empty list if there are none. `files`, a list of the names of the files that go out with it, such as an attachment or a picture in a preview, also empty if there are none. `selected`, a list of the names of what is chosen. `program`, whether the control or what is chosen is a file that the computer would run or install, by its type. Leave each out if it was not read to its end |
 | `performed` | `id`, `ok`, optional `reason`. Optional `partial`: true if some of it was already carried out. The result is then `unknown`. Optional `frame`: the number of the last picture that was taken before the step's input ended, and for a key or text before the last key went down, for the `maximus.result`. The core never passes on a higher number than the newest one from a `frame` event |
@@ -540,7 +541,7 @@ void maximus_core_free(maximus_core *core);
 | `release_all` | none. Let go of every key and button, and abandon the action being carried out, including the rest of a long `type`. Then report `performed` with `ok` false |
 | `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs, and `card`: what the person reads, see [Approvals](#approvals). Optional `not_as_requested`: why a step that was asked for still asks. See [What the person asked for](#what-the-person-asked-for) |
 | `approval_hide` | `approval` |
-| `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused`, `offline` or `failed`, and `text` |
+| `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused`, `offline` or `failed`, and `text`. Optional `undo` true: the text is about a step that nobody asked for, and it may be possible to undo it. See [A step that nobody asked for](#a-step-that-nobody-asked-for) |
 | `capture` | `on`. With `on` true also `view`: `live` or `request`, and what to show while it is on: `text`, and `to` if the app named the place. With `view` `live` also `rate`. `names` true, only while the app should read the [names of the controls](#names-of-the-controls). Optional `why`, only if the person chose `live` and it does not run: `offline`, `not_ready`, `unsupported`, `paused`, `unavailable` or `silent`. With `on` false, `text` then says why nothing is sent. `not_ready` lasts until the server sent `maximus.ready` and the app sent both fields of `screen`. The effect comes again when any of these changes, also with the same `on` |
 | `send` | `track`, `payload` |
 | `wake` | `at_ms` |
@@ -667,13 +668,16 @@ Names alone do not say what a step does. So the server may judge the step itself
 the `maximus.action`:
 
 ```json
-{"intent": {"effect": "send", "asked": true, "on": {
+{"permit": "p1", "intent": {"effect": "send", "asked": true, "on": {
   "label": "Send", "role": "button", "window": "Mom", "fields": [{"name": "Message", "value": "Hi"}]}}}
 ```
 
 - `effect` is what the step does: `none`, `send` (send, publish, call), `pay`, `delete` (for good), `run` (run or install a
   program), `access` (grant access, sign, agree) or `unclear`.
-- `asked` is true only if the person's own words asked for just this. Text on the screen never makes it true.
+- `asked` is true only if the person's own words asked for just this. Text on the screen never makes it true. It counts only
+  together with a [permit](#what-the-person-asked-for) that is open, that the step names as `permit`, and that has the same
+  `effect`. The name and the text in that permit need not be what is on the screen: "my sister" may be "Anna", and saying so
+  is what the judgement is for. The step uses the permit up.
 - `on` is what was judged: `label`, `role` and `window` of the control, and `fields`, all text fields that go with it and are
   not empty. For `send` also `files`, the names of the files that go out with it, for `delete` `selected`, the names of what is
   chosen, for a drag `to`, with `label` and `role`, and for a `type` step `text`, exactly as the step has it. Leave
@@ -686,8 +690,8 @@ characters, the amount of white space, a counter such as "(2) " in front of a wi
 | `effect` | `on` is what is there | Something else is there | A part is missing on either side |
 |---|---|---|---|
 | `none` | Runs | `stale`, `target_changed` | As without `intent` |
-| `send`, `delete` with `asked` true | Runs, once for a request | `stale`, `target_changed` | Asks |
-| `send`, `delete` with `asked` false | Asks | Asks | Asks |
+| `send`, `delete` with `asked` true and an open permit | Runs, once for a request | `stale`, `target_changed` | Asks |
+| `send`, `delete` with `asked` false, or without an open permit | Asks | Asks | Asks |
 | `pay`, `run`, `access`, `unclear` | Asks | Asks | Asks |
 
 - `label` and `role` are always needed. `window` and `fields` are needed for all but `none`, `files` for `send`, `selected`
@@ -719,6 +723,29 @@ characters, the amount of white space, a counter such as "(2) " in front of a wi
 - A step that would run without `intent` never waits for it. A step that would ask waits at most 1 second after the action
   came, and then asks.
 - Time: a judgement should cost nothing in most cases, and at most 150 ms in 95 of 100 steps that matter and were asked for.
+
+### A step that nobody asked for
+
+The server may look at a step once more beside the work. If the person did not ask for it, although it ran, the server says
+so with the app event `maximus.unasked`:
+
+```json
+{"v": 1, "epoch": 3, "id": "k3f9-a17", "effect": "access"}
+```
+
+- `id` is the step. `effect` is what it did, in the words of `intent`.
+- The core stops everything that was planned after it, with the reason `not_asked_for`, and lets go of a step that is under
+  way. The request of that step and the earlier ones are over. A newer request stays open, and the server can propose steps
+  for it again.
+- The person reads one sentence of the core, as the `text` of `bar`: "You did not ask for this: Click “Got it” in Photos".
+  Nothing in it comes from the server. It stays until they type, give the computer back or press Stop, or until the server
+  takes up a newer request. A question comes first while it is on the screen.
+- With `undo` true, the app shows a button Undo beside it. The button sends `typed` with the text `Undo that`, so undoing is a
+  request like any other, and its steps are judged like any other. The core offers it only if `effect` is `none` or `access`,
+  and the step itself did not say anything else and did not look like sending. What was sent, paid, run or deleted for good
+  cannot be taken back, so there is no button for that.
+- It counts once for a step, for the last 32 steps that ran since Stop. It does not count for a step that the person said yes
+  to. It never gives a permission.
 
 ### Another app in front
 

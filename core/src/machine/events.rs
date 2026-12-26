@@ -15,7 +15,7 @@ use crate::text::shortened;
 const MAX_TITLE: usize = 200;
 const MAX_REPLY: usize = 2_000;
 
-const EVENTS: [&str; 24] = [
+const EVENTS: [&str; 25] = [
     "stop",
     "escape",
     "user_input",
@@ -28,6 +28,7 @@ const EVENTS: [&str; 24] = [
     "say",
     "judged",
     "permit",
+    "unasked",
     "target_checked",
     "performed",
     "frame",
@@ -76,6 +77,7 @@ impl Core {
             "say" => self.say_message(message),
             "judged" => self.judged_message(message),
             "permit" => self.permit_message(message),
+            "unasked" => self.unasked_message(message),
             "target_checked" => self.target_checked(event),
             "performed" => self.performed(event),
             "frame" => self.frame(event),
@@ -91,6 +93,7 @@ impl Core {
             "pointer" => self.pointer = pointer(event, self.now),
             "clear_memory" => {
                 self.pointer = None;
+                self.unasked.forget();
                 self.names_of_controls.forget_pictures();
                 self.control("clear_memory");
             }
@@ -110,6 +113,7 @@ impl Core {
         self.cancel_waiting("stopped");
         self.judged.clear();
         self.permits.clear();
+        self.unasked.forget();
         self.has_a_past = false;
         self.epoch = self.epoch.saturating_add(1);
         self.asks.settle_all();
@@ -145,6 +149,7 @@ impl Core {
         self.permits.clear();
         if on_purpose {
             self.denied.clear();
+            self.unasked.hide();
         }
         if self.names_used_up() {
             // The app may have put something else in the place of this notice.
@@ -457,6 +462,7 @@ impl Core {
     /// The server took up this request. Whoever said no before they made it may have changed their mind since.
     fn answered(&mut self, ask: u64) {
         self.asks.answer(ask);
+        self.unasked.hide_for(ask);
         self.denied.retain(|(newest, _)| *newest >= ask);
     }
 
@@ -533,7 +539,7 @@ impl Core {
         }
     }
 
-    fn finish_up_to(&mut self, ask: u64) {
+    pub(super) fn finish_up_to(&mut self, ask: u64) {
         if let Some(task) = self.task.as_mut().filter(|t| self.asks.is_covered(Some(t.ask), ask)) {
             task.state = TaskState::Finished;
         }
@@ -588,6 +594,7 @@ impl Core {
         }
         if self.task.as_ref().is_some_and(|t| t.name == task) {
             self.reply = shortened(reply, MAX_REPLY);
+            self.answer_hides_the_notice();
             // The same answer can come twice, and is then shown twice.
             self.shown_bar = None;
         }

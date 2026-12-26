@@ -38,7 +38,16 @@ fn outcome(effects: &[Value]) -> String {
     }
 }
 
+/// A step with the permit "" gets an open one of its own, whose name is nowhere on the screen.
 fn step(app: &mut App, id: &str, action: Value, seen: Value) -> String {
+    let own = format!("for {id}");
+    let action = if action["permit"] == "" {
+        let epoch = action["epoch"].as_u64().unwrap_or(1);
+        permit(app, &own, json!({"epoch":epoch,"to":format!("Somebody {id}"),"text":null}));
+        merged(action, &json!({ "permit": own }))
+    } else {
+        action
+    };
     app.act(id, action);
     outcome(&app.seen(id, "", seen))
 }
@@ -458,7 +467,8 @@ fn typed_words_alone_do_not_free_a_message() {
     app.answer(&card, false);
     app.typed("don't send mom hi");
     app.task(1, 1, "working");
-    assert_eq!(step(&mut app, "a", judged("", json!({})), chat()), "ask");
+    permit(&mut app, "p2", json!({"text":null}));
+    assert_eq!(step(&mut app, "a", judged("p2", json!({})), chat()), "ask");
 }
 
 /// How a card goes away without an answer, and the number of the request and version after that.
@@ -466,7 +476,7 @@ fn withdrawn(app: &mut App, how: &str) -> Value {
     match how {
         "stop" => {
             app.event("stop");
-            app.typed("please");
+            app.typed("please tell somebody a");
             app.send(json!({"event":"task","message":
                 {"v":1,"epoch":2,"task":"u","rev":1,"ask":app.ask,"state":"working","title":"Chart"}}));
             json!({"epoch":2,"task":"u"})
@@ -532,9 +542,10 @@ fn nothing_from_before_a_restart_goes_out_by_itself() {
             app.send(json!({"event":"ready","message":{"v":1,"epoch":1,"resumed":resumed}}));
             app.typed("send mom hi");
             app.task(1, 1, "working");
-            permit(&mut app, "p1", json!({}));
+            // Without its text, it does not fit by itself.
+            permit(&mut app, "p1", if with_a_permit { json!({}) } else { json!({"text":null}) });
             app.send(json!({"event":"frame","frame":1,"display":1}));
-            let action = if with_a_permit { sends() } else { judged("", json!({})) };
+            let action = if with_a_permit { sends() } else { judged("p1", json!({})) };
             assert_eq!(step(&mut app, "a", action, chat()), then, "{resumed} {with_a_permit}");
         }
     }
@@ -580,7 +591,8 @@ fn a_card_that_went_away_by_itself_counts_as_a_no() {
         let mut app = spoken();
         // It asks because the field still holds something else.
         let empty = json!({"files":null});
-        app.act("card", judged("", json!({})));
+        permit(&mut app, "p1", json!({"text":null}));
+        app.act("card", judged("p1", json!({})));
         assert_eq!(outcome(&app.seen("card", "", merged(chat(), &empty))), "ask");
         let ended = outcome(&looks_again(&mut app, &merged(chat(), &changed)));
         assert_eq!(ended, reason);

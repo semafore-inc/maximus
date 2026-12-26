@@ -194,32 +194,35 @@ impl Core {
     pub(super) fn refresh(&mut self) {
         let bar = self.bar();
         if self.shown_bar.as_ref() != Some(&bar) {
-            self.out.push(effect::bar(bar.0, &bar.1));
+            self.out.push(effect::bar(bar.0, &bar.1, bar.2));
             self.shown_bar = Some(bar);
         }
         self.refresh_pictures();
         self.schedule();
     }
 
-    fn bar(&self) -> (BarState, String) {
+    fn bar(&self) -> (BarState, String, bool) {
         if !self.online {
-            return (BarState::Offline, "Connection lost. Nothing is running".to_owned());
+            return (BarState::Offline, "Connection lost. Nothing is running".to_owned(), false);
         }
         if let Some(approval) = self.question() {
-            return (BarState::Review, approval.summary.clone());
+            return (BarState::Review, approval.summary.clone(), false);
         }
         if self.last_input.is_some() && self.has_work() {
-            return (BarState::Paused, "You took over".to_owned());
+            return (BarState::Paused, "You took over".to_owned(), false);
         }
         // What the server hears changes the bar only, and only as long as the person wants an answer to it.
         let heard = self.heard.as_ref().filter(|(ask, _)| self.asks.is_unsettled(Some(*ask)));
         let task = self.task.as_ref().filter(|t| t.state != TaskState::Finished).map_or("", |t| t.title.as_str());
         let title = heard.map(|(_, title)| title.as_str()).filter(|title| !title.is_empty());
+        let is_broken = self.names_used_up() || self.unreachable || self.ask_again;
+        let notice = self.unasked.shown().filter(|_| !is_broken);
         let text = match () {
             () if self.names_used_up() => RESTART,
             () if self.unreachable && self.ask_again => UNREACHABLE_ASK_AGAIN,
             () if self.unreachable => UNREACHABLE,
             () if self.ask_again => ASK_AGAIN,
+            () if notice.is_some() => notice.map_or("", |(text, _)| text),
             () if title.is_some() => title.unwrap_or_default(),
             () if self.reply.is_empty() => task,
             () => &self.reply,
@@ -231,7 +234,7 @@ impl Core {
             () if self.asks.is_speaking() => BarState::Listening,
             () => BarState::Idle,
         };
-        (state, text.to_owned())
+        (state, text.to_owned(), notice.is_some_and(|(_, may_undo)| may_undo))
     }
 
     fn schedule(&mut self) {

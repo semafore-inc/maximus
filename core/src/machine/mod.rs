@@ -13,6 +13,7 @@ mod names;
 mod own_text;
 mod report;
 mod sent;
+mod unasked;
 mod wishes;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -216,6 +217,7 @@ pub struct Core {
     live: Live,
     names_of_controls: Names,
     wishes: Wishes,
+    unasked: unasked::Unasked,
     last_input: Option<u64>,
     takeover_sent: bool,
     last_escape: Option<u64>,
@@ -223,7 +225,8 @@ pub struct Core {
     unsent: VecDeque<Value>,
     /// Actions that ended while the connection was down.
     ended_offline: VecDeque<String>,
-    shown_bar: Option<(BarState, String)>,
+    /// The state, the text, and whether to offer to undo the last step.
+    shown_bar: Option<(BarState, String, bool)>,
     shown_pictures: Pictures,
     /// What the server on this connection was told about the pictures.
     told_view: Option<Option<View>>,
@@ -291,6 +294,7 @@ impl Core {
             live: Live::default(),
             names_of_controls: Names::default(),
             wishes: Wishes::new(&given),
+            unasked: unasked::Unasked::default(),
             last_input: None,
             takeover_sent: false,
             last_escape: None,

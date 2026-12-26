@@ -158,7 +158,7 @@ impl Core {
         // Only a permit for just this says which words asked for it.
         let from = permit.filter(|permit| permit.covers(&item.action, &seen)).map(|permit| permit.from);
         let decision = match (judged, item.action.effect) {
-            (Some(intent), _) => intent.decide(&item.action, &seen),
+            (Some(intent), _) => intent.decide(permit, &item.action, &seen),
             (None, Some(effect)) => permit::decide(effect, permit, &item.action, &seen),
             (None, None) => Decision::AsBefore,
         };
@@ -318,6 +318,7 @@ impl Core {
         self.out.push(effect::perform(&item.action, seen));
         let is_serious = level == Level::Consequential;
         let settles = is_serious && may_send(&item.action, &seen.at);
+        self.unasked.runs(&item, seen, settles);
         if may_be_sent_later(seen) && !settles {
             match &item.action.kind {
                 Kind::Type { text, .. } => self.own_text.add_text(text, seen),

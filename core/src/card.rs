@@ -128,7 +128,7 @@ fn readable(text: &str) -> String {
 }
 
 /// The names in it are as [`readable`] as those on the rest of the card.
-fn without_marks(seen: &Observed) -> Observed {
+pub(crate) fn without_marks(seen: &Observed) -> Observed {
     let clean =
         |text: &str| text.chars().filter(|c| turns_round(*c) || !plain(&c.to_string()).is_empty()).collect::<String>();
     let mut seen = Observed { context: None, around: None, ..seen.clone() };

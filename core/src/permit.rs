@@ -73,7 +73,7 @@ impl Permit {
         name
     }
 
-    fn effect(&self) -> Effect {
+    pub(crate) fn effect(&self) -> Effect {
         match self.what {
             Wish::Send { .. } => Effect::Send,
             Wish::Delete { .. } => Effect::Delete,

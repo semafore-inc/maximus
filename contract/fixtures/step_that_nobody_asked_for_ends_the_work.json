@@ -63,7 +63,7 @@
     "label": "Got it",
     "role": "AXButton",
     "secure": false,
-    "app": "Settings",
+    "app": "Photos",
     "window": "What’s new",
     "element": "e1"
    },
@@ -135,7 +135,7 @@
     {
      "effect": "bar",
      "state": "idle",
-     "text": "You did not ask for this: Click “Got it” in Settings",
+     "text": "You did not ask for this: Click “Got it” in Photos",
      "undo": true
     }
    ],

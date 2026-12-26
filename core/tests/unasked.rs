@@ -6,7 +6,7 @@ mod common;
 use common::{App, find, has, merged, results};
 use serde_json::{Value, json};
 
-const SENTENCE: &str = "You did not ask for this: Click “Got it” in Settings";
+const SENTENCE: &str = "You did not ask for this: Click “Got it” in Photos";
 
 fn unasked(app: &mut App, id: &str, extra: Value) -> Vec<Value> {
     let base = json!({"v":1,"epoch":1,"id":id,"effect":"access"});
@@ -17,7 +17,7 @@ fn unasked(app: &mut App, id: &str, extra: Value) -> Vec<Value> {
 fn after(action: Value) -> App {
     let mut app = App::working();
     app.act("a", action);
-    assert!(has(&app.seen("a", "Got it", json!({"app":"Settings"})), "perform"));
+    assert!(has(&app.seen("a", "Got it", json!({"app":"Photos"})), "perform"));
     app.done("a");
     app
 }
@@ -96,12 +96,11 @@ fn it_counts_once_and_only_for_a_step_that_ran() {
 fn what_the_person_agreed_to_stands() {
     let mut app = App::working();
     let shown = common::asking(&mut app);
-    let id = "a";
     app.answer(&shown, true);
-    let effects = app.seen(id, "Send", json!({}));
+    let effects = app.seen("a", "Send", json!({"app":"Mail"}));
     assert!(has(&effects, "perform"), "{effects:?}");
-    app.done(id);
-    assert!(unasked(&mut app, id, json!({})).is_empty());
+    app.done("a");
+    assert!(unasked(&mut app, "a", json!({})).is_empty());
 }
 
 #[test]
