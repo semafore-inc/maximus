@@ -72,6 +72,23 @@ def test_side_talk_is_ignored_however_fast_it_is(run, word_ms, pause):
     assert here.mac.state["color"] == "Green"
 
 
+@pytest.mark.parametrize("pause", [0.0, 0.15, 0.3, 0.45])
+@pytest.mark.parametrize("word_ms", [80, 110, 150, 200, 260])
+def test_a_second_wish_during_long_typing_does_not_repeat_the_text(run, word_ms, pause):
+    """The model sees the message half written, and plans the rest of it behind the new step."""
+
+    async def story(s):
+        s.person.type("tell her I will be there on friday")
+        await s.until(lambda: any(touch("Message", "type")(e) for e in s.trace))
+        await asyncio.sleep(pause)
+        await s.person.say("and turn it red please", word_ms=word_ms)
+        await s.finished(20)
+
+    here = run(story, pace=SLOW_HANDS)
+    assert here.mac.state["body"] == FRIDAY
+    assert here.mac.state["color"] == "Red"
+
+
 @every_kind
 def test_background_speech_while_a_question_shows(run, talk):
     async def story(s):
