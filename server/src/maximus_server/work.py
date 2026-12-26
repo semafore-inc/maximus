@@ -18,7 +18,7 @@ from .rules import may_limit, needs_finished_speech
 from .runtime import Publish
 from .seeing import Frame
 from .state import Turn
-from .tasks import Step, describe, ends_with, same_place
+from .tasks import Step, describe, ends_with, moves_on, same_place
 from .tidying import Tidier
 from .trying import AIMS, but_first
 
@@ -177,7 +177,7 @@ class Worker(Tidier):
             return True
         several = action.kind in ("key", "scroll")
         twice = not several and any(same_place(action, wrote) for wrote in turn.wrote)
-        if twice and (action.kind != "click" or same_place(action, turn.wrote[-1])):
+        if twice and not self._is_next(action, turn.wrote[-1]):
             turn.twice += 1
             self._briefing.note(
                 f"not sent: {describe(action)} was twice in one answer, and nothing after it was sent. Look "
@@ -210,6 +210,17 @@ class Worker(Tidier):
             self._wait_for_effect(action, until, turn)
             return True
         return self._needs_a_look(action, done, turn, moved)
+
+    @staticmethod
+    def _is_next(action: m.Action, before: m.Action) -> bool:
+        """Whether a step that was in the same answer already is a new one because of the step ``before`` it.
+
+        A click is, after anything else. A text is after a key such as Tab, as in the cells of a table. Return
+        may have sent the text, so it does not count here.
+        """
+        if action.kind == "type":
+            return before.keys is not None and moves_on(before)
+        return action.kind == "click" and not same_place(action, before)
 
     def _pause(self, question: str, publish: Publish) -> None:
         """Nothing is asked of the model or sent until the person has answered."""
