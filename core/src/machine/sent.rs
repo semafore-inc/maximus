@@ -16,21 +16,39 @@ const MAX_MESSAGES: usize = 1_000;
 /// Longer ones never go out without a question.
 const LONGEST_TEXT: usize = 20_000;
 
+/// How it ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    /// It went out, and the person was not asked.
+    Unasked,
+    /// The person said yes to a card with it.
+    Yes,
+    /// They said no, or the card was taken away before they said anything.
+    No,
+}
+
+/// Something that would go out or go away.
 #[derive(Clone, Debug)]
-struct Message {
-    /// The newest request at that time.
-    ask: u64,
-    /// Whom it went to. Nothing if the core cannot tell, and then it may be anybody.
-    to: Option<String>,
-    /// The person was not asked.
-    is_unasked: bool,
+pub(super) struct Message {
+    /// What says whom it is for: the window, and the name in the permit. Empty if the core cannot tell.
+    to: Vec<String>,
+    /// The names of the fields. One of them may say whom it is for, or only "Message".
+    fields: Vec<String>,
     /// All texts that may be the message.
     texts: Vec<String>,
 }
 
+#[derive(Clone, Debug)]
+struct Past {
+    /// The newest request at that time.
+    ask: u64,
+    end: End,
+    message: Message,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Sent {
-    messages: VecDeque<Message>,
+    messages: VecDeque<Past>,
 }
 
 /// The same for words that differ only in signs, capital letters or white space.
@@ -40,59 +58,88 @@ fn hash(given: &str) -> String {
     Sha256::digest(content.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Everything on a card that may be a message, or a name of what goes away.
-pub(super) fn on_a_card(action: &Action, seen: &Observed) -> Vec<String> {
-    let listed = seen.context.iter().chain(&seen.around).flatten().map(|(_, value)| value);
-    let goes = intent::what_goes(action, seen);
-    goes.iter()
-        .chain(&seen.value)
-        .chain(listed)
-        .filter(|text| !text.trim().is_empty() && text.chars().count() <= LONGEST_TEXT)
-        .map(|text| hash(text))
-        .collect()
+fn hashed<'a>(all: impl Iterator<Item = &'a String>) -> Vec<String> {
+    all.filter(|text| !text.trim().is_empty()).map(|text| hash(text)).collect()
 }
 
-/// Where the step goes, as the window says.
-fn place(seen: &Observed) -> Option<String> {
-    seen.window.as_deref().and_then(intent::title).map(|title| hash(&title))
+fn share_one(some: &[String], others: &[String]) -> bool {
+    some.iter().any(|one| others.contains(one))
 }
 
-fn what_goes(action: &Action, seen: &Observed) -> Vec<String> {
-    intent::what_goes(action, seen).iter().map(|text| hash(text)).collect()
+fn holds_all(some: &[String], others: &[String]) -> bool {
+    others.iter().all(|one| some.contains(one))
+}
+
+impl Message {
+    /// What the step would send or delete. `name` is the one in its permit.
+    pub(super) fn of(action: &Action, seen: &Observed, name: Option<&str>) -> Self {
+        let window = seen.window.as_deref().and_then(intent::title);
+        let listed = seen.fields.iter().flatten().map(|(name, _)| name);
+        Self {
+            to: hashed(window.iter().chain(name.map(str::to_owned).iter())),
+            fields: hashed(std::iter::once(&seen.at.label).chain(&seen.at.names).chain(listed)),
+            texts: hashed(intent::what_goes(action, seen).iter()),
+        }
+    }
+
+    /// The same with everything on the card, because each of the texts may be the message.
+    pub(super) fn on_a_card(action: &Action, seen: &Observed, name: Option<&str>) -> Self {
+        let mut message = Self::of(action, seen, name);
+        let listed = seen.context.iter().chain(&seen.around).flatten().map(|(_, value)| value);
+        let all = seen.value.iter().chain(listed).filter(|text| text.chars().count() <= LONGEST_TEXT);
+        message.texts.extend(hashed(all));
+        message
+    }
+
+    /// It may be for the same person. One chat can have several names, so a window may be called like a field elsewhere.
+    fn may_be_for_the_same(&self, other: &Self) -> bool {
+        self.to.is_empty()
+            || other.to.is_empty()
+            || share_one(&self.to, &other.to)
+            || share_one(&self.to, &other.fields)
+            || share_one(&self.fields, &other.to)
+    }
+}
+
+impl Past {
+    fn stops(&self, next: &Message) -> bool {
+        let is_for_the_same = self.message.may_be_for_the_same(next);
+        // A card shows the whole window, so all of the new texts have to be on it.
+        let is_on_it = holds_all(&self.message.texts, &next.texts);
+        match self.end {
+            End::Unasked => is_for_the_same && (is_on_it || holds_all(&next.texts, &self.message.texts)),
+            End::Yes => is_on_it,
+            // Another text is no way round a no.
+            End::No => is_for_the_same || is_on_it,
+        }
+    }
 }
 
 impl Sent {
-    fn add(&mut self, message: Message) {
-        self.messages.push_back(message);
+    fn add(&mut self, ask: u64, end: End, message: Message) {
+        self.messages.push_back(Past { ask, end, message });
         if self.messages.len() > MAX_MESSAGES {
             self.messages.pop_front();
         }
     }
 
     /// It runs without a question.
-    pub(super) fn goes_out(&mut self, ask: u64, action: &Action, seen: &Observed) {
-        self.add(Message { ask, to: place(seen), is_unasked: true, texts: what_goes(action, seen) });
+    pub(super) fn goes_out(&mut self, ask: u64, message: Message) {
+        self.add(ask, End::Unasked, message);
     }
 
-    /// The person answered a card with these texts.
-    pub(super) fn answered(&mut self, ask: u64, texts: Vec<String>) {
-        if !texts.is_empty() {
-            self.add(Message { ask, to: None, is_unasked: false, texts });
-        }
+    /// The person answered a card with it, or it was taken away.
+    pub(super) fn answered(&mut self, ask: u64, message: Message, yes: bool) {
+        self.add(ask, if yes { End::Yes } else { End::No }, message);
     }
 
     /// So many ran without a question for this request.
     pub(super) fn count(&self, ask: u64) -> usize {
-        self.messages.iter().filter(|message| message.ask == ask && message.is_unasked).count()
+        self.messages.iter().filter(|past| past.ask == ask && past.end == End::Unasked).count()
     }
 
-    /// The newest request at the time when the same last went out or got an answer.
-    pub(super) fn last(&self, action: &Action, seen: &Observed) -> Option<u64> {
-        let (to, texts) = (place(seen), what_goes(action, seen));
-        let is_same = |message: &&Message| {
-            (message.to.is_none() || to.is_none() || message.to == to)
-                && texts.iter().all(|text| message.texts.contains(text))
-        };
-        self.messages.iter().filter(is_same).map(|message| message.ask).max()
+    /// The newest request at the time of whatever stops this one from going out by itself.
+    pub(super) fn last(&self, next: &Message) -> Option<u64> {
+        self.messages.iter().filter(|past| past.stops(next)).map(|past| past.ask).max()
     }
 }

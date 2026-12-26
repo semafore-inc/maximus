@@ -155,6 +155,8 @@ impl Core {
         };
         let named = |permit: &&Permit| self.has_unheard || permit.is_named_in(&typed);
         let permit = item.action.permit.as_ref().and_then(|id| self.permits.get(id)?.as_ref()).filter(named);
+        // Only a permit for just this says which words asked for it.
+        let from = permit.filter(|permit| permit.covers(&item.action, &seen)).map(|permit| permit.from);
         let decision = match (judged, item.action.effect) {
             (Some(intent), _) => intent.decide(&item.action, &seen),
             (None, Some(effect)) => permit::decide(effect, permit, &item.action, &seen),
@@ -183,8 +185,6 @@ impl Core {
         let from_partial = item.action.from_partial;
         let judged_by = item.arrived.saturating_add(JUDGED_LIMIT_MS);
         if item.approved.take().is_some_and(|approved| approved == approval::digest(&item.action, &seen)) {
-            let texts = std::mem::take(&mut item.texts);
-            self.sent.answered(self.asks.newest(), texts);
             return self.start(&seen, level);
         }
         if item.asked.is_some() && level != Level::Consequential {
@@ -199,7 +199,7 @@ impl Core {
                 (false, false) if is_awaited && decision != Decision::WasAskedFor && self.now < judged_by => {
                     self.hold(judged_by)
                 }
-                (false, false) => match self.may_go_out(&seen, decision) {
+                (false, false) => match self.may_go_out(&seen, decision, from) {
                     Ok(()) => match self.unsure_until.filter(|until| *until > self.now) {
                         // Nobody knows yet whether the last words broke off.
                         Some(until) if self.is_from_before(self.last_spoken) => self.hold(until),
@@ -224,10 +224,20 @@ impl Core {
     /// The first action runs without a question, so it does not do so again, and its permit is good for nothing else.
     fn use_up_permit(&mut self, seen: &Observed) {
         let Some(item) = self.queue.front() else { return };
-        self.sent.goes_out(self.asks.newest(), &item.action, seen);
+        let message = self.message(&item.action, seen);
+        self.sent.goes_out(self.asks.newest(), message);
         if let Some(permit) = item.action.permit.as_ref().and_then(|id| self.permits.get_mut(id)) {
             *permit = None;
         }
+    }
+
+    /// The name in the permit of this action.
+    fn permitted_name(&self, action: &Action) -> Option<&str> {
+        Some(self.permits.get(action.permit.as_ref()?)?.as_ref()?.name())
+    }
+
+    fn message(&self, action: &Action, seen: &Observed) -> sent::Message {
+        sent::Message::of(action, seen, self.permitted_name(action))
     }
 
     /// The first action looks again after this time, or as soon as the news that it waits for is there.
@@ -243,8 +253,9 @@ impl Core {
     }
 
     /// The first action does what the person asked for, and the screen shows just that. The same does not run twice, unless
-    /// newer words ask for it. An error says why it asks.
-    fn may_go_out(&self, seen: &Observed, decision: Decision) -> Result<(), Option<&'static str>> {
+    /// newer words ask for it. `from` is the request with the words that asked for just this, if the server said so. A
+    /// newer request alone may be a noise. An error says why it asks.
+    fn may_go_out(&self, seen: &Observed, decision: Decision, from: Option<u64>) -> Result<(), Option<&'static str>> {
         let Some(Item { action, asked, .. }) = self.queue.front() else { return Err(None) };
         if decision != Decision::WasAskedFor {
             return Err(None);
@@ -252,16 +263,15 @@ impl Core {
         if !self.protects_messages {
             return Err(Some("abilities"));
         }
-        // Only a permit says which words it is from. A newer request alone may be a noise.
-        let from = action.permit.as_ref().and_then(|id| self.permits.get(id)?.as_ref()).map(|permit| permit.from);
         let is_newer = |ask: u64| from.is_some_and(|from| from > ask);
         let is_cut_off = |cut: u64| action.ask <= Some(cut) || (self.asks.has_unsettled_up_to(cut) && !is_newer(cut));
         if self.cut_off.is_some_and(is_cut_off) {
             return Err(Some("unfinished"));
         }
-        let went_out = self.sent.last(action, seen).is_some_and(|ask| !is_newer(ask))
+        let went_out = self.sent.last(&self.message(action, seen)).is_some_and(|ask| !is_newer(ask))
             || self.sent.count(self.asks.newest()) >= MAX_SENT;
-        if went_out || asked.is_some() || self.uncertain.contains(&approval::likeness(action, seen)) {
+        if self.has_a_past || went_out || asked.is_some() || self.uncertain.contains(&approval::likeness(action, seen))
+        {
             return Err(Some("again"));
         }
         Ok(())
@@ -274,6 +284,7 @@ impl Core {
 
     /// `not_as_requested` says why something that was asked for needs a question.
     fn ask(&mut self, seen: &Observed, not_as_requested: Option<&str>) {
+        let name = self.queue.front().and_then(|item| self.permitted_name(&item.action)).map(str::to_owned);
         let Some(item) = self.queue.front_mut() else { return };
         if let Some(reason) = seen.reason_not_to_ask(matches!(item.action.kind, Kind::Drag { .. })) {
             return self.finish_first(Ending::Refused, reason);
@@ -282,7 +293,7 @@ impl Core {
         let approval = Approval::new(self.approvals, &item.action, seen);
         let may_repeat = self.uncertain.contains(&approval::likeness(&item.action, seen));
         self.out.push(approval.show(&item.action, seen, may_repeat, not_as_requested));
-        item.texts = sent::on_a_card(&item.action, seen);
+        item.card = Some(sent::Message::on_a_card(&item.action, seen, name.as_deref()));
         item.asked = Some(approval);
         item.stage = Stage::Asking;
     }
@@ -416,7 +427,11 @@ impl Core {
         let (over, rest) = std::mem::take(&mut self.queue).into_iter().partition(|item| is_over(asks, &item.action));
         self.queue = rest;
         let over: VecDeque<Item> = over;
-        for item in over {
+        for mut item in over {
+            if let Some(message) = item.card.take() {
+                // Whoever says something else while a card is there did not say yes to it.
+                self.sent.answered(self.asks.newest(), message, false);
+            }
             if let Some(approval) = item.question() {
                 self.out.push(effect::approval_hide(&approval.name));
             }

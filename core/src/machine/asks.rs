@@ -47,6 +47,8 @@ pub(super) struct Asks {
     speaking: Option<u64>,
     /// Words that do not show the screen, because they began while nobody seemed to be there to answer them.
     unseen: BTreeSet<u64>,
+    /// The person gave the computer back with these and said nothing.
+    wordless: BTreeSet<u64>,
     /// The server finished that request already. It counts once the person has said it to the end.
     finished: Option<u64>,
 }
@@ -54,6 +56,11 @@ pub(super) struct Asks {
 impl Asks {
     pub(super) fn newest(&self) -> u64 {
         self.newest
+    }
+
+    /// The person said or typed something with this number.
+    pub(super) fn has_words(&self, ask: u64) -> bool {
+        self.was_made(ask) && !self.wordless.contains(&ask)
     }
 
     pub(super) fn is_open(&self) -> bool {
@@ -120,6 +127,7 @@ impl Asks {
     /// The person gave the computer back, which is a request to go on.
     pub(super) fn resumed(&mut self, now: u64, carried: bool) {
         self.add(Ask { said: Some(now), answered: false, source: Source::Resume, since: now, carried, spared: 0 });
+        self.wordless.insert(self.newest);
     }
 
     /// The person started to speak. Whatever they were saying before is complete.

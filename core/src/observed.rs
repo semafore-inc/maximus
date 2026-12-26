@@ -52,8 +52,8 @@ pub struct Observed {
     pub too_much_context: bool,
     /// The app could not read the window to its end.
     pub incomplete: bool,
-    /// What is right around the control, such as the files that go out with a message. `None` if that part was not read to
-    /// its end. It only decides whether a message that was asked for needs a question.
+    /// What is right around the control. `None` if that part was not read to its end. It helps to find text that waits there
+    /// or was on a card, and is never shown or sent.
     pub around: Option<Vec<(String, String)>>,
     /// The text fields that go with the control, such as the recipient and the message. `None` if the app did not say.
     pub fields: Option<Vec<(String, String)>>,

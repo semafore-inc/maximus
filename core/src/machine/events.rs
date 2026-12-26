@@ -108,6 +108,7 @@ impl Core {
         self.cancel_waiting("stopped");
         self.judged.clear();
         self.permits.clear();
+        self.has_a_past = false;
         self.epoch = self.epoch.saturating_add(1);
         self.asks.settle_all();
         self.task = None;
@@ -198,11 +199,14 @@ impl Core {
         if text("approval") != Some(&approval.name) || text("digest") != Some(&approval.digest) {
             return;
         }
-        if event.get("yes").is_some_and(Value::is_boolean)
-            && let Some(permit) = item.action.permit.as_ref().and_then(|id| self.permits.get_mut(id))
+        if let Some(yes) = event.get("yes").and_then(Value::as_bool)
+            && let Some(message) = item.card.take()
         {
-            // The person decided about it themselves.
-            *permit = None;
+            // The person decided about it themselves, also if the step then does not run.
+            self.sent.answered(self.asks.newest(), message, yes);
+            if let Some(permit) = item.action.permit.as_ref().and_then(|id| self.permits.get_mut(id)) {
+                *permit = None;
+            }
         }
         match event.get("yes") {
             Some(Value::Bool(true)) if matches!(item.stage, Stage::Asking) => {
@@ -216,7 +220,6 @@ impl Core {
             // A no also counts if the question went away at that moment, to look again.
             Some(Value::Bool(false)) => {
                 self.denied.push_back((self.asks.newest(), approval.shown.clone()));
-                self.sent.answered(self.asks.newest(), item.texts.clone());
                 if self.denied.len() > MAX_DENIED {
                     self.denied.pop_front();
                 }
@@ -269,7 +272,11 @@ impl Core {
         self.live.meet(message);
         self.names_of_controls.meet(message);
         self.told_view = None;
-        if message.get("resumed") == Some(&Value::Bool(true)) {
+        let is_resumed = message.get("resumed") == Some(&Value::Bool(true));
+        // Without this, it could repeat what went out before the app started again.
+        self.has_a_past = is_resumed && (self.has_a_past || !self.has_met);
+        self.has_met = true;
+        if is_resumed {
             return;
         }
         if let Some(task) = self.task.take() {
@@ -367,7 +374,10 @@ impl Core {
         if !is_newest || self.permits.len() >= MAX_PERMITS || self.permits.contains_key(&id) {
             return;
         }
-        if let Some(permit) = Permit::parse(message).filter(|permit| permit.from <= self.asks.newest()) {
+        // One from no words, such as giving the computer back, is none.
+        if let Some(permit) =
+            Permit::parse(message).filter(|permit| permit.from == 0 || self.asks.has_words(permit.from))
+        {
             self.permits.insert(id, Some(permit));
         }
     }
@@ -693,7 +703,7 @@ impl Core {
             approved: None,
             pictured,
             asked: None,
-            texts: Vec::new(),
+            card: None,
             held: false,
         });
     }

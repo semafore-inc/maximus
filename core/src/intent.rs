@@ -281,6 +281,10 @@ pub(crate) fn beyond_judgement(effect: Effect, action: &Action, seen: &Observed)
     safety::misses(action, seen).then_some(Decision::Changed)
 }
 
+fn types_several_lines(action: &Action) -> bool {
+    matches!(&action.kind, Kind::Type { text, .. } if text.trim().contains(text::is_line_break))
+}
+
 /// What is really there, in the form of `on`, for a judgement that can count.
 pub(crate) fn there(action: &Action, seen: &Observed) -> Value {
     Facts::read(action, seen).to_json()
@@ -320,6 +324,8 @@ impl Intent {
             Fit::TooLittle if was_asked_for => Decision::AsBeforeAtLeastSerious,
             Fit::TooLittle => Decision::AsBefore,
             Fit::Same if safety::asks_by_fact(action, seen) => Decision::Asks,
+            // Each line would be a message of its own.
+            Fit::Same if was_asked_for && types_several_lines(action) => Decision::Asks,
             Fit::Same if was_asked_for => Decision::WasAskedFor,
             Fit::Same => Decision::Runs,
         }

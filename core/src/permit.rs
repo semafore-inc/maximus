@@ -63,28 +63,38 @@ impl Permit {
 
     /// The words that the person typed have this name in them. For spoken ones, the core cannot know.
     pub(crate) fn is_named_in(&self, typed: &[String]) -> bool {
-        let (Wish::Send { to: name, .. } | Wish::Delete { what: name }) = &self.what;
-        let name = text::words(name);
+        let name = text::words(self.name());
         !name.is_empty() && typed.windows(name.len()).any(|part| part == name)
     }
 
+    /// Whom or what it is for.
+    pub(crate) fn name(&self) -> &str {
+        let (Wish::Send { to: name, .. } | Wish::Delete { what: name }) = &self.what;
+        name
+    }
+
+    fn effect(&self) -> Effect {
+        match self.what {
+            Wish::Send { .. } => Effect::Send,
+            Wish::Delete { .. } => Effect::Delete,
+        }
+    }
+
     /// The step does just this, going by what is really there.
-    fn covers(&self, effect: Effect, action: &Action, seen: &Observed) -> bool {
+    pub(crate) fn covers(&self, action: &Action, seen: &Observed) -> bool {
         let there = Facts::read(action, seen);
         match &self.what {
             Wish::Send { to, text: Some(text) } => {
                 let is_name = |own: &String| normal(own) == *to;
                 let is_field = std::iter::once(&seen.at.label).chain(&seen.at.names).any(is_name);
                 let is_window = title(to).is_some_and(|name| there.window.as_ref() == Some(&name));
-                effect == Effect::Send
-                    && (is_field || is_window)
+                (is_field || is_window)
                     && there.files.as_ref().is_some_and(Vec::is_empty)
                     && sends(text, action, seen, &there)
             }
             Wish::Send { text: None, .. } => false,
             Wish::Delete { what } => {
-                effect == Effect::Delete
-                    && matches!(&action.kind, Kind::Key { chord } if chord.is(&[], "delete") || chord.is(&["cmd"], "delete"))
+                matches!(&action.kind, Kind::Key { chord } if chord.is(&[], "delete") || chord.is(&["cmd"], "delete"))
                     && there.selected.as_ref().is_some_and(|chosen| chosen == &[what.as_str()])
             }
         }
@@ -118,7 +128,9 @@ pub(crate) fn decide(effect: Effect, permit: Option<&Permit>, action: &Action, s
     if let Some(decision) = beyond_judgement(effect, action, seen) {
         return decision;
     }
-    if permit.is_some_and(|permit| permit.covers(effect, action, seen)) && !safety::asks_by_fact(action, seen) {
+    if permit.is_some_and(|permit| permit.effect() == effect && permit.covers(action, seen))
+        && !safety::asks_by_fact(action, seen)
+    {
         Decision::WasAskedFor
     } else {
         Decision::AsBeforeAtLeastSerious

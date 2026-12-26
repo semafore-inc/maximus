@@ -631,7 +631,8 @@ A click is never covered, because only the name of a button says what it does. I
 permit, the step waits for [the judgement](#what-the-server-judged) if the action has `"intent": "later"`, and asks after
 that. A judgement that is there counts instead of the permit.
 
-- `ask` is the newest request and `from` the one whose words asked for it. New speech, `typed` and `resume` take all permits
+- `ask` is the newest request and `from` the one whose words asked for it. `resume` has no words, so a permit `from` one
+  does not count. New speech, `typed` and `resume` take all permits
   back at once, in the core, and so does a lost connection. The server sends again what still holds, with the new `ask` and
   the old `from`. A permit for an earlier `ask` does not count.
 - A permit is good for one step. The person's own yes or no to a step uses it up too. Its `id` does not come back for the
@@ -648,8 +649,12 @@ says nothing about the screen, so the app may write it to its log. It is not for
   `frame`, and those two in `target_checked`. A later `settings` event does not change this.
 - `unfinished`: the person's last words broke off. That holds as long as a request up to those words is open, also for a newer
   `ask`, because that may come from a noise. Only a permit `from` newer words ends it.
-- `again`: the same text already went out to the same window, or the person answered a card with it, with yes or no. Neither
-  Stop nor `clear_memory` changes that. Only a permit `from` newer words does. Also after five such steps for the newest `ask`.
+- `again`: the same already went out to the same window, or it was on a card that got a yes. Or a card got a no or was taken
+  away by Stop or by newer words: then every text for the same recipient asks. Neither Stop nor `clear_memory` changes that.
+  Only a permit that fits this step and is `from` newer words does; a judgement, a permit for something else or typed words
+  alone do not. Also after five such steps for the newest `ask`.
+- `again` too, for everything, if a new core comes to a connection with `resumed` true, because it cannot know what went out
+  before the app started again. So a new core connects without `resume`. This ends with Stop or with `resumed` false.
 
 ### What the server judged
 
@@ -690,7 +695,8 @@ characters, the amount of white space, a counter such as "(2) " in front of a wi
 - These facts stand whatever `intent` says. What the core refuses without it, such as a password field, the security settings
   and its own controls, stays refused. A terminal, an installer, a file that is a program, an app without a name and a
   control that could not be read ask.
-- `send` and `delete` that were asked for still ask for the reasons [above](#what-the-person-asked-for).
+- `send` and `delete` that were asked for still ask for the reasons [above](#what-the-person-asked-for). So does a `type` step
+  with more than one line, because each may be a message of its own. Use Shift and Return between lines.
 - Without `intent`, or with one that cannot be read, the core judges by names, as in [What asks](#what-asks).
 
 **A judgement that comes by itself.** It may take longer than the step, or be there before it. Then the action has
@@ -806,7 +812,7 @@ the latest `check_target`.
 | | `own` | True when the control belongs to Maximus |
 | | `incomplete` | True when the app could not read the window to its end. The approval then says so |
 | | `window` | The window's title |
-| | `around` | What is right around the control, as a list like `context`: for a message field, the bar with the field, its buttons and the files that go out with it. It is the largest group around the control with at most 300 parts that is no window, page, list or scroll area. Send it whenever that part was read to its end, also with `incomplete`. An empty list and a missing one are different things: empty means that the part was read and nothing is there, missing that it was not read to its end or that there is no such group. The core uses it only for [messages that were asked for](#messages-that-were-asked-for) and to find text that Maximus typed, and never shows or sends it |
+| | `around` | What is right around the control, as a list like `context`: for a message field, the bar with the field, its buttons and the files that go out with it. It is the largest group around the control with at most 300 parts that is no window, page, list or scroll area. Send it whenever that part was read to its end, also with `incomplete`. An empty list and a missing one are different things: empty means that the part was read and nothing is there, missing that it was not read to its end or that there is no such group. The core uses it only to find text that Maximus typed or that was on a card, and never shows or sends it |
 | | `front` | The bundle identifier of the app in front at that look. Left out if it is not known, or if it is Maximus. See [Another app in front](#another-app-in-front) |
 | | `browser_ui` | True only when the control is part of the browser's own bar, outside the page's content and not in a panel or a dialog that opens from it. With it, the core also looks at the address before Return opens it. The name of the field does not matter, so it works in every language |
 | | `value` | What the control holds now. An address bar and a launcher such as Spotlight need it, or Return there asks |

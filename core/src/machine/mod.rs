@@ -109,8 +109,8 @@ struct Item {
     pictured: Option<String>,
     /// The last question about it. Once there is one, it runs only with a yes.
     asked: Option<Approval>,
-    /// What on that card may be a message.
-    texts: Vec<String>,
+    /// What that card is about, until it is answered.
+    card: Option<sent::Message>,
     /// It waits for news from the app or the server, and goes on as soon as that comes.
     held: bool,
 }
@@ -185,6 +185,10 @@ pub struct Core {
     unsure_until: Option<u64>,
     /// What the server judged about steps, by their names. The first judgement of a step counts.
     judged: VecDeque<(String, Intent)>,
+    /// The server goes on with a connection from before this core, so it may know of messages that the core does not.
+    has_a_past: bool,
+    /// A server said that it is ready.
+    has_met: bool,
     /// What the server took from the words of the newest request, by name. Nothing for one that was used or taken back.
     permits: BTreeMap<String, Option<Permit>>,
 
@@ -268,6 +272,8 @@ impl Core {
             unsure_until: None,
             judged: VecDeque::new(),
             permits: BTreeMap::new(),
+            has_a_past: false,
+            has_met: false,
             ask_again: false,
             typed: Vec::new(),
             has_unheard: true,
