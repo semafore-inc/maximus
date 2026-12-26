@@ -31,10 +31,19 @@ pub(crate) fn is_line_break(c: char) -> bool {
 /// True when the text may read differently from what it is: hidden characters, look-alike letters or mixed scripts.
 pub(crate) fn is_disguised(text: &str) -> bool {
     let hidden = |c: char| is_hidden(c) || is_lookalike_block(c) || (c.is_control() && !is_line_break(c));
-    text.chars().any(hidden)
-        || text
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|word| word.chars().any(|c| c.is_ascii_alphabetic()) && word.chars().any(is_cyrillic_greek_or_similar))
+    text.chars().any(hidden) || mixes_scripts(text)
+}
+
+/// Letters that look like others, words in mixed scripts, or marks that turn the order round. Marks that cannot be seen are
+/// not enough, since ordinary names and emoji have them: judge the text without them as well.
+pub(crate) fn is_misleading(text: &str) -> bool {
+    let is_false_letter = |c: char| c.is_alphabetic() && is_lookalike_block(c) && c != '\u{2139}';
+    text.chars().any(|c| is_false_letter(c) || matches!(c, '\u{202D}' | '\u{202E}')) || mixes_scripts(&plain(text))
+}
+
+fn mixes_scripts(text: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric())
+        .any(|word| word.chars().any(|c| c.is_ascii_alphabetic()) && word.chars().any(is_cyrillic_greek_or_similar))
 }
 
 /// Lower-case words of a label. Apostrophes join, everything else that is not a letter or digit separates.

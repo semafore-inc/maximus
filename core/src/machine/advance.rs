@@ -3,15 +3,18 @@
 use std::collections::VecDeque;
 
 use super::asks::Asks;
+use super::own_text;
 use super::report::Known;
-use super::{CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_UNCERTAIN, PERFORM_LIMIT_MS};
+use super::sent;
+use super::{CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_SENT, MAX_UNCERTAIN, PERFORM_LIMIT_MS};
 use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState};
 use crate::action::{Action, Kind};
 use crate::approval::{self, Approval};
 use crate::controls;
 use crate::effect;
 use crate::observed::Observed;
-use crate::safety::{Level, Verdict, judge};
+use crate::requested::Requested;
+use crate::safety::{Level, Verdict, judge, may_be_sent_later, may_send, presses_without_a_name, types_a_letter};
 
 impl Core {
     pub(super) fn advance(&mut self) {
@@ -134,11 +137,25 @@ impl Core {
         if seen.has_bad_element() {
             return self.finish_first(Ending::Refused, "bad_element");
         }
+        let is_opened = |(app, frame): &(String, u64)| {
+            item.action.frame <= *frame && seen.front.as_ref().is_some_and(|front| front.eq_ignore_ascii_case(app))
+        };
+        let is_open_app = matches!(item.action.kind, Kind::OpenApp { .. });
+        let came_forward = !is_open_app && item.pictured.as_ref().is_some_and(|app| seen.is_in_another_app_than(app));
+        let is_expected = self.opened.as_ref().is_some_and(is_opened);
         let level = match judge(&item.action, &seen) {
             Verdict::Refuse(reason) => return self.finish_first(Ending::Refused, reason),
             Verdict::Stale("target_changed") => return self.finish_changed(&seen),
-            Verdict::Stale(reason) => return self.finish_first(Ending::Stale, reason),
+            Verdict::Stale(reason) => {
+                let known = Known::of(&item.action, &seen);
+                return self.finish_first_with(Ending::Stale, reason, &known);
+            }
             Verdict::Fail(reason) => return self.finish_first(Ending::Failed, reason),
+            // It would land in an app that came forward since, and not where the server saw it.
+            Verdict::Level(_) if came_forward && !is_expected => return self.finish_first(Ending::Stale, "other_app"),
+            Verdict::Level(_) if presses_without_a_name(&item.action, &seen.at) && self.own_text.may_wait_in(&seen) => {
+                Level::Consequential
+            }
             Verdict::Level(level) => level,
         };
         // The person said no to just this. That it needs no question any more does not make it a yes.
@@ -147,6 +164,8 @@ impl Core {
         }
         let from_partial = item.action.from_partial;
         if item.approved.take().is_some_and(|approved| approved == approval::digest(&item.action, &seen)) {
+            let texts = std::mem::take(&mut item.texts);
+            self.sent.answered(self.asks.newest(), texts);
             return self.start(&seen, level);
         }
         if item.asked.is_some() && level != Level::Consequential {
@@ -157,7 +176,10 @@ impl Core {
             return match (from_partial, self.asks.is_speaking()) {
                 (true, _) => self.finish_first(Ending::Stale, "unfinished_speech"),
                 (false, true) => self.set_stage(Stage::Waiting { until: 0, for_silence: true }),
-                (false, false) => self.ask(&seen),
+                (false, false) => match self.may_go_out(&seen) {
+                    Ok(()) => self.start(&seen, level),
+                    Err(reason) => self.ask(&seen, reason),
+                },
             };
         }
         let clear = level == Level::Navigate && item.action.clause_clear;
@@ -169,15 +191,64 @@ impl Core {
         }
     }
 
-    fn ask(&mut self, seen: &Observed) {
+    /// The first action sends a message that the person asked for, and the screen shows just that. Each one goes out once
+    /// for a request, so a server that tries again has to ask. An error says why it asks.
+    fn may_go_out(&mut self, seen: &Observed) -> Result<(), Option<&'static str>> {
+        let Some(Item { action, asked, .. }) = self.queue.front() else { return Err(None) };
+        let requested = action.requested.as_ref().ok_or(None)?;
+        if !self.protects_messages {
+            return Err(Some("abilities"));
+        }
+        if self.is_cut_off(action.ask, requested) {
+            return Err(Some("unfinished"));
+        }
+        requested.check(action, seen).map_err(Some)?;
+        if !self.has_unheard && !requested.is_named_in(&self.typed_after(0)) {
+            return Err(Some("request"));
+        }
+        let newest = self.asks.newest();
+        // The core hears no spoken words, so only typed ones can show that the person asked for the same message again.
+        let went_out = self.sent.last(requested).is_some_and(|ask| !requested.is_all_in(&self.typed_after(ask)))
+            || self.sent.count(newest) >= MAX_SENT;
+        if went_out || asked.is_some() || self.uncertain.contains(&approval::likeness(action, seen)) {
+            return Err(Some("again"));
+        }
+        let requested = requested.clone();
+        self.sent.goes_out(newest, &requested);
+        Ok(())
+    }
+
+    /// The words that the person typed after this request.
+    fn typed_after(&self, ask: u64) -> Vec<String> {
+        self.typed.iter().filter(|(typed, _)| *typed > ask).map(|(_, word)| word.clone()).collect()
+    }
+
+    /// Nobody heard how the request ended, and it may have been a "don't". A newer one does not help while that one is open,
+    /// because it may be a noise, unless its typed words ask for this message.
+    fn is_cut_off(&self, ask: Option<u64>, requested: &Requested) -> bool {
+        self.cut_off.is_some_and(|cut| {
+            let is_new = || requested.is_all_in(&self.typed_after(cut));
+            ask <= Some(cut) || (self.asks.has_unsettled_up_to(cut) && !is_new())
+        })
+    }
+
+    /// `not_as_requested` says why a message that the server calls asked for needs a question.
+    fn ask(&mut self, seen: &Observed, not_as_requested: Option<&str>) {
         let Some(item) = self.queue.front_mut() else { return };
+        // They just wrote something that the server has not taken up. It may correct this step, and the Return that sent
+        // it must not say yes.
+        if let Some(until) = self.anew.filter(|until| self.now < *until) {
+            (item.held, item.stage) = (true, Stage::Waiting { until, for_silence: false });
+            return;
+        }
         if let Some(reason) = seen.reason_not_to_ask(matches!(item.action.kind, Kind::Drag { .. })) {
             return self.finish_first(Ending::Refused, reason);
         }
         self.approvals = self.approvals.saturating_add(1);
         let approval = Approval::new(self.approvals, &item.action, seen);
         let may_repeat = self.uncertain.contains(&approval::likeness(&item.action, seen));
-        self.out.push(approval.show(&item.action, seen, may_repeat));
+        self.out.push(approval.show(&item.action, seen, may_repeat, not_as_requested));
+        item.texts = sent::texts(&item.action, seen);
         item.asked = Some(approval);
         item.stage = Stage::Asking;
     }
@@ -191,23 +262,40 @@ impl Core {
         };
         let limit = PERFORM_LIMIT_MS.saturating_add(characters.saturating_mul(PERFORM_LIMIT_PER_CHAR_MS));
         self.out.push(effect::perform(&item.action, seen));
+        let is_serious = level == Level::Consequential;
+        let settles = is_serious && may_send(&item.action, &seen.at);
+        if may_be_sent_later(seen) && !settles {
+            match &item.action.kind {
+                Kind::Type { text, .. } => self.own_text.add_text(text, seen),
+                _ if types_a_letter(&item.action, &seen.at) => self.own_text.add_letter(seen),
+                _ => {}
+            }
+        }
+        if let (Kind::OpenApp { .. }, Some(bundle)) = (&item.action.kind, &seen.at.bundle) {
+            self.opened = Some((bundle.clone(), self.frames.values().max().copied().unwrap_or_default()));
+        }
         self.running = Some(Running {
             until: self.now.saturating_add(limit),
             interrupted: false,
             outdated: false,
-            likeness: (level == Level::Consequential).then(|| approval::likeness(&item.action, seen)),
+            settles: settles.then(|| own_text::app(&seen.at)),
+            likeness: is_serious.then(|| approval::likeness(&item.action, seen)),
+            known: Known::of(&item.action, seen),
             action: item.action,
         });
     }
 
     /// `frame` is the last picture before the action ended, if the app said which one.
     pub(super) fn finish_running(&mut self, running: Running, ending: Ending, reason: &str, frame: Option<u64>) {
+        if let Some(app) = running.settles.as_ref().filter(|_| ending == Ending::Done) {
+            self.own_text.settle(app);
+        }
         if ending == Ending::Unknown {
             self.remember_uncertain(running.likeness);
         } else if let Some(likeness) = running.likeness {
             self.uncertain.retain(|u| *u != likeness);
         }
-        self.settle_with(&running.action.id, ending, reason, &Known { frame, target: None });
+        self.settle_with(&running.action.id, ending, reason, &Known { frame, ..running.known });
         if !running.outdated {
             self.stop_after_a_miss(ending);
         }
@@ -227,8 +315,9 @@ impl Core {
 
     /// The control is not the one that was meant. It may be named, because nothing off limits gets this far.
     fn finish_changed(&mut self, seen: &Observed) {
-        let target = Some(controls::named(&seen.at));
-        self.finish_first_with(Ending::Stale, "target_changed", &Known { frame: None, target });
+        let Some(item) = self.queue.front() else { return };
+        let known = Known { target: Some(controls::named(&seen.at)), ..Known::of(&item.action, seen) };
+        self.finish_first_with(Ending::Stale, "target_changed", &known);
     }
 
     fn finish_first_with(&mut self, ending: Ending, reason: &str, known: &Known) {
