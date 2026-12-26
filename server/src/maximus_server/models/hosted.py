@@ -74,6 +74,8 @@ class Times:
     think: float = 35.0  #: Until it writes, even if it goes on thinking. A session waits 40.
     between: float = 10.0  #: Between two signs of that.
     read_on: float = 1.5  #: For what comes after the part of an answer that was needed.
+    #: For the name of a question that nobody waits for any more. Only with it can its cost be asked for.
+    name: float = 20.0
     #: When to ask what a question did cost. Until then, the most may count, so this goes on for long.
     ask_cost: tuple[float, ...] = (1.0, 3.0, 10.0, 30.0, 120.0, 600.0, 1800.0, *(_HOUR,) * 8)
     offer: float = _HOUR  #: How long the prices of the service are taken as known.
@@ -420,12 +422,24 @@ class _Question:
         return found
 
     def leave(self) -> None:
-        """Nobody waits for more. What is still written is read for a moment, for the sake of its cost."""
+        """Nobody waits for more. What is still written is read for a moment, for the sake of its cost.
+
+        Without a name, the most would count for good. So that is waited for, and longer.
+        """
         self._left = True
         if self._limit is None and not self._done:  # it has not even begun
             self._task.cancel()
             self._hold.settle(0.0)
-        else:
+            return
+        if not self._done:
+            self._hold.doubt()
+        self._wait(self._service.times.read_on if self._name else self._service.times.name)
+
+    def _is_named(self, name: str) -> None:
+        if self._name or not name:
+            return
+        self._name = name
+        if self._left:
             self._wait(self._service.times.read_on)
 
     def _wait(self, seconds: float) -> None:
@@ -489,7 +503,7 @@ class _Question:
             "POST", service.address("/chat/completions"), **self._post
         ) as response:
             self._post = {}  # the pictures are not needed any more
-            self._name = _name(response.headers.get("x-generation-id"))
+            self._is_named(_name(response.headers.get("x-generation-id")))
             if response.status_code != 200:
                 self._failed = True
                 self._cost = 0.0 if response.status_code in FREE else None
@@ -528,7 +542,7 @@ class _Question:
 
     def _check(self, event: Mapping[str, Any]) -> None:
         """Errors that come after the answer has begun, and answers of somebody else."""
-        self._name = self._name or _name(event.get("id"))
+        self._is_named(_name(event.get("id")))
         choices = event.get("choices") or ()
         failed = event.get("error") or next((c["error"] for c in choices if c.get("error")), None)
         if failed or any(c.get("finish_reason") == "error" for c in choices):
