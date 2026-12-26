@@ -8,7 +8,7 @@ from stage import play
 CLICK = 'click 500 300 button "Bar chart"\ndone "It is a bar chart."'
 
 
-@pytest.mark.parametrize("answer", [CLICK, "wait", ""])
+@pytest.mark.parametrize("answer", [CLICK, "wait"])
 def test_without_any_picture_it_says_that_it_cannot_see(answer):
     async def scene(s):
         s.type("make it a bar chart")

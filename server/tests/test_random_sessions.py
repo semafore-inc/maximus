@@ -33,10 +33,12 @@ RESULTS = ["done"] * 8 + ["denied", "refused", "stale", "failed", "cancelled", "
 class Erratic(Stage):
     """A stage on which everything is drawn from ``dice``, and that notes what must not happen."""
 
-    def __init__(self, dice):
+    def __init__(self, dice, options=None):
         self.dice, self.wrong, self.heard, self.asked_at, self.yes_at = dice, [], {}, -1.0, set()
         self.unfinished = {}  # sentences that may still go on
-        super().__init__(then=self.answer, then_check=self.verdict, first=dice.choice([0.05, 0.4, 1, 2.5]))
+        super().__init__(
+            then=self.answer, then_check=self.verdict, first=dice.choice([0.05, 0.4, 1, 2.5]), options=options
+        )
         self.sure = dice.random() < 0.3
         stream = self.model.stream
 

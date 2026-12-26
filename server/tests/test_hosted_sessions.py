@@ -109,7 +109,8 @@ def test_after_one_fault_it_is_asked_again(fault):
     ("fault", "times", "said"),
     [
         (Refuses(401), 1, "key"),
-        (Refuses(402), 1, "money"),
+        (Refuses(402), 1, "no credit left. Add credit"),
+        (Refuses(402, {"retry-after": "3"}), 1, "no credit left. Add credit"),
         (Refuses(403), 1, "allow"),
         (Refuses(404), 1, "keep nothing"),
         (Refuses(429, {"retry-after": "900"}), 1, "in a minute"),
@@ -117,7 +118,17 @@ def test_after_one_fault_it_is_asked_again(fault):
         (Refuses(500), 3, "not answering"),
         (Says("x", first=60), 3, "not answering"),
     ],
-    ids=["key", "money", "forbidden", "privacy", "long rest", "too many", "broken", "silent"],
+    ids=[
+        "key",
+        "money",
+        "money with a time",
+        "forbidden",
+        "privacy",
+        "long rest",
+        "too many",
+        "broken",
+        "silent",
+    ],
 )
 def test_a_fault_that_stays_ends_the_request_and_says_why(fault, times, said):
     s = HostedStage()
@@ -244,7 +255,7 @@ def test_when_the_money_is_used_up_at_the_check_the_request_says_so():
     s = run(CheckStage(*[Refuses(402)] * 9))
     assert s.labels == ["Bar"]
     assert s.states[-1][0] == "failed"
-    assert "money" in s.said[-1]
+    assert "no credit left" in s.said[-1]
     assert s.is_closed
 
 

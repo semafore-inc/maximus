@@ -284,7 +284,7 @@ def test_wait_is_not_lost_with_an_empty_end(joined):
             await asyncio.sleep(14)
         await s.say("wait", "", utterance="u2")
 
-    s = play(scene, ["wait"], then="wait" if joined else BAR + "done", first=1.0, seconds=900)
+    s = play(scene, ["wait"], then="wait" if joined else BAR + "done", first=1.0, seconds=100)
     assert s.labels == []
     assert tasks(s)[-1][0] == "asking"
 

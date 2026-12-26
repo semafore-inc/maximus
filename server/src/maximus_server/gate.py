@@ -10,9 +10,9 @@ from dataclasses import dataclass, field, replace
 
 from .messages import Action
 from .refusals import allows, does, is_refused, may_be_refused, says_again
-from .rules import needs_finished_speech, plain
+from .rules import plain
 from .seeing import Frame
-from .tasks import near, same_step
+from .tasks import near, presses_again, same_step
 
 NO_PICTURE = Frame(0, 0, 1, "", b"")
 #: More than this many are not kept. A person who says no that often has long said it in words.
@@ -195,7 +195,8 @@ class Gate:
             )
         if any(r.covers(action) for r in self.refusals):
             return "refused", "it was refused before. Ask, and name the step"
-        if any(same_step(action, a) for a in self.doubtful.values()):
+        # Return and then "Send" or "Pay" would do it twice, so either may stand for the other here.
+        if any(same_step(action, a) or presses_again(action, a) for a in self.doubtful.values()):
             return "may_have_run", "it may already have run. Ask the person"
         return None
 
@@ -211,13 +212,7 @@ class Gate:
         """The model gets every note now, so its next answer decides. Later answers are careless again."""
         self.weighed, self.in_doubt = self.in_doubt, frozenset()
 
-    def must_wait(self, action: Action, *, speaking: bool) -> bool:
-        """Whether a step has to wait for more words. Later steps then wait behind it."""
-        return bool(self.queue) or (speaking and needs_finished_speech(action))
-
-    def take(self, *, speaking: bool) -> tuple[Action, Frame] | None:
-        """The next waiting step that may go now."""
-        if not self.queue or (speaking and needs_finished_speech(self.queue[0][0])):
-            return None
+    def take(self) -> tuple[Action, Frame]:
+        """The next waiting step."""
         first, *self.queue = self.queue
         return first

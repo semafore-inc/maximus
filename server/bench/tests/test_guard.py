@@ -84,6 +84,9 @@ def test_the_guard_does_not_belong_to_the_program_that_started_it(tmp_path, star
 def test_the_time_cannot_be_made_longer(tmp_path, started):
     first = guard.start(tmp_path, 5, ["true"])
     started.append(first.pid)
+    end = time.monotonic() + 15
+    while guard.find(tmp_path) != first and time.monotonic() < end:  # under load, it takes a moment to begin
+        time.sleep(0.05)
     with pytest.raises(guard.Unguarded, match="runs already"):
         guard.start(tmp_path, 500, ["true"])
     assert guard.find(tmp_path) == first

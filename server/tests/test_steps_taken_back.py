@@ -1,4 +1,4 @@
-"""A step without news is taken back. It goes out again only once the device has said that it let go of it.
+"""A step without news is taken back. The person is asked only once, so it does not go out a second time.
 
 "Send" can wait for the person's yes for as long as they are away. If a second one went out meanwhile, both
 could still be approved.
@@ -49,20 +49,61 @@ def test_it_is_taken_back_with_a_higher_rev():
     play(scene, then=SEND, seconds=0)
 
 
+TOO_LONG = 'I have not clicked "Send", because nobody answered for a long time. Tell me if you still want it.'
+
+
 @pytest.mark.parametrize("status", ["cancelled", "stale"])
-def test_it_may_go_out_again_once_the_device_has_let_go_of_it(status):
+@pytest.mark.parametrize("before", [False, True])
+def test_the_person_is_not_asked_a_second_time(status, before):
+    """They may be away. If they come back, the question is gone, and nothing is pressed because of a late yes."""
+
+    async def scene(s):
+        if before:
+            await s.say("turn it blue and", final=False)
+            await asyncio.sleep(1)
+        s.obey = s.drops = False
+        await s.say("turn it blue and send it" if before else "please send it")
+        await asyncio.sleep(301)
+        s.finish(s.actions[-1]["id"], status, picture=False)
+        await asyncio.sleep(1)
+        assert s.states[-1][0] == "failed"
+
+    answers = ['click 500 300 button "Blue"', SEND] if before else [SEND]
+    s = play(scene, answers, then=SEND, seconds=400)
+    assert s.labels == (["Blue", "Send"] if before else ["Send"])
+    assert s.said == [TOO_LONG]
+
+
+def test_it_goes_on_if_the_person_is_back_and_has_said_something():
     async def scene(s):
         old = await nobody_answers(s)
+        await s.say("yes send it now", utterance="u2", gap=0)
         await asyncio.sleep(2)
-        s.finish(old, status, picture=False)
-        await asyncio.sleep(1)
-        assert s.labels == ["Send", "Send"]
-        assert s.actions[1]["rev"] == 2
-        assert "a1 was taken back and did nothing" in s.heard_by_model(1)
-        s.finish(s.actions[1]["id"])
+        s.finish(old, "cancelled", picture=False)
+        await asyncio.sleep(2)
+        s.finish(s.actions[-1]["id"])
 
-    s = play(scene, [SEND, SEND], then="done")
-    assert s.states[-1] == ("done", 2)
+    s = play(scene, [SEND], then=lambda t: "done" if "a2 done" in t.messages[-1].text else SEND)
+    assert s.labels == ["Send", "Send"]
+    assert s.states[-1][0] == "done"
+
+
+def test_a_step_behind_it_may_still_be_under_way():
+    """Its answer comes first. If it ran after all, the work goes on from there."""
+
+    async def scene(s):
+        s.obey = s.drops = False
+        await s.say("please send it")
+        await asyncio.sleep(301)
+        first, second = (a["id"] for a in s.actions)
+        s.finish(first, "cancelled", picture=False)
+        await asyncio.sleep(1)
+        assert s.states[-1][0] == "working"
+        s.finish(second, "done")
+
+    s = play(scene, [SEND + '\nclick 100 100 tab "Sent"'], then="done", seconds=15)
+    assert len(s.actions) == 2
+    assert s.states[-1][0] == "done"
 
 
 def test_a_yes_that_crosses_with_it_counts_and_nothing_is_sent_again():
@@ -74,17 +115,6 @@ def test_a_yes_that_crosses_with_it_counts_and_nothing_is_sent_again():
     s = play(scene, [SEND], then="done", seconds=15)
     assert s.labels == ["Send"]
     assert s.states[-1] == ("done", 2)
-
-
-def test_a_device_that_drops_every_time_does_not_go_on_for_ever():
-    async def scene(s):
-        s.obey = False
-        await s.say("please send it")
-        await asyncio.sleep(3000)
-
-    s = play(scene, then=SEND)
-    assert 1 < len(s.actions) <= 4
-    assert s.states[-1][0] == "failed"
 
 
 def test_new_words_are_still_read_but_nothing_is_sent_beside_the_old_step():

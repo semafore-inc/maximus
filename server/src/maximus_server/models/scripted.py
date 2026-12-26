@@ -31,11 +31,13 @@ class ScriptedModel:
         self._per_piece = per_piece
         self._chars = piece_chars
         self.asked: list[Conversation] = []
+        self.at: list[float] = []  #: When it was asked, on the loop's clock.
         self.warmed: list[Conversation] = []
 
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """The next answer in the script."""
         self.asked.append(conversation)
+        self.at.append(asyncio.get_running_loop().time())
         answer = self._answers.pop(0) if self._answers else self._then
         await asyncio.sleep(self._first)
         if isinstance(answer, ModelError):

@@ -47,19 +47,27 @@ def test_too_many_questions_while_somebody_speaks(monkeypatch, second, ends, aft
 
     s = turns(monkeypatch, scene, then="scroll 5 5 0 200\n", options=STEPS, first=0.01, seconds=60)
     assert s.asked > 3
-    # Nobody ever hears the end of the second sentence, or the person has finished it.
-    assert s.of(m.TASK)[-1]["state"] == ("failed" if ends else "asking")
+    assert s.of(m.TASK)[-1]["state"] == "asking"
+    assert "This takes longer than I expected. Shall I go on?" in s.said
     if ends:  # the new words are read, and count from the beginning again
         assert len(s.model.asked) > s.asked
 
 
-def test_the_failure_is_said_once_the_person_has_finished(monkeypatch):
-    async def scene(s):
-        await s.say("scroll down to the end", final=False)
-        await asyncio.sleep(3)
-        assert not s.said
-        s.session.heard(m.WordUpdate("u1", "scroll down to the end", True))
+@pytest.mark.parametrize(("words", "goes_on"), [("yes", True), ("ja bitte", True), ("", False)])
+def test_too_many_questions_end_in_one_question_to_the_person(monkeypatch, words, goes_on):
+    """Each one costs money. Nothing is asked or sent until they answer, and nothing has failed."""
 
-    s = turns(monkeypatch, scene, then="scroll 5 5 0 200\n", options=STEPS, first=0.01, seconds=8)
-    assert s.said == ["This takes more steps than I expected. Please have a look."]
-    assert s.of(m.TASK)[-1]["state"] == "failed"
+    async def scene(s):
+        await s.say("scroll down to the end")
+        await asyncio.sleep(30)
+        s.asked, s.sent = len(s.model.asked) + len(s.check_model.asked), len(s.actions)
+        assert s.states[-1][0] == "asking"
+        assert len(s.said) == 1
+        if words:
+            await s.say(words, utterance="u2")
+
+    options = Options(max_alone=10)
+    s = turns(monkeypatch, scene, then="scroll 5 5 0 200\n", options=options, first=0.01, seconds=30)
+    assert s.asked <= 12
+    assert (len(s.actions) > s.sent) is goes_on
+    assert "failed" not in [state for state, _ in s.states]

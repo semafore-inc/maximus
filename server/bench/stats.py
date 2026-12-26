@@ -7,7 +7,7 @@ import math
 _Z = 1.96  # for 95 %
 
 
-def between(hits: int, tries: int) -> tuple[float, float] | None:
+def between(hits: float, tries: float) -> tuple[float, float] | None:
     """The range that holds the true share 95 times out of 100 (Wilson). ``None`` without a try.
 
     It takes the tries for independent. Rounds of the same case are not quite, so the truth is a little wider.

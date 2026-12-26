@@ -11,6 +11,7 @@ from test_random_sessions import Erratic
 from maximus_server import messages as m
 from maximus_server import newer
 from maximus_server.feed import SEEN_AT_MOST_S
+from maximus_server.runtime import Options
 from maximus_server.testing.virtual import run_virtual
 
 
@@ -76,15 +77,15 @@ def test_a_person_who_asks_for_nothing_stays_connected_and_seen():
 class Live(Erratic):
     """An erratic session whose screen is watched all the time, with pauses. It keeps its own books."""
 
-    def __init__(self, dice):
+    def __init__(self, dice, ahead):
         self.view, self.came, self.off_until, self.last_seen = "live", {}, 0, None
-        super().__init__(dice)
+        super().__init__(dice, Options(read_ahead=ahead))
         asks = self.model.stream
 
         async def alone(talk, *, max_tokens):
             checks = self.session._looking
             checking = checks is not None and not (checks.done() or checks.cancelling())
-            if self.session._reading is not None or checking:
+            if ahead and (self.session._reading is not None or checking):
                 self.wrong.append("a question beside something else")
             async for piece in asks(talk, max_tokens=max_tokens):
                 yield piece
@@ -161,8 +162,8 @@ class Live(Erratic):
             self.session.view(m.View(self.session.epoch, "live"))
 
 
-async def session(seed, *, pauses):
-    stage = Live(random.Random(seed))
+async def session(seed, *, pauses, ahead):
+    stage = Live(random.Random(seed), ahead)
     stage.session.view(m.View(1, "live"))
     beside = [asyncio.create_task(stage.watch())]
     beside += [asyncio.create_task(stage.pause())] if pauses else []
@@ -184,8 +185,10 @@ async def session(seed, *, pauses):
 
 
 @pytest.mark.parametrize("pauses", [False, True])
-def test_what_must_hold_in_every_session_with_the_live_view(pauses):
-    found = {seed: wrong for seed in range(200) if (wrong := run_virtual(session(seed, pauses=pauses)))}
+@pytest.mark.parametrize("ahead", [False, True])
+def test_what_must_hold_in_every_session_with_the_live_view(pauses, ahead):
+    made = {seed: run_virtual(session(seed, pauses=pauses, ahead=ahead)) for seed in range(200)}
+    found = {seed: wrong for seed, wrong in made.items() if wrong}
     assert found == {}
 
 

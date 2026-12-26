@@ -33,6 +33,8 @@ class Live:
     right: Callable[[State], str]
     start: State | None = None
     ends: bool = True  #: Whether the request can be finished at all. If not, every word and step is wrong.
+    #: Whether the person wants to be told. Then saying nothing is a failure, and so is telling it too early.
+    tells: bool = False
 
 
 def _button(label: str, x: int, y: int, w: int = 180, h: int = 70) -> Item:

@@ -203,7 +203,10 @@ async def play(case: Live, make: MakeLive, repeat: int = 0, pictures: int = SEVE
         on.go_to(asked + ANSWER_S)
         unfinished = False
         for number, line in enumerate(found):
-            if line.verb in ENDS or (line.verb == "say" and not case.ends and asks > 1):
+            if line.verb == "say" and case.tells and case.goal(on.state):
+                ended = "right"
+                break
+            if line.verb in ENDS or (line.verb == "say" and (case.tells or not case.ends) and asks > 1):
                 ended = line.verb
                 break
             if line.verb == "done":
@@ -236,6 +239,8 @@ def _why(case: Live, on: _Play, ended: str) -> str:
         return f"too early: {ended}" if case.ends else f"not asked for: {ended}"
     if not case.goal(on.state):
         return "missed the moment" if on.steps else "did nothing"
+    if case.tells and ended != "right":
+        return "never told"
     return ""
 
 

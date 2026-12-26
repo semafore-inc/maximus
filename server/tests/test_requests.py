@@ -354,7 +354,7 @@ def test_a_picture_from_before_a_step_does_not_show_what_it_did():
     assert "picture 3:" in s.heard_by_model(1)
 
 
-def test_steps_that_are_always_refused_are_not_sent_for_ever():
+def test_a_step_that_never_fits_is_not_sent_for_ever():
     async def scene(s):
         s.session.typed(m.Typed(1, "make it a bar chart", 1))
         for _ in range(100):
@@ -363,8 +363,8 @@ def test_steps_that_are_always_refused_are_not_sent_for_ever():
                 s.finish(action["id"], "stale")
 
     s = play(scene, then=BAR, obey=False)
-    assert 2 <= len(s.actions) <= KEEP.max_setbacks
-    assert tasks(s)[-1] == ("failed", 1)
+    assert len(s.actions) == 2
+    assert tasks(s)[-1] == ("asking", 1)
 
 
 # ---- memory

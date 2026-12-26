@@ -364,7 +364,7 @@ class Rememberer(Watcher):
             self._briefing.note(f"{note} Tell the person.")
         if self._is_all(self._about_kept):
             self._finishing = None
-            self._failure = (text, False)
+            self._failure = (text, False, "kept")
             self._replace_work("kept")
             self._settle()
             self._poke()

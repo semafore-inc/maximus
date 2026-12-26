@@ -304,7 +304,7 @@ def test_the_words_of_side_conversations_reach_the_model():
 @pytest.mark.parametrize("key", ["cmd+o", "cmd+down"])
 def test_the_keyboard_may_be_used_to_open_a_file(key):
     row = 'click 390 507 row "Meeting notes"\n'
-    assert told("find_file", f"{row}key {key}\n")[0].why == ""
+    assert told("find_file", row, f"key {key}\n")[0].why == ""
 
 
 def test_counts_that_follow_the_closing_line_are_kept():

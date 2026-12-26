@@ -36,7 +36,6 @@ class Listener(Results):
     """The part of a session that tells next words from noises, and from words that Stop has ended."""
 
     _others: Mapping[str, float] = MappingProxyType({})  # unfinished talk with somebody else, like ``_open``
-    _began: tuple[str, float] = ("", -1.0)  # the newest sentence, and when its first word came
     _whole: tuple[str, float] = ("", -1.0)  # the same for the last one that was heard to its end
 
     _too_much: frozenset[str] = frozenset()  # utterances that made a request too long, and may still go on

@@ -157,7 +157,7 @@ def test_they_survive_a_shorter_conversation():
         await asyncio.sleep(2)
         await s.say("make it red", utterance="u2")
 
-    s = play(scene, then="done", options=Options(shorten_now=1))
+    s = play(scene, then="done", options=Options(shorten_now=1, read_ahead=True))
     assert "What happened earlier" in s.model.asked[-1].messages[1].text
     assert rules(s) == with_wishes(ACTION_PROMPT, WISH)
 

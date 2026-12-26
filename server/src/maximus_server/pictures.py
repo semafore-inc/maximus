@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from dataclasses import dataclass
 from typing import Any
 
-from .seeing import Frame
+from .seeing import Area, Frame
 from .session import LiveSession
 
 log = logging.getLogger("maximus.pictures")
@@ -57,9 +58,32 @@ class Assembler:
             try:
                 async with asyncio.timeout(MOST_SECONDS):
                     image = await found.picture.image()
-                frame = Frame(image.seq, image.captured_at_ms, 1, image.media_type, image.data)
+                areas, since = _what_changed(found.picture, found.live)
+                frame = Frame(image.seq, image.captured_at_ms, 1, image.media_type, image.data, areas, since)
                 found.live.picture(frame, arrival=found.arrival)
             except Exception as error:
                 # semafore has asked the device for a full picture. Until then, nothing new was seen.
                 # The type only: the message could hold anything.
                 log.warning("a picture could not be put together: %s", type(error).__name__)
+
+
+def _what_changed(picture: Any, live: LiveSession) -> tuple[tuple[Area, ...] | None, int]:
+    """The areas that changed since the oldest picture that the session still has, and its number."""
+    since = live.frames.oldest
+    if since is None or not since < picture.seq:
+        return None, 0
+    try:
+        wide, high = 1000 / picture.width, 1000 / picture.height
+        areas = tuple(
+            Area(
+                math.floor(a.x * wide),
+                math.floor(a.y * high),
+                math.ceil(a.width * wide),
+                math.ceil(a.height * high),
+                a.seq,
+            )
+            for a in picture.changed_since(since)
+        )
+    except (AttributeError, ZeroDivisionError):  # another semafore. Then any difference counts as a change
+        return None, 0
+    return areas, since

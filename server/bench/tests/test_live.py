@@ -1,4 +1,6 @@
 # mypy: ignore-errors
+from dataclasses import replace
+
 import pytest
 
 from bench import live
@@ -83,6 +85,19 @@ def test_done_is_checked_as_the_server_does_it_and_too_often_is_giving_up(name):
     assert "check: not finished" not in questions[2].messages[1].text
     assert once.why in ("", "did nothing")  # the export was never opened, and no mail came
     assert asked(name, 1, *["done"] * 3)[1].why == "gave up"
+
+
+def test_who_wants_to_be_told_is_told():
+    case = replace(live.BY_NAME["long_export"], goal=lambda s: s["t"] >= 24, allowed=frozenset(), tells=True)
+
+    def result(*lines):
+        return run_virtual(live.play(case, lambda *_: Says(*lines), 0, 1))
+
+    assert result().why == "never told"
+    assert result(*["wait"] * 14, "done").why == ""
+    assert result('say "I will tell you."', *["wait"] * 13, 'say "It is ready."').why == ""
+    assert result('say "I will tell you."').why == "never told"
+    assert result("wait", 'say "It is ready."').why == "too early: say"
 
 
 def test_done_in_the_same_answer_as_the_last_step_is_right():

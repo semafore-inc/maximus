@@ -471,6 +471,30 @@ def test_the_names_are_told_with_a_live_screen_too(tmp_path, known):
     assert all("controls in picture" in text for text in asked)
 
 
+def test_the_exam_plays_its_own_cases_and_needs_to_know_how_places_are_given(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv(hosted.KEY, KEY)
+    told = {}
+    monkeypatch.setattr(quality, "run", lambda *a, **_: told.update(plan=a[5]) or 0)
+    asked = [
+        "run",
+        "--hosted",
+        "--model",
+        MODEL,
+        "--limit",
+        "1",
+        "--out",
+        str(tmp_path / "x.jsonl"),
+        "--exam",
+    ]
+    assert main(asked) == 2
+    assert "--places" in capsys.readouterr().err
+    assert main([*asked, "--places", "pixels", "--names", "1"]) == 0
+    plan = told["plan"]
+    assert (len(plan.cases), len(plan.live), plan.looks, plan.repeats) == (45, 9, (0, 1, 2), (0, 1, 2))
+    assert (plan.checks, plan.targets, plan.pictures, plan.names) == ((), (), (4,), 1)
+    assert not {c.name for c in plan.cases} & {c.name for c in FULL}
+
+
 def test_a_models_file_says_whom_to_ask_and_how(tmp_path, monkeypatch):
     """The live server reads the same file, so what is tested is what runs."""
     file = tmp_path / "m.json"
