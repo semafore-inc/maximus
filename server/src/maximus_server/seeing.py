@@ -17,6 +17,17 @@ KEEP_EARLY = 20
 
 
 @dataclass(frozen=True)
+class Area:
+    """A part of the screen that changed with picture ``number``, in thousandths of the picture."""
+
+    x: int
+    y: int
+    width: int
+    height: int
+    number: int
+
+
+@dataclass(frozen=True)
 class Frame:
     """One picture. ``at`` is when it was taken, on the device's clock."""
 
@@ -25,6 +36,8 @@ class Frame:
     display: int
     media_type: str
     data: bytes = field(repr=False)
+    areas: tuple[Area, ...] | None = None  #: What changed after picture ``since``, if anybody knows.
+    since: int = 0
 
 
 class Frames:
@@ -78,6 +91,11 @@ class Frames:
         kept = dict(list(self._early.items())[-KEEP_EARLY + 1 :])
         self._early = {**kept, number: controls}
         return False
+
+    @property
+    def oldest(self) -> int | None:
+        """The lowest number that is kept."""
+        return min(self._frames, default=None)
 
     def names(self, number: int) -> tuple[Control, ...] | None:
         """The controls in a picture, if they are known."""

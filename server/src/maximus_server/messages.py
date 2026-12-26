@@ -45,6 +45,7 @@ VIEWS = frozenset({LIVE, REQUEST, OFF})
 
 MAX_TYPED_CHARS = 8000
 MAX_ID_CHARS = 128
+MAX_REAL_NAME = 200  #: The contract says 80 characters. A longer one is left out.
 MAX_NAMED, MAX_LABEL_CHARS, MAX_NAMES_BYTES = 200, 80, 15_000
 _ROLE = re.compile(r"(?=.{1,40}\Z)[a-z]+(?: [a-z]+)*")
 
@@ -119,6 +120,7 @@ class Result:
     status: str
     frame: int | None
     reason: str | None = None
+    target: Target | None = None  #: The real control, if its name did not fit.
 
 
 @dataclass(frozen=True)
@@ -351,7 +353,18 @@ def parse_result(value: Any) -> Result:
     frame = None if body.get("frame") is None else _whole(body, "frame")
     reason = body.get("reason")  # only a help, so an odd one is no reason to refuse the result
     known = reason if isinstance(reason, str) and len(reason) <= MAX_ID_CHARS else None
-    return Result(epoch, _name(body, "id"), _one_of(body, "status", STATUSES), frame, known)
+    target = _real_control(body.get("target"))
+    return Result(epoch, _name(body, "id"), _one_of(body, "status", STATUSES), frame, known, target)
+
+
+def _real_control(value: Any) -> Target | None:
+    """The control that the device found instead. Only a help too, so an odd one is left out."""
+    if not isinstance(value, Mapping):
+        return None
+    label, role = value.get("label"), value.get("role")
+    if not isinstance(label, str) or not isinstance(role, str) or not label.strip():
+        return None
+    return Target(label, role) if len(label) <= MAX_REAL_NAME and len(role) <= MAX_ID_CHARS else None
 
 
 def parse_control(value: Any) -> Control:

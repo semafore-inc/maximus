@@ -75,7 +75,7 @@ def test_detail_during_an_answer_does_not_stop_it():
     async def scene(s):
         await s.say("turn this into a pie chart", "turn this into a pie chart with labels", gap=0.06)
 
-    s = play(scene, [PIE, "done"], per_piece=0.02)
+    s = play(scene, [PIE, PIE, "done"], per_piece=0.02)
     assert s.labels == ["Pie"]
     assert s.session.counters["asked"] >= 2
 
@@ -261,7 +261,7 @@ def test_it_gives_up_openly_when_nothing_can_be_confirmed():
     async def scene(s):
         await s.say("make it a bar chart")
 
-    s = play(scene, then=BAR + "done", then_check="unsure goal", seconds=40)
+    s = play(scene, [BAR + "done"], then="done", then_check="unsure goal", seconds=40)
     assert s.states[-1][0] == "done"
     assert s.said == ['I clicked "Bar". I cannot tell whether that worked, so please check.']
 
@@ -524,7 +524,7 @@ def test_a_shorter_conversation_is_prepared_when_it_is_quiet():
         await s.say("and blue", utterance="u2")
 
     s = play(scene, [BAR + 'done "Done."', 'click 1 1 button "Blue"\ndone'],
-             options=Options(shorten_at=100), seconds=3)  # fmt: skip
+             options=Options(shorten_at=100, read_ahead=True), seconds=3)  # fmt: skip
     short = s.model.warmed[0]
     assert short.pictures == 1
     assert "make it a bar chart" in short.messages[1].text
@@ -536,7 +536,7 @@ def test_a_very_long_conversation_is_shortened_at_once():
     async def scene(s):
         await s.say("make it a bar chart")
 
-    s = play(scene, [BAR, "done"], options=Options(shorten_now=10, shorten_at=10**9))
+    s = play(scene, [BAR, "done"], options=Options(shorten_now=10, shorten_at=10**9, read_ahead=True))
     assert "What happened earlier" in s.model.asked[-1].messages[1].text
 
 

@@ -3,9 +3,11 @@ import MaximusKit
 import MaximusSignIn
 import SwiftUI
 
+@testable import MaximusSetup
+
 /// Pictures of every setup page, for people to look at. The pages draw themselves with made-up answers: no window is shown,
 /// and nothing asks macOS or reads the screen.
-@MainActor public enum SetupPictures {
+@MainActor enum SetupPictures {
     struct Scene { let name: String, step: SetupStep, prepare: (PretendHost, ProgressStoring) -> Void, then: (SetupModel, PretendHost) -> Void }
 
     private static func scene(
@@ -25,15 +27,15 @@ import SwiftUI
             progress.allowed = [.accessibility]
             store.save(progress)
         }),
+        scene("screen-taken-back", .screen, prepare: { _, store in
+            var progress = store.load()
+            progress.allowed = [.screen]
+            store.save(progress)
+        }),
         scene("microphone-ask", .microphone),
         scene("microphone-refused", .microphone, prepare: { host, _ in host.fakes.states[.microphone] = .refused }),
         scene("data", .data),
         scene("stop-ready", .stop),
-        scene("stop-running", .stop, then: { model, _ in model.tryStop() }),
-        scene("stop-done", .stop, then: { model, host in
-            model.tryStop()
-            host.practiceWindow.stop()
-        }),
         scene("server-later", .server, prepare: { host, _ in host.canConnect = false }),
         scene("server-mine", .server, then: { model, _ in model.choice = .mine }),
         scene("server-problem", .server, then: { model, host in
@@ -60,19 +62,26 @@ import SwiftUI
         }),
         scene("view-request", .view, then: { model, _ in model.looksAlways = false }),
         scene("view-question", .view, prepare: { host, _ in host.settings.finishedSetup = true }, then: { model, _ in model.askAboutView() }),
-        scene("first-task-ready", .firstTask, prepare: { host, _ in host.canConnect = false }),
-        scene("first-task-server-not-saved", .server, then: { model, _ in
+        scene("ready-without-connection", .firstTask, prepare: { host, _ in host.canConnect = false }),
+        scene("ready-server-not-saved", .server, then: { model, _ in
             model.choice = .mine
             model.address = "maximus.example.com"
             model.go(to: .firstTask)
         }),
-        scene("first-task-done", .firstTask, prepare: { host, _ in
+        scene("ready-without-server", .firstTask),
+        scene("ready-without-screen", .firstTask, prepare: { host, _ in host.settings.destination = .server(address: "maximus.example.com") }),
+        scene("ready-to-type", .firstTask, prepare: { host, _ in
+            host.settings.destination = .server(address: "maximus.example.com")
             host.fakes.states = [.screen: .allowed, .accessibility: .allowed]
-        }, then: { _, host in host.practiceWindow.finish() }),
+        }),
+        scene("ready-to-speak", .firstTask, prepare: { host, _ in
+            host.settings.destination = .server(address: "maximus.example.com")
+            host.fakes.states = [.screen: .allowed, .accessibility: .allowed, .microphone: .allowed]
+        }),
     ]
 
     /// Gives the name of each picture that was saved.
-    @discardableResult public static func save(to folder: URL) -> [String] {
+    @discardableResult static func save(to folder: URL) -> [String] {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var saved: [String] = []
         for (index, scene) in scenes.enumerated() {

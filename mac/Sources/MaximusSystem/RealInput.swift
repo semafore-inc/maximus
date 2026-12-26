@@ -136,12 +136,31 @@ struct Surroundings: Sendable {
         case .press(_, let point, _), .scroll(let point, _, _): return !isCovered(point, expecting.identity?.processes ?? [])
         case .release(_, let point, _): return !isCovered(point, expecting.endIdentity?.processes ?? [])
         default:
-            guard let why = whyKeysStop(expecting.identity) else { return true }
+            guard let why = whyKeysStop(expecting.identity), !isSameFieldBuiltAnew(expecting) else { return true }
             // Half a text on the screen looks like a fault. This says whose it was, and nothing of what was typed or where.
             log.notice("typing stopped half way: \(why, privacy: .public)")
             return false
         }
     }
+
+    /// Many web pages build their field anew with every letter, and an app that is busy may not answer at once. Half a text
+    /// helps nobody then. The rest may go to a field of the same name in the same app, but never to one that hides what is typed.
+    private func isSameFieldBuiltAnew(_ expecting: ControlReading) -> Bool {
+        guard let identity = expecting.identity, expecting.at.found else { return false }
+        for _ in 0..<Self.looksForField {
+            guard !keyboard.isHeld, !isSecureInputOn() else { return false }
+            let now = read(nil, nil), (at, was) = (now.at, expecting.at)
+            if at.found, let found = now.identity, isStill(found) {
+                // A name that is only shown in an empty field goes away with the first letter.
+                let isNamed = at.label == was.label || at.label.isEmpty
+                return isNamed && !at.own && at.secure == false && at.role == was.role && at.bundle == was.bundle
+                    && found.processes == identity.processes
+            }
+            usleep(20_000)
+        }
+        return false
+    }
+    private static let looksForField = 5
 
     /// Nothing when the keys still go to the control that was checked.
     func whyKeysStop(_ expected: ControlIdentity?) -> String? {

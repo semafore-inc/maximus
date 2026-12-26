@@ -77,15 +77,19 @@ class Options:
     stalled: float = (
         40.0  #: How long the model may stay silent within an answer. Longer than its client waits.
     )
-    max_alone: int = 80  #: Questions to the model without a word from the person before giving up.
+    #: Questions to the model, with looks and checks, until the person is asked whether to go on.
+    max_alone: int = 60
     #: Speech that stops without an end counts as cut off after this long, never as finished. semafore needs
     #: up to 10 s to say that the sound has stopped, and that is better news.
     silence: float = 12.0
     unheard: float = 1.0  #: How long speech with a missing piece has to clear up before we ask again.
     say_again: float = 30.0  #: How long the person has to say it again. Then those words are left out.
+    silent: float = 2.0  #: After this long without any answer, new words are asked about at once instead.
+    max_pictures: int = 12  #: The most pictures in one question. Before that, a shorter conversation begins.
     #: Has the model server read the newest picture of the live view before words come, and checks only while
-    #: the model is not asked anything. ``False`` does neither.
-    read_ahead: bool = True
+    #: the model is not asked anything. ``False`` does neither. It is only for a model server of one's own:
+    #: it reads pictures that nobody has asked about, and a hosted one takes money for each.
+    read_ahead: bool = False
     read_ahead_every: float = 1.0  #: At most this often, if the screen keeps changing.
     read_ahead_for: float = (
         120.0  #: For this long after somebody has spoken. Later, only once they speak again.

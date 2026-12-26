@@ -48,6 +48,8 @@ class Turn:
     ended: str | None = None
     reply: str = ""  # the text of the last line
     complete: bool = False
+    at: float = 0.0  # when the model was asked
+    silent: bool = True  # nothing has come yet
 
 
 class State(Announcer):
@@ -92,6 +94,8 @@ class State(Announcer):
         self._blind = 0  # times that a step was proposed again before a picture showed it
         self._go_on = False
         self._last_words = 0.0
+        self._rest_until = 0.0  # when to ask again after a step that needs a moment
+        self._asked_at = -1.0  # when the person was asked the last time because nothing worked
         self._look_after: int | None = None
         self._look_until = 0.0
         self._nudge_at: float | None = None  # when to ask again about a request that is still unclear
@@ -102,8 +106,9 @@ class State(Announcer):
         self._gate = Gate()
         self._finishing: m.Reply | None = None
         self._was_done: m.Reply | None = None  # until it is clear whether newer words were for us
-        self._failure: tuple[str, bool] | None = None  # said once the person has finished speaking
+        self._failure: tuple[str, bool, str] | None = None  # said once the person has finished speaking
         self._alone = 0  # questions to the model since the person last said something
+        self._checks_alone = 0  # the same for checks
         self._errors = 0
         self._check_timer: asyncio.TimerHandle | None = None
         self._silent_checks = 0  # in a row

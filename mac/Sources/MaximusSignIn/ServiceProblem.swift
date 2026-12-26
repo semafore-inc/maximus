@@ -42,7 +42,7 @@ public enum ServiceProblem: Error, Sendable, Equatable {
         case .signInFailed: "The sign-in did not work. Please try it again."
         case .notInvited: "This account is not invited yet. Sign in with the address that your invitation went to."
         case .blocked: "This account cannot use Maximus at Semafore. Please ask Semafore about it."
-        case .dailyLimit: "Your time for today is used up. There is new time from \(Self.nextDay()). The practice window works without it."
+        case .dailyLimit: "Your time for today is used up. There is new time from \(Self.nextDay())."
         case .tooFast: "Too many attempts. Please wait a minute."
         case .tryAgain: "The service is not ready at the moment. Please try again soon."
         case .wrongTime: "The clock of this Mac is wrong. Turn on “Set time and date automatically” in System Settings, General, Date & Time."

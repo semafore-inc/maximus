@@ -25,12 +25,9 @@ public final class OwnPanel: NSPanel {
         contentView = host
     }
 
-    /// A demo run only shows itself. The person may be typing in another app at that moment.
-    public var neverTakesKeyboard = false
-
     private var isGivingUp = false
 
-    public override var canBecomeKey: Bool { !ignoresMouseEvents && !neverTakesKeyboard && !isGivingUp }
+    public override var canBecomeKey: Bool { !ignoresMouseEvents && !isGivingUp }
 
     /// macOS has no call for this. A panel that leaves the screen loses the keyboard to the app in front, and then it
     /// comes back without asking for it.
@@ -70,12 +67,6 @@ public final class OwnPanel: NSPanel {
 
     /// The app counts Escape for all its windows in one place, so the panel itself does nothing with it.
     public override func cancelOperation(_ sender: Any?) {}
-}
-
-/// The practice window during a demo run. It can be watched, but it never takes the keyboard.
-public final class WatchOnlyWindow: NSWindow {
-    public override var canBecomeKey: Bool { false }
-    public override var canBecomeMain: Bool { false }
 }
 
 /// Puts the bar at the top of the screen, lets it be dragged, and settles it in the nearest of its three places.
@@ -203,9 +194,7 @@ struct BarRoot: View {
 struct OverlayRoot: View {
     let model: AppModel
     var body: some View {
-        if model.live != nil {
-            OverlayView(session: model.session, hasButtons: false).textSize(model.settings.textSize)
-        }
+        OverlayView(session: model.session, hasButtons: false).textSize(model.settings.textSize)
     }
 }
 
@@ -232,13 +221,13 @@ struct OverlayRoot: View {
     private func placeAgain() {
         buttons.values.forEach { $0.orderOut(nil) }
         buttons = [:]
-        update(drawings: model.live == nil ? nil : model.session.drawings)
+        update(drawings: model.session.drawings)
     }
 
     private func watch() {
         withObservationTracking {
             let size = model.settings.textSize
-            let drawings = model.live == nil ? nil : model.session.drawings
+            let drawings = model.session.drawings
             if size != placedFor {
                 placedFor = size
                 placeAgain()
@@ -250,8 +239,8 @@ struct OverlayRoot: View {
         }
     }
 
-    private func update(drawings: [Drawing]?) {
-        guard let drawings, let screen = NSScreen.screens.first else {
+    private func update(drawings: [Drawing]) {
+        guard let screen = NSScreen.screens.first else {
             buttons.values.forEach { $0.orderOut(nil) }
             buttons = [:]
             return panel.orderOut(nil)

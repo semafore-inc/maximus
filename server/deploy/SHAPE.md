@@ -95,8 +95,8 @@ The container starts vLLM, waits until the model is loaded, asks it one question
 No person waits for a first, slow answer. How long this takes has to be measured: tens of gigabytes must be read, so
 expect minutes. The start is reported in parts (`engines`, `first_answer`).
 
-With `--warm 1`, a loaded copy always waits, which costs a GPU all the time. A first deployment needs that, because
-nothing else starts a copy that shows whether it works. With `--warm 0`, the first person after a quiet time waits for
+With `--warm 1`, a loaded copy always waits, which costs a GPU all the time. On an older platform, a first deployment needs
+that, because nothing else starts a copy that shows whether it works. With `--warm 0`, the first person after a quiet time waits for
 all of that.
 
 ## A deployment

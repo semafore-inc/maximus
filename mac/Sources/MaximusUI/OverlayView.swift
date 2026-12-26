@@ -1,4 +1,3 @@
-import MaximusDemo
 import MaximusKit
 import SwiftUI
 
@@ -59,19 +58,16 @@ struct DrawingShape {
     }
 }
 
-/// Maximus's cursor and drawings, on top of the practice window or the whole screen.
+/// Maximus's cursor and drawings, on top of the whole screen.
 public struct OverlayView: View {
     let session: Session
-    /// Where the demo's pretend person points.
-    var person: ScreenPoint?
     /// False when this covers the screen: clicks must pass through, so each X is a small window of its own.
     var hasButtons = true
     @Environment(\.accessibilityReduceMotion) private var calm
     @Environment(\.textScale) private var scale
 
-    public init(session: Session, person: ScreenPoint? = nil, hasButtons: Bool = true) {
+    public init(session: Session, hasButtons: Bool = true) {
         self.session = session
-        self.person = person
         self.hasButtons = hasButtons
     }
 
@@ -80,9 +76,6 @@ public struct OverlayView: View {
             ZStack(alignment: .topLeading) {
                 ForEach(session.drawings) { drawing in
                     drawn(DrawingShape(drawing, in: area.size, scale: scale), drawing)
-                }
-                if let person {
-                    pointer(Look.ink, "You").offset(place(person, area.size)).allowsHitTesting(false)
                 }
                 if let cursor = session.cursor {
                     own(cursor).offset(place(cursor.point, area.size))

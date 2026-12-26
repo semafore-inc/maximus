@@ -28,7 +28,7 @@ def test_reading_ahead_is_off_unless_somebody_wants_to_pay_for_it():
     assert not read().read_ahead
     assert read(MAXIMUS_READ_AHEAD="yes").read_ahead
     own = {"MAXIMUS_MODEL": "m", "MAXIMUS_MODEL_URL": "http://model:8000/v1"}
-    assert Settings.from_env(own).read_ahead
+    assert not Settings.from_env(own).read_ahead
     assert Settings.from_env(own).hosted is None
 
 

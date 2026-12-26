@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .messages import Action, TaskState
 from .prompt import quoted
+from .rules import needs_finished_speech, plain
 
 #: A second click this close to the first is taken for the same click.
 SAME_PLACE = 15
+_MOVES = frozenset({"up", "down", "left", "right", "tab", "pageup", "pagedown", "home", "end"})
+_TURNS_PAGE = frozenset({"next", "previous", "prev", "back", "forward"})
+#: Shortcuts that work on what is selected, and open nothing.
+_STAYS = frozenset(("cmd", key) for key in "acvxzbiu")
+#: Words on a field that finds or opens something, so that the same text may go in once more.
+_LOOKS_UP = frozenset({"search", "find", "address", "website", "url", "filter", "go"})
 #: Entries that hold what the person said, or what the model made of it.
 FROM_WORDS = frozenset({"request", "changed", "restated", "said"})
 
@@ -32,6 +40,8 @@ class Task:
     failed_checks: int = 0
     setbacks: int = 0  #: Steps in a row that the device could not carry out.
     misses: int = 0  #: Steps in a row that ran but changed nothing.
+    turned_down: int = 0  #: Steps in a row that did not run, because a name or place did not fit.
+    helped: bool = False  #: Whether the person was asked already because nothing worked.
 
 
 @dataclass(frozen=True)
@@ -106,6 +116,21 @@ def told(action: Action) -> str:
     return f"clicked{into}"
 
 
+def could_not(action: Action) -> str:
+    """The same for what did not work, to go after "I could not"."""
+    label = f" {quoted(action.target.label)}" if action.target and action.target.label else ""
+    match action.kind:
+        case "key":
+            return f"press {'+'.join(action.keys or ())}"
+        case "type":
+            return f"type into{label}" if label else "type"
+        case "open_app":
+            return f"open {action.app}"
+        case "scroll" | "drag":
+            return f"{action.kind}{label}"
+    return f"click{label}"
+
+
 def same_step(a: Action, b: Action) -> bool:
     """Whether two actions would do the same thing in the same place."""
     if a.kind != b.kind or a.text != b.text or a.keys != b.keys or a.app != b.app:
@@ -117,9 +142,74 @@ def same_step(a: Action, b: Action) -> bool:
     return near(a, b) or (a.target is not None and a.target == b.target and a.kind != "drag")
 
 
-def same_place(a: Action, b: Action) -> bool:
-    """As :func:`same_step`, but two buttons "Delete" in different places are two steps."""
-    return same_step(a, b) and near(a, b)
+def _label(action: Action) -> str:
+    return plain(action.target.label) if action.target is not None else ""
+
+
+def is_again(a: Action, b: Action) -> bool:
+    """Whether two steps are the same one: the same key, text or app, or the same label wherever it is now."""
+    if (a.kind, a.text, a.keys, a.app, a.dx, a.dy) != (b.kind, b.text, b.keys, b.app, b.dx, b.dy):
+        return False
+    if a.x is None or b.x is None:
+        return _label(a) == _label(b)
+    ends = near(replace(a, x=b.x, y=b.y), b)  # a slider may be dragged on from where it is now
+    return _label(a) == _label(b) and ends if _label(a) or _label(b) else near(a, b)
+
+
+def presses_again(a: Action, b: Action) -> bool:
+    """Whether one of two steps in a row is Return and the other a button such as "Send". Both may send."""
+    keys = [one for one in (a, b) if one.keys is not None and one.keys[-1] == "enter"]
+    buttons = [one for one in (a, b) if one.kind == "click" and needs_finished_speech(one)]
+    return len(keys) == len(buttons) == 1
+
+
+def before_this(action: Action, earlier: Sequence[Action]) -> list[int]:
+    """Where in ``earlier`` this step was done before, or where the last one of them pressed the same.
+
+    A new text ends what came before it: Return then sends that text and not the last one, and a click on a
+    field with the same name is for the next one. A button such as "Send" is no field.
+    """
+    typed = [n for n, one in enumerate(earlier) if one.kind == "type"]
+    fresh = bool(typed) and not any(is_again(earlier[typed[-1]], earlier[n]) for n in typed[:-1])
+    enters = action.keys is not None and action.keys[-1] == "enter"
+    to_field = action.kind == "click" and not needs_finished_speech(action)
+    since = typed[-1] if fresh and (enters or to_field) else 0
+    same = [n for n, one in enumerate(earlier) if n >= since and is_again(action, one)]
+    pressed = bool(earlier) and presses_again(action, earlier[-1])
+    return [*same, len(earlier) - 1] if pressed else same
+
+
+def may_have_sent(action: Action, then: Sequence[Action]) -> bool:
+    """Whether a step, with the next one after it, may have sent something that must not go out twice.
+
+    A button such as "Send", or a text with Return after it. A search or a web address may be entered again.
+    """
+    if action.kind == "click":
+        return needs_finished_speech(action)
+    if action.kind != "type" or not any(one.keys is not None and one.keys[-1] == "enter" for one in then[:1]):
+        return False
+    text = (action.text or "").strip()
+    is_address = " " not in text and "." in text.strip(".")
+    return not (is_address or set(_label(action).split()) & _LOOKS_UP)
+
+
+def moves_on(action: Action) -> bool:
+    """Whether several of these in a row are meant: they move through something and change nothing."""
+    if action.keys is not None:
+        return action.keys[-1] in _MOVES
+    return action.kind == "scroll" or (action.kind == "click" and _label(action) in _TURNS_PAGE)
+
+
+def opens(action: Action) -> bool:
+    """Whether a step is meant to open or change a view, so that nobody knows yet what comes next."""
+    if action.keys is not None:
+        return action.keys[-1] == "enter" or (len(action.keys) > 1 and action.keys not in _STAYS)
+    return action.kind in ("open_app", "click", "double_click", "right_click")
+
+
+def is_named(action: Action) -> bool:
+    """Whether the device can compare a label with the real control before it does this."""
+    return bool(_label(action)) or action.kind in ("open_app", "scroll")
 
 
 def near(a: Action, b: Action) -> bool:

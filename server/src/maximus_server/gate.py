@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 
 from .messages import Action
 from .refusals import allows, does, is_refused, may_be_refused, says_again
-from .rules import needs_finished_speech, plain
+from .rules import plain
 from .seeing import Frame
 from .tasks import near, same_step
 
@@ -211,13 +211,7 @@ class Gate:
         """The model gets every note now, so its next answer decides. Later answers are careless again."""
         self.weighed, self.in_doubt = self.in_doubt, frozenset()
 
-    def must_wait(self, action: Action, *, speaking: bool) -> bool:
-        """Whether a step has to wait for more words. Later steps then wait behind it."""
-        return bool(self.queue) or (speaking and needs_finished_speech(action))
-
-    def take(self, *, speaking: bool) -> tuple[Action, Frame] | None:
-        """The next waiting step that may go now."""
-        if not self.queue or (speaking and needs_finished_speech(self.queue[0][0])):
-            return None
+    def take(self) -> tuple[Action, Frame]:
+        """The next waiting step."""
         first, *self.queue = self.queue
         return first

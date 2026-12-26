@@ -320,6 +320,9 @@ A picture that comes right after a step may be from before the program reacts. W
 the server waits for a newer picture that shows it, for up to 3 s after the step, before it calls the step a failure.
 `ignored` means the speech was not meant for Maximus; nothing is shown.
 
+A question does not stay open for good. If nobody answers `asking` for about two minutes, the server ends the request
+with `ignored` or `failed`, without a reply. Words that come later are a new request.
+
 `maximus.action`: one proposed step.
 
 ```json
@@ -395,6 +398,8 @@ away. If it wants to stop waiting, it sends `maximus.task` with a higher `rev`. 
 not begun, with its approval, and answers `cancelled`. It interrupts one that is under way, and answers as soon as that
 has ended. Until that answer has come, the server sends no other step. If none comes, it ends the request as `failed` and
 asks the person to look. Otherwise the person could say yes to both. The server here waits 5 minutes, and then 10 s.
+If the step did nothing and the person has said nothing since, the server here does not send it again. It ends the request
+as `failed` and says so.
 
 `frame` in a result is the number of the last picture that was taken before the step's input ended, if the app said it. An
 app reacts when a key goes down and not when it comes up, so for a key it is the last picture before the key went down, and

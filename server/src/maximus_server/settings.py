@@ -187,7 +187,7 @@ class Settings:
     check_model_key: str | None = field(default=None, repr=False)
     model_file: Path | None = None  #: See :mod:`maximus_server.models.profile`.
     check_model_file: Path | None = None
-    read_ahead: bool = True
+    read_ahead: bool = False
     watch_minutes: int = 30  #: How long a request may wait for something on the screen. 0: not at all.
     hosted: Hosted | None = None  #: Set if the model runs at a service.
 
@@ -223,7 +223,7 @@ class Settings:
                 )
         if check_url and not check:
             raise BadSettings("MAXIMUS_CHECK_MODEL_URL needs MAXIMUS_CHECK_MODEL")
-        read_ahead = (get("MAXIMUS_READ_AHEAD") or ("no" if hosted else "yes")).lower()
+        read_ahead = (get("MAXIMUS_READ_AHEAD") or "no").lower()
         if read_ahead not in ("yes", "no"):
             raise BadSettings("MAXIMUS_READ_AHEAD can only be yes or no")
         minutes = get("MAXIMUS_WATCH_MINUTES") or "30"

@@ -198,7 +198,6 @@ import Testing
 
     @Test func aPermissionThatWasTakenBackIsSaidOnce() {
         host.settings.finishedSetup = true
-        host.settings.useThisComputer = true
         host.fakes.states = [.screen: .allowed, .accessibility: .allowed]
         #expect(model().lost() == nil)
         host.fakes.states[.accessibility] = .notYet
@@ -211,13 +210,6 @@ import Testing
         #expect(model().lost() == nil)
         host.fakes.states[.accessibility] = .notYet
         #expect(model().lost() == .accessibility, "a new loss is said again")
-    }
-
-    @Test func aLossDoesNotMatterWhilePractising() {
-        host.fakes.states[.screen] = .allowed
-        model().look()
-        host.fakes.states[.screen] = .notYet
-        #expect(model().lost() == nil)
     }
 
     // MARK: Hidden apps
@@ -282,78 +274,6 @@ import Testing
     @Test func everySuggestionIsNamedOnce() {
         #expect(Set(SensitiveApps.all.map(\.id)).count == SensitiveApps.all.count)
         #expect(SensitiveApps.all.contains { $0.id == "com.apple.Passwords" && $0.kind == .passwords })
-    }
-
-    // MARK: Stop, and the first task
-
-    @Test func stoppingInThePracticeWindowIsNoticed() {
-        let model = model()
-        model.go(to: .stop)
-        model.tryStop()
-        #expect(host.practiceWindow.plays == 1 && model.stopTry == .running)
-        model.look()
-        #expect(model.stopTry == .running)
-        host.practiceWindow.stop()
-        model.look()
-        #expect(model.stopTry == .done)
-    }
-
-    @Test func aTaskThatEndedByItselfIsNotAStop() {
-        let model = model()
-        model.tryStop()
-        host.practiceWindow.finish()
-        model.look()
-        #expect(model.stopTry == .missed)
-        model.tryStop()
-        #expect(model.stopTry == .running, "it can be tried again")
-    }
-
-    /// Each task of the practice window begins with a stop of the one before.
-    @Test func startingSomethingElseIsNotAStop() {
-        let model = model()
-        model.go(to: .stop)
-        model.tryStop()
-        host.practiceWindow.stop()
-        host.practiceWindow.isPlaying = true
-        model.look()
-        #expect(model.stopTry == .running)
-    }
-
-    @Test func anExerciseThatWasLeftIsNotTheFirstTask() {
-        let leave: [(SetupModel) -> Void] = [{ $0.go(to: .firstTask) }, { $0.goBack() }, { $0.closed() }]
-        for way in leave {
-            let model = model()
-            model.go(to: .stop)
-            model.tryStop()
-            way(model)
-            #expect(!host.practiceWindow.isPlaying, "it is not left running")
-            model.go(to: .firstTask)
-            model.look()
-            #expect(model.stopTry == .ready && model.firstTry == .ready)
-        }
-    }
-
-    @Test func theFirstTaskCountsWhoeverStartsIt() {
-        let model = model()
-        model.go(to: .firstTask)
-        #expect(model.firstTry == .ready)
-        host.practiceWindow.isPlaying = true
-        model.look()
-        #expect(model.firstTry == .running)
-        host.practiceWindow.finish()
-        model.look()
-        #expect(model.firstTry == .done)
-    }
-
-    @Test func setupWorksWhileThePracticeWindowIsOff() {
-        host.hasPractice = false
-        let model = model()
-        model.go(to: .stop)
-        model.tryStop()
-        model.look()
-        #expect(model.stopTry == .ready && !model.canPractise)
-        model.goOn()
-        #expect(model.step == .server)
     }
 
     // MARK: The server

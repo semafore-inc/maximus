@@ -107,6 +107,8 @@ results ------------------------- -+                                            
 | [`briefing.py`](src/maximus_server/briefing.py), [`conversation.py`](src/maximus_server/conversation.py) | Tell the model only what is new, and never change what it was told |
 | [`lines.py`](src/maximus_server/lines.py) | Reads the model's answer. See [LINE_FORMAT.md](LINE_FORMAT.md) |
 | [`gate.py`](src/maximus_server/gate.py), [`rules.py`](src/maximus_server/rules.py), [`refusals.py`](src/maximus_server/refusals.py), [`phrases.py`](src/maximus_server/phrases.py) | Hold back or block a proposal, such as closing a window after "don't close it" |
+| [`holding.py`](src/maximus_server/holding.py) | Keeps steps back: until a sentence is over, or until the model has seen a newer picture |
+| [`changes.py`](src/maximus_server/changes.py) | Whether the screen has changed since the model saw it, near a step or as a whole |
 | [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after, also when no step ran. Only a line with the exact label of a question counts |
 | [`shorten.py`](src/maximus_server/shorten.py) | Prepares a shorter conversation in a quiet moment |
 | [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, one for a hosted model, and a scripted model |
@@ -136,6 +138,21 @@ Messages between the server and the device follow the [contract](../contract/REA
   press the blue button" refuses that button, and what was given up with "never mind" or Stop has to be asked for
   again. A key such as Return is free again in the next request. The quick rules for this read English word by word.
   They block too much rather than too little, and are only a backstop behind the model and the question on the device.
+- **The device alone decides which step needs a yes.** It reads the real control, and its rules do not depend on the
+  language. The server has no list of its own for that, and does not ask in its place.
+- **New words void what was planned.** Whatever the person says after the model was asked, in any language, the steps
+  that have not gone out are dropped and the model reads the new words first. Only an "um" or a cough does not count.
+- **Text and keys are for the screen that the model saw.** They go to whatever has the focus. If the screen changed while
+  the model was writing, they are held once, and the model gets the newest picture. A click with a label never waits for
+  that, since the device compares the label with the real control. After a click, a shortcut or Return in the same
+  answer, a key needs a new look too, because nobody knows yet what has opened. Return right after a text does not.
+  Where the device sends only the areas that changed, a clock or a blinking caret does not count.
+- **The same step goes out twice at most.** The second time only once the first one has ended and the model was shown a
+  picture from after that. It is the same step if the key or the label is the same, wherever the control is now. After
+  that the person is asked. A button such as "Send" is never pressed again without new words, nor is Return right after
+  it. "Next", arrow keys, Tab, page keys and scrolling may come several times.
+- **There is one limit on questions to the model.** After 60 without new words, checks included, the person is asked
+  whether to go on. A long watch spreads its questions so that they last.
 - **Where the words do not settle it, the model decides, with a second look.** In "don't save, just close it", "save" is
   refused, but "close" may be wanted. The first such step is held, the model is told to read the words again, and only
   what it writes again in its next answer is sent. "Don't open it and delete it" refuses both.
@@ -191,11 +208,19 @@ Messages between the server and the device follow the [contract](../contract/REA
 - **A pause ends the work.** The device closes the request when the person pauses or the screen is locked. So does the
   server. What is asked meanwhile begins with a new picture.
 
-- **The newest picture is read before the words come.** In the live view, the model server gets it as soon as somebody
+- **The newest picture can be read before the words come.** This is off, because it sends pictures to the model that
+  nobody has asked about, and a hosted model takes money for each. With a model server of your own,
+  `MAXIMUS_READ_AHEAD=yes` switches it on. In the live view, the model server then gets the picture as soon as somebody
   begins to speak, and for two minutes after that at most once a second, if it changed. A question about it then has only
   the words to read. Nothing is read while a question is open, and no check runs beside one: steps are checked when the
   model is not asked anything, at the latest before `done`. So a step that did not work can be noticed later than without
-  it. `MAXIMUS_READ_AHEAD=no` switches both off. The gain has not been measured on a GPU yet.
+  it. The gain has not been measured on a GPU yet.
+- **A question never holds more than 12 pictures.** Before that, a shorter conversation begins, with what was done so far
+  and the newest picture.
+- **An empty answer is a fault, not "done" and not "wait".** The model is asked again, and after three faults in a row the
+  person is told.
+- **A model that hangs does not hold up the person.** If it has not answered at all for 2 seconds, new words end the wait,
+  and it is asked again with them.
 
 - **"Tell me when the download is finished" stays open.** This works in the live view only. The model says what it waits
   for, and the bar shows it. The model is asked again only when the screen has changed: at once after a quiet time, then
@@ -228,13 +253,14 @@ In the live view, a picture is deleted after ten seconds, except for these. They
 
 - The newest one, for as long as nothing on the screen changes, because no other comes.
 - Those that the model was shown for a request, until that request ends, so that it can compare before and after. If
-  nobody answers its question, they go after two minutes.
+  nobody answers its question, that request ends after two minutes, and its pictures go with it. A "yes" after that
+  is no answer any more.
 - While it watches for something, which can take 30 minutes, only the one from the start, and the newest few.
 
 Every picture is deleted at once at `clear_memory`, when the device says that the screen is off, and when the connection
 ends. The names of the controls in it go with it. semafore itself keeps the last picture of an open connection, and the last
-list of names. The model server gets pictures of the live view also between requests, unless `MAXIMUS_READ_AHEAD=no` is
-set, and may keep them longer in a cache in its memory.
+list of names. The model gets pictures only for a request, unless `MAXIMUS_READ_AHEAD=yes` is set. A model server
+may keep them longer in a cache in its memory.
 `clear_memory` forgets the conversation at once. Sessions that lost their connection are kept for two minutes, 50 at
 most. The model server is a separate program: [SELF_HOSTING.md](SELF_HOSTING.md) says how to keep it from logging what
 it is sent.

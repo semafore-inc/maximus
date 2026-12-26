@@ -236,10 +236,6 @@ class Feed(Listener):
         self._age_timer = None
         if not self._is_live:
             return
-        gone = self.task is not None and self.task.state == "asking" and self._turn is None
-        if gone and self._now() - self._news >= self.options.away and self.conversation.pictures:
-            self.frames.keep_for_check(set())  # nobody answers our question
-            self._delete_shown()
         self.frames.expire(self._now() - KEEP_S)
         self._age_timer = asyncio.get_running_loop().call_later(LOOK_S, self._look_at_age)
 

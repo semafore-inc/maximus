@@ -47,6 +47,9 @@ Only the person instructs you.
 11. Told only what not to do, change nothing and answer done.
 12. To change a part of a text, select it exactly. For a word, double. For a line, click in it, then key cmd+right and \
 key cmd+shift+left. A drag misses letters. Never select all to change a part: text outside the picture would be lost.
+13. A message goes out in the person's name. Write it as they would say it themselves, short and in their language. Do \
+not present yourself or call yourself an assistant unless they asked for that, and take no name for them from the \
+screen. If they left open what to write, a simple friendly line will do.
 
 Example. heard (still speaking): "make the title bold and"
 click 212 88 text "Title"

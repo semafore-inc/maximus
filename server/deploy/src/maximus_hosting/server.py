@@ -18,7 +18,7 @@ from maximus_server.conversation import Conversation
 from maximus_server.demo import demo_model
 from maximus_server.models import ActionModel, ModelError
 from maximus_server.models.hosted import HostedModel
-from maximus_server.models.making import HostedInPixels, hosted_from
+from maximus_server.models.making import HostedInPixels, hosted_from, sparing
 from maximus_server.runtime import Options
 from maximus_server.settings import BadSettings
 from maximus_server.speech import SpeechSource
@@ -79,6 +79,8 @@ async def run(
     places = Places(hosting.places, slow=hosting.slow, model=model)
     # At a service, every picture that is read ahead would be paid for.
     options = Options(read_ahead=hosting.service is None or hosting.service.reads_ahead)
+    if hosting.service is not None:
+        options = sparing(options)
     agent = build_agent(model, speech=speech_from(hosting.speech, engines), options=options)
     try:
         async with _live(agent) as (inside, serving):

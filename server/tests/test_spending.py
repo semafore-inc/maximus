@@ -213,3 +213,104 @@ def test_a_question_that_is_still_open_counts_beside_what_the_service_has_counte
     assert money.today == pytest.approx(4.0)
     hold.settle(0.8)
     assert money.today == pytest.approx(3.8)
+
+
+def test_deleting_the_file_while_the_server_runs_gives_nobody_the_money_again(tmp_path):
+    file = tmp_path / "spent.json"
+    account = spending(file=file, session=9).session()
+    account.set_aside(0.9).settle(0.9)
+    file.unlink()
+    with pytest.raises(ModelError) as refused:
+        account.set_aside(0.9)
+    assert not refused.value.again
+    assert not file.exists()
+
+
+@pytest.mark.parametrize("before", ["", "older", "less"], ids=["empty", "an older one", "a smaller amount"])
+def test_neither_does_changing_it(tmp_path, before):
+    file = tmp_path / "spent.json"
+    account = spending(file=file, session=9).session()
+    old = file.read_text()
+    account.set_aside(0.9).settle(0.9)
+    less = json.dumps({**json.loads(file.read_text()), "usd": 0, "all": 0})
+    file.write_text({"": "", "older": old, "less": less}[before])
+    for _ in range(2):
+        with pytest.raises(ModelError):
+            account.set_aside(0.9)
+
+
+def test_nor_does_a_new_file_of_another_server(tmp_path):
+    file = tmp_path / "spent.json"
+    account = spending(file=file, session=9).session()
+    account.set_aside(0.9).settle(0.9)
+    file.unlink()
+    other = spending(file=file, session=9).session()
+    for _ in range(5):
+        other.set_aside(0.1).settle(0.01)
+    with pytest.raises(ModelError):
+        account.set_aside(0.5)
+    other.set_aside(0.1)
+
+
+def test_a_file_from_an_older_version_goes_on(tmp_path):
+    file = tmp_path / "spent.json"
+    file.write_text('{"day": "2026-12-25", "usd": 0.5, "all": 0.7}')
+    money = spending(file=file)
+    assert (money.today, money.in_all) == (0.5, 0.7)
+    money.session().set_aside(0.4).settle(0.1)
+    assert money.in_all == pytest.approx(0.8)
+
+
+def test_what_the_service_said_about_yesterday_does_not_count_today():
+    """The question was sent before midnight, and the answer came after it."""
+    today = Days()
+    money = spending(today=today)
+    asked_on = money.day()
+    today.day = "2026-12-26"
+    money.at_least(0.9, asked_on)
+    assert money.today == 0
+    money.at_least(0.2, money.day())
+    assert money.today == 0.2
+
+
+def test_a_count_can_change_while_it_is_open():
+    money = spending()
+    account = money.session()
+    hold = account.set_aside(0.5)
+    hold.count(0.01)
+    assert (money.today, account.spent) == (pytest.approx(0.01), pytest.approx(0.01))
+    money.at_least(0.3)  # the service has not seen it yet
+    assert money.today == pytest.approx(0.31)
+    hold.settle(0.2)
+    assert account.spent == pytest.approx(0.2)
+    hold.count(0.9)
+    assert account.spent == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize("limits", [{"session": 1.0, "day": 9}, {"session": 9, "day": 1.0}])
+def test_what_nobody_knows_yet_is_no_limit_that_is_used_up(limits):
+    money = spending(**limits)
+    account = money.session()
+    account.set_aside(0.3).settle(0.3)
+    hold = account.set_aside(0.6)
+    hold.doubt()
+    with pytest.raises(ModelError) as refused:
+        account.set_aside(0.5)
+    assert "not answering" in refused.value.tell
+    with pytest.raises(ModelError) as refused:  # there would be no room for this one either way
+        account.set_aside(0.9)
+    assert "limit" in refused.value.tell
+    hold.settle(0.6)
+    with pytest.raises(ModelError) as refused:
+        account.set_aside(0.5)
+    assert "limit" in refused.value.tell
+
+
+def test_a_file_that_somebody_has_formatted_keeps_no_tail(tmp_path):
+    file = tmp_path / "spent.json"
+    spending(file=file).session().set_aside(0.3).settle(0.25)
+    file.write_text(json.dumps(json.loads(file.read_text()), indent=40))
+    assert file.stat().st_size > 160
+    again = spending(file=file)
+    again.session().set_aside(0.3).settle(0.25)
+    assert spending(file=file).today == pytest.approx(0.5)
