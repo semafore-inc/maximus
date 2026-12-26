@@ -10,7 +10,7 @@ import asyncio
 import json
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Callable, Mapping
 from typing import Any
 
 from websockets.asyncio.client import ClientConnection, connect
@@ -47,6 +47,27 @@ CODES = frozenset(
 #: ``websockets`` writes the key and the words of the person to its log when somebody turns on debugging.
 _WIRE = logging.getLogger("maximus.recogniser.wire")
 _WIRE.setLevel(logging.WARNING)
+#: Times and nothing else, as from the rest of the server.
+_SPEED = logging.getLogger("maximus.speed")
+
+#: Gets our own port of a connection. Whether the right program has the other end.
+IsOurs = Callable[[int], bool]
+
+
+class _Sent:
+    """How much sound the recogniser has got."""
+
+    def __init__(self) -> None:
+        self.all = asyncio.Event()
+        self.seconds = 0.0
+        self.at = 0.0  #: When that was all, on the loop's clock.
+
+    def add(self, piece: bytes) -> None:
+        self.seconds += len(piece) / 2 / SAMPLE_RATE
+
+    def end(self) -> None:
+        self.at = asyncio.get_running_loop().time()
+        self.all.set()
 
 
 class _Connect(connect):
@@ -75,8 +96,11 @@ class Realtime(ABC):
     sample_rate = SAMPLE_RATE
     path = ""
 
-    def __init__(self, name: str, base_url: str, *, key: str | None = None) -> None:
+    def __init__(
+        self, name: str, base_url: str, *, key: str | None = None, is_ours: IsOurs | None = None
+    ) -> None:
         self.name = name
+        self._is_ours = is_ours
         scheme, _, rest = base_url.rstrip("/").partition("://")
         self.url = f"{'wss' if scheme.lower() in ('https', 'wss') else 'ws'}://{rest}{self.path}"
         self._headers = {"Authorization": f"Bearer {key}"} if key else {}
@@ -105,21 +129,22 @@ class Realtime(ABC):
         if first is None:
             return
         connection = await self._open()
-        all_sent = asyncio.Event()
-        sending = asyncio.create_task(self._send(connection, first, pieces, all_sent))
-        leaving = asyncio.create_task(_leave_if_stuck(connection, all_sent))
+        sent = _Sent()
+        sending = asyncio.create_task(self._send(connection, first, pieces, sent))
+        leaving = asyncio.create_task(_leave_if_stuck(connection, sent.all))
         writing = self._writing()
         try:
             async for event in _events(connection):
                 if event.get("type") == "error":
                     raise RecogniserError(f"the recogniser reported {_code(event)}")
-                told = writing.take(event, all_sent=all_sent.is_set())
+                told = writing.take(event, all_sent=sent.all.is_set())
                 if len(writing.text) > MOST_CHARACTERS:
                     raise RecogniserError("the recogniser wrote far too much")
                 if told:
                     text = writing.text.strip()
                     yield Spoken(text, writing.words) if writing.words else text
                 if writing.over:
+                    _tell_times(writing, sent)
                     return
             if sending.done() and not sending.cancelled() and (fault := sending.exception()) is not None:
                 raise fault  # that is why the connection is gone
@@ -134,7 +159,7 @@ class Realtime(ABC):
 
     async def _open(self) -> ClientConnection:
         try:
-            return await _Connect(
+            connection = await _Connect(
                 self.url,
                 additional_headers=self._headers,
                 proxy=None,  # one that is set for something else must not get the sound or the key
@@ -147,22 +172,29 @@ class Realtime(ABC):
             raise RecogniserError(f"the recogniser answered {refused.response.status_code}") from None
         except (OSError, TimeoutError, WebSocketException) as error:
             raise RecogniserError(f"cannot reach the recogniser: {type(error).__name__}") from None
+        # Before any sound goes out and any word counts.
+        if self._is_ours and not await asyncio.to_thread(self._is_ours, connection.local_address[1]):
+            connection.transport.abort()
+            raise RecogniserError("another program answered in the place of the recogniser")
+        return connection
 
     async def _send(
         self,
         connection: ClientConnection,
         first: bytes,
         pieces: AsyncIterator[bytes],
-        all_sent: asyncio.Event,
+        sent: _Sent,
     ) -> None:
         try:
             async with asyncio.timeout(STUCK_SECONDS):
                 await self._begin(connection)
                 await self._piece(connection, first)
+            sent.add(first)
             async for piece in pieces:
                 async with asyncio.timeout(STUCK_SECONDS):
                     await self._piece(connection, piece)
-            all_sent.set()
+                sent.add(piece)
+            sent.end()
             async with asyncio.timeout(STUCK_SECONDS):
                 await self._end(connection)
         except ConnectionClosed:
@@ -189,6 +221,24 @@ async def _leave_if_stuck(connection: ClientConnection, all_sent: asyncio.Event)
     await all_sent.wait()
     await asyncio.sleep(STUCK_SECONDS)
     connection.transport.abort()
+
+
+def _tell_times(writing: Writing, sent: _Sent) -> None:
+    """The recogniser's own time, and all since the last word, with the silence that ends the speech."""
+    if not writing.text.strip():
+        return
+    own = asyncio.get_running_loop().time() - sent.at
+    since = (
+        f"{(own + max(0.0, sent.seconds - writing.words[-1][2])) * 1000:.0f} ms"
+        if writing.words
+        else "unknown"
+    )
+    _SPEED.info(
+        "the finished text of %.1f s of sound: %.0f ms after its end, %s after the last word",
+        sent.seconds,
+        own * 1000,
+        since,
+    )
 
 
 async def _events(connection: ClientConnection) -> AsyncIterator[Mapping[str, Any]]:

@@ -45,7 +45,7 @@ def speech_from(settings: SpeechSettings | None) -> SpeechSource | None:
         except RecogniserError as error:
             log.warning("people can only type: %s", error)
             return None
-        recogniser = recogniser_from(replace(settings, url=beside.url, key=beside.key))
+        recogniser = recogniser_from(replace(settings, url=beside.url, key=beside.key, is_ours=beside.holds))
     if settings.is_open_to_others:
         log.warning("MAXIMUS_SPEECH_URL has no encryption, so others on the way can hear what people say")
     try:

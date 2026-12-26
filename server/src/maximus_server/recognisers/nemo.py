@@ -13,7 +13,7 @@ from typing import Any
 
 from websockets.asyncio.client import ClientConnection
 
-from .wire import SAMPLE_RATE, Realtime, Writing, tell, text_of, too_soon
+from .wire import SAMPLE_RATE, IsOurs, Realtime, Writing, tell, text_of, too_soon
 
 #: How far a word began before the place in the sound that comes with it. NeMo-Speech.cpp writes a word down
 #: as it ends. Measured with Nemotron at 160 ms and made-up voices, for words after a pause: median 0.51 s.
@@ -94,8 +94,10 @@ class NemoRecogniser(Realtime):
 
     path = "/audio/transcriptions/realtime"
 
-    def __init__(self, model: str, base_url: str, *, key: str | None = None) -> None:
-        super().__init__(f"nemo:{model}", base_url, key=key)
+    def __init__(
+        self, model: str, base_url: str, *, key: str | None = None, is_ours: IsOurs | None = None
+    ) -> None:
+        super().__init__(f"nemo:{model}", base_url, key=key, is_ours=is_ours)
 
     def _writing(self) -> Writing:
         return _Written()

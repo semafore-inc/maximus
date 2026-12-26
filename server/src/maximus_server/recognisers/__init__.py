@@ -56,13 +56,15 @@ def _vllm(settings: SpeechSettings) -> Recogniser:
 
     if settings.model is None:
         raise BadSettings("set MAXIMUS_SPEECH_MODEL to the name of the speech model, as its server knows it")
-    return VllmRecogniser(settings.model, settings.url, key=settings.key)
+    return VllmRecogniser(settings.model, settings.url, key=settings.key, is_ours=settings.is_ours)
 
 
 def _nemo(settings: SpeechSettings) -> Recogniser:
     from .nemo import NemoRecogniser
 
-    return NemoRecogniser(settings.model or "unnamed", settings.url, key=settings.key)
+    return NemoRecogniser(
+        settings.model or "unnamed", settings.url, key=settings.key, is_ours=settings.is_ours
+    )
 
 
 #: What ``MAXIMUS_SPEECH_PROVIDER`` can be, or ``live.provider`` in the file of a speech model.

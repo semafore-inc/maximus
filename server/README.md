@@ -66,6 +66,12 @@ In place of `--demo`, it takes a script of yours that starts the server with `$P
   and says why.
 - **The recogniser ends with the server,** also if that is killed. If it ends by itself, it is started again. It listens on
   this computer only, and asks for a key that is new each time.
+- **The server only believes its own recogniser.** NeMo-Speech.cpp shares its port, so another program of the same person
+  could listen there too, get the sound and make up words. So for each sentence, the server checks that the program that it
+  has started has the other end of the connection. Before that, no sound goes out and no word counts. This works on macOS
+  and Linux. Elsewhere, `MAXIMUS_SPEECH_PROGRAM` hears nothing.
+- **The log `maximus.speed` has the time to the finished text,** from the end of the sound and from the last word. The
+  second one includes the silence that ends the speech.
 
 Measured on a Mac with an M2 Pro and 16 GB, macOS 26.2, with NeMo-Speech.cpp 0.4.0 on the graphics chip and semafore 0.2.0
 built from source. Other programs kept the Mac busy. The voices are [made up](bench/README.md#hearing). **No real voice, no

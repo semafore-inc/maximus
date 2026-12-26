@@ -1,8 +1,8 @@
 """A recogniser on this computer that the server starts itself, and that ends with the server.
 
 ``PORT`` tells the program where to listen, on ``127.0.0.1`` only. ``MAXIMUS_SPEECH_KEY`` tells it which key
-to ask for, so that nothing else on this computer can use it. From then on it is like any other recogniser
-with an address. It answers ``GET /health`` with 200 once it can hear.
+to ask for, which keeps out the programs of other people on this computer. From then on it is like any other
+recogniser with an address. It answers ``GET /health`` with 200 once it can hear.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from pathlib import Path
 
 import httpx
 
-from . import RecogniserError
+from . import RecogniserError, peer
 
 log = logging.getLogger("maximus.recogniser")
 
@@ -57,6 +57,10 @@ class Beside:
         with self._lock:
             self._over.set()
             self._let_go()
+
+    def holds(self, ours: int) -> bool:
+        """Whether it is this program that answers on a connection from our port ``ours``, and no other."""
+        return peer.holds(self._process.pid, self._port, ours)
 
     def _let_go(self) -> None:
         """The leash ends the program when its input ends."""

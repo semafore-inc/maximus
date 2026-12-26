@@ -12,7 +12,7 @@ from typing import Any
 from websockets.asyncio.client import ClientConnection
 
 from . import RecogniserError
-from .wire import Realtime, Writing, tell, text_of, too_soon
+from .wire import IsOurs, Realtime, Writing, tell, text_of, too_soon
 
 
 class _Written(Writing):
@@ -38,8 +38,10 @@ class VllmRecogniser(Realtime):
 
     path = "/realtime"
 
-    def __init__(self, model: str, base_url: str, *, key: str | None = None) -> None:
-        super().__init__(f"vllm:{model}", base_url, key=key)
+    def __init__(
+        self, model: str, base_url: str, *, key: str | None = None, is_ours: IsOurs | None = None
+    ) -> None:
+        super().__init__(f"vllm:{model}", base_url, key=key, is_ours=is_ours)
         self._model = model
 
     def _writing(self) -> Writing:
