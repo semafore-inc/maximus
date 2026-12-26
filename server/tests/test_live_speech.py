@@ -58,7 +58,7 @@ def test_only_a_final_text_counts_as_finished(state, reason, meaning):
 def test_other_tracks_are_not_the_microphone(monkeypatch):
     monkeypatch.setattr(newer, "HAS_LIVE_SPEECH", True)
     heard = []
-    monkeypatch.setattr(speech, "_that_tells", lambda transcriber, _began: transcriber)
+    monkeypatch.setattr(speech, "_that_tells", lambda transcriber, *_: transcriber)
     source = LiveSpeech(object())
     over = source.options(lambda _ctx, part: heard.append(part), lambda *_: None)["speech_turns"]
     ctx = SimpleNamespace(session_id="s")

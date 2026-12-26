@@ -10,6 +10,7 @@ import logging
 import os
 import sys
 from collections.abc import Mapping
+from dataclasses import replace
 
 from . import door
 from .app import MaximusAgent, build_agent
@@ -22,6 +23,7 @@ from .models.profile import DEFAULT, read_profile
 from .models.vllm import VllmModel
 from .newer import NeedsNewerSemafore
 from .recognisers import recogniser_from
+from .recognisers.beside import Beside
 from .runtime import QUICK_LOOKS, Options
 from .settings import BadSettings, Door, Hosted, Settings, SpeechSettings, is_only_here
 from .speech import LiveSpeech, SpeechSource, transcriber_of
@@ -35,13 +37,20 @@ def speech_from(settings: SpeechSettings | None) -> SpeechSource | None:
     if settings is None:
         log.info("no speech recogniser is set, so people can only type. MAXIMUS_SPEECH_URL sets one")
         return None
-    recogniser = recogniser_from(settings)
+    recogniser = recogniser_from(settings)  # first, because it finds mistakes in the settings
+    beside = None
+    if settings.program is not None:
+        beside = Beside(settings.program)
+        recogniser = recogniser_from(replace(settings, url=beside.url, key=beside.key, beside=beside))
     if settings.is_open_to_others:
         log.warning("MAXIMUS_SPEECH_URL has no encryption, so others on the way can hear what people say")
     try:
-        return LiveSpeech(transcriber_of(recogniser))
+        works = (lambda: beside.trouble is None) if beside is not None else (lambda: True)
+        return LiveSpeech(transcriber_of(recogniser), works=works)
     except NeedsNewerSemafore as older:
-        log.warning("MAXIMUS_SPEECH_URL is not used, so people can only type: %s", older)
+        log.warning("the speech recogniser is not used, so people can only type: %s", older)
+        if beside is not None:
+            beside.close()
         return None
 
 
@@ -102,11 +111,15 @@ def agent_from(settings: Settings, speech: SpeechSource | None = None) -> Maximu
             special, settings.check_model, settings.check_model_url, api_key=settings.check_model_key
         )
     options = Options(
-        read_ahead=settings.read_ahead, watch=settings.watch_minutes * 60.0, watch_quick=QUICK_LOOKS
+        read_ahead=settings.read_ahead,
+        watch=settings.watch_minutes * 60.0,
+        watch_quick=QUICK_LOOKS,
     )
     if settings.hosted is not None:
         options = sparing(options)
-    return build_agent(model, check_model=check, speech=speech, options=options)
+    return build_agent(
+        model, check_model=check, speech=speech, options=options, hosted=settings.pictures_go_to
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

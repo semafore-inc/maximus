@@ -42,10 +42,17 @@ FAILED_USD = 0.0001
 BUSY = "The model service has too much to do right now. Please try again in a minute."
 _FINAL: Mapping[int, str] = {
     401: "The model service does not accept the key. Please check it.",
-    402: "The account at the model service has no money left, or its key has reached its limit.",
+    402: "The model account has no credit left. Add credit at your model provider.",
     403: "The model service does not allow this question. Please check the key and the account there.",
     404: "Nobody at the model service runs this model and promises to keep nothing. So it was not asked.",
 }
+
+
+class NoCredit(ModelError):
+    """The account is empty. Each new request asks again, so it works once somebody has added credit."""
+
+    def __init__(self, why: str) -> None:
+        super().__init__(why, tell=_FINAL[402], again=False)
 
 
 class Fault(ModelError):
@@ -296,9 +303,11 @@ def refusal(status: int, headers: Mapping[str, str], content: object) -> ModelEr
     rest = _amount(headers.get("retry-after"))
     if status == 404:
         return Fault(why, tell=_FINAL[status], again=False, lasts=True)
-    if status in _FINAL and not (status == 402 and rest is not None):
+    if status == 402:
+        return NoCredit(why)  # even if it names a time: nobody adds credit within seconds
+    if status in _FINAL:
         return ModelError(why, tell=_FINAL[status], again=False)
-    tell = BUSY if status in (402, 429, 503, 529) else SILENT if status == 408 or status >= 500 else ""
+    tell = BUSY if status in (429, 503, 529) else SILENT if status == 408 or status >= 500 else ""
     if rest is not None and rest > MOST_REST_S:
         return Fault(why, tell=BUSY, again=False)
     # Without a time, not everybody comes back at once.

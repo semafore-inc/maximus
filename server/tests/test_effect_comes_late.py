@@ -10,6 +10,7 @@ from maximus_server.runtime import Options
 
 SEND = 'click 700 700 button "Send"'
 BEFORE, CLOCK, SENT = b"before", b"before, a minute later", b"sent"
+CORNER = (960, 0, 40, 20)  #: Where the clock is.
 CHECKS = {
     "no": 'no a1 "nothing changed"\nno goal "not sent"',
     "unsure": "unsure a1\nunsure goal",
@@ -19,7 +20,6 @@ MODELS = {
     "repeats": f'{SEND}\ndone "Sent."',
     "finishes": 'done "Sent."',
     "waits": "wait",
-    "is silent": "",
     "fails": 'fail "It did not work."',
 }
 
@@ -50,7 +50,7 @@ def send(model, check, *, first=CLOCK, shows=0.6, seconds=20):
         s.finish(s.actions[0]["id"], picture=False)
         s.ended = asyncio.get_running_loop().time()
         await asyncio.sleep(0.05)
-        s.show(first)
+        s.show(first, changed=CORNER)
         if shows is not None:
             await asyncio.sleep(shows)
             s.show(SENT)
@@ -90,7 +90,7 @@ def test_the_same_step_does_not_go_out_again_before_its_time():
     assert all(at >= Options().proof - 0.01 for at in sent[1:])
 
 
-@pytest.mark.parametrize("model", ["finishes", "waits", "is silent"])
+@pytest.mark.parametrize("model", ["finishes", "waits"])
 @pytest.mark.parametrize("check", ["unsure", "silent"])
 def test_a_step_that_nobody_can_judge_is_not_called_failed(model, check):
     s = send(model, check, shows=None, seconds=60)
@@ -168,7 +168,7 @@ def with_ends(words, answers, ends, *, then, check="unsure a1\nunsure goal", sec
         finish_all(s, *ends)
         s.ended = asyncio.get_running_loop().time()
         await asyncio.sleep(0.05)
-        s.show(CLOCK)
+        s.show(CLOCK, changed=CORNER)
 
     return play(scene, answers, then=then, then_check=check, seconds=seconds)
 

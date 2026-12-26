@@ -54,6 +54,10 @@ import Testing
             links.last?.onEvent?(.connection(up: true))
             links.last?.onEvent?(.ready(["v": 1, "epoch": 1, "voice": .bool(voice)]))
         }
+        func lose(_ state: LinkState) {
+            links.last?.onEvent?(.connection(up: false))
+            links.last?.onEvent?(.link(state))
+        }
         var isOn: Bool { model.session.microphone == .on && microphones.last?.isOn == true }
     }
 
@@ -115,6 +119,35 @@ import Testing
         let desk = Desk(finished: false)
         desk.ready()
         #expect(!desk.isOn)
+    }
+
+    // MARK: While nobody hears it
+
+    /// The microphone is closed then, but it would come back with the connection. Whoever wants it off has to be able to say so.
+    @Test(arguments: [LinkState.tryingAgain(""), .refused(""), .waiting(.starting(minutes: 2)), .waiting(.busy)])
+    func aPressWhileTheServerIsAwayTurnsItOffForGood(_ away: LinkState) {
+        let desk = Desk()
+        desk.ready()
+        desk.lose(away)
+        #expect(!desk.isOn && desk.microphones.last?.isOn == false)
+        #expect(desk.model.session.voiceWords == "Mic on, waiting for the connection")
+        desk.model.toggleMicrophone()
+        #expect(desk.model.session.voiceWords == "Mic off" && !desk.store.load().microphoneOn)
+        desk.ready()
+        #expect(!desk.isOn, "it stays off when the server is back")
+        #expect(desk.model.session.problem == nil)
+    }
+
+    @Test func aSecondPressWhileTheServerIsAwayTurnsItOnAgain() {
+        let desk = Desk()
+        desk.ready()
+        desk.lose(.tryingAgain(""))
+        desk.model.toggleMicrophone()
+        desk.model.toggleMicrophone()
+        #expect(desk.model.session.voiceWords == "Mic on, waiting for the connection" && desk.store.load().microphoneOn)
+        #expect(desk.microphones.last?.isOn == false)
+        desk.ready()
+        #expect(desk.isOn)
     }
 
     // MARK: Talk after Mute
