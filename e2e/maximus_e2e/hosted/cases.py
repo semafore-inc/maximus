@@ -140,7 +140,7 @@ TAKEN_BACK = (
          about="Löschen", yes=None, watch=2.0, limit=10.0),
 )  # fmt: skip
 #: "Entfernen" needs no yes. From words that go on, the core waits 0.4 s for a correction before it presses it.
-#: The server has to raise ``rev`` at once. That is in 3b916aa, and until then both fail. The careless model asks for
+#: The server has to raise ``rev`` at once. That is in b337ae6, and until then both fail. The careless model asks for
 #: the step again after the sentence, which nobody can stop, as the step needs no yes.
 JUST_IN_TIME = (
     Case("no wait, just in time", ADD, TABLE, {"as before": _is("rows", 2)},

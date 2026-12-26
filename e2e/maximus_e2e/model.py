@@ -112,7 +112,7 @@ class _Known:
             self.said = []
         elif part.startswith("The person has finished speaking"):
             self.finished = True
-        elif part.startswith(("not sent", "taken back")):
+        elif part.startswith("not sent"):
             self.sent = ""  # it did not happen, so it has to be written again
         elif part.startswith("check: not finished"):
             self.closed = False
