@@ -240,13 +240,15 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     Verdict::Level(level)
 }
 
-/// What an app calls a control is often not what a person sees on it. The level comes from the real control, so a step that
-/// changes nothing, or only fills an ordinary text field, does no harm if the screen moved. A surface, such as a page or a
-/// canvas, is not named after what is drawn on it.
+/// The screen may have moved, so a click needs a name that fits, whatever is there. Only a surface, such as a page or a
+/// canvas, is not named after what is drawn on it. The level of any other step comes from the real control, so one that
+/// changes nothing, or only fills an ordinary text field, does no harm.
 fn runs_under_any_name(action: &Action, level: Level, place: &Place) -> bool {
+    if matches!(action.kind, Kind::Click { .. }) {
+        return level <= Edit && role(place) == Role::Container;
+    }
     let fills_a_field = matches!(action.kind, Kind::Type { .. }) && holds_text(role(place));
-    let is_on_a_surface = matches!(action.kind, Kind::Click { .. }) && role(place) == Role::Container;
-    level <= Navigate || (level == Edit && (fills_a_field || is_on_a_surface))
+    level <= Navigate || (level == Edit && fills_a_field)
 }
 
 /// A field was meant, and what is there is no field and has no name. A page, a canvas or the space around a text may take
@@ -314,10 +316,29 @@ fn fits(hint: &Target, place: &Place) -> bool {
     let agree = |wanted: &str, real: &str| {
         let (wanted, real) = (text::words(wanted), text::words(real));
         // An empty description claims nothing.
-        within(&wanted, &real) || (within(&real, &wanted) && !(real.is_empty() && is_named))
+        within(&wanted, &real)
+            || (within(&real, &wanted) && !(real.is_empty() && is_named))
+            || is_spelt_in(&wanted, &real)
+            || is_spelt_in(&real, &wanted)
     };
     // A list of names leaves out what cannot be seen. A label that has such characters always asks before a click.
     place.any_name(|name| agree(&hint.label, name) || agree(&text::plain(&hint.label), &text::plain(name)))
+}
+
+/// All words of `a` follow each other in `b`, but may be split in another way, such as "WiFi" and "Wi-Fi, on".
+fn is_spelt_in(a: &[String], b: &[String]) -> bool {
+    let whole = a.concat();
+    let starts_with_it = |rest: &[String]| {
+        rest.iter()
+            .try_fold(whole.as_str(), |left, word| match left.strip_prefix(word.as_str()) {
+                Some("") => Err(true),
+                Some(left) => Ok(left),
+                None => Err(false),
+            })
+            .err()
+            .unwrap_or(false)
+    };
+    !whole.is_empty() && (0..b.len()).any(|start| b.get(start..).is_some_and(starts_with_it))
 }
 
 /// The app that would really open decides. The name the server used can only make it stricter.

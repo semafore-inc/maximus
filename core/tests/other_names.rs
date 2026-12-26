@@ -56,8 +56,13 @@ fn chrome_bar() -> Value {
 
 #[test]
 fn the_address_bar_works_by_the_name_that_shows() {
-    for (bar, shows) in [(safari_bar(), "Search or enter website name"), (chrome_bar(), "Type a URL")] {
-        assert_eq!(click(shows, bar.clone()), "run");
+    // Safari does not tell the words that show in it, so a click needs the other name.
+    assert_eq!(click("Search or enter website name", safari_bar()), MOVED);
+    for (bar, shows, name) in [
+        (safari_bar(), "Search or enter website name", "Smart search field"),
+        (chrome_bar(), "Type a URL", "Type a URL"),
+    ] {
+        assert_eq!(click(name, bar.clone()), "run");
         assert_eq!(typing(shows, bar.clone()), "run");
         for value in ["web.whatsapp.com", "whatsapp web"] {
             assert_eq!(pressing_return(merged(bar.clone(), &json!({ "value": value }))), "run");
@@ -101,7 +106,9 @@ fn a_message_field_works_by_its_placeholder() {
     for names in [json!(["Type a message"]), json!([])] {
         for role in ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"] {
             let field = json!({"label":"Compose","role":role,"app":"Safari","names":names});
-            assert_eq!(click("Type a message", field.clone()), "run", "{field}");
+            let fits = names != json!([]);
+            assert_eq!(click("Type a message", field.clone()), if fits { "run" } else { MOVED }, "{field}");
+            assert_eq!(click("Compose", field.clone()), "run", "{field}");
             assert_eq!(typing("Type a message", field.clone()), "run", "{field}");
         }
         let field = json!({"label":"Compose","role":"AXTextArea","app":"Safari","names":names,"value":"Hi Mom"});
@@ -113,7 +120,7 @@ fn a_message_field_works_by_its_placeholder() {
 }
 
 #[test]
-fn moving_around_does_not_depend_on_a_name() {
+fn a_click_that_only_moves_around_needs_the_name_too() {
     let app = json!({"app":"Numbers"});
     for (role, label) in [
         ("AXLink", "Quarterly report"),
@@ -122,10 +129,12 @@ fn moving_around_does_not_depend_on_a_name() {
         ("AXMenuBarItem", "Ablage"),
         ("AXTab", "Übersicht"),
     ] {
-        assert_eq!(click("View", merged(app.clone(), &json!({"label":label,"role":role}))), "run", "{role}");
+        assert_eq!(click("View", merged(app.clone(), &json!({"label":label,"role":role}))), MOVED, "{role}");
+        assert_eq!(click(label, merged(app.clone(), &json!({"label":label,"role":role}))), "run", "{role}");
     }
-    let menu = step(json!({"kind":"right_click"}), "File", &json!({"label":"Delete","role":"button"})).1;
-    assert_eq!(outcome(&menu), "run", "it only opens a menu");
+    let menu = |said: &str| step(json!({"kind":"right_click"}), said, &json!({"label":"Delete","role":"button"})).1;
+    assert_eq!(outcome(&menu("File")), MOVED);
+    assert_eq!(outcome(&menu("Delete")), "run", "it only opens a menu");
 }
 
 #[test]
@@ -478,4 +487,83 @@ fn a_real_name_is_not_kept_for_a_later_connection() {
     effects.extend(app.send(json!({"event":"connection","up":true})));
     effects.extend(app.seen("a", "Search", json!({})));
     assert!(!json!(effects).to_string().contains("Search"), "{effects:?}");
+}
+
+/// The screen moved, and something else is there now. That it is harmless by itself does not make it what was meant.
+#[test]
+fn no_click_lands_on_a_control_with_another_name() {
+    let roles = [
+        "button",
+        "check box",
+        "switch",
+        "radio button",
+        "menu item",
+        "image",
+        "group",
+        "link",
+        "row",
+        "tab",
+        "cell",
+        "static text",
+        "heading",
+        "list item",
+        "pop up button",
+        "menu button",
+        "menu bar item",
+        "disclosure triangle",
+        "slider",
+        "close button",
+        "text field",
+        "text area",
+        "search field",
+        "combo box",
+        "dock item",
+        "hologram",
+    ];
+    let names = ["OK", "Shut Down", "Move to Trash", "Dark mode", "Bold", "Research"];
+    for (role, name) in roles.iter().flat_map(|role| names.iter().map(move |name| (*role, *name))) {
+        let seen = json!({"label":name,"role":role,"app":"Safari","secure":false});
+        for kind in ["click", "double_click", "right_click"] {
+            for meant in ["button", role] {
+                let action = json!({"kind":kind,"target":{"label":"Search","role":meant}});
+                let effects = step(action, "", &seen).1;
+                assert_eq!(outcome(&effects), MOVED, "{kind} on {role} {name}");
+                assert_eq!(told(&effects)["label"], *name);
+            }
+        }
+        assert_ne!(click(name, seen.clone()), MOVED, "its own name: {role} {name}");
+        // Without a name on either side there is nothing to compare.
+        assert_ne!(click("", seen.clone()), MOVED, "{role} {name}");
+    }
+    for role in roles.iter().filter(|role| !role.contains("text") && !role.contains("field")) {
+        let nameless = json!({"label":"","role":role,"app":"Safari","secure":false});
+        assert_ne!(click("Search", nameless), MOVED, "{role}");
+    }
+    // A page is not named after what is drawn on it.
+    for role in ["web area", "canvas", "scroll area", "list"] {
+        let page = json!({"label":"Untitled","role":role,"app":"Safari","secure":false});
+        assert_eq!(click("Search", page), "run", "{role}");
+    }
+}
+
+#[test]
+fn trifles_do_not_stop_a_click() {
+    for (said, real) in [
+        ("dark  MODE", "Dark mode"),
+        ("Dark mode", "Dark mode, on"),
+        ("Dark mode: off", "Dark mode"),
+        ("WiFi", "Wi-Fi"),
+        ("Wi-Fi", "WiFi, on"),
+        ("Turn on Wi Fi", "WiFi"),
+        ("E-mail", "Email"),
+        ("Bold", "B old"),
+        ("Mom", "Mom, see you at eight, 10:32"),
+    ] {
+        for role in ["button", "switch", "row", "link"] {
+            assert_eq!(click(said, json!({"label":real,"role":role,"app":"Safari"})), "run", "{said} on {real}");
+        }
+    }
+    for (said, real) in [("WiFi", "Wi-Max"), ("Bold", "Bolder"), ("Old", "Bold"), ("Move to Notes", "Move to Trash")] {
+        assert_eq!(click(said, json!({"label":real,"role":"button","app":"Safari"})), MOVED, "{said} on {real}");
+    }
 }
