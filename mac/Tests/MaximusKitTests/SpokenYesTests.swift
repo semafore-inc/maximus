@@ -10,10 +10,15 @@ import Testing
     var isReady = true
     private(set) var starts = 0, heard = 0
     private var reply: ((HeardWords) -> Void)?
+    /// All that anybody ever waited for, as from a recogniser that answers late.
+    private(set) var late: [(HeardWords) -> Void] = []
     var isAsked: Bool { reply != nil }
     func start() { (starts, reply) = (starts + 1, nil) }
     func hear(_ samples: [Float]) { heard += samples.count }
-    func finish(_ reply: @escaping @MainActor (HeardWords) -> Void) { self.reply = reply }
+    func finish(_ reply: @escaping @MainActor (HeardWords) -> Void) {
+        self.reply = reply
+        late.append(reply)
+    }
     func stop() { reply = nil }
     func end(_ words: String, isCut: Bool = false) {
         let last = reply
@@ -199,6 +204,24 @@ import Testing
         quiet(ms: 520)
         ear.end("yes", isCut: true)
         #expect(answers.isEmpty && link.speech == 400 * 16)
+    }
+
+    /// "Yes", a pause, "but not that". The answer to the first word comes only when the rest is being said, or even later.
+    @Test(arguments: [false, true]) func aYesThatGoesOnAfterAPauseIsNoYes(_ comesAfterTheEnd: Bool) throws {
+        show()
+        speak(ms: 400)
+        quiet(ms: 520)
+        let first = try #require(ear.late.first)
+        speak(ms: 200)
+        if !comesAfterTheEnd { first(HeardWords("yes")) }
+        quiet(ms: 520)
+        #expect(ear.late.count == 2)
+        if comesAfterTheEnd { first(HeardWords("yes")) }
+        #expect(answers.isEmpty && link.speech == 0)
+        ear.end("yes", isCut: true)
+        #expect(answers.isEmpty && link.speech == 600 * 16, "all of it goes on as a request")
+        first(HeardWords("yes"))
+        #expect(answers.isEmpty)
     }
 
     @Test func aLongSentenceLeavesBeforeTheConnectionGivesUp() {

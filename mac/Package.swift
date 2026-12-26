@@ -63,7 +63,7 @@ let package = Package(
         .executableTarget(
             name: "MaximusApp",
             dependencies: [
-                "MaximusKit", "MaximusSystem", "MaximusLink", "MaximusSignIn", "MaximusUI", "MaximusSetup", "MaximusUpdate",
+                "MaximusKit", "MaximusSystem", "MaximusLink", "MaximusSignIn", "MaximusUI", "MaximusSetup", "MaximusUpdate", "MaximusHearing",
             ] + (hasClient ? ["MaximusSemafore"] : []),
             swiftSettings: hasClient ? [.define("HAS_CLIENT")] : []),
         // For the tests alone: a made-up computer, and a script that plays the server. Nothing that the app is made of may depend on it.
