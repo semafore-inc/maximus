@@ -9,6 +9,7 @@ mod advance;
 mod asks;
 mod events;
 mod keeping;
+mod last;
 mod live;
 mod names;
 mod own_text;
@@ -221,6 +222,7 @@ pub struct Core {
     wishes: Wishes,
     keeping: Keeping,
     unasked: unasked::Unasked,
+    last: last::Last,
     last_input: Option<u64>,
     takeover_sent: bool,
     last_escape: Option<u64>,
@@ -299,6 +301,7 @@ impl Core {
             wishes: Wishes::new(&given),
             keeping: Keeping::default(),
             unasked: unasked::Unasked::default(),
+            last: last::Last::default(),
             last_input: None,
             takeover_sent: false,
             last_escape: None,

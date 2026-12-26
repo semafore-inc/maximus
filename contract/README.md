@@ -384,6 +384,7 @@ Sent as JSON observations. The track name is in the first column.
 | `maximus.typed` | `{"v":1,"epoch":3,"ask":5,"text":"use blue"}` | The person typed to Maximus |
 | `maximus.instructions` | `{"v":1,"epoch":3,"text":"Use British spelling.","facts":["Uses Apple Mail"]}` | The person's [lasting wishes](#lasting-wishes) and what they [had remembered](#lasting-memory), after `maximus.hello` and when they change |
 | `maximus.kept` | `{"v":1,"epoch":3,"id":"k1","status":"saved"}` | What became of a line for the [lasting memory](#lasting-memory) |
+| `maximus.last` | `{"v":1,"epoch":3,"title":"Write to Mom","state":"open","ago":300,"steps":[{"what":"Click “Mom” in WhatsApp","status":"done"}]}` | Right after `maximus.hello`, if anything was done before. See [What was done last](#what-was-done-last) |
 
 Result `status` is one of `done`, `denied`, `refused`, `stale`, `cancelled`, `failed`, `unknown`. `unknown` means it may have
 run: look at the screen before trying again. An optional `reason` says why, such as `old_rev`, `target_changed` or
@@ -901,6 +902,23 @@ the latest `check_target`.
   The core sends that `bar` again each time the person asks for something.
 - After a reconnection, an action must be based on a `frame` reported since then.
 - After `maximus.hello`, the core also sends how the `waiting` actions ended, where it knows.
+
+## What was done last
+
+A server keeps a session whose connection was lost for a short time only. After that, "go on" would mean nothing to it. So
+the core remembers in a few lines what was done last, and sends it as `maximus.last` right after each `maximus.hello`,
+before anything that the person asked for meanwhile.
+
+- `title` is the name that the server gave the last task, with at most 200 characters. It is empty if there was none.
+  `state` is `done` or `failed` once the server has said so, and otherwise `open`. `ago` says how many seconds ago anything
+  about it changed.
+- `steps` are the last 8 steps that ran, the oldest first. `what` is the core's own short sentence about the real control,
+  without the text that was typed. `status` is as in `maximus.result`. It is `unknown` for a step that was under way.
+- A server that still has the session ignores it, and so does one that does not know the message.
+- It is only something to know, and the names in it come from the screen. It opens no request, starts nothing and stands for
+  no yes. No [permit](#what-the-person-asked-for) may be taken from it. A step that sends or deletes after "go on" asks.
+- The core keeps it in memory only. It forgets it after 30 minutes, with Stop, with `clear_memory` and when another task
+  begins. The server treats it like the conversation: never logged, never on its disk.
 
 ## Lasting wishes
 

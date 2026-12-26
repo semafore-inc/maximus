@@ -103,6 +103,7 @@ impl Core {
             "clear_memory" => {
                 self.pointer = None;
                 self.unasked.forget();
+                self.last.forget();
                 self.names_of_controls.forget_pictures();
                 self.control("clear_memory");
             }
@@ -124,6 +125,7 @@ impl Core {
         self.judged.clear();
         self.permits.clear();
         self.unasked.forget();
+        self.last.forget();
         self.has_a_past = false;
         self.epoch = self.epoch.saturating_add(1);
         self.asks.settle_all();
@@ -503,7 +505,10 @@ impl Core {
         }
         match state {
             "ignored" => self.asks.settle(ask),
-            "done" | "failed" => self.finish_task(&name, rev, ask),
+            "done" | "failed" => {
+                self.last.ends(&name, state == "done", self.now);
+                self.finish_task(&name, rev, ask);
+            }
             _ => {
                 let title = shortened(message.get("title").and_then(Value::as_str).unwrap_or_default(), MAX_TITLE);
                 if state == "listening" {
@@ -523,6 +528,7 @@ impl Core {
             .as_ref()
             .is_some_and(|t| t.name != task.name && task.ask < t.ask && self.asks.is_unsettled(Some(t.ask)));
         if !is_late && self.accepts_task(&task.name, task.rev) {
+            self.last.works_on(&task.name, &task.title, self.now);
             self.task = Some(task);
             self.heard = None;
         }

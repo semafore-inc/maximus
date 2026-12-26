@@ -1,0 +1,155 @@
+{
+ "name": "go_on_after_a_long_loss",
+ "why": "A server that has forgotten the work can only go on with it if somebody says what it was.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.last"
+    }
+   ]
+  },
+  {
+   "at": 1000,
+   "in": {
+    "event": "typed",
+    "text": "show the next page"
+   }
+  },
+  {
+   "at": 1500,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Next page"
+    }
+   }
+  },
+  {
+   "at": 1600,
+   "in": {
+    "event": "frame",
+    "frame": 1,
+    "display": 1
+   }
+  },
+  {
+   "at": 1700,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 1,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 500,
+     "target": {
+      "role": "button",
+      "label": "Next page"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 1750,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": 1,
+    "found": true,
+    "element": "one",
+    "label": "Next page",
+    "role": "button",
+    "secure": false,
+    "app": "Preview"
+   },
+   "expect": [
+    {
+     "effect": "perform",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 1800,
+   "in": {
+    "event": "performed",
+    "id": "a1",
+    "ok": true
+   }
+  },
+  {
+   "at": 2000,
+   "in": {
+    "event": "connection",
+    "up": false
+   }
+  },
+  {
+   "at": 301800,
+   "in": {
+    "event": "typed",
+    "text": "go on"
+   }
+  },
+  {
+   "at": 301900,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.hello"
+    },
+    {
+     "effect": "send",
+     "track": "maximus.last",
+     "payload": {
+      "v": 1,
+      "title": "Next page",
+      "state": "open",
+      "steps": [
+       {
+        "what": "Click “Next page” in Preview",
+        "status": "done"
+       }
+      ]
+     }
+    },
+    {
+     "effect": "send",
+     "track": "maximus.typed",
+     "payload": {
+      "text": "go on"
+     }
+    }
+   ]
+  }
+ ]
+}
