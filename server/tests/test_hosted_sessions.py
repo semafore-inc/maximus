@@ -252,3 +252,26 @@ def test_a_check_that_never_works_ends_the_request():
     assert s.labels == ["Bar"]
     assert s.is_closed
     assert len(s.service.asked) < 8
+
+
+@pytest.mark.parametrize("fault", [Refuses(500), Refuses(429, {"retry-after": "0"})], ids=["500", "at once"])
+def test_new_pictures_do_not_make_a_check_that_fails_ask_all_the_time(fault):
+    """A step that has just run gets time, and each picture meanwhile is a reason to look again."""
+
+    async def main():
+        s = CheckStage(*[fault] * 99)
+        s.show()
+        await s.say("click the bar")
+        for n in range(120):
+            await asyncio.sleep(0.25)
+            s.show(b"clock %d" % n)
+        await asyncio.sleep(60)
+        s.look_whether_closed()
+        return s
+
+    s = run_virtual(main())
+    assert rule_breaks(s.events) == []
+    assert s.labels == ["Bar"]
+    assert "check" in s.said[-1] or "tell" in s.said[-1]
+    assert s.is_closed
+    assert len(s.service.asked) < 9

@@ -23,6 +23,11 @@ KEEP_S, LOOK_S = 9.0, 1.0
 KEEP_LIVE, KEEP = 40, 16
 #: How long after ``off`` news of the next request can still come, if it was overtaken on the way.
 OVERTAKEN_S = 1.0
+#: How long a picture waits for the message that the screen is shown again, if it was faster.
+AHEAD_S = 1.0
+#: How long after ``off`` a picture may be from before it. All comes over one connection in order, and only
+#: the server may read two tracks in another order.
+LATE_S = 0.3
 #: How long the names of the controls wait for their picture, if they were faster.
 EARLY_S = 5.0
 
@@ -37,6 +42,10 @@ class Feed(Listener):
     _seen_timer: asyncio.TimerHandle | None = None
     _age_timer: asyncio.TimerHandle | None = None
     _over_timer: asyncio.TimerHandle | None = None  # runs while the work waits to be ended by an ``off``
+    #: When the device said ``off`` last. ``None`` if that was the first that it said.
+    _off_since: float | None = None
+    _ahead: Frame | None = None  #: A picture that overtook the end of that ``off``, perhaps.
+    _ahead_timer: asyncio.TimerHandle | None = None
 
     @property
     def _is_live(self) -> bool:
@@ -45,6 +54,17 @@ class Feed(Listener):
     def view(self, view: m.View) -> None:
         """The device says what it sends pictures for. That starts no work."""
         self.adopt_epoch(view.epoch)
+        first = self._view is None
+        # After connecting, the device names its view before it sends any picture.
+        ahead = self.frames.latest if first and view.view == m.OFF else self._ahead
+        self._forget_ahead()
+        self._turn_to(view)
+        if first:
+            self._off_since = None
+        if ahead is not None and (first or self._view != m.OFF):
+            self.picture(ahead)
+
+    def _turn_to(self, view: m.View) -> None:
         before, self._view = self._view, view.view
         if view.view == before:
             return
@@ -65,7 +85,7 @@ class Feed(Listener):
         """A new picture of the screen. ``arrival`` is from ``frames.arrive()``, if it came some time ago."""
         display = self._displays.pop(frame.number, frame.display)
         if self._view == m.OFF:
-            self.counters["pictures_refused"] += 1
+            self._wait_for_view(replace(frame, display=display), arrival)
             return
         if not self.frames.add(replace(frame, display=display), arrival, now=self._now()):
             return
@@ -77,6 +97,27 @@ class Feed(Listener):
             self._look_after = None
         self._maybe_check()
         self._wake.set()
+
+    def _wait_for_view(self, frame: Frame, arrival: int | None) -> None:
+        """Keeps a picture for a moment that came while the screen is off. The model is not shown it.
+
+        The device sends none then, so the message that the screen is on again must be on its way. Right
+        after the ``off``, the picture may be from before it instead. That one never counts.
+        """
+        late = self._off_since is not None and self._now() - self._off_since < LATE_S
+        if late or self.frames.is_forgotten(arrival):
+            self.counters["pictures_refused"] += 1
+            return
+        if self._ahead is not None and self._ahead.number > frame.number:
+            return
+        self._forget_ahead()
+        self._ahead = frame
+        self._ahead_timer = asyncio.get_running_loop().call_later(AHEAD_S, self._forget_ahead)
+
+    def _forget_ahead(self) -> None:
+        if self._ahead_timer is not None:
+            self._ahead_timer.cancel()
+        self._ahead = self._ahead_timer = None
 
     def screen_info(self, info: m.ScreenInfo) -> None:
         """Which display the next picture shows."""
@@ -126,6 +167,7 @@ class Feed(Listener):
     def _screen_is_off(self) -> None:
         """The person paused or locked the screen, or no request is open. The device wants no work now."""
         self._newest = None
+        self._off_since = self._now()
         self._replace_work("screen_off")  # the last question of a finished request may still run
         if self.task is not None:
             self._drop_queue("the screen went away")
@@ -178,6 +220,7 @@ class Feed(Listener):
 
     def _delete_pictures(self) -> None:
         """Every one, also those that the model was shown."""
+        self._forget_ahead()
         self.frames.clear()
         self._delete_shown()
 

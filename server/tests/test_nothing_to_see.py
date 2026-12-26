@@ -50,7 +50,8 @@ def test_a_switch_is_not_clicked_a_second_time(again):
 
     s = play(scene, then=SWITCH, seconds=60)
     assert len(s.actions) == 1
-    assert s.states[-1][0] == "failed"
+    assert s.states[-1][0] == "done"
+    assert s.said[-1].endswith("so please check.")
     assert len(s.model.asked) <= 5
 
 

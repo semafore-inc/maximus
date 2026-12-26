@@ -138,6 +138,10 @@ class Frames:
         seen = [f for f in self._frames.values() if f.at <= moment and display in (None, f.display)]
         return max(seen, key=lambda f: f.at, default=None)
 
+    def is_forgotten(self, arrival: int | None) -> bool:
+        """Whether this picture began to arrive before all were forgotten."""
+        return arrival is not None and arrival <= self._forgotten
+
     def clear(self) -> None:
         """Forgets every picture that has arrived."""
         self._forgotten = self.arrivals
