@@ -10,6 +10,8 @@ import MaximusKit
         set { helper.onNotGenuine = newValue }
     }
     private let helper: Helper
+    /// How long a program that is stuck may hold the end of a sentence.
+    private let patience: Duration
     private var sentence: Sentence?
 
     /// Whether this Mac could do it: its chip is the right one, and the files are there. `open` also compares them.
@@ -27,7 +29,11 @@ import MaximusKit
         self.init(command: { files.command(port: $0) }, compare: { files.compared() })
     }
 
-    init(command: @escaping @Sendable (UInt16) -> [String], compare: @escaping @Sendable () -> Helper.Look?, timing: Helper.Timing = .init()) {
+    init(
+        command: @escaping @Sendable (UInt16) -> [String], compare: @escaping @Sendable () -> Helper.Look?, timing: Helper.Timing = .init(),
+        patience: Duration = .seconds(4)
+    ) {
+        self.patience = patience
         let settings = URLSessionConfiguration.ephemeral
         settings.connectionProxyDictionary = [:]  // one that is set for something else knows nothing of this program
         helper = Helper(command: command, compare: compare, timing: timing, web: URLSession(configuration: settings))
@@ -46,8 +52,8 @@ import MaximusKit
 
     public func start() {
         stop()
-        sentence = helper.door.map { [helper] door in
-            Sentence(door, isOurs: { helper.holds(door, from: $0) }, onWords: { [weak self] in self?.onWords?($0) })
+        sentence = helper.door.map { [helper, patience] door in
+            Sentence(door, patience: patience, isOurs: { helper.holds(door, from: $0) }, onWords: { [weak self] in self?.onWords?($0) })
         }
     }
 

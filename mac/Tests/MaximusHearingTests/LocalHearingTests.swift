@@ -12,19 +12,12 @@ import os
     private var words: [String] = []
 
     private func hearing(_ how: String = "good", isGenuine: Bool = true, timing: Helper.Timing = .init()) -> LocalHearing {
-        let hearing = LocalHearing(command: { ["/usr/bin/python3", Self.script, String($0), how] }, compare: { isGenuine ? Self.fits : nil }, timing: timing)
+        let hearing = LocalHearing(
+            command: { ["/usr/bin/python3", Self.script, String($0), how] }, compare: { isGenuine ? Self.fits : nil }, timing: timing,
+            patience: how == "mute" ? .milliseconds(300) : .seconds(60))
         hearing.onWords = { [weak self] in self?.words.append($0.text) }
         hearing.open()
         return hearing
-    }
-
-    private func until(_ seconds: Double = 20, _ wanted: () async -> Bool) async -> Bool {
-        let latest = ContinuousClock.now + .seconds(seconds)
-        while ContinuousClock.now < latest {
-            if await wanted() { return true }
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        return false
     }
 
     private func about(_ hearing: LocalHearing) async throws -> (pid: pid_t, environment: [String: String]) {
@@ -131,15 +124,18 @@ import os
     }
 
     @Test func oneThatNeverAnswersIsStartedLaterEachTime() async throws {
-        let log = FileManager.default.temporaryDirectory.appending(path: "starts-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: log) }
+        let starts = OSAllocatedUnfairLock(initialState: 0)
         let timing = Helper.Timing(start: .milliseconds(200), lived: .milliseconds(50), pauses: [.milliseconds(50), .seconds(60)])
-        let hearing = LocalHearing(command: { _ in ["/bin/sh", "-c", "echo x >> '\(log.path)'; sleep 30"] }, compare: { Self.fits }, timing: timing)
+        let command: @Sendable (UInt16) -> [String] = { _ in
+            starts.withLock { $0 += 1 }
+            return ["/bin/sleep", "30"]
+        }
+        let hearing = LocalHearing(command: command, compare: { Self.fits }, timing: timing)
         defer { hearing.close() }
         hearing.open()
-        func starts() -> Int { ((try? String(contentsOf: log, encoding: .utf8)) ?? "").count / 2 }
-        #expect(await until { starts() == 2 })
-        #expect(await until(2) { starts() > 2 } == false)
+        #expect(await until { starts.withLock { $0 } == 2 })
+        try await Task.sleep(for: .seconds(2))
+        #expect(starts.withLock { $0 } == 2)
     }
 
     @Test func itGetsAKeyAndNothingElseOfOurs() async throws {
@@ -166,10 +162,9 @@ import os
         let hearing = hearing(timing: .init(pauses: [.milliseconds(100)]))
         defer { hearing.close() }
         #expect(await until { hearing.isReady })
-        let pid = try await about(hearing).pid
+        let (door, pid) = (hearing.door, try await about(hearing).pid)
         kill(pid, SIGKILL)
-        #expect(await until { !hearing.isReady })
-        #expect(await until { hearing.isReady })
+        #expect(await until { hearing.isReady && hearing.door != door })
         #expect(try await about(hearing).pid != pid)
     }
 
@@ -179,7 +174,8 @@ import os
         var isTold = false
         hearing.onNotGenuine = { isTold = true }
         #expect(await until { isTold })
-        #expect(await until(1) { hearing.isReady } == false)
+        try? await Task.sleep(for: .seconds(1))
+        #expect(!hearing.isReady)
     }
 
     /// That says nothing about the files that are there now, so the person is not asked to load them again.
@@ -231,18 +227,19 @@ import os
         #expect(KnownFiles([folder.appending(path: "none")], needed: []).areAll(of: getpid()) == .no)
     }
 
-    @Test func aProgramThatNeverAnswersIsLetGo() async {
-        let marker = "987.\(Int.random(in: 1000...9999))"
-        let hearing = LocalHearing(command: { _ in ["/bin/sleep", marker] }, compare: { Self.fits }, timing: .init(start: .milliseconds(300), pauses: [.seconds(60)]))
+    @Test func aProgramThatNeverAnswersIsLetGo() async throws {
+        let log = FileManager.default.temporaryDirectory.appending(path: "silent-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: log) }
+        let timing = Helper.Timing(start: .milliseconds(300), pauses: [.milliseconds(50)])
+        let hearing = LocalHearing(
+            command: { _ in ["/bin/sh", "-c", "echo $$ >> '\(log.path)'; exec /bin/sleep 987"] }, compare: { Self.fits }, timing: timing)
         defer { hearing.close() }
         hearing.open()
-        #expect(await until { isRunning(marker) })
-        #expect(await until { !isRunning(marker) })
+        func first() -> pid_t? { (try? String(contentsOf: log, encoding: .utf8))?.split(separator: "\n").first.flatMap { pid_t($0) } }
+        #expect(await until { first() != nil })
+        let pid = try #require(first())
+        #expect(await until { !isThere(pid) })
         #expect(!hearing.isReady)
-    }
-
-    private func isRunning(_ words: String) -> Bool {
-        (try? Tool.succeeds("/usr/bin/pgrep", ["-qf", "^/bin/sleep \(words)"], within: .seconds(5))) == true
     }
 
     @Test func anotherProgramOnThePortIsNotIt() async throws {
@@ -262,7 +259,7 @@ import os
         defer { hearing.close() }
         let began = ContinuousClock.now
         hearing.open()
-        #expect(await until(60) { hearing.isReady })
+        #expect(await until { hearing.isReady })
         print("ready after", began.duration(to: .now))
         for _ in 0..<3 {
             let start = ContinuousClock.now
