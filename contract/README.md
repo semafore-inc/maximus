@@ -768,7 +768,7 @@ the latest `check_target`.
   cannot hide what is typed. If it has no name either, every step on it asks.
 - A click on the Dock beside its icons does nothing, so it ends as `stale` with `target_changed`.
 - Show the `card` of an approval: its `sentence`, such as `Send “Hi” to Mom in WhatsApp?`, and its `lines`, at most three pairs of
-  `name` and `value`. It names whatever goes out, to whom and for how much, and says what is not certain. It is part of what the
+  `name` and `value`. It names whatever goes out, to whom and for how much, but only what is certain: the field was read, and nothing else is in it that the step would send or run as well. Whatever is not certain is said to be so in a line `Not certain`. It is part of what the
   `digest` covers. Its `about` stays the same as long as the question is about the same, also in what the words had to cut. If a
   question comes back with the same `about`, the app need not make the person look again, unless they typed to Maximus since. Every entry of `details` has to be within
   reach as well, such as behind a button, but nobody has to open them before a yes. If anything it was based on changes while it is

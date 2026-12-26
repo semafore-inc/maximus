@@ -147,10 +147,16 @@ pub(crate) fn names_a_file(name: &str) -> bool {
     text::words(name).iter().any(|w| matches!(w.as_str(), "file" | "files" | "attachment" | "attachments" | "attached"))
 }
 
+const SEND: &str = "send senden absenden envoyer enviar invia inviare verzenden versturen skicka wyślij отправить
+    надіслати gönder kirim gửi 送信 发送 發送 보내기 전송";
+
+/// It says that it sends, whatever else it says.
+pub(crate) fn says_it_sends(place: &Place) -> bool {
+    place.any_name(|name| text::words(name).iter().any(|word| SEND.split_whitespace().any(|known| known == word)))
+}
+
 /// A button that sends a message and says nothing else, such as an amount.
 pub(crate) fn only_sends(place: &Place) -> bool {
-    const SEND: &str = "send senden absenden envoyer enviar invia inviare verzenden versturen skicka wyślij отправить
-        надіслати gönder kirim gửi 送信 发送 發送 보내기 전송";
     const WITH_IT: &str = "message now text enter return nachricht";
     let is_in = |list: &str, word: &str| list.split_whitespace().any(|known| known == word);
     let sends = |name: &str| {
