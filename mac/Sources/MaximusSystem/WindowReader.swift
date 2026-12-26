@@ -44,6 +44,8 @@ struct WindowReader {
         for _ in 0..<2 {
             guard !window.node.isSecureInputOn else { return Look(parts: look.parts, end: .password) }
             var reader = WindowReader(isHidden: isHidden)
+            let answers = Answers()
+            let (window, control) = (answers.keeping(window), control.map(answers.keeping))
             do {
                 let item = try control.map { try ItemWords.of($0, until: deadline, isHidden: isHidden) } ?? []
                 let note = try control?.isInMenu() == true ? [menuNote] : []
