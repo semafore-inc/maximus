@@ -306,11 +306,11 @@ The last three commands measure everything but the model. The first one, on an M
 
 | From | To the action's arrival, p50 / p95 | To `perform`, p50 / p95 |
 |---|---|---|
-| Finished words | 7 / 9 ms | 99 / 101 ms |
-| A changed picture of 1470 × 956 | 11 / 15 ms | 103 / 106 ms |
+| Finished words | 7 / 18 ms | 8 / 19 ms |
+| A changed picture of 1470 × 956, with 90 ms for the cursor | 11 / 15 ms | 103 / 106 ms |
 
-90 ms of the time to `perform` is the visible way of the cursor at the action speed "Fast". It is 280 ms at "Balanced". The time that macOS takes
-to give a new picture, and the network, are not in it. The server takes four pictures a second, or one with semafore 0.1.1. A picture that comes sooner
+The first line is at the action speed "Fast", where nothing waits for the cursor. The visible way of the cursor before a click adds 90 ms at "Balanced" and 400 ms at
+"Deliberate". The time that macOS takes to give a new picture, and the network, are not in it. The server takes four pictures a second, or one with semafore 0.1.1. A picture that comes sooner
 after the last one waits for up to that long.
 
 The other two compare changed areas with full pictures: bytes that Maximus sends, and the time from the change until the server has the

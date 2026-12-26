@@ -171,12 +171,14 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// The step the last question was about, and what it said. A core may give every card a new name.
     @ObservationIgnored private var lastQuestion: (step: String?, digest: String)?
     @ObservationIgnored private var settling = 0
-    public static let settleMs: UInt64 = 700
+    /// Nobody reads a card and answers it sooner. A press that comes earlier was meant for what was there before.
+    public static let settleMs: UInt64 = 400
     /// Called with the points that the next step needs, and the display, before anything is read there. Nothing in the way of
     /// Maximus's own may stay. Says whether something had to move. Called without points when the work is over.
     @ObservationIgnored public var onAim: ((_ points: [ScreenPoint], _ display: Int) -> Bool)?
-    /// Until macOS finds what was below a window that has just moved.
+    /// The longest time until macOS finds what was below a window that has just moved. Most often it does so at once.
     static let makeWayMs: UInt64 = 150
+    static let lookAgainMs: UInt64 = 15
     /// Goes up whenever everything is let go, so checks and results from before are ignored.
     @ObservationIgnored private var round = 0
 
@@ -997,12 +999,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// The cursor travels first and the control is read on arrival, so the click follows the check at once.
     private func look(at check: TargetCheck) {
         let started = round
-        var delay: UInt64 = 0
+        var delay: UInt64 = 0, hasMoved = false
         if let point = check.point {
             delay = speed.travelMs
             cursor = OwnCursor(point: point, display: check.display, travelMs: delay, clicks: cursor?.clicks ?? 0)
-            if onAim?([point] + [check.end].compactMap { $0 }, check.display) == true { delay = max(delay, Self.makeWayMs) }
+            hasMoved = onAim?([point] + [check.end].compactMap { $0 }, check.display) == true
         }
+        let mayBeInTheWay = hasMoved ? clock.nowMs + max(delay, Self.makeWayMs) : 0
         clock.at(clock.nowMs + delay) { [weak self] in
             guard let self, round == started else { return }
             // Keys go to whatever has the keyboard, and that must not be Maximus's own bar. Only now and not while a
@@ -1010,13 +1013,24 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if check.point == nil, check.app == nil { keyboard.giveUp() }
             var check = check
             check.needsWindow = check.id == needsWindow
-            lists?.hold(true)
-            targets.read(check) { [weak self, check] reading in
-                guard let self, round == started else { return }
-                lists?.hold(false)
-                checks = [check.id: check]
-                tellRead(check, reading)
+            read(check, mayBeInTheWay: mayBeInTheWay)
+        }
+    }
+
+    /// As long as macOS still finds the bar there, which has moved away, this looks again.
+    private func read(_ check: TargetCheck, mayBeInTheWay until: UInt64) {
+        let started = round
+        lists?.hold(true)
+        targets.read(check) { [weak self] reading in
+            guard let self, round == started else { return }
+            lists?.hold(false)
+            if reading.at.own || reading.to?.own == true, clock.nowMs < until {
+                return clock.at(clock.nowMs + Self.lookAgainMs) { [weak self] in
+                    if let self, round == started { read(check, mayBeInTheWay: until) }
+                }
             }
+            checks = [check.id: check]
+            tellRead(check, reading)
         }
     }
 
