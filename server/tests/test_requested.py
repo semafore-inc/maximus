@@ -10,6 +10,7 @@ from maximus_server import messages as m
 from maximus_server.gate import Gate
 from maximus_server.lines import parse_line
 from maximus_server.messages import Requested
+from maximus_server.prompt import ACTION_PROMPT, DIRECT_RULE
 from maximus_server.requested import is_asked_for
 from maximus_server.runtime import Options
 
@@ -241,3 +242,26 @@ def test_the_model_cannot_send_it_a_second_time(again, ends, says):
     s = play(scene, [FIELD + 'message "Mom" "Hi"\nkey enter\n'], then=again, then_check=says, options=DIRECT)
     sent = [a for a in s.actions if a["kind"] == "key" or a.get("target", {}).get("label") == "Go"]
     assert len(sent) == 1
+
+
+def told(options):
+    """What the model reads first."""
+
+    async def scene(s):
+        await s.say("send mom hi")
+
+    return play(scene, then="done", options=options).model.asked[0].messages[0].text
+
+
+def test_the_model_hears_of_the_line_only_with_the_setting():
+    assert DIRECT_RULE not in told(Options())
+    assert told(DIRECT) == ACTION_PROMPT + DIRECT_RULE
+
+
+def test_the_line_is_read_without_the_setting_too():
+    assert parse_line('message "Lee" "See you at six"').message == Requested("Lee", "See you at six")
+
+
+@pytest.mark.parametrize("line", DIRECT_RULE.split('at six"\n', 1)[1].splitlines())
+def test_its_example_is_in_the_format(line):
+    parse_line(line)

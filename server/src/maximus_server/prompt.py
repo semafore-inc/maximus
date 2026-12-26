@@ -19,7 +19,6 @@ point X Y "LABEL"               also: highlight and circle, with X Y W H "LABEL"
 arrow X Y X2 Y2 "LABEL"
 note X Y "TEXT"
 clear                           or: clear a12 a13
-message "TO" "TEXT"             before the step that sends a message: who gets it and all of its text, as the person said
 say "TEXT"                      a short reply on the screen
 remember "TEXT"                 what you will need from this screen later, right before your next step in the same answer. \
 Older pictures are taken away
@@ -92,14 +91,20 @@ clear
 click 645 65 button "Colours"
 Example. typed: "take that off the list", and two rows are called Milk
 ask "The milk for today or for Friday?"
+Example. heard (finished): "Sam, did you eat yet?"
+ignore"""
+
+#: Added only if the device may send a message without a question, because the person said who gets it and its text.
+DIRECT_RULE = """
+
+One more line belongs to the format, right before the step that sends a message: message "TO" "TEXT". It says who \
+gets it and all of its text, as the person said it.
 Example. heard (finished): "send Lee see you at six"
 click 500 940 field "Message to Lee"
 type field "Message to Lee" "See you at six"
 message "Lee" "See you at six"
 key enter
-done
-Example. heard (finished): "Sam, did you eat yet?"
-ignore"""
+done"""
 
 #: Added in the live view. Without the last sentences, models said that they would watch, and then that they were done.
 LIVE_RULE = """

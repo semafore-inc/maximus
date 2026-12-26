@@ -27,8 +27,8 @@ def test_its_rules_are_for_every_kind_of_task():
 
 
 def test_it_stays_short():
-    """Every question carries it. This is about 1,600 tokens."""
-    assert len(ACTION_PROMPT) < 6500
+    """Every question carries it. This is about 1,500 tokens."""
+    assert len(ACTION_PROMPT) < 6300
 
 
 def test_its_rules_are_numbered_without_a_gap():
