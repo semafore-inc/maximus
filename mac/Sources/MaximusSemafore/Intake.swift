@@ -39,8 +39,10 @@ enum Intake: Sendable, Equatable {
             case .ended: return .event(.speech(.ended, text: ""))
             case .unknown: return .nothing
             }
-        case .inputTranscript(let words) where words.trackID == "mic" && !words.isLast:
-            return .event(.speech(.partial, text: String(String.UnicodeScalarView(words.text.unicodeScalars.suffix(mostWords)))))
+        case .inputTranscript(let words) where words.trackID == "mic":
+            guard !words.isLast else { return .event(.sentenceOver(words.utterance, isCut: words.state != "final")) }
+            let text = String(String.UnicodeScalarView(words.text.unicodeScalars.suffix(mostWords)))
+            return .event(.speech(.partial, text: text, sentence: words.utterance))
         case .videoRefresh(let refresh) where refresh.trackID == "screen": return .event(.needsWhole)
         case .observationGap(let gap): return .gap(track: gap.trackID, reason: gap.reason)
         case .runtimeError(let error): return .report(code: error.code)
@@ -53,7 +55,7 @@ enum Intake: Sendable, Equatable {
     var bytes: Int {
         switch self {
         case .event(.message(_, let message)): message.bytes
-        case .event(.speech(_, let text)): text.utf8.count
+        case .event(.speech(_, let text, _)): text.utf8.count
         case .gap(let track, let reason): track.utf8.count + reason.utf8.count
         case .report(let code): code.utf8.count
         // It was too much to go through, so its size is not known.

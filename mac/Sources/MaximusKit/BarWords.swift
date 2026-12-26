@@ -5,6 +5,8 @@ public enum MicrophoneState: Sendable, Equatable {
     case on
     /// Resting while a password field has the focus, and while the screen is locked or asleep. Comes back by itself.
     case resting
+    /// The person wants it on, but nobody would hear it now. It comes back with the connection.
+    case waiting
     case blocked(String)
 
     public var words: String {
@@ -12,10 +14,11 @@ public enum MicrophoneState: Sendable, Equatable {
         case .off: "Mic off"
         case .on: "Mic on"
         case .resting: "Mic resting"
+        case .waiting: "Mic on, waiting for the connection"
         case .blocked: "Mic not allowed"
         }
     }
-    public var icon: String { self == .on ? "mic.fill" : "mic.slash" }
+    public var icon: String { self == .on ? "mic.fill" : self == .waiting ? "mic" : "mic.slash" }
 }
 
 public enum BarButton: Sendable, Equatable, CaseIterable {

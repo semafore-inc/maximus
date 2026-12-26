@@ -62,10 +62,11 @@ import SwiftUI
             ("lines", question("Run “cd garden && ⏎ rm -rf build” in Terminal?", [Detail("Runs", "Each of its 2 lines by itself")], chat), false),
             ("middle", question("Type “tmp/” into “shell” in Terminal, together with “$ rm -rf build”?", [Detail("Not certain", "The whole command. Look at the window first")], chat), false),
             ("pay", question("Click “Place your order” in Safari?", [Detail("Total", "$12.99"), Detail("Window", "Garden shop")], chat), false),
+            ("memory", Approval(id: "a", digest: "d", summary: "Remember this?", lines: [Detail("Remember", "Mom is Mama in WhatsApp")], details: [], isAboutMemory: true), false),
             ("not-read", question("Send in Mail?", [Detail("Not read", "A part of this window. Look at it first"), Detail("Not certain", "Whom it goes to. Look at the window first")], [cut]), false),
         ].map { name, asked, isOpen in
             ("approval-\(name)", draw(ApprovalCard(approval: asked, showsDetails: isOpen) { _ in }.frame(width: 420).background(Look.card), nil, dark))
-        }
+        } + [("approval-spoken", draw(ApprovalCard(approval: question("Send “Hi” to Mom in WhatsApp?", [], chat), hearsYes: true) { _ in }.frame(width: 340).background(Look.card), nil, dark))]
         let (talkative, server, _) = Self.pretendServer()
         talkative.session.submit("Tell me about gardens")
         let task: [String: JSONValue] = ["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1]
@@ -140,6 +141,15 @@ import SwiftUI
         }
         let hearsAll = [("settings-hears-everything", draw(
             SettingsView(model: Self.pretendServer(hearing: FakeHearingFiles(Self.hearing[0].state), heardHere: .everything).model), NSSize(width: 560, height: 1650), dark))]
+        let lines = Memory(FakeLines())
+        _ = lines.add("Mom is Mama in WhatsApp", as: "a")
+        _ = lines.add("I like short mails, without a greeting, and always signed with my first name only", as: "b")
+        let keeping = Self.pretendServer(core: Keeping(), memory: Memory(FakeLines()))
+        keeping.link.onEvent?(.keep([:]))
+        let remembered = [
+            ("bar-remembered", bar(keeping.model, dark)),
+            ("settings-memory", draw(SettingsView(model: Self.pretendServer(memory: lines).model), NSSize(width: 560, height: 1750), dark)),
+        ]
         let reminder = [("bar-key-runs-out", bar(Self.pretendServer(ownApp: .pretend(endsIn: 4)).model, dark))]
         let gaps: [(String, Missing)] = [
             ("paused", .paused),
@@ -154,7 +164,7 @@ import SwiftUI
         ]
         let overlay = [("drawings", draw(
             OverlayView(session: Self.model(in: "drawings") { $0.drawings.count == 4 }.session).background(Color(nsColor: .windowBackgroundColor)), NSSize(width: 980, height: 600), dark))]
-        return (bars + questions + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + hearing + hearsAll + reminder + missing + listening + overlay).compactMap { name, image in image.map { (name, $0) } }
+        return (bars + questions + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + hearing + hearsAll + remembered + reminder + missing + listening + overlay).compactMap { name, image in image.map { (name, $0) } }
     }
 
     static var accounts: [(name: String, account: Account, state: LinkState)] {
@@ -259,7 +269,7 @@ import SwiftUI
     }
 
     /// Looks as if it was connected to a server. The link in it reaches nothing.
-    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, ownApp: OwnApp? = nil, hearing: (any HearingFilesLoading)? = nil, heardHere: HeardHere = .answers, state: LinkState = .connected, isLive: Bool = false,
+    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, ownApp: OwnApp? = nil, hearing: (any HearingFilesLoading)? = nil, heardHere: HeardHere = .answers, memory: Memory? = nil, state: LinkState = .connected, isLive: Bool = false,
         destination: Destination = .server(address: "maximus.example.com"), canConnect: Bool = true, refused: [Permission] = []
     ) -> (model: AppModel, link: NoLink, clock: ManualClock) {
         let clock = ManualClock(), link = NoLink()
@@ -268,7 +278,7 @@ import SwiftUI
         settings.textSize = size
         (settings.finishedSetup, settings.askedLiveScreen, settings.liveScreen) = (true, true, isLive)
         let model = AppModel(
-            store: MemorySettings(settings), permissions: FakePermissions(.all(but: refused)), clock: clock, canConnect: canConnect, account: account, ownApp: ownApp, hearing: hearing, heardHere: { heardHere }
+            store: MemorySettings(settings), permissions: FakePermissions(.all(but: refused)), clock: clock, canConnect: canConnect, account: account, ownApp: ownApp, hearing: hearing, heardHere: { heardHere }, memory: memory
         ) { wish in
             let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
             return LiveComputer(
@@ -289,6 +299,21 @@ import SwiftUI
         link.onEvent?(.task(.object(task.merging(["state": "working", "title": "Working"]) { $1 })))
         link.onEvent?(.say(.object(task.merging(["text": "It did not work. Please have a look."]) { $1 })))
         link.onEvent?(.task(.object(task.merging(["state": "failed"]) { $1 })))
+    }
+
+    /// Has a line saved, whatever it hears from the server about it.
+    private final class Keeping: Core {
+        func handle(_ eventJSON: String, nowMs: UInt64) -> String {
+            guard eventJSON.contains(#""event":"keep""#) else { return "[]" }
+            return #"[{"effect":"bar","state":"idle","text":""},{"effect":"keep","id":"k1","text":"Mom is Mama in WhatsApp"}]"#
+        }
+    }
+
+    /// Stands for the file of the memory.
+    final class FakeLines: MemoryFiling, @unchecked Sendable {
+        private var data: Data?
+        func read() throws -> Data? { data }
+        func write(_ data: Data) throws { self.data = data }
     }
 
     final class NoLink: ServerLink {

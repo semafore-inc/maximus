@@ -418,13 +418,15 @@ import MaximusKit
         case .moved: moved()
         case .waiting(let why, let seconds): mustWait(why, seconds)
         case .refused(let why): refused(why)
-        case .speech(let state, let text): onEvent?(.speech(state, text: text))
+        case .speech(let state, let text, let sentence): onEvent?(.speech(state, text: text, sentence: sentence))
+        case .sentenceOver(let sentence, let isCut): onEvent?(.sentenceOver(sentence, isCut: isCut))
         case .needsWhole: showAgain()
         case .message("maximus.ready", let message):
             pictureLimit = PictureSize(message["picture"])
             onEvent?(.ready(message))
         case .message("maximus.task", let message): onEvent?(.task(message))
         case .message("maximus.say", let message): onEvent?(.say(message))
+        case .message("maximus.keep", let message): onEvent?(.keep(message))
         case .message("maximus.seen", let message):
             guard countDropped() else { return }
             onEvent?(.seen(message.changing("frame") { confirmed($0) }))

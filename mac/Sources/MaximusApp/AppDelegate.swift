@@ -1,4 +1,5 @@
 import AppKit
+import MaximusHearing
 import MaximusKit
 import MaximusLink
 import MaximusSetup
@@ -21,7 +22,10 @@ import SwiftUI
     private var status: StatusItem?
     private var escapeMonitor: Any?
     private var hadApproval = false
+    private var hadRemembered = false
     private var away: Away?
+    private let download: HearingDownload
+    private let hearing: HearingKeeper
     private lazy var updates = Updates(giveSignIns: Updates.giveSignIns) { [model] in model.doing }
     private lazy var setup: SetupWindow = .init(
         host: SetupConnection(
@@ -32,18 +36,24 @@ import SwiftUI
         let keyboard = KeyboardKeeper()
         self.keyboard = keyboard
         Updates.takeSignIns()
-        model = AppModel(
+        let (download, recogniser) = (HearingDownload(), LocalHearing())
+        recogniser.onNotGenuine = { [weak download] in download?.areNotGenuine() }
+        self.download = download
+        let model = AppModel(
             store: SavedSettings(), permissions: SystemPermissions(), clock: SystemClock(), canConnect: Self.canConnect, tokens: KeychainTokens(),
             account: HostedService.shipped().map { Account(service: $0, keys: KeychainKeys(for: $0), page: SystemPage()) },
-            ownApp: OwnApp(keys: KeychainAppKeys(), former: SavedFormerKeys()), isAway: !Away.now.isEmpty
+            ownApp: OwnApp(keys: KeychainAppKeys(), former: SavedFormerKeys()), hearing: download, memory: Memory(MemoryFile()),
+            isAway: !Away.now.isEmpty
         ) { wish in
             let hosted = wish.hosted.flatMap { Self.link(through: $0, wish.settings) }
             let live = Live(
                 settings: wish.settings, keyboard: keyboard.keyboard,
                 server: hosted.map { ($0, wish.settings.destination.name) }
-                    ?? wish.server.flatMap { server in Self.link(to: server).map { ($0, server.place.words) } })
+                    ?? wish.server.flatMap { server in Self.link(to: server).map { ($0, server.place.words) } }, answers: recogniser)
             return LiveComputer(session: live.session, tryOut: live.tryOut, start: live.start, end: live.end, hide: live.hide, stay: { hosted?.stay(isLive: $0) })
         }
+        self.model = model
+        hearing = HearingKeeper(recogniser, files: download) { model.settings.finishedSetup && model.settings.microphoneOn }
         super.init()
     }
 
@@ -87,6 +97,8 @@ import SwiftUI
         let away = Away(reasons: reasons) { [weak self] in self?.model.screen(isAway: $0, why: $1) }
         self.away = away
         model.onPicture = { [weak away] in away?.look() }
+        download.goOn()
+        hearing.follow()
         _ = setup.openIfNeeded()
         if model.settings.finishedSetup { updates.start() }
     }
@@ -108,6 +120,10 @@ import SwiftUI
             // A question brings the bar back, but never takes the keyboard from what the person is typing.
             if isAsking, !hadApproval, model.isMinimised { model.isMinimised = false }
             hadApproval = isAsking
+            // Nothing is saved for good without the person seeing it.
+            let hasRemembered = model.session.remembered != nil
+            if hasRemembered, !hadRemembered, model.isMinimised { model.isMinimised = false }
+            hadRemembered = hasRemembered
             _ = (model.settings.corner, model.settings.textSize, model.session.reply, model.session.problem, model.notice, model.missing, model.session.drawings.count)
             if model.isMinimised, !model.needsStrip { bar?.hide() } else { bar?.show(takingKeyboard: false) }
             _ = (model.fieldRequests, model.reviewRequests)

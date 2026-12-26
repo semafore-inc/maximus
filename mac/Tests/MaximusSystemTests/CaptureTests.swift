@@ -13,6 +13,11 @@ struct CaptureTests {
     private let hidden: Set<String> = ["com.example.bank"]
     private let bank: (pid_t, String?) = (20, "com.example.bank")
 
+    /// A video that says "yes" is heard through the room like any voice, and never straight from the Mac.
+    @MainActor @Test func theScreenComesWithoutTheSoundOfTheMac() {
+        #expect(!ScreenCapture.settings(for: CGSize(width: 1440, height: 900)).capturesAudio)
+    }
+
     /// The connection sees to it that a full one goes now and then.
     @Test func aStartAndOtherHiddenAppsWantAFullPictureAndNumbersNeverRestart() {
         var gate = PictureGate()

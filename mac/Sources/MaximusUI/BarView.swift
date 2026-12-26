@@ -27,7 +27,7 @@ public struct BarView: View {
                     let words = "\(approval.summary)\n\(approval.lines)"
                     Divider()
                     ApprovalCard(
-                        approval: approval, changed: session.approvalChanged, canSayYes: session.canSayYes,
+                        approval: approval, changed: session.approvalChanged, canSayYes: session.canSayYes, hearsYes: session.hearsYes,
                         // Someone writing to Maximus may press Return to send it. That is not a yes.
                         keysAnswer: model.fieldText.isEmpty, fieldHasFocus: isTyping, showsDetails: openDetails == words, onDetails: { openDetails = $0 ? words : nil }
                     ) { model.answer(approval, yes: $0) }
@@ -45,6 +45,11 @@ public struct BarView: View {
                     help: missing.button.map { ($0, model.fixMissing) }, remove: model.clearMissing)
             }
             if let notice = model.notice { NoteRow(text: notice, icon: "key", hasKeys: false) { model.ownApp?.clearNotice() } }
+            if let remembered = session.remembered {
+                NoteRow(
+                    text: remembered.words, icon: nil, hasKeys: model.fieldText.isEmpty, help: ("Undo", session.undoRemembered),
+                    remove: session.clearRemembered)
+            }
             if let words = session.unfinished {
                 NoteRow(
                     text: session.reply.isEmpty ? "It did not work. Please have a look." : session.reply, icon: "exclamationmark.bubble",
@@ -71,6 +76,7 @@ public struct BarView: View {
         .onChange(of: model.notice) { _, notice in announce(notice ?? "") }
         .onChange(of: session.isPaused) { announce(session.looking.words) }
         .onChange(of: session.reply) { _, reply in announce(reply) }
+        .onChange(of: session.remembered, initial: true) { _, remembered in announce(remembered?.words ?? "") }
         .onChange(of: session.notice) { _, notice in announce(notice) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Maximus")
@@ -173,19 +179,20 @@ public struct BarView: View {
                     .help(session.linkState.words)
             }
             Spacer(minLength: 0)
-            if !session.looking.isSentence {
+            // While the microphone waits for a connection, its words say enough and need the room.
+            if !session.looking.isSentence, session.shownMicrophone != .waiting || session.looking.isOn {
                 Label(session.looking.words, systemImage: session.looking.icon)
                     .foregroundStyle(session.looking.isOn ? Look.hotText : Look.quiet).truncationMode(.middle)
             }
             // In every state, also the ones whose buttons leave no room for a mute button above.
             Button { model.toggleMicrophone() } label: {
-                Label(session.voiceWords, systemImage: session.microphone.icon)
+                Label(session.voiceWords, systemImage: session.shownMicrophone.icon)
                     .foregroundStyle(session.microphone == .on ? Look.hotText : Look.quiet).fixedSize()
                     .contentShape(.rect)
             }
             .buttonStyle(.plain).disabled(hasNoVoice)
-            .help(session.microphone == .on ? help(.mute) : help(.talk))
-            .accessibilityHint(session.microphone == .on ? help(.mute) : help(.talk))
+            .help(session.isVoiceOn ? help(.mute) : help(.talk))
+            .accessibilityHint(session.isVoiceOn ? help(.mute) : help(.talk))
         }
         .sized(11).lineLimit(1).labelStyle(TightLabel())
         .padding(.horizontal, 9).padding(.vertical, 4)
@@ -325,6 +332,8 @@ public struct ApprovalCard: View {
     let approval: Approval
     let changed: Bool
     let canSayYes: Bool
+    /// The microphone is on, and this Mac understands a spoken answer.
+    let hearsYes: Bool
     let keysAnswer: Bool
     /// The bar's field has the keyboard, and takes Return as a yes.
     let fieldHasFocus: Bool
@@ -340,12 +349,13 @@ public struct ApprovalCard: View {
     private var returnIsYes: Bool { keysAnswer && (fieldHasFocus || isOnYes) }
 
     public init(
-        approval: Approval, changed: Bool = false, canSayYes: Bool = true, keysAnswer: Bool = true, fieldHasFocus: Bool = true,
+        approval: Approval, changed: Bool = false, canSayYes: Bool = true, hearsYes: Bool = false, keysAnswer: Bool = true, fieldHasFocus: Bool = true,
         showsDetails: Bool = false, onDetails: @escaping (Bool) -> Void = { _ in }, answer: @escaping (Bool) -> Void
     ) {
         self.approval = approval
         self.changed = changed
         self.canSayYes = canSayYes
+        self.hearsYes = hearsYes
         self.keysAnswer = keysAnswer
         self.fieldHasFocus = fieldHasFocus
         _showsDetails = State(initialValue: showsDetails)
@@ -371,24 +381,38 @@ public struct ApprovalCard: View {
                 Button("No") { answer(false) }.buttonStyle(PillButton(kind: .dark))
                     .help("Escape").accessibilityLabel("No, don't")
                 // Without the keyboard, Return would go to the app that Maximus works in.
-                if returnIsYes, activity == .key { Text("Return is yes, Escape is no").sized(11).foregroundStyle(Look.quiet) }
+                if let hint = Self.hint(hearsYes: hearsYes, returnIsYes: returnIsYes && activity == .key) { Text(hint).sized(11).foregroundStyle(Look.quiet) }
                 Spacer(minLength: 0)
-                Button {
-                    showsDetails.toggle()
-                    onDetails(showsDetails)
-                } label: {
-                    Label("Details", systemImage: showsDetails ? "chevron.up" : "chevron.down").labelStyle(TightLabel())
-                        .sized(11).foregroundStyle(Look.quiet).contentShape(.rect)
-                }
-                .buttonStyle(.plain).keyboardShortcut(keysAnswer ? KeyboardShortcut("i") : nil)
-                .help("All that Maximus read of the window. Command and I")
-                .accessibilityValue(showsDetails ? "Open" : "Closed")
+                // Nothing was read for a line of the memory.
+                if !approval.isAboutMemory { detailsButton }
             }
-            if showsDetails { details }
+            if showsDetails, !approval.isAboutMemory { details }
         }
         .padding(11)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Maximus asks: \(approval.summary)")
+    }
+
+    private var detailsButton: some View {
+        Button {
+            showsDetails.toggle()
+            onDetails(showsDetails)
+        } label: {
+            Label("Details", systemImage: showsDetails ? "chevron.up" : "chevron.down").labelStyle(TightLabel())
+                .sized(11).foregroundStyle(Look.quiet).contentShape(.rect)
+        }
+        .buttonStyle(.plain).keyboardShortcut(keysAnswer ? KeyboardShortcut("i") : nil)
+        .help("All that Maximus read of the window. Command and I")
+        .accessibilityValue(showsDetails ? "Open" : "Closed")
+    }
+
+    static func hint(hearsYes: Bool, returnIsYes: Bool) -> String? {
+        switch (hearsYes, returnIsYes) {
+        case (true, true): "Say “yes” or press Return"
+        case (true, false): "Say “yes” or “no”"
+        case (false, true): "Return is yes, Escape is no"
+        case (false, false): nil
+        }
     }
 
     private var lines: some View {

@@ -83,6 +83,7 @@ class Feed(Listener):
 
     def picture(self, frame: Frame, *, arrival: int | None = None) -> None:
         """A new picture of the screen. ``arrival`` is from ``frames.arrive()``, if it came some time ago."""
+        self._device_clock.saw(frame.at, self._now())
         display = self._displays.pop(frame.number, frame.display)
         if self._view == m.OFF:
             self._wait_for_view(replace(frame, display=display), arrival)

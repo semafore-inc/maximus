@@ -96,7 +96,12 @@ public enum ServerEvent: Sendable, Equatable {
     case say(JSONValue)
     /// The newest picture that the server has seen, by the app's own number.
     case seen(JSONValue)
-    case speech(SpeechState, text: String)
+    /// A line for the lasting memory, or that one is to go again.
+    case keep(JSONValue)
+    /// `sentence` is the server's number for what the words belong to.
+    case speech(SpeechState, text: String, sentence: UInt64? = nil)
+    /// Nothing more comes for this sentence. `isCut`: its end was not understood.
+    case sentenceOver(UInt64, isCut: Bool)
     case link(LinkState)
     /// Something that the person should know, in words for them.
     case problem(String)

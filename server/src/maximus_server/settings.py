@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -267,6 +268,7 @@ class SpeechSettings:
     key: str | None = field(default=None, repr=False)
     provider: str = "vllm"
     file: Path | None = None  #: Of the speech model. It names the provider instead.
+    program: Path | None = None  #: On this computer. The server starts it, and gives it an address and a key.
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> SpeechSettings | None:
@@ -278,6 +280,15 @@ class SpeechSettings:
         file = _file(named)
         if file and provider:
             raise BadSettings("set MAXIMUS_SPEECH_PROVIDER or MAXIMUS_SPEECH_FILE, not both")
+        program = _speech_program(env.get("MAXIMUS_SPEECH_PROGRAM", "").strip())
+        if program is not None:
+            if url or key:
+                raise BadSettings(
+                    "MAXIMUS_SPEECH_PROGRAM needs no MAXIMUS_SPEECH_URL and no MAXIMUS_SPEECH_KEY"
+                )
+            return cls(
+                "", model or (file.stem if file else None), None, provider or cls.provider, file, program
+            )
         if url is None:
             if model or key or provider or file:
                 raise BadSettings("the other MAXIMUS_SPEECH_ settings need MAXIMUS_SPEECH_URL")
@@ -303,6 +314,15 @@ def is_only_here(host: str) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False  # a name can stand for any address
+
+
+def _speech_program(name: str) -> Path | None:
+    if not name:
+        return None
+    path = Path(name)
+    if not (path.is_absolute() and path.is_file() and os.access(path, os.X_OK)):
+        raise BadSettings("MAXIMUS_SPEECH_PROGRAM must be the full path of a program that can be started")
+    return path
 
 
 def _check_speech_address(url: str) -> None:

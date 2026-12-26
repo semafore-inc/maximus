@@ -248,7 +248,10 @@ The other keys in these files are for [running the model](deploy/README.md).
 
 ## Speech from the microphone
 
-> Not tried with a real speech model yet. The commands here come from the model card and vLLM's documentation, read on 24
+**On a Mac with Apple silicon, one command does all of this:** [README.md](README.md#on-a-mac). The rest of this section is
+about a recogniser that you start yourself.
+
+> Not tried like this yet. The commands here come from the model card and vLLM's documentation, read on 24
 > December 2026.
 
 The server can listen to the microphone if you give it a speech recogniser that writes while a person speaks. It runs as
@@ -345,6 +348,8 @@ docker build -t maximus-server .
 | `MAXIMUS_SPEECH_KEY` | The key for that server, if it has one |
 | `MAXIMUS_SPEECH_PROVIDER` | What kind of server that is: `vllm`, which is the default, or `nemo` |
 | `MAXIMUS_SPEECH_FILE` | A file that says so instead, from [`deploy/speech/`](deploy/speech) |
+| `MAXIMUS_SPEECH_PROGRAM` | The full path of a recogniser on this computer, which the server starts itself. It takes the place of `MAXIMUS_SPEECH_URL` and `MAXIMUS_SPEECH_KEY`: [`beside.py`](src/maximus_server/recognisers/beside.py) says what the program is told |
+| `MAXIMUS_VOICE_FOLDER` | Where `voice-on-mac.sh` keeps the speech model. Default: `~/.local/share/maximus/voice` |
 | `MAXIMUS_ALLOW_EVERYONE` | `yes` lets everybody in without a token. For servers behind another sign-in only |
 | `MAXIMUS_MOST_SESSIONS` | How many sessions may be open at once. 50 unless set |
 | `MAXIMUS_MOST_SESSIONS_PER_ADDRESS` | The same for one address. 10 unless set |

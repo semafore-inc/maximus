@@ -39,14 +39,62 @@ To use a real model and to run it for yourself, read [SELF_HOSTING.md](SELF_HOST
 ## Speech from the microphone
 
 Words can come from the device, as `maximus.words`. Or the server listens to the microphone itself. For that it needs a
-speech recogniser that you run, and its address in `MAXIMUS_SPEECH_URL`:
-[SELF_HOSTING.md](SELF_HOSTING.md#speech-from-the-microphone) says how. Without one, `maximus.ready` tells the app that
-there is no voice.
+speech recogniser that you run: [Nemotron on a Mac](#on-a-mac), which the server starts itself, or any other one with an
+address in `MAXIMUS_SPEECH_URL`. [SELF_HOSTING.md](SELF_HOSTING.md#speech-from-the-microphone) says how. Without one,
+`maximus.ready` tells the app that there is no voice.
 
 **Live words need a newer semafore than the released 0.1.1.** With 0.1.1 the server starts without voice, and its log
 says why.
 
-There are two kinds: a streaming model behind vLLM's `/v1/realtime`, and one served by NeMo-Speech.cpp, such as Nemotron. To add another provider, write a class with a
+### On a Mac
+
+NVIDIA's [Nemotron](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b) writes English down while a person
+speaks. On a Mac with Apple silicon it runs beside the server. It costs nothing, and no sound leaves the Mac. One command
+gets everything and starts the server with voice:
+
+```bash
+MAXIMUS_SEMAFORE=/path/to/semafore-0.2.0-cp311-abi3-macosx_11_0_arm64.whl ./voice-on-mac.sh --demo
+```
+
+In place of `--demo`, it takes a script of yours that starts the server with `$PYTHON`: `./voice-on-mac.sh ./my-start.sh`.
+
+- **The first time, it downloads two files** into `~/.local/share/maximus/voice`, and compares them with the checksums that
+  their makers published: the model from Hugging Face (700 MB, NVIDIA Open Model License) and
+  [NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp) 0.4.0, which runs it, from GitHub (7 MB, Apache-2.0).
+- **It needs** Python 3.11 and a file with a newer semafore. In the source of semafore, `maturin build --release` in
+  `python/` makes one. It is needed the first time only. If something for the voice is missing, the server starts without it
+  and says why.
+- **The recogniser ends with the server,** also if that is killed. If it ends by itself, it is started again. It listens on
+  this computer only, and asks for a key that is new each time.
+
+Measured on a Mac with an M2 Pro and 16 GB, macOS 26.2, with NeMo-Speech.cpp 0.4.0 on the graphics chip and semafore 0.2.0
+built from source. Other programs kept the Mac busy. The voices are [made up](bench/README.md#hearing). **No real voice, no
+real microphone and no real action model were measured.**
+
+| Through the whole server, with a sentence of 2.4 s, 10 times | Median | Lowest and highest |
+|---|---|---|
+| First sound to the first word on the device | 0.45 s | 0.44 to 0.95 s, the first time after the start |
+| First sound to the first step, with a script as the model | 0.61 s | 0.60 to 1.00 s |
+| Last sound to the final text. semafore waits half a second to see whether the person goes on | 0.64 s | 0.63 to 0.67 s |
+
+| The recogniser alone, with the bench's 29 English sentences and 6 stretches without speech, once | |
+|---|---|
+| End of a word to the word shown | median 0.21 s, 95% within 0.70 s |
+| Wrong words | 0.7%, and 3.2% with hiss or typing behind the voice |
+| Lost words that turn the meaning round | 3 of 25: all are the same sentence, see below |
+| Words made up in silence, hiss, typing, a hum or music | none |
+| Memory, and the processor while it listens | about 420 MB, and 3% of one core. The graphics chip was not measured |
+
+**It got one sentence wrong each time:** "make it a pie chart, no, a bar chart" became "nah, a bar chart" or "you know, a bar
+chart". Every "don't", "never", "except" and "no wait" was right.
+
+`voice-on-mac/measure.py` repeats the first table with a sound file of yours.
+
+### Other recognisers
+
+There are two clients: one for a streaming model behind vLLM's `/v1/realtime`, and one for NeMo-Speech.cpp. A program on this
+computer with one of these two protocols can also be started by the server: `MAXIMUS_SPEECH_PROGRAM` names it, and
+[`beside.py`](src/maximus_server/recognisers/beside.py) says what it is told. To add another provider, write a class with a
 name, a sample rate and one method, `hear`, and add it to `PROVIDERS` in
 [`recognisers/`](src/maximus_server/recognisers/__init__.py). In your own program, any
 `sf.models.StreamingTranscriber` works too:
@@ -113,7 +161,7 @@ results ------------------------- -+                                            
 | [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, one for a hosted model, and a scripted model |
 | [`spending.py`](src/maximus_server/spending.py) | What a hosted model may cost, in a day and in a session |
 | [`speed.py`](src/maximus_server/speed.py) | How long each request waits for its first token and its first step. Numbers only |
-| [`recognisers/`](src/maximus_server/recognisers) | The interface for a speech recogniser that you run, and a client for vLLM |
+| [`recognisers/`](src/maximus_server/recognisers) | The interface for a speech recogniser that you run, clients for vLLM and NeMo-Speech.cpp, and the start of one beside the server |
 | [`speech.py`](src/maximus_server/speech.py), [`joining.py`](src/maximus_server/joining.py) | The interface for speech to text, and one sentence made from its pieces |
 | [`newer.py`](src/maximus_server/newer.py) | What only a newer semafore than 0.1.1 can do |
 | [`bench/`](bench) | [Compares action models](bench/README.md) |
@@ -221,10 +269,12 @@ Messages between the server and the device follow the [contract](../contract/REA
 
 ### What it does not do yet
 
-- **"This one" with speech from the microphone.** semafore counts the time of a word from the start of the sound, and
-  nothing ties that to the clock of the pictures and the pointer. It works with `maximus.words`.
-- **A real speech model.** The client for vLLM was written from the source of vLLM 0.35.0 and tested against a made-up
-  server that follows it. No real model has recognised anything yet.
+- **An exact "this one" with speech from the microphone.** semafore counts the time of a word from the start of the sound.
+  The server ties that to the clock of the pictures and the pointer by when both arrive, so a slow connection moves it. When
+  a word began is an estimate too: NeMo-Speech.cpp tells about when it ended. vLLM tells no times, so there "this one" is
+  left to the model.
+- **Real voices, and a speech model behind vLLM.** Nemotron has only heard made-up voices. The client for vLLM was written
+  from the source of vLLM 0.35.0 and tested against a made-up server that follows it.
 - **Other languages.** The quick rules know English only. In another language the model alone decides.
 - **More than one picture a second with semafore 0.1.1.** It accepts no more, and no picture above 256 KiB. A newer one
   takes 4 a second, of 1 MiB at most. The device reads the limits when it connects.
