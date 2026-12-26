@@ -130,6 +130,7 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
         return Verdict::Stale("target_not_found");
     }
     let judged = match &action.kind {
+        Kind::Click { name: "click", .. } if lands_in_a_bin(seen) => Edit,
         Kind::Click { name, target, .. } => judge_click(name, &target.label, &seen.at),
         Kind::Drag { from, to, target } => match judge_drag(*from, *to, &target.label, seen) {
             Verdict::Level(level) => level,
@@ -251,6 +252,21 @@ fn judge_click(name: &str, said: &str, place: &Place) -> Level {
     }
 }
 
+/// It deletes one thing in an app that keeps such things in a bin, and the window shows something other than the bin.
+fn lands_in_a_bin(seen: &Observed) -> bool {
+    let place = &seen.at;
+    let shows_a_folder =
+        |title: &str| words::has_words(title) && !words::names_the_bin(title) && !apps::is_only_its_name(title, place);
+    let warns = || seen.context.iter().flatten().any(|(_, value)| words::says_for_good(value));
+    apps::keeps_a_bin(place)
+        && matches!(place.role.as_str(), "button" | "menu item" | "menuitem")
+        && words::only_deletes(&place.label)
+        && place.names.iter().all(|name| words::only_deletes(name) || !words::button_is_serious(name))
+        && !place.any_name(words::says_for_good)
+        && seen.window.as_deref().is_some_and(shows_a_folder)
+        && !warns()
+}
+
 /// Its main name says what a button does. The others may be sentences of help.
 fn press_is_serious(place: &Place) -> bool {
     match place.role.as_str() {
@@ -366,6 +382,10 @@ fn judge_key(chord: &Chord, seen: &Observed) -> Level {
     if chord.is(&[], "space") && place.found {
         // The same as clicking whatever has the focus.
         return judge_click("click", "", place);
+    }
+    let is_in_the_bin = apps::keeps_a_bin(place) && seen.window.as_deref().is_some_and(words::names_the_bin);
+    if is_in_the_bin && matches!(chord.key.as_str(), "delete" | "forward_delete") {
+        return Consequential;
     }
     match shortcut_level(chord, place) {
         Navigate if kind == Role::Value && is_arrow(chord) => Edit,

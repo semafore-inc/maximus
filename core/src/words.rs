@@ -111,6 +111,31 @@ const SEARCH: &str =
 szukaj поиск пошук ara cari";
 const SEARCH_ANYWHERE: &str = "検索 搜索 搜尋 검색 ค้นหา";
 
+/// These put one thing in the bin, in an app that has one. Anything more in the name, such as `permanently`, asks.
+const DELETE: &str = "delete trash löschen supprimer eliminar";
+const DELETED_THING: &str =
+    "the this selected note notes notiz notizen nota notas message messages nachricht nachrichten mensaje mensajes
+email mail";
+/// What a window is called that shows the bin, in the languages above.
+const BIN: &str = "trash bin deleted papierkorb gelöscht gelöschte corbeille supprimé supprimés supprimées papelera
+eliminado eliminados eliminadas";
+const FOR_GOOD: [&str; 14] = [
+    "permanently",
+    "cannot be undone",
+    "cant be undone",
+    "cannot undo",
+    "cant undo",
+    "immediately",
+    "endgültig",
+    "nicht widerrufen",
+    "nicht rückgängig",
+    "définitivement",
+    "irréversible",
+    "permanentemente",
+    "definitivamente",
+    "no se puede deshacer",
+];
+
 const CURRENCY_CODES: &str = "usd eur gbp jpy cny inr aud cad chf krw brl mxn sek nok dkk pln rub zar sgd hkd nzd";
 
 const PASSWORD: [&str; 28] = [
@@ -248,6 +273,22 @@ pub(crate) fn text_is_serious(label: &str) -> bool {
         let says_so = words.len() <= SHORT_LINK || has_a_phrase || begins_with_a_consequence(words);
         words.len() <= LONGEST_LINK && says_so && names_a_consequence(words)
     })
+}
+
+/// `Delete` or `Delete Note`, and nothing more.
+pub(crate) fn only_deletes(label: &str) -> bool {
+    let words = text::words(label);
+    !text::is_misleading(label)
+        && words.iter().any(|w| listed(DELETE, w))
+        && words.iter().all(|w| listed(DELETE, w) || listed(DELETED_THING, w))
+}
+
+pub(crate) fn names_the_bin(title: &str) -> bool {
+    text::words(title).iter().any(|w| listed(BIN, w))
+}
+
+pub(crate) fn says_for_good(label: &str) -> bool {
+    names_any(label, &FOR_GOOD)
 }
 
 /// A box to tick changes nothing yet, unless it agrees to something.

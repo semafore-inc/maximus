@@ -179,6 +179,9 @@ const MAIL: Family = Family {
     bundles: &["com.apple.mail", "com.microsoft.outlook", "org.mozilla.thunderbird", "com.readdle.spark"],
 };
 
+/// What is deleted here stays in a bin for some weeks.
+const KEEPS_A_BIN: Family = Family { names: &["notes", "mail"], bundles: &["com.apple.notes", "com.apple.mail"] };
+
 /// Return here sends what was typed.
 const MESSENGERS: Family = Family {
     names: &[
@@ -304,6 +307,15 @@ pub(crate) fn is_launcher(place: &Place) -> bool {
 
 pub(crate) fn is_mail(place: &Place) -> bool {
     restricted(place, &MAIL)
+}
+
+pub(crate) fn keeps_a_bin(place: &Place) -> bool {
+    trusted(place, &KEEPS_A_BIN)
+}
+
+/// The title says no more than which app it is.
+pub(crate) fn is_only_its_name(title: &str, place: &Place) -> bool {
+    text::words(title) == text::words(&place.app)
 }
 
 pub(crate) fn is_messenger(place: &Place) -> bool {
