@@ -200,7 +200,7 @@ impl Core {
             return;
         }
         if let Some(yes) = event.get("yes").and_then(Value::as_bool)
-            && let Some(message) = item.card.take()
+            && let Some((_, message)) = item.card.take()
         {
             // The person decided about it themselves, also if the step then does not run.
             self.sent.answered(self.asks.newest(), message, yes);

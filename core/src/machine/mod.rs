@@ -109,8 +109,8 @@ struct Item {
     pictured: Option<String>,
     /// The last question about it. Once there is one, it runs only with a yes.
     asked: Option<Approval>,
-    /// What that card is about, until it is answered.
-    card: Option<sent::Message>,
+    /// What that card is about, until it is answered, and the newest request when it came.
+    card: Option<(u64, sent::Message)>,
     /// It waits for news from the app or the server, and goes on as soon as that comes.
     held: bool,
 }

@@ -293,7 +293,7 @@ impl Core {
         let approval = Approval::new(self.approvals, &item.action, seen);
         let may_repeat = self.uncertain.contains(&approval::likeness(&item.action, seen));
         self.out.push(approval.show(&item.action, seen, may_repeat, not_as_requested));
-        item.card = Some(sent::Message::on_a_card(&item.action, seen, name.as_deref()));
+        item.card = Some((self.asks.newest(), sent::Message::on_a_card(&item.action, seen, name.as_deref())));
         item.asked = Some(approval);
         item.stage = Stage::Asking;
     }
@@ -428,9 +428,9 @@ impl Core {
         self.queue = rest;
         let over: VecDeque<Item> = over;
         for mut item in over {
-            if let Some(message) = item.card.take() {
+            if let Some((ask, message)) = item.card.take() {
                 // Whoever says something else while a card is there did not say yes to it.
-                self.sent.answered(self.asks.newest(), message, false);
+                self.sent.answered(ask, message, false);
             }
             if let Some(approval) = item.question() {
                 self.out.push(effect::approval_hide(&approval.name));
