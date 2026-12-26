@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import pairwise
 
 from . import messages as m
 from .changes import has_changed, moved_by_itself
@@ -166,7 +167,25 @@ class Holder(Prover):
 
     def _until_last_apart(self) -> float:
         last = max((s for s in self._mine() if s.status == "done"), key=lambda s: s.ended, default=None)
-        return self._until_told_apart([last]) if last is not None and not last.action.draws else 0.0
+        if last is None or last.action.draws or self._shows_each(last):
+            return 0.0
+        return self._until_told_apart([last])
+
+    def _shows_each(self, last: Step) -> bool:
+        """Whether as many pictures brought a change as steps ran in this answer, so that none is missing.
+
+        A clock is no change. A window that opens in several pictures counts too often, so this may only end a
+        wait of a moment, and allows no step.
+        """
+        steps = [
+            s for s in self._mine() if s.frame == last.frame and s.status == "done" and not s.action.draws
+        ]
+        first = min(steps, key=lambda s: s.ended)
+        pictures = self.frames.after(first.after or 0)
+        changes = [
+            now for was, now in pairwise(pictures) if any(has_changed(was, now, s.action) for s in steps)
+        ]
+        return len(changes) >= len(steps) and changes[-1].number > (last.after or 0)
 
     def _until_told_apart(self, same: list[Step]) -> float:
         """When a picture shows this step, and not only another one of the same answer that ran before it."""

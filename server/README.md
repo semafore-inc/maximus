@@ -199,8 +199,10 @@ Messages between the server and the device follow the [contract](../contract/REA
 - **The device alone decides which step needs a yes.** It reads the real control, and its rules do not depend on the
   language. The server has no list of its own for that, and does not ask in its place.
 - **The work goes on while the person speaks.** More words alone stop nothing. Words that may limit or change the request,
-  such as "but not" or "wait", hold every step until the model has read them. That first look goes by a list of English
-  words. Once the person has finished, the model reads whatever is new before any other step goes out, in every language.
+  such as "but not" or "wait", hold every step until the model has read them. After a "no, wait" or a "don't", a step that
+  the device cannot have begun is taken back at once. A text that is being typed goes on. If the step had run all the
+  same, the person hears that. That first look goes by a list of English words. Once the person has finished, the model
+  reads whatever is new before any other step goes out, in every language.
   Only an "um" or a cough does not count.
 - **Text and keys are for the screen that the model saw.** They go to whatever has the focus. If the screen changed while
   the model was writing, they are held once, and the model gets the newest picture. A click with a label never waits for
@@ -218,7 +220,8 @@ Messages between the server and the device follow the [contract](../contract/REA
   click twice in a row may be a slip, so the model has to look after the first one.
 - **The model hears that a step is done together with a picture of it.** Without one, it cannot know whether the
   step worked. So also new words wait for that picture, but 0.6 seconds at most; then the model is told that nothing shows
-  the step yet. If it wrote steps again that were still under way, it waits up to 3 seconds, and new words do not.
+  the step yet. After several steps in one answer, an early picture may show only the first ones, so it waits until as
+  many pictures brought a change. If it wrote steps again that were still under way, it waits up to 3 seconds, and new words do not.
 - **A button that moved is still the same button.** If a banner pushes the page down, the names of the controls in both
   pictures tell it from a second one of that name. It is not pressed again until its effect shows, the check says that it
   worked, or 3 seconds have passed. Without the names, it counts as another button.

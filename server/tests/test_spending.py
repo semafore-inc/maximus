@@ -273,6 +273,19 @@ def test_what_the_service_said_about_yesterday_does_not_count_today():
     assert money.today == 0.2
 
 
+def test_a_question_that_the_service_has_already_seen_does_not_add_up():
+    """It may count twice, once. Too much is better than too little, but it must not grow with every look."""
+    money = spending()
+    said = 0.0
+    for _ in range(10):
+        hold = money.session().set_aside(0.05)
+        said += 0.01  # the service has counted this one before it is settled here
+        money.at_least(said)
+        hold.settle(0.01)
+        assert said <= money.today + 1e-9
+        assert money.today <= said + 0.01 + 1e-9
+
+
 def test_a_count_can_change_while_it_is_open():
     money = spending()
     account = money.session()

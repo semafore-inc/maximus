@@ -429,9 +429,15 @@ class Prover(State):
     def _complete(self, reply: m.Reply, publish: Publish) -> None:
         # Without a reply, what was said during the check would stay on the screen.
         silent = self._told_early and not reply.shown
-        self._say(m.Reply("Done.") if silent else reply, publish, last=True)
+        late = "" if reply.shown else self._came_too_late()
+        self._say(m.Reply(late or "Done.") if late or silent else reply, publish, last=True)
         self._announce(publish, state="done")
         self._end_task("done")
+
+    def _came_too_late(self) -> str:
+        """What the device had done all the same, though it was taken back. Its result says so."""
+        ran = [s for s in self._mine() if s.id in self._recalled and s.status == "done"]
+        return f"I had already {told(ran[-1].action)}." if ran else ""
 
     def _give_up(self, text: str, publish: Publish, *, about_step: bool = True, rule: str = "other") -> None:
         """Fails, unless the person has just said something that the model has not read yet.

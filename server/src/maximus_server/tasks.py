@@ -13,10 +13,13 @@ from .rules import needs_finished_speech, plain
 #: A second click this close to the first is taken for the same click.
 SAME_PLACE = 15
 _MOVES = frozenset({"up", "down", "left", "right", "tab", "pageup", "pagedown", "home", "end"})
-_CARET = frozenset({"up", "down", "left", "right", "home", "end"})
+_ARROWS = frozenset({"up", "down", "left", "right"})
+_CARET = _ARROWS | {"home", "end"}
+_TABS = frozenset({("tab",), ("shift", "tab")})
+CELL = "cell"  #: The role of a cell in a table, as the device names it.
 #: Shortcuts that work on what is selected, and open nothing.
 _STAYS = frozenset(("cmd", key) for key in "acvxzbiu")
-_SELECTS = frozenset({("cmd", "a"), ("cmd", "c"), ("tab",), ("shift", "tab")})
+_SELECTS = frozenset({("cmd", "a"), ("cmd", "c"), *_TABS})
 #: Entries that hold what the person said, or what the model made of it.
 FROM_WORDS = frozenset({"request", "changed", "restated", "said", "remembered"})
 
@@ -62,6 +65,7 @@ class Step:
         None  #: The newest picture that the device had then. Only a later one shows the effect.
     )
     sent: float = 0.0
+    partial: bool = False  #: From unfinished speech. The device waits a moment with an edit then.
     ended: float = 0.0
     verdict: str | None = None
     proved: int = 0  #: How many pictures had arrived when that was judged.
@@ -215,6 +219,16 @@ def moves_on(action: Action) -> bool:
     if action.keys is not None:
         return action.keys[-1] in _MOVES
     return action.kind == "scroll"
+
+
+def leaves(key: Action, text: Action) -> bool:
+    """Whether a key goes on to another field than the one of ``text``.
+
+    Tab does. An arrow key does in a table. In any other field, it only moves the caret.
+    """
+    keys = key.keys or ("",)
+    in_a_cell = text.target is not None and text.target.role == CELL
+    return keys in _TABS or (in_a_cell and len(keys) == 1 and keys[0] in _ARROWS)
 
 
 def only_selects(action: Action) -> bool:

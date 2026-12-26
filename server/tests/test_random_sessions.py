@@ -13,7 +13,7 @@ from maximus_server import messages as m
 from maximus_server.joining import Part
 from maximus_server.models import ModelError
 from maximus_server.rules import limits, may_limit
-from maximus_server.testing.virtual import run_virtual
+from maximus_server.testing.virtual import LATE_S, run_virtual
 
 WORDS = [
     "make it a bar chart", "send it to Bob", "open the mail", "delete the old one", "Hey Sam", "wait", "no",
@@ -166,13 +166,13 @@ async def session(seed, *, overlap, breaks, stops):
 @pytest.mark.parametrize(("overlap", "breaks"), [(0, False), (0.5, False), (0, True), (0.4, True)])
 def test_what_must_hold_in_every_session(overlap, breaks, stops):
     how = {"overlap": overlap, "breaks": breaks, "stops": stops}
-    found = {seed: wrong for seed in range(250) if (wrong := run_virtual(session(seed, **how)))}
+    found = {seed: wrong for seed in range(250) if (wrong := run_virtual(session(seed, **how), start=LATE_S))}
     assert found == {}
 
 
 def test_a_failure_does_not_wait_for_ever_for_an_old_sentence():
     """Found among many more sessions: the end of an old sentence never came, and "fail" waited for it."""
-    assert run_virtual(session(232684, overlap=0.5, breaks=False, stops=False)) == []
+    assert run_virtual(session(232684, overlap=0.5, breaks=False, stops=False), start=LATE_S) == []
 
 
 class Broken(Erratic):
@@ -395,7 +395,7 @@ def test_nothing_but_a_question_follows_words_whose_end_is_missing(overlapping):
     found = {
         seed: wrong
         for seed in range(400)
-        if (wrong := run_virtual(broken_session(seed, overlapping=overlapping)))
+        if (wrong := run_virtual(broken_session(seed, overlapping=overlapping), start=LATE_S))
     }
     assert found == {}
 
@@ -448,15 +448,15 @@ async def gaps_session(seed):
 
 
 def test_nothing_but_a_question_follows_a_gap():
-    found = {seed: wrong for seed in range(400) if (wrong := run_virtual(gaps_session(seed)))}
+    found = {seed: wrong for seed in range(400) if (wrong := run_virtual(gaps_session(seed), start=LATE_S))}
     assert found == {}
 
 
 def test_sessions_that_broke_the_rules_once():
     """Found among many more: "um" and then a lost connection, or a missing piece in talk with somebody else."""
     for seed in (25, 6793, 7948, 13583, 14066):
-        assert run_virtual(broken_session(seed, overlapping=False)) == []
+        assert run_virtual(broken_session(seed, overlapping=False), start=LATE_S) == []
     for seed in (4378, 7730):
-        assert run_virtual(broken_session(seed, overlapping=True)) == []
+        assert run_virtual(broken_session(seed, overlapping=True), start=LATE_S) == []
     for seed in (3902, 8398, 8888):
-        assert run_virtual(gaps_session(seed)) == []
+        assert run_virtual(gaps_session(seed), start=LATE_S) == []
