@@ -18,6 +18,7 @@ import Network
     private let queue: AsyncStream<Message>.Continuation
     private let isOurs: (UInt16) -> Bool
     private let onWords: (HeardWords) -> Void
+    private let onVerdict: (_ isStuck: Bool) -> Void
     private let patience: Duration
     private var tasks: [Task<Void, Never>] = []
     private var written = Written()
@@ -26,10 +27,17 @@ import Network
     /// All of the sound is on its way. Without that, even an answer that calls itself the last one is not.
     private var hasSentAll = false
     private var isOver = false
+    /// Nobody wants the answer any more. It still shows whether the program hangs.
+    private var isLeft = false
     private var reply: ((HeardWords) -> Void)?
 
-    /// `isOurs` gets our own port of the connection. Before it says yes, no sound goes out and no word comes in.
-    init(_ door: Helper.Door, patience: Duration, isOurs: @escaping (UInt16) -> Bool, onWords: @escaping (HeardWords) -> Void) {
+    /// - Parameters:
+    ///   - isOurs: gets our own port of the connection. Before it says yes, no sound goes out and no word comes in.
+    ///   - onVerdict: comes once at most, if the program has given the whole sentence, or is stuck.
+    init(
+        _ door: Helper.Door, patience: Duration, isOurs: @escaping (UInt16) -> Bool, onWords: @escaping (HeardWords) -> Void,
+        onVerdict: @escaping (_ isStuck: Bool) -> Void
+    ) {
         let web = NWProtocolWebSocket.Options()
         web.autoReplyPing = true
         web.setAdditionalHeaders([("Authorization", "Bearer \(door.key)")])
@@ -39,7 +47,7 @@ import Network
         how.preferNoProxies = true  // one that is set for something else must not get the sound or the key
         how.defaultProtocolStack.applicationProtocols.insert(web, at: 0)
         connection = NWConnection(to: .url(door.url("ws", "/v1/audio/transcriptions/realtime")), using: how)
-        (self.patience, self.isOurs, self.onWords) = (patience, isOurs, onWords)
+        (self.patience, self.isOurs, self.onWords, self.onVerdict) = (patience, isOurs, onWords, onVerdict)
         (messages, queue) = AsyncStream.makeStream(of: Message.self)
         queue.yield(Message(data: Data(#"{"type":"session.update","session":{"sample_rate":16000,"language":"auto","automatic_punctuation":true}}"#.utf8)))
         connection.stateUpdateHandler = { [weak self] state in MainActor.assumeIsolated { self?.changed(state) } }
@@ -80,16 +88,16 @@ import Network
     }
 
     func hear(_ samples: [Float]) {
-        guard !isOver, reply == nil, !samples.isEmpty else { return }
+        guard !isOver, !isLeft, reply == nil, !samples.isEmpty else { return }
         let sound = samples.map { Int16(max(-1, min(1, $0.isFinite ? $0 : 0)) * 32_767).littleEndian }.withUnsafeBytes { Data($0) }
         waiting += sound.count
-        guard waiting <= Self.most else { return fail() }
+        guard waiting <= Self.most else { return fail(isStuck: true) }
         hasSound = true
         queue.yield(Message(data: sound, kind: .binary))
     }
 
     func finish(_ reply: @escaping (HeardWords) -> Void) {
-        guard !isOver else { return reply(cut) }
+        guard !isOver, !isLeft else { return reply(cut) }
         // The person went on after the end, as in "yes ... but not that". What came after the first `finish` was not heard, so
         // its answer must not count for all of it.
         if let first = self.reply {
@@ -105,16 +113,22 @@ import Network
         self.reply = reply
         queue.yield(Message(data: Data(#"{"type":"input_audio_buffer.commit"}"#.utf8), isLast: true))
         queue.finish()
-        // Whoever asked gives up earlier. This only lets go of a program that is stuck.
+        // Whoever asked gives up earlier. This only lets go of a program that is stuck, and keeps the sentence until then.
         tasks.append(
-            Task { [weak self, patience] in
+            Task { [patience] in
                 try? await Task.sleep(for: patience)
-                if !Task.isCancelled { self?.fail() }
+                if !Task.isCancelled { fail(isStuck: true) }
             })
     }
 
-    /// Nobody wants the rest. A `finish` that still waits gets no reply.
+    /// Nobody wants the rest. A `finish` that still waits gets no reply. If the program was asked for the end, the connection stays
+    /// until that comes: otherwise nobody would learn that it never does.
     func end() {
+        guard !isOver, !isLeft else { return }
+        if reply == nil { close() } else { (isLeft, reply) = (true, nil) }
+    }
+
+    private func close() {
         (isOver, reply) = (true, nil)
         queue.finish()
         tasks.forEach { $0.cancel() }
@@ -130,20 +144,22 @@ import Network
         guard !isOver, let event = try? JSONSerialization.jsonObject(with: message) as? [String: Any], event["type"] as? String != "error" else { return false }
         let isNew = written.take(event)
         guard !written.isOver else {
-            guard let reply, hasSentAll else { return false }  // the end of a sentence that is still being said
-            let whole = written.heard
-            end()
-            reply(whole)
+            guard reply != nil || isLeft, hasSentAll else { return false }  // the end of a sentence that is still being said
+            let (reply, whole) = (reply, written.heard)
+            close()
+            onVerdict(false)
+            reply?(whole)
             return false
         }
-        if isNew { onWords(written.heard) }
+        if isNew, !isLeft { onWords(written.heard) }
         return !isOver
     }
 
-    private func fail() {
+    private func fail(isStuck: Bool = false) {
         guard !isOver else { return }
         let (reply, cut) = (reply, cut)
-        end()
+        close()
+        if isStuck { onVerdict(true) }
         reply?(cut)
     }
 }

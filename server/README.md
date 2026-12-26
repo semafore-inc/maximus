@@ -212,12 +212,24 @@ Messages between the server and the device follow the [contract](../contract/REA
   answer, a key needs a new look too, because nobody knows yet what has opened. Return right after a text does not, nor
   does a key that only moves the caret or selects, or the same key once more.
   Where the device sends only the areas that changed, a clock or a blinking caret does not count.
-- **A step goes out as often as the task needs, if the one before had an effect.** Three buttons "Remove" are three
+- **A step that cannot be taken back runs once.** The device says in `serious` whether the real control sends, pays,
+  publishes or deletes for good. After that, no picture lets the step out again, however long its effect takes. The
+  model looks once more, and then the person is asked. Only their clear yes, or their own new request, lets it out,
+  once. It has to come after the question. The yes to the card for the first time is none. A model that reads nothing
+  but their words decides on that, in every language, so "um", half a sentence and "no, leave it" are no yes. Return
+  after a serious click counts as the same step. Another text makes it a new one, but not the same form filled in
+  again. So does another control once the check has seen the first one work, or one of the same name that came up after
+  it, as in a dialog that asks once more. For that, the names of the controls have to be known, and all others have to
+  be where they were. That happens once after a step, so a list that grows does not go on for ever. For an app that
+  does not send `serious`, words such as "Send" on the control have to do. If a result got lost with the connection,
+  the step counts as serious.
+- **Any other step goes out as often as the task needs, if the one before had an effect.** Three buttons "Remove" are three
   steps, because they are in three places. "+" may be clicked ten times, each time as soon as the last one shows, and
   nobody is asked. What counts is the picture that the model saw when it wrote the step again. If the effect came later,
   the model gets the newer picture first. A clock or a film that moves is no effect: a click has to show close to it or
   change much, and a key has no place, so the check has to see it. Without either, the step goes out again after
   3 seconds. After two that changed nothing the model has to look, and then the person is asked, once for a request.
+  What they answer is read in the same way. After a no, the step stays out.
 - **Several keys in one answer are on purpose**, and so is a button with other steps in between, as in "5 + 5 =". The same
   click twice in a row may be a slip, so the model has to look after the first one.
 - **The model hears that a step is done together with a picture of it.** Without one, it cannot know whether the
@@ -233,6 +245,9 @@ Messages between the server and the device follow the [contract](../contract/REA
   where it is, and Return and other steps for the keyboard that are not out yet wait for a picture of it. If the
   device holds such a key back itself, that is no failed try.
   As long as the screen is unchanged at a place, no other name for it goes out, except the real one.
+- **A spot that changed is no failed try.** If the device turns a click back with `screen_moved`, the model looks at the new
+  picture and decides again. It counts only from the third in a row on, with no step done in between, so that a film
+  cannot keep it going for ever.
 - **A step that led nowhere twice at the same place is not sent a third time.** The model has to choose another way, unless
   another step opened something in between or the person has spoken since.
 - **The model hears if the screen looks the same 3 seconds after a step**, since "done" only says that the step ran. The

@@ -15,7 +15,7 @@ import MaximusKit
         set { helper.onUnreadable = newValue }
     }
     private let helper: Helper
-    /// How long a program that is stuck may hold the end of a sentence.
+    /// How long a program may take for the end of a sentence before it counts as stuck.
     private let patience: Duration
     private var sentence: Sentence?
 
@@ -58,7 +58,9 @@ import MaximusKit
     public func start() {
         stop()
         sentence = helper.door.map { [helper, patience] door in
-            Sentence(door, patience: patience, isOurs: { helper.holds(door, from: $0) }, onWords: { [weak self] in self?.onWords?($0) })
+            Sentence(
+                door, patience: patience, isOurs: { helper.holds(door, from: $0) }, onWords: { [weak self] in self?.onWords?($0) },
+                onVerdict: { helper.judge(door, isStuck: $0) })
         }
     }
 

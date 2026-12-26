@@ -23,6 +23,14 @@ pub struct Target {
     pub role: String,
 }
 
+/// What a click or a drag acts on. For a click, both points are the same.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Spot {
+    display: u64,
+    at: Point,
+    end: Point,
+}
+
 /// A point on a display, from 0 to 1000 each way.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point {
@@ -303,11 +311,30 @@ impl Action {
         Value::Object(out)
     }
 
+    /// Where a click or a drag acts. Text and keys go to what has the keyboard, and scrolling changes the spot itself.
+    pub(crate) fn spot(&self) -> Option<Spot> {
+        let (at, end) = match self.kind {
+            Kind::Click { at, .. } => (at, at),
+            Kind::Drag { from, to, .. } => (from, to),
+            _ => return None,
+        };
+        Some(Spot { display: self.display, at, end })
+    }
+
     pub(crate) fn target(&self) -> Option<&Target> {
         match &self.kind {
             Kind::Click { target, .. } | Kind::Drag { target, .. } | Kind::Type { target, .. } => Some(target),
             _ => None,
         }
+    }
+}
+
+impl Spot {
+    /// A model never writes quite the same place twice.
+    pub(crate) fn is_near(&self, other: Self) -> bool {
+        const NEAR: f64 = 20.0;
+        let near = |a: Point, b: Point| (a.x - b.x).abs() <= NEAR && (a.y - b.y).abs() <= NEAR;
+        self.display == other.display && near(self.at, other.at) && near(self.end, other.end)
     }
 }
 

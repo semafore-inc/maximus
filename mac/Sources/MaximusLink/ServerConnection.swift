@@ -201,15 +201,25 @@ import MaximusKit
         askAgain(at: until)
     }
 
-    /// The server takes its time to answer, because it is starting. The same attempt goes on.
+    /// The server takes its time to answer, most likely because it is starting. The same attempt goes on.
     private func held() {
         guard limits == nil else { return }
         isHeld = true
-        // It may have said how long before.
-        var why = ServerWait.starting(minutes: nil)
-        if let pause, case .starting = pause.why { why = pause.why }
+        // It may have said before how long.
+        let why: ServerWait =
+            switch pause?.why {
+            case .starting(let minutes): .starting(minutes: minutes)
+            case .held: .held(isLong: true)
+            default: .held(isLong: false)
+            }
         guard isPatient(why) else { return loseHope(why) }
         onEvent?(.link(.waiting(why)))
+        guard why == .held(isLong: false) else { return }
+        let mine = turn
+        clock.at(clock.nowMs + ServerWait.promisedMs) { [weak self] in
+            guard let self, turn == mine, limits == nil else { return }
+            onEvent?(.link(.waiting(.held(isLong: true))))
+        }
     }
 
     /// Whether to go on by itself. All waits in a row count as one, whatever they were for.

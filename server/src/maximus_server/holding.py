@@ -41,7 +41,8 @@ class Holder(Prover):
 
     _began: tuple[str, float] = ("", -1.0)  # the newest sentence, and when its first word came
     _waits_for_last: bool = False  #: The model wrote steps again that were under way, so it has to see them.
-    _agreed: tuple[m.Action, ...] = ()  #: Steps that the person was asked about, in this request.
+    _asked_whether: frozenset[str] = frozenset()  #: Steps that the person was asked about.
+    _wants_again: frozenset[str] = frozenset()  #: Those that they want once more.
     _looked: bool = False  #: Whether a step was held for a newer picture since the last one went out.
 
     # ---- what is still being said ------------------------------------------------------------
@@ -265,7 +266,9 @@ class Holder(Prover):
         waits = self._now() < self._had_time(last)
         # The model was asked before the step had its time. Its picture is no proof, however late it answers.
         early = turn.at < self._had_time(last)
-        if clear and (last.verdict == "yes" or not (early and has_changed(saw, latest, action))):
+        # A button also changes when it is pressed. That is enough only if the core says that no harm is done.
+        harmless = last.serious is False and not has_changed(saw, latest, action)
+        if clear and (last.verdict == "yes" or harmless or not early):
             return False
         self._wanted_again |= {last.id}  # so somebody looks what it did
         came = early and (last.verdict == "yes" or self._shows_more(saw, latest, last, action))
@@ -300,7 +303,8 @@ class Holder(Prover):
         idle = [
             s for s in ran if s.verdict != "yes" and (still or s.verdict == "no" or not self._shows_effect(s))
         ]
-        if len(idle) < MOST or any(same_label(action, one) for one in self._agreed) or self.task is None:
+        wanted = any(s.id in self._wants_again and same_label(action, s.action) for s in self._mine())
+        if len(idle) < MOST or wanted or self.task is None:
             return False
         if not self.task.insisted:
             self.task = replace(self.task, insisted=1)
@@ -310,7 +314,7 @@ class Holder(Prover):
             )
             turn.ended, self._go_on = "look", True
         else:
-            self._agreed = (*self._agreed, action)  # if it comes once more after the answer, that was a yes
+            self._asked_whether |= {s.id for s in ran}
             self._pause(f"I have {told(action)} {len(ran)} times. Shall I do it again?", self.runtime.publish)
         return True
 
@@ -329,7 +333,7 @@ class Holder(Prover):
     def _start_clean(self) -> None:
         super()._start_clean()
         self._looked = False
-        self._agreed = ()
+        self._asked_whether = self._wants_again = frozenset()
 
     # ---- a step that changes nothing ----------------------------------------------------------
 
@@ -396,14 +400,6 @@ class Holder(Prover):
         else:
             self._changed_nothing(action, turn, ran_there)
         return True
-
-    def _was_asked_about(self, step: Step) -> bool:
-        """Whether the person has heard that nothing shows of this step, and has answered.
-
-        If the same comes once more after that, it was a yes. Not so for what may be out: they decide on it.
-        """
-        asked = step.status == "done" and step.sent < self._asked_at
-        return asked and not self._shows_effect(step) and not self._may_be_out(step)
 
     def _wait_for_picture(self, action: m.Action, ran: m.Action | None = None) -> None:
         """Asks the model again with a newer picture. :class:`~maximus_server.work.Worker` does it."""
