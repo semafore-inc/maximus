@@ -19,7 +19,17 @@ from .rules import may_limit, needs_finished_speech
 from .runtime import Publish
 from .seeing import Frame
 from .state import Turn
-from .tasks import Step, before_this, describe, ends_with, is_again, may_have_sent, moves_on, told
+from .tasks import (
+    Step,
+    before_this,
+    describe,
+    ends_with,
+    hits_the_same,
+    is_again,
+    may_have_sent,
+    moves_on,
+    told,
+)
 from .tidying import Tidier
 from .trying import but_first
 
@@ -198,9 +208,10 @@ class Worker(Tidier):
             if self._now() < ended + self.options.proof - 0.002:
                 self._wait_for_effect(action, ended, turn)
                 return True
-            same = [s for s in same if s not in missed]
-        if any(s.status == "done" and s.id in turn.unseen and not self._shows_effect(s) for s in same):
-            self._wait_for_picture(action)
+            same, mine = ([s for s in steps if s not in missed] for steps in (same, mine))
+        ran = [s for s in mine if s.status == "done" and (s in same or hits_the_same(s.action, action))]
+        if still := [s for s in ran if s.id in turn.unseen and not self._shows_effect(s)]:
+            self._hold_unseen(action, still, turn)
             return True
         if any(s.id in turn.unseen or (self._runs(s) and not several) for s in same):
             return True
@@ -246,15 +257,6 @@ class Worker(Tidier):
         self._last_end = "ask"
         self._end_turn("ask", question, publish)
 
-    def _wait_for_picture(self, action: m.Action) -> None:
-        """The model cannot see yet that a step is done. It is asked again later, but not for ever."""
-        self._blind += 1
-        self._briefing.note(f"not sent again: {describe(action)} is done, but no picture shows it yet.")
-        if self._blind > self.options.max_model_errors:
-            self._give_up(
-                "I cannot see whether it worked. Please have a look.", self.runtime.publish, rule="unseen"
-            )
-
     async def _ask(self, turn: int, publish: Publish) -> None:
         if await self._make_room():
             return  # something may have changed meanwhile
@@ -290,6 +292,7 @@ class Worker(Tidier):
             self._nudged = True
             self._briefing.note(self._decide)
         self._nudge_at, self._rest_until = None, 0.0
+        self._tell_no_effect()
         parts = self._briefing.compose(
             self._transcript, task.utterances, self.frames, self._trail, self._read_already()
         )
