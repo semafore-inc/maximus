@@ -36,6 +36,8 @@ class Part:
     number: int
     text: str
     state: PartState
+    #: Each word of ``text.split()`` and when it began, in seconds on the clock of the event loop, if known.
+    words: tuple[tuple[str, float], ...] = ()
 
 
 @dataclass(frozen=True)
