@@ -37,3 +37,15 @@ jobs:
         run: python3 scripts/tests/test_own_key.py
       - name: Make the app, unsigned
         run: scripts/make-app.sh
+      # Only on this branch, which never goes to main: the app for one measurement. It is signed on the Mac that runs it.
+      - name: Wrap the app
+        run: |
+          tar -C dist -cf dist/app.tar Maximus.app
+          shasum -a 256 dist/app.tar dist/Maximus.app/Contents/MacOS/Maximus
+          ls -l dist/app.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-for-measuring
+          path: mac/dist/app.tar
+          if-no-files-found: error
+          retention-days: 7
