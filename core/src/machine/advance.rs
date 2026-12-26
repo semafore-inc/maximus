@@ -14,7 +14,9 @@ use crate::controls;
 use crate::effect;
 use crate::observed::Observed;
 use crate::requested::Requested;
-use crate::safety::{Level, Verdict, judge, may_be_sent_later, may_send, presses_without_a_name, types_a_letter};
+use crate::safety::{
+    Level, Verdict, judge, may_be_another_field, may_be_sent_later, may_send, presses_without_a_name, types_a_letter,
+};
 
 impl Core {
     pub(super) fn advance(&mut self) {
@@ -145,19 +147,22 @@ impl Core {
         let is_expected = self.opened.as_ref().is_some_and(is_opened);
         let level = match judge(&item.action, &seen) {
             Verdict::Refuse(reason) => return self.finish_first(Ending::Refused, reason),
-            Verdict::Stale("target_changed") => return self.finish_changed(&seen),
+            Verdict::Stale("target_changed") => return self.finish_elsewhere("target_changed", &seen),
             Verdict::Stale(reason) => {
                 let known = Known::of(&item.action, &seen);
                 return self.finish_first_with(Ending::Stale, reason, &known);
             }
             Verdict::Fail(reason) => return self.finish_first(Ending::Failed, reason),
             // It would land in an app that came forward since, and not where the server saw it.
-            Verdict::Level(_) if came_forward && !is_expected => return self.finish_first(Ending::Stale, "other_app"),
+            Verdict::Level(_) if came_forward && !is_expected => return self.finish_elsewhere("other_app", &seen),
             Verdict::Level(_) if presses_without_a_name(&item.action, &seen.at) && self.own_text.may_wait_in(&seen) => {
                 Level::Consequential
             }
             Verdict::Level(level) => level,
         };
+        if may_be_another_field(&item.action, &seen.at) && !self.keyboard.is_where_meant(&item.action, &seen) {
+            return self.finish_elsewhere("target_changed", &seen);
+        }
         // The person said no to just this. That it needs no question any more does not make it a yes.
         if is_denied(&self.denied, &item.action, &seen) {
             return self.finish_first(Ending::Denied, "already_denied");
@@ -170,7 +175,7 @@ impl Core {
         }
         if item.asked.is_some() && level != Level::Consequential {
             // The person was shown something else, and did not agree to this.
-            return self.finish_changed(&seen);
+            return self.finish_elsewhere("target_changed", &seen);
         }
         if level == Level::Consequential {
             return match (from_partial, self.asks.is_speaking()) {
@@ -263,6 +268,7 @@ impl Core {
         };
         let limit = PERFORM_LIMIT_MS.saturating_add(characters.saturating_mul(PERFORM_LIMIT_PER_CHAR_MS));
         self.out.push(effect::perform(&item.action, seen));
+        self.keyboard.follow(&item.action, seen);
         let is_serious = level == Level::Consequential;
         let settles = is_serious && may_send(&item.action, &seen.at);
         if may_be_sent_later(seen) && !settles {
@@ -318,10 +324,10 @@ impl Core {
     }
 
     /// The control is not the one that was meant. It may be named, because nothing off limits gets this far.
-    fn finish_changed(&mut self, seen: &Observed) {
+    fn finish_elsewhere(&mut self, reason: &str, seen: &Observed) {
         let Some(item) = self.queue.front() else { return };
         let known = Known { target: Some(controls::named(&seen.at)), ..Known::of(&item.action, seen) };
-        self.finish_first_with(Ending::Stale, "target_changed", &known);
+        self.finish_first_with(Ending::Stale, reason, &known);
     }
 
     fn finish_first_with(&mut self, ending: Ending, reason: &str, known: &Known) {

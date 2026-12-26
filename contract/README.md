@@ -386,7 +386,7 @@ run: look at the screen before trying again. An optional `reason` says why, such
 `cancelled`. A step that ends only because its `ask` was settled takes no other step with it.
 
 `target` is optional: the `label` and `role` of the real control, as in [Names that do not fit](#names-that-do-not-fit). It
-comes with `target_changed`, and with every click, drag, text or key that was carried out, also when it ends as `done`,
+comes with `target_changed` and `other_app`, and with every click, drag, text or key that was carried out, also when it ends as `done`,
 `failed` or `unknown`. For a text or a key it is the control that had the keyboard. `done` says that the input was sent, not
 that it hit what was meant, so the server compares `target` with what it wanted. An empty `label` is a control without a
 name, such as the space between two messages.
@@ -432,8 +432,13 @@ update counts as a picture like any other: it has a number and a capture time of
 The core judges a step by the real control and never by `target`. So a `target` that does not fit only says that the
 screen may have moved, or that the app has another name for the control.
 
-- A step runs all the same if it only draws or navigates, or if it types into an ordinary text field. Typing into a
-  password field or a terminal, or typing a line break that could send something, is none of these.
+- A step runs all the same if it only draws or navigates.
+- Text goes into the field that was meant, or nowhere. An ordinary text field takes it if one of its names fits, if it
+  has no name, or if the core's own steps put the keyboard there: a click on just this field for the same `label`, or a
+  shortcut right before, for the same request, that moved the keyboard. So a field that shows "Type a message" and is
+  called something else by its app works after a click. A cell and a terminal have to fit by name.
+- A control that takes no text, such as a button, a link or a row, never gets any. A page, a canvas, a group or a
+  window may take it without saying so, and gets it if one of its names fits or if it has none.
 - A click on a button runs too if `target` also says a button, and the real one needs no question by its own names. A
   menu item, a check box and a switch count as buttons here. `target` in the result says what was hit, so the server
   compares it. A button that puts something into a bin runs only under its own name.
@@ -620,7 +625,7 @@ core which app was in front, as `app` in the `frame` event and as `front` in `ta
 server.
 
 - If both are known and differ, and the control belongs to the app in `front`, the step ends as `stale` with the reason
-  `other_app`. The server looks at a new picture and decides again.
+  `other_app`. `target` then says which control would have got it. The server looks at a new picture and decides again.
 - The Dock, the menu bar of another process and a window behind still work, because they do not belong to the app in front.
 - An app that Maximus opened with `open_app` may come forward, for steps based on a picture from before that ended.
 - If one of the two is missing, nothing changes. `open_app` itself is never stopped by this.

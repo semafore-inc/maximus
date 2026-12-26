@@ -233,6 +233,9 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     if action.target().is_some_and(|hint| misses_the_field(hint, &seen.at)) {
         return Verdict::Stale("target_changed");
     }
+    if matches!(action.kind, Kind::Type { .. }) && !may_take_text(&seen.at) {
+        return Verdict::Stale("target_changed");
+    }
     let needs_its_name = !runs_under_any_name(action, level, seen);
     if needs_its_name && action.target().is_some_and(|hint| !fits(hint, &seen.at)) {
         return Verdict::Stale("target_changed");
@@ -268,6 +271,19 @@ fn misses_the_field(hint: &Target, place: &Place) -> bool {
     let may_be_one = holds_text(role(place))
         || matches!(place.role.as_str(), "web area" | "canvas" | "layout area" | "layout item" | "scroll area");
     is_field && !may_be_one && !place.any_name(words::has_words)
+}
+
+/// Text typed onto a button or a link goes nowhere, and a space in it presses the button. A page, a canvas or the keys of a
+/// calculator may take it without saying so.
+fn may_take_text(place: &Place) -> bool {
+    takes_text(place) || place.role == "group" || matches!(role(place), Role::Container | Role::Unknown)
+}
+
+/// Text would go into a field that the server calls something else. Its app may have another name for it, or it is another
+/// one.
+pub(crate) fn may_be_another_field(action: &Action, place: &Place) -> bool {
+    let types = matches!(action.kind, Kind::Type { .. });
+    types && is_a_text_field(place) && !action.target().is_some_and(|hint| fits(hint, place))
 }
 
 /// Typed text ends up in a text field or in a cell of a table.

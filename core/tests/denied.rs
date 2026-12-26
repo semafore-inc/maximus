@@ -50,7 +50,7 @@ fn anything_else_that_was_shown_makes_it_another_step() {
         (json!({}), json!({"context":context})),
         (json!({"kind":"double_click"}), json!({})),
         (json!({"kind":"key","keys":["return"]}), json!({})),
-        (json!({"kind":"type","text":"hi\n"}), json!({})),
+        (json!({"kind":"type","text":"hi\n"}), json!({"role":"text area","app":"Slack"})),
     ] {
         let effects = again(&mut denied(), "b", action.clone(), &control);
         assert!(has(&effects, "approval_show"), "{action} {control}");

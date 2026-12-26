@@ -240,7 +240,6 @@ fn return_has_the_consequence_of_what_it_sends() {
         ("typed return", typing("hello\n", message.clone())),
         ("typed carriage return", typing("hello\r", message.clone())),
         ("typed line separator", typing("a\u{2028}b", message.clone())),
-        ("typed on a button", typing("\n", json!({"role":"button","label":"Send"}))),
         (
             "typed script address",
             typing(
@@ -277,6 +276,14 @@ fn return_has_the_consequence_of_what_it_sends() {
     check(&rows, "ask");
 }
 
+/// A space or a line break would press it.
+#[test]
+fn nothing_is_typed_onto_a_button() {
+    for (text, label) in [("\n", "Send"), ("y", "Bar"), (" ", "Bar")] {
+        assert_eq!(typing(text, json!({"role":"button","label":label})), "stale", "{text:?} {label}");
+    }
+}
+
 #[test]
 fn ordinary_keys_and_typing_run() {
     let field = json!({"label":"Title","role":"text field"});
@@ -296,7 +303,6 @@ fn ordinary_keys_and_typing_run() {
         ("open a file", key(&["cmd", "o"], json!({"role":"row","label":"Budget.pdf","app":"Finder"}))),
         ("a mail into the bin", key(&["delete"], json!({"role":"row","label":"a","app":"Mail"}))),
         ("single key shortcut", key(&["e"], json!({"role":"web area","label":"Inbox","app":"Safari"}))),
-        ("typed on a button", typing("y", json!({"role":"button","label":"Bar"}))),
         ("an app in spotlight", key(&["return"], json!({"role":"search field","app":"Spotlight","value":"Notes"}))),
         ("typed address", typing("example.org\n", json!({"role":"text field","app":"Safari","browser_ui":true}))),
         ("lines in a mail", typing("Hi\n\nBye", json!({"role":"text area","app":"Mail"}))),

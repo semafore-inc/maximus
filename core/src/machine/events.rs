@@ -169,6 +169,7 @@ impl Core {
 
     fn user_input(&mut self) {
         self.last_input = Some(self.now);
+        self.keyboard.person_acted();
         self.interrupt_running();
         if let Some(Item { stage: Stage::Checking { void, .. }, .. }) = self.queue.front_mut() {
             *void = true;

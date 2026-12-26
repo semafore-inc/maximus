@@ -39,6 +39,15 @@ fn elsewhere(said: &str, seen: Value) -> String {
     outcome(&step(json!({"target":{"label":said,"role":"link"}}), "", &seen).1)
 }
 
+/// The core's own click put the keyboard there, so the name does not matter.
+fn typing_after_a_click(said: &str, seen: &Value) -> String {
+    let target = json!({"target":{"label":said,"role":"text field"}});
+    let (mut app, _) = step(target.clone(), "", seen);
+    app.done("a");
+    app.act("b", merged(target, &json!({"kind":"type","text":"web.whatsapp.com"})));
+    outcome(&app.seen("b", "", seen.clone()))
+}
+
 fn typing(said: &str, seen: Value) -> String {
     outcome(&step(json!({"kind":"type","text":"web.whatsapp.com"}), said, &seen).1)
 }
@@ -67,7 +76,7 @@ fn chrome_bar() -> Value {
 fn the_address_bar_works_by_the_name_that_shows() {
     for (bar, shows) in [(safari_bar(), "Search or enter website name"), (chrome_bar(), "Type a URL")] {
         assert_eq!(click(shows, bar.clone()), "run");
-        assert_eq!(typing(shows, bar.clone()), "run");
+        assert_eq!(typing_after_a_click(shows, &bar), "run");
         for value in ["web.whatsapp.com", "whatsapp web"] {
             assert_eq!(pressing_return(merged(bar.clone(), &json!({ "value": value }))), "run");
         }
@@ -111,7 +120,7 @@ fn a_message_field_works_by_its_placeholder() {
         for role in ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"] {
             let field = json!({"label":"Compose","role":role,"app":"Safari","names":names});
             assert_eq!(click("Type a message", field.clone()), "run", "{field}");
-            assert_eq!(typing("Type a message", field.clone()), "run", "{field}");
+            assert_eq!(typing_after_a_click("Type a message", &field), "run", "{field}");
         }
         let field = json!({"label":"Compose","role":"AXTextArea","app":"Safari","names":names,"value":"Hi Mom"});
         assert_eq!(pressing_return(field.clone()), "ask", "Return sends it");

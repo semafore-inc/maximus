@@ -8,6 +8,7 @@
 mod advance;
 mod asks;
 mod events;
+mod keyboard;
 mod live;
 mod names;
 mod own_text;
@@ -20,6 +21,7 @@ use std::collections::{BTreeMap, VecDeque};
 use serde_json::Value;
 
 use self::asks::Asks;
+use self::keyboard::Keyboard;
 use self::live::Live;
 use self::names::Names;
 use self::report::{Known, Times};
@@ -157,6 +159,7 @@ pub struct Core {
     pictured: BTreeMap<(u64, u64), String>,
     /// The app that a step opened last, and the newest picture at that time. Later steps may have been planned with it.
     opened: Option<(String, u64)>,
+    keyboard: Keyboard,
     /// After a lost connection, the first new picture of each display. Older ones no longer count.
     looked_again: Option<BTreeMap<u64, u64>>,
 
@@ -244,6 +247,7 @@ impl Core {
             frames: BTreeMap::new(),
             pictured: BTreeMap::new(),
             opened: None,
+            keyboard: Keyboard::default(),
             looked_again: None,
             names: BTreeMap::new(),
             name_limit: MAX_NAMES,

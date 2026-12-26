@@ -1,0 +1,90 @@
+{
+ "name": "text_does_not_go_into_another_field",
+ "why": "The keyboard is in another field than the one that was meant, and nothing put it there for this step. The text is not typed, and the result says which field it is.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "please help"
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "A message"
+    }
+   }
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "type",
+     "text": "Hello",
+     "target": {
+      "label": "Message",
+      "role": "text area"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 50,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": true,
+    "label": "Subject",
+    "role": "AXTextField",
+    "secure": false,
+    "app": "Mail",
+    "element": "el-1",
+    "bundle": "com.apple.mail"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a1",
+      "status": "stale",
+      "reason": "target_changed",
+      "target": {
+       "label": "Subject",
+       "role": "text field"
+      }
+     }
+    }
+   ],
+   "never": [
+    "perform",
+    "approval_show"
+   ]
+  }
+ ]
+}
