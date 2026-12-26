@@ -1,4 +1,3 @@
-import MaximusDemo
 import MaximusKit
 import SwiftUI
 
@@ -59,19 +58,16 @@ struct DrawingShape {
     }
 }
 
-/// Maximus's cursor and drawings, on top of the practice window or the whole screen.
+/// Maximus's cursor and drawings, on top of the whole screen.
 public struct OverlayView: View {
     let session: Session
-    /// Where the demo's pretend person points.
-    var person: ScreenPoint?
     /// False when this covers the screen: clicks must pass through, so each X is a small window of its own.
     var hasButtons = true
     @Environment(\.accessibilityReduceMotion) private var calm
     @Environment(\.textScale) private var scale
 
-    public init(session: Session, person: ScreenPoint? = nil, hasButtons: Bool = true) {
+    public init(session: Session, hasButtons: Bool = true) {
         self.session = session
-        self.person = person
         self.hasButtons = hasButtons
     }
 
@@ -81,17 +77,17 @@ public struct OverlayView: View {
                 ForEach(session.drawings) { drawing in
                     drawn(DrawingShape(drawing, in: area.size, scale: scale), drawing)
                 }
-                if let person {
-                    pointer(Look.ink, "You").offset(place(person, area.size)).allowsHitTesting(false)
-                }
                 if let cursor = session.cursor {
                     own(cursor).offset(place(cursor.point, area.size))
-                        .animation(calm ? nil : .easeInOut(duration: Double(cursor.travelMs) / 1000), value: cursor.point)
+                        .animation(calm ? nil : .easeOut(duration: Self.travel(cursor)), value: cursor.point)
                         .allowsHitTesting(false)
                 }
             }
         }
     }
+
+    /// Without any wait before the click the way is still drawn, so that the eye can follow. Nothing waits for that.
+    private static func travel(_ cursor: OwnCursor) -> Double { Double(max(cursor.travelMs, 90)) / 1000 }
 
     private func place(_ point: ScreenPoint, _ area: CGSize) -> CGSize {
         CGSize(width: point.x / 1000 * area.width, height: point.y / 1000 * area.height)

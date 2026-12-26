@@ -86,6 +86,13 @@ class Asks:
         ours = {n for n, ask in self._numbers.items() if ask.ours} | self._carried
         return max((n for n in ours - self._ignored if n > self._ended), default=None)
 
+    def is_any_open(self, since: float) -> bool:
+        """Whether the device waits for news of a number that was opened after ``since``.
+
+        It gives up by itself in the end, and does not say so.
+        """
+        return any(ask.opened > since and not self.is_settled(n) for n, ask in self._numbers.items())
+
     @property
     def heard(self) -> int | None:
         """The newest number that was heard to its end, and that is or may be for us."""

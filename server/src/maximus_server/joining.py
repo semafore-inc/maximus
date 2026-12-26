@@ -311,22 +311,24 @@ class OneSpeech:
         elif self._open is not None:
             self._open = replace(self._open, cut=True, unsure=True)
 
-    def outlive(self) -> None:
+    def outlive(self, *, missing: bool = False) -> None:
         """The request ends here. Of cut speech, only what could turn the next words around goes on.
 
         That is a "do not" at its end, and the fact that a piece is missing. No other word is kept.
+        ``missing`` is true if nobody was asked about its end so far, so that counts as a missing piece too.
         """
         speech = self._open
         if speech is not None and not speech.cut:
             self._open = replace(speech, ended=True)
             return
         left = open_negation(speech.text) if speech is not None else ""
-        if speech is None or not speech.cut or not (speech.lost or left):
+        lost = speech is not None and (speech.lost or missing)
+        if speech is None or not speech.cut or not (lost or left):
             self.close()
             return
         self._count += 1
         name = f"speech-{self._count}"
-        self._open = replace(speech, name=name, before="", text=left, carried=True)
+        self._open = replace(speech, name=name, before="", text=left, carried=True, lost=lost)
 
     def give_up(self) -> None:
         """Nobody finished the speech. Only a "do not" at its end is kept, for the next words."""

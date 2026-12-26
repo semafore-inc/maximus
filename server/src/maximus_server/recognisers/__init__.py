@@ -10,6 +10,7 @@ from collections.abc import AsyncGenerator, AsyncIterable, Callable, Mapping
 from types import MappingProxyType
 from typing import Protocol
 
+from ..models.profile import read_live
 from ..settings import BadSettings, SpeechSettings
 
 
@@ -48,15 +49,29 @@ def _vllm(settings: SpeechSettings) -> Recogniser:
     return VllmRecogniser(settings.model, settings.url, key=settings.key)
 
 
-#: What ``MAXIMUS_SPEECH_PROVIDER`` can be.
-PROVIDERS: Mapping[str, Callable[[SpeechSettings], Recogniser]] = MappingProxyType({"vllm": _vllm})
+def _nemo(settings: SpeechSettings) -> Recogniser:
+    from .nemo import NemoRecogniser
+
+    return NemoRecogniser(settings.model or "unnamed", settings.url, key=settings.key)
+
+
+#: What ``MAXIMUS_SPEECH_PROVIDER`` can be, or ``live.provider`` in the file of a speech model.
+PROVIDERS: Mapping[str, Callable[[SpeechSettings], Recogniser]] = MappingProxyType(
+    {"nemo": _nemo, "vllm": _vllm}
+)
 
 
 def recogniser_from(settings: SpeechSettings) -> Recogniser:
     """The recogniser that the operator chose."""
-    make = PROVIDERS.get(settings.provider)
+    provider, where = settings.provider, "MAXIMUS_SPEECH_PROVIDER"
+    if settings.file is not None:
+        live = read_live(settings.file)
+        provider, where = live.get("provider", ""), f"{settings.file.name}: `live.provider`"
+        if live.keys() - {"provider"}:
+            raise BadSettings(f"{settings.file.name}: `live` of a speech model has only `provider`")
+    make = PROVIDERS.get(provider) if isinstance(provider, str) else None
     if make is None:
-        raise BadSettings(f"MAXIMUS_SPEECH_PROVIDER can only be one of: {', '.join(sorted(PROVIDERS))}")
+        raise BadSettings(f"{where} can only be one of: {', '.join(sorted(PROVIDERS))}")
     return make(settings)
 
 

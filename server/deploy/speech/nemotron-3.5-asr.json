@@ -1,0 +1,8 @@
+{
+ "about": "Nemotron 3.5 ASR streaming, 0.6B, for NeMo-Speech.cpp 0.4.0.",
+ "repository": "nvidia/nemotron-3.5-asr-streaming-0.6b",
+ "revision": "1c8deaecc64b91f034d73e08dd8b64625eb3395d",
+ "live": {
+  "provider": "nemo"
+ }
+}

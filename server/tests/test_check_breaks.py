@@ -39,5 +39,6 @@ def test_a_check_that_broke_off_is_tried_again(monkeypatch, fault):
 def test_a_check_that_always_breaks_off_ends_the_request(monkeypatch):
     count = broken(monkeypatch, 10_000, KeyError("x"))
     s = play(scene, [DONE], first=0.1, seconds=60, faults=True)
-    assert s.of(m.TASK)[-1]["state"] == "failed"
+    assert s.of(m.TASK)[-1]["state"] == "done"
+    assert s.said[-1].endswith("I cannot tell whether that worked, so please check.")
     assert count[0] < 5

@@ -9,7 +9,7 @@ updater="Contents/Frameworks/Sparkle.framework"
 has_connection() { # <app>
   LC_ALL=C grep -qaF 14SemaforeClient "$1/Contents/MacOS/Maximus"
 }
-no_connection="the app was built without a connection to a server, so people could only practise with it. Set MAXIMUS_CLIENT to
+no_connection="the app was built without a connection to a server, so it could do nothing for people. Set MAXIMUS_CLIENT to
 the folder of the client library and run scripts/release.sh build again. See RELEASING.md"
 
 sign_one() { # <options...> <part>

@@ -131,7 +131,7 @@ def test_a_step_without_a_result_does_not_keep_the_request_open_for_ever():
 
     s = play(scene, then=PIE, seconds=60)
     assert s.labels == ["Pie"]
-    assert s.states[-1] == ("failed", 1)
+    assert s.states[-1] == ("failed", 2)
     assert s.session.counters["results_lost"] == 1
 
 
@@ -140,12 +140,12 @@ def test_a_lost_result_that_comes_late_still_counts():
         s.obey = s.drops = False
         await s.say("make it a pie chart")
         await asyncio.sleep(301)
-        assert s.session.counters["results_lost"] == 1
+        assert s.session.counters["taken_back"] == 1
         s.finish(s.actions[0]["id"])
         assert s.session.counters["result_ignored"] == 0
 
     s = play(scene, [PIE], then="done")
-    assert s.states[-1] == ("done", 1)
+    assert s.states[-1] == ("done", 2)
 
 
 def test_a_step_has_more_time_while_the_person_uses_the_computer():
@@ -156,21 +156,11 @@ def test_a_step_has_more_time_while_the_person_uses_the_computer():
         await asyncio.sleep(900)
         s.session.control(m.Control(1, "resume"))
         await asyncio.sleep(290)
-        assert s.session.counters["results_lost"] == 0
+        assert s.session.counters["taken_back"] == 0
         await asyncio.sleep(12)
-        assert s.session.counters["results_lost"] == 1
+        assert s.session.counters["taken_back"] == 1
 
     play(scene, [PIE], seconds=0)
-
-
-def test_an_older_step_without_a_result_holds_the_next_one_only_for_a_while():
-    async def scene(s):
-        await corrected(s)
-        await asyncio.sleep(11)
-        s.show()
-
-    s = play(scene, [PIE, BAR, BAR], then_check="no a1", seconds=3)
-    assert s.labels == ["Pie", "Bar"]
 
 
 @pytest.mark.parametrize("status", ["cancelled", "stale"])

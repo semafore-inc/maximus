@@ -1,10 +1,12 @@
-/// The server has no place for a connection yet, and says so. This is no failure: the app asks again for as long as somebody
-/// wants the connection.
+/// The server has no place for a connection yet, and says so. This is no failure: the app asks again by itself, for as long as
+/// somebody wants the connection. Only the person's own app at Semafore has a limit.
 public enum ServerWait: Sendable, Equatable {
     /// It is starting, because somebody asked. Roughly how many minutes are left, if anybody can say.
     case starting(minutes: Int?)
     /// Every place is taken.
     case full
+    /// It has too much to do at this moment.
+    case busy
     /// Whoever runs it has to look. The app still asks, but seldom.
     case cannotStart
     /// Somebody else needed the place while nobody used it here. It comes back as soon as the person uses Maximus.
@@ -25,18 +27,41 @@ public enum ServerWait: Sendable, Equatable {
         case .starting(1): "Maximus is starting. About a minute left"
         case .starting(let minutes?): "Maximus is starting. About \(minutes) minutes left"
         case .full: "All places are taken. Maximus keeps trying"
+        case .busy: "The Maximus server has too much to do at the moment. Maximus keeps trying"
         case .cannotStart: "The Maximus server cannot start. Please tell whoever runs it"
         case .madeRoom: "Somebody else needed the place. Maximus comes back when you use it"
+        }
+    }
+    /// After ``patienceMs``, when only the person can go on.
+    public var overWords: String {
+        switch self {
+        case .starting: "Maximus did not start in time. Press Retry to go on waiting, or try again later."
+        case .full: "All places are still taken. Press Retry to go on waiting, or try again later."
+        case .busy: "The Maximus server still has too much to do. Press Retry to go on waiting, or try again later."
+        case .cannotStart, .madeRoom: words
         }
     }
     public var state: String {
         switch self {
         case .starting: "Starting"
-        case .full: "Waiting"
+        case .full, .busy: "Waiting"
         case .madeRoom: "Resting"
         case .cannotStart: "Not started"
         }
     }
+
+    /// How long to go on by itself where there is a limit. A cold start took more than two minutes, and nobody wants to wait for
+    /// ever for something that will not come.
+    /// - Returns: nothing if there is no end. Whoever has to look at the server may need hours, and it is asked seldom.
+    public var patienceMs: UInt64? {
+        switch self {
+        // Ten minutes are normal for a large model, if the server says so.
+        case .starting(let minutes?): max(Self.usualPatienceMs, UInt64(minutes) * 120_000)
+        case .starting(nil), .full, .busy: Self.usualPatienceMs
+        case .cannotStart, .madeRoom: nil
+        }
+    }
+    static let usualPatienceMs: UInt64 = 240_000
 
     static let usualMs = 10_000
     static let roomMs: UInt64 = 300_000
