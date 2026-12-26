@@ -28,7 +28,7 @@ from .tasks import (
     told,
 )
 from .tasks import is_again as same_label
-from .trying import CLICKS, aims_anew
+from .trying import CLICKS, MAY_BE_OUT, aims_anew, what_ran
 
 #: How often the same step goes out if nobody can tell what it does, unless the person says more.
 MOST = 2
@@ -108,11 +108,11 @@ class Holder(Prover):
         """
         return is_named(action) or only_selects(action) or (action.keys or "") == before.keys
 
-    def _wait_for_effect(self, action: m.Action, until: float, turn: Turn) -> None:
+    def _wait_for_effect(
+        self, action: m.Action, until: float, turn: Turn, ran: m.Action | None = None
+    ) -> None:
         """A program may need a moment, and something else may move meanwhile: a new picture proves little."""
-        self._briefing.note(
-            f"not sent again: {describe(action)} is done. The program may need a moment to show it."
-        )
+        self._briefing.note(f"{what_ran(action, ran)}. The program may need a moment to show it.")
         turn.ended = "look"
         self._go_on, self._rest_until = True, until
 
@@ -344,16 +344,11 @@ class Holder(Prover):
             out, stopped = self._may_be_out(step), self._may_have_stopped_it(step)
             unsure = out or stopped
             self.steps = {**self.steps, step.id: replace(step, idle=not unsure, unsure=unsure)}
-            if stopped and not out:
-                then = "It moved before that and stands still now, so this may be what the step did"
-            elif out:
-                then = "It may be out all the same, so do not send it again"
-            else:
-                then = (
-                    "That was no use, and the same again is none either. "
-                    "Take another way: a key, the menu, scrolling or another control"
-                )
-            self._briefing.note(f"{step.short} ran, but the screen looks the same as before it. {then}")
+            then = f"{MAY_BE_OUT} Otherwise take another way: a key, the menu, scrolling or another control"
+            if stopped:
+                still = "It moved before that and stands still now, so this may be what the step did"
+                then = f"{still}. {MAY_BE_OUT}"
+            self._briefing.note(f"{step.short} ran, but nothing shows yet. {then}")
         return self._look_at_misses()
 
     def _look_at_misses(self) -> bool:
@@ -386,25 +381,27 @@ class Holder(Prover):
         still = [s for s in ran if s.id in turn.unseen and not self._shows_effect(s)]
         if not still:
             return False
-        until = max(s.ended for s in still) + self.options.proof
+        self._too_soon |= {s.id for s in (*same, *still)}
+        last = max(still, key=lambda s: s.ended)
+        ran_there, until = last.action, last.ended + self.options.proof
         if action.kind == "type" or any(map(self._may_be_out, still)):
-            self._wait_for_picture(action)  # another way might write or send it a second time
+            self._wait_for_picture(action, ran_there)  # another way might write or send it a second time
         elif self._now() < until - 0.002:
             ended = turn.ended
-            self._wait_for_effect(action, until, turn)
+            self._wait_for_effect(action, until, turn, ran_there)
             turn.ended = ended  # only the repeat is left out. A new step after it goes out
             self._awaited = (action, turn.frame) if turn.frame is not None else None
         elif any(s.unsure for s in still):
-            self._wait_for_picture(action)
+            self._wait_for_picture(action, ran_there)
         else:
-            self._changed_nothing(action, turn)
+            self._changed_nothing(action, turn, ran_there)
         return True
 
-    def _wait_for_picture(self, action: m.Action) -> None:
+    def _wait_for_picture(self, action: m.Action, ran: m.Action | None = None) -> None:
         """Asks the model again with a newer picture. :class:`~maximus_server.work.Worker` does it."""
         raise NotImplementedError
 
-    def _changed_nothing(self, action: m.Action, turn: Turn) -> None:
+    def _changed_nothing(self, action: m.Action, turn: Turn, ran: m.Action | None = None) -> None:
         """Has the model take another way. :class:`~maximus_server.stuck.Stuck` does it."""
         raise NotImplementedError
 

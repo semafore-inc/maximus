@@ -20,7 +20,7 @@ from .seeing import Frame
 from .state import Turn
 from .tasks import Step, describe, ends_with, leaves, same_place
 from .tidying import Tidier
-from .trying import AIMS, but_first
+from .trying import AIMS, but_first, what_ran
 
 log = logging.getLogger("maximus.session")
 
@@ -209,7 +209,6 @@ class Worker(Tidier):
             self._changed_nothing(action, turn)
             return True
         if self._hold_unseen(action, same, [s for s in mine if s not in missed], turn):
-            self._too_soon |= {s.id for s in same}
             return True
         if any(s.id in turn.unseen or (self._runs(s) and not several) for s in same):
             self._too_soon |= {s.id for s in same}
@@ -244,12 +243,10 @@ class Worker(Tidier):
         self._last_end = "ask"
         self._end_turn("ask", question, publish)
 
-    def _wait_for_picture(self, action: m.Action) -> None:
+    def _wait_for_picture(self, action: m.Action, ran: m.Action | None = None) -> None:
         """The model cannot see yet that a step is done. It is asked again later, but not for ever."""
         self._blind += 1
-        self._briefing.note(
-            f"not sent again: {describe(action)} is done, but your picture did not show it yet."
-        )
+        self._briefing.note(f"{what_ran(action, ran)}, but your picture did not show it yet.")
         if self._blind > self.options.max_model_errors:
             self._give_up(
                 "I cannot see whether it worked. Please have a look.", self.runtime.publish, rule="unseen"

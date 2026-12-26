@@ -18,6 +18,7 @@ from .speed import Timed
 from .state import Turn
 from .tasks import Step, could_not, describe, is_again, may_not_show, moves_on, told
 from .trying import (
+    MAY_BE_OUT,
     TRIES,
     brought_something,
     how_far,
@@ -26,6 +27,7 @@ from .trying import (
     is_worn_out,
     misses_in_a_row,
     what_failed,
+    what_ran,
 )
 
 log = logging.getLogger("maximus.steps")
@@ -53,7 +55,8 @@ AFRESH = (
     "What you tried did not work, so look at the request afresh. This led nowhere: {failed}. "
     "First look what your steps changed. If that is something nobody asked for, such as a reply that is open "
     "now, a text that is gone or another view, put it right. Then do what was asked in another way: another "
-    "control, a key, the menu or open. If you cannot tell which person or thing is meant, ask."
+    "control, a key, the menu or open. But if one of these steps may have sent, paid, saved or copied "
+    "something, do not do that again in any way. If you cannot tell which person or thing is meant, ask."
 )
 #: What it is told besides, if one of its steps may have sent something.
 OUT = " This may be out although nothing shows it, so do not send it again in any way: {steps}."
@@ -96,7 +99,8 @@ class Stuck(Timed):
         since = max(self._planned_at, self._asked_at, self._began[1])
         mine = [s for s in self._mine() if s.sent >= since and not self._is_excused(s)]
         most = self.options.max_setbacks if self._in_vain else MISSES
-        return mine if misses_in_a_row(mine, self._worked) >= most else []
+        again = self._wanted_again | self._too_soon
+        return mine if misses_in_a_row(mine, self._worked, again) >= most else []
 
     def _waits_for_the_last(self, action: m.Action, turn: Turn) -> bool:
         """At the very end, the last step gets its time to show. One more would put the end off for ever."""
@@ -176,15 +180,15 @@ class Stuck(Timed):
         self._insists(action, turn, f"not sent: {describe(action)}{why}")
         return True
 
-    def _changed_nothing(self, action: m.Action, turn: Turn) -> None:
+    def _changed_nothing(self, action: m.Action, turn: Turn, ran: m.Action | None = None) -> None:
         did = f"I {told(action)}{self._where(action)}, but "
         if may_not_show(action):
             why = "it need not show on the screen. Go on, or take another way if something is missing"
             what = "I cannot see whether it worked."
         else:
-            why = f"it changed nothing on the screen, so it is not tried again. Choose another way: {WAYS}"
+            why = f"nothing shows. {MAY_BE_OUT} Otherwise take another way: {WAYS}"
             what = "I see no change."
-        self._insists(action, turn, f"not sent again: {describe(action)} is done, but {why}", did + what)
+        self._insists(action, turn, f"{what_ran(action, ran)}, but {why}", did + what)
 
     def _insists(self, action: m.Action, turn: Turn, note: str, what: str = "") -> None:
         """The model wants a step that is no use. After the second time, something else has to happen."""

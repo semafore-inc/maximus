@@ -27,17 +27,19 @@ def step(name, status="done", *, answer=0, ended=None, **more):
 @pytest.mark.parametrize(
     ("steps", "row"),
     [
-        ([step("a", "stale", answer=1), step("b", idle=True, answer=2)], 2),
+        ([step("a", "stale", answer=1), step("again", idle=True, answer=2)], 2),
         ([step("a", "failed", answer=1), step("b", missed=True, answer=2), step("c", verdict="no", answer=3)], 3),
         ([step("a", "stale", answer=1), step("worked", answer=2), step("c", "stale", answer=3)], 1),
         ([step("a", "stale", answer=1), step("unclear", answer=2), step("c", "stale", answer=3)], 2),
-        ([step("a", idle=True, answer=4), step("b", idle=True, answer=4, ended=5)], 1),  # planned together
+        ([step("a", "stale", answer=4), step("again", idle=True, answer=4, ended=5)], 1),  # planned together
+        ([step("a", idle=True, answer=1), step("b", idle=True, answer=2)], 0),  # "Mute" need not show
+        ([step("a", idle=True, verdict="no", answer=1), step("b", "stale", answer=2)], 2),
         ([step("a", "cancelled", answer=1), step("b", "denied", answer=2)], 0),
         ([], 0),
     ],
 )  # fmt: skip
 def test_misses_in_a_row(steps, row):
-    assert misses_in_a_row(steps, {"worked"}) == row
+    assert misses_in_a_row(steps, {"worked"}, {"again"}) == row
 
 
 def test_what_brought_something():
