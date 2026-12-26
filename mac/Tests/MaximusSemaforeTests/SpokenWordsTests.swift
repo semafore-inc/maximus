@@ -67,6 +67,22 @@ struct SpokenWordsTests {
         app.session.shutDown()
     }
 
+    /// Here nothing in the test answers for the server.
+    @Test func theServerSaysItselfThatItTakesWords() async throws {
+        let server = try await RealServer(["answers": Self.answers])
+        let app = WholeApp(try server.place, hearing: ScriptedHearing(Self.script))
+        try await app.connected()
+        try await eventually {
+            app.session.setMicrophone(on: true)
+            return app.microphone.isOn && app.session.bar != .offline || app.session.problem == app.session.cannotHear
+        }
+        try await hear(app, ms: 1400, loudness: 0.001)
+        guard app.microphone.isOn else { return print("ITS OWN WORD FOR WORDS IS NOT TESTED: this server does not say that it takes them") }
+        try await hear(app, ms: 1400, loudness: 0.3) { app.world.chart == .bar }
+        #expect(app.world.chart == .bar)
+        app.session.shutDown()
+    }
+
     /// Otherwise "delete the" is a whole sentence for it.
     @Test func theServerHearsThatASentenceWasBrokenOff() async throws {
         let server = try await RealServer(["words": true])
