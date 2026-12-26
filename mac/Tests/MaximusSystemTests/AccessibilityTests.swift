@@ -82,6 +82,7 @@ struct AccessibilityTests {
             ])
         #expect(Element(field).label == "smart search field")
         #expect(Element(field).otherNames == ["Where to", "Search or enter website name", "Goes to a page"], "never what it holds")
+        #expect(Element(field).place.names == Element(field).otherNames, "the core gets them")
 
         let button = FakeNode("AXButton", [kAXTitleAttribute: "Next", kAXDescriptionAttribute: "Next", kAXHelpAttribute: "Send to all"])
         tree(button, [FakeNode("AXImage"), FakeNode("AXStaticText", [kAXValueAttribute: "Pay"])])

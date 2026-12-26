@@ -540,7 +540,7 @@ struct Element {
         guard let owner = node.owner else { return Place(found: false, secure: nil) }
         let known = asked(Self.nameAttributes)
         return Place(
-            found: true, label: known.label, role: Roles.words(role: known.role, subrole: known.subrole), secure: known.isSecret,
-            app: owner.name, bundle: owner.bundle, own: owner.isMaximus)
+            found: true, label: known.label, names: known.otherNames, role: Roles.words(role: known.role, subrole: known.subrole),
+            secure: known.isSecret, app: owner.name, bundle: owner.bundle, own: owner.isMaximus)
     }
 }
