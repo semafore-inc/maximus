@@ -19,7 +19,7 @@ from .rules import may_limit, needs_finished_speech
 from .runtime import Publish
 from .seeing import Frame
 from .state import Turn
-from .tasks import Step, before_this, describe, is_again, may_have_sent, moves_on, told
+from .tasks import Step, before_this, describe, ends_with, is_again, may_have_sent, moves_on, told
 from .tidying import Tidier
 
 log = logging.getLogger("maximus.session")
@@ -181,6 +181,7 @@ class Worker(Tidier):
             return False  # it is held, and planned again if that one ran
         mine = [s for s in self._mine() if not (s.action.draws or self._was_dropped(s))]
         same = [mine[n] for n in before_this(action, [s.action for s in mine])]
+        same += [s for s in mine if ends_with(s.action, action) and s not in same and not self._shows(s)]
         if any(s.status == "done" and s.id in turn.unseen and not self._shows_effect(s) for s in same):
             self._wait_for_picture(action)
             return True

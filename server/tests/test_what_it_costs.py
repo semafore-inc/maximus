@@ -191,3 +191,17 @@ def test_somebody_who_keeps_talking_gets_an_answer_from_a_slow_model():
 
     s = play(scene, then='done "ok"', first=3.0, seconds=10)
     assert s.said == ["ok"]
+
+
+@pytest.mark.parametrize(("final", "how"), [(False, "still speaking"), (True, "finished")])
+def test_a_shorter_conversation_says_whether_the_person_still_speaks(final, how):
+    async def scene(s):
+        await s.say("click all of them", final=final)
+        for _ in range(8):
+            s.show()
+            await asyncio.sleep(0.3)
+
+    steps = [f'click {n} {n} button "B{n}"\n' for n in range(1, 9)]
+    s = play(scene, steps, seconds=4)
+    short = [talk for talk in s.model.asked if "earlier, in short" in talk.messages[1].text]
+    assert f'The request now ({how}): "click all of them"' in short[0].messages[1].text

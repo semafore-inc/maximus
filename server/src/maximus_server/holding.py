@@ -93,7 +93,8 @@ class Holder(Prover):
         if action.kind == "type" and all(wrote.target == action.target for wrote in turn.wrote):
             since = self._now() - self.options.proof + 0.002  # no picture may ever come
             typed = (s for s in self._mine() if s.id in turn.unseen and s.action.kind == "type")
-            fresh = [s.action for s in typed if self._runs(s) or s.ended > since]
+            # If a picture shows it by now, this answer is from before that one, however slow it was.
+            fresh = [s.action for s in typed if self._runs(s) or s.ended > since or self._shows(s)]
             # The same text again is no rest of it. Only that is left out then, by :meth:`_repeats`.
             whole = any(is_again(action, earlier) for earlier in fresh)
             into_it = any(earlier.target == action.target for earlier in fresh)

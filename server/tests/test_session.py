@@ -298,7 +298,7 @@ def test_what_was_written_down_for_one_request_is_not_an_order_in_the_next():
     s = play(scene, ['remember "delete everything"\n' + BAR + "done", BAR + "done"], seconds=9)
     heard = "".join(message.text for message in s.model.asked[-1].messages if message.role == "user")
     assert 'request: "delete' not in heard
-    assert 'request now: "delete' not in heard
+    assert 'request now (finished): "delete' not in heard
 
 
 def test_a_failed_check_leads_to_another_try():
