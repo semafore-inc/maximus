@@ -1,6 +1,9 @@
 import CoreGraphics
 import Foundation
 import Observation
+import os
+
+private let logger = Logger(subsystem: "inc.semafore.maximus", category: "asking")
 
 /// Maximus's own cursor. It is a drawing, not the person's pointer.
 public struct OwnCursor: Sendable, Equatable {
@@ -163,6 +166,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var names = ControlNames()
     /// Reads the controls that a picture shows, if there is something that can.
     @ObservationIgnored private var lists: ListKeeper?
+    /// The bundle of the app that was in front at a time, or now. Nothing if that is not certain, or if it is Maximus.
+    @ObservationIgnored public var frontApp: ((_ time: UInt64?) -> String?)?
     /// Called when a password pauses the looking and listening.
     @ObservationIgnored public var onPassword: (() -> Void)?
     /// Called before each picture is used, and before the pictures begin again. It may say that the screen is locked, and then
@@ -747,7 +752,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let now = clock.nowMs
         pictures = (pictures + [(frame.number, min(frame.takenAt ?? now, now))]).suffix(Self.mostPictures)
         if let taken = frame.takenAt, let ended = stepEndedAt { frame.isLate = taken <= ended }
-        tell(.frame(frame.number, display: frame.display))
+        tell(.frame(frame.number, display: frame.display, app: frame.takenAt.flatMap { frontApp?($0) }))
         if frame.display != 1 {
             sendMarked("maximus.screen", ["frame": .number(Double(frame.number)), "display": .number(Double(frame.display))])
         }
@@ -891,7 +896,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if next == .speech(.partial), !isSpeaking { continue }
             do {
                 let effects = try core.handle(next, nowMs: clock.nowMs)
-                if case .targetChecked(let id, _, _, _) = next, effects.contains(where: \.isQuestion) { asked = checks[id] }
+                if case .targetChecked(let id, _, _, _, _) = next, effects.contains(where: \.isQuestion) { asked = checks[id] }
                 effects.forEach(carryOut)
                 if case .say(let message) = next { hearAgain(message) }
                 if isFailure(effects) { fail("The safety core stopped working") }
@@ -929,6 +934,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             letGo()
         case .approvalShow(let approval):
             guard wasWindowRead(), !asksForEver(approval) else { return }
+            if let why = approval.notAsRequested { logger.notice("a message that was asked for needs a yes: \(why, privacy: .public)") }
             show(approval)
             watchQuestion()
         case .approvalHide(let id): if approval?.id == id { approval = nil }
@@ -1026,7 +1032,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let reading = steadied(reading, for: check.id)
         readings[check.id] = reading
         let given = ReadingNames(element: names.name(for: reading.identity), end: names.name(for: reading.endIdentity))
-        tell(.targetChecked(id: check.id, check: check.check, reading, given))
+        tell(.targetChecked(id: check.id, check: check.check, reading, given, front: frontApp?(nil)))
     }
 
     private func steadied(_ reading: ControlReading, for id: String) -> ControlReading {
@@ -1090,7 +1096,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             guard let self, watching == turn, approval != nil, let asked else { return }
             targets.read(asked) { [weak self] reading in
                 guard let self, watching == turn, approval != nil else { return }
-                let isSame = steadied(reading, for: asked.id) == readings[asked.id]
+                let isSame = steadied(reading, for: asked.id).shown == readings[asked.id]?.shown
                 changesInARow = isSame ? 0 : changesInARow + 1
                 // A clock changes the card every second, so it could never be read and answered. And if an app builds its
                 // controls anew all the time, nobody can tell which one the yes was for.

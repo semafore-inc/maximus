@@ -205,6 +205,9 @@ public struct ControlReading: Sendable, Hashable {
     public var isIncomplete = false
     /// From the window: for a message, its recipient, subject, attachments and words.
     public var context: [Detail]
+    /// What is right around the control, such as the files that go out with a message. Empty if nothing is there, and
+    /// missing if it could not be read. The core never shows it.
+    public var around: [Detail]?
     /// The window was not read, because most clicks on such a control need no yes. If this one does, it is read then.
     public var skippedWindow = false
 
@@ -229,10 +232,17 @@ public struct ControlReading: Sendable, Hashable {
     /// An app that the person hid. Nothing about it is told, and the core refuses everything that would reach it.
     public static let hidden = ControlReading(at: .hidden)
 
+    /// What a card can show. The rest makes no other card.
+    var shown: ControlReading {
+        var reading = self
+        reading.around = nil
+        return reading
+    }
+
     /// The same control, as if nothing around it could be read.
     var withoutWindow: ControlReading {
         var reading = self
-        (reading.window, reading.value, reading.context, reading.isIncomplete) = (nil, nil, [], true)
+        (reading.window, reading.value, reading.context, reading.around, reading.isIncomplete) = (nil, nil, [], nil, true)
         return reading
     }
 
@@ -242,7 +252,7 @@ public struct ControlReading: Sendable, Hashable {
             "element": .string(names.element), "incomplete": isIncomplete ? true : nil,
             "to": to.map { .fields($0.fields.merging(["element": .string(names.end)]) { $1 }) }, "window": window.map(JSONValue.string),
             "value": value.map(JSONValue.string), "browser_ui": browserUI.map(JSONValue.bool),
-            "context": context.isEmpty ? nil : .array(context.map(\.json)),
+            "around": around.map { .array($0.map(\.json)) }, "context": context.isEmpty ? nil : .array(context.map(\.json)),
         ]) { $1 }
     }
 }

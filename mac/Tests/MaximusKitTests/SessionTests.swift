@@ -1743,6 +1743,38 @@ private let extremes: [Double] = [
         #expect(places { $0.session.passwordField(focused: true) } == [], "a password is being typed")
     }
 
+    /// Another app came forward after the picture, and has the keyboard now.
+    @Test(arguments: [true, false]) func aStepNeverLandsInAnAppThatCameForward(isOther: Bool) {
+        final class OtherReader: TargetReading {
+            func read(_ check: TargetCheck, reply: @escaping @MainActor (ControlReading) -> Void) {
+                let place = Place(found: true, label: "Message", role: "text field", app: "Other", bundle: "com.example.other")
+                reply(ControlReading(at: place, identity: ControlIdentity(process: 1, element: 1)))
+            }
+        }
+        let (server, clock, screen) = (HostileServer(), ManualClock(), FakeScreen())
+        let session = Session(
+            core: RustCore(), screen: screen, microphone: FakeMicrophone(), targets: OtherReader(),
+            input: PracticeComputer(world: PracticeWorld(), clock: clock), link: server, clock: clock, destination: "test")
+        session.frontApp = { time in time == nil || !isOther ? "com.example.other" : "com.example.chat" }
+        session.connect()
+        session.submit("Please start")
+        screen.give(takenAt: clock.nowMs)
+        server.task()
+        server.act("a", ["frame": 2, "kind": "type", "text": "Hi", "target": ["label": "Message", "role": "text field"]])
+        clock.advance(by: 3000)
+        #expect((server.statuses("a") == ["stale"]) == isOther, "\(server.statuses("a"))")
+    }
+
+    @Test func whatIsMissingIsNotSaidToBeEmpty() {
+        var reading = ControlReading(at: Place(found: true, label: "Message", app: "Chat"))
+        #expect(CoreEvent.targetChecked(id: "a", reading).json["around"] == nil)
+        reading.around = []
+        let event = CoreEvent.targetChecked(id: "a", reading, front: "com.example.chat").json
+        #expect(event["around"] == .array([]) && event["front"] == "com.example.chat")
+        #expect(CoreEvent.frame(1, display: 1).json["app"] == nil)
+        #expect(CoreEvent.frame(1, display: 1, app: "com.example.chat").json["app"] == "com.example.chat")
+    }
+
     @Test func bothControlsOfADragHaveAName() throws {
         let to = Place(found: true, label: "Trash", app: "Dock")
         var reading = ControlReading(at: Place(found: true, label: "Taxes", app: "Finder"), to: to)

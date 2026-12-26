@@ -3,6 +3,9 @@ import ApplicationServices
 import Carbon.HIToolbox
 import Foundation
 import MaximusKit
+import os
+
+private let log = Logger(subsystem: "inc.semafore.maximus", category: "reading")
 
 /// Finds controls. The real one asks macOS; tests answer with a small tree.
 struct ControlFinder: Sendable {
@@ -180,14 +183,44 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
         // Return in a message can send it, so for the focused control the message counts too.
         let isRead = use == .always || (use == .ifLikely && (isFocus || control.isPressable))
         let held = (try? value.get()) ?? nil
+        // Before the window, so that a slow one does not use up its time.
+        let isField = isRead && isFocus && place.secure == false && ItemWords.fields.contains(control.role)
+        var around = isField ? Self.around(control, isHidden) : nil
         let (title, context) = about(window, control: control, value: held, isRead: isRead, isHidden: isHidden)
         var reading = ControlReading(
             at: place, to: to, window: title, value: held.map { CardText.start($0, CardText.longestValue) },
             browserUI: BrowserParts.isBrowser(place.bundle) ? control.rolesUpward.flatMap(BrowserParts.isOwnPart) : nil,
             identity: control.identity, endIdentity: endIdentity, context: context ?? [])
         reading.isIncomplete = context == nil
+        // For a button, the window is enough if it could be read and names no file that may be from long ago.
+        if isRead, !isFocus, control.isPressable, context?.contains(where: { $0.name == WindowReader.fileName }) ?? true {
+            around = Self.around(control, isHidden)
+        }
+        reading.around = around
         reading.skippedWindow = use == .ifLikely && !isRead
         return reading
+    }
+
+    /// The core waits 5 seconds for the whole look, and the window may take 2 of them.
+    nonisolated private static let longestLookAround: TimeInterval = 0.5
+
+    /// Nothing if it could not be read to its end.
+    nonisolated private static func around(_ control: Element, _ isHidden: @escaping (Owner?) -> Bool) -> [Detail]? {
+        guard !control.node.isSecureInputOn else { return nil }
+        let start = Date()
+        let found = Result { try ItemWords.around(control, until: start.addingTimeInterval(longestLookAround), isHidden: isHidden) }
+        let ms = Int(Date().timeIntervalSince(start) * 1000)
+        // Without this, nobody can find out why a message still asks. It holds nothing of what is on the screen.
+        switch found {
+        case .success(let around):
+            let groups = around.climbed.joined(separator: ", ")
+            log.notice("around a control: \(around.details == nil ? "not found" : "found", privacy: .public), \(groups, privacy: .public), \(ms) ms")
+            return around.details
+        case .failure(let error):
+            let why = (error as? NoAnswer)?.why ?? "\(type(of: error))"
+            log.notice("around a control: not read, \(why, privacy: .public), \(ms) ms")
+            return nil
+        }
     }
 
     /// The title of a window and what is in it. Nothing for `context` if any of it did not answer.

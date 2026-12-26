@@ -179,6 +179,64 @@ struct AccessibilityTests {
         #expect(AccessibilityReader.reading(of: crowded.send, isFocus: false).isIncomplete, "too much to read")
     }
 
+    /// A long chat, and below it the bar with the message, its buttons and what goes out with it.
+    private func chat(_ messages: Int, bar: [FakeNode]) -> (window: FakeNode, field: FakeNode, send: FakeNode) {
+        let window = FakeNode("AXWindow", [kAXTitleAttribute: "Chat"])
+        let (page, history, row, frame) = (FakeNode("AXWebArea"), FakeNode("AXGroup"), FakeNode("AXGroup"), FakeNode("AXGroup"))
+        let field = text("Type a message to Mom", "Hi", role: "AXTextArea")
+        let send = FakeNode("AXButton", [kAXTitleAttribute: "Send"])
+        tree(frame, [field], window: window)
+        tree(row, [frame, send] + bar, window: window)
+        tree(history, (0..<messages).map { FakeNode("AXStaticText", [kAXValueAttribute: "old\($0).pdf"]) }, window: window)
+        let main = FakeNode("AXGroup")
+        tree(main, [history, row], window: window)
+        tree(page, [main], window: window)
+        tree(window, [page], window: window)
+        return (window, field, send)
+    }
+
+    @Test func onlyWhatIsAroundAMessageCounts() throws {
+        let file = FakeNode("AXStaticText", [kAXValueAttribute: "taxes.pdf"])
+        for (bar, hasFile) in [([], false), ([file], true)] as [([FakeNode], Bool)] {
+            let chat = chat(400, bar: bar)
+            for (control, isFocus) in [(chat.field, true), (chat.send, false)] {
+                let reading = AccessibilityReader.reading(of: Element(control), isFocus: isFocus)
+                let around = try #require(reading.around)
+                #expect(around.contains(Detail("Type a message to Mom", "Hi")))
+                #expect(around.filter { $0.name == "File named here" }.map(\.value) == (hasFile ? ["taxes.pdf"] : []))
+            }
+        }
+    }
+
+    /// The history is short enough here, so it counts as well.
+    @Test func theLargestSmallGroupIsTaken() throws {
+        let chat = chat(3, bar: [])
+        let around = try #require(AccessibilityReader.reading(of: Element(chat.field), isFocus: true).around)
+        #expect(around.contains(Detail("File named here", "old2.pdf")))
+    }
+
+    @Test func whatIsAroundIsMissingIfItIsNotCertain() {
+        // The chat does not answer, and that does not matter. The bar does not, and that does.
+        let slow = chat(400, bar: [])
+        slow.window.silent = [kAXTitleAttribute]
+        let reading = AccessibilityReader.reading(of: Element(slow.field), isFocus: true)
+        #expect(reading.isIncomplete && reading.around != nil)
+        let broken = FakeNode("AXGroup")
+        let chat = chat(400, bar: [broken])
+        broken.silent = [kAXChildrenAttribute]
+        #expect(AccessibilityReader.reading(of: Element(chat.field), isFocus: true).around == nil)
+        // Files and buttons are somewhere else, so the frame around the field proves nothing.
+        let (window, page, frame, field) = (FakeNode("AXWindow"), FakeNode("AXWebArea"), FakeNode("AXGroup"), text("Message", "Hi"))
+        tree(frame, [field], window: window)
+        tree(page, [frame], window: window)
+        tree(window, [page], window: window)
+        #expect(AccessibilityReader.reading(of: Element(field), isFocus: true).around == nil)
+        // A password is not looked around at all.
+        let secret = self.chat(3, bar: [])
+        secret.field.values[kAXSubroleAttribute] = "AXSecureTextField"
+        #expect(AccessibilityReader.reading(of: Element(secret.field), isFocus: true).around == nil)
+    }
+
     @Test func everyFailedReadIsSaid() {
         for name in [kAXTitleAttribute, kAXDescriptionAttribute, kAXRoleAttribute, kAXChildrenAttribute, kAXSubroleAttribute, kAXValueAttribute] {
             let amount = text("Amount", "9000")
