@@ -233,7 +233,7 @@ def test_once_the_person_has_answered_the_same_step_may_go_out_again(line, words
                 s.before, s.question = len(s.actions), s.said[-1]
                 await s.say(words, utterance="u2", gap=0)
 
-    s = play(scene, then=line, sees=False)
+    s = play(scene, then=line, then_check="yes again", sees=False)
     assert s.question.endswith("Shall I try something else?")
     assert (s.before, len(s.actions)) == (1, 2)
 

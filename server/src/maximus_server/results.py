@@ -9,12 +9,12 @@ from . import messages as m
 from .runtime import Publish
 from .seeing import Frame
 from .stuck import Stuck
-from .tasks import Step, describe, told
-from .trying import needs_a_field
+from .tasks import Step, could_not, describe, told
+from .trying import FIELD_UNKNOWN, SCREEN_MOVED, needs_a_field
 
+#: How often to look whether the person has finished speaking, before they are told something.
+LISTENS_S = 0.25
 #: The device says so only of a step that did nothing.
-#: Why the device did not press a key: the text before it may be in a wrong field, and nobody has looked yet.
-FIELD_UNKNOWN = "field_unknown"
 DID_NOTHING = frozenset({"cancelled", "stale", "refused", "denied"})
 
 
@@ -27,6 +27,7 @@ class Results(Stuck):
     _last_result = 0.0  #: Steps run one after the other, so the time of each starts again with this.
     #: Steps that the person did not change, see :meth:`_take_back`.
     _taken_back: frozenset[str] = frozenset()
+    _told_waits: str | None = None  #: The request whose person has heard that we wait for the device.
 
     def result(self, result: m.Result) -> None:
         """How an action ended."""
@@ -46,14 +47,17 @@ class Results(Stuck):
             found=result.target,
             missed=result.no_field and not result.field_unknown and ran and needs_a_field(step.action),
             astray=result.field_unknown and ran and step.action.kind == "type",
-            put_off=result.status == "stale" and result.reason == FIELD_UNKNOWN,
+            put_off=result.status == "stale" and result.reason in (FIELD_UNKNOWN, SCREEN_MOVED),
+            serious=result.serious,
         )
         if step.id in self._past:
             self._past = {name: past for name, past in self._past.items() if name != step.id}
             return
         self._last_result = self._now()
-        if ended.astray:
-            self._wanted_again |= {ended.id}  # the check looks where the text is
+        if ended.astray or ended.serious:
+            self._wanted_again |= {ended.id}  # the check looks where the text is, or whether it is out
+        self._remember_words(ended.id)
+        self._withdraw_question(ended)
         self._take_in(ended, result.reason)
         self._expect_results()
 
@@ -114,9 +118,40 @@ class Results(Stuck):
         """Seconds until a step is taken back, or until the device should have answered that."""
         if self.task is not None and step.rev != self.task.rev:
             return max(self._changed, self._resumed) + self.options.result_dropped - self._now()
+        return self._until_no_news(step) - self.options.no_news + self.options.result
+
+    def _until_no_news(self, step: Step) -> float:
+        """Seconds until the person should hear that the device has not said what became of this step."""
         since = max(step.sent, self._last_result, self._resumed)
-        patience = self.options.result + self.options.result_per_char * len(step.action.text or "")
+        patience = self.options.no_news + self.options.result_per_char * len(step.action.text or "")
         return since + patience - self._now()
+
+    def _tell_what_it_waits_for(self) -> None:
+        """The device may be asking the person, or it is gone. We cannot know which, so this fits both."""
+        out = self._not_told_of()
+        if self.task is None or not out or min(map(self._until_no_news, out)) > 0.002 or self._listens():
+            return
+        self._told_waits = self.task.id
+        self.counters["no_news"] += 1
+        what = could_not(min(out, key=lambda s: s.sent).action)
+        text = f"I am waiting for your computer to {what}. If it asks you something, please answer."
+        before = self._reply
+        self._say(m.Reply(text), self.runtime.publish)
+        self._reply = before  # it may be over when the device connects again
+
+    def _listens(self) -> bool:
+        """Whether somebody is speaking, or waits for an answer to what they said.
+
+        To speak then would answer it before anybody has read it, and a hidden question card would come back.
+        """
+        named = self.task is not None and self._way_out.named(self.epoch, self.task.id, self._asks.newest)
+        return self._unfinished or not named
+
+    def _not_told_of(self) -> list[Step]:
+        """The steps that are out, unless the person has heard of that in this request."""
+        if self.task is None or self._told_waits == self.task.id:
+            return []
+        return [s for s in self._mine() if s.waiting and s.rev == self.task.rev]
 
     def _expect_results(self, *, stop: bool = False) -> None:
         """Sets the time limit for the steps that are out. While the person uses the computer, they rest."""
@@ -124,6 +159,8 @@ class Results(Stuck):
             self._late_timer.cancel()
         self._late_timer = None
         waits = [self._until_late(s) for s in self._mine() if s.waiting]
+        soonest = LISTENS_S if self._listens() else 0.0
+        waits += [max(self._until_no_news(s), soonest) for s in self._not_told_of()]
         if waits and not stop and not self._paused:
             loop = asyncio.get_running_loop()
             self._late_timer = loop.call_later(max(0.01, min(waits)), self._results_are_late)
@@ -138,6 +175,7 @@ class Results(Stuck):
             return  # the device holds them back too. The time starts again with "resume"
         if self.task is None:
             return
+        self._tell_what_it_waits_for()
         rev = self.task.rev
         late = [s for s in self._mine() if s.waiting and self._until_late(s) <= 0.002]
         lost = [s for s in late if s.rev != rev]
