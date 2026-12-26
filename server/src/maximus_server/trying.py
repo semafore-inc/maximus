@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 
 from .messages import Action, Target
 from .prompt import quoted
@@ -39,6 +39,32 @@ def aims_anew(action: Action, step: Step) -> bool:
         return False
     away = max(abs(action.x - before.x), abs((action.y or 0) - (before.y or 0)))
     return step.status == "done" and away > JITTER
+
+
+def is_something_else(action: Action, step: Step) -> bool:
+    """Whether the device has said of this place that another control is there, or one without a name.
+
+    A name that is part of the real one, or holds it, may fit. The device decides about that, but only once.
+    """
+    named, there = action.target, step.found
+    if step.status != "stale" or there is None or named is None:
+        return False
+    if action.x is None or step.action.x is None or not near(step.action, action):
+        return False
+    if named == step.action.target:
+        return True
+    ours, real = plain(named.label), plain(there.label)
+    return not (ours and real and (ours in real or real in ours))
+
+
+def is_still_there(found: Target) -> str:
+    """For the model, about a step that did not go out because something else is at its place."""
+    if not found.label.strip():
+        return "the control at that place has no name, and the screen has not changed there. Choose"
+    return (
+        f"the control at that place is still called {_control(found)}. Use that name only if you mean that "
+        "control. Otherwise choose"
+    )
 
 
 def needs_a_field(action: Action) -> bool:
@@ -85,7 +111,26 @@ def what_it_hit(step: Step) -> str:
 
 def _led_nowhere(step: Step) -> bool:
     turned_down = step.status in ("stale", "failed") and not step.put_off
-    return turned_down or step.missed or step.verdict == "no"
+    return turned_down or step.missed or step.idle or step.verdict == "no"
+
+
+def misses_in_a_row(steps: Iterable[Step], worked: Collection[str]) -> int:
+    """How many answers in a row, up to now, had only steps that missed, whatever the reason.
+
+    A step that nobody knows about yet says nothing. One that ``worked`` ends the row.
+    """
+    answers: set[int] = set()
+    for step in sorted(steps, key=lambda s: s.ended, reverse=True):
+        if _led_nowhere(step):
+            answers.add(step.answer)
+        elif step.status == "done" and step.id in worked:
+            break
+    return len(answers)
+
+
+def brought_something(steps: Iterable[Step], worked: Collection[str]) -> bool:
+    """Whether one of these steps did something that shows."""
+    return any(s.status == "done" and s.id in worked and not _led_nowhere(s) for s in steps)
 
 
 def is_worn_out(action: Action, steps: Iterable[Step], since: float) -> bool:

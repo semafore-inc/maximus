@@ -14,7 +14,19 @@ from .rules import may_limit, needs_finished_speech, plain
 from .runtime import Publish
 from .seeing import Frame
 from .state import Turn
-from .tasks import Step, describe, is_named, moves_on, near, only_selects, opens, same_place, told
+from .tasks import (
+    Step,
+    describe,
+    hits_the_same,
+    is_named,
+    may_not_show,
+    moves_on,
+    near,
+    only_selects,
+    opens,
+    same_place,
+    told,
+)
 from .tasks import is_again as same_label
 from .trying import CLICKS, aims_anew
 
@@ -286,6 +298,72 @@ class Holder(Prover):
         super()._start_clean()
         self._looked = False
         self._agreed = ()
+
+    # ---- a step that changes nothing ----------------------------------------------------------
+
+    def _tell_no_effect(self) -> bool:
+        """Tells the model which of its steps left the screen as it was. "Done" only says that they ran.
+
+        Whether the person has to help now, so that the model is not asked.
+        """
+        for step in self._mine():
+            if step.idle or step.unsure or not self._left_all_as_it_was(step):
+                continue
+            out = self._may_be_out(step)
+            self.steps = {**self.steps, step.id: replace(step, idle=not out, unsure=out)}
+            if out:
+                then = "It may be out all the same, so do not send it again"
+            else:
+                then = (
+                    "That was no use, and the same again is none either. "
+                    "Take another way: a key, the menu, scrolling or another control"
+                )
+            self._briefing.note(f"{step.short} ran, but the screen looks the same as before it. {then}")
+        return self._look_at_misses()
+
+    def _look_at_misses(self) -> bool:
+        """What follows if one step after the other misses. :class:`~maximus_server.stuck.Stuck` does it."""
+        raise NotImplementedError
+
+    def _left_all_as_it_was(self, step: Step) -> bool:
+        """Whether a step ran and no picture since then differs from the one before it.
+
+        A program may need a moment, so this is not said too early: the model would do the same in another
+        way, and it would happen twice. Not to send something again cannot be said too early.
+        """
+        if step.status != "done" or step.action.draws or step.missed or may_not_show(step.action):
+            return False
+        patience = self.options.after_step if self._may_be_out(step) else self.options.proof
+        return self._now() >= step.ended + patience - 0.002 and not self._shows_effect(step)
+
+    def _hold_unseen(self, action: m.Action, same: list[Step], mine: list[Step], turn: Turn) -> bool:
+        """Whether the model writes a step again that ran and has changed nothing that anybody could see.
+
+        ``same`` are those of ``mine`` that are the same step. So is a click at the same place.
+        """
+        ran = [s for s in mine if s.status == "done" and (s in same or hits_the_same(s.action, action))]
+        still = [s for s in ran if s.id in turn.unseen and not self._shows_effect(s)]
+        if not still:
+            return False
+        until = max(s.ended for s in still) + self.options.proof
+        if action.kind == "type" or any(map(self._may_be_out, still)):
+            self._wait_for_picture(action)  # another way might write or send it a second time
+        elif self._now() < until - 0.002:
+            ended = turn.ended
+            self._wait_for_effect(action, until, turn)
+            turn.ended = ended  # only the repeat is left out. A new step after it goes out
+            self._awaited = (action, turn.frame) if turn.frame is not None else None
+        else:
+            self._changed_nothing(action, turn)
+        return True
+
+    def _wait_for_picture(self, action: m.Action) -> None:
+        """Asks the model again with a newer picture. :class:`~maximus_server.work.Worker` does it."""
+        raise NotImplementedError
+
+    def _changed_nothing(self, action: m.Action, turn: Turn) -> None:
+        """Has the model take another way. :class:`~maximus_server.stuck.Stuck` does it."""
+        raise NotImplementedError
 
     # ---- steps that wait, or are left out ----------------------------------------------------
 

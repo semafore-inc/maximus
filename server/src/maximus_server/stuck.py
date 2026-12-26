@@ -12,11 +12,21 @@ from dataclasses import replace
 from types import MappingProxyType
 
 from . import messages as m
+from .changes import has_changed
 from .runtime import Publish
 from .speed import Timed
 from .state import Turn
-from .tasks import Step, could_not, describe, is_again, moves_on, told
-from .trying import TRIES, how_far, is_worn_out, what_failed
+from .tasks import Step, could_not, describe, is_again, may_not_show, moves_on, told
+from .trying import (
+    TRIES,
+    brought_something,
+    how_far,
+    is_something_else,
+    is_still_there,
+    is_worn_out,
+    misses_in_a_row,
+    what_failed,
+)
 
 log = logging.getLogger("maximus.steps")
 
@@ -33,6 +43,11 @@ REASONS = frozenset(
 ALIKE = 3
 #: The same if its control was gone, and the app had to be opened again in between: somebody uses another one.
 AWAY = 2
+WAYS = "another control or name, a key, the menu, scrolling or open."
+#: After so many answers in a row whose steps missed, the plan does not fit the screen, and a new one is made.
+MISSES = 2
+#: The most new plans for one request. Another one needs a step that did something since the last.
+PLANS = 3
 #: What the model is told when it looks at the request afresh.
 AFRESH = (
     "What you tried did not work, so look at the request afresh. This led nowhere: {failed}. "
@@ -40,12 +55,68 @@ AFRESH = (
     "now, a text that is gone or another view, put it right. Then do what was asked in another way: another "
     "control, a key, the menu or open. If you cannot tell which person or thing is meant, ask."
 )
+#: What it is told besides, if one of its steps may have sent something.
+OUT = " This may be out although nothing shows it, so do not send it again in any way: {steps}."
 
 
 class Stuck(Timed):
     """Counts what does not work. The model decides how to go on, until it has no way left."""
 
     _reasons: Mapping[str, str] = MappingProxyType({})  #: Why steps of this request did not run, for the log.
+
+    _plans = 0  #: How often the model has looked at this request afresh.
+    _planned_at = -1.0  #: When it did so last.
+
+    @property
+    def _in_vain(self) -> bool:
+        """Whether a new plan has brought nothing, so that only the person can help."""
+        if self.task is None or not self.task.afresh:
+            return False
+        since = [s for s in self._mine() if s.sent >= self._planned_at]
+        return self._plans >= PLANS or not brought_something(since, self._worked)
+
+    def _look_at_misses(self) -> bool:
+        """A wrong name, a click that does nothing and a text without a field in a row are one problem.
+
+        Whether the person was asked, or the request has ended.
+        """
+        if self._waits_for_the_person() or self._start_over:
+            return False
+        missed = self._missed_too_often()
+        if not missed:
+            return False
+        last = max(missed, key=lambda step: step.ended)
+        what = f"I {told(last.action)}, but I see no change." if last.idle else ""
+        self._is_stuck("missed", last.action, what)
+        # If words or a picture have to be read first, the model is asked after all. Otherwise nothing would.
+        return self._waits_for_the_person() or self._failure is not None
+
+    def _missed_too_often(self) -> list[Step]:
+        """The steps since the last plan or answer, if so many missed that something else has to happen."""
+        since = max(self._planned_at, self._asked_at, self._began[1])
+        mine = [s for s in self._mine() if s.sent >= since and not self._is_excused(s)]
+        most = self.options.max_setbacks if self._in_vain else MISSES
+        return mine if misses_in_a_row(mine, self._worked) >= most else []
+
+    def _waits_for_the_last(self, action: m.Action, turn: Turn) -> bool:
+        """At the very end, the last step gets its time to show. One more would put the end off for ever."""
+        if self.task is None or not (self.task.helped and self._in_vain and self._missed_too_often()):
+            return False
+        last = self._last_ended()
+        if last is None or not self._has_time(last):
+            return False
+        self._briefing.note(f"not sent yet: {describe(action)}. First look what {last.short} did.")
+        turn.ended = "look"
+        self._go_on, self._rest_until = True, last.ended + self.options.proof
+        return True
+
+    def _waits_for_the_person(self) -> bool:
+        return self.task is None or self.task.state == "asking"
+
+    def _is_excused(self, step: Step) -> bool:
+        """Whether a step did not run for a reason that is no fault of the plan, such as an old picture."""
+        reason = self._reasons.get(step.id, "target_")
+        return step.status == "stale" and not reason.startswith("target_")
 
     def _count_setback(self, step: Step, reason: str | None) -> None:
         """Stops a plan whose step did not work, and asks the person when nothing works."""
@@ -66,6 +137,7 @@ class Stuck(Timed):
             self.task = replace(self.task, setbacks=self.task.setbacks + 1)
             if self.task.setbacks >= self.options.max_setbacks:
                 self._is_stuck("setbacks", step.action)
+        self._look_at_misses()
         if self._turn is not None and self._turn.inputs:
             self._replace_work("step_failed")
 
@@ -79,7 +151,7 @@ class Stuck(Timed):
             if s.status == "stale" and is_again(s.action, step.action) and s.sent >= self._asked_at
         ]
         opened = [s for s in self._mine() if s.action.kind == "open_app" and s.sent > alike[0].sent]
-        most = self.options.max_setbacks * (1 if self.task.afresh else 2)
+        most = self.options.max_setbacks * (1 if self._in_vain else 2)
         if reason == "target_not_found" and len(alike) >= AWAY and opened:
             app = opened[-1].action.app or "that app"
             log.info("the person is asked (away). %s", self._last_steps())
@@ -88,21 +160,52 @@ class Stuck(Timed):
             self._is_stuck("turned_down", step.action)
 
     def _leads_nowhere(self, action: m.Action, turn: Turn) -> bool:
-        """Has the model choose another way instead of a step that led nowhere twice at the same place."""
+        """Has the model choose another way instead of a step that is known to lead nowhere."""
         since = max(self._asked_at, self._began[1])
-        if self.task is None or action.draws or moves_on(action):
+        if self.task is None or action.draws:
             return False
-        if not is_worn_out(action, self._mine(), since):
+        if self._waits_for_the_last(action, turn):
+            return True
+        other = self._what_is_there(action, since)
+        if other is not None:
+            why = f", because {is_still_there(other)} another way: the right place, {WAYS}"
+        elif not moves_on(action) and is_worn_out(action, self._mine(), since):
+            why = f" led nowhere {TRIES} times, so it is not tried again. Choose another way: {WAYS}"
+        else:
             return False
-        turn.ended, self._go_on = "look", True  # what follows counts on this step
-        self._briefing.note(
-            f"not sent: {describe(action)} led nowhere {TRIES} times, so it is not tried again. Choose "
-            "another way: another control or name, a key, the menu or open."
-        )
-        self.task = replace(self.task, insisted=self.task.insisted + 1)
-        if self.task.insisted > (0 if self.task.afresh else 1):
-            self._is_stuck("insisted", action, turn=turn)
+        self._insists(action, turn, f"not sent: {describe(action)}{why}")
         return True
+
+    def _changed_nothing(self, action: m.Action, turn: Turn) -> None:
+        did = f"I {told(action)}{self._where(action)}, but "
+        if may_not_show(action):
+            why = "it need not show on the screen. Go on, or take another way if something is missing"
+            what = "I cannot see whether it worked."
+        else:
+            why = f"it changed nothing on the screen, so it is not tried again. Choose another way: {WAYS}"
+            what = "I see no change."
+        self._insists(action, turn, f"not sent again: {describe(action)} is done, but {why}", did + what)
+
+    def _insists(self, action: m.Action, turn: Turn, note: str, what: str = "") -> None:
+        """The model wants a step that is no use. After the second time, something else has to happen."""
+        if self.task is None:
+            return
+        turn.ended, self._go_on = "look", True  # what follows counts on this step
+        self._briefing.note(note)
+        self.task = replace(self.task, insisted=self.task.insisted + 1)
+        if self.task.insisted > 1:
+            self._is_stuck("insisted", action, what, turn=turn)
+
+    def _what_is_there(self, action: m.Action, since: float) -> m.Target | None:
+        """The control at the place of this step, if it is another one and the screen is still as it was."""
+        latest = self.frames.latest
+        for step in reversed(self._mine()):
+            if step.sent < since or not is_something_else(action, step):
+                continue
+            then = self.frames.newest_by(step.ended)
+            if then is not None and latest is not None and not has_changed(then, latest, action):
+                return step.found
+        return None
 
     def _count_miss(self, step: Step) -> None:
         """A step ran, and the check says that it changed nothing."""
@@ -112,6 +215,8 @@ class Stuck(Timed):
         if self.task.misses >= self.options.max_setbacks:
             did = f"I {told(step.action)}{self._where(step.action)}, but it did not work."
             self._is_stuck("misses", step.action, did)
+        else:
+            self._look_at_misses()
 
     def _ask_how_to_begin(self) -> bool:
         if self.task is None or self.task.helped:
@@ -131,7 +236,7 @@ class Stuck(Timed):
             return
         self.counters[f"stuck_{rule}"] += 1
         where = self._where(action)
-        if not self.task.afresh:
+        if not self._in_vain:
             self._look_afresh(rule, turn)
             return
         if self.task.helped:
@@ -152,11 +257,19 @@ class Stuck(Timed):
             return
         log.info("the model looks afresh (%s). %s", rule, self._last_steps())
         self.task = replace(self.task, afresh=True, setbacks=0, misses=0, turned_down=0, insisted=0)
+        self._plans, self._planned_at = self._plans + 1, self._now()
         self._start_over = AFRESH.format(failed=what_failed(self._mine()) or "the last steps")
+        out = dict.fromkeys(describe(s.action) for s in self._mine() if self._is_unsure(s))
+        if out:
+            self._start_over += OUT.format(steps="; ".join(out))
         self._drop_queue("what was tried before it did not work")
         if turn is None and self._turn is not None:
             self._replace_work("stuck")
         self._go_on = True
+
+    def _is_unsure(self, step: Step) -> bool:
+        """Whether a step may have sent something, and no picture shows it."""
+        return step.status == "done" and self._may_be_out(step) and not self._shows_effect(step)
 
     def _stop_and_ask(self, question: str, turn: Turn | None = None) -> None:
         self._asked_at = self._now()
@@ -168,6 +281,13 @@ class Stuck(Timed):
         """The app that was opened last for this request, if any."""
         opened = [s for s in self._mine() if s.action.kind == "open_app" and s.status == "done"]
         return f" in {opened[-1].action.app}" if opened and action.kind != "open_app" else ""
+
+    def _change(self, title: str, *, kind: str = "changed") -> None:
+        """Something else is wanted. Without a word of the person, the limits stay as they are."""
+        super()._change(title, kind=kind)
+        if self.task is not None and self._began[1] > self._planned_at:
+            self._plans, self._planned_at = 0, -1.0
+            self.task = replace(self.task, afresh=False)
 
     # ---- the log ---------------------------------------------------------------------------------
 
@@ -206,3 +326,4 @@ class Stuck(Timed):
     def _start_clean(self) -> None:
         super()._start_clean()
         self._reasons, self._start_over = {}, ""
+        self._plans, self._planned_at = 0, -1.0

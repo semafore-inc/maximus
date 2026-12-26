@@ -324,6 +324,17 @@ standard input. Nothing is asked if too little would stay in the account.
 .venv/bin/python -m bench.carry --limit 0.30 --repeats 2 --out FOLDER
 ```
 
+### When steps miss
+
+`bench.detours` plays everyday tasks of many kinds in which something is in the way: another control is at the place, or a
+click does nothing. A made-up model knows every way and gives up a wrong one sooner or later. So this measures the
+server and not a model: how many useless steps go out, and whether the task is finished. It takes seconds, costs nothing
+and gives the same numbers every time.
+
+```bash
+.venv/bin/python -m bench.detours
+```
+
 ### Two kinds of help
 
 The server gives neither of them yet. This shows what each would be worth ([`helped.py`](helped.py)), and such results do

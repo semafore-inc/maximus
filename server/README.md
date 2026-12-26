@@ -230,14 +230,23 @@ Messages between the server and the device follow the [contract](../contract/REA
   field to go to. If the device cannot tell whether a text went into the right field (`field_unknown`), the check looks
   where it is, and Return and other steps for the keyboard that are not out yet wait for a picture of it. If the
   device holds such a key back itself, that is no failed try.
+  As long as the screen is unchanged at a place, no other name for it goes out, except the real one.
 - **A step that led nowhere twice at the same place is not sent a third time.** The model has to choose another way, unless
   another step opened something in between or the person has spoken since.
+- **The model hears if the screen looks the same 3 seconds after a step**, since "done" only says that the step ran. The
+  same step, or a click at the same place, then does not go out again, and the model has to take another way. Sooner it
+  hears nothing, because a slow program would then do the same thing twice. Only for a step that may have sent something
+  it hears at once not to send it again, and that never counts as a step that failed. All this needs a picture
+  that is exactly as before, so a clock or a blinking caret hides it. A shortcut, a click into a field and an app that is
+  opened may work without showing it, so nothing is said about them.
 - **A click that changed nothing may aim anew.** If no picture shows a change 3 seconds after it, the same control may
   be clicked at another place, four times in all.
-- **If nothing works, the model looks at the request afresh, once.** That happens after four failed steps in a row, eight
-  that did not fit, or if it insists on a step that led nowhere. It gets the request, a list of what failed and the newest
+- **After two answers in a row that missed, the model makes a new plan.** It does not matter why they missed: a wrong name,
+  a click that did nothing, a text without a field. The same happens if it insists on a step that led nowhere. It
+  gets the request, a list of what failed and the newest
   picture, and is told to put right first what its steps changed and nobody asked for. This takes the place of the next
-  question to the model, so it costs no extra one.
+  question to the model, so it costs no extra one. There are three new plans for a request at most, and another one only
+  if a step has done something since the last.
 - **Then the person is asked once** whether to try something else. If that does not help either, the request ends, and the
   reply says how far it got and what was in the way.
 - **A request that the model cannot begin leads to one question** and not to its end.

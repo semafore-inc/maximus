@@ -203,9 +203,10 @@ class Worker(Tidier):
         # A picture from the middle of the typing shows a part of it, so it does not count as one of the step.
         new = [s for s in mine if s.id in turn.unseen or not self._shows(s)]
         same += [s for s in new if ends_with(s.action, action) and s not in same]
-        blind = any(s.status == "done" and s.id in turn.unseen and not self._shows_effect(s) for s in same)
-        if blind or len(missed) >= AIMS:
-            self._wait_for_picture(action)
+        if len(missed) >= AIMS:
+            self._changed_nothing(action, turn)
+            return True
+        if self._hold_unseen(action, same, [s for s in mine if s not in missed], turn):
             return True
         if any(s.id in turn.unseen or (self._runs(s) and not several) for s in same):
             return True
@@ -257,6 +258,8 @@ class Worker(Tidier):
             return
         if not task.announced and self._asks.is_hopeless(task.utterances):
             self._refuse_unnumbered()
+            return
+        if self._tell_no_effect():
             return
         if self._is_too_long() or self._start_over:
             self.conversation = self._shorter()
@@ -671,7 +674,7 @@ class Worker(Tidier):
         if self.task is None:
             return
         objection = self._gate.objection(action, turn.frame, self._refused_verbs())
-        frame, blind = turn.frame or NO_PICTURE, self._blind
+        frame, waits = turn.frame or NO_PICTURE, (self._blind, self._rest_until)
         if objection is not None:
             self._block(action, *objection)
         elif self._hold_doubtful(action):
@@ -696,7 +699,7 @@ class Worker(Tidier):
                 # too unlikely to ask, and the check still has to find that the request is finished.
                 turn.held += 1
                 self._waits_for_last = True
-                if self._blind == blind:
+                if (self._blind, self._rest_until) == waits:  # else the model has been told why
                     self._briefing.note(
                         f"not sent again: {describe(action)} was already under way when you wrote this. Look "
                         "at what came of it. Write it again only if one more is needed."
@@ -761,7 +764,7 @@ class Worker(Tidier):
         name = self._ids.action()
         step = Step(
             name, m.Ids.short(name), self.task.id, self.task.rev, action, frame.number, sent=self._now(),
-            partial=self._unfinished,
+            partial=self._unfinished, answer=self.counters["asked"],
         )  # fmt: skip
         if action.ids is not None:
             known = {s.short: s.id for s in self.steps.values()}
