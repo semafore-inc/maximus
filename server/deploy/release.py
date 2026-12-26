@@ -36,9 +36,9 @@ WEIGHTS = "/semaphore/artifacts/model"
 SERVICES = ("openrouter",)
 SERVED = "inkling-2-small"
 KEY = "model-key"
+#: No ``resources`` here, whatever the check says about it: see the README.
 WITHOUT_GPU: Mapping[str, Any] = {
     "gpu": {"type": "", "count": 0},
-    "resources": {"cpu_milli": 1000, "memory_bytes": 1 << 30, "disk_bytes": 4 << 30},
     "network": "internet",  # the platform knows no smaller door than this one
     "startup": {"phases": "stdout", "image_timeout_s": 900},
 }
