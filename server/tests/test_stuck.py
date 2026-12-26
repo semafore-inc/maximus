@@ -74,7 +74,7 @@ def test_the_same_refusal_ends_in_one_clear_question():
 
     s = play(scene, then=FIELD)
     assert s.states[-1][0] == "asking"
-    assert len(s.actions) == 3
+    assert len(s.actions) == 2  # and the model was told to find another way
     assert s.said == ['I could not click "Search or enter website name". Shall I try something else?']
 
 
@@ -92,7 +92,7 @@ def test_nothing_but_refusals_with_ever_new_names_ends_too():
         else None
     )
     assert s.states[-1][0] == "asking"
-    assert len(s.actions) <= 8
+    assert len(s.actions) <= 12
 
 
 def test_a_person_who_uses_another_app_is_asked_and_not_interrupted_again():
@@ -119,7 +119,7 @@ def test_a_person_who_uses_another_app_is_asked_and_not_interrupted_again():
 
 @pytest.mark.parametrize("answer", ["yes try the menu", "try the menu instead"])
 def test_failed_steps_lead_to_a_question_then_to_a_reason(answer):
-    tries = [OPEN, *(f'click {n}00 60 button "B{n}"\n' for n in range(1, 9))]
+    tries = [OPEN, *(f'click {n}00 60 button "B{n}"\n' for n in range(1, 13))]
 
     def device(action):
         return "done" if action["kind"] == "open_app" else ("failed", "input_failed")
@@ -129,7 +129,7 @@ def test_failed_steps_lead_to_a_question_then_to_a_reason(answer):
         s.type("show the menu")
         await answers(s, device, seconds=12)
         assert s.states[-1][0] == "asking"
-        assert s.said == ['I could not click "B4" in Safari. Shall I try something else?']
+        assert s.said == ['I could not click "B8" in Safari. Shall I try something else?']
         s.type(answer)
         await answers_after(s, device)
 
@@ -142,9 +142,9 @@ def test_failed_steps_lead_to_a_question_then_to_a_reason(answer):
                 ends(s, *((found,) if isinstance(found, str) else found), step=index)
             s.seen = len(s.actions)
 
-    s = play(scene, tries, then='click 9 9 button "B9"\n')
+    s = play(scene, tries, then='click 9 9 button "B13"\n')
     assert s.states[-1][0] == "failed"
-    assert s.said[-1] == 'I could not click "B8" in Safari. Please have a look.'
+    assert s.said[-1].startswith('I asked to open "Safari", but I could not click "B1')
 
 
 def test_a_long_task_with_a_wrong_name_in_the_middle():

@@ -483,7 +483,7 @@ def test_a_model_that_only_talks_nonsense_ends_in_a_clear_failure():
         await s.say("make it a bar chart")
 
     s = play(scene, then="Certainly!", seconds=10)
-    assert s.states[-1][0] == "failed"
+    assert s.states[-1][0] == "asking"
     assert len(s.model.asked) == Options().max_model_errors
 
 

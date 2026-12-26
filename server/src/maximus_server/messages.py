@@ -7,7 +7,7 @@ import math
 import re
 import secrets
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import count
 from typing import Any, Literal
 
@@ -30,6 +30,7 @@ VIEW_TRACK = "maximus.view"
 NAMES_TRACK = "maximus.names"
 WORDS_TRACK = "maximus.words"
 HELLO_TRACK = "maximus.hello"
+INSTRUCTIONS_TRACK = "maximus.instructions"
 SCREEN_TRACK = "screen"
 
 TaskState = Literal["listening", "working", "asking", "done", "failed", "ignored"]
@@ -44,6 +45,7 @@ LIVE, REQUEST, OFF = "live", "request", "off"
 VIEWS = frozenset({LIVE, REQUEST, OFF})
 
 MAX_TYPED_CHARS = 8000
+MAX_INSTRUCTIONS_CHARS = 2000
 MAX_ID_CHARS = 128
 MAX_REAL_NAME = 200  #: The contract says 80 characters. A longer one is left out.
 MAX_NAMED, MAX_LABEL_CHARS, MAX_NAMES_BYTES = 200, 80, 15_000
@@ -89,6 +91,8 @@ class Action:
     app: str | None = None
     ids: tuple[str, ...] | None = None
     requested: Requested | None = None  #: Set if this step sends a message that the person asked for.
+    #: The message that this step sends, as the model says. It stays here: it only prevents a second one.
+    message: Requested | None = field(default=None, compare=False)
 
     @property
     def draws(self) -> bool:
@@ -131,7 +135,9 @@ class Result:
     status: str
     frame: int | None
     reason: str | None = None
-    target: Target | None = None  #: The real control, if its name did not fit.
+    #: The control that the step really hit, or that was there instead. Without a name, its label is empty.
+    target: Target | None = None
+    no_field: bool = False  #: A text or a key had no text field to go to.
 
 
 @dataclass(frozen=True)
@@ -210,6 +216,7 @@ class WordUpdate:
     final: bool
     words: tuple[Word, ...] = ()
     epoch: int | None = None
+    cut: bool = False  #: With ``final``: the end is missing. The rest could mean the opposite.
 
 
 @dataclass(frozen=True)
@@ -219,6 +226,14 @@ class Hello:
     epoch: int
     resume: str | None
     waiting: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Instructions:
+    """What the person always wants, from the settings of the app. Empty if they deleted it."""
+
+    epoch: int
+    text: str = field(repr=False)
 
 
 class Ids:
@@ -348,9 +363,9 @@ def _one_of(value: Mapping[str, Any], name: str, allowed: frozenset[str]) -> str
     return found
 
 
-def _text(value: Mapping[str, Any]) -> str:
+def _text(value: Mapping[str, Any], most: int = MAX_TYPED_CHARS) -> str:
     found = value.get("text")
-    if not isinstance(found, str) or len(found) > MAX_TYPED_CHARS:
+    if not isinstance(found, str) or len(found) > most:
         raise BadMessage("text is missing or too long")
     return found.strip()
 
@@ -369,7 +384,8 @@ def parse_result(value: Any) -> Result:
     reason = body.get("reason")  # only a help, so an odd one is no reason to refuse the result
     known = reason if isinstance(reason, str) and len(reason) <= MAX_ID_CHARS else None
     target = _real_control(body.get("target"))
-    return Result(epoch, _name(body, "id"), _one_of(body, "status", STATUSES), frame, known, target)
+    status, no_field = _one_of(body, "status", STATUSES), body.get("no_field") is True
+    return Result(epoch, _name(body, "id"), status, frame, known, target, no_field)
 
 
 def _real_control(value: Any) -> Target | None:
@@ -377,7 +393,7 @@ def _real_control(value: Any) -> Target | None:
     if not isinstance(value, Mapping):
         return None
     label, role = value.get("label"), value.get("role")
-    if not isinstance(label, str) or not isinstance(role, str) or not label.strip():
+    if not isinstance(label, str) or not isinstance(role, str):
         return None
     return Target(label, role) if len(label) <= MAX_REAL_NAME and len(role) <= MAX_ID_CHARS else None
 
@@ -399,6 +415,12 @@ def parse_typed(value: Any) -> Typed:
     if not text:
         raise BadMessage("text is empty")
     return Typed(epoch, text, None if body.get("ask") is None else _whole(body, "ask"))
+
+
+def parse_instructions(value: Any) -> Instructions:
+    """``maximus.instructions``."""
+    body, epoch = _envelope(value)
+    return Instructions(epoch, _text(body, MAX_INSTRUCTIONS_CHARS))
 
 
 def parse_pointer(value: Any) -> Pointer:
@@ -457,7 +479,9 @@ def parse_words(value: Any) -> WordUpdate:
             raise BadMessage("words holds something else")
         at = None if item.get("at") is None else _whole(item, "at")
         words.append(Word(_name(item, "w"), at))
-    return WordUpdate(_name(body, "utterance"), _text(body), body.get("final") is True, tuple(words), epoch)
+    final = body.get("final") is True
+    cut = final and body.get("cut") is True
+    return WordUpdate(_name(body, "utterance"), _text(body), final, tuple(words), epoch, cut)
 
 
 def parse_hello(value: Any) -> Hello:

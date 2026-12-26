@@ -1,6 +1,7 @@
 """The model's output format: one action per line. ``server/LINE_FORMAT.md`` describes it.
 
-A line is either exactly right or it is dropped. Nothing here repairs, guesses or fills in.
+A line is either exactly right or it is dropped. Nothing here guesses or fills in. Only a missing line break
+between two whole steps is put back.
 """
 
 from __future__ import annotations
@@ -30,6 +31,19 @@ _ROLE = re.compile(r"[a-z][a-z_]{0,31}")
 _SHORT_ID = re.compile(r"a[0-9]{1,9}")
 
 
+#: What the model is told about each reason, so that it does not write the same again.
+FAULTS = {
+    "bad_key": "write a key like cmd+s or enter",
+    "bad_number": "X, Y, W and H are whole numbers",
+    "bad_text": "a text or a LABEL is one JSON string in quotes, and ROLE one small word without them",
+    "out_of_range": "X, Y, W and H run from 0 to 1000",
+    "too_long": "a text was too long",
+    "cut_off": "the answer was too long and ended in the middle of a line",
+    "unknown_verb": "each step goes on a line of its own that begins with one of the words of the format",
+    "wrong_fields": "something was missing or too much. ROLE and LABEL are never left out",
+}
+
+
 class BadLine(ValueError):
     """A line that is not in the format. ``reason`` is safe to log: it holds no content."""
 
@@ -57,7 +71,8 @@ def _number(token: str, low: int = 0, high: int = 1000) -> int:
     return value
 
 
-def _string(token: str) -> str:
+def _string(token: str, *, spaces: bool = False) -> str:
+    """The text in quotes. One of only ``spaces`` is something to type, but nothing to say."""
     if len(token) < 2 or token[0] != '"':
         raise BadLine("bad_text")
     try:
@@ -65,7 +80,7 @@ def _string(token: str) -> str:
         value.encode("utf-8")
     except ValueError:
         raise BadLine("bad_text") from None
-    if not value.strip():
+    if not value.strip() and not (spaces and value and set(value) == {" "}):
         raise BadLine("bad_text")
     if len(json.dumps(value)) > MAX_TEXT_JSON_BYTES or len(value) > MAX_TEXT_JSON_BYTES // 3:
         raise BadLine("too_long")
@@ -108,7 +123,7 @@ def _scroll(f: list[str]) -> Action:
 
 def _type(f: list[str]) -> Action:
     _need(f, 3)
-    return Action("type", text=_string(f[2]), target=_target(f[0], f[1]))
+    return Action("type", text=_string(f[2], spaces=True), target=_target(f[0], f[1]))
 
 
 def _key(f: list[str]) -> Action:
@@ -195,6 +210,27 @@ _WORDS: dict[str, tuple[int, ...]] = {
 }
 
 
+#: Steps that others may build on: a text that never went into its field, or the message that Return sends.
+_STEPS = frozenset({"click", "double", "right", "drag", "type", "key", "open", "message"})
+
+
+def was_step(raw: str) -> bool:
+    """Whether a line that is not in the format was meant as a step."""
+    return raw.split(maxsplit=1)[0] in _STEPS if raw.strip() else False
+
+
+_STRING = re.compile(r'"(?:[^"\\\x00-\x1f]|\\.)*"')
+_LABEL_AND_MORE = re.compile(
+    rf"(?:click|double|right|drag|open)\s[^\"]*{_STRING.pattern}"
+    rf"(?=(?:{'|'.join((*_ACTIONS, *_WORDS, 'message'))})(?:\s|$))"
+)
+#: Only before a step that says where: "wait" or "key enter" can be the middle of a text with quotes in it.
+_TEXT_AND_MORE = re.compile(
+    rf"(?:type\s[^\"]*{_STRING.pattern}|remember|say|title)\s+{_STRING.pattern}"
+    r"(?=(?:click|double|right|drag|scroll|type|open)\s)"
+)
+
+
 def _split(line: str) -> list[str]:
     tokens: list[str] = []
     at = 0
@@ -210,12 +246,31 @@ def _split(line: str) -> list[str]:
     return tokens
 
 
+def apart(line: str) -> list[str]:
+    """Two whole steps on one line, where only the line break between them is missing.
+
+    After another text than a LABEL, a quote and a word can be the middle of what is to be typed.
+    """
+    found = _LABEL_AND_MORE.match(line) or _TEXT_AND_MORE.match(line)
+    if found is None:
+        return [line]
+    parts = [line[: found.end()], *apart(line[found.end() :])]
+    try:
+        for part in parts:
+            parse_line(part)
+    except BadLine:
+        return [line]
+    return parts
+
+
 def parse_line(line: str) -> Line:
     """Reads one line, or raises :class:`BadLine`."""
     verb = line.split(maxsplit=1)[0] if line.strip() else ""
     if verb not in _ACTIONS and verb not in _WORDS and verb != "message":
         raise BadLine("unknown_verb")
     fields = _split(line)[1:]
+    if verb in ("double", "right") and fields[:1] == ["click"]:
+        fields = fields[1:]  # the notes of the server say "double click", and models copy that
     if verb == "message":
         _need(fields, 2)
         return Line(verb, message=Requested(_string(fields[0]), _string(fields[1])))
@@ -248,7 +303,7 @@ class LineAssembler:
             elif len(line) > self._max:
                 self.too_long += 1
             elif line.strip():
-                out.append(line.strip())
+                out.extend(apart(line.strip()))
         self._keep(rest)
         return out
 
@@ -268,6 +323,6 @@ class LineAssembler:
         if not rest or skipping:
             return []
         if complete:
-            return [rest]
+            return apart(rest)
         self.cut_off += 1
         return []

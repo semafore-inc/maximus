@@ -9,7 +9,8 @@ from .proof import Prover
 from .rules import needs_finished_speech, plain
 from .seeing import Frame
 from .state import Turn
-from .tasks import describe, is_again, is_named, opens
+from .tasks import Step, describe, is_again, is_named, opens
+from .trying import AIMS, aims_anew
 
 
 class Holder(Prover):
@@ -42,7 +43,9 @@ class Holder(Prover):
         """
         if action.draws or action.kind in ("scroll", "open_app"):
             return False
-        if before is not None and opens(before) and not is_named(action):
+        if self._turn is not None and self._turn.lost and not is_named(action):
+            why = "a step before it was not in the format"
+        elif before is not None and opens(before) and not is_named(action):
             why = "the step before it may have opened something"
         elif not self._looked and self._is_for_another_screen(action, frame):
             self._looked, why = True, "the screen has changed since you were asked"
@@ -59,6 +62,20 @@ class Holder(Prover):
             self._turn.ended = "look"
         self._go_on = True
         return True
+
+    def _wait_for_effect(self, action: m.Action, ended: float, turn: Turn) -> None:
+        """A program may need a moment, and something else may move meanwhile: a new picture proves little."""
+        self._briefing.note(
+            f"not sent again: {describe(action)} is done. The program may need a moment to show it."
+        )
+        turn.ended = "look"
+        self._go_on, self._rest_until = True, ended + self.options.proof
+
+    def _missed_before(self, action: m.Action, same: list[Step]) -> list[Step]:
+        """Clicks that changed nothing on the screen, if this one aims at another place than all of them."""
+        aimed = [s for s in same if s.action.kind == action.kind]
+        beside = [s for s in aimed if aims_anew(action, s) and not self._shows_effect(s)]
+        return beside if len(beside) == len(aimed) < AIMS else []
 
     def _is_for_another_screen(self, action: m.Action, frame: Frame) -> bool:
         latest = self.frames.latest

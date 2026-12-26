@@ -60,7 +60,7 @@ def test_after_another_step_it_is_about_that_one(before, words):
     """The page that was opened since did not load. The yes is about the page."""
     gate = Gate()
     before(gate, SEND)
-    gate.sent(RELOAD)
+    gate.sent("a9", RELOAD)
     gate.heard("u2", words, question=f"The page did not load. {AGAIN}")
     assert not free(gate, SEND)
 
@@ -70,7 +70,7 @@ def test_a_look_at_the_screen_in_between_changes_nothing(look):
     gate = Gate()
     may_have_run(gate, SEND)
     if (action := parse_line(look).action) is not None:
-        gate.sent(action)
+        gate.sent("a9", action)
     gate.heard("u2", "yes", question=AGAIN)
     assert free(gate, SEND)
 
@@ -96,7 +96,7 @@ def test_a_step_that_is_named_is_meant_however_old_it_is(before, words, question
     gate = Gate()
     before(gate, SEND)
     refused(gate, DELETE)
-    gate.sent(RELOAD)
+    gate.sent("a9", RELOAD)
     gate.heard("u2", words, question=question)
     assert free(gate, SEND)
     assert not free(gate, DELETE)
@@ -105,7 +105,7 @@ def test_a_step_that_is_named_is_meant_however_old_it_is(before, words, question
 def test_a_step_that_was_proposed_again_in_vain_is_the_latest():
     gate = Gate()
     may_have_run(gate, SEND)
-    gate.sent(RELOAD)
+    gate.sent("a9", RELOAD)
     gate.turned_down(SEND)
     gate.heard("u2", "yes", question=AGAIN)
     assert free(gate, SEND)

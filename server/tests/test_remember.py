@@ -44,8 +44,9 @@ def test_notes_between_steps_do_not_use_up_the_patience_with_the_model():
 
 
 def test_a_model_that_only_writes_notes_is_stopped():
+    """The person is asked once how to begin."""
     s = play(order, [], then=NOTE, seconds=60)
-    assert s.states[-1][0] == "failed"
+    assert s.states[-1][0] == "asking"
     assert len(s.model.asked) <= OPTIONS.max_model_errors + 1
 
 

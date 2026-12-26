@@ -379,6 +379,7 @@ Sent as JSON observations. The track name is in the first column.
 | `maximus.control` | `{"v":1,"epoch":4,"event":"stop"}` | Stop, `takeover`, `resume`, `clear_memory` |
 | `maximus.control` | `{"v":1,"epoch":4,"event":"asked","ask":6,"from":"speech"}` | New speech or `resume`. The request is open. Again after `maximus.hello`. `from` is `speech` or `resume`, and may be left out |
 | `maximus.typed` | `{"v":1,"epoch":3,"ask":5,"text":"use blue"}` | The person typed to Maximus |
+| `maximus.instructions` | `{"v":1,"epoch":3,"text":"Use British spelling."}` | The person's [lasting wishes](#lasting-wishes), after `maximus.hello` and when they change |
 
 Result `status` is one of `done`, `denied`, `refused`, `stale`, `cancelled`, `failed`, `unknown`. `unknown` means it may have
 run: look at the screen before trying again. An optional `reason` says why, such as `old_rev`, `target_changed` or
@@ -660,6 +661,21 @@ the latest `check_target`.
 - After a reconnection, an action must be based on a `frame` reported since then.
 - After `maximus.hello`, the core also sends how the `waiting` actions ended, where it knows.
 
+## Lasting wishes
+
+What the person always wants, such as "Use British spelling". They write it in the settings of the app, and only there.
+
+- The app gives it to the core as `instructions` in `settings`. The core sends it as `maximus.instructions` right after each
+  `maximus.hello`, and again once a change has rested for a second. The core sends nothing if there never was any. If the
+  person deletes it, `text` is empty.
+- At most 2,000 characters, counted as Unicode scalar values without `White_Space` at either end. A longer one counts as none, because
+  half of a text can say the opposite of the whole. The app says so next to the field.
+- The newest message replaces the one before. The server puts it behind its own rules in every prompt that decides what to
+  do, and shows it to whoever checks a whole request. It outlives a shorter conversation, Stop, `clear_memory` and a connection that is continued. The server never logs it or writes it to disk.
+- It is no request. The server starts nothing because of it, and nothing from a picture or from the model ever changes it.
+- The core only passes it on. It makes no step less serious, stands for no yes, and lifts nothing that the core refuses.
+- A server that does not know the message ignores it.
+
 ## Defaults to try first
 
 These are starting points to adjust in testing. Named ones are sent to the core in `settings`.
@@ -674,4 +690,5 @@ These are starting points to adjust in testing. Named ones are sent to the core 
 | Send the screen: `request`, or `live` for the live view | `view` | `request` in the core. The app gives `live` after the setup of a new installation |
 | The most pictures a second in the live view, 1 to 30 | `live_rate` | 10 |
 | Stop the live view when the server confirms no picture, at least 10000 | `live_wait_ms` | 15000 |
+| The person's [lasting wishes](#lasting-wishes) | `instructions` | Empty |
 | Where it runs | | Nothing chosen in advance |
