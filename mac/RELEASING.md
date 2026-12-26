@@ -38,7 +38,7 @@ A release is these four files:
 file, says which one it is, and stops if `MAXIMUS_SIGN_IN_ADDRESS` is still set in the shell. See "The hosted Maximus" in [README.md](README.md).
 
 **The connection to a server** comes from the client library. Name its folder in `MAXIMUS_CLIENT`, as [README.md](README.md) says. A release
-without it is refused, because people could only practise with it. A trial copy is still made, and the script says what is missing.
+without it is refused, because it could do nothing for people. A trial copy is still made, and the script says what is missing.
 The library is linked into the program and has no file of its own to sign. If that ever changes, the script stops and names the new file.
 
 **Until the library is published, the GitHub workflow cannot make a release:** for a tag, its first job stops with that message. A release made on your own Mac works, with

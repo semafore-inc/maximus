@@ -5,33 +5,16 @@ import MaximusRustCore
 import MaximusSignIn
 import SwiftUI
 
+@testable import MaximusUI
+
 /// Pictures of Maximus's own windows. Each window draws itself into a bitmap, so the screen is never read.
-@MainActor public final class Snapshots {
+@MainActor final class Snapshots {
     private let folder: URL
     private var count = 0
-    private var lastKey = ""
-    private var timer: Timer?
 
-    public init(folder: URL) {
+    init(folder: URL) {
         self.folder = folder
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    }
-
-    // MARK: While the demo plays
-
-    public func watch(model: AppModel, practice: NSWindow, bar: NSWindow) {
-        var steady = 0
-        timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                let session = model.session
-                let key = "\(model.demo?.server.chapter?.id ?? "none")-\(session.bar.rawValue)\(session.reply.isEmpty ? "" : "-answered")"
-                steady = key == self.lastKey ? steady + 1 : 0
-                self.lastKey = key
-                guard steady == 3 else { return }
-                self.save([practice, bar].compactMap { $0.contentView.flatMap(Self.picture) }, as: key)
-            }
-        }
     }
 
     private static func picture(_ view: NSView) -> NSImage? {
@@ -42,37 +25,17 @@ import SwiftUI
         return image
     }
 
-    /// Stacks the bar above the window it talks about.
-    private func save(_ images: [NSImage], as name: String) {
-        guard !images.isEmpty else { return }
-        let width = images.map(\.size.width).max() ?? 0
-        let height = images.map(\.size.height).reduce(0, +) + CGFloat(images.count + 1) * 10
-        guard
-            let bitmap = NSBitmapImageRep(
-                bitmapDataPlanes: nil, pixelsWide: Int(width * 2), pixelsHigh: Int(height * 2), bitsPerSample: 8,
-                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
-        else { return }
-        bitmap.size = NSSize(width: width, height: height)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
-        NSColor(white: 0.62, alpha: 1).setFill()
-        NSRect(x: 0, y: 0, width: width, height: height).fill()
-        var y: CGFloat = 10
-        for image in images {
-            image.draw(at: NSPoint(x: (width - image.size.width) / 2, y: y), from: .zero, operation: .sourceOver, fraction: 1)
-            y += image.size.height + 10
-        }
-        NSGraphicsContext.restoreGraphicsState()
+    private func save(_ image: NSImage, as name: String) {
         count += 1
         let file = folder.appendingPathComponent(String(format: "%02d-%@.png", count, name))
-        try? bitmap.representation(using: .png, properties: [:])?.write(to: file)
+        try? image.representations.compactMap { $0 as? NSBitmapImageRep }.first?.representation(using: .png, properties: [:])?.write(to: file)
     }
 
     // MARK: Without showing anything
 
     /// Draws every window's states, in light and dark.
-    public func renderAll() {
-        for dark in [false, true] { drawings(dark).forEach { name, image in save([image], as: name + (dark ? "-dark" : "")) } }
+    func renderAll() {
+        for dark in [false, true] { drawings(dark).forEach { name, image in save(image, as: name + (dark ? "-dark" : "")) } }
     }
 
     private func drawings(_ dark: Bool) -> [(name: String, image: NSImage)] {
@@ -133,20 +96,47 @@ import SwiftUI
             model.pauseScreen(isPaused)
             return ("bar-\(name)", bar(model, dark))
         }
+        let firstTry = [("bar-not-finished", TextSize.standard), ("bar-not-finished-larger-text", .larger)].map { name, size in
+            let (model, link, _) = Self.pretendServer(size: size)
+            model.session.submit("Open the page about the garden party and put it into my calendar for Saturday at three")
+            Self.fail(link)
+            return (name, bar(model, dark))
+        }
+        let places: [(String, String, JSONValue?)] = [
+            ("this-mac", Destination.thisMac.name, nil), ("this-mac-hosted-model", Destination.thisMac.name, "models.example.com"),
+            ("server-hosted-model", "maximus.example.com", "models.example.com"),
+        ]
+        let onward = places.map { name, place, hosted in
+            let (model, link, _) = Self.pretendServer(isLive: true)
+            model.session.destination = place
+            link.onEvent?(.ready(.object(["v": 1, "epoch": 1, "live": true, "voice": false].merging(hosted.map { ["hosted": $0] } ?? [:]) { $1 })))
+            return ("bar-live-\(name)", bar(model, dark))
+        }
         let strip = [("bar-live-minimised", draw(SendingStrip(model: Self.pretendServer(isLive: true).model), nil, dark))]
         let larger = [("bar-review-larger-text", bar(Self.model(at: .review, in: "email", size: .larger), dark))]
-        let settings = [("settings", Self.model()), ("settings-this-computer", Self.pretendLive(core: RustCore())), ("settings-server", Self.pretendServer().model)].map { name, model in
+        let settings = [("settings", Self.model()), ("settings-this-computer", Self.pretendTryOut(core: RustCore())), ("settings-server", Self.pretendServer().model)].map { name, model in
             (name, draw(SettingsView(model: model), NSSize(width: 560, height: 1500), dark))
         }
         let accounts = Self.accounts.map { name, account, state in
             (name, draw(SettingsView(model: Self.pretendServer(account: account, state: state).model), NSSize(width: 560, height: 1750), dark))
         }
-        let practice = Self.practiceMoments.map { name, chapter, isReached in
-            let model = Self.model(in: chapter, until: isReached)
-            if chapter == nil { model.demo?.world.press("tab-Sign in") }
-            return ("practice-\(name)", draw(PracticeView(model: model), NSSize(width: 980, height: 700), dark))
+        let ownApps = Self.ownApps.map { name, app in
+            (name, draw(SettingsView(model: Self.pretendServer(ownApp: app, state: .resting).model), NSSize(width: 560, height: 1750), dark))
         }
-        return (bars + extra + connections + unheard + lives + strip + larger + settings + accounts + practice).compactMap { name, image in image.map { (name, $0) } }
+        let reminder = [("bar-key-runs-out", bar(Self.pretendServer(ownApp: .pretend(endsIn: 4)).model, dark))]
+        let gaps: [(String, Missing)] = [
+            ("server", .server), ("connection", .connection), ("screen", .permission(.screen, wasAllowed: false)),
+            ("screen-older-copy", .permission(.screen, wasAllowed: true)), ("microphone", .permission(.microphone, wasAllowed: false)),
+            ("clicking", .permission(.accessibility, wasAllowed: false)),
+        ]
+        let missing = gaps.map { name, missing in ("bar-missing-\(name)", bar(Self.lacking(missing), dark)) }
+        let listening = [
+            ("bar-listening-by-itself", bar(Self.listening(), dark)),
+            ("bar-listening-minimised", draw(SendingStrip(model: Self.listening()), nil, dark)),
+        ]
+        let overlay = [("drawings", draw(
+            OverlayView(session: Self.model(in: "drawings") { $0.drawings.count == 4 }.session).background(Color(nsColor: .windowBackgroundColor)), NSSize(width: 980, height: 600), dark))]
+        return (bars + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + reminder + missing + listening + overlay).compactMap { name, image in image.map { (name, $0) } }
     }
 
     static var accounts: [(name: String, account: Account, state: LinkState)] {
@@ -163,19 +153,25 @@ import SwiftUI
         ]
     }
 
+    static var ownApps: [(name: String, app: OwnApp)] {
+        let forgotten = OwnApp.pretend(endsIn: 20)
+        forgotten.forget()
+        return [
+            ("settings-own-app-last-key", forgotten),
+            ("settings-own-app-without-a-key", .pretend()), ("settings-own-app", .pretend(endsIn: 29)),
+            ("settings-own-app-runs-out", .pretend(endsIn: 4)),
+            ("settings-own-app-refused", .pretend(endsIn: 20, problem: "Semafore does not take the key for your app any more.")),
+        ]
+    }
+
     /// Each state, and a chapter that reaches it.
     static let moments: [(state: BarState, chapter: String?)] = [
         (.idle, nil), (.listening, "chart"), (.working, "chart"), (.paused, "takeover"), (.offline, "offline"),
         (.review, "email"), (.failed, nil),
     ]
 
-    static let practiceMoments: [(name: String, chapter: String?, isReached: @MainActor (Session) -> Bool)] = [
-        ("sign-in", nil, { _ in true }), ("drawings", "drawings", { $0.drawings.count == 4 }),
-        ("takeover", "takeover", { $0.bar == .paused }), ("email", "email", { $0.approval?.details.contains { $0.name == "To" } == true }),
-    ]
-
     static func model(at state: BarState, in chapter: String?, size: TextSize = .standard) -> AppModel {
-        guard state != .failed else { return pretendLive(core: FailedCore()) }
+        guard state != .failed else { return pretendTryOut(core: FailedCore()) }
         // A little later while it works, so that there is something to read.
         return model(size: size, in: chapter, laterMs: state == .listening || state == .working ? 500 : 0) { $0.bar == state }
     }
@@ -186,11 +182,8 @@ import SwiftUI
         var settings = AppSettings()
         settings.textSize = size
         let clock = ManualClock()
-        let model = AppModel(
-            store: MemorySettings(settings), permissions: FakePermissions([.accessibility: .refused]), clock: clock,
-            liveObstacle: "Practice only"
-        ) { _ in throw CocoaError(.featureUnsupported) }
-        if let chapter = Story.chapters.first(where: { $0.id == chapter }) { model.demo?.server.play(chapter) }
+        let (model, demo) = withStory(settings, clock: clock)
+        if let chapter = Story.chapters.first(where: { $0.id == chapter }) { demo.server.play(chapter) }
         for _ in 0..<6000 where !isReached(model.session) {
             clock.advance(by: 20)
             // Questions on the way to the one that is wanted.
@@ -200,38 +193,77 @@ import SwiftUI
         return model
     }
 
-    /// Looks as if the real computer was turned on. Behind it is another practice window, never the computer.
-    static func pretendLive(core: any Core) -> AppModel {
+    /// The app with the made-up computer and its scripted server, and everything that a request needs.
+    static func withStory(_ settings: AppSettings = AppSettings(), store: MemorySettings? = nil, clock: ManualClock) -> (model: AppModel, demo: Demo) {
+        var settings = settings
+        if settings.destination == .notChosen { settings.destination = .server(address: "maximus.example.com") }
+        let store = store ?? MemorySettings(settings), demo = Demo(clock: clock, settings: settings)
+        let model = AppModel(store: store, permissions: FakePermissions(.all()), clock: clock, canConnect: true, waitsForBar: false) { _ in
+            LiveComputer(session: demo.session, tryOut: nil, start: {}, end: {})
+        }
+        return (model, demo)
+    }
+
+    /// The app without a server, where each part can be tried by hand. Behind it is the made-up computer.
+    static func pretendTryOut(core: any Core) -> AppModel {
         let clock = ManualClock()
-        let model = AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, liveObstacle: nil) { _ in
+        return AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock) { _ in
             LiveComputer(session: Demo(clock: clock, core: core).session, tryOut: NothingTried(), start: {}, end: {})
         }
-        model.useThisComputer(true)
+    }
+
+    static func lacking(_ missing: Missing) -> AppModel {
+        let (model, _, _) = switch missing {
+        case .server: pretendServer(destination: .notChosen)
+        case .connection: pretendServer(canConnect: false)
+        case .permission(let permission, _): pretendServer(refused: [permission])
+        }
+        if case .permission(_, let wasAllowed) = missing { model.wasAllowed = { _ in wasAllowed } }
+        if missing == .permission(.microphone, wasAllowed: false) { model.toggleMicrophone() } else {
+            model.fieldText = "Open the garden page"
+            model.submitField()
+        }
+        return model
+    }
+
+    /// Nobody pressed anything.
+    static func listening() -> AppModel {
+        let (model, link, _) = pretendServer()
+        link.onEvent?(.ready(["v": 1, "epoch": 1]))
         return model
     }
 
     /// Looks as if it was connected to a server. The link in it reaches nothing.
-    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, state: LinkState = .connected, isLive: Bool = false) -> (model: AppModel, link: NoLink, clock: ManualClock) {
+    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, ownApp: OwnApp? = nil, state: LinkState = .connected, isLive: Bool = false,
+        destination: Destination = .server(address: "maximus.example.com"), canConnect: Bool = true, refused: [Permission] = []
+    ) -> (model: AppModel, link: NoLink, clock: ManualClock) {
         let clock = ManualClock(), link = NoLink()
         var settings = AppSettings()
-        settings.destination = account == nil ? .server(address: "maximus.example.com") : .semafore
+        settings.destination = account != nil ? .semafore : ownApp != nil ? .ownApp : destination
         settings.textSize = size
         (settings.finishedSetup, settings.askedLiveScreen, settings.liveScreen) = (true, true, isLive)
         let model = AppModel(
-            store: MemorySettings(settings), permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: true, account: account
+            store: MemorySettings(settings), permissions: FakePermissions(.all(but: refused)), clock: clock, canConnect: canConnect, account: account, ownApp: ownApp
         ) { wish in
             let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
             return LiveComputer(
                 session: Session(
                     core: core ?? RustCore(settings: wish.settings.core), screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer,
-                    input: computer, link: link, clock: clock, destination: wish.hosted == nil ? wish.server?.place.words ?? "nowhere" : Destination.semafore.name),
+                    input: computer, link: link, clock: clock, destination: wish.hosted == nil ? wish.server?.place.words ?? "nowhere" : wish.settings.destination.name),
                 tryOut: nil, start: {}, end: {})
         }
-        model.useThisComputer(true)
         link.onEvent?(.link(state))
         link.onEvent?(.connection(up: state == .connected))
         if isLive { link.onEvent?(.ready(["v": 1, "epoch": 1, "live": true])) }
         return (model, link, clock)
+    }
+
+    /// The server gives the first request up, as it does after some steps that did not work.
+    static func fail(_ link: NoLink) {
+        let task: [String: JSONValue] = ["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1]
+        link.onEvent?(.task(.object(task.merging(["state": "working", "title": "Working"]) { $1 })))
+        link.onEvent?(.say(.object(task.merging(["text": "It did not work. Please have a look."]) { $1 })))
+        link.onEvent?(.task(.object(task.merging(["state": "failed"]) { $1 })))
     }
 
     final class NoLink: ServerLink {

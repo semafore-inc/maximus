@@ -33,7 +33,7 @@ struct IntakeTests {
              "text": "\(text)", "target": {"label": "\(label)", "role": "text area"}}}}
             """
         #expect(frame.utf8.count <= Intake.messageBytes)
-        #expect(SemaforeWire.options.receiveQueue.messageBytes == Intake.messageBytes)
+        #expect(SemaforeWire.options(.platform).receiveQueue.messageBytes == Intake.messageBytes)
         guard case .event(let event) = try ServerFrame(parsing: Data(frame.utf8)).body,
             case .event(.message(_, let message)) = Intake.read(event)
         else { return #expect(Bool(false), "it was not read") }

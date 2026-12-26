@@ -1,4 +1,5 @@
 import Foundation
+import MaximusKit
 
 /// Where the server is, from what the person typed. It can only be made for an address that nobody can listen in on:
 /// one with encryption, or one on this computer.
@@ -59,7 +60,7 @@ public struct ServerPlace: Sendable, Hashable {
 
     /// How the bar and Settings call it.
     public var words: String {
-        isThisComputer ? "this Mac" : host.hasSuffix(":443") ? String(host.dropLast(4)) : host
+        isThisComputer ? Destination.thisMac.name : host.hasSuffix(":443") ? String(host.dropLast(4)) : host
     }
 
     /// Only names and numbers that can never mean another computer.

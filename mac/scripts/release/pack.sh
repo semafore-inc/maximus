@@ -114,7 +114,7 @@ finish_trial() {
   new build. To try Maximus while you change it, use scripts/make-app.sh --keep-permissions. RELEASING.md says how to make the image that people download.
 
 TEXT
-  has_connection "$work/Maximus.app" || echo "  It was built without MAXIMUS_CLIENT, so it cannot connect to a server and only has the practice window.
+  has_connection "$work/Maximus.app" || echo "  It was built without MAXIMUS_CLIENT, so it cannot connect to a server and does nothing for people.
 "
 }
 

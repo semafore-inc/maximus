@@ -183,6 +183,7 @@ import Testing
         let sources = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Sources").standardizedFileURL
         for (file, name) in [
             ("MaximusLink/Tokens.swift", "inc.semafore.maximus.server"), ("MaximusSignIn/KeychainKeys.swift", "inc.semafore.maximus.sign-in"),
+            ("MaximusSignIn/AppKeys.swift", "inc.semafore.maximus.app-key"),
         ] {
             #expect(try String(contentsOf: sources.appending(path: file), encoding: .utf8).contains("\"\(name)\""))
             #expect(Handover.ofApp.services.contains(name))

@@ -23,7 +23,7 @@ struct Handover {
     init(ofApp identifier: String) {
         self.init(
             folder: URL.applicationSupportDirectory.appending(path: "Maximus/Handover/\(identifier)"),
-            services: ["inc.semafore.maximus.server", "inc.semafore.maximus.sign-in"])
+            services: ["inc.semafore.maximus.server", "inc.semafore.maximus.sign-in", "inc.semafore.maximus.app-key"])
     }
 
     private struct Entry {

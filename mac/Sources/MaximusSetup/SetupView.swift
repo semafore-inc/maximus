@@ -14,7 +14,7 @@ extension SetupStep {
         case .server: "Where it runs"
         case .hiddenApps: "Hidden apps"
         case .view: "When it looks"
-        case .firstTask: "First task"
+        case .firstTask: "First request"
         }
     }
     var title: String {
@@ -28,7 +28,7 @@ extension SetupStep {
         case .server: "Where should Maximus run?"
         case .hiddenApps: "Which apps should it never see?"
         case .view: "When may Maximus see your screen?"
-        case .firstTask: "Your first task"
+        case .firstTask: "Your first request"
         }
     }
 }
