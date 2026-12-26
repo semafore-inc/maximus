@@ -171,6 +171,8 @@ Messages between the server and the device follow the [contract](../contract/REA
   field to go to.
 - **A step that led nowhere twice at the same place is not sent a third time.** The model has to choose another way, unless
   another step opened something in between or the person has spoken since.
+- **A click that changed nothing may aim anew.** If no picture shows a change 3 seconds after it, the same control may
+  be clicked at another place, four times in all. Never a button that may send something.
 - **If nothing works, the model looks at the request afresh, once.** That happens after four failed steps in a row, eight
   that did not fit, or if it insists on a step that led nowhere. It gets the request, a list of what failed and the newest
   picture, and is told to put right first what its steps changed and nobody asked for. This takes the place of the next
@@ -216,9 +218,13 @@ Messages between the server and the device follow the [contract](../contract/REA
   second one.
 - **Words without an open number start nothing.** The device would refuse what comes of them, for example when a sentence
   goes on after Stop. The server asks the person to say it again.
-- **A reply can come before `done`.** If every step ran and the screen changed, it is shown at once, while the check still
-  runs. If the check says no, the work goes on and the model corrects itself. That something was sent is said only after
-  the check. Single steps are checked only if one may not have run, or if the model wants to repeat it.
+- **The person need not wait for the check.** If every step ran and the screen changed, what was done is shown at once:
+  `I clicked "Save". I am checking whether that worked.` The reply of the model is a claim, so it comes after the check.
+  If that says no, the person hears it, and the work goes on. After a step that may have sent something, nothing is said
+  before the check. Single steps are checked only if one may not have run, or if the model wants to repeat it.
+- **The last check also sees apps that were left.** If a step opened another app, the check gets one more picture: what
+  the app before it showed last, for two apps at most. It is the only proof of what was done there. An app that was
+  changed by a click in the Dock or a shortcut is not noticed.
 - **`done` needs proof.** It is sent only after the person has finished, and only when a picture taken after the last
   step shows it. Pictures that were on their way before the step ended do not count. If no step ran, the check looks at
   the screen as it was and as it is now, and at what the person was told. If a step of that answer was not sent, or a

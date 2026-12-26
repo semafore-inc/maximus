@@ -23,6 +23,9 @@ from .seeing import Frame, Frames, PointerTrail
 from .tasks import Step
 from .traffic import Traffic
 
+#: Pictures of apps that were left, for the last check. Each one makes it slower.
+MAX_LEFT = 2
+
 
 @dataclass
 class Turn:
@@ -47,6 +50,7 @@ class Turn:
     dropped: int = 0
     faults: tuple[str, ...] = ()  # why lines were dropped
     lost: bool = False  # one of them was a step, and what follows may have needed it
+    noted: int = 0  # what it wrote down for itself
     ignored: bool = False
     ended: str | None = None
     reply: str = ""  # the text of the last line
@@ -54,6 +58,12 @@ class Turn:
     at: float = 0.0  # when the model was asked
     message: m.Requested | None = None  # what the next step sends, as the model says
     silent: bool = True  # nothing has come yet
+
+    @property
+    def is_empty(self) -> bool:
+        """Nothing in the answer could be used, not even a note, and it did not end either."""
+        used = self.inputs or self.shown or self.blocked or self.dropped or self.noted or self.ignored
+        return self.ended is None and not (used or self.late)
 
 
 class State(Announcer):
@@ -103,11 +113,12 @@ class State(Announcer):
         self._blind = 0  # times that a step was proposed again before a picture showed it
         self._go_on = False
         self._last_words = 0.0
-        self._told_early: m.Reply | None = None  # a reply that was shown before its check
+        self._told_early = False  # whether the person has heard what was done, before its check
         self._wanted_again: frozenset[str] = frozenset()  # steps that the model wants to repeat
         self._rest_until = 0.0  # when to ask again after a step that needs a moment
         self._worked: frozenset[str] = frozenset()  # steps after which some picture looked different
         self._asked_at = -1.0  # when the person was asked the last time because nothing worked
+        self._left_apps: tuple[int, ...] = ()  # pictures of apps as they were left for another one
         self._look_after: int | None = None
         self._look_until = 0.0
         self._nudge_at: float | None = None  # when to ask again about a request that is still unclear
@@ -291,6 +302,18 @@ class State(Announcer):
             s.id for s in self._mine() if s.status == "done" and self._shows_effect(s)
         }
 
+    def _note_left_app(self, step: Step) -> None:
+        """Another app was opened: keeps what the one before it showed last, as proof."""
+        earlier = [s for s in self._mine() if s.status == "done" and not s.action.draws and s.id != step.id]
+        if step.action.kind != "open_app" or step.status != "done" or not earlier:
+            return
+        # Steps of one answer are sent at once, so what the last one did shows only later.
+        at = step.sent if all(s.ended <= step.sent for s in earlier) else step.ended
+        left = self.frames.newest_by(at)
+        if left is not None:
+            self._left_apps = (*self._left_apps, left.number)[-MAX_LEFT:]
+            self._pin()
+
     def _not_shown(self) -> list[Step]:
         """Steps that ran or may have run, and that no picture shows yet."""
         mine = self._mine()
@@ -302,7 +325,7 @@ class State(Announcer):
         open_steps = {s.frame for s in mine if s.verdict is None}
         first = (self._that_ran(mine) or mine)[:1]
         began = {self.task.frame} if self.task is not None and self.task.frame is not None else set()
-        self.frames.keep_for_check(open_steps | began | {s.frame for s in first})
+        self.frames.keep_for_check(open_steps | began | {s.frame for s in first} | set(self._left_apps))
 
     @staticmethod
     def _that_ran(steps: list[Step]) -> list[Step]:

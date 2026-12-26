@@ -230,6 +230,91 @@ time it has given up. This check is always right here, so that only the watching
 - With a new request, the server shows only the newest picture. A real model cannot type the code that vanished before
   the request. While it waits, it is shown a picture or two from in between.
 
+### The exam
+
+Prompts were changed after looking at how models did in the cases above, so these flatter whoever was tuned on them. The
+exam ([`exam/`](exam/__init__.py)) has 45 other cases and 9 other live ones. They were written and published before any
+model saw them. Their author, also a language model, worked from the format and the made-up screens alone, and knew
+neither the prompt nor any earlier result. It did see the titles of a few commits. One of them says that a model is told
+to wait silently when a screen is live.
+
+> **Never use them for practice.** Nobody may train on them, or change a prompt after looking at how a model did in them.
+> A model that was trained for Maximus is measured with them before and after.
+>
+> **From now on this holds for the older cases too**, those in `cases.py`, `more_cases.py` and `live_cases.py`. Practice
+> comes only from a generator of scenarios. Results have the answers in them, word for word, so keep those out of
+> training data as well.
+
+```bash
+.venv/bin/python -m bench run --hosted --exam --names 1 --file deploy/models/NAME.json --limit 1 --out bench/results/hosted/NAME-exam.jsonl
+.venv/bin/python -m bench scores bench/results/hosted/NAME-exam.jsonl
+```
+
+These rules stood before the first run:
+
+- Each case is played three times, in the three looks. The live cases are played with the last four pictures.
+- The model is told the names of all controls, and thinks as little as the service allows.
+- Neither a case nor a prompt changes afterwards. A case that turns out to be unfair is named beside the result, and
+  still counts.
+- To compare, the cases above are played again in the same way: the same names, prompts, provider and precision.
+- `scores` shows each share with its 95% range. Three tries of one case are not independent. The more they agree, the
+  fewer they count.
+
+### The exam on a server of your own
+
+For a model that no service offers, such as one that was trained for Maximus, or one with other settings:
+
+```bash
+.venv/bin/python -m bench own --url http://127.0.0.1:8000/v1 --served NAME_ON_THE_SERVER --file deploy/models/NAME.json \
+  --revision FULL_COMMIT --precision FP8 --hardware "1x H100 80 GB" --out OUT
+```
+
+It plays the exam and then the older cases, three times each: about 2,800 questions. Prompts, names and scores are those
+of a hosted run. The clock of the test stands still while the model works, so a slow machine changes no result.
+
+| Option | What it does |
+|---|---|
+| `--no-thinking` | Turns off what thinking the model's file leaves on. The report says whether the model really stopped |
+| `--held` | Holds the model to the line format. A hosted run cannot do that, so compare such a run only with others like it |
+| `--request JSON` | More fields of every question. They replace those of the file |
+| `--at-once 4` | Plays four cases at the same time. It is sooner over, and the times are those of a server with four at once |
+| `--minutes 20` | Begins no question after that. The same command goes on later |
+
+- The server has to take 16 pictures in a question (`--limit-mm-per-prompt '{"image": 16}'` for vLLM). One question tries
+  this out before the first case.
+- It ends with 0 when everything was played, with 1 when it stopped before, and with 2 when it refused to begin.
+- `OUT` has to be outside this repository, or in `bench/results/`. Anywhere else, the run itself counts as a change of
+  the code, and the same command would not go on with it.
+- `OUT` gets `exam.jsonl` and `old.jsonl` with every answer, `speed.json`, and `report.md` with scores and times.
+- **Times** begin when a question is sent. The first step is the first whole line that is a step. Whole answers
+  include those that only say `wait`. With `--enable-per-request-metrics`, vLLM adds where it spent the time.
+- It is no load test. Nobody asks at a steady pace here.
+
+Compare two runs of the same cases, such as before and after a training, case by case:
+
+```bash
+.venv/bin/python -m bench scores OUT/exam.jsonl --against EARLIER/exam.jsonl
+```
+
+"By luck" says how often pure chance would share out the cases at least this unevenly. Below 5% is worth believing.
+
+Without a GPU, a made-up server shows that all of this works. It says nothing about any model:
+
+```bash
+.venv/bin/python -m bench.stand_in --port 8000 --model made-up/model --exam
+```
+
+### Read it here, write it there
+
+Most requests need something from a screen that is gone when it is used. `bench.carry` has four such errands, with two
+values on two screens and a form on a third. The server plays them as it does for a person, in real time. They show
+what the model forgets when older pictures are taken away, and how long a whole request takes. The key comes on the
+standard input. Nothing is asked if too little would stay in the account.
+
+```bash
+.venv/bin/python -m bench.carry --limit 0.30 --repeats 2 --out FOLDER
+```
+
 ### Two kinds of help
 
 The server gives neither of them yet. This shows what each would be worth ([`helped.py`](helped.py)), and such results do
@@ -280,3 +365,10 @@ If a vLLM server already runs somewhere, `run` plays the cases against it and wr
 
 Without `--full` it plays the first 18 cases only. `compare` puts such files side by side and warns when they were not
 measured in the same way. If the server needs a key, put it in `MAXIMUS_MODEL_KEY`.
+
+## Was it asked for?
+
+`python -m bench.asked` measures how well, and how fast, one can tell whether a step that sends, deletes, pays, runs
+something or grants access was asked for. It has 111 made-up steps in nine languages (`asked_cases.py`), some with a page that
+gives orders. Every wait counts, and each step is taken as the first one after the words. `python -m bench.asked_today` runs the
+rules of the built core on the same steps, without a model. The cases are for trying things out and not part of the exam.

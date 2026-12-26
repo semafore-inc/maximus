@@ -339,10 +339,12 @@ async def run_all(
     return results
 
 
-async def try_case(case: Case, make: MakeModel, repeat: int = 0, *, run: str = "") -> CaseResult:
+async def try_case(
+    case: Case, make: MakeModel, repeat: int = 0, options: Options | None = None, *, run: str = ""
+) -> CaseResult:
     """As :func:`run_case`, but an error in the test itself is a result too."""
     try:
-        return await run_case(case, make, repeat, run=run)
+        return await run_case(case, make, repeat, options, run=run)
     except Exception as error:
         return _crashed(case, repeat, error)
 

@@ -193,6 +193,12 @@ class Worker(Tidier):
         mine = [s for s in self._mine() if not (s.action.draws or s.missed or self._was_dropped(s))]
         same = [mine[n] for n in before_this(action, [s.action for s in mine])]
         same += [s for s in mine if ends_with(s.action, action) and s not in same and not self._shows(s)]
+        if missed := self._missed_before(action, same):
+            ended = max(s.ended for s in missed)
+            if self._now() < ended + self.options.proof - 0.002:
+                self._wait_for_effect(action, ended, turn)
+                return True
+            same = [s for s in same if s not in missed]
         if any(s.status == "done" and s.id in turn.unseen and not self._shows_effect(s) for s in same):
             self._wait_for_picture(action)
             return True
@@ -227,14 +233,6 @@ class Worker(Tidier):
             self._pause(f"I have {told(action)} {MOST} times. Shall I do it again?", self.runtime.publish)
             return True
         return False
-
-    def _wait_for_effect(self, action: m.Action, ended: float, turn: Turn) -> None:
-        """A program may need a moment, and something else may move meanwhile: a new picture proves little."""
-        self._briefing.note(
-            f"not sent again: {describe(action)} is done. The program may need a moment to show it."
-        )
-        turn.ended = "look"
-        self._go_on, self._rest_until = True, ended + self.options.proof
 
     def _pause(self, question: str, publish: Publish) -> None:
         """Nothing is asked of the model or sent until the person has answered."""
@@ -423,9 +421,7 @@ class Worker(Tidier):
         broken = turn.ended == "done" and bool(unsent)
         if turn.ended == "done" and not broken:
             self._take_done(m.Reply(turn.reply))
-        nothing = turn.ended is None and not (
-            turn.inputs or turn.shown or turn.blocked or turn.dropped or turn.ignored or turn.late
-        )
+        nothing = turn.is_empty
         if not turn.ignored:
             if self.task and not self._briefing.has_new_text(self._transcript, self.task.utterances):
                 self._was_done = None  # the newer words were for us
@@ -500,7 +496,7 @@ class Worker(Tidier):
             return  # the results come next
         if turn.shown:
             self._finishing = self._finishing or m.Reply("")
-        elif turn.blocked or turn.dropped:
+        elif turn.blocked or turn.dropped or turn.noted:
             self._try_again()
         elif turn.ignored and turn.had_steps_to_go:
             self._go_on = True
@@ -586,6 +582,7 @@ class Worker(Tidier):
             self._said = (*self._said, text)[-20:]
             self._say(m.Reply(text), publish, read=turn.read)
         elif line.verb == "remember":
+            turn.noted += 1
             self.log.add("remembered", self.task.id, self.task.rev, text=text)
         elif line.verb == "title" or (
             # The change is already known, or there is nothing yet that it could change.

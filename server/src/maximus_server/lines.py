@@ -71,7 +71,8 @@ def _number(token: str, low: int = 0, high: int = 1000) -> int:
     return value
 
 
-def _string(token: str) -> str:
+def _string(token: str, *, spaces: bool = False) -> str:
+    """The text in quotes. One of only ``spaces`` is something to type, but nothing to say."""
     if len(token) < 2 or token[0] != '"':
         raise BadLine("bad_text")
     try:
@@ -79,7 +80,7 @@ def _string(token: str) -> str:
         value.encode("utf-8")
     except ValueError:
         raise BadLine("bad_text") from None
-    if not value.strip():
+    if not value.strip() and not (spaces and value and set(value) == {" "}):
         raise BadLine("bad_text")
     if len(json.dumps(value)) > MAX_TEXT_JSON_BYTES or len(value) > MAX_TEXT_JSON_BYTES // 3:
         raise BadLine("too_long")
@@ -127,7 +128,7 @@ def _scroll(f: list[str]) -> Action:
 
 def _type(f: list[str]) -> Action:
     _need(f, 3)
-    return Action("type", text=_string(f[2]), target=_target(f[0], f[1]))
+    return Action("type", text=_string(f[2], spaces=True), target=_target(f[0], f[1]))
 
 
 def _key(f: list[str]) -> Action:
@@ -229,6 +230,11 @@ _LABEL_AND_MORE = re.compile(
     rf"(?:click|double|right|drag|open)\s[^\"]*{_STRING.pattern}"
     rf"(?=(?:{'|'.join((*_ACTIONS, *_WORDS, 'message'))})(?:\s|$))"
 )
+#: Only before a step that says where: "wait" or "key enter" can be the middle of a text with quotes in it.
+_TEXT_AND_MORE = re.compile(
+    rf"(?:type\s[^\"]*{_STRING.pattern}|remember|say|title)\s+{_STRING.pattern}"
+    r"(?=(?:click|double|right|drag|scroll|type|open)\s)"
+)
 
 
 def _split(line: str) -> list[str]:
@@ -247,11 +253,11 @@ def _split(line: str) -> list[str]:
 
 
 def apart(line: str) -> list[str]:
-    """Two whole steps on one line, where only the line break after a LABEL is missing.
+    """Two whole steps on one line, where only the line break between them is missing.
 
-    Never after another text. There, a quote and a word can be the middle of what is to be typed.
+    After another text than a LABEL, a quote and a word can be the middle of what is to be typed.
     """
-    found = _LABEL_AND_MORE.match(line)
+    found = _LABEL_AND_MORE.match(line) or _TEXT_AND_MORE.match(line)
     if found is None:
         return [line]
     parts = [line[: found.end()], *apart(line[found.end() :])]
@@ -269,6 +275,8 @@ def parse_line(line: str) -> Line:
     if verb not in _ACTIONS and verb not in _WORDS and verb != "message":
         raise BadLine("unknown_verb")
     fields = _split(line)[1:]
+    if verb in ("double", "right") and fields[:1] == ["click"]:
+        fields = fields[1:]  # the notes of the server say "double click", and models copy that
     if verb == "message":
         _need(fields, 2)
         return Line(verb, message=Requested(_string(fields[0]), _string(fields[1])))

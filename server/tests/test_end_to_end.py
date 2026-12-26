@@ -153,7 +153,7 @@ def test_an_action_starts_before_the_sentence_ends_and_a_correction_changes_cour
     second = next(i for i, (_, t, x) in enumerate(d.events) if t == m.ACTION and x["rev"] == 2)
     assert raised < second
     assert d.of(m.TASK)[-1]["state"] == "done"
-    assert d.of(m.SAY)[0]["text"] == "It is a bar chart now."
+    assert d.of(m.SAY)[-1]["text"] == "It is a bar chart now."
 
 
 def test_detail_keeps_the_same_rev_and_work():
