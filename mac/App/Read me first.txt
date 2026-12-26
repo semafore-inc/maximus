@@ -8,8 +8,9 @@ our own page and you trust us.
 
 1. Drag Maximus onto the Applications folder in this window.
 
-2. Open Maximus from your Applications folder. macOS says that it did not open
-   it. Click "Done". Do not click "Move to Trash".
+2. Open Maximus from your Applications folder. macOS warns you and does not open
+   it. Close the warning. The button for that is "Done", "OK" or "Cancel",
+   depending on your version of macOS. Do not click "Move to Trash".
 
 3. Open System Settings and click "Privacy & Security". Scroll down to
    "Security". Next to the line about Maximus, click "Open Anyway". The button is

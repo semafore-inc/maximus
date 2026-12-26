@@ -82,6 +82,14 @@ class UpdateTest(RealTest):
         self.feed.write_text(self.feed.read_text().replace("1.1.0</title>", "9.9.9</title>"))
         self.assert_refused("sign")
 
+    def test_a_list_without_our_signature_is_refused_after_weeks_too(self):
+        """Sparkle would otherwise take it 20 days after the first one, and only look at the image from then on."""
+        run("defaults", "write", self.name, "SUInitialFailedFeedSigningValidationDate", "-date", "2020-01-01 00:00:00 +0000", check=True)
+        self.addCleanup(run, "defaults", "delete", self.name, "SUInitialFailedFeedSigningValidationDate")
+        self.feed.write_text(re.sub(r"(?s)<!-- sparkle-signatures:.*?-->\s*", "", self.feed.read_text()))
+        self.assert_refused("sign")
+        self.assertNotIn("found 1.1.0", self.log())
+
     def signed_with(self, keys):
         """Signs the image and the list again, as somebody could who has these keys and may publish."""
         key = (keys / KEYS[2]).read_text()

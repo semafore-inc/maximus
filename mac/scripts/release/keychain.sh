@@ -1,4 +1,4 @@
-# Part of release.sh. A keychain that exists only while the release is made.
+# Part of release.sh and make-app.sh. A keychain that exists only while an app is signed.
 #
 # Everybody on a computer can read the arguments of every program. So passwords go to "security" through standard input,
 # and "printf" is part of the shell and no program of its own.
@@ -21,7 +21,7 @@ open_keychain() {
   printf '%s' "$signing_p12" | base64 -D > "$work/signing.p12" || fail "MAXIMUS_SIGNING_P12 is not base64"
   printf 'import %s -k %s -f pkcs12 -P %s -T /usr/bin/codesign\n' \
     "$(quoted "$work/signing.p12")" "$(quoted "$keychain")" "$(quoted "$signing_password")" \
-    | at_home security -i > /dev/null || fail "the certificate could not be opened. Check its password"
+    | at_home security -i > /dev/null || fail "the certificate could not be opened. ${certificate_hint:-Check its password}"
   rm "$work/signing.p12"
   # Lets codesign use the key without a question on the screen.
   printf 'set-key-partition-list -S apple-tool:,apple: -s -k %s %s\n' "$keychain_password" "$(quoted "$keychain")" \
@@ -29,9 +29,6 @@ open_keychain() {
   at_home security list-keychains -d user -s "$keychain"
 
   identity="$(at_home security find-identity -p codesigning "$keychain" | sed -n 's/^.*) \([0-9A-F]\{40\}\) ".*$/\1/p' | sort -u)"
-  # With another certificate, every copy that people have would lose its permissions.
-  [ "$identity" = "$release_certificate" ] \
-    || fail "MAXIMUS_SIGNING_P12 must hold the certificate that App/ReleaseKeys.plist names, and no other"
 }
 
 close_keychain() {

@@ -1,5 +1,7 @@
-# Part of release.sh. Gives the app its name and its signature.
+# Part of release.sh and make-app.sh. Gives the app its name and its signature.
 
+# macOS ties the permissions to this name and to the certificate. Changing either one loses them.
+identifier="inc.semafore.maximus"
 updater="Contents/Frameworks/Sparkle.framework"
 
 # The client library is part of the program itself, and its name stays in there. This only reads the program: running it
@@ -62,14 +64,17 @@ $found"
 
 prepare_release() { # <app>
   info="$1/Contents/Info.plist"
-  # macOS ties the permissions to this name and to the certificate. Changing either one loses them.
   case "$(plutil -extract MaximusSignInAddress raw "$info")" in
-    '' | https://*) ;;
+    '') echo "This release offers no hosted Maximus, because MaximusSignInAddress in App/Info.plist is empty." ;;
+    https://*) echo "This release signs in at $(plutil -extract MaximusSignInAddress raw "$info")" ;;
     *) fail "the address of the sign-in service must be encrypted. Only a copy for your own Mac may use one on this Mac" ;;
   esac
-  plutil -replace CFBundleIdentifier -string inc.semafore.maximus "$info"
+  plutil -replace CFBundleIdentifier -string "$identifier" "$info"
   plutil -replace SUFeedURL -string "$repository/releases/latest/download/appcast.xml" "$info"
   plutil -replace SUPublicEDKey -string "$release_update_key" "$info"
+  plutil -replace MaximusCommit -string "$commit" "$info"
+  # Without this, Sparkle would take a list without our signature 20 days after it saw the first one.
+  plutil -replace SUSignedFeedFailureExpirationInterval -integer 0 "$info"
   for key in SUEnableAutomaticChecks SUVerifyUpdateBeforeExtraction SURequireSignedFeed SURequireFeedBundleIdentifier; do
     plutil -replace "$key" -bool true "$info"
   done
@@ -81,9 +86,9 @@ prepare_release() { # <app>
   done
 }
 
-check_signature() { # <app>
+check_signature() { # <app> <identifier> <certificate>
   codesign --verify --strict --deep "$1"
   requirement="$(codesign -d -r- "$1" 2>/dev/null | sed -n 's/^.*designated => //p')"
-  wanted="identifier \"inc.semafore.maximus\" and certificate leaf = H\"$(printf '%s' "$release_certificate" | tr A-F a-f)\""
+  wanted="identifier \"$2\" and certificate leaf = H\"$(printf '%s' "$3" | tr A-F a-f)\""
   [ "$requirement" = "$wanted" ] || fail "with this signature, an update would lose the permissions that people gave: $requirement"
 }

@@ -153,7 +153,7 @@ import Testing
     private struct NoKeychains: Keychains {
         func quietly<Result>(_ work: () -> Result) -> Result { work() }
         func make(_ file: URL) -> SecKeychain? { nil }
-        func open(_ file: URL) -> SecKeychain? { nil }
+        func openUnlocked(_ file: URL) -> SecKeychain? { nil }
         func delete(_ file: URL) { try? FileManager.default.removeItem(at: file) }
     }
     private let folder = FileManager.default.temporaryDirectory.appending(path: "handover-\(UUID().uuidString)")
@@ -163,14 +163,19 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appending(path: "Handover.keychain-db")
         try Data("nonsense".utf8).write(to: file)
-        #expect(Handover(file: file, services: ["example.nobody"]).take(with: NoKeychains()) == 0)
+        #expect(Handover(folder: folder, services: ["example.nobody"]).take(with: NoKeychains()) == 0)
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
     @Test func withNothingSavedNothingIsMade() {
-        let file = folder.appending(path: "Handover.keychain-db")
-        #expect(Handover(file: file, services: []).give(with: NoKeychains()) == 0)
+        #expect(Handover(folder: folder, services: []).give(with: NoKeychains()) == 0)
         #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    @Test func aTrialCopyNeverTouchesTheFilesOfTheReleasedApp() {
+        let folders = ["inc.semafore.maximus", "inc.semafore.maximus.dev"].map { Handover(ofApp: $0).folder.path }
+        #expect(!folders[0].hasPrefix(folders[1] + "/") && !folders[1].hasPrefix(folders[0] + "/") && folders[0] != folders[1])
+        for folder in folders { #expect(folder.contains("/Application Support/Maximus/")) }
     }
 
     /// A name that is missing here would cost the person a sign-in with every update.

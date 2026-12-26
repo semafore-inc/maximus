@@ -15,6 +15,7 @@ from pathlib import Path
 MAC = Path(__file__).resolve().parents[2]
 VERSION = (MAC / "VERSION").read_text().strip()
 CERTIFICATE = "A" * 40
+COMMIT = "c" * 40
 UPDATE_KEY = "cHVibGljLWtleQ=="
 SECRETS = {
     "MAXIMUS_SIGNING_P12": "UDEyLVNFQ1JFVC1DRVJUSUZJQ0FURQ==",
@@ -39,7 +40,12 @@ if me in ("cargo", "rustup", "rustc"):
     sys.exit(1)
 if (folder / f"fail-{me}-{args[0] if args else ''}").exists():
     print("made-up failure", file=sys.stderr); sys.exit(1)
-if me == "security" and args[0] == "find-identity":
+if me == "git":
+    if "status" in args: print((folder / "changes").read_text(), end="")
+    elif "fetch" in args: sys.exit(1 if (folder / "offline").exists() else 0)
+    elif "rev-parse" in args: print((folder / "commit").read_text())
+    elif "merge-base" in args: sys.exit(0 if (folder / "on-main").exists() else 1)
+elif me == "security" and args[0] == "find-identity":
     print('  1) ' + (folder / "certificate").read_text() + ' "Made up" (CSSMERR_TP_NOT_TRUSTED)\n     1 identities found')
 elif me == "codesign" and "-r-" in args:
     print('designated => ' + (folder / "requirement").read_text())
@@ -67,12 +73,15 @@ class ReleaseTest(unittest.TestCase):
         self.tools, self.out, self.temporary = (self.folder / n for n in ("tools", "out", "tmp"))
         for folder in (self.tools, self.out, self.temporary):
             folder.mkdir()
-        for name in ("security", "codesign", "xcrun", "swift", "hdiutil", "generate_appcast", "sign_update", "spctl", "cargo", "rustup", "rustc"):
+        for name in ("security", "codesign", "xcrun", "swift", "hdiutil", "generate_appcast", "sign_update", "spctl", "cargo", "rustup", "rustc", "git"):
             (self.tools / name).write_text(STAND_IN)
             (self.tools / name).chmod(0o755)
         (self.tools / "certificate").write_text(CERTIFICATE)
         (self.tools / "public").write_text(UPDATE_KEY)
         (self.tools / "requirement").write_text(f'identifier "inc.semafore.maximus" and certificate leaf = H"{CERTIFICATE.lower()}"')
+        (self.tools / "changes").write_text("")
+        (self.tools / "commit").write_text(COMMIT)
+        (self.tools / "on-main").touch()
         self.keys = self.folder / "ReleaseKeys.plist"
         self.keys.write_bytes(plistlib.dumps({"CertificateSHA1": CERTIFICATE, "UpdatePublicKey": UPDATE_KEY}))
         self.app = self.out / "Maximus.app"
@@ -86,7 +95,7 @@ class ReleaseTest(unittest.TestCase):
         with open(self.app / PARTS[0], "ab") as program:
             program.write(b"\0" + CONNECTION + b"\0")
         info = plistlib.loads((MAC / "App/Info.plist").read_bytes())
-        info.update(CFBundleShortVersionString=VERSION, CFBundleVersion=VERSION)
+        info.update(CFBundleShortVersionString=VERSION, CFBundleVersion=VERSION, MaximusCommit=COMMIT)
         (self.app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
 
     def finish(self, secrets=(), command="finish", **more):
@@ -140,7 +149,7 @@ class ReleaseTest(unittest.TestCase):
 
     def test_a_release_needs_nothing_from_apple(self):
         self.assertEqual(self.finish(SECRETS), 0, self.said)
-        self.assertEqual({c["tool"] for c in self.calls()}, {"codesign", "security", "swift", "hdiutil", "generate_appcast"})
+        self.assertEqual({c["tool"] for c in self.calls()}, {"git", "codesign", "security", "swift", "hdiutil", "generate_appcast"})
         for file in [MAC / "scripts/release.sh", *(MAC / "scripts/release").iterdir(), MAC.parent / ".github/workflows/release.yml"]:
             for word in ("notarytool", "stapler", "Developer ID", "MAXIMUS_NOTARY", "MAXIMUS_CERTIFICATE"):
                 self.assertNotIn(word, file.read_text(), file.name)
@@ -158,6 +167,8 @@ class ReleaseTest(unittest.TestCase):
             self.assertIs(info[key], True, key)
         for key in ("SUAllowsAutomaticUpdates", "SUAllowsPackageUpdates", "SUEnableSystemProfiling", "SUAllowsKeyRotationBeforeExtraction"):
             self.assertIs(info[key], False, key)
+        self.assertEqual(info["SUSignedFeedFailureExpirationInterval"], 0, "a list without our signature is never good, however often it comes")
+        self.assertEqual(info["MaximusCommit"], COMMIT, "everybody can see what it was made from")
 
     def test_from_the_inside_out_and_hardened(self):
         """Without the hardened runtime, any program could put its code into Maximus and use its permissions."""
@@ -204,7 +215,7 @@ class ReleaseTest(unittest.TestCase):
         self.keys.write_bytes(plistlib.dumps({"CertificateSHA1": "", "UpdatePublicKey": ""}))
         self.assertNotEqual(self.finish(SECRETS), 0)
         self.assertIn("keys.sh make", self.said)
-        self.assertEqual(self.calls(), [])
+        self.assertEqual({c["tool"] for c in self.calls()}, {"git"}, "before a key is used")
 
     def test_no_secret_is_ever_visible(self):
         self.assertEqual(self.finish(SECRETS), 0, self.said)
@@ -223,8 +234,33 @@ class ReleaseTest(unittest.TestCase):
         for command in ("build", "all"):
             with self.subTest(command):
                 self.assertNotEqual(self.finish(SECRETS, command=command), 0)
+                self.assertIn("Put them away", self.said)
+                self.assertEqual(self.calls(), [])
+                self.assertNotEqual(self.finish(command=command), 0)
                 self.assertTrue([c for c in self.calls() if c["tool"] in ("cargo", "rustup", "rustc")], self.said)
-                self.assertEqual([c for c in self.calls() if c["environment"]], [])
+                (self.tools / "calls.jsonl").unlink()
+
+    def test_only_a_clean_commit_of_main_becomes_a_release(self):
+        def dirty(): (self.tools / "changes").write_text(" M mac/App/Info.plist\n")
+        def elsewhere(): (self.tools / "on-main").unlink()
+        def older(): (self.tools / "commit").write_text("d" * 40)
+        def offline(): (self.tools / "offline").touch()
+        for spoil, words in ((dirty, "not in a commit"), (elsewhere, "is not on the branch main"), (older, "built from " + COMMIT), (offline, "GitHub does not say")):
+            with self.subTest(words):
+                self.setUp()
+                spoil()
+                self.assertNotEqual(self.finish(SECRETS), 0)
+                self.assertIn(words, self.said)
+                self.assertEqual(self.results(), [])
+                self.assertEqual({c["tool"] for c in self.calls()}, {"git"}, "before a key is used")
+                self.assertEqual(self.finish(), 0, "a trial copy may have changes: " + self.said)
+
+    def test_a_build_with_changes_says_so_and_never_becomes_a_release(self):
+        info = plistlib.loads((self.app / "Contents/Info.plist").read_bytes())
+        del info["MaximusCommit"]
+        (self.app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+        self.assertNotEqual(self.finish(SECRETS), 0)
+        self.assertIn("built from changes that are in no commit", self.said)
 
     def test_everybody_on_the_mac_can_open_it(self):
         (self.app / "Contents/MacOS/Maximus").chmod(0o700)
@@ -258,10 +294,15 @@ class ReleaseTest(unittest.TestCase):
                 self.assertIn("MAXIMUS_SIGN_IN_ADDRESS must be like", self.said)
                 self.assertEqual(self.results(), [])
 
-    def test_a_release_never_signs_in_without_encryption(self):
-        self.assertNotEqual(self.finish(SECRETS, MAXIMUS_SIGN_IN_ADDRESS="http://127.0.0.1:8770"), 0)
-        self.assertIn("encrypted", self.said)
-        self.assertEqual(self.results(), [])
+    def test_a_forgotten_sign_in_address_never_gets_into_a_release(self):
+        for left in ("http://127.0.0.1:8770", "https://sign-in.example.com"):
+            with self.subTest(left):
+                self.assertNotEqual(self.finish(SECRETS, MAXIMUS_SIGN_IN_ADDRESS=left), 0)
+                self.assertIn(f"MAXIMUS_SIGN_IN_ADDRESS is set to {left}", self.said)
+                self.assertEqual(self.results(), [])
+                self.assertEqual(self.calls(), [], "before a key is used")
+        self.assertEqual(self.finish(SECRETS), 0, self.said)
+        self.assertIn("offers no hosted Maximus", self.said)
 
     def test_the_temporary_keychain_goes_away_after_a_failure_too(self):
         (self.tools / "requirement").write_text('cdhash H"0000"')
@@ -285,7 +326,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("built without a connection to a server", self.said)
         self.assertIn("MAXIMUS_CLIENT", self.said, "it says what to do")
         self.assertEqual(self.results(), [])
-        self.assertEqual(self.calls(), [], "before a key is used")
+        self.assertEqual({c["tool"] for c in self.calls()}, {"git"}, "before a key is used")
 
     def test_a_trial_copy_without_a_connection_says_so(self):
         self.without_connection()

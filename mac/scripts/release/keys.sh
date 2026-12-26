@@ -17,6 +17,8 @@ fail() {
   exit 1
 }
 
+. "$here/scripts/release/certificate.sh"
+
 # Nothing half made may stay, least of all a private key without a password.
 folder=""
 clean_up() {
@@ -39,7 +41,7 @@ make_keys() { # <new folder>
   fi
 
   old=""
-  if [ -z "$certificate" ]; then make_certificate; else old="signing.p12 and signing-password.txt"; fi
+  if [ -z "$certificate" ]; then make_certificate "$folder" "Maximus release signing"; else old="signing.p12 and signing-password.txt"; fi
   if [ -z "$update" ]; then make_update_key; else old="update-key.txt"; fi
 
   sed -e "s|<key>CertificateSHA1</key><string></string>|<key>CertificateSHA1</key><string>$certificate</string>|" \
@@ -56,35 +58,12 @@ make_keys() { # <new folder>
   [ -z "$old" ] || echo "The other key stays the same. Copy $old from the old folder into this one."
   cat <<TEXT
 
-  1. Copy this folder to a place that only you can open and that this Mac cannot lose, such as an encrypted USB stick.
-     Nobody can make these keys again.
+  1. Keep it on two encrypted USB sticks, in two places that only you can open. Nobody can make these keys again.
   2. Commit App/ReleaseKeys.plist. It holds only the public halves.
   3. To release on GitHub: scripts/release/keys.sh github "$made"
+  4. If a copy is on this Mac, delete it. Building runs code from others, which could read it.
+     To release from this Mac, connect a stick only for scripts/release.sh finish.
 TEXT
-}
-
-make_certificate() {
-  # The LibreSSL of macOS, because "security" cannot open what newer ones write.
-  openssl=/usr/bin/openssl
-  cat > "$folder/certificate.cnf" <<'CONFIG'
-[req]
-distinguished_name = name
-x509_extensions = use
-prompt = no
-[name]
-CN = Maximus release signing (not from Apple)
-[use]
-basicConstraints = critical, CA:false
-keyUsage = critical, digitalSignature
-extendedKeyUsage = critical, codeSigning
-CONFIG
-  "$openssl" rand -hex 32 > "$folder/signing-password.txt"
-  "$openssl" req -x509 -newkey rsa:3072 -sha256 -nodes -days 10950 -config "$folder/certificate.cnf" \
-    -keyout "$folder/signing.key" -out "$folder/signing.pem" 2> /dev/null || fail "the certificate could not be made"
-  "$openssl" pkcs12 -export -inkey "$folder/signing.key" -in "$folder/signing.pem" -name "Maximus release signing" \
-    -passout "file:$folder/signing-password.txt" -out "$folder/signing.p12" || fail "the certificate could not be packed"
-  certificate="$("$openssl" x509 -in "$folder/signing.pem" -outform der | shasum -a 1 | cut -c 1-40 | tr a-f A-F)"
-  rm "$folder/signing.key" "$folder/signing.pem" "$folder/certificate.cnf"
 }
 
 make_update_key() {

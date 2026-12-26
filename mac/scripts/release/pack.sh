@@ -5,7 +5,7 @@ clean_up() {
   rm -rf "$work"
 }
 
-# Moves the keys out of the environment, so that no program started from here inherits them.
+# Moves the keys out of the environment, so that no program started after this inherits them.
 take_keys() {
   # A name that was in the environment already would be handed on with its new value.
   unset signing_p12 signing_password update_key release_certificate release_update_key
@@ -68,6 +68,11 @@ finish() {
   if [ "$given" = 0 ] && [ "${MAXIMUS_REQUIRE_SIGNED:-}" = 1 ]; then fail "a release must be signed, and there are no keys"; fi
   check_parts "$app"
   if [ "$given" -gt 0 ]; then
+    if [ -n "${MAXIMUS_SIGN_IN_ADDRESS:-}" ]; then
+      fail "MAXIMUS_SIGN_IN_ADDRESS is set to $MAXIMUS_SIGN_IN_ADDRESS. A release takes the address only from App/Info.plist, where everybody can read it. Run: unset MAXIMUS_SIGN_IN_ADDRESS"
+    fi
+    check_source
+    check_built_source
     read_public_keys
     has_connection "$app" || fail "$no_connection"
   fi
@@ -91,6 +96,7 @@ finish() {
     mv -f "$work/$file" "$out/"
   done
   echo "Made $out/$name"
+  [ "$given" = 0 ] || echo "The tag belongs on its commit: git tag v$version $commit"
 }
 
 add_checksum() { (cd "$work" && shasum -a 256 "$name" > "$name.sha256"); }
@@ -105,7 +111,7 @@ finish_trial() {
 
   *** THIS IS A TRIAL COPY, MADE WITHOUT OUR KEYS ***
   It is for your own Mac, not for sharing. It never updates itself, and macOS asks for its permissions again after every
-  new build. RELEASING.md says how to make the image that people download.
+  new build. To try Maximus while you change it, use scripts/make-app.sh --keep-permissions. RELEASING.md says how to make the image that people download.
 
 TEXT
   has_connection "$work/Maximus.app" || echo "  It was built without MAXIMUS_CLIENT, so it cannot connect to a server and only has the practice window.
@@ -118,10 +124,13 @@ finish_release() {
   # An app with the wrong public key could never be updated again.
   [ "$belongs" = "$release_update_key" ] || fail "MAXIMUS_UPDATE_KEY does not belong to the key that App/ReleaseKeys.plist names"
   open_keychain
+  # With another certificate, every copy that people have would lose its permissions.
+  [ "$identity" = "$release_certificate" ] \
+    || fail "MAXIMUS_SIGNING_P12 must hold the certificate that App/ReleaseKeys.plist names, and no other"
   prepare_release "$work/Maximus.app"
   # No time stamp from Apple: the certificate is not from Apple, and it does not run out for 30 years.
   sign_parts "$work/Maximus.app" --sign "$identity" --keychain "$keychain" --timestamp=none
-  check_signature "$work/Maximus.app"
+  check_signature "$work/Maximus.app" "$identifier" "$release_certificate"
   make_image "$work/Maximus.app" "$work/$name"
   add_checksum
   make_feed "$work/$name"

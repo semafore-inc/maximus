@@ -13,7 +13,7 @@ import Security
             exit(3)
         }
         let service = words[2]
-        let handover = Handover(file: URL(fileURLWithPath: words[3]), services: [service])
+        let handover = Handover(folder: URL(fileURLWithPath: words[3]), services: [service])
         func entry(_ account: String) -> [String: Any] {
             [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
         }
@@ -26,6 +26,8 @@ import Security
                 ]) { $1 }
                 print(SecItemAdd(new as CFDictionary, nil))
             }
+        case "delete":
+            for account in words[4...] { print(SecItemDelete(entry(account) as CFDictionary)) }
         case "give": print(handover.give())
         case "take": print(handover.take())
         default:

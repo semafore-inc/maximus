@@ -197,6 +197,47 @@ esac
                     self.assertIn("No key was sent", done.stderr)
                     self.assertNotIn("secret set", arguments)
 
+    def test_a_release_comes_from_main_and_from_the_build_of_that_commit(self):
+        out, _ = self.built("1.3.0")
+        extra = self.mac / "App/new.txt"
+        extra.write_text("not in a commit")
+        self.addCleanup(extra.unlink, missing_ok=True)
+        self.assertIn("not in a commit", self.finish(out).stderr)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "not pushed")
+        self.assertIn("is not on the branch main", self.finish(out).stderr)
+        self.publish()
+        self.assertIn("the app was built from", self.finish(out).stderr)
+        out, done = self.release("1.3.0")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(f"git tag v1.3.0 {self.git('rev-parse', 'HEAD')}", done.stdout)
+        self.git("tag", "v1.3.0", "HEAD~1")
+        self.assertIn("the tag v1.3.0 is on", self.finish(out).stderr)
+
+    def test_changes_that_git_was_told_to_hide_are_found(self):
+        out, _ = self.built("1.5.0")
+        secret = self.mac / "Sources/hidden.swift"
+        secret.parent.mkdir(exist_ok=True)
+        secret.write_text("")
+        self.addCleanup(secret.unlink)
+        exclude = self.mac.parent / ".git/info/exclude"
+        before = exclude.read_text()
+        exclude.write_text("hidden.swift\n")
+        self.assertIn("hidden.swift", self.finish(out).stderr)
+        exclude.write_text(before + "Sources/\n")
+        self.git("update-index", "--skip-worktree", "mac/App/Info.plist")
+        self.addCleanup(self.git, "update-index", "--no-skip-worktree", "mac/App/Info.plist")
+        self.assertIn("S mac/App/Info.plist", self.finish(out).stderr)
+
+    def test_a_release_never_signs_in_without_encryption(self):
+        plist = self.mac / "App/Info.plist"
+        before = plist.read_bytes()
+        self.addCleanup(plist.write_bytes, before)
+        plist.write_bytes(plistlib.dumps({**plistlib.loads(before), "MaximusSignInAddress": "http://127.0.0.1:8770"}))
+        _, done = self.release("1.4.0")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("must be encrypted", done.stderr)
+
     def test_a_release_with_other_keys_is_refused(self):
         public = self.mac / "App/ReleaseKeys.plist"
         before = public.read_text()

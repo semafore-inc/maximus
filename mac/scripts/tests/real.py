@@ -76,15 +76,40 @@ class RealTest(unittest.TestCase):
             '<plist version="1.0"><dict>\n<key>CertificateSHA1</key><string></string>\n<key>UpdatePublicKey</key><string></string>\n</dict></plist>\n')
         sign = cls.mac / "scripts/release/sign.sh"
         changed = sign.read_text().replace("inc.semafore.maximus", cls.name)
-        assert changed.count(cls.name) == 2
+        assert changed.count(cls.name) == 1
         sign.write_text(changed)
         script = cls.mac / "scripts/release.sh"
+        text = script.read_text()
+        assert text.count('origin="https://github.com/semafore-inc/maximus.git"') == 1
+        script.write_text(text.replace('origin="https://github.com/semafore-inc/maximus.git"', f'origin="{cls.folder / "origin"}"'))
         assert 'repository="https://github.com/semafore-inc/maximus"' in script.read_text()
         script.write_text(script.read_text().replace('repository="https://github.com/semafore-inc/maximus"', f'repository="{cls.repository}"'))
         plist = cls.mac / "App/Info.plist"
         info = plistlib.loads(plist.read_bytes())
         info.update(LSUIElement=True, NSAppTransportSecurity={"NSAllowsLocalNetworking": True}, TestLog=str(cls.folder / "log.txt"))
         plist.write_bytes(plistlib.dumps(info))
+        # A repository of its own, with a "GitHub" in the next folder.
+        origin = cls.folder / "origin"
+        run("git", "init", "-q", "--bare", origin, check=True)
+        run("git", "init", "-q", "-b", "main", cls.mac.parent, check=True)
+        shutil.copy(MAC.parent / ".gitignore", cls.mac.parent)
+        (cls.mac / "VERSION").write_text("1.0.0\n")
+        cls.publish()
+
+    @classmethod
+    def git(cls, *args):
+        done = run(
+            "git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+            *args, cwd=cls.mac.parent)
+        assert done.returncode == 0, done.stderr
+        return done.stdout.strip()
+
+    @classmethod
+    def publish(cls):
+        """Commits everything, and puts it on the main branch of the made-up GitHub."""
+        cls.git("add", "-A")
+        cls.git("commit", "-q", "--allow-empty", "-m", "test")
+        cls.git("push", "-q", cls.folder / "origin", "HEAD:main")
 
     @classmethod
     def make_keys(cls, folder):
@@ -92,6 +117,11 @@ class RealTest(unittest.TestCase):
 
     def release(self, version, keys=None, changes=None):
         """Runs the real script, and returns the folder with its results and what it said."""
+        out, app = self.built(version)
+        return out, self.finish(out, keys, changes)
+
+    def built(self, version):
+        """What "release.sh build" leaves, with the small program in it."""
         out = self.folder / f"release-{uuid.uuid4().hex[:8]}"
         app = out / "Maximus.app"
         (app / "Contents/MacOS").mkdir(parents=True)
@@ -101,14 +131,17 @@ class RealTest(unittest.TestCase):
             path = app / "Contents/Frameworks/Sparkle.framework" / services
             path.unlink() if path.is_symlink() else shutil.rmtree(path)
         (self.mac / "VERSION").write_text(version + "\n")
+        self.publish()
         info = plistlib.loads((self.mac / "App/Info.plist").read_bytes())
-        (app / "Contents/Info.plist").write_bytes(plistlib.dumps({**info, "CFBundleShortVersionString": version}))
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps({**info, "CFBundleShortVersionString": version, "MaximusCommit": self.git("rev-parse", "HEAD")}))
+        return out, app
+
+    def finish(self, out, keys=None, changes=None):
         environment = {k: v for k, v in os.environ.items() if not k.startswith("MAXIMUS_")}
         environment |= {
             "MAXIMUS_RELEASE_FOLDER": str(out), "MAXIMUS_SPARKLE_TOOLS": str(SPARKLE / "bin"), "MAXIMUS_REQUIRE_SIGNED": "1",
             "MAXIMUS_KEYS": str(keys or self.keys), **(changes or {})}
-        done = run("sh", self.mac / "scripts/release.sh", "finish", env=environment)
-        return out, done
+        return run("sh", self.mac / "scripts/release.sh", "finish", env=environment)
 
     def app_from(self, image, to):
         """Takes the app out of the image, as a person does."""

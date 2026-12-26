@@ -12,11 +12,11 @@ wrongly signed ones. **What a person still has to try once** is under "Try befor
 
 | Command | What it does |
 |---|---|
-| `MAXIMUS_KEYS=<folder> scripts/release.sh` | Builds for Apple silicon and Intel, signs, and puts everything for a release into `dist/release/` |
-| `scripts/release.sh build` | Only builds. Needs no keys |
-| `scripts/release.sh finish` | Only signs and packs what was built |
+| `scripts/release.sh build` | Builds for Apple silicon and Intel. Refuses to run with keys |
+| `MAXIMUS_KEYS=<folder> scripts/release.sh finish` | Signs what was built, and puts everything for a release into `dist/release/` |
+| `scripts/release.sh` | Both steps without keys, for a trial copy |
 | `scripts/release/keys.sh make <new folder>` | Makes the two keys. Once and never again |
-| `python3 -m unittest discover scripts/tests` | Tests all of this. First run `scripts/build-core.sh` and `swift package resolve`. It takes about two minutes |
+| `python3 -m unittest discover scripts/tests` | Tests all of this. First run `scripts/build-core.sh` and `swift package resolve`. It takes about three minutes |
 
 It needs Rust for both kinds of Mac, once: `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
 
@@ -31,15 +31,18 @@ A release is these four files:
 
 **Without keys** the image is called `Maximus-<version>-trial.dmg`, and the script says that it is not for sharing. With only some of the keys the script stops and names the missing ones.
 
-**The hosted Maximus** is offered only if `MaximusSignInAddress` in `App/Info.plist` holds the address of its sign-in service. It is empty now. See "The hosted
-Maximus" in [README.md](README.md).
+**A release comes from `main`.** With keys, the script refuses changes that are not in a commit, a commit that is not on `main` on GitHub (it asks there), a tag for this version on another commit, and an app that was built from another commit. The app names its commit as
+`MaximusCommit` in its `Info.plist`. The script cannot check the folder of the client library in that way, so look at it yourself.
+
+**The hosted Maximus** is offered only if `MaximusSignInAddress` in `App/Info.plist` holds the address of its sign-in service. It is empty now. A release takes it only from that
+file, says which one it is, and stops if `MAXIMUS_SIGN_IN_ADDRESS` is still set in the shell. See "The hosted Maximus" in [README.md](README.md).
 
 **The connection to a server** comes from the client library. Name its folder in `MAXIMUS_CLIENT`, as [README.md](README.md) says. A release
 without it is refused, because people could only practise with it. A trial copy is still made, and the script says what is missing.
 The library is linked into the program and has no file of its own to sign. If that ever changes, the script stops and names the new file.
 
 **Until the library is published, the GitHub workflow cannot make a release:** for a tag, its first job stops with that message. A release made on your own Mac works, with
-`MAXIMUS_CLIENT` and `MAXIMUS_KEYS`. After that, put a versioned
+`MAXIMUS_CLIENT` for `build` and `MAXIMUS_KEYS` for `finish`. After that, put a versioned
 dependency into `Package.swift` in place of the variable.
 
 The version is in one place, the file `VERSION`. It must go up with every release.
@@ -49,9 +52,9 @@ standard library, Sparkle and the client library. A part without a licence text,
 
 ## Set up once
 
-1. **Make the keys:** `scripts/release/keys.sh make <new folder>`, with a folder outside the repository. It makes a certificate of our own and the key for
+1. **Make the keys:** `scripts/release/keys.sh make <new folder>`, best with a folder on an encrypted USB stick, so that they are never on the Mac itself. It makes a certificate of our own and the key for
    updates, and writes their public halves into `App/ReleaseKeys.plist`.
-2. **Keep a copy of the folder** where nobody else gets at it and this Mac cannot lose it. Nobody can make the same keys again. See "If a key is lost or stolen".
+2. **Copy the folder to a second encrypted stick,** and keep it in another place. Nobody can make the same keys again. See "If a key is lost or stolen".
 3. **Commit `App/ReleaseKeys.plist`.** From then on, the script refuses a release with any other keys.
 4. **To release on GitHub:** `scripts/release/keys.sh github <folder>`. It makes the environment `release`, puts the keys into it, and sets it up so that only a
    tag `v*` can ask for them and only after your yes. It needs `gh`, signed in as an administrator of the repository.
@@ -62,7 +65,8 @@ If more than one person can push to the repository, also protect the tags `v*` w
 
 1. Raise `VERSION` in a pull request and merge it.
 2. On GitHub: `git tag v<version>` on that commit of `main`, `git push origin v<version>`, and approve the job `sign`. The workflow leaves a **draft** release. On your own Mac: run
-   the first command above, push the tag, and make the draft with
+   `scripts/release.sh build` while the USB stick with the keys is not connected. Then connect it, run `MAXIMUS_KEYS=<folder> scripts/release.sh finish`. Its last line says how to
+   make the tag on the right commit. Push the tag, and make the draft with
    `gh release create v<version> --draft --verify-tag --title "Maximus <version>" dist/release/Maximus-<version>.dmg* dist/release/appcast.xml dist/release/download.html`.
 3. Try it: download the image from the draft with a browser, and open it as `Read me first.txt` says.
 4. Publish the draft, and leave "Set as the latest release" on. From then on, people are offered the update. Never publish it without `appcast.xml`, and
@@ -121,7 +125,10 @@ Two ways were compared, with the documentation of [Sparkle](https://sparkle-proj
 **We use Sparkle.** Maximus can see the screen and type, so an old version with a known hole is the greater danger. It is set up tightly:
 
 - **Always signed.** The list of versions and the image carry our own signature (EdDSA). Sparkle needs nothing from Apple for that. The image is checked before it is even opened, and
-  a changed one, or one that somebody else signed, is refused. The tests try this with the real Sparkle.
+  a changed one, or one that somebody else signed, is refused. By default, Sparkle would take a list without our signature 20 days after it saw the first one. We have switched that off
+  (`SUSignedFeedFailureExpirationInterval` is 0). The tests try all of this with the real Sparkle.
+- **An old list is still a signed list.** Whoever can change the files of our releases on GitHub could put an older list back. Maximus never installs an older version, but it would say that there is nothing new, and so
+  hide an update that closes a security hole. Nothing in the app notices this. After such a release, look from outside whether `releases/latest/download/appcast.xml` names it, and announce it in another place too.
 - **One key decides.** Without an Apple team, only the update key counts. Sparkle could accept a new key if Apple vouched for us, and we have switched that off, because nobody does.
   Somebody who can only change files on GitHub cannot send out an update. Somebody who can push a `v*` tag *and* approve the job can, which is why a second person should approve.
 - **Never in the middle of a task.** No update is shown or installed while Maximus listens, works, waits for a yes or is paused. It waits until nothing has
@@ -143,13 +150,19 @@ Not everything can be passed on:
 - Somebody who replaces the app **by hand** with a new image is asked for the password of the Mac, once for each saved entry. "Always Allow" ends that until the next version. If Maximus then cannot change or remove
   an entry, delete the entries that begin with "Maximus" in Keychain Access and sign in again.
 - Somebody who **quits** Maximus while a downloaded update waits gets the new version too, but it does not start at once, so nothing can be passed on. macOS then asks as above.
+- If the new version cannot save an entry, a copy of only that one stays for its next start, but only until macOS locks it after some minutes.
 - If the new version does not start within a few minutes, because the Mac restarts or the last step of the update fails, the person signs in again.
 - On a Mac without a Secure Enclave, the key for the hosted Maximus cannot be read out, so it cannot be passed on. macOS asks there after each update.
 
 ## Where the keys go
 
-The private halves are in the folder that `keys.sh` made, in your copy of it, and, if you want, in the environment `release` on GitHub. Nowhere else. The script takes them out of the environment before it starts any other program,
-so that none inherits them. Passwords and the update key go to other tools through standard input, and never into arguments, which everybody on a computer can read. `security` takes the certificate only as a file. That file and a keychain for this one
+The private halves are in the folder that `keys.sh` made, in your copy of it, and, if you want, in the environment `release` on GitHub. Nowhere else. **Building runs code from others,** such as the build scripts of
+Rust packages, and on your own Mac that code can read every file that you can. So the script does not build while it has keys, and the folder should be on a USB stick that is not connected then. Do not leave a copy on the Mac.
+**This does not make your own Mac safe.** Bad code in a build could leave a program running that waits for the stick, or change Sparkle's tools in `.build`, which `finish` uses. On GitHub neither is possible, because the job with the keys runs on
+another machine and fetches the tools again. So make releases there once the client library is published. Until then, the safest way is a second Mac: build on one, copy `dist/release/Maximus.app` to the same place in a fresh checkout of the same commit on the
+other, get Sparkle's tools there with the two commands under "Get Sparkle's tools" in `release.yml`, and connect the stick only to that one.
+
+Passwords and the update key go to other tools through standard input, and never into arguments, which everybody on a computer can read. `security` takes the certificate only as a file. That file and a keychain for this one
 release lie in a private, temporary folder, which is deleted at the end, also after an error. Your own keychains and their settings are not touched.
 
 On GitHub, the job that builds runs code from others and gets no keys. The job with the keys builds nothing, takes only the app from the first job, and
