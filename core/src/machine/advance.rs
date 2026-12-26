@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 
 use super::asks::Asks;
+use super::own_text;
 use super::report::Known;
 use super::sent;
 use super::{CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_SENT, MAX_UNCERTAIN, PERFORM_LIMIT_MS};
@@ -13,7 +14,8 @@ use crate::controls;
 use crate::effect;
 use crate::observed::Observed;
 use crate::requested::Requested;
-use crate::safety::{Level, Verdict, judge};
+use crate::safety::{Level, Verdict, is_for_searching, judge, presses_without_a_name};
+use crate::text::is_line_break;
 
 impl Core {
     pub(super) fn advance(&mut self) {
@@ -152,6 +154,9 @@ impl Core {
             Verdict::Fail(reason) => return self.finish_first(Ending::Failed, reason),
             // It would land in an app that came forward since, and not where the server saw it.
             Verdict::Level(_) if came_forward && !is_expected => return self.finish_first(Ending::Stale, "other_app"),
+            Verdict::Level(_) if presses_without_a_name(&item.action, &seen.at) && self.own_text.may_wait_in(&seen) => {
+                Level::Consequential
+            }
             Verdict::Level(level) => level,
         };
         // The person said no to just this. That it needs no question any more does not make it a yes.
@@ -252,6 +257,13 @@ impl Core {
         };
         let limit = PERFORM_LIMIT_MS.saturating_add(characters.saturating_mul(PERFORM_LIMIT_PER_CHAR_MS));
         self.out.push(effect::perform(&item.action, seen));
+        let is_serious = level == Level::Consequential;
+        if let Kind::Type { text, .. } = &item.action.kind
+            && !(is_serious && text.ends_with(is_line_break))
+            && !is_for_searching(seen)
+        {
+            self.own_text.add(text, seen);
+        }
         if let (Kind::OpenApp { .. }, Some(bundle)) = (&item.action.kind, &seen.at.bundle) {
             self.opened = Some((bundle.clone(), self.frames.values().max().copied().unwrap_or_default()));
         }
@@ -259,7 +271,8 @@ impl Core {
             until: self.now.saturating_add(limit),
             interrupted: false,
             outdated: false,
-            likeness: (level == Level::Consequential).then(|| approval::likeness(&item.action, seen)),
+            settles: is_serious.then(|| own_text::app(&seen.at)),
+            likeness: is_serious.then(|| approval::likeness(&item.action, seen)),
             known: Known::of(&item.action, seen),
             action: item.action,
         });
@@ -267,6 +280,9 @@ impl Core {
 
     /// `frame` is the last picture before the action ended, if the app said which one.
     pub(super) fn finish_running(&mut self, running: Running, ending: Ending, reason: &str, frame: Option<u64>) {
+        if let Some(app) = running.settles.as_ref().filter(|_| ending == Ending::Done) {
+            self.own_text.settle(app);
+        }
         if ending == Ending::Unknown {
             self.remember_uncertain(running.likeness);
         } else if let Some(likeness) = running.likeness {

@@ -116,6 +116,24 @@ pub(crate) fn is_secret(label: &str, role: &str) -> bool {
         || (may_be_a_field && words::names_a_password(label))
 }
 
+/// The step presses something that has no name, or none that can be read. Only what is around it can tell what it does.
+pub(crate) fn presses_without_a_name(action: &Action, place: &Place) -> bool {
+    let presses = match &action.kind {
+        Kind::Click { name, .. } => *name != "right_click",
+        Kind::Key { chord } => chord.is(&[], "space") || chord.is(&[], "return"),
+        _ => false,
+    };
+    presses
+        && place.found
+        && matches!(role(place), Role::Press | Role::Link | Role::Unknown)
+        && !place.any_name(words::has_words)
+}
+
+/// What is typed there only looks for something or opens an address.
+pub(crate) fn is_for_searching(seen: &Observed) -> bool {
+    role(&seen.at) == Role::Search || seen.browser_ui || apps::is_launcher(&seen.at)
+}
+
 /// Decides what an action counts as on the control the app found.
 pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     match &action.kind {

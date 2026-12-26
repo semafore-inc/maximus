@@ -587,12 +587,16 @@ A step runs at once unless the real control says that it does one of these:
 4. It installs or runs a program, types or presses a key in a terminal, a code editor or a remote screen, grants access,
    or agrees to a contract.
 
-Everything else runs without a question: names and languages the core does not know, buttons without a name, links, rows,
+Everything else runs without a question: names and languages the core does not know, most buttons without a name, links, rows,
 tabs, menus, shortcuts, saving, downloading, printing, opening ordinary apps and documents, and drags inside one app.
 
 - Rows and tabs are named after what they show, so a mail about a payment opens without a question.
 - If a control has no name of its own, or is only a page or a canvas, the core uses `target.label` to look for the four
   above. The server's words can only make a step stricter.
+- A button, a link or a picture without a readable name asks while text that Maximus typed in that app may still wait there,
+  because it may send it. That is so if the text stands in `context`, `around` or `value`, or if the window was not read. What
+  was typed into a search field, an address bar or a launcher does not count, nor does text after a later step in that app
+  that got a yes. With nothing typed, such a button runs.
 - A field with many lines asks before Return, unless it is known to be a document or the text of a mail, because nobody
   can tell whether Return sends. Shift and Return starts a new line and runs.
 - Return with no focused control asks, because it presses the main button of a dialog.
@@ -732,7 +736,7 @@ the latest `check_target`.
 | | `own` | True when the control belongs to Maximus |
 | | `incomplete` | True when the app could not read the window to its end. The approval then says so |
 | | `window` | The window's title |
-| | `around` | What is right around the control, as a list like `context`: for a message field, the bar with the field, its buttons and the files that go out with it. It is the largest group around the control with at most 300 parts that is no window, page, list or scroll area. Send it whenever that part was read to its end, also with `incomplete`. An empty list and a missing one are different things: empty means that the part was read and nothing is there, missing that it was not read to its end or that there is no such group. The core uses it only for [messages that were asked for](#messages-that-were-asked-for), and never shows or sends it |
+| | `around` | What is right around the control, as a list like `context`: for a message field, the bar with the field, its buttons and the files that go out with it. It is the largest group around the control with at most 300 parts that is no window, page, list or scroll area. Send it whenever that part was read to its end, also with `incomplete`. An empty list and a missing one are different things: empty means that the part was read and nothing is there, missing that it was not read to its end or that there is no such group. The core uses it only for [messages that were asked for](#messages-that-were-asked-for) and to find text that Maximus typed, and never shows or sends it |
 | | `front` | The bundle identifier of the app in front at that look. Left out if it is not known, or if it is Maximus. See [Another app in front](#another-app-in-front) |
 | | `browser_ui` | True only when the control is part of the browser's own bar, outside the page's content and not in a panel or a dialog that opens from it. With it, the core also looks at the address before Return opens it. The name of the field does not matter, so it works in every language |
 | | `value` | What the control holds now. An address bar and a launcher such as Spotlight need it, or Return there asks |
