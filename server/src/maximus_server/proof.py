@@ -12,16 +12,28 @@ import logging
 from dataclasses import replace
 
 from . import messages as m
+from .changes import has_changed, moved_by_itself
 from .checker import GOAL, UNSURE, Verdict
 from .models import ModelError
 from .prompt import quoted
 from .runtime import Publish
 from .state import State
-from .tasks import Step, describe, told
+from .tasks import Step, describe, may_have_sent, told
+from .trying import but_first, what_it_hit, what_was_there
 
 log = logging.getLogger("maximus.session")
 
+IN_PICTURE = ". Look for the way in the newest picture"
 UNCHECKED = "I could not check whether it worked. Please have a look."
+CHECKING = "I am checking whether that worked."
+NOT_YET = "That is not finished yet, so I am going on."
+UNSEEN = "I cannot see yet that it worked, so I am looking again."
+
+
+def _listed(parts: list[str]) -> str:
+    """``a``, ``a and b`` or ``a, b and c``."""
+    *most, last = parts
+    return f"{', '.join(most)} and {last}" if most else last
 
 
 class Prover(State):
@@ -61,13 +73,18 @@ class Prover(State):
             self._gate.refuse(step.action, during=self._open, by_person=step.status == "denied")
             who = "the person said no" if step.status == "denied" else "it is not allowed here"
             note += f": {who}. Do not try it again"
+        elif step.put_off:
+            note += (
+                ": nothing was done, because nobody knows yet whether the text before it is in the right "
+                "field. Look in the picture where that text is, and then decide again"
+            )
         elif step.status == "stale":
             missed = reason is None or reason.startswith("target_")
-            note += (
-                ": that control was not at that place. Look for it in the newest picture"
-                if missed
-                else ": the screen had changed. Look at the newest picture"
-            )
+            why = "that control was not at that place" if missed else "the screen had changed"
+            there = what_was_there(step) if missed else ""
+            note += f": nothing was done, because {why}{there or IN_PICTURE}"
+        elif step.status == "done":
+            note += what_it_hit(step)
         if step.status != "done":
             self._finishing = self._was_done = None
         self._briefing.note(note)
@@ -88,11 +105,26 @@ class Prover(State):
             goal = goal and not self._way_out.closed
             goal = goal and not self._briefing.has_new_text(self._transcript, self.task.utterances)
         done = [s for s in mine if s.status == "done"]
-        if not goal and not (done and self.options.check_each_step):
+        if not goal and not self.options.check_each_step:
+            done = [s for s in done if s.id in self._wanted_again]
+        if not goal and not done:
             return None
         now = self._now()
         wait = max((s.ended + self.options.proof - now for s in self._not_shown()), default=0.0)
-        return done, goal, max(0.0, wait if goal else self._until_seen(now), self._until_newer())
+        soon = max(self._until_seen(now), 0.0 if goal else self._until_worth_a_look(done, now))
+        return done, goal, max(0.0, wait if goal else soon, self._until_newer())
+
+    def _until_worth_a_look(self, steps: list[Step], now: float) -> float:
+        """Seconds until another check could say more than the last one. A film always brings pictures."""
+        names, looked = self._looked_at
+        latest = self.frames.latest
+        if looked is None or latest is None or not {s.id for s in steps} <= names:
+            return 0.0
+        sent = min(s.frame or 0 for s in steps)
+        only_a_film = moved_by_itself(looked, latest, 1, since=sent)
+        if not only_a_film or any(has_changed(looked, latest, s.action) for s in steps):
+            return 0.0
+        return max((s.ended + self.options.proof - now for s in steps if self._has_time(s)), default=0.0)
 
     def _check_must_wait(self) -> bool:
         """Whether the model server has something more important to do."""
@@ -130,7 +162,7 @@ class Prover(State):
         self.counters["check_timeouts"] += 1
         self._silent_checks += 1
         if self._silent_checks >= self.options.max_silent_checks and self._finishing is not None:
-            self._give_up(UNCHECKED, publish)
+            self._give_up(UNCHECKED, publish, rule="no_check")
 
     async def check(self, turn: int, publish: Publish) -> None:
         """Compares before and after for every step that has ended, and for the whole request.
@@ -178,8 +210,15 @@ class Prover(State):
                 if before is None:
                     return {}
                 goal_text = self._request() if proof else None
+                left = [self.frames.get(n) for n in self._left_apps]
                 return await self._checker.check(
-                    before, after, what, goal_text, wishes=self._wishes, seconds=self.options.check
+                    before,
+                    after,
+                    what,
+                    goal_text,
+                    on_the_way=tuple(f for f in left if f and f not in (before, after)),
+                    wishes=self._wishes,
+                    seconds=self.options.check,
                 )
         except TimeoutError:
             return None
@@ -199,6 +238,9 @@ class Prover(State):
         # Then the whole request is not checked. A picture may come meanwhile.
         waited = bool(self._not_shown())
         saw = self.frames.seen
+        self._looked_at = frozenset(s.id for s in steps), self.frames.latest
+        if goal and finishing is not None and not waited:
+            self._tell_early(finishing, publish)
         looking = self._looking = asyncio.ensure_future(self._verdicts(steps, goal))
         failed: ModelError | None = None
         found: dict[str, Verdict] | None = None
@@ -215,6 +257,7 @@ class Prover(State):
         finally:
             self._looking = None
         self.counters["checks"] += 1
+        self._checks_alone += 1
         if turn != self._turns or self.task is None or self.task.id != task.id:
             return
         for step in steps:
@@ -235,12 +278,32 @@ class Prover(State):
         self._pin()
         self._poke()
 
+    def _tell_early(self, reply: m.Reply, publish: Publish) -> None:
+        """Says what was done while that is still checked. The reply of the model is a claim, and comes later.
+
+        Only if all that is known speaks for it: every step ran, the screen changed after them, and no check
+        has said no. That something was sent is never said before the check.
+        """
+        mine = [s for s in self._mine() if not s.action.draws]
+        ran = bool(mine) and all(s.status == "done" and s.verdict in (None, "yes") for s in mine)
+        sent = any(may_have_sent(s.action, [t.action for t in mine if t.sent > s.sent]) for s in mine)
+        fits = ran and not sent and self.task is not None and not self.task.failed_checks
+        if fits and reply.shown and not self._told_early:
+            self._told_early = True
+            did = _listed([told(s.action) for s in mine[-3:]])
+            self._say(m.Reply(f"I {did}. {CHECKING}"), publish)
+
+    def _tell_not_yet(self, answer: str, publish: Publish) -> None:
+        """Takes back what was said early. The work goes on."""
+        if self._told_early:
+            self._say(m.Reply(NOT_YET if answer == "no" else UNSEEN), publish)
+
     async def _not_checked(self, error: ModelError, publish: Publish) -> None:
         """Says nothing about the work, so the model must not hear that it failed: it would do it again."""
         self._pin()
         self._poke()
         if not error.again:
-            self._fail(error.tell or UNCHECKED, publish)
+            self._fail(error.tell or UNCHECKED, publish, rule="no_check")
             return
         self._no_answer(publish)
         if self._finishing is not None:
@@ -266,12 +329,20 @@ class Prover(State):
         if verdict.answer != "yes" and self._has_time(now):
             self._wait_for_newer(saw)
             return
-        self.steps = {**self.steps, step.id: replace(now, verdict=verdict.answer)}
+        if verdict.answer == "no" and now.status == "done" and self._is_overlaid(now):
+            verdict = replace(verdict, answer="unsure")
+        self.steps = {**self.steps, step.id: replace(now, verdict=verdict.answer, proved=saw)}
         self.log.add("checked", step.task, step.rev, step=step.short, answer=verdict.answer)
+        self._log_check(now, verdict.answer)
         because = f": {quoted(verdict.reason)}" if verdict.reason else ""
         if step.status == "unknown":
             if verdict.answer == "unsure":
                 self._briefing.note(f"check: cannot tell whether {step.short} ran. Do not repeat it")
+            elif verdict.answer == "no" and self._may_be_out(step):
+                self._briefing.note(
+                    f"check: {step.short} does not show{because}. It may be out all the same, so do not send "
+                    "it again. Ask the person"
+                )
             else:
                 self._gate.doubtful = {k: v for k, v in self._gate.doubtful.items() if k != step.id}
                 ran = "ran" if verdict.answer == "yes" else "did not run"
@@ -281,16 +352,29 @@ class Prover(State):
             self._finishing = self._was_done = None
             self._go_on = True
             self._briefing.note(f"check: {step.short} did not work{because}")
-            self._count_miss()
+            self._tell_not_yet("no", self.runtime.publish)
+            self._count_miss(now)
         elif verdict.answer == "yes" and self.task is not None:
+            if step.id in self._wanted_again and not self._errors:
+                self._rest_until, self._awaited = 0.0, None  # the same step may go out again at once
             self.task = replace(self.task, misses=0)
 
-    def _count_miss(self) -> None:
-        if self.task is None:
-            return
-        self.task = replace(self.task, misses=self.task.misses + 1)
-        if self.task.misses >= self.options.max_setbacks:
-            self._give_up("It did not work. Please have a look.", self.runtime.publish)
+    def _may_be_out(self, step: Step) -> bool:
+        """Whether a step may have sent something. A picture without it is then no proof that it did not."""
+        earlier = [s.action for s in self._mine() if s.sent < step.sent and not s.action.draws][-1:]
+        return may_have_sent(step.action, ()) or any(may_have_sent(a, [step.action]) for a in earlier)
+
+    def _is_overlaid(self, step: Step) -> bool:
+        """Whether a later step had an effect. :class:`~maximus_server.holding.Holder` knows."""
+        raise NotImplementedError
+
+    def _count_miss(self, step: Step) -> None:
+        """What follows if a step changed nothing. :class:`~maximus_server.stuck.Stuck` does it."""
+        raise NotImplementedError
+
+    def _log_check(self, step: Step, answer: str) -> None:
+        """A line in the log. :class:`~maximus_server.stuck.Stuck` writes it."""
+        raise NotImplementedError
 
     def _doubt_done(self) -> None:
         """More was said. It may be for somebody else, and then the request is finished after all."""
@@ -308,9 +392,11 @@ class Prover(State):
         self.task = replace(self.task, failed_checks=self.task.failed_checks + 1)
         self._finishing = None
         if self.task.failed_checks >= self.options.max_failed_checks:
-            self._give_up("I could not confirm that it worked. Please have a look.", publish)
+            text = but_first(self._mine(), "could not confirm that it worked. Please have a look.")
+            self._give_up(text, publish, rule="checks")
             return
         because = f": {quoted(verdict.reason)}" if verdict.reason else ""
+        self._tell_not_yet(verdict.answer, publish)
         state = "not finished" if verdict.answer == "no" else "the pictures do not show that it is finished"
         self._briefing.note(f"check: {state}{because}")
         self._go_on = True
@@ -335,25 +421,28 @@ class Prover(State):
     def _settle(self) -> None:
         """Has the request checked once the person has finished and nothing is left to do."""
         if self._failure is not None and not self._speaking:
-            text, about_step = self._failure
-            self._give_up(text, self.runtime.publish, about_step=about_step)
+            text, about_step, rule = self._failure
+            self._give_up(text, self.runtime.publish, about_step=about_step, rule=rule)
         if self._finishing is not None and not self._speaking and self.task is not None:
             self._maybe_check()
 
     def _complete(self, reply: m.Reply, publish: Publish) -> None:
-        self._say(reply, publish, last=True)
+        # Without a reply, what was said during the check would stay on the screen.
+        silent = self._told_early and not reply.shown
+        self._say(m.Reply("Done.") if silent else reply, publish, last=True)
         self._announce(publish, state="done")
         self._end_task("done")
 
-    def _give_up(self, text: str, publish: Publish, *, about_step: bool = True) -> None:
+    def _give_up(self, text: str, publish: Publish, *, about_step: bool = True, rule: str = "other") -> None:
         """Fails, unless the person has just said something that the model has not read yet.
 
         A step that has just run gets its time first. If nobody can tell whether it worked, the person hears
         that, and no ``failed``: they would do it again. ``about_step`` is false if the reason is another one.
+        ``rule`` is a word for the log.
         """
         task = self.task
         if task is not None and self._briefing.has_new_text(self._transcript, task.utterances):
-            self.task = replace(task, failed_checks=0, setbacks=0, misses=0)
+            self.task = replace(task, failed_checks=0, setbacks=0, misses=0, turned_down=0)
             self._errors = 0
             self._failure = None
             return
@@ -364,7 +453,7 @@ class Prover(State):
         if about_step and last is not None and self._may_have_worked(last) and not self._speaking:
             self._end_unseen([last], publish)
             return
-        self._fail(text, publish, about_step=about_step)
+        self._fail(text, publish, about_step=about_step, rule=rule)
 
     def _ask_with_newer(self) -> None:
         """Asks the model again once there is more to see, or the last step has had its time."""
@@ -377,10 +466,10 @@ class Prover(State):
         unclear = step.verdict in (None, "unsure") and step.action.kind != "scroll"
         return step.status == "done" and unclear and not self._way_out.closed
 
-    def _fail(self, text: str, publish: Publish, *, about_step: bool = False) -> None:
+    def _fail(self, text: str, publish: Publish, *, about_step: bool = False, rule: str = "other") -> None:
         if self._speaking:
             # What the person is still saying may change everything, and nothing is closed before its end.
-            self._failure = (text, about_step)
+            self._failure = (text, about_step, rule)
             self._go_on = False
             self._last_end = "wait"
             return
@@ -406,13 +495,17 @@ class Prover(State):
         """Nothing of a request that is over may count for the next one."""
         self._finishing = self._was_done = None
         self._failure = None
+        self._told_early = False
+        self._wanted_again = self._said_unseen = frozenset()
+        self._looked_at, self._awaited = (frozenset(), None), None
         self._saw_too_early = None
-        self._alone = self._blind = self._silent_checks = 0
+        self._left_apps = ()
+        self._alone = self._checks_alone = self._blind = self._silent_checks = 0
         self._said = ()
         self._told_no = False
         self._way_out.end_work()
         self._question = ""
         self._change_told = self._nudged = False
-        self._nudge_at = None
+        self._nudge_at, self._rest_until, self._waits_for_last = None, 0.0, False
         self._errors = 0
         self._briefing.forget_words()

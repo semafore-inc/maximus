@@ -29,6 +29,8 @@ import MaximusKit
     static let soundPiece = 1600
     /// Two seconds. More than that means that the connection is too slow to talk over.
     static let mostSound = 32_000
+    /// The microphone never gives half a second at once.
+    static let atOnce = 8_000
 
     private struct Waiting {
         let frame: CapturedFrame
@@ -141,6 +143,8 @@ import MaximusKit
     private var newest = 0
     private var holdUntil: UInt64 = 0
     private var sound: [Float] = []
+    /// How much of it may wait. More than usual after a sentence that was held back came all at once, until that has left.
+    private var soundRoom = mostSound
     private var nextLook: UInt64?
     private var isEnding = false
     /// When the client library got the last picture and the last piece of sound.
@@ -557,10 +561,12 @@ import MaximusKit
 
     public func send(samples: [Float]) {
         guard limits != nil else { return }
+        if sound.isEmpty { soundRoom = Self.mostSound }
+        if samples.count > Self.atOnce { soundRoom += samples.count }
         sound += samples
         look()
         // Leaving out a part could turn "do not delete it" into "delete it". A lost connection is noticed.
-        if sound.count > Self.mostSound { giveUp("The connection is too slow") }
+        if sound.count > soundRoom { giveUp("The connection is too slow") }
     }
 
     public func drop(_ why: Dropping) {

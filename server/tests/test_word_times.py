@@ -1,20 +1,23 @@
 """ "This one", said into the microphone: words get their place on the clock of the pictures and the pointer."""
 
 import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
+import semafore as sf
+from semafore.testing import serve_in_thread
 from stage import play
+from test_live_speech import needs_live, run
 
 from maximus_server import messages as m
-from maximus_server import newer
+from maximus_server.app import build_agent
 from maximus_server.joining import Part
+from maximus_server.models.scripted import ScriptedModel
 from maximus_server.recognisers import Spoken
 from maximus_server.seeing import DeviceClock
-from maximus_server.speech import LiveSpeech, SoundClock, transcriber_of
+from maximus_server.speech import LiveSpeech, SoundClock, _Recognised, transcriber_of
 from maximus_server.testing.virtual import run_virtual
-
-needs_live = pytest.mark.skipif(not newer.HAS_LIVE_SPEECH, reason="needs a newer semafore than 0.1.1")
 
 
 def test_the_device_clock_is_known_from_its_quickest_message():
@@ -127,29 +130,64 @@ def test_a_sentence_in_two_pieces_keeps_the_times_of_both():
     play(scene, ["done"])
 
 
-@needs_live
-def test_the_times_of_a_recogniser_are_handed_on_from_the_start_of_the_track():
-    class Hears:
-        name, sample_rate = "made-up", 16_000
+class Hears:
+    """Writes the same sentence down each time, half a second after its first sound that is not silence."""
 
-        async def hear(self, sound):
-            async for _ in sound:
-                yield Spoken("this one", (("this", 0.1, 0.3), ("one", 0.3, 0.5)))
-            yield "this one"  # without times
+    name, sample_rate = "made-up", 16_000
+
+    async def hear(self, sound):
+        heard = b""
+        async for piece in sound:
+            heard += piece
+            begin = (len(heard) - len(heard.lstrip(b"\0"))) / 32_000
+            if len(heard) / 32_000 >= begin + 0.5:
+                yield Spoken("this one", (("this", begin, begin + 0.2), ("one", begin + 0.2, begin + 0.5)))
+
+
+@pytest.mark.parametrize("audio_start", [0.0, 2.0])
+def test_the_times_of_a_recogniser_are_handed_on_from_the_start_of_the_speech(monkeypatch, audio_start):
+    """semafore adds the place of the speech on the track. This also runs with one that has no live speech."""
+    for name in ("Heard", "Word"):
+        monkeypatch.setattr(
+            sf.models, name, lambda *a, **fields: SimpleNamespace(a=a, **fields), raising=False
+        )
 
     class Speech:
-        audio_start = 2.0
-
         async def __aiter__(self):
-            yield b"12"
+            yield b"\1" * 16_000
+
+    Speech.audio_start = audio_start
 
     async def main():
-        return [heard async for heard in transcriber_of(Hears()).stream(Speech())]
+        return [heard async for heard in _Recognised(Hears()).stream(Speech())]
 
-    timed, plain = asyncio.run(main())
-    assert timed.pending == plain.pending == "this one"
-    assert [(w.text, w.start, w.end) for w in timed.words] == [("this", 2.1, 2.3), ("one", 2.3, 2.5)]
-    assert plain.words == ()
+    [heard] = asyncio.run(main())
+    assert heard.pending == "this one"
+    assert [word.a for word in heard.words] == [("this", 0.0, 0.2), ("one", 0.2, 0.5)]
+
+
+@needs_live
+def test_the_second_sentence_on_a_track_has_the_right_times_too():
+    """Through the real semafore. A word that is placed too late belongs to where the hand went next."""
+    placed, spoken = [], []
+
+    class Noted(LiveSpeech):
+        def _part(self, ctx, transcript, state):
+            part = super()._part(ctx, transcript, state)
+            placed.append(part)
+            return part
+
+    async def scene(d):
+        for _ in range(2):
+            spoken.append(time.monotonic())
+            await d.talk(1_000)
+
+    model = ScriptedModel((), then="wait", first=0.0, per_piece=0.0)
+    run(serve_in_thread(build_agent(model, speech=Noted(transcriber_of(Hears())))), scene)
+    first, second = ({p.number: p for p in placed if p.words}[number] for number in (1, 2))
+    for part, began in zip((first, second), spoken, strict=True):
+        assert [word for word, _ in part.words] == ["this", "one"]
+        assert part.words[0][1] == pytest.approx(began, abs=0.2)
 
 
 @needs_live
