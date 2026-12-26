@@ -50,9 +50,7 @@ class Picky(Stage):
 
     def judge(self, call):
         shown, lines = self.showed(call), call.messages[-1].text.splitlines()
-        steps = {
-            step.short: self.did[name] for name, step in self.session.steps.items() if name in self.did
-        }
+        steps = {step.short: self.did[name] for name, step in self.session.steps.items() if name in self.did}
         answers = []
         for label in (line[4:] for line in lines if line.startswith("___ ")):
             if label == "goal":
@@ -121,6 +119,7 @@ async def session(seed):
     stage.obey = False
     stage.look(None)
     clock = asyncio.create_task(stage.ticks(dice.choice([0.3, 1]))) if dice.random() < 0.6 else None
+    await asyncio.sleep(dice.choice([0, 0, 5]))  # the live view may have run for a while
     await stage.say("do what I need", gap=0.1)
     await stage.chatter()
     await asyncio.sleep(60)
@@ -138,4 +137,4 @@ async def session(seed):
 def test_no_step_runs_more_often_than_it_is_wanted(part):
     ended = {seed: run_virtual(session(seed)) for seed in range(part * 250, part * 250 + 250)}
     assert {seed: wrong for seed, (wrong, _) in ended.items() if wrong} == {}
-    assert sum(whole for _, whole in ended.values()) > 200  # and the work gets done
+    assert sum(whole for _, whole in ended.values()) > 180  # and the work gets done

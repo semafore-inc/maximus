@@ -150,6 +150,10 @@ class Frames:
         pairs = itertools.pairwise(came)
         return sum(b[0] > start and self._frames[a[1]].data != self._frames[b[1]].data for a, b in pairs)
 
+    def go_back_to(self, moment: float) -> bool:
+        """Whether a picture is kept that had arrived by then."""
+        return any(at <= moment for n, at in self._came.items() if n in self._frames)
+
     def newest_by(self, moment: float) -> Frame | None:
         """The newest picture that had arrived by then, on the clock of the server."""
         came = {n: at for n, at in self._came.items() if at <= moment and n in self._frames}

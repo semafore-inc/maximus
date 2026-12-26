@@ -267,6 +267,9 @@ class Holder(Prover):
         early = turn.at < self._had_time(last)
         if clear and (last.verdict == "yes" or not (early and has_changed(saw, latest, action))):
             return False
+        words, began = self._began
+        if began > last.sent and words in turn.read and self._has_shown(last, saw):
+            return False  # they have said more since then, and the model saw what the first one did
         self._wanted_again |= {last.id}  # so somebody looks what it did
         came = early and (last.verdict == "yes" or self._shows_more(saw, latest, last, action))
         if waits or came:
@@ -274,6 +277,23 @@ class Holder(Prover):
             self._awaited = None if came else (action, saw)
             return True
         return self._leads_to_nothing(action, [s for s in ran if s.sent >= since], turn)
+
+    def _has_shown(self, step: Step, saw: Frame) -> bool:
+        """Whether something is new in this picture that did not move before the step, wherever it is.
+
+        A clock can only be told from that if the screen was watched for a while before the step.
+        """
+        since = step.sent - self.options.proof
+        if not self.frames.go_back_to(since):
+            return False
+        before = self.frames.get(step.after or step.frame)
+        if step.verdict == "no" or before is None or saw.number <= before.number or saw.data == before.data:
+            return False
+        if self._may_be_of_another(step):
+            return False
+        if saw.areas is not None:
+            return not moved_by_itself(before, saw, 1)
+        return not self.frames.changes(since, step.sent)
 
     def _had_time(self, step: Step) -> float:
         """When a program has had the time to show this step."""
