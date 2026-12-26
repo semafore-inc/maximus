@@ -51,6 +51,14 @@ public struct ScreenSketch: Sendable {
     /// So much of an edge counts as nothing.
     static let faint = 35_000.0
 
+    /// Nothing at all has changed.
+    func isSame(as other: ScreenSketch) -> Bool {
+        guard width == other.width, height == other.height else { return false }
+        return squares.withUnsafeBytes { mine in
+            other.squares.withUnsafeBytes { theirs in memcmp(mine.baseAddress!, theirs.baseAddress!, mine.count) == 0 }
+        }
+    }
+
     /// Whether the spot around this point, from 0 to 1000 each way, looks as it does in the other one.
     func looks(like other: ScreenSketch, around point: ScreenPoint) -> Bool {
         guard width == other.width, height == other.height else { return false }

@@ -251,6 +251,88 @@ fn the_second_try_does_not_count_after_stop() {
     assert_eq!(act(&mut app, "b", again, film(json!({}))), MOVED);
 }
 
+/// A clock in the name, a page that builds its controls anew, a model that takes long: none may hold a click up for ever.
+#[test]
+fn the_third_try_at_a_spot_runs_whatever_moves_there() {
+    let tries = |label: &str, wait: u64, last: Value| {
+        let mut app = App::working();
+        let mut one = |id: &str, n: usize, there: &Value| {
+            app.at(app.now + wait, json!({"event":"tick"}));
+            let changing = json!({"label":format!("{label} 12:0{n}"),"element":format!("e{n}")});
+            act(&mut app, id, meant("Film", "button"), film(merged(changing, there)))
+        };
+        [one("a", 1, &json!({})), one("b", 2, &json!({})), one("c", 3, &last)]
+    };
+    assert_eq!(tries("Film", 0, json!({})), [MOVED, MOVED, "runs"]);
+    assert_eq!(tries("Film", 11_000, json!({})), [MOVED, MOVED, "runs"]);
+    assert_eq!(tries("Film", 0, json!({"role":"button"})), [MOVED, MOVED, MOVED], "another kind");
+    assert_eq!(tries("Film", 0, json!({"app":"Chess"})), [MOVED, MOVED, MOVED], "another app");
+    assert_eq!(tries("Send", 0, json!({"label":"Send"})), [MOVED, MOVED, "asks"]);
+}
+
+#[test]
+fn the_tries_at_a_spot_count_within_one_request() {
+    let other = |n: u8| film(json!({"element":format!("e{n}")}));
+    for between in ["typed", "stop", "another place", "it ran"] {
+        let mut app = App::working();
+        let click = |epoch: u64| merged(meant("Film", "button"), &json!({ "epoch": epoch }));
+        assert_eq!(act(&mut app, "a", click(1), other(1)), MOVED);
+        assert_eq!(act(&mut app, "b", click(1), other(2)), MOVED);
+        let mut epoch = 1;
+        let expected = match between {
+            "typed" => {
+                app.typed("something else");
+                MOVED
+            }
+            "stop" => {
+                app.event("stop");
+                app.typed("please");
+                app.task(2, 1, "working");
+                epoch = 2;
+                MOVED
+            }
+            "another place" => {
+                let away = merged(click(1), &json!({"x":900,"y":900}));
+                assert_eq!(act(&mut app, "c", away, other(3)), MOVED);
+                "runs"
+            }
+            _ => {
+                assert_eq!(act(&mut app, "c", click(1), other(3)), "runs");
+                app.done("c");
+                MOVED
+            }
+        };
+        assert_eq!(act(&mut app, "d", click(epoch), other(4)), expected, "{between}");
+    }
+}
+
+/// Some apps describe a real field as a button or a link.
+#[test]
+fn text_goes_onto_the_same_thing_the_second_time() {
+    const BACK: &str = "stale target_changed";
+    let typing = |text: &str| json!({"kind":"type","text":text,"target":{"label":"Note","role":"text field"}});
+    let twice = |text: &str, first: Value, second: Value| {
+        let mut app = App::working();
+        let role = json!({"role":"button"});
+        let one = act(&mut app, "a", typing(text), merged(role.clone(), &first));
+        [one, act(&mut app, "b", typing(text), merged(role, &second))]
+    };
+    let bold = json!({"label":"Bold"});
+    assert_eq!(twice("Hi there", bold.clone(), bold.clone()), [BACK, "runs"]);
+    assert_eq!(twice("Hi\n", bold.clone(), bold.clone()), [BACK, "runs"]);
+    assert_eq!(twice("Hi", bold.clone(), json!({"label":"Italic","element":"two"})), [BACK, BACK], "another one");
+    assert_eq!(twice("Hi", bold.clone(), json!({"label":"Bold","role":"link"})), [BACK, BACK], "another kind");
+    assert_eq!(twice("Hi", bold.clone(), json!({"label":"Bold 2"})), [BACK, "runs"], "the same with another name");
+    let send = json!({"label":"Send"});
+    assert_eq!(twice("Hi there", send.clone(), send.clone()), [BACK, "asks"], "a space presses it");
+    assert_eq!(twice("Hi", send.clone(), send), [BACK, "runs"], "letters press nothing");
+
+    let mut app = App::working();
+    assert_eq!(act(&mut app, "a", typing("Hi"), bold.clone()), BACK);
+    app.typed("something else");
+    assert_eq!(act(&mut app, "b", typing("Hi"), bold), BACK, "a new request");
+}
+
 /// Text typed there would be lost, or press what has the keyboard.
 #[test]
 fn text_does_not_go_onto_what_takes_none() {

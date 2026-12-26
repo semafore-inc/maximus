@@ -102,6 +102,7 @@ impl Core {
         }
         self.cancel_waiting("stopped");
         self.turned_back = None;
+        self.all_turned_back.clear();
         self.epoch = self.epoch.saturating_add(1);
         self.asks.settle_all();
         self.task = None;
@@ -136,6 +137,7 @@ impl Core {
         self.turned_back = None;
         self.queue.iter_mut().for_each(|item| item.insists = None);
         if on_purpose {
+            self.all_turned_back.clear();
             self.denied.clear();
         }
         if self.names_used_up() {
@@ -634,8 +636,7 @@ impl Core {
         if action.ask == Some(self.asks.newest()) {
             self.release_held();
         }
-        let insists =
-            self.turned_back.take().filter(|before| action.spot().is_some_and(|spot| spot.is_near(before.spot)));
+        let insists = self.turned_back.take().filter(|before| before.is_near(action.spot()));
         self.queue.push_back(Item {
             action,
             insists,

@@ -13,6 +13,8 @@ private struct Scene {
     var shade = 0.93
     var ink = 0.1
     var cursor = false
+    /// How bright a film in the corner is.
+    var film = 1.0
 
     var image: CGImage {
         let (width, height) = (600, 300)
@@ -23,6 +25,8 @@ private struct Scene {
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         context.setFillColor(CGColor(gray: shade, alpha: 1))
         context.fill(CGRect(origin: at, size: CGSize(width: 100, height: 30)))
+        context.setFillColor(CGColor(gray: film, alpha: 1))
+        context.fill(CGRect(x: 500, y: 200, width: 90, height: 90))
         let font = CTFontCreateWithName("Helvetica" as CFString, 15, nil)
         let text = NSAttributedString(string: words, attributes: [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
@@ -112,26 +116,53 @@ private struct Scene {
         #expect(later.hasMoved(since: 3, display: 1, [Scene.middle]) == false)
     }
 
-    /// Ten pictures a second for two minutes, as with a film on the screen.
+    /// Ten pictures a second. A film runs in a corner, so that no two of them are the same.
+    private func film(_ numbers: ClosedRange<Int>, _ scene: (Int) -> Scene = { _ in Scene() }) -> SeenPictures {
+        numbers.reduce(SeenPictures()) { seen, number in
+            var scene = scene(number)
+            scene.film = Double(number % 9) / 9
+            return seen.adding(frame(number, scene), at: UInt64(number) * 100)
+        }
+    }
+    private func moved(_ all: SeenPictures, _ number: Int) -> Bool? { all.hasMoved(since: number, display: 1, [Scene.middle]) }
+
     @Test func aFilmLeavesAMinuteOfThemInLittleMemory() {
-        let still = Scene().image
-        let film = (1...1200).reduce(SeenPictures()) { seen, number in
-            seen.adding(CapturedFrame(number: number, display: 1, image: still, changed: [], isFull: true), at: UInt64(number) * 100)
-        }
-        #expect((55...75).contains(film.sketches), "\(film.sketches)")
-        for back in [0, 5, 33, 100, 299, 595] {
-            #expect(film.hasMoved(since: 1200 - back, display: 1, [Scene.middle]) == false, "\(back)")
-        }
-        #expect(film.hasMoved(since: 500, display: 1, [Scene.middle]) == true, "forgotten")
-        #expect(film.newest(by: 119_800) == 1198 && film.newest(by: 100_050) == 1000, "every number stays for the minute")
+        let all = film(1...900)
+        #expect((55...75).contains(all.sketches), "\(all.sketches)")
+        for back in [0, 5, 33, 100, 299, 595] { #expect(moved(all, 900 - back) == false, "\(back)") }
+        #expect(moved(all, 200) == true, "forgotten")
+        #expect(all.newest(by: 89_800) == 898 && all.newest(by: 70_050) == 700, "every number stays for the minute")
+    }
+
+    @Test func aStillScreenTakesTheMemoryOfOnePicture() {
+        let all = (1...300).reduce(SeenPictures()) { $0.adding(frame($1, Scene()), at: UInt64($1) * 100) }
+        #expect(all.sketches == 1)
+        #expect(moved(all, 150) == false)
     }
 
     @Test func aChangeIsSeenThroughWhatWasThinnedOut() {
-        let film = (1...300).reduce(SeenPictures()) { seen, number in
-            seen.adding(frame(number, Scene(words: number < 100 ? "Search" : "Delete")), at: UInt64(number) * 100)
+        let all = film(1...300) { Scene(words: $0 < 105 ? "Search" : "Delete") }
+        for number in 80..<105 { #expect(moved(all, number) == true, "\(number)") }
+        for number in 110..<300 { #expect(moved(all, number) == false, "\(number)") }
+    }
+
+    /// A page is half drawn at 10.0 s and settles at 10.5 s. Then nothing changes.
+    @Test func aPageThatHasSettledIsNotComparedWithAnEarlierOne() {
+        let all = [100, 105, 106, 107, 140, 150].reduce(SeenPictures()) { seen, number in
+            seen.adding(frame(number, number < 105 ? Scene(words: "") : Scene()), at: UInt64(number) * 100)
         }
-        for number in 80..<100 { #expect(film.hasMoved(since: number, display: 1, [Scene.middle]) == true, "\(number)") }
-        for number in 110..<300 { #expect(film.hasMoved(since: number, display: 1, [Scene.middle]) == false, "\(number)") }
+        for number in [105, 106, 107] { #expect(moved(all, number) == false, "\(number)") }
+        #expect(moved(all, 100) == true)
+    }
+
+    /// A menu opens at 10.5 s and closes at 13.0 s. The model saw it open.
+    @Test func whatCameAndWentIsNotForgotten() {
+        let menu = { (number: Int) in Scene(words: (105..<130).contains(number) ? "Delete" : "Search") }
+        let still = [100, 105, 130, 150].reduce(SeenPictures()) { $0.adding(frame($1, menu($1)), at: UInt64($1) * 100) }
+        #expect(moved(still, 105) == true && moved(still, 100) == false && moved(still, 130) == false)
+        let all = film(1...160, menu)
+        for number in 105..<130 { #expect(moved(all, number) == true, "\(number)") }
+        for number in 80..<100 { #expect(moved(all, number) == false, "\(number)") }
     }
 
     /// A still screen sends no new pictures, so the last one may be old and still show the screen.

@@ -27,7 +27,7 @@ use self::wishes::Wishes;
 use crate::action::{Action, Spot};
 use crate::approval::Approval;
 use crate::effect::{self, BarState, Pictures, View};
-use crate::observed::Place;
+use crate::observed::{Observed, Place};
 use crate::settings::{self, Settings};
 
 /// Waiting input actions. More than this means the server is not looking at what it does.
@@ -50,6 +50,10 @@ const ESCAPE_WINDOW_MS: u64 = 1_000;
 const CHECK_LIMIT_MS: u64 = 5_000;
 /// Time for the model to look at a spot that changed, and to mean it again.
 const INSISTS_MS: u64 = 10_000;
+/// After this many tries at the same spot in one request, the next one runs, whatever moves there.
+const MOST_TURNED_BACK: usize = 2;
+/// How many of them the core remembers.
+const MAX_TURNED_BACK: usize = 50;
 /// How long a question waits for the server to take up what the person wrote after it.
 const ANEW_LIMIT_MS: u64 = 5_000;
 /// How long the app may take to report an action it was told to let go of.
@@ -114,14 +118,55 @@ struct Item {
     insists: Option<TurnedBack>,
 }
 
-/// A step that did not run because its spot had changed.
+/// A step that did not run because its spot had changed, or because what has the keyboard takes no text.
 #[derive(Clone, Debug)]
 struct TurnedBack {
-    spot: Spot,
+    /// The request it was for.
+    task: String,
+    rev: u64,
+    /// Nothing for text.
+    spot: Option<Spot>,
     /// What lay there, and where a drag would have ended.
     controls: (Place, Option<Place>),
     /// From then on the model has to see the spot once more.
     until: u64,
+}
+
+impl TurnedBack {
+    fn new(action: &Action, seen: &Observed, now: u64) -> Self {
+        let controls = (seen.at.clone(), seen.to.clone());
+        let until = now.saturating_add(INSISTS_MS);
+        Self { task: action.task.clone(), rev: action.rev, spot: action.spot(), controls, until }
+    }
+
+    fn is_near(&self, spot: Option<Spot>) -> bool {
+        match (self.spot, spot) {
+            (Some(before), Some(spot)) => spot.is_near(before),
+            (before, spot) => before.is_none() && spot.is_none(),
+        }
+    }
+
+    /// The same place in the same request, and the same kind of control in the same app. Its name may be a clock, and a page
+    /// may have built it anew.
+    fn is_like(&self, action: &Action, seen: &Observed) -> bool {
+        let kind = |place: &Place| (place.role.clone(), place.app.clone(), place.bundle.clone());
+        (self.task.as_str(), self.rev) == (action.task.as_str(), action.rev)
+            && self.is_near(action.spot())
+            && kind(&self.controls.0) == kind(&seen.at)
+            && self.controls.1.as_ref().map(kind) == seen.to.as_ref().map(kind)
+    }
+
+    /// Nothing about the controls has changed.
+    fn is_same(&self, seen: &Observed) -> bool {
+        (&self.controls.0, &self.controls.1) == (&seen.at, &seen.to)
+    }
+
+    /// It has the same name, or is known to be the same one.
+    fn is_named_like(&self, seen: &Observed) -> bool {
+        let (before, now) = (&self.controls.0, &seen.at);
+        (!now.label.is_empty() && before.label == now.label)
+            || (before.element == now.element && now.element.as_ref().is_some_and(|element| !element.is_empty()))
+    }
 }
 
 impl Item {
@@ -178,6 +223,8 @@ pub struct Core {
     names: BTreeMap<[u8; 16], Option<(Ending, Option<bool>)>>,
     /// The last step did not run because its spot had changed. A film would never hold still, so the next one may.
     turned_back: Option<TurnedBack>,
+    /// All that were turned back like that lately, so that nothing is turned back for ever.
+    all_turned_back: VecDeque<TurnedBack>,
     name_limit: usize,
     queue: VecDeque<Item>,
     running: Option<Running>,
@@ -263,6 +310,7 @@ impl Core {
             looked_again: None,
             names: BTreeMap::new(),
             turned_back: None,
+            all_turned_back: VecDeque::new(),
             name_limit: MAX_NAMES,
             queue: VecDeque::new(),
             running: None,

@@ -7,7 +7,8 @@ use super::own_text;
 use super::report::Known;
 use super::sent;
 use super::{
-    CHECK_LIMIT_MS, Core, Ending, INSISTS_MS, Item, LET_GO_LIMIT_MS, MAX_SENT, MAX_UNCERTAIN, PERFORM_LIMIT_MS,
+    CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_SENT, MAX_TURNED_BACK, MAX_UNCERTAIN, MOST_TURNED_BACK,
+    PERFORM_LIMIT_MS,
 };
 use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState, TurnedBack};
 use crate::action::{Action, Kind};
@@ -146,13 +147,24 @@ impl Core {
         let came_forward = !is_open_app && item.pictured.as_ref().is_some_and(|app| seen.is_in_another_app_than(app));
         let is_expected = self.opened.as_ref().is_some_and(is_opened);
         // A yes is for the control, and not for how the spot looks.
-        let insists = item.insists.as_ref().is_some_and(|before| {
-            self.now < before.until && (&before.controls.0, &before.controls.1) == (&seen.at, &seen.to)
-        });
-        let spot = item.action.spot().filter(|_| seen.moved && item.asked.is_none() && !insists);
-        let level = match judge(&item.action, &seen) {
+        let insists = item.insists.as_ref().is_some_and(|before| self.now < before.until && before.is_same(&seen));
+        let alike = || self.all_turned_back.iter().filter(|before| before.is_like(&item.action, &seen));
+        let has_tried = alike().count() >= MOST_TURNED_BACK;
+        let has_moved = item.action.spot().is_some() && seen.moved && item.asked.is_none() && !insists && !has_tried;
+        // An app may call a real field a button.
+        let types_again = has_tried || alike().any(|before| before.is_named_like(&seen));
+        let verdict = match judge(&item.action, &seen) {
+            Verdict::TakesNoText(level) if types_again => Verdict::Level(level),
+            verdict => verdict,
+        };
+        let level = match verdict {
             Verdict::Refuse(reason) => return self.finish_first(Ending::Refused, reason),
             Verdict::Changed(check) => return self.finish_changed(&seen, check),
+            Verdict::TakesNoText(_) => {
+                let turned_back = TurnedBack::new(&item.action, &seen, self.now);
+                self.remember_turned_back(turned_back);
+                return self.finish_changed(&seen, "no_text");
+            }
             Verdict::Stale(reason) => {
                 let known = Known::of(&item.action, &seen);
                 return self.finish_first_with(Ending::Stale, reason, &known);
@@ -160,9 +172,10 @@ impl Core {
             Verdict::Fail(reason) => return self.finish_first(Ending::Failed, reason),
             // It would land in an app that came forward since, and not where the server saw it.
             Verdict::Level(_) if came_forward && !is_expected => return self.finish_first(Ending::Stale, "other_app"),
-            Verdict::Level(_) if spot.is_some() => {
-                let until = self.now.saturating_add(INSISTS_MS);
-                self.turned_back = spot.map(|spot| TurnedBack { spot, controls: (seen.at, seen.to), until });
+            Verdict::Level(_) if has_moved => {
+                let turned_back = TurnedBack::new(&item.action, &seen, self.now);
+                self.turned_back = Some(turned_back.clone());
+                self.remember_turned_back(turned_back);
                 return self.finish_first(Ending::Stale, "screen_moved");
             }
             Verdict::Level(_) if presses_without_a_name(&item.action, &seen.at) && self.own_text.may_wait_in(&seen) => {
@@ -265,6 +278,13 @@ impl Core {
         item.stage = Stage::Asking;
     }
 
+    fn remember_turned_back(&mut self, turned_back: TurnedBack) {
+        self.all_turned_back.push_back(turned_back);
+        if self.all_turned_back.len() > MAX_TURNED_BACK {
+            self.all_turned_back.pop_front();
+        }
+    }
+
     /// The only place that lets an action reach the computer.
     fn start(&mut self, seen: &Observed, level: Level) {
         let Some(item) = self.queue.pop_front() else { return };
@@ -274,6 +294,10 @@ impl Core {
         };
         let limit = PERFORM_LIMIT_MS.saturating_add(characters.saturating_mul(PERFORM_LIMIT_PER_CHAR_MS));
         self.out.push(effect::perform(&item.action, seen));
+        if let Some(spot) = item.action.spot() {
+            // It ran, so the next step there is compared with the screen again.
+            self.all_turned_back.retain(|before| !before.is_near(Some(spot)));
+        }
         let is_serious = level == Level::Consequential;
         let settles = is_serious && may_send(&item.action, &seen.at);
         if may_be_sent_later(seen) && !settles {

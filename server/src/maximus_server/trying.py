@@ -83,10 +83,29 @@ def needs_a_field(action: Action) -> bool:
     return action.kind == "type"
 
 
+#: What the core calls the things that take no text.
+_TAKES_NO_TEXT = frozenset(
+    {"button", "link", "check box", "checkbox", "radio button", "radio", "switch", "toggle"}
+    | {"close button", "minimize button", "zoom button", "full screen button"}
+)
+
+
+def is_text_for_a_button(step: Step) -> bool:
+    """Whether the device did not type, because what has the keyboard takes no text."""
+    return step.action.kind == "type" and step.found is not None and step.found.role in _TAKES_NO_TEXT
+
+
 def what_was_there(step: Step) -> str:
     """For the model, about a step that did nothing because its control was not there."""
     if step.found is None:
         return ""
+    if is_text_for_a_button(step):
+        has_a_name = bool(step.found.label.strip())
+        named = _control(step.found) if has_a_name else f"a {step.found.role} without a name"
+        return (
+            f". It is {named}. Click the field first and look whether it has the keyboard. If this is the "
+            "field all the same, type once more"
+        )
     if not step.found.label.strip():
         return ". There is no control with a name there. Take the right one from the list of controls"
     meant = f", not {_name(step.action.target.label)}" if step.action.target is not None else ""

@@ -33,8 +33,10 @@ pub enum Verdict {
     Refuse(&'static str),
     /// There is nothing to do it on.
     Stale(&'static str),
-    /// The step would do nothing there, or something else. It says which check found that out.
+    /// A click there does nothing. It says which check found that out.
     Changed(&'static str),
+    /// Text is typed onto something that takes none, as far as its role can tell. The level is for typing it all the same.
+    TakesNoText(Level),
     /// What was meant does not exist.
     Fail(&'static str),
 }
@@ -232,7 +234,12 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     };
     let unread = is_unread(&seen.at) || seen.to.as_ref().is_some_and(is_unread);
     let level = if named && !unread { judged } else { Consequential };
-    Verdict::Level(level)
+    match &action.kind {
+        Kind::Type { text, .. } if takes_no_text(&seen.at) && !presses_with_a_line(text, seen) => {
+            Verdict::TakesNoText(level)
+        }
+        _ => Verdict::Level(level),
+    }
 }
 
 /// Typed text ends up in a text field or in a cell of a table.
@@ -453,14 +460,21 @@ fn judge_typing(typed: &str, seen: &Observed) -> Verdict {
         return Verdict::Refuse("tab_leaves_the_field");
     }
     let unnamed = place.app.trim().is_empty() && place.bundle.is_none();
+    // A space presses a button that has the keyboard.
+    let presses = || takes_no_text(place) && typed.contains(' ') && judge_click("click", "", place) == Consequential;
+    let asks = unnamed
+        || apps::runs_commands(place)
+        || apps::always_asks(place)
+        || presses_with_a_line(typed, seen)
+        || presses();
+    Verdict::Level(if asks { Consequential } else { Edit })
+}
+
+/// A line break in the text does something serious.
+fn presses_with_a_line(typed: &str, seen: &Observed) -> bool {
     // What was there before no longer counts: the text goes out with what is typed now.
     let returns = || judge_return(&Chord { modifiers: Vec::new(), key: "return".to_owned() }, Some(typed), seen);
-    let presses = typed.contains(text::is_line_break) && returns() == Consequential;
-    if takes_no_text(place) && !presses {
-        return Verdict::Changed("no_text");
-    }
-    let asks = unnamed || apps::runs_commands(place) || apps::always_asks(place) || presses;
-    Verdict::Level(if asks { Consequential } else { Edit })
+    typed.contains(text::is_line_break) && returns() == Consequential
 }
 
 fn judge_key(chord: &Chord, seen: &Observed) -> Level {

@@ -507,7 +507,8 @@ does not know, such as for a picture that it never had.
   does not know this reason counts it like any other step that was turned back, so a few in a row can use up its tries.
 - A cursor that blinks, another colour under the pointer, a row that gets selected and a shift by one pixel are no change.
 - Something may never hold still, such as a film. So if the next step means the same spot again, `moved` does not count. That
-  holds for ten seconds, for the same control, and not after Stop or a new request.
+  holds for ten seconds, for the same control, and not after Stop or a new request. Nothing is turned back for ever: after
+  two such tries at one spot in a request, the next one runs, if the control there has the same role and is in the same app.
 - After a yes it does not count either. The yes is for the control, which has its own [checks](#approvals).
 - Text, keys and scrolling do not depend on a spot.
 - The app needs only a coarse trace of each picture for this. It stays in memory, and goes as soon as the app stops
@@ -690,8 +691,9 @@ tabs, menus, shortcuts, saving, downloading, printing, opening ordinary apps and
 - A field with many lines asks before Return, unless it is known to be a document or the text of a mail, because nobody
   can tell whether Return sends. Shift and Return starts a new line and runs.
 - Text never goes onto a button, a link, a box to tick or a switch, which take none. The step ends as `stale` with
-  `target_changed` and the `check` `no_text`. If a line break in it would press something serious, it asks instead. Text
-  for anything else runs, such as for a group in a web page.
+  `target_changed` and the `check` `no_text`. Some apps call a real field a button, so the second try at the same control in
+  a request runs, or asks if a space in the text would press something serious. A line break that would do so asks at
+  once. Text for anything else runs, such as for a group in a web page.
 - Return with no focused control asks, because it presses the main button of a dialog.
 - An app that could not be named, and a drag to another app, ask as well.
 - The core still never touches password fields, security settings and its own controls, whatever anybody says.
