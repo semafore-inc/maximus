@@ -195,14 +195,24 @@ fn the_same_step_runs_once_for_a_request() {
 }
 
 #[test]
-fn a_judgement_that_cannot_be_read_changes_nothing() {
+fn a_judgement_that_cannot_be_read_is_unclear() {
+    // Without a judgement, this one runs.
+    let next = merged(chat(), &json!({"label":"Next"}));
+    assert_eq!(once(&json!({"intent":null}), &next), "run");
     for given in [
         json!("yes"),
+        json!({}),
+        json!({"asked":true,"on":on_chat()}),
+        json!({"effect":null,"asked":true,"on":on_chat()}),
         json!({"effect":"harmless","asked":true,"on":on_chat()}),
         json!({"effect":"none","asked":true}),
         json!({"effect":"send","asked":true,"on":{"label":5}}),
     ] {
         assert_eq!(once(&json!({ "intent": given }), &chat()), "ask", "{given}");
+        assert_eq!(once(&json!({ "intent": given }), &next), "ask", "{given}");
+        let mut app = App::working();
+        judged(&mut app, "a", 1, &json!({ "intent": given }));
+        assert_eq!(step(&mut app, "a", &json!({ "intent": LATER }), &next), "ask", "later, {given}");
     }
     // Only a clear yes means that it was asked for.
     let mut sends = intent("send", true, &on_chat());
