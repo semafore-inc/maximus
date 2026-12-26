@@ -50,9 +50,9 @@ def test_a_switch_is_not_clicked_a_second_time(again):
 
     s = play(scene, then=SWITCH, seconds=60)
     assert len(s.actions) == 1
-    assert s.states[-1][0] == "done"
-    assert s.said[-1].endswith("so please check.")
-    assert len(s.model.asked) <= 6
+    assert s.states[-1][0] == "asking"
+    assert s.said == ['I clicked "Bluetooth", but I see no change. Shall I try something else?']
+    assert len(s.model.asked) <= 7
 
 
 def test_a_change_that_comes_a_little_later_is_checked_as_always():

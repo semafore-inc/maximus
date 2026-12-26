@@ -20,7 +20,7 @@ from .seeing import Frame
 from .state import Turn
 from .tasks import Step, describe, ends_with, leaves, same_place
 from .tidying import Tidier
-from .trying import AIMS, but_first
+from .trying import AIMS, but_first, what_ran
 
 log = logging.getLogger("maximus.session")
 
@@ -196,7 +196,7 @@ class Worker(Tidier):
             self._wait_for_effect(action, until, turn)
             return True
         mine = [s for s in self._mine() if not (s.action.draws or s.missed or self._was_dropped(s))]
-        mine = [s for s in mine if not (twice and s.sent >= turn.at)]
+        mine = [s for s in mine if not ((twice and s.sent >= turn.at) or self._was_asked_about(s))]
         moved = self._moved(action, turn, mine)
         same = [
             s for s in self._may_repeat(action, mine, turn) if same_place(action, s.action) or s.id in moved
@@ -205,10 +205,10 @@ class Worker(Tidier):
         # A picture from the middle of the typing shows a part of it, so it does not count as one of the step.
         new = [s for s in mine if s.id in turn.unseen or not self._shows(s)]
         same += [s for s in new if ends_with(s.action, action) and s not in same]
-        blind = any(s.status == "done" and s.id in turn.unseen and not self._shows_effect(s) for s in same)
-        if blind or len(missed) >= AIMS:
-            self._too_soon |= {s.id for s in same}
-            self._wait_for_picture(action)
+        if len(missed) >= AIMS:
+            self._changed_nothing(action, turn)
+            return True
+        if self._hold_unseen(action, same, [s for s in mine if s not in missed], turn):
             return True
         if any(s.id in turn.unseen or (self._runs(s) and not several) for s in same):
             self._too_soon |= {s.id for s in same}
@@ -243,12 +243,10 @@ class Worker(Tidier):
         self._last_end = "ask"
         self._end_turn("ask", question, publish)
 
-    def _wait_for_picture(self, action: m.Action) -> None:
+    def _wait_for_picture(self, action: m.Action, ran: m.Action | None = None) -> None:
         """The model cannot see yet that a step is done. It is asked again later, but not for ever."""
         self._blind += 1
-        self._briefing.note(
-            f"not sent again: {describe(action)} is done, but your picture did not show it yet."
-        )
+        self._briefing.note(f"{what_ran(action, ran)}, but your picture did not show it yet.")
         if self._blind > self.options.max_model_errors:
             self._give_up(
                 "I cannot see whether it worked. Please have a look.", self.runtime.publish, rule="unseen"
@@ -262,6 +260,8 @@ class Worker(Tidier):
             return
         if not task.announced and self._asks.is_hopeless(task.utterances):
             self._refuse_unnumbered()
+            return
+        if self._tell_no_effect():
             return
         if self._is_too_long() or self._start_over:
             self.conversation = self._shorter()
@@ -676,7 +676,7 @@ class Worker(Tidier):
         if self.task is None:
             return
         objection = self._gate.objection(action, turn.frame, self._refused_verbs())
-        frame, blind = turn.frame or NO_PICTURE, self._blind
+        frame, waits = turn.frame or NO_PICTURE, (self._blind, self._rest_until)
         if objection is not None:
             self._block(action, *objection)
         elif self._hold_doubtful(action):
@@ -701,7 +701,7 @@ class Worker(Tidier):
                 # too unlikely to ask, and the check still has to find that the request is finished.
                 turn.held += 1
                 self._waits_for_last = True
-                if self._blind == blind:
+                if (self._blind, self._rest_until) == waits:  # else the model has been told why
                     self._briefing.note(
                         f"not sent again: {describe(action)} was already under way when you wrote this. Look "
                         "at what came of it. Write it again only if one more is needed."
@@ -766,7 +766,7 @@ class Worker(Tidier):
         name = self._ids.action()
         step = Step(
             name, m.Ids.short(name), self.task.id, self.task.rev, action, frame.number, sent=self._now(),
-            partial=self._unfinished,
+            partial=self._unfinished, answer=self.counters["asked"],
         )  # fmt: skip
         if action.ids is not None:
             known = {s.short: s.id for s in self.steps.values()}

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import messages as m
 from .announcer import Announcer
@@ -311,9 +311,10 @@ class State(Announcer):
 
     def _note_effects(self) -> None:
         """With each new picture: which steps show in it."""
-        self._worked = self._worked | {
-            s.id for s in self._mine() if s.status == "done" and self._shows_effect(s)
-        }
+        shown = {s.id for s in self._mine() if s.status == "done" and self._shows_effect(s)}
+        self._worked = self._worked | shown
+        late = [s for s in map(self.steps.__getitem__, shown) if s.idle or s.unsure]
+        self.steps = {**self.steps, **{s.id: replace(s, idle=False, unsure=False) for s in late}}
         if self._awaited is not None and self.frames.latest is not None:
             action, saw = self._awaited
             if has_changed(saw, self.frames.latest, action):
