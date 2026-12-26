@@ -215,9 +215,10 @@ Messages between the server and the device follow the [contract](../contract/REA
   second one.
 - **Words without an open number start nothing.** The device would refuse what comes of them, for example when a sentence
   goes on after Stop. The server asks the person to say it again.
-- **A reply can come before `done`.** If every step ran and the screen changed, it is shown at once, while the check still
-  runs. If the check says no, the work goes on and the model corrects itself. That something was sent is said only after
-  the check. Single steps are checked only if one may not have run, or if the model wants to repeat it.
+- **The person need not wait for the check.** If every step ran and the screen changed, what was done is shown at once:
+  `I clicked "Save". I am checking whether that worked.` The reply of the model is a claim, so it comes after the check.
+  If that says no, the person hears it, and the work goes on. After a step that may have sent something, nothing is said
+  before the check. Single steps are checked only if one may not have run, or if the model wants to repeat it.
 - **`done` needs proof.** It is sent only after the person has finished, and only when a picture taken after the last
   step shows it. Pictures that were on their way before the step ended do not count. If no step ran, the check looks at
   the screen as it was and as it is now, and at what the person was told. If a step of that answer was not sent, or a

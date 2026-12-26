@@ -46,6 +46,7 @@ class Turn:
     dropped: int = 0
     faults: tuple[str, ...] = ()  # why lines were dropped
     lost: bool = False  # one of them was a step, and what follows may have needed it
+    noted: int = 0  # what it wrote down for itself
     ignored: bool = False
     ended: str | None = None
     reply: str = ""  # the text of the last line
@@ -53,6 +54,12 @@ class Turn:
     at: float = 0.0  # when the model was asked
     message: m.Requested | None = None  # what the next step sends, as the model says
     silent: bool = True  # nothing has come yet
+
+    @property
+    def is_empty(self) -> bool:
+        """Nothing in the answer could be used, not even a note, and it did not end either."""
+        used = self.inputs or self.shown or self.blocked or self.dropped or self.noted or self.ignored
+        return self.ended is None and not (used or self.late)
 
 
 class State(Announcer):
@@ -98,7 +105,7 @@ class State(Announcer):
         self._blind = 0  # times that a step was proposed again before a picture showed it
         self._go_on = False
         self._last_words = 0.0
-        self._told_early: m.Reply | None = None  # a reply that was shown before its check
+        self._told_early = False  # whether the person has heard what was done, before its check
         self._wanted_again: frozenset[str] = frozenset()  # steps that the model wants to repeat
         self._rest_until = 0.0  # when to ask again after a step that needs a moment
         self._worked: frozenset[str] = frozenset()  # steps after which some picture looked different

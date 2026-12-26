@@ -24,6 +24,15 @@ log = logging.getLogger("maximus.session")
 
 IN_PICTURE = ". Look for the way in the newest picture"
 UNCHECKED = "I could not check whether it worked. Please have a look."
+CHECKING = "I am checking whether that worked."
+NOT_YET = "That is not finished yet, so I am going on."
+UNSEEN = "I cannot see yet that it worked, so I am looking again."
+
+
+def _listed(parts: list[str]) -> str:
+    """``a``, ``a and b`` or ``a, b and c``."""
+    *most, last = parts
+    return f"{', '.join(most)} and {last}" if most else last
 
 
 class Prover(State):
@@ -243,7 +252,7 @@ class Prover(State):
         self._poke()
 
     def _tell_early(self, reply: m.Reply, publish: Publish) -> None:
-        """Shows the reply while it is still checked. The request stays open until then.
+        """Says what was done while that is still checked. The reply of the model is a claim, and comes later.
 
         Only if all that is known speaks for it: every step ran, the screen changed after them, and no check
         has said no. That something was sent is never said before the check.
@@ -252,13 +261,15 @@ class Prover(State):
         ran = bool(mine) and all(s.status == "done" and s.verdict in (None, "yes") for s in mine)
         sent = any(may_have_sent(s.action, [t.action for t in mine if t.sent > s.sent]) for s in mine)
         fits = ran and not sent and self.task is not None and not self.task.failed_checks
-        if fits and reply.shown and self._told_early is None:
-            self._told_early = reply
-            self._say(reply, publish)
+        if fits and reply.shown and not self._told_early:
+            self._told_early = True
+            did = _listed([told(s.action) for s in mine[-3:]])
+            self._say(m.Reply(f"I {did}. {CHECKING}"), publish)
 
-    def _after_early(self) -> str:
-        """What the model hears with a "no" if its reply was shown before the check."""
-        return "" if self._told_early is None else ". The person has read your reply. Now say what is true"
+    def _tell_not_yet(self, answer: str, publish: Publish) -> None:
+        """Takes back what was said early. The work goes on."""
+        if self._told_early:
+            self._say(m.Reply(NOT_YET if answer == "no" else UNSEEN), publish)
 
     async def _not_checked(self, error: ModelError, publish: Publish) -> None:
         """Says nothing about the work, so the model must not hear that it failed: it would do it again."""
@@ -312,7 +323,8 @@ class Prover(State):
             self._finishing = self._was_done = None
             self._go_on = True
             self._gate.did_nothing(step.id)
-            self._briefing.note(f"check: {step.short} did not work{because}{self._after_early()}")
+            self._briefing.note(f"check: {step.short} did not work{because}")
+            self._tell_not_yet("no", self.runtime.publish)
             self._count_miss(now)
         elif verdict.answer == "yes" and self.task is not None:
             self.task = replace(self.task, misses=0)
@@ -350,8 +362,9 @@ class Prover(State):
             self._give_up(text, publish, rule="checks")
             return
         because = f": {quoted(verdict.reason)}" if verdict.reason else ""
+        self._tell_not_yet(verdict.answer, publish)
         state = "not finished" if verdict.answer == "no" else "the pictures do not show that it is finished"
-        self._briefing.note(f"check: {state}{because}{self._after_early()}")
+        self._briefing.note(f"check: {state}{because}")
         self._go_on = True
 
     def _end_unseen(self, steps: list[Step], publish: Publish) -> None:
@@ -380,8 +393,9 @@ class Prover(State):
             self._maybe_check()
 
     def _complete(self, reply: m.Reply, publish: Publish) -> None:
-        if reply is not self._told_early:
-            self._say(reply, publish, last=True)
+        # Without a reply, what was said during the check would stay on the screen.
+        silent = self._told_early and not reply.shown
+        self._say(m.Reply("Done.") if silent else reply, publish, last=True)
         self._announce(publish, state="done")
         self._end_task("done")
 
@@ -446,7 +460,8 @@ class Prover(State):
     def _start_clean(self) -> None:
         """Nothing of a request that is over may count for the next one."""
         self._finishing = self._was_done = None
-        self._failure = self._told_early = None
+        self._failure = None
+        self._told_early = False
         self._wanted_again = frozenset()
         self._saw_too_early = None
         self._alone = self._checks_alone = self._blind = self._silent_checks = 0
