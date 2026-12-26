@@ -547,7 +547,7 @@ void maximus_core_free(maximus_core *core);
 | `perform` | `id`, `action`. Carry it out now. For `open_app`, `action` also has `bundle` when it is known: open exactly that app |
 | `draw`, `clear` | `action`, or `ids` |
 | `release_all` | none. Let go of every key and button, and abandon the action being carried out, including the rest of a long `type`. Then report `performed` with `ok` false |
-| `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs, and `card`: what the person reads, see [Approvals](#approvals). Optional `not_as_requested`: why a step that was asked for still asks. See [What the person asked for](#what-the-person-asked-for). Optional `about`: `memory` if it is no step but a line for the [lasting memory](#lasting-memory) |
+| `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs, and `card`: what the person reads, see [Approvals](#approvals). Optional `not_as_requested`: why a step that was asked for still asks. See [What the person asked for](#what-the-person-asked-for). Optional `kind`: `memory` if it is no step but a line for the [lasting memory](#lasting-memory) |
 | `approval_hide` | `approval` |
 | `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused`, `offline` or `failed`, and `text`. Optional `undo` true: the text is about a step that nobody asked for, and it may be possible to undo it. See [A step that nobody asked for](#a-step-that-nobody-asked-for) |
 | `capture` | `on`. With `on` true also `view`: `live` or `request`, and what to show while it is on: `text`, and `to` if the app named the place. With `view` `live` also `rate`. `names` true, only while the app should read the [names of the controls](#names-of-the-controls). Optional `why`, only if the person chose `live` and it does not run: `offline`, `not_ready`, `unsupported`, `paused`, `unavailable` or `silent`. With `on` false, `text` then says why nothing is sent. `not_ready` lasts until the server sent `maximus.ready` and the app sent both fields of `screen`. The effect comes again when any of these changes, also with the same `on` |
@@ -945,7 +945,7 @@ without the screen, the page or the plan of the model, and sends the app event `
 
   Then it answers with the effect `keep` at once, and the bar shows one line with the whole text, "Remembered: Mom is Mama
   in WhatsApp", with Undo. A permit is good for one line.
-- Otherwise the core asks once, whatever the server says, with `approval_show` and `"about": "memory"`.
+- Otherwise the core asks once, whatever the server says, with `approval_show` and `"kind": "memory"`.
   [Who can say yes](#who-can-say-yes) holds as for a step. The card shows the whole line. The question waits while a step has
   one, stays while the person speaks, and ends after 60 seconds or with Stop. A yes to it says nothing about the steps: if
   the person has taken over, the work stays paused until they let go.

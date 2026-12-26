@@ -40,7 +40,7 @@
    "expect": [
     {
      "effect": "approval_show",
-     "about": "memory",
+     "kind": "memory",
      "details": [
       {
        "name": "Remember",
