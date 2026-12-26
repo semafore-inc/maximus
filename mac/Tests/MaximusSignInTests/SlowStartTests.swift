@@ -15,6 +15,8 @@ import Testing
         var readyAt: UInt64 = .max
         /// It turns everybody away at once.
         var refusal: WireEvent?
+        /// So many calls get lost on the way, and nobody hears of it.
+        var lost = 0
         var calls: [Call] = []
         var sent: [String] { calls.flatMap(\.sent) }
         init(_ clock: ManualClock) { self.clock = clock }
@@ -25,15 +27,18 @@ import Testing
         var onEvent: ((WireEvent) -> Void)?
         private(set) var isClosed = false, sent: [String] = []
         private var isIn = false
-        private let platform: Platform
-        init(_ platform: Platform) { self.platform = platform }
+        private let platform: Platform, isLost: Bool
+        init(_ platform: Platform) {
+            (self.platform, isLost) = (platform, platform.calls.count < platform.lost)
+            platform.calls.append(self)
+        }
 
         func open(picturesAfter last: Int) {
             let now = platform.clock.nowMs
             if let refusal = platform.refusal { return at(now + 200) { $0.onEvent?(refusal) } }
             at(now + 4000) { $0.onEvent?(.starting) }
-            at(max(now + 100, platform.readyAt)) { $0.letIn() }
-            at(now + ServerWait.longestHoldMs) { $0.onEvent?(.waiting(.starting(minutes: nil), askAgain: 1)) }
+            if !isLost { at(max(now + 100, platform.readyAt)) { $0.letIn() } }
+            at(now + ServerWait.longestHoldMs) { $0.onEvent?(.waiting(.held(isLong: true), askAgain: 1)) }
         }
         private func at(_ ms: UInt64, _ act: @escaping @MainActor (Call) -> Void) {
             guard ms != .max else { return }
@@ -78,15 +83,26 @@ import Testing
     }
     private let request = "Make it a bar chart"
 
-    @Test(arguments: [80, 100, 175] as [UInt64]) func theRequestRunsOnceTheMachineIsThere(_ seconds: UInt64) {
+    @Test(arguments: [80, 100, 145] as [UInt64]) func theRequestRunsOnceTheMachineIsThere(_ seconds: UInt64) {
         ask(readyAfter: seconds)
         pass(seconds: 5)
-        #expect(session.words.headline == "Starting Maximus at Semafore. This can take up to 2 minutes")
-        #expect(session.words.state == "Starting" && session.words.buttons == [.stop, .settings])
+        #expect(session.words.headline == "Waiting for Semafore. If Maximus has to start there, this can take up to 2 minutes")
+        #expect(session.words.state == "Waiting" && session.words.buttons == [.stop, .settings])
         pass(seconds: Int(seconds) - 6)
-        #expect(session.linkState == .waiting(seconds > 124 ? .starting(minutes: nil) : .held) && platform.sent.isEmpty)
+        #expect(session.linkState == .waiting(.held(isLong: seconds > 124)) && platform.sent.isEmpty)
         pass(seconds: 2)
         #expect(session.linkState == .connected && platform.calls.count == 1, "nobody hung up")
+        #expect(platform.sent.count { $0 == request } == 1 && session.problem == nil)
+    }
+
+    /// The machine runs, but the first call gets lost. The next one still brings the request.
+    @Test func aCallThatDiesWithoutAWordCostsNoRequest() {
+        platform.lost = 1
+        ask(readyAfter: 0)
+        pass(seconds: 149)
+        #expect(session.linkState == .waiting(.held(isLong: true)) && platform.calls.count == 1)
+        pass(seconds: 4)
+        #expect(session.linkState == .connected && platform.calls.count == 2)
         #expect(platform.sent.count { $0 == request } == 1 && session.problem == nil)
     }
 
@@ -98,7 +114,7 @@ import Testing
         #expect(!platform.sent.contains(request) && session.unfinished == request)
     }
 
-    @Test(arguments: [2, 60, 150]) func stopEndsTheWaitAndTheRequest(after seconds: Int) {
+    @Test(arguments: [2, 60, 140]) func stopEndsTheWaitAndTheRequest(after seconds: Int) {
         ask(readyAfter: 170)
         pass(seconds: seconds)
         session.stop()
@@ -126,9 +142,9 @@ import Testing
     @Test func aMachineThatNeverStartsIsNotWaitedForWithoutAnEnd() {
         ask(readyAfter: nil)
         pass(seconds: 235)
-        #expect(session.words.state == "Starting" && platform.calls.count == 2)
+        #expect(session.words.state == "Waiting" && platform.calls.count == 2)
         pass(seconds: 15)
-        #expect(session.words.headline == ServerWait.held.overWords && platform.calls.allSatisfy(\.isClosed))
+        #expect(session.words.headline == ServerWait.held(isLong: true).overWords && platform.calls.allSatisfy(\.isClosed))
         pass(seconds: 3600)
         #expect(platform.calls.count == 2)
     }

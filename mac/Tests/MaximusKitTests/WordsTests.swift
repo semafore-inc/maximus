@@ -42,7 +42,8 @@ struct WordsTests {
         let waits: [(ServerWait, String)] = [
             (.starting(minutes: nil), "Maximus is starting. This can take a while"), (.starting(minutes: 1), "Maximus is starting. About a minute left"),
             (.starting(minutes: 42), "Maximus is starting. About 42 minutes left"), (.full, "All places are taken. Maximus keeps trying"),
-            (.held, "Starting Maximus at Semafore. This can take up to 2 minutes"),
+            (.held(isLong: false), "Waiting for Semafore. If Maximus has to start there, this can take up to 2 minutes"),
+            (.held(isLong: true), "Still waiting for Semafore. This can take a while"),
             (.busy, "The Maximus server has too much to do at the moment. Maximus keeps trying"),
             (.cannotStart, "The Maximus server cannot start. Please tell whoever runs it"),
         ]
@@ -53,10 +54,10 @@ struct WordsTests {
         #expect(bar(.moving) == bar(.resting) && bar(.moving).state == "Ready")
     }
 
-    /// The shortest limit wins. A request has to live as long as one call may take, and the app has to wait longer than that.
+    /// The shortest limit wins. A request has to outlive a call that dies without a word, and the app has to wait longer than that call.
     @MainActor @Test func theLimitsOfAStartFitTogether() throws {
-        #expect(ServerWait.longestHoldMs <= Session.freshMs && ServerWait.promisedMs < ServerWait.longestHoldMs)
-        #expect(try #require(ServerWait.held.patienceMs) > ServerWait.longestHoldMs)
+        #expect(ServerWait.longestHoldMs + 20_000 <= Session.freshMs && ServerWait.promisedMs < ServerWait.longestHoldMs)
+        #expect(try #require(ServerWait.held(isLong: false).patienceMs) > ServerWait.longestHoldMs)
     }
 
     @Test func aLongHeadlineIsCut() {

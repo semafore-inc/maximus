@@ -157,8 +157,8 @@ Nobody has to sign in for "This Mac" or for a server of their own. `Sources/Maxi
   The bar also says when all places are taken, when the server cannot start, and when somebody else needed your place. The last one comes back when
   you use Maximus, or after five minutes. The section "Before a session is open" of the contract has the messages.
 - **A machine that has to start first.** After a quiet time no machine runs for your own app at Semafore, and starting one took 80 to 100 seconds. Semafore
-  holds the call meanwhile, and the app waits up to three minutes for it. The bar says "Starting Maximus at Semafore. This can take up to 2 minutes", and
-  Stop ends the wait. After three minutes the app calls once more, and four minutes after the start it stops and offers Retry. A wrong key, a missing app
+  holds the call meanwhile, and the app waits up to two and a half minutes for it. The bar says "Waiting for Semafore. If Maximus has to start there, this can
+  take up to 2 minutes", and Stop ends the wait. Then the app calls once more, and four minutes after the start it stops and offers Retry. A wrong key, a missing app
   or no free place shows at once. A server on this Mac or one of your own has 10 seconds to answer, as before.
 - **Settings** shows the Macs that are signed in, removes them, signs out, and deletes everything at the service. Signing out works without the
   service too. Deleting does not, so the key stays until it has worked.

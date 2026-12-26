@@ -103,7 +103,7 @@ import os
     }
 
     @Test func thePlatformHasTimeToStart() {
-        #expect(SemaforeWire.Patience.platform.whole == .seconds(180), "a copy took 80 to 100 s to start")
+        #expect(SemaforeWire.Patience.platform.whole == .seconds(150), "a copy took 80 to 100 s to start")
         #expect(SemaforeWire.options(.platform).connectTimeout == SemaforeWire.Patience.platform.whole)
         #expect(SemaforeWire.options(.server).connectTimeout == .seconds(10))
     }
@@ -112,7 +112,7 @@ import os
     @Test(arguments: [Gateway.Answer(isSilent: true), .init(after: 0.8, status: 504), .init(after: 0.8, status: 502), .init(after: 0.8, status: nil)])
     func aCallThatWasHeldIsNoFailure(_ answer: Gateway.Answer) async throws {
         let (heard, waits) = try await hear(answer, count: 2, Self.short)
-        #expect(heard == [.starting, .waiting(.starting(minutes: nil), askAgain: 1)] && waits == 1)
+        #expect(heard == [.starting, .waiting(.held(isLong: true), askAgain: 1)] && waits == 1)
     }
 
     /// The platform held the caller for more than a minute, which is a usual limit in many places, and then let it in.
@@ -120,7 +120,7 @@ import os
     func aCallThatWasHeldIsLetIn(after seconds: Double) async throws {
         let server = try await RealServer(), relay = try await Relay(to: server.port, after: seconds)
         let door = try OpenDoor(port: relay.port)
-        let wire = SemaforeWire(entry: door, patience: .init(whole: .seconds(180), quiet: .milliseconds(300)))
+        let wire = SemaforeWire(entry: door, patience: .init(whole: SemaforeWire.Patience.platform.whole, quiet: .milliseconds(300)))
         var heard: [WireEvent] = []
         wire.onEvent = { heard.append($0) }
         wire.open(picturesAfter: 0)
@@ -172,7 +172,7 @@ import os
         link.onEvent = { if case .link(let state) = $0 { states.append(state) } }
         link.connect()
         try await eventually { gateway.calls == 3 }
-        #expect(states.first == .connecting && states.count > 1 && states.dropFirst().allSatisfy { [.waiting(.held), .waiting(.starting(minutes: nil))].contains($0) })
+        #expect(states.first == .connecting && states.count > 1 && states.dropFirst().allSatisfy { [.waiting(.held(isLong: false)), .waiting(.held(isLong: true))].contains($0) })
         link.rest()
         try await eventually { gateway.open == 0 }
         try await Task.sleep(for: .seconds(2))

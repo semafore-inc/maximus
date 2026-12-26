@@ -41,7 +41,8 @@ import os
 
         static let server = Patience(whole: .seconds(10), quiet: nil)
         /// The platform holds a caller for as long as a copy starts, and lets it in as soon as that is ready. It has no limit of its own
-        /// for this: a caller was held for 95 s. So the shortest limit is the one here.
+        /// for this: a caller was held for 95 s. `URLRequest` has a limit of 60 s, but macOS goes by the one of the session, which the client
+        /// library sets to a week (measured with macOS 26.2). So the shortest limit is the one here.
         ///
         /// The app does not tell the platform how long it waits (`sema_max_wait_ms`). A caller that does is also held when all places are
         /// taken, and the person has to hear of that at once.
@@ -236,11 +237,11 @@ import os
         case AgentError.admissionRefused(let refusal) where refusal.kind != .other || [429, 503].contains(refusal.status):
             entry?.hadToWait()
             ended(Self.outcome(of: error, hadToken: token != nil))
-        // It was starting until now, and still is. Neither the platform nor anything in front of it waits for ever.
+        // Nobody answered until now, most likely because a copy is starting. Neither this app nor anything on the way waits for ever.
         case AgentError.timedOut where isHeld, AgentError.connectionFailed where isHeld,
             AgentError.admissionRefused where isHeld && Self.isImpatient(error):
             entry?.hadToWait()
-            ended(.waiting(.starting(minutes: nil), askAgain: 1))
+            ended(.waiting(.held(isLong: true), askAgain: 1))
         case AgentError.admissionRefused(let refusal) where (300..<500).contains(refusal.status) && ![408, 425, 429].contains(refusal.status):
             ended(entry?.turnedAway(status: refusal.status) ?? Self.outcome(of: error, hadToken: token != nil))
         default: ended(Self.outcome(of: error, hadToken: token != nil))

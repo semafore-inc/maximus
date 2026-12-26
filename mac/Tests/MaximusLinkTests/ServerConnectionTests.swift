@@ -250,7 +250,7 @@ import Testing
         let line = Line(open: false)
         line.link.connect()
         line.wire.onEvent?(.starting)
-        #expect(line.states.last == .waiting(.held) && line.wires.count == 1 && !line.wire.closed)
+        #expect(line.states.last == .waiting(.held(isLong: false)) && line.wires.count == 1 && !line.wire.closed)
         line.clock.advance(by: 95_000)
         line.wire.accept()
         #expect(line.states.last == .connected && line.wires.count == 1)
@@ -264,9 +264,9 @@ import Testing
         line.link.connect()
         line.wire.onEvent?(.starting)
         line.clock.advance(by: 119_999)
-        #expect(line.states.last == .waiting(.held))
+        #expect(line.states.last == .waiting(.held(isLong: false)))
         line.clock.advance(by: 1)
-        #expect(line.states.last == .waiting(.starting(minutes: nil)) && line.wires.count == 1 && !line.wire.closed)
+        #expect(line.states.last == .waiting(.held(isLong: true)) && line.wires.count == 1 && !line.wire.closed)
         line.wire.accept()
         #expect(line.states.last == .connected)
     }
@@ -288,11 +288,12 @@ import Testing
             line.clock.advance(by: 5000)
             line.wire.onEvent?(.starting)
             line.clock.advance(by: 54_000)
-            line.wire.onEvent?(.waiting(.starting(minutes: nil), askAgain: 1))
+            line.wire.onEvent?(.waiting(.held(isLong: true), askAgain: 1))
             line.clock.advance(by: 1000)
         }
         line.wire.accept()
-        #expect(line.states.dropFirst().dropLast().allSatisfy { [.waiting(.held), .waiting(.starting(minutes: nil))].contains($0) })
+        let waits = line.states.dropFirst().dropLast()
+        #expect(waits.first == .waiting(.held(isLong: false)) && waits.dropFirst().allSatisfy { $0 == .waiting(.held(isLong: true)) })
         #expect(line.states.last == .connected)
     }
 
@@ -318,12 +319,13 @@ import Testing
     /// Also if nothing is heard at all any more, or the server asks for an hour.
     @Test(arguments: [false, true]) func thePatienceEndsByItself(isHeld: Bool) {
         let line = Line(open: false, hasLimit: true)
+        let why = isHeld ? ServerWait.held(isLong: true) : .starting(minutes: nil)
         line.link.connect()
         line.wire.onEvent?(isHeld ? .starting : .waiting(.starting(minutes: nil), askAgain: 3600))
         line.clock.advance(by: 239_999)
-        #expect(line.states.last == .waiting(.starting(minutes: nil)))
+        #expect(line.states.last == .waiting(why))
         line.clock.advance(by: 1)
-        #expect(line.states.last == .refused(ServerWait.starting(minutes: nil).overWords) && line.wire.closed)
+        #expect(line.states.last == .refused(why.overWords) && line.wire.closed)
         line.clock.advance(by: 4_000_000)
         #expect(line.wires.count == 1)
         line.link.connect()
