@@ -17,9 +17,11 @@ from bench.world import State
 
 from . import desktop
 from .core import Core
+from .desktop import Control
 from .hands import Hands, Pace
 from .link import Link
 from .trace import Entry, Trace
+from .world import World
 
 #: Called when a question appears, with the effect.
 OnQuestion = Callable[[dict[str, Any]], None]
@@ -38,6 +40,8 @@ class MacOptions:
     #: The least time between two pictures, in seconds. The server's own limit counts as well.
     every: float = 0.0
     start: State = field(default_factory=lambda: dict(desktop.START))
+    #: What is on the screen, and what using it does.
+    world: World = desktop
 
 
 class Mac:
@@ -48,7 +52,7 @@ class Mac:
         self.trace = trace
         self.state: State = dict(self.options.start)
         self.core = Core(self.options.settings)
-        self.link = Link(url, self._from_server, self._lost)
+        self.link = self._make_link(url)
         self.hands = Hands(
             self.options.pace,
             lambda: self.state,
@@ -57,6 +61,7 @@ class Mac:
             self._report,
             lambda: self.pictures,
             self.after,
+            self.options.world,
         )
         self.epoch = 0
         self.capturing = False
@@ -77,6 +82,9 @@ class Mac:
         self._picture_timer: asyncio.TimerHandle | None = None
         self._timers: set[asyncio.TimerHandle] = set()
         self._closed = False
+
+    def _make_link(self, url: str) -> Link:
+        return Link(url, self._from_server, self._lost)
 
     # ---- time --------------------------------------------------------------------------------------
 
@@ -147,14 +155,14 @@ class Mac:
     # ---- reading controls --------------------------------------------------------------------------
 
     def _reading(self, check: dict[str, Any]) -> dict[str, Any]:
-        def at(x: str, y: str) -> desktop.Control | None:
-            return desktop.under(self.state, check[x], check[y])
+        def at(x: str, y: str) -> Control | None:
+            return self.options.world.under(self.state, check[x], check[y])
 
         if "app" in check:
-            return desktop.find_app(check["app"])
-        control = at("x", "y") if "x" in check else desktop.focused(self.state)
-        reading = desktop.read(self.state, control)
-        return {**reading, "to": desktop.read(self.state, at("x2", "y2"))} if "x2" in check else reading
+            return self.options.world.find_app(check["app"])
+        control = at("x", "y") if "x" in check else self.options.world.focused(self.state)
+        reading = self.options.world.read(self.state, control)
+        return {**reading, "to": self.options.world.read(self.state, at("x2", "y2"))} if "x2" in check else reading
 
     def _look(self, check: dict[str, Any]) -> None:
         reading = self._reading(check)
@@ -217,7 +225,7 @@ class Mac:
         self._picture_timer = None
         if not self.capturing or self._closed:
             return
-        image = desktop.picture(self.state)
+        image = self.options.world.picture(self.state)
         now = self.now()
         self._next_picture = now + 1000 * max(self.options.every, 1.01 / self.link.pictures_per_second)
         if self.link.send_picture(image, int(now)):
@@ -249,7 +257,7 @@ class Mac:
             data = dict(data)
             self._resume = data.pop("resume", None)
             self.resumed = data.get("resumed") is True
-        names = {"task": "task", "action": "action", "say": "say", "ready": "ready"}
+        names = {"task": "task", "action": "action", "say": "say", "ready": "ready", "seen": "seen"}
         if name := names.get(topic.removeprefix("maximus.")):
             self.tell({"event": name, "message": data})
 

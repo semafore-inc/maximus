@@ -238,6 +238,11 @@ def press_keys(state: State, keys: tuple[str, ...]) -> State:
     return state
 
 
+def scroll(state: State, x: int, y: int, down: int) -> State:
+    """Nothing here is longer than the screen."""
+    return state
+
+
 def keys_matter(keys: tuple[str, ...]) -> bool:
     """Whether a shortcut has a lasting effect here."""
     return "cmd" in keys and bool({"return", "enter"} & set(keys))

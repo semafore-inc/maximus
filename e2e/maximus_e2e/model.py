@@ -96,7 +96,7 @@ class _Known:
                 if isinstance(part, Picture):
                     self.image, self.sent = part.data, ""
                     self.images[part.number] = part.data
-                else:
+                elif isinstance(part, str):  # the names of the controls say nothing that it does not know
                     self._told(part)
         return self
 

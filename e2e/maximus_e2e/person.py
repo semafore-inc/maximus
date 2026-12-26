@@ -8,7 +8,6 @@ from typing import Any
 from maximus_server.rules import plain
 from maximus_server.testing.speech import speak
 
-from . import desktop
 from .mac import Mac
 
 #: Where the pointer rests when it is not in use.
@@ -95,7 +94,7 @@ class Person:
     def point_at(self, label: str) -> None:
         """Moves the pointer onto a control."""
         self._note(f"points at: {label}")
-        self.move_pointer(*desktop.named(self.mac.state, label).center)
+        self.move_pointer(*self.mac.options.world.named(self.mac.state, label).center)
 
     async def take_over(self, seconds: float) -> None:
         """Uses the mouse for a while."""
