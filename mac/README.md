@@ -140,6 +140,7 @@ Nobody has to sign in for "This Mac" or for a server of their own. `Sources/Maxi
   A typed request waits up to three minutes for a server that is starting. After that it is not sent, and its words are back in the field.
 - **Nobody listens for nobody.** When the server is lost or refuses, the microphone goes off, and it comes back with the connection. Stop during a start keeps it off
   until you ask for something, press Talk or press Retry.
+  Until then the bar says "Mic on, waiting for the connection", and one press there turns it off for good.
   Five minutes after the last use the app ends the session, and at once if the screen is locked or goes to sleep. The bar then says "Ready". It never
   connects only because it runs, except for the live view below, which keeps it connected until you pause it. `Staying.swift` has the rule. Other servers
   stay connected all the time.
@@ -240,6 +241,15 @@ has the rules, and the core keeps them. This is what the app adds:
 - **It pauses** while a password field has the focus and while the Mac is locked or asleep, and comes back by itself. The rest of a sentence that was
   cut off is not sent.
 - **If the server cannot hear**, the bar says so once. The microphone comes on by itself with the first connection to a server that can.
+
+### Answering a question
+
+- **With the card's buttons, or by typing "yes" or "no" in the bar.** Only a sentence that is nothing but a yes counts as one: "yes, but change the
+  time" is a new request. "No", "stop", "don't" and "wait" anywhere in a sentence say no, and what else it says goes out as a request.
+- **Only for the card that you could read.** If it changes, or if you began to type before it was there, press Return again.
+- **By voice, not yet.** Everything for it is there, except the program on this Mac that recognises the words. The words that the server recognises never
+  count, because it could then agree to its own steps.
+- **While the screen is paused**, nothing that you say or ask for is sent. The bar says so, and its button ends the pause.
 
 ### What goes where
 

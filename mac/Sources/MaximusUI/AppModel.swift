@@ -44,7 +44,15 @@ public struct LiveWish: Sendable {
     public private(set) var live: LiveComputer
     public private(set) var session: Session
     public var isMinimised = false
-    public var fieldText = "" { didSet { if oldValue.isEmpty, !fieldText.isEmpty { session.getReady() } } }
+    public var fieldText = "" {
+        didSet {
+            guard oldValue.isEmpty, !fieldText.isEmpty else { return }
+            session.getReady()
+            questionBefore = session.canSayYes ? session.approval : nil
+        }
+    }
+    /// The question that could be read when the person began to type.
+    @ObservationIgnored private var questionBefore: Approval?
     /// Goes up when the field should take the keyboard.
     public private(set) var fieldRequests = 0
     /// Goes up when the approval card should take the keyboard.
@@ -54,6 +62,7 @@ public struct LiveWish: Sendable {
     public private(set) var missing: Missing?
     /// The person put the note about Accessibility away.
     @ObservationIgnored private var knowsHandsAreMissing = false
+    @ObservationIgnored private var knowsOfPause = false
     public private(set) var stopHint = false
 
     @ObservationIgnored public let permissions: any PermissionAsking
@@ -145,6 +154,7 @@ public struct LiveWish: Sendable {
     public func pauseScreen(_ on: Bool) {
         change { $0.screenPaused = on }
         session.pauseScreen(on)
+        knowsOfPause = false
         if !on, missing == .paused { missing = nil }
         stay()
     }
@@ -181,7 +191,7 @@ public struct LiveWish: Sendable {
 
     /// The person's own press, which counts from now on, also when the app starts again.
     public func toggleMicrophone() {
-        let on = session.microphone != .on && session.microphone != .resting
+        let on = !session.isVoiceOn
         lookAtPermissions()
         if on, let missing = lack(forVoice: true) { return say(missing) }
         missing = nil
@@ -234,6 +244,7 @@ public struct LiveWish: Sendable {
     }
     public func clearMissing() {
         if saysHands { knowsHandsAreMissing = true }
+        if missing == .paused { knowsOfPause = true }
         missing = nil
     }
 
@@ -243,8 +254,9 @@ public struct LiveWish: Sendable {
         case .permission(let permission, _): onOpenPermission(permission)
         case .server, .connection: onOpenSettings()
         case .paused:
+            let hasTyped = Session.isForServer(fieldText)
             pauseScreen(false)
-            submitField()
+            if hasTyped { submitField() } else { session.askToSayAgain() }
         case nil: break
         }
     }
@@ -341,6 +353,7 @@ public struct LiveWish: Sendable {
         }
         session.onAim = { [weak self] in self?.makeWay($0, $1) ?? false }
         session.onGivenBack = { [weak self] in self?.takeBack() }
+        session.onSpokeInPause = { [weak self] in if let self, !knowsOfPause { say(.paused) } }
         session.onEnded = { [weak self] in self?.picturesEnded(byPerson: $0) }
         session.pauseScreen(settings.screenPaused)
         session.screen(isAway: isAway, why: awayWhy)
@@ -396,6 +409,8 @@ public struct LiveWish: Sendable {
 
     public func submitField() {
         let text = fieldText
+        // "Stop" ends everything, not only the question.
+        if let question = session.approval, Session.isForServer(text), answers(text, to: question) { return }
         lookAtPermissions()
         // Before anything leaves. The words stay in the field, so that they can be sent once it is put right.
         if Session.isForServer(text), let missing = lack() { return say(missing) }
@@ -403,6 +418,25 @@ public struct LiveWish: Sendable {
         if Session.isForServer(text) { sayHandsAreMissing() }
         fieldText = ""
         session.submit(text)
+    }
+
+    /// Typing "yes" is the same as the button on the card. True if nothing is left to send.
+    private func answers(_ text: String, to question: Approval) -> Bool {
+        let answer = ShortAnswer(text, to: question.summary)
+        let isMeant = questionBefore == question && session.canSayYes
+        if case .no(goesOn: true) = answer {
+            if isMeant { session.answer(question, yes: false) }
+            return false
+        }
+        guard answer != .other else { return false }
+        // Begun before this question could be read, it stays in the field, and another Return counts.
+        guard isMeant else {
+            questionBefore = session.canSayYes ? question : nil
+            return true
+        }
+        fieldText = ""
+        session.answer(question, yes: answer == .yes)
+        return true
     }
 
     /// Puts the words of a request that was not finished back into the field. The person sends them, because some of it may
