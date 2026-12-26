@@ -28,10 +28,14 @@ public enum MarkPlace: Sendable, Equatable {
     case control(ScreenFrame, label: String)
     /// No control fits, so the estimate holds. What lies there has moved by this much since.
     case spot(moved: ScreenPoint)
+    /// It is there, but has to be scrolled to first. The point is at the edge that it is behind.
+    case away(ScreenPoint, MarkSide)
     /// It is still there, but nobody can see it: scrolled away, covered or minimised.
     case covered
     case gone
 }
+
+public enum MarkSide: String, Sendable { case up, down, left, right }
 
 /// Finds the real control for a mark, and looks where it is later. The real one asks Accessibility; tests answer themselves.
 @MainActor public protocol MarkPlacing: AnyObject {
@@ -152,6 +156,7 @@ public enum MarkPlace: Sendable, Equatable {
         drawings.flatMap { drawing -> [ScreenPoint] in
             guard drawing.isVisible else { return [] }
             guard let frame = drawing.frame else {
+                if case .away(let edge, _) = drawing.place { return [edge] }
                 return drawing.target.map { [ScreenPoint(x: $0.x + drawing.moved.x, y: $0.y + drawing.moved.y)] } ?? []
             }
             let middle = frame.middle
@@ -166,7 +171,9 @@ public enum MarkPlace: Sendable, Equatable {
         let newest = all.compactMap(\.ask).max()
         var names: [String] = []
         for drawing in drawings where drawing.ask == newest {
-            if let name = drawing.shortName, names.last != name { names.append(name) }
+            guard let name = drawing.shortName else { continue }
+            let words = drawing.way.isEmpty ? name : "\(name) (\(drawing.way))"
+            if names.last != words { names.append(words) }
         }
         return names.isEmpty ? "" : "Here: \(names.prefix(4).joined(separator: ", then "))."
     }
@@ -187,6 +194,17 @@ extension Drawing {
     public var frame: ScreenFrame? { if case .control(let frame, _) = place { frame } else { nil } }
     public var moved: ScreenPoint { if case .spot(let moved) = place { moved } else { ScreenPoint(x: 0, y: 0) } }
     public var isVisible: Bool { place != .covered }
+
+    /// Where to scroll, for something that is out of sight. Otherwise empty.
+    public var way: String {
+        guard case .away(_, let side) = place else { return "" }
+        return switch side {
+        case .up: "further up"
+        case .down: "further down"
+        case .left: "further left"
+        case .right: "further right"
+        }
+    }
 
     private static let longestName = 40
 
@@ -214,6 +232,7 @@ public enum NameFit: Int, Sendable, Comparable {
     /// Said about a control, and no part of its name.
     private static let about: Set<String> = [
         "the", "a", "here", "this", "click", "press", "choose", "open", "button", "menu", "tab", "field", "icon", "link", "checkbox", "row", "box",
+        "cell", "picture", "image", "photo", "word", "zeile", "zelle", "bild", "wort",
         "der", "die", "das", "hier", "klicken", "knopf", "taste", "feld", "symbol", "menü",
     ]
     /// Shorter words are in everything.
@@ -233,6 +252,9 @@ public enum NameFit: Int, Sendable, Comparable {
         guard short.contains(where: { !about.contains($0) }), short.reduce(0, { $0 + $1.count }) >= fewestLetters else { return .no }
         return long.indices.dropLast(short.count - 1).contains { long[$0...].starts(with: short) } ? .partly : .no
     }
+
+    /// Whether the words are about a whole row.
+    public static func saysRow(_ words: String) -> Bool { split(words).contains { ["row", "zeile"].contains($0) } }
 
     private static func split(_ text: String) -> [String] {
         text.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil).split { !$0.isLetter && !$0.isNumber }.map(String.init)

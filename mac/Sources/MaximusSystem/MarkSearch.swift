@@ -18,6 +18,12 @@ struct MarkHit {
     let clips: [Element]
     /// Where the mark is, if it takes no frame.
     var point = CGPoint.zero
+    /// Only these words of it are marked.
+    var words: MarkWords?
+    /// A field in a cell, and the words in it that name the cell.
+    var typed: (field: Element, words: MarkWords)?
+    /// Nobody could see it yet, because it has to be scrolled to first.
+    var isAway = false
 }
 
 /// One look for the control that a mark is meant for: first at the point itself, and then around it.
@@ -32,8 +38,10 @@ struct MarkSearch {
     /// name right. With only a part of the name, a neighbour could be taken for it.
     static let reachWhole = 200.0
     static let reachPartly = 20.0
+    /// A picture up to this part of the display is meant as a whole. In a larger one, it is something in the picture.
+    private static let largestPicture = 0.03
     /// A window this close to the estimate may be the one that is meant.
-    private static let besides = 60.0
+    static let besides = 60.0
     /// What a name counts, compared with the distance.
     private static let partlyCosts = 40.0
     private static let wordsCost = 20.0
@@ -50,6 +58,8 @@ struct MarkSearch {
         let pane: Pane
         let clips: [Element]
         let cost: Double
+        var words: MarkWords?
+        var typed: (field: Element, words: MarkWords)?
     }
 
     private struct Part {
@@ -65,6 +75,9 @@ struct MarkSearch {
     /// Everything in the window counts, and not only what is near.
     private var isEverywhere = false
     private var alike = 0
+    /// What has the name, and has to be scrolled to first.
+    private var away: [Candidate] = []
+    private var terms: [String] = []
 
     init(screen: ControlScreen, area: CGRect, hidden: Set<String>, own: pid_t, deadline: Date) {
         (self.screen, self.area, self.hidden, self.own, self.deadline) = (screen, area, hidden, own, deadline)
@@ -83,18 +96,17 @@ struct MarkSearch {
         let hit = here.flatMap { pane in screen.at(point, process(of: pane)).map { (element: $0, pane: pane) } }
         if let hit, isHidden(hit.element) { return nil }
         if wish.isForControl {
+            terms = MarkWords.terms(wish.name)
             if let hit, let found = direct(hit.element, hit.pane, wish, panes, nameless: wish.name.isEmpty) { return found }
             if !wish.name.isEmpty {
                 for pane in near(point, here, panes) where isInTime() {
                     guard let root = root(of: pane, at: point) else { continue }
                     walk(root, in: pane, wish, point, panes)
                 }
-                if let found = best ?? here.flatMap({ onlyOne(in: $0, wish, point, panes) }) {
-                    return MarkHit(
-                        element: found.element, isControl: true, label: found.label, namer: found.namer, frame: found.frame, shown: found.shown, pane: found.pane.number,
-                        clips: found.clips)
-                }
+                if let found = best ?? here.flatMap({ onlyOne(in: $0, wish, point, panes) }) { return row(of: Self.hit(found), wish, panes) }
                 if let hit, let found = direct(hit.element, hit.pane, wish, panes, nameless: true) { return found }
+                if away.count == 1, let found = away.first { return Self.hit(found, isAway: true) }
+                if let hit, let found = picture(hit.element, hit.pane, wish, panes) { return found }
             }
         }
         guard let hit, let frame = try? hit.element.frame() else { return nil }
@@ -102,13 +114,46 @@ struct MarkSearch {
         return MarkHit(element: hit.element, isControl: false, label: "", namer: hit.element, frame: frame, shown: frame, pane: hit.pane.number, clips: around, point: point)
     }
 
+    private static func hit(_ found: Candidate, isAway: Bool = false) -> MarkHit {
+        MarkHit(
+            element: found.element, isControl: true, label: found.label, namer: found.namer, frame: found.frame, shown: found.shown,
+            pane: found.pane.number, clips: found.clips, words: found.words, typed: found.typed, isAway: isAway)
+    }
+
+    /// A cell says the name of its row. The whole row is meant if the mark is about as wide, or says so.
+    private func row(of hit: MarkHit, _ wish: MarkWish, _ panes: [Pane]) -> MarkHit {
+        guard hit.words == nil, hit.element.role == "AXCell", let row = try? hit.element.row(), row.node.id != hit.element.node.id,
+            let frame = try? row.frame(), isSmall(frame), let pane = panes.first(where: { $0.number == hit.pane })
+        else { return hit }
+        let width = wish.size.map { $0.x / 1000 * area.width }
+        let isMeant = width.map { abs($0 - frame.width) < abs($0 - hit.frame.width) } ?? NameFit.saysRow(wish.name)
+        guard isMeant, let shown = visible(frame, hit.clips, pane) else { return hit }
+        return MarkHit(element: row, isControl: true, label: hit.label, namer: hit.namer, frame: frame, shown: shown, pane: hit.pane, clips: hit.clips, typed: hit.typed)
+    }
+
+    /// Few pictures have a name that says what is on them.
+    private func picture(_ element: Element, _ pane: Pane, _ wish: MarkWish, _ panes: [Pane]) -> MarkHit? {
+        guard element.role == "AXImage", let hit = whole(element, "", pane) else { return nil }
+        guard let size = wish.size else { return hit.frame.area <= area.area * Self.largestPicture ? hit : nil }
+        let point = DisplaySpace.point(wish.point, on: area)
+        let (width, height) = (size.x / 1000 * area.width, size.y / 1000 * area.height)
+        let drawn = CGRect(x: point.x - width / 2, y: point.y - height / 2, width: width, height: height)
+        let both = drawn.intersection(hit.frame).area
+        return both * 2 >= drawn.area + hit.frame.area - both ? hit : nil
+    }
+
     /// The estimate is far off sometimes. If only one control in the whole window has exactly this name, it is meant.
     private mutating func onlyOne(in pane: Pane, _ wish: MarkWish, _ point: CGPoint, _ panes: [Pane]) -> Candidate? {
         guard let root = root(of: pane, at: point) else { return nil }
-        (isEverywhere, alike, parts) = (true, 0, 0)
+        (isEverywhere, alike, parts, away) = (true, 0, 0, [])
         walk(root, in: pane, wish, point, panes)
         // Without the whole window, there may be another one.
-        return alike == 1 && parts < Self.mostParts && isInTime() ? best : nil
+        guard parts < Self.mostParts, isInTime() else {
+            away = []
+            return nil
+        }
+        if alike > 0 { away = [] }
+        return alike == 1 ? best : nil
     }
 
     /// What lies at the point itself, if its name fits.
@@ -124,7 +169,7 @@ struct MarkSearch {
             let isNameless = isControl && nameless && (wish.name.isEmpty || label.isEmpty)
             // The words in a button are not the button.
             let isPart = Roles.parts.contains(role) && one.control.node.id != one.node.id
-            if !isPart, fits == .whole || isNameless, let hit = whole(one, label, pane, panes) { return hit }
+            if !isPart, fits == .whole || isNameless, let hit = whole(one, label, pane) { return row(of: hit, wish, panes) }
             if isControl, !isNameless { return nil }
             next = one.element(kAXParentAttribute)
         }
@@ -141,9 +186,9 @@ struct MarkSearch {
         return nil
     }
 
-    private func whole(_ element: Element, _ label: String, _ pane: Pane, _ panes: [Pane]) -> MarkHit? {
+    private func whole(_ element: Element, _ label: String, _ pane: Pane) -> MarkHit? {
         guard let frame = try? element.frame(), isSmall(frame), let clips = try? clips(of: element) else { return nil }
-        guard let shown = visible(frame, clips, pane, panes) else { return nil }
+        guard let shown = visible(frame, clips, pane) else { return nil }
         return MarkHit(element: element, isControl: true, label: label, namer: element, frame: frame, shown: shown, pane: pane.number, clips: clips)
     }
 
@@ -162,7 +207,7 @@ struct MarkSearch {
 
     // MARK: Around the point
 
-    private static let windows: Set<String> = ["AXWindow", "AXSheet", "AXPopover", "AXDrawer", "AXMenu", "AXMenuBar", "AXApplication"]
+    static let windows: Set<String> = ["AXWindow", "AXSheet", "AXPopover", "AXDrawer", "AXMenu", "AXMenuBar", "AXApplication"]
     private static let containers: Set<String> = windows.union(["AXWebArea", "AXScrollArea", "AXSplitGroup", "AXTabGroup", "AXToolbar"])
     private static let scrolls: Set<String> = ["AXScrollArea", "AXWebArea"]
     private static let fields: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox"]
@@ -176,10 +221,14 @@ struct MarkSearch {
         kAXDescriptionAttribute, kAXTitleUIElementAttribute, kAXPlaceholderValueAttribute, kAXHelpAttribute,
     ]
 
+    /// They can hold a text and not only a name.
+    private static let texts: Set<String> = ["AXCell", "AXRow", "AXLink"]
+    private static let fewWords = 8
+
     private static func isControl(_ role: String) -> Bool { controls.contains(role) }
 
     /// Never what a field holds.
-    private static func name(_ element: Element, _ role: String) -> String {
+    static func name(_ element: Element, _ role: String) -> String {
         if fields.contains(role) {
             let title = element.string(kAXTitleAttribute) ?? element.string(kAXDescriptionAttribute)
             let words = element.element(kAXTitleUIElementAttribute).flatMap { $0.role == "AXStaticText" ? $0.string(kAXValueAttribute) : nil }
@@ -212,10 +261,14 @@ struct MarkSearch {
         var next = part
         if let frame, frame.width > 0, frame.height > 0 {
             // A thing without a place can still hold some that have one.
-            guard isEverywhere || frame.intersects(region), frame.intersects(part.clip) || Self.windows.contains(role) else { return [] }
+            guard isEverywhere || frame.intersects(region) else { return [] }
+            guard frame.intersects(part.clip) || Self.windows.contains(role) || isEverywhere && !part.clips.isEmpty else { return [] }
         }
         let label = Self.name(element, role)
-        if let frame { consider(element, role, label, frame, part, wish, pane, panes) }
+        if let frame {
+            consider(element, role, label, frame, part, wish, pane, panes)
+            considerWords(element, role, label, frame, part, wish, pane, panes)
+        }
         if Self.isControl(role), let frame, isSmall(frame) { next.holder = (element, frame, !label.isEmpty) }
         if Self.scrolls.contains(role), let frame {
             next.clip = part.clip.intersection(frame)
@@ -239,121 +292,59 @@ struct MarkSearch {
             guard !holder.isNamed else { return }
             (element, frame, cost) = (holder.element, holder.frame, 0)
         }
-        let shown = frame.intersection(part.clip)
-        guard isSmall(frame), !shown.isNull, isSmall(shown) else { return }
+        take(
+            Candidate(element: element, namer: namer, label: label, frame: frame, shown: frame, pane: pane, clips: part.clips, cost: cost + (fit == .whole ? 0 : Self.partlyCosts)),
+            within: fit == .whole ? Self.reachWhole : Self.reachPartly, of: wish, in: part.clip, panes)
+    }
+
+    /// A word in a letter, or what a cell holds that can be written in.
+    private mutating func considerWords(
+        _ element: Element, _ role: String, _ label: String, _ frame: CGRect, _ part: Part, _ wish: MarkWish, _ pane: Pane, _ panes: [Pane]
+    ) {
+        // Far away, some word is always the same as the name of something.
+        guard !isEverywhere, role == "AXStaticText" || Self.fields.contains(role), NameFit.of(label, in: wish.name) != .whole else { return }
+        for words in MarkWords.all(terms, in: element) {
+            guard let place = words.frame(in: element) else { continue }
+            if let holder = part.holder {
+                // A button is meant as a whole, and so is a cell or a row, unless there is a whole text in it.
+                guard Self.texts.contains(holder.element.role) else { return }
+                let count = (Self.fields.contains(role) ? element.string(kAXValueAttribute) : label)?.split(whereSeparator: \.isWhitespace).count ?? 0
+                if count <= Self.fewWords {
+                    guard !holder.isNamed, Self.fields.contains(role) else { return }
+                    let cell = Candidate(
+                        element: holder.element, namer: holder.element, label: "", frame: holder.frame, shown: holder.frame, pane: pane, clips: part.clips, cost: 0,
+                        typed: (element, words))
+                    take(cell, within: Self.reachWhole, of: wish, in: part.clip, panes)
+                    return
+                }
+            }
+            let found = Candidate(element: element, namer: element, label: words.text, frame: place, shown: place, pane: pane, clips: part.clips, cost: Self.wordsCost, words: words)
+            take(found, within: Self.reachWhole, of: wish, in: part.clip.intersection(frame), panes)
+        }
+    }
+
+    /// Keeps a candidate if it is the best so far.
+    private mutating func take(_ one: Candidate, within reach: Double, of wish: MarkWish, in clip: CGRect, _ panes: [Pane]) {
+        let shown = one.frame.intersection(clip)
+        guard isSmall(one.frame) else { return }
+        guard !shown.isNull, isSmall(shown) else {
+            if isEverywhere, !one.clips.isEmpty { away.append(one) }
+            return
+        }
         let distance = distance(from: wish.point, to: DisplaySpace.frame(shown, in: area))
-        guard isEverywhere || distance <= (fit == .whole ? Self.reachWhole : Self.reachPartly) else { return }
-        cost += distance + (fit == .whole ? 0 : Self.partlyCosts)
+        guard isEverywhere || distance <= reach else { return }
+        let cost = one.cost + distance
         if !isEverywhere, let best, best.cost <= cost { return }
-        guard isInFront(element, at: shown.middle, pane, panes) else { return }
+        guard isInFront(one.element, at: shown.middle, one.pane, panes) else { return }
         alike += 1
-        best = Candidate(element: element, namer: namer, label: label, frame: frame, shown: shown, pane: pane, clips: part.clips, cost: cost)
+        best = Candidate(
+            element: one.element, namer: one.namer, label: one.label, frame: one.frame, shown: shown, pane: one.pane, clips: one.clips, cost: cost, words: one.words,
+            typed: one.typed)
     }
 
     /// To the nearest edge, and a little for the middle, so that the nearer of two wins also inside of both.
     private func distance(from point: ScreenPoint, to frame: ScreenFrame) -> Double {
         let dx = max(frame.x - point.x, 0, point.x - frame.x - frame.width), dy = max(frame.y - point.y, 0, point.y - frame.y - frame.height)
         return hypot(dx, dy) + hypot(frame.middle.x - point.x, frame.middle.y - point.y) / 100
-    }
-
-    // MARK: Windows
-
-    private func process(of pane: Pane) -> pid_t? {
-        pane.isMenuBar ? screen.menuBarApp() : pane.layer == Pane.statusLayer ? nil : pane.process
-    }
-
-    /// The first window there that is not Maximus's own. What macOS draws behind everything counts as nothing.
-    /// - Parameter countsOwn: also its settings, which can lie over a mark. Its bar and its drawings are never in the way.
-    private func top(at point: CGPoint, among panes: [Pane], countsOwn: Bool = false) -> Pane? {
-        panes.first { pane in
-            guard pane.process != own || pane.isMenuBar || countsOwn && pane.layer == 0, !pane.isBackground, !pane.isSystem || pane.isMenuBar, pane.frame.contains(point) else { return false }
-            // Its window is as large as the display, and only the strip with the icons is really there.
-            return !pane.isDock || isOnDock(point, pane)
-        }
-    }
-
-    private func isOnDock(_ point: CGPoint, _ dock: Pane) -> Bool {
-        guard let hit = screen.at(point, dock.process), let role = try? hit.read(kAXRoleAttribute) as? String else { return false }
-        return ["AXDockItem", "AXList"].contains(role)
-    }
-
-    /// An estimate beside a window can be meant for something in it.
-    private func near(_ point: CGPoint, _ here: Pane?, _ panes: [Pane]) -> [Pane] {
-        let close = CGRect(origin: point, size: .zero).insetBy(dx: -Self.besides / 1000 * area.width, dy: -Self.besides / 1000 * area.height)
-        let others = panes.filter { pane in
-            pane.process != own && pane != here && !pane.isBackground && !pane.isDock && (!pane.isSystem || pane.isMenuBar) && pane.frame.intersects(close)
-        }
-        return [here].compactMap { $0 } + others.prefix(3)
-    }
-
-    private func root(of pane: Pane, at point: CGPoint) -> Element? {
-        if pane.isMenuBar { return screen.menuBarApp().flatMap { $0 == own ? nil : screen.app($0).element(kAXMenuBarAttribute) } }
-        let app = screen.app(pane.process)
-        if pane.isDock { return app.children.first { $0.role == "AXList" } }
-        let windows = app.value(kAXWindowsAttribute) as? [Element] ?? []
-        if let window = windows.first(where: { (try? $0.frame())?.isNearly(pane.frame, within: 2) == true }) { return window }
-        // An open menu, or a window that its app does not list.
-        let inside = pane.frame.contains(point) ? point : pane.frame.middle
-        var next = screen.at(inside, process(of: pane))
-        for _ in 0..<40 {
-            guard let one = next else { return nil }
-            if Self.windows.contains(one.role) { return one }
-            next = one.element(kAXParentAttribute)
-        }
-        return nil
-    }
-
-    private func isHidden(_ pane: Pane) -> Bool { pane.bundle.map(hidden.contains) ?? false }
-
-    private func isHidden(_ element: Element) -> Bool {
-        guard !hidden.isEmpty else { return false }
-        return element.node.owner?.bundle.map(hidden.contains) ?? false
-    }
-
-    // MARK: Whether it shows
-
-    private func visible(_ frame: CGRect, _ clips: [Element], _ pane: Pane, _ panes: [Pane]) -> CGRect? {
-        var shown = frame.intersection(area).intersection(pane.isDock ? area : pane.frame)
-        for clip in clips { if let frame = try? clip.frame() { shown = shown.intersection(frame) } }
-        guard !shown.isNull, shown.width >= 3, shown.height >= 3 else { return nil }
-        return shown
-    }
-
-    /// Whether this is what somebody sees at that point. Another part of the same window can lie over it.
-    private func isInFront(_ element: Element, at point: CGPoint, _ pane: Pane, _ panes: [Pane]) -> Bool {
-        guard top(at: point, among: panes, countsOwn: true)?.number == pane.number else { return false }
-        guard let hit = screen.at(point, process(of: pane)) else { return true }
-        return isInside(hit, element) || isInside(element, hit)
-    }
-
-    private func isInside(_ one: Element, _ other: Element) -> Bool {
-        var next: Element? = one
-        for _ in 0..<12 {
-            guard let element = next else { return false }
-            if element.node.id == other.node.id { return true }
-            next = element.element(kAXParentAttribute)
-        }
-        return false
-    }
-
-    /// Where something is now that was found before.
-    func place(of hit: MarkHit, among panes: [Pane]) throws -> MarkPlace {
-        // The person can hide an app at any time.
-        if isHidden(hit.element) { return .gone }
-        guard let frame = try hit.element.frame() else { throw NoAnswer() }
-        // Lists and pages use the same part again for something else.
-        if hit.isControl {
-            guard let role = try hit.namer.read(kAXRoleAttribute) as? String else { throw NoAnswer() }
-            let label = Self.name(hit.namer, role)
-            if !label.isEmpty, !hit.label.isEmpty, NameFit.of(label, in: hit.label) != .whole { return .gone }
-        }
-        guard let pane = panes.first(where: { $0.number == hit.pane }) else { return .covered }
-        guard let shown = visible(frame, hit.clips, pane, panes) else { return .covered }
-        // Something large can be covered in its middle, and not where the mark is.
-        let point = CGPoint(x: hit.point.x + frame.minX - hit.frame.minX, y: hit.point.y + frame.minY - hit.frame.minY)
-        guard hit.isControl || shown.contains(point), isInFront(hit.element, at: hit.isControl ? shown.middle : point, pane, panes) else { return .covered }
-        if hit.isControl { return .control(DisplaySpace.frame(shown, in: area), label: hit.label) }
-        let moved = DisplaySpace.frame(frame, in: area), before = DisplaySpace.frame(hit.frame, in: area)
-        return .spot(moved: ScreenPoint(x: moved.x - before.x, y: moved.y - before.y))
     }
 }

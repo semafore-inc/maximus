@@ -18,7 +18,7 @@ public final class MarkFinder: MarkPlacing, @unchecked Sendable {
     private nonisolated(unsafe) var kept: [String: Kept] = [:]
 
     private struct Kept {
-        let hit: MarkHit
+        var hit: MarkHit
         let area: CGRect
         var silences = 0
     }
@@ -56,7 +56,7 @@ public final class MarkFinder: MarkPlacing, @unchecked Sendable {
         // What lies behind a window that the picture did not show is not marked on top of it.
         let now = screen.panes().flatMap { try? search.place(of: hit, among: $0) }
         if let now, now != .gone { return now }
-        return hit.isControl ? .control(DisplaySpace.frame(hit.shown, in: area), label: hit.label) : .spot(moved: ScreenPoint(x: 0, y: 0))
+        return hit.isControl && !hit.isAway ? .control(DisplaySpace.frame(hit.shown, in: area), label: hit.label) : .spot(moved: ScreenPoint(x: 0, y: 0))
     }
 
     nonisolated func followNow(_ ids: [String]) -> [String: MarkPlace] {
@@ -70,6 +70,8 @@ public final class MarkFinder: MarkPlacing, @unchecked Sendable {
             do {
                 places[id] = try view.place(of: one.hit, among: panes)
                 one.silences = 0
+                // Once it showed, the person knows where it is.
+                if case .control = places[id] { one.hit.isAway = false }
             } catch {
                 one.silences += 1
                 // Without its window, nothing of it is on the screen, whatever the app says.

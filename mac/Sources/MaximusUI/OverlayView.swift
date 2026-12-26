@@ -27,11 +27,17 @@ struct DrawingShape {
             CGRect(origin: place(ScreenPoint(x: frame.x, y: frame.y)), size: CGSize(width: frame.width / 1000 * area.width, height: frame.height / 1000 * area.height))
         }
         let centre = action.point.map(now) ?? CGPoint(x: area.width / 2, y: area.height * 0.85)
-        text = drawing.words
+        let away: (edge: CGPoint, side: MarkSide)? = if case .away(let edge, let side) = drawing.place { (place(edge), side) } else { nil }
+        text = away == nil ? drawing.words : [drawing.words, drawing.way].filter { !$0.isEmpty }.joined(separator: ", ")
         var path = Path()
         /// What the words and the X must leave free.
         var box = CGRect(origin: centre, size: .zero)
         switch action.kind {
+        case _ where away != nil:
+            guard let away else { break }
+            let start = Self.start(of: away.edge, away.side)
+            path = Self.arrow(from: start, to: away.edge)
+            box = path.boundingRect
         case .circle, .highlight, .point:
             box = control.map(Self.around) ?? Self.estimate(action, at: centre, place)
             // An ellipse only holds a whole rectangle if it is larger by the square root of two.
@@ -99,6 +105,17 @@ struct DrawingShape {
         guard !box.contains(start) else { return middle }
         let part = min(dx == 0 ? .infinity : box.width / 2 / abs(dx), dy == 0 ? .infinity : box.height / 2 / abs(dy))
         return CGPoint(x: middle.x + dx * part, y: middle.y + dy * part)
+    }
+
+    /// An arrow to something out of sight lies inside of the list, and its end at the edge.
+    private static func start(of edge: CGPoint, _ side: MarkSide) -> CGPoint {
+        let length: CGFloat = 40
+        return switch side {
+        case .up: CGPoint(x: edge.x, y: edge.y + length)
+        case .down: CGPoint(x: edge.x, y: edge.y - length)
+        case .left: CGPoint(x: edge.x + length, y: edge.y)
+        case .right: CGPoint(x: edge.x - length, y: edge.y)
+        }
     }
 
     private static func arrow(from start: CGPoint, to end: CGPoint) -> Path {

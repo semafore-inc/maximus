@@ -36,6 +36,9 @@ Offline    (x) Connection lost. Nothing is running         [Retry]
 - Replies are short text on the screen. The first version does not speak.
 - It can point, circle, draw arrows and write notes. Clicks pass through to the app underneath.
 - A mark goes around the real control if the app under it tells where that is. Otherwise it goes where the model saw it.
+- A mark can be for one word in a text, a cell, a whole row or a picture, and not only for a button.
+- If something has to be scrolled to first, an arrow shows the way, and the mark goes around it as soon as it shows. Maximus does
+  not scroll for a mark on its own.
 - A mark moves along when its window moves or is scrolled. It hides while the control is covered, and goes when the control is gone.
 - The bar says what is marked, such as "Here: View, then Appearance.", unless there is a better answer.
 - A drawing has a small X beside it to remove it. "Clear that" works too, and so does the next request.

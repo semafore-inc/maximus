@@ -1,0 +1,197 @@
+import ApplicationServices
+import MaximusKit
+import Testing
+
+@testable import MaximusSystem
+
+/// Marks on things of all kinds: a word in a text, a cell, a whole row, a picture, and what has to be scrolled to first.
+@MainActor @Suite(.serialized) struct MarkKindTests {
+    private func rig(_ parts: [FakeNode]) -> MarkRig {
+        let made = MadeUpScreen()
+        made.window(10, CGRect(x: 0, y: 0, width: 1000, height: 1000), parts, isFull: false)
+        return MarkRig(made)
+    }
+    private static func text(_ words: String, _ x: Double, _ y: Double, _ width: Double, _ height: Double = 20, role: String = "AXStaticText", _ more: [String: Any] = [:]) -> FakeNode {
+        MadeUpScreen.part(role, CGRect(x: x, y: y, width: width, height: height), [], more.merging([kAXValueAttribute: words]) { $1 })
+    }
+    private static func frame(_ x: Double, _ y: Double, _ width: Double, _ height: Double) -> ScreenFrame { ScreenFrame(x: x, y: y, width: width, height: height) }
+    private func expect(_ rig: MarkRig, _ frame: ScreenFrame?, _ comment: Comment? = nil) async {
+        #expect(await rig.wait { rig.mark?.place != nil && rig.mark?.frame == frame }, comment)
+    }
+
+    // MARK: A word in a text
+
+    private static let letter = "We meet at the harbour on Friday. The harbour opens early, and the party is after lunch."
+
+    @Test(arguments: ["Friday", "the word \"Friday\"", "Friday.", "the word Friday", "FRIDAY"]) func aWordInATextIsMarkedAlone(_ words: String) async {
+        let rig = rig([Self.text(Self.letter, 100, 300, 800)])
+        rig.point(330, 330, words)
+        await expect(rig, Self.frame(100 + 8 * 26, 300, 48, 20))
+    }
+
+    @Test func theNearerOfTwoSameWordsCounts() async {
+        let rig = rig([Self.text(Self.letter, 100, 300, 800)])
+        rig.point(400, 310, "harbour")
+        await expect(rig, Self.frame(100 + 8 * 38, 300, 56, 20))
+    }
+
+    @Test func aPartOfAWordIsNoWord() async {
+        let rig = rig([Self.text(Self.letter, 100, 300, 800)])
+        rig.point(600, 310, "art")
+        await expect(rig, nil)
+    }
+
+    @Test func aWordOfALetterThatSomebodyWrites() async {
+        let field = Self.text(Self.letter, 100, 300, 800, 200, role: "AXTextArea")
+        field.charactersInLine = 34
+        let rig = rig([field])
+        rig.point(170, 330, "opens")
+        await expect(rig, Self.frame(100 + 8 * 12, 320, 40, 20))
+    }
+
+    @Test func theMarkFollowsItsWordWhileTheTextChanges() async {
+        let field = Self.text(Self.letter, 100, 300, 800, 200, role: "AXTextArea")
+        let rig = rig([field])
+        rig.point(330, 310, "Friday")
+        await expect(rig, Self.frame(308, 300, 48, 20))
+        rig.change { field.values[kAXValueAttribute] = "Hello! " + Self.letter }
+        await expect(rig, Self.frame(364, 300, 48, 20))
+        rig.change { field.values[kAXValueAttribute] = "Hello!" }
+        #expect(await rig.wait { rig.session.drawings.isEmpty })
+    }
+
+    @Test func aPasswordIsNeverSearched() async {
+        let field = Self.text("apple pie", 100, 300, 300, role: "AXTextField", [kAXSubroleAttribute: "AXSecureTextField"])
+        let rig = rig([field])
+        rig.point(110, 340, "pie")
+        await expect(rig, nil)
+    }
+
+    /// The button is meant, and not the word that somebody typed near it.
+    @Test func aButtonCountsMoreThanAWordFartherAway() async {
+        let button = MadeUpScreen.part("AXButton", CGRect(x: 100, y: 200, width: 80, height: 30), name: "Send")
+        let rig = rig([button, Self.text("Please send it", 100, 300, 400, role: "AXTextArea")])
+        rig.point(150, 245, "Send")
+        await expect(rig, Self.frame(100, 200, 80, 30))
+    }
+
+    @Test func withoutThePlaceOfAWordTheEstimateStays() async {
+        let words = Self.text(Self.letter, 100, 300, 800)
+        words.silent = ["bounds"]
+        let rig = rig([words])
+        rig.point(330, 310, "Friday")
+        await expect(rig, nil)
+    }
+
+    // MARK: Cells and rows
+
+    private static func cell(_ words: String, _ x: Double, _ y: Double, role: String = "AXStaticText") -> FakeNode {
+        MadeUpScreen.part("AXCell", CGRect(x: x, y: y, width: 150, height: 30), [text(words, x + 4, y + 5, 100, role: role)])
+    }
+    private static func table(_ rows: [[String]], role: String = "AXStaticText") -> FakeNode {
+        MadeUpScreen.part("AXTable", CGRect(x: 100, y: 200, width: 450, height: Double(30 * rows.count)), rows.enumerated().map { index, words in
+            let y = 200 + Double(30 * index)
+            return MadeUpScreen.part("AXRow", CGRect(x: 100, y: y, width: 450, height: 30), words.enumerated().map { cell($1, 100 + 150 * Double($0), y, role: role) })
+        })
+    }
+    private static let cities = [["City", "Nights", "Price"], ["Oslo", "3", "$420"], ["Lisbon", "5", "$380"], ["Porto", "3", "$310"]]
+
+    @Test(arguments: ["AXStaticText", "AXTextField"]) func aCellIsMarkedAsAWhole(_ role: String) async {
+        let rig = rig([Self.table(Self.cities, role: role)])
+        rig.point(450, 300, "$380")
+        await expect(rig, Self.frame(400, 260, 150, 30))
+    }
+
+    @Test func theNearerOfTwoSameCellsCounts() async {
+        let rig = rig([Self.table(Self.cities)])
+        rig.point(330, 300, "3")
+        await expect(rig, Self.frame(250, 290, 150, 30))
+    }
+
+    @Test func aWideMarkMeansTheRow() async {
+        let rig = rig([Self.table(Self.cities)])
+        rig.act("a", ["kind": "highlight", "x": 325, "y": 275, "w": 440, "h": 28, "text": "Lisbon"])
+        await expect(rig, Self.frame(100, 260, 450, 30))
+        rig.session.clearDrawings()
+        rig.point(130, 275, "the row Lisbon", id: "b")
+        await expect(rig, Self.frame(100, 260, 450, 30))
+        rig.session.clearDrawings()
+        rig.act("c", ["kind": "highlight", "x": 175, "y": 275, "w": 140, "h": 28, "text": "Lisbon"])
+        await expect(rig, Self.frame(100, 260, 150, 30))
+    }
+
+    @Test func aCellThatShowsSomethingElseLosesItsMark() async {
+        let table = Self.table(Self.cities, role: "AXTextField"), rig = rig([table])
+        rig.point(450, 270, "$380")
+        await expect(rig, Self.frame(400, 260, 150, 30))
+        let row = (table.values[kAXChildrenAttribute] as? [Element])?[2], cell = row?.children[2].children[0].node as? FakeNode
+        rig.change { cell?.values[kAXValueAttribute] = "$999" }
+        #expect(await rig.wait { rig.session.drawings.isEmpty })
+    }
+
+    // MARK: Pictures
+
+    @Test func aPictureWithoutANameIsMarkedAsAWhole() async {
+        let rig = rig([MadeUpScreen.part("AXImage", CGRect(x: 300, y: 300, width: 160, height: 120))])
+        rig.point(330, 330, "the bicycle")
+        await expect(rig, Self.frame(300, 300, 160, 120))
+    }
+
+    @Test func aPictureIsFoundByItsDescription() async {
+        let bicycle = MadeUpScreen.part("AXImage", CGRect(x: 300, y: 300, width: 160, height: 120), [], [kAXDescriptionAttribute: "Red bicycle"])
+        let boat = MadeUpScreen.part("AXImage", CGRect(x: 500, y: 300, width: 160, height: 120), [], [kAXDescriptionAttribute: "Boat"])
+        let rig = rig([bicycle, boat])
+        rig.point(510, 330, "the red bicycle")
+        await expect(rig, Self.frame(300, 300, 160, 120))
+    }
+
+    /// In a large picture, the mark is for something in it, and so is one with a small frame.
+    @Test func somethingInAPictureKeepsItsEstimate() async {
+        let rig = rig([MadeUpScreen.part("AXImage", CGRect(x: 100, y: 100, width: 700, height: 500)), MadeUpScreen.part("AXImage", CGRect(x: 100, y: 700, width: 160, height: 120))])
+        rig.point(330, 330, "the bicycle", id: "a")
+        await expect(rig, nil)
+        rig.session.clearDrawings()
+        rig.act("b", ["kind": "circle", "x": 130, "y": 730, "w": 30, "h": 30, "text": "the bell"])
+        await expect(rig, nil)
+        rig.session.clearDrawings()
+        rig.act("c", ["kind": "highlight", "x": 185, "y": 755, "w": 150, "h": 130, "text": "the bicycle"])
+        await expect(rig, Self.frame(100, 700, 160, 120))
+    }
+
+    // MARK: Out of sight
+
+    private static func list(_ rows: [String]) -> FakeNode {
+        MadeUpScreen.part("AXScrollArea", CGRect(x: 100, y: 100, width: 300, height: 200), rows.enumerated().map { index, words in
+            let y = 100 + 40 * Double(index)
+            return MadeUpScreen.part("AXRow", CGRect(x: 100, y: y, width: 300, height: 40), [text(words, 110, y + 10, 100)])
+        })
+    }
+
+    @Test func anArrowShowsTheWayToWhatHasToBeScrolledTo() async {
+        let list = Self.list(["Athens", "Berlin", "Cairo", "Dublin", "Esbjerg", "Faro", "Lisbon"]), rig = rig([list])
+        rig.point(200, 280, "Lisbon")
+        #expect(await rig.wait { rig.mark?.place == .away(ScreenPoint(x: 250, y: 300), .down) })
+        #expect(rig.session.reply == "Here: Lisbon (further down).")
+        #expect(rig.aims == [ScreenPoint(x: 250, y: 300)])
+        func scroll(by distance: Double) {
+            for row in list.values[kAXChildrenAttribute] as? [Element] ?? [] {
+                for node in [row] + row.children {
+                    guard let fake = node.node as? FakeNode, let place = fake.values[kAXPositionAttribute] as? CGPoint else { continue }
+                    fake.values[kAXPositionAttribute] = CGPoint(x: place.x, y: place.y - distance)
+                }
+            }
+        }
+        rig.change { scroll(by: 120) }
+        await expect(rig, Self.frame(100, 220, 300, 40), "once it shows, the mark goes around it")
+        #expect(rig.session.reply == "Here: Lisbon.")
+        rig.change { scroll(by: -120) }
+        #expect(await rig.wait { rig.mark?.isVisible == false }, "the person has seen it")
+    }
+
+    @Test func ofTwoThingsOutOfSightNoneIsGuessed() async {
+        let rig = rig([Self.list(["Athens", "Berlin", "Cairo", "Dublin", "Esbjerg", "Lisbon", "Lisbon"])])
+        rig.point(600, 280, "Lisbon")
+        await expect(rig, nil)
+        #expect(rig.mark?.way == "")
+    }
+}

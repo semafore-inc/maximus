@@ -1,0 +1,133 @@
+import ApplicationServices
+import Foundation
+import MaximusKit
+
+/// Which window something is in, and whether anybody can see it there.
+extension MarkSearch {
+    func process(of pane: Pane) -> pid_t? {
+        pane.isMenuBar ? screen.menuBarApp() : pane.layer == Pane.statusLayer ? nil : pane.process
+    }
+
+    /// The first window there that is not Maximus's own. What macOS draws behind everything counts as nothing.
+    /// - Parameter countsOwn: also its settings, which can lie over a mark. Its bar and its drawings are never in the way.
+    func top(at point: CGPoint, among panes: [Pane], countsOwn: Bool = false) -> Pane? {
+        panes.first { pane in
+            guard pane.process != own || pane.isMenuBar || countsOwn && pane.layer == 0, !pane.isBackground, !pane.isSystem || pane.isMenuBar, pane.frame.contains(point) else { return false }
+            // Its window is as large as the display, and only the strip with the icons is really there.
+            return !pane.isDock || isOnDock(point, pane)
+        }
+    }
+
+    private func isOnDock(_ point: CGPoint, _ dock: Pane) -> Bool {
+        guard let hit = screen.at(point, dock.process), let role = try? hit.read(kAXRoleAttribute) as? String else { return false }
+        return ["AXDockItem", "AXList"].contains(role)
+    }
+
+    /// An estimate beside a window can be meant for something in it.
+    func near(_ point: CGPoint, _ here: Pane?, _ panes: [Pane]) -> [Pane] {
+        let close = CGRect(origin: point, size: .zero).insetBy(dx: -Self.besides / 1000 * area.width, dy: -Self.besides / 1000 * area.height)
+        let others = panes.filter { pane in
+            pane.process != own && pane != here && !pane.isBackground && !pane.isDock && (!pane.isSystem || pane.isMenuBar) && pane.frame.intersects(close)
+        }
+        return [here].compactMap { $0 } + others.prefix(3)
+    }
+
+    func root(of pane: Pane, at point: CGPoint) -> Element? {
+        if pane.isMenuBar { return screen.menuBarApp().flatMap { $0 == own ? nil : screen.app($0).element(kAXMenuBarAttribute) } }
+        let app = screen.app(pane.process)
+        if pane.isDock { return app.children.first { $0.role == "AXList" } }
+        let windows = app.value(kAXWindowsAttribute) as? [Element] ?? []
+        if let window = windows.first(where: { (try? $0.frame())?.isNearly(pane.frame, within: 2) == true }) { return window }
+        // An open menu, or a window that its app does not list.
+        let inside = pane.frame.contains(point) ? point : pane.frame.middle
+        var next = screen.at(inside, process(of: pane))
+        for _ in 0..<40 {
+            guard let one = next else { return nil }
+            if Self.windows.contains(one.role) { return one }
+            next = one.element(kAXParentAttribute)
+        }
+        return nil
+    }
+
+    func isHidden(_ pane: Pane) -> Bool { pane.bundle.map(hidden.contains) ?? false }
+
+    func isHidden(_ element: Element) -> Bool {
+        guard !hidden.isEmpty else { return false }
+        return element.node.owner?.bundle.map(hidden.contains) ?? false
+    }
+
+    // MARK: Whether it shows
+
+    func visible(_ frame: CGRect, _ clips: [Element], _ pane: Pane) -> CGRect? {
+        let shown = frame.intersection(view(clips, pane))
+        guard !shown.isNull, shown.width >= 3, shown.height >= 3 else { return nil }
+        return shown
+    }
+
+    /// What shows of the place that something is in.
+    private func view(_ clips: [Element], _ pane: Pane) -> CGRect {
+        var view = area.intersection(pane.isDock ? area : pane.frame)
+        for clip in clips { if let frame = try? clip.frame() { view = view.intersection(frame) } }
+        return view
+    }
+
+    /// Where the way to something begins that has to be scrolled to.
+    private func away(_ frame: CGRect, _ hit: MarkHit, _ pane: Pane, _ panes: [Pane]) -> MarkPlace? {
+        let view = view(hit.clips, pane), inside = view.insetBy(dx: 12, dy: 12)
+        guard let list = hit.clips.first, !view.isNull, !inside.isNull, inside.width > 0, inside.height > 0 else { return nil }
+        let side: MarkSide = frame.midY >= view.maxY ? .down : frame.midY <= view.minY ? .up : frame.midX >= view.maxX ? .right : .left
+        let near = CGPoint(x: min(max(frame.midX, inside.minX), inside.maxX), y: min(max(frame.midY, inside.minY), inside.maxY))
+        guard isInFront(list, at: near, pane, panes) else { return nil }
+        let edge = switch side {
+        case .up: CGPoint(x: near.x, y: view.minY)
+        case .down: CGPoint(x: near.x, y: view.maxY)
+        case .left: CGPoint(x: view.minX, y: near.y)
+        case .right: CGPoint(x: view.maxX, y: near.y)
+        }
+        return .away(DisplaySpace.point(edge, in: area), side)
+    }
+
+    /// Whether this is what somebody sees at that point. Another part of the same window can lie over it.
+    func isInFront(_ element: Element, at point: CGPoint, _ pane: Pane, _ panes: [Pane]) -> Bool {
+        guard top(at: point, among: panes, countsOwn: true)?.number == pane.number else { return false }
+        guard let hit = screen.at(point, process(of: pane)) else { return true }
+        return isInside(hit, element) || isInside(element, hit)
+    }
+
+    private func isInside(_ one: Element, _ other: Element) -> Bool {
+        var next: Element? = one
+        for _ in 0..<12 {
+            guard let element = next else { return false }
+            if element.node.id == other.node.id { return true }
+            next = element.element(kAXParentAttribute)
+        }
+        return false
+    }
+
+    /// Where something is now that was found before.
+    func place(of hit: MarkHit, among panes: [Pane]) throws -> MarkPlace {
+        // The person can hide an app at any time.
+        if isHidden(hit.element) { return .gone }
+        guard var frame = try hit.element.frame() else { throw NoAnswer() }
+        // Lists and pages use the same part again for something else.
+        if let typed = hit.typed, typed.words.now(in: typed.field) == nil { return .gone }
+        if let words = hit.words {
+            guard let now = words.now(in: hit.element) else { return .gone }
+            // An app that does not say where the words are now has them somewhere else than before.
+            guard let place = now.frame(in: hit.element) else { return .covered }
+            frame = place.intersection(frame)
+        } else if hit.isControl {
+            guard let role = try hit.namer.read(kAXRoleAttribute) as? String else { throw NoAnswer() }
+            let label = Self.name(hit.namer, role)
+            if !label.isEmpty, !hit.label.isEmpty, NameFit.of(label, in: hit.label) != .whole { return .gone }
+        }
+        guard let pane = panes.first(where: { $0.number == hit.pane }) else { return .covered }
+        guard let shown = visible(frame, hit.clips, pane) else { return hit.isAway ? away(frame, hit, pane, panes) ?? .covered : .covered }
+        // Something large can be covered in its middle, and not where the mark is.
+        let point = CGPoint(x: hit.point.x + frame.minX - hit.frame.minX, y: hit.point.y + frame.minY - hit.frame.minY)
+        guard hit.isControl || shown.contains(point), isInFront(hit.element, at: hit.isControl ? shown.middle : point, pane, panes) else { return .covered }
+        if hit.isControl { return .control(DisplaySpace.frame(shown, in: area), label: hit.label) }
+        let moved = DisplaySpace.frame(frame, in: area), before = DisplaySpace.frame(hit.frame, in: area)
+        return .spot(moved: ScreenPoint(x: moved.x - before.x, y: moved.y - before.y))
+    }
+}

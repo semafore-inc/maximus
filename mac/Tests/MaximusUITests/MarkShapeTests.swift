@@ -54,6 +54,23 @@ import Testing
         #expect(!CGRect(x: 300, y: 300, width: 80, height: 24).contains(shape.corner))
     }
 
+    @Test(arguments: [MarkSide.up, .down, .left, .right]) func anArrowPointsToWhatIsOutOfSight(_ side: MarkSide) throws {
+        var drawing = try drawing("highlight", text: "Lisbon", on: nil)
+        let edge = ScreenPoint(x: 400, y: 600)
+        drawing.place = .away(edge, side)
+        let shape = DrawingShape(drawing, in: area)
+        #expect(shape.text == "Lisbon, \(drawing.way)")
+        let bounds = shape.path.boundingRect.insetBy(dx: -0.01, dy: -0.01)
+        #expect(bounds.contains(CGPoint(x: edge.x, y: edge.y)) && max(bounds.width, bounds.height) < 41)
+        let middle = CGPoint(x: bounds.midX, y: bounds.midY)
+        switch side {
+        case .up: #expect(middle.y > edge.y)
+        case .down: #expect(middle.y < edge.y)
+        case .left: #expect(middle.x > edge.x)
+        case .right: #expect(middle.x < edge.x)
+        }
+    }
+
     @Test func anEstimateMovesAlong() throws {
         var drawing = try drawing("point", on: nil)
         let before = DrawingShape(drawing, in: area)

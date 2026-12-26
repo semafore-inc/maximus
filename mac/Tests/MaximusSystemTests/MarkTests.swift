@@ -87,20 +87,19 @@ import Testing
         #expect(await rig.wait { Self.isAt(rig.mark, 200, 200, 300, 30) })
     }
 
-    /// What somebody typed could be anything, so it names nothing.
-    @Test func whatAFieldHoldsIsNeverAName() async {
+    /// What somebody typed could be anything, so it never names the field. The words themselves can be meant.
+    @Test func whatAFieldHoldsIsNeverItsName() async {
         let field = MadeUpScreen.part("AXTextField", CGRect(x: 200, y: 200, width: 200, height: 30), name: "Subject", [kAXValueAttribute: "Secret plan"])
         let rig = MarkRig(window([field]))
-        rig.point(210, 260, "Secret plan", id: "a")
-        #expect(await rig.wait { rig.mark?.place != nil })
-        #expect(rig.mark?.frame == nil)
+        rig.point(210, 260, "plan", id: "a")
+        #expect(await rig.wait { Self.isAt(rig.mark, 256, 200, 32, 20) })
         rig.session.clearDrawings()
         rig.point(210, 260, "Subject", id: "b")
         #expect(await rig.wait { Self.isAt(rig.mark, 200, 200, 200, 30) })
     }
 
     /// In a page, the typed words are a part of their own inside the field.
-    @Test func wordsInsideAFieldAreNeverAName() async {
+    @Test func wordsInsideAFieldAreNeverItsName() async {
         let typed = MadeUpScreen.part("AXStaticText", CGRect(x: 205, y: 205, width: 100, height: 20), [], [kAXValueAttribute: "Secret plan"])
         let field = MadeUpScreen.part("AXTextArea", CGRect(x: 200, y: 200, width: 300, height: 100), [typed], name: "Message")
         let rig = MarkRig(window([field]))

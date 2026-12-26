@@ -286,6 +286,11 @@ protocol AccessibleNode {
     var id: AnyHashable { get }
     /// What its app lets others do with it, such as `AXPress`.
     func actions() throws -> [String]
+    /// Where some characters of its text are on the screen, which characters those are, and which ones show. Nothing if its
+    /// app does not say.
+    func frame(of range: NSRange) -> CGRect?
+    func characters(in range: NSRange) -> String?
+    func shownCharacters() -> NSRange?
 }
 
 struct Owner {
@@ -410,6 +415,9 @@ struct KnownNode: AccessibleNode {
     var isSecureInputOn: Bool { node.isSecureInputOn }
     var id: AnyHashable { node.id }
     func actions() throws -> [String] { try node.actions() }
+    func frame(of range: NSRange) -> CGRect? { node.frame(of: range) }
+    func characters(in range: NSRange) -> String? { node.characters(in: range) }
+    func shownCharacters() -> NSRange? { node.shownCharacters() }
 }
 
 struct Element {
@@ -568,7 +576,7 @@ struct Element {
 
     /// Whether it hides what is typed. Nothing when the app did not answer, which the core treats as a yes: a name that could
     /// not be read could have been "Password".
-    private var isSecret: Bool? {
+    var isSecret: Bool? {
         guard (try? readLabel()) != nil, !role.isEmpty, let kind = try? read(kAXSubroleAttribute) as? String? else { return nil }
         return kind == "AXSecureTextField" || ((role.contains("Text") || role == "AXComboBox") && node.isSecureInputOn)
     }

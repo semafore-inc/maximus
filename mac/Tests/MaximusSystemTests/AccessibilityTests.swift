@@ -29,6 +29,21 @@ final class FakeNode: AccessibleNode {
         if silent.contains("actions") { throw NoAnswer() }
         return can
     }
+
+    /// Every character of its text is 8 points wide and stands in one line, unless this says how many go in a line of 20 points.
+    var charactersInLine = Int.max
+    func frame(of range: NSRange) -> CGRect? {
+        guard let origin = values[kAXPositionAttribute] as? CGPoint, let text = values[kAXValueAttribute] as? String,
+            range.location + range.length <= text.utf16.count, !silent.contains("bounds")
+        else { return nil }
+        let (line, column) = range.location.quotientAndRemainder(dividingBy: charactersInLine)
+        return CGRect(x: origin.x + 8 * CGFloat(column), y: origin.y + 20 * CGFloat(line), width: 8 * CGFloat(range.length), height: 20)
+    }
+    func characters(in range: NSRange) -> String? {
+        guard let text = values[kAXValueAttribute] as? NSString, range.location + range.length <= text.length else { return nil }
+        return text.substring(with: range)
+    }
+    func shownCharacters() -> NSRange? { (values[kAXValueAttribute] as? NSString).map { NSRange(location: 0, length: $0.length) } }
 }
 
 struct AccessibilityTests {
