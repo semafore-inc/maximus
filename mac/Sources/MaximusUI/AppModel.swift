@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import MaximusKit
 import MaximusLink
@@ -44,7 +45,12 @@ public struct LiveWish: Sendable {
     public private(set) var live: LiveComputer
     public private(set) var session: Session
     public var isMinimised = false
-    public var fieldText = "" { didSet { if oldValue.isEmpty, !fieldText.isEmpty { session.getReady() } } }
+    public var fieldText = "" {
+        didSet {
+            if oldValue.isEmpty, !fieldText.isEmpty { session.getReady() }
+            if oldValue != fieldText { session.personTyped() }
+        }
+    }
     /// Goes up when the field should take the keyboard.
     public private(set) var fieldRequests = 0
     /// Goes up when the approval card should take the keyboard.
@@ -74,6 +80,11 @@ public struct LiveWish: Sendable {
     @ObservationIgnored public let account: Account?
     /// The person's own app at Semafore, for them alone. Nothing if this build cannot connect to it.
     @ObservationIgnored public let ownApp: OwnApp?
+    /// What speech needs on this Mac, for setup and Settings together. Nothing if this build cannot load it.
+    @ObservationIgnored public let hearing: (any HearingFilesLoading)?
+    @ObservationIgnored private let whatIsHeardHere: () -> HeardHere
+    /// What this Mac turns into text itself, for the words in setup and Settings.
+    public var heardHere: HeardHere { whatIsHeardHere() }
     /// What is wrong with the address or the token.
     public private(set) var serverProblem: String?
     /// Every new session has to know these three before it connects.
@@ -85,10 +96,12 @@ public struct LiveWish: Sendable {
 
     /// - Parameters:
     ///   - isAway: nobody can see the screen at the start, because it is locked or asleep.
+    ///   - heardHere: reads something that can be observed. Give `.everything` only if no request leaves as sound.
     ///   - waitsForBar: no picture is sent before a bar is there to say so. Only without one does a test turn this off.
     public init(
         store: any SettingsStoring, permissions: any PermissionAsking, clock: any SessionClock, canConnect: Bool = false,
-        tokens: any TokenStoring = MemoryTokens(), account: Account? = nil, ownApp: OwnApp? = nil, isAway: Bool = false, waitsForBar: Bool = true,
+        tokens: any TokenStoring = MemoryTokens(), account: Account? = nil, ownApp: OwnApp? = nil,
+        hearing: (any HearingFilesLoading)? = nil, heardHere: @escaping () -> HeardHere = { .answers }, isAway: Bool = false, waitsForBar: Bool = true,
         makeLive: @escaping (LiveWish) -> LiveComputer
     ) {
         let settings = store.load()
@@ -103,6 +116,8 @@ public struct LiveWish: Sendable {
         self.tokens = tokens
         self.account = account
         self.ownApp = ownApp
+        self.hearing = hearing
+        whatIsHeardHere = heardHere
         self.makeLive = makeLive
         self.settings = settings
         self.isAway = isAway
@@ -145,6 +160,7 @@ public struct LiveWish: Sendable {
     public func pauseScreen(_ on: Bool) {
         change { $0.screenPaused = on }
         session.pauseScreen(on)
+        if !on, missing == .paused { missing = nil }
         stay()
     }
 
@@ -155,6 +171,10 @@ public struct LiveWish: Sendable {
 
     /// Set by the bar. Called before each picture is used, because nobody may have told that it is not on the screen any more.
     @ObservationIgnored var lookAtBar: () -> Void = {}
+    /// Reads it aloud, for a person who uses VoiceOver.
+    @ObservationIgnored var announce: (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
+    /// What the app handles right now. Tests hand in their own.
+    @ObservationIgnored var currentEvent: () -> NSEvent? = { NSApp?.currentEvent }
     /// Set by the bar, which moves off the points that the next step needs. Without points it goes back.
     @ObservationIgnored var makeWay: (_ points: [ScreenPoint], _ display: Int) -> Bool = { _, _ in false }
     /// Called before each picture is used, to find out about a lock that nobody told of.
@@ -203,7 +223,11 @@ public struct LiveWish: Sendable {
     private func lack(forVoice: Bool = false) -> Missing? {
         guard usesServer else { return canConnect ? .server : .connection }
         let needed: [Permission] = forVoice ? [.screen, .microphone] : [.screen]
-        return needed.first { permissions.state($0) != .allowed }.map { .permission($0, wasAllowed: wasAllowed($0)) }
+        if let permission = needed.first(where: { permissions.state($0) != .allowed }) {
+            return .permission(permission, wasAllowed: wasAllowed(permission))
+        }
+        // The microphone may stay on during a pause.
+        return session.isPaused && !forVoice ? .paused : nil
     }
 
     /// Without Accessibility, Maximus can still explain and point, so a request goes out. Said until the person puts it away.
@@ -237,6 +261,9 @@ public struct LiveWish: Sendable {
         switch missing {
         case .permission(let permission, _): onOpenPermission(permission)
         case .server, .connection: onOpenSettings()
+        case .paused:
+            pauseScreen(false)
+            submitField()
         case nil: break
         }
     }
@@ -386,8 +413,24 @@ public struct LiveWish: Sendable {
         }
     }
 
+    /// A key that is still held down was meant for whatever was there before.
+    var isKeyHeld: Bool { currentEvent().map { $0.type == .keyDown && $0.isARepeat } ?? false }
+
+    /// Takes a yes from the card, but not from a key that is held down.
+    func answer(_ approval: Approval, yes: Bool) {
+        if !yes || !isKeyHeld { session.answer(approval, yes: yes, msAgo: eventAgeMs) }
+    }
+
+    /// How long the key or the button waited until the app got to it.
+    private var eventAgeMs: UInt64 {
+        guard let event = currentEvent(), event.timestamp > 0 else { return 0 }
+        return UInt64(max(0, ProcessInfo.processInfo.systemUptime - event.timestamp) * 1000)
+    }
+
     public func submitField() {
         let text = fieldText
+        // Return in the empty field.
+        if text.isEmpty, let approval = session.approval { return answer(approval, yes: true) }
         lookAtPermissions()
         // Before anything leaves. The words stay in the field, so that they can be sent once it is put right.
         if Session.isForServer(text), let missing = lack() { return say(missing) }
@@ -431,7 +474,10 @@ public struct LiveWish: Sendable {
         session.getReady()
     }
 
-    public func escape() {
+    /// - Parameter isInBar: the bar has the keyboard, and Escape there also says no to its question.
+    public func escape(isInBar: Bool = false) {
+        let question = isInBar && fieldText.isEmpty ? session.approval : nil
+        defer { if let question { session.answer(question, yes: false) } }
         if session.bar != .idle, session.bar != .offline, session.bar != .failed {
             stopHint = true
             clock.at(clock.nowMs + 1000) { [weak self] in self?.stopHint = false }

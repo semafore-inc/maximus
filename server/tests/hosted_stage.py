@@ -16,10 +16,12 @@ TALK = (
 )
 
 
-def hosted(service, *, day=5.0, session=5.0, key=KEY, reads_ahead=False, file=None, times=None, rules=RULES):
+def hosted(
+    service, *, day=5.0, session=5.0, key=KEY, reads_ahead=False, file=None, times=None, rules=RULES, **more
+):
     spending = Spending(Limits(day, session), file)
     connection = Service(
-        URL, key, rules, transport=Inside(service), times=times or Times(), counted_by=spending
+        URL, key, rules, transport=Inside(service), times=times or Times(), counted_by=spending, **more
     )
     return HostedModel(connection, spending, reads_ahead=reads_ahead)
 

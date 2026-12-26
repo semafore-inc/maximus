@@ -774,6 +774,9 @@ fn words_typed_after_a_yes_take_it_back() {
     let shown = asking(&mut app);
     assert!(has(&app.answer(&shown, true), "check_target"));
     app.typed("no, do not send it");
+    assert!(!has(&app.seen("a", "Send", json!({"app":"Mail"})), "perform"));
+    // It asks again once the server has taken up these words.
+    app.task(1, 1, "working");
     let effects = app.seen("a", "Send", json!({"app":"Mail"}));
     assert!(!has(&effects, "perform"));
     let again = find(&effects, "approval_show").unwrap().clone();

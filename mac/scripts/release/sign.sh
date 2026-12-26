@@ -12,6 +12,11 @@ has_connection() { # <app>
 no_connection="the app was built without a connection to a server, so it could do nothing for people. Set MAXIMUS_CLIENT to
 the folder of the client library and run scripts/release.sh build again. See RELEASING.md"
 
+sign_one() { # <options...> <part>
+  unlock_keychain
+  at_home codesign --force --options runtime "$@"
+}
+
 # From the inside out, because each signature covers the ones within. Not --deep, which would give the same rights to all.
 #
 # With the hardened runtime, no other program can put its own code into Maximus and use its permissions. It normally lets in
@@ -20,11 +25,11 @@ the folder of the client library and run scripts/release.sh build again. See REL
 sign_parts() { # <app> <options for all...>
   target="$1"
   shift
-  at_home codesign --force --options runtime "$@" "$target/$updater/Versions/B/Autoupdate"
-  at_home codesign --force --options runtime "$@" "$target/$updater/Versions/B/Updater.app"
-  at_home codesign --force --options runtime "$@" "$target/$updater"
+  sign_one "$@" "$target/$updater/Versions/B/Autoupdate"
+  sign_one "$@" "$target/$updater/Versions/B/Updater.app"
+  sign_one "$@" "$target/$updater"
   allow_only "$target/$updater/Versions/B/Sparkle" > "$work/libraries.plist"
-  at_home codesign --force --options runtime "$@" --library-constraint "$work/libraries.plist" \
+  sign_one "$@" --library-constraint "$work/libraries.plist" \
     --entitlements "$here/App/Maximus.entitlements" "$target"
 }
 

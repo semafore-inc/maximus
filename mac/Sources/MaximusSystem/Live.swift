@@ -18,6 +18,7 @@ public struct RealInputPermit: Sendable {
     private let watcher: PersonWatcher
 
     private let hidden: HiddenApps
+    private let front = FrontApps()
     private var displays: (any NSObjectProtocol)?
 
     /// The computer below is the person's own. Tests have to bring a made-up one.
@@ -45,6 +46,7 @@ public struct RealInputPermit: Sendable {
                 permit: RealInputPermit(), reader: reader, hidden: hidden, keyboard: keyboard, displays: display),
             link: server?.link ?? stand, clock: clock, destination: server?.name ?? "this Mac only", speed: settings.actionSpeed, keyboard: keyboard, controls: lister,
             marks: MarkFinder(hidden: hidden, screen: .real, displays: display), isTypingPassword: { IsSecureEventInputEnabled() })
+        session.frontApp = { [front] in front.bundle(at: $0) }
         tryOut?.session = session
         if let tryOut { lister.onEnd = { [weak tryOut] in tryOut?.read($0) } }
         let pointer = PointerGate.real(hidden, clock: clock) { [weak session] point in
@@ -70,6 +72,7 @@ public struct RealInputPermit: Sendable {
 
     public func start() {
         watcher.start()
+        front.start()
         // The pictures would go on showing a display that is no longer the main one.
         displays = displays ?? NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -77,6 +80,7 @@ public struct RealInputPermit: Sendable {
     }
     public func end() {
         watcher.stop()
+        front.stop()
         displays.map(NotificationCenter.default.removeObserver)
         displays = nil
     }

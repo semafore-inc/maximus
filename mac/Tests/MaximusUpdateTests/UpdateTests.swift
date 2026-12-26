@@ -99,7 +99,7 @@ import Testing
     /// If Sparkle showed it, it would wait for the app to come to the front and not ask us again by then.
     @Test func sparkleNeverShowsOrInstallsAnythingByItself() {
         for doing in [Doing.nothing, .working, .offline] {
-            let updates = Updates(bundle: Bundle(for: ManualClock.self), clock: clock) { doing }
+            let updates = Updates(bundle: Bundle(for: ManualClock.self), clock: clock, giveSignIns: {}) { doing }
             for isInFocus in [true, false] {
                 #expect(!updates.standardUserDriverShouldHandleShowingScheduledUpdate(.empty(), andInImmediateFocus: isInFocus))
             }
@@ -118,11 +118,7 @@ import Testing
     private final class Count { var given = 0 }
     private let clock = ManualClock()
     private let count = Count()
-    private var updates: Updates {
-        let updates = Updates(clock: clock) { .nothing }
-        updates.giveSignIns = { [count] in count.given += 1 }
-        return updates
-    }
+    private var updates: Updates { Updates(clock: clock, giveSignIns: { [count] in count.given += 1 }) { .nothing } }
 
     @Test func theSignInsMoveOnlyWhenTheNextVersionStartsAtOnce() {
         let updates = updates
@@ -178,9 +174,10 @@ import Testing
         for folder in folders { #expect(folder.contains("/Application Support/Maximus/")) }
     }
 
-    /// A name that is missing here would cost the person a sign-in with every update.
+    private let sources = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Sources").standardizedFileURL
+
+    /// A name that is missing here would cost the person a sign-in or a key with every update.
     @Test func theAppPassesOnEverythingThatItSaves() throws {
-        let sources = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Sources").standardizedFileURL
         for (file, name) in [
             ("MaximusLink/Tokens.swift", "inc.semafore.maximus.server"), ("MaximusSignIn/KeychainKeys.swift", "inc.semafore.maximus.sign-in"),
             ("MaximusSignIn/AppKeys.swift", "inc.semafore.maximus.app-key"),
@@ -188,5 +185,24 @@ import Testing
             #expect(try String(contentsOf: sources.appending(path: file), encoding: .utf8).contains("\"\(name)\""))
             #expect(Handover.ofApp.services.contains(name))
         }
+    }
+
+    /// Also what somebody adds later and forgets above.
+    @Test func noNameInTheSourcesIsMissing() throws {
+        let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" && $0.lastPathComponent != "Handover.swift" }
+        let ours = #/"(inc\.semafore\.maximus\.[A-Za-z0-9._-]+)"/#
+        let places = #/(?:kSecAttrService as String:|KeychainEntry\(\s*service:)\s*"([^"]*)"/#
+        var used: Set<String> = []
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            let names = text.matches(of: ours).map { String($0.1) }
+            used.formUnion(names + text.matches(of: places).map { String($0.1) })
+            // The file that only knows how to save an entry gets the name from another one.
+            if text.contains("kSecAttrService") && file.lastPathComponent != "KeychainEntry.swift" {
+                #expect(!names.isEmpty, "\(file.lastPathComponent) saves something under a name that does not begin like the others")
+            }
+        }
+        #expect(used == Set(Handover.ofApp.services), "each name is used, and each used name is passed on")
     }
 }

@@ -16,7 +16,7 @@ from .gate import Gate
 from .joining import OneSpeech
 from .leftovers import Leftovers
 from .models import ActionModel, PerSession
-from .prompt import ACTION_PROMPT
+from .prompt import ACTION_PROMPT, with_wishes
 from .runtime import Options, Runtime
 from .seeing import Frame, Frames, PointerTrail
 from .tasks import Step
@@ -66,7 +66,8 @@ class State(Announcer):
         super().__init__(runtime, options, epoch)
         self._model = model
         self._traffic = traffic or Traffic()
-        self._prompt = ACTION_PROMPT
+        self._rules = ACTION_PROMPT
+        self._wishes = ""  # what the person always wants. Only the settings of the app change it
         self._leftovers = Leftovers()
         self._checker = checker or Checker(model.for_checks() if isinstance(model, PerSession) else model)
         self.steps: dict[str, Step] = {}
@@ -114,6 +115,21 @@ class State(Announcer):
         self._past: dict[str, Step] = {}  # steps of work that is over. The person may still say no to one
         self._change_told = False
         self._last_end: str | None = "wait"
+
+    def instructions(self, given: m.Instructions) -> None:
+        """What the person always wants. It is no request, and ``forget`` keeps it."""
+        self._wishes = given.text
+        self._tell_rules()
+
+    @property
+    def _prompt(self) -> str:
+        """What the model is told first."""
+        return with_wishes(self._rules, self._wishes)
+
+    def _tell_rules(self) -> None:
+        """Puts the rules as they are now before the conversation, unless they are there already."""
+        if self.conversation.messages[0].text != self._prompt:
+            self.conversation = self.conversation.with_system(self._prompt)
 
     @property
     def _speaking(self) -> bool:

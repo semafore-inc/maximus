@@ -212,7 +212,7 @@ import Testing
         defer { if wanted == nil { try? FileManager.default.removeItem(at: folder) } }
         Snapshots(folder: folder).renderAll()
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        #expect(files.count == 2 * (Snapshots.moments.count + 25 + 3 + Snapshots.accounts.count + Snapshots.ownApps.count + 1 + 6 + 2 + 1))
+        #expect(files.count == 2 * (Snapshots.moments.count + 25 + 13 + Snapshots.accounts.count + Snapshots.ownApps.count + Snapshots.hearing.count + 1 + 1 + 7 + 2 + 1))
         let different = try Set(files.map { try Data(contentsOf: $0) })
         #expect(different.count == files.count, "every state looks different")
     }
@@ -306,6 +306,17 @@ import Testing
         #expect(model.session.bar == .offline)
         model.press(.retry)
         #expect(model.session.bar != .offline)
+    }
+
+    /// The offer has a place of its own there, and a Mac that cannot do it shows nothing.
+    @Test func settingsOfferTheDownloadOnlyWhereItWorks() {
+        func height(_ state: HearingFilesState?) -> CGFloat {
+            let host = NSHostingView(rootView: HearingSection(files: state.map(FakeHearingFiles.init), here: .answers).frame(width: 500))
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+        #expect(height(nil) == 0 && height(.impossible) == 0)
+        for state in Snapshots.hearing.map(\.state) { #expect(height(state) > 0) }
     }
 
     /// Every size of text, a chosen server, hidden apps and a problem, drawn without a window on the screen.

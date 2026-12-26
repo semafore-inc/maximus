@@ -22,7 +22,7 @@ import SwiftUI
     private var escapeMonitor: Any?
     private var hadApproval = false
     private var away: Away?
-    private lazy var updates = Updates { [model] in model.doing }
+    private lazy var updates = Updates(giveSignIns: Updates.giveSignIns) { [model] in model.doing }
     private lazy var setup: SetupWindow = .init(
         host: SetupConnection(
             model: model, updates: updates,
@@ -72,7 +72,7 @@ import SwiftUI
         self.bar = bar
         overlay = ScreenOverlay(model: model)
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53, OwnPanel.accepts(event) { self?.model.escape() }
+            if event.keyCode == 53, OwnPanel.accepts(event), let self { model.escape(isInBar: event.window === self.bar?.panel) }
             return event
         }
         follow()
