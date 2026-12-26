@@ -49,12 +49,6 @@ def test_background_speech_during_long_typing(run, talk):
     assert [r["status"] for r in typed] == ["done", "done"]  # one click and one typing, not begun again
 
 
-@pytest.mark.xfail(
-    strict=False,
-    raises=AssertionError,
-    reason="server: after the model has ignored the first half of a sentence, it hears the rest as if it were for it. "
-    "It depends on the timing. 464e3a9 is right in all of them, so take this mark away when that is in main",
-)
 @pytest.mark.parametrize("pause", [0.0, 0.15, 0.3, 0.45])
 @pytest.mark.parametrize("word_ms", [110, 150, 200, 260])
 def test_side_talk_is_ignored_however_fast_it_is(run, word_ms, pause):

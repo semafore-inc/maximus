@@ -170,17 +170,10 @@ def test_a_picture_from_before_the_program_reacts_is_not_the_last_word(model):
 
 # ---- a question that shows for a long time ----------------------------------------------------------
 
-TWICE = pytest.mark.xfail(
-    raises=AssertionError,
-    reason="server: it is not told that a question shows. After five minutes it takes the step for one that may have "
-    "run. A new picture then shows that it did not, so the server sends it again. The person is asked twice, and after "
-    "two yeses the step has run twice",
-)
-
 
 @pytest.mark.parametrize(
     ("words", "label"),
-    [("send it", "Send"), pytest.param("share the holiday photos", "Share", marks=TWICE)],
+    [("send it", "Send"), ("share the holiday photos", "Share")],
     ids=["one step", "a step before it"],
 )
 def test_a_late_yes_does_not_carry_the_step_out_twice(words, label):
@@ -202,12 +195,6 @@ def test_a_late_yes_does_not_carry_the_step_out_twice(words, label):
 # ---- a request that nobody works on any more --------------------------------------------------------
 
 
-@pytest.mark.xfail(
-    raises=TimeoutError,
-    reason="server: `_repeats` sets `_go_on` to false while an earlier step still waits for the end of the sentence. "
-    "If the model then writes only a step that it has done already, the waiting one is dropped and the model is never "
-    "asked again. The server goes on saying `working`, and the screen stays on",
-)
 def test_a_repeated_step_in_the_last_answer_does_not_leave_the_request_open():
     """The typed "send it" waits, because the person is still speaking. The last answer is only "Blue" again."""
 

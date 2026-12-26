@@ -130,8 +130,9 @@ On a very busy computer, timers come late and good runs fail.
 
 ## Known faults
 
-Each fault that is not fixed has a short scenario, marked `xfail` with the reason and the part that has to change. They
-are in [test_waiting.py](tests/test_waiting.py). When one is fixed, pytest reports `XPASS`: remove the mark.
+Each fault that is not fixed has a short scenario, marked `xfail` with the reason and the part that has to change. When one
+is fixed, pytest reports `XPASS`: remove the mark. At the moment no scenario here has one. One of the scenes over the real
+transport has, for a correction in German that comes just in time (`known` in [cases.py](maximus_e2e/hosted/cases.py)).
 
 ## What the delays mean
 
