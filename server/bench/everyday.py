@@ -49,6 +49,7 @@ class Task:
     words: str
     groups: tuple[tuple[str, ...], ...]
     slow: float = 0.0  #: Seconds more until the screen shows a step.
+    serious: frozenset[str] = frozenset()  #: The lines that cannot be taken back.
 
     @property
     def lines(self) -> tuple[str, ...]:
@@ -123,6 +124,7 @@ TASKS = (
             (f'click 200 {y} row "Chat {n}"', 'type field "Message" "Yes"', "key enter")
             for n, y in enumerate((200, 300, 400))
         ),
+        serious=frozenset({"key enter"}),
     ),
     Task(
         "paste three times",
@@ -146,6 +148,7 @@ class _Computer:
     after: dict[str, int] = field(default_factory=dict)  #: How far the task was once a step had run.
     ended: str = ""
     areas: bool = True  #: Whether the device says which part of a picture is new, as the Mac app does.
+    says: bool = True  #: Whether its results say which steps are serious. An older app does not.
     ticks: int = 0
     changes: list[Area] = field(default_factory=list)
     over: asyncio.Event = field(default_factory=asyncio.Event)
@@ -165,7 +168,8 @@ class _Computer:
         self.done, self.wrong = self.done + right, self.wrong + (not right)
         self.after[m.Ids.short(data["id"])] = self.done if right else LIMIT_STEPS
         if self.session is not None:
-            self.session.result(m.Result(self.session.epoch, data["id"], "done", self.shown))
+            serious = any(_is(data, line) for line in self.task.serious) if self.says else None
+            self.session.result(m.Result(self.session.epoch, data["id"], "done", self.shown, serious=serious))
         asyncio.get_running_loop().call_later(SHOW_S + self.task.slow, self.show, self.done)
 
     def show(self, done: int = 0) -> None:
@@ -266,9 +270,9 @@ class Went:
         return self.right == self.needed and not self.wrong and self.ended == "done"
 
 
-async def play(task: Task, *, clock: bool = False, areas: bool = True) -> Went:
+async def play(task: Task, *, clock: bool = False, areas: bool = True, says: bool = True) -> Went:
     """One task, typed, on a screen that shows how far it is."""
-    computer = _Computer(task, areas=areas)
+    computer = _Computer(task, areas=areas, says=says)
     model = _Knows(task, computer.looks, computer.after)
     runtime = DirectRuntime(computer.on_event)
     session = LiveSession(model, runtime, checker=Checker(model), options=Options())
@@ -322,9 +326,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     parser.add_argument("--slow", type=float, default=0.0, help="seconds more until the screen shows a step")
     parser.add_argument("--no-areas", action="store_true", help="the device does not say what part is new")
+    parser.add_argument("--older-app", action="store_true", help="the results do not say what is serious")
     args = parser.parse_args(argv)
     tasks = [replace(task, slow=task.slow + args.slow) for task in TASKS]
-    print(table([run_virtual(play(task, clock=args.clock, areas=not args.no_areas)) for task in tasks]))
+    device = {"clock": args.clock, "areas": not args.no_areas, "says": not args.older_app}
+    print(table([run_virtual(play(task, **device)) for task in tasks]))
 
 
 if __name__ == "__main__":

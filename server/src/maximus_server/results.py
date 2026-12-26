@@ -47,13 +47,14 @@ class Results(Stuck):
             missed=result.no_field and not result.field_unknown and ran and needs_a_field(step.action),
             astray=result.field_unknown and ran and step.action.kind == "type",
             put_off=result.status == "stale" and result.reason == FIELD_UNKNOWN,
+            serious=result.serious,
         )
         if step.id in self._past:
             self._past = {name: past for name, past in self._past.items() if name != step.id}
             return
         self._last_result = self._now()
-        if ended.astray:
-            self._wanted_again |= {ended.id}  # the check looks where the text is
+        if ended.astray or ended.serious:
+            self._wanted_again |= {ended.id}  # the check looks where the text is, or whether it is out
         self._take_in(ended, result.reason)
         self._expect_results()
 

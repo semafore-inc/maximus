@@ -35,7 +35,7 @@ def with_a_clock(line, *, first, shows, count=1, changed=CLOSE, areas=True, tick
         s.show(b"0 0")
         moves = asyncio.create_task(clock()) if ticks else None
         await s.say("do it please", gap=0.1)
-        for _ in range(int((first + 4) * (count + 2) / 0.05)):
+        for _ in range(int((first + 4) * (2 * count + 1) / 0.05)):
             for step in s.actions[state["done"] :]:
                 state["done"] += 1
                 s.finish(step["id"], picture=False)
@@ -47,7 +47,10 @@ def with_a_clock(line, *, first, shows, count=1, changed=CLOSE, areas=True, tick
     def look(call):
         """An honest check: the newest picture shows whether it worked."""
         seen = [p.data for one in call.messages for p in one.parts if hasattr(p, "data")]
-        return check if seen and int(seen[-1].split()[0]) else "unsure a1"
+        shown = int(seen[-1].split()[0]) if seen else 0
+        if not shown:
+            return "unsure a1"
+        return "\n".join(one for one in check.splitlines() if int(one.split(" a")[1]) <= shown)
 
     return play(scene, then=answer, first=first, then_check=look, seconds=1)
 
@@ -68,8 +71,14 @@ def test_a_step_does_not_go_out_again(line, first, shows, changed, areas, check)
 @pytest.mark.parametrize("shows", [0.3, 0.5, 0.9])
 @pytest.mark.parametrize("changed", [CLOSE, FAR])
 def test_nor_if_it_shows_where_the_one_before_it_did(line, first, shows, changed):
-    s = with_a_clock(line, first=first, shows=shows, count=3, changed=changed)
-    assert len(s.actions) == 3
+    """An older app: "Send" goes out again only if the check has seen the one before it.
+
+    For a very slow model, the picture from before it may be gone by then. The person is asked instead.
+    """
+    yes = "yes a1\nyes a2\nyes a3"
+    s = with_a_clock(line, first=first, shows=shows, count=3, changed=changed, check=yes)
+    asked = line == SEND and first > 4 and s.states[-1][0] == "asking"
+    assert len(s.actions) == 3 or asked
 
 
 @pytest.mark.parametrize("line", ['click 500 900 button "Add row"', "key cmd+z"])

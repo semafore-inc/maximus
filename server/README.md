@@ -212,12 +212,20 @@ Messages between the server and the device follow the [contract](../contract/REA
   answer, a key needs a new look too, because nobody knows yet what has opened. Return right after a text does not, nor
   does a key that only moves the caret or selects, or the same key once more.
   Where the device sends only the areas that changed, a clock or a blinking caret does not count.
-- **A step goes out as often as the task needs, if the one before had an effect.** Three buttons "Remove" are three
+- **A step that cannot be taken back runs once.** The device says in `serious` whether the real control sends, pays,
+  publishes or deletes for good. After that, no picture lets the step out again, however long its effect takes. The model
+  looks once more, and then the person is asked. Only their clear yes, or their own new request, lets it out, once. A model
+  that reads nothing but their words decides on that, in every language, so "um", half a sentence and "no, leave it" are
+  no yes. Return after a serious click counts as the same step. Another text makes it a new one, and so does another
+  control once the check has seen the first one work. For an app that does not send `serious`, words such as "Send" on the control
+  have to do, and a yes of the check is enough.
+- **Any other step goes out as often as the task needs, if the one before had an effect.** Three buttons "Remove" are three
   steps, because they are in three places. "+" may be clicked ten times, each time as soon as the last one shows, and
   nobody is asked. What counts is the picture that the model saw when it wrote the step again. If the effect came later,
   the model gets the newer picture first. A clock or a film that moves is no effect: a click has to show close to it or
   change much, and a key has no place, so the check has to see it. Without either, the step goes out again after
   3 seconds. After two that changed nothing the model has to look, and then the person is asked, once for a request.
+  What they answer is read in the same way. After a no, the step stays out.
 - **Several keys in one answer are on purpose**, and so is a button with other steps in between, as in "5 + 5 =". The same
   click twice in a row may be a slip, so the model has to look after the first one.
 - **The model hears that a step is done together with a picture of it.** Without one, it cannot know whether the

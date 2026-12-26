@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from .conversation import Conversation, Picture
 from .models import ActionModel, End, ModelError, TakesPattern
-from .prompt import CHECK_PROMPT, quoted
+from .prompt import AGAIN_PROMPT, CHECK_PROMPT, quoted
 from .seeing import Frame
 
 log = logging.getLogger("maximus.check")
@@ -26,6 +26,7 @@ MAX_REASON = 300
 TOKENS_PER_LINE = 60
 #: An answer that was not understood is shown to the model once more. It may have gone on for ever.
 KEEP_CHARS = 600
+AGAIN = "again"  #: The label of the only item of :meth:`Checker.wants_again`.
 #: So much sooner than the time is up, the second question ends, so that the first answer still counts.
 SPARE_S = 0.25
 
@@ -124,6 +125,14 @@ class Checker:
         shown = (f"The person was shown: {quoted(text)}" for text in told)
         facts = ("No step was carried out on the computer.", *shown, *_always(wishes))
         return await self._answers(start, now, facts, _whole(goal), seconds)
+
+    async def wants_again(self, step: str, question: str, words: str) -> bool:
+        """Whether the person clearly wants a step once more that has run. Raises :class:`ModelError`."""
+        asked = (f"What they were asked: {quoted(question)}",) if question else ()
+        facts = (f"What ran: {step}", *asked, f"What the person said after that: {quoted(words)}")
+        talk = Conversation().add("system", AGAIN_PROMPT).add("user", *facts, _form((AGAIN,)))
+        answer = await self._ask(talk, (AGAIN,))
+        return answer.found.get(AGAIN, UNSURE).answer == "yes" and AGAIN not in answer.doubted
 
     async def _answers(
         self,

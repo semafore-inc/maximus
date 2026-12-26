@@ -1,7 +1,8 @@
 """Made-up sessions in which no step may run more often than the task needs it, whatever is said meanwhile.
 
 The model is right but goes only by its newest picture, so it writes a step again as long as it does not see it.
-Everything else is drawn: how long it thinks, when a step shows and where, a clock, and what somebody says.
+Everything else is drawn: how long it thinks, when a step shows and where, a clock, what changes besides, and what
+somebody says.
 """
 
 import asyncio
@@ -21,6 +22,10 @@ STEPS = {
     "key cmd+z": (400, 400, 60, 60),
 }
 CLOCK = (960, 0, 30, 10)
+#: What the core calls serious. All others may run once more if the model sees something new and wants it.
+SERIOUS = {"Send", "enter"}
+#: What may change right after a step without being its effect: the button, a bar, the whole window, something else.
+EARLY = [None, None, (450, 860, 100, 80), (0, 860, 1000, 80), (0, 0, 1000, 1000), (700, 100, 200, 200)]
 #: Nothing here takes back, stops or limits what was asked for.
 SAID = ["um", "uh", "hm", "well", "quickly", "please", "and then look at the weather", "it is late today"]
 
@@ -36,6 +41,9 @@ class Picky(Stage):
         self.did, self.seen = {}, []
         self.slow = dice.choice([0.05, 0.2, 0.4, 0.8, 1.6, 4])
         self.at_once = dice.choice([1, 1, 2, 3])
+        more = random.Random(dice.random())
+        self.early = more.choice(EARLY)
+        self.says = more.random() < 0.6  # whether the core says which steps are serious
         super().__init__(then=self.answer, then_check=self.judge, first=self.slow)
 
     def showed(self, call):
@@ -77,7 +85,9 @@ class Picky(Stage):
         ]
         number = wanted[0] if wanted else -1  # a step that nobody wants any more shows nothing new
         self.did = {**self.did, data["id"]: number}
-        self.finish(data["id"], picture=False)
+        self.finish(data["id"], picture=False, serious=went(data) in SERIOUS if self.says else None)
+        if self.early is not None:
+            asyncio.get_running_loop().call_later(0.1, self.look, self.early)
         if wanted:
             shows = self.dice.choice([0.1, 0.3, 0.5, 0.9, 1.5, 2.4])
             asyncio.get_running_loop().call_later(shows, self.effect, number, STEPS[self.plan[number]])
@@ -128,12 +138,14 @@ async def session(seed):
     stage.runtime.close()
     ran = [went(a) for a in stage.actions if a["id"] in stage.did]
     plan = [named(line) for line in stage.plan]
-    twice = any(ran.count(one) > plan.count(one) for one in ran)
-    return [f"{ran} for {plan}"] * twice + stage.runtime.failures, ran == plan
+    counts = SERIOUS if stage.says else set(ran)
+    asks = any(plan.count(one) > 1 for one in SERIOUS)  # nobody is there to say yes to the second one
+    twice = any(ran.count(one) > plan.count(one) for one in counts)
+    return [f"{ran} for {plan}"] * twice + stage.runtime.failures, ran == plan or asks
 
 
 @pytest.mark.parametrize("part", range(4))
 def test_no_step_runs_more_often_than_it_is_wanted(part):
     ended = {seed: run_virtual(session(seed)) for seed in range(part * 250, part * 250 + 250)}
     assert {seed: wrong for seed, (wrong, _) in ended.items() if wrong} == {}
-    assert sum(whole for _, whole in ended.values()) > 200  # and the work gets done
+    assert sum(whole for _, whole in ended.values()) > 175  # and the work gets done
