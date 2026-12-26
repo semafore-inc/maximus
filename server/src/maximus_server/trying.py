@@ -16,6 +16,8 @@ AIMS = 4
 #: So far apart are two places that a model writes for the same point.
 JITTER = 8
 CLICKS = ("click", "double_click", "right_click")
+#: What the model is told of any step that nothing shows of. It knows best what the step may have done.
+MAY_BE_OUT = "If it may have sent, paid, saved or copied something, do not do that again in any way."
 #: A name on the screen can be a whole message.
 MOST_OF_A_NAME = 80
 #: Keys that only change a text. Without a text field, they do nothing or something else.
@@ -67,6 +69,13 @@ def is_still_there(found: Target) -> str:
     )
 
 
+def what_ran(action: Action, ran: Action | None = None) -> str:
+    """For the model, about a step that is left out because of one that ``ran`` at the same place."""
+    if ran is None or is_again(ran, action) or ran.target == action.target:
+        return f"not sent again: {describe(action)} is done"
+    return f"not sent yet: {describe(action)}. What ran at the same place is {describe(ran)}"
+
+
 def needs_a_field(action: Action) -> bool:
     """Whether a step does nothing without a text field, as far as its kind can tell."""
     if action.keys is not None:
@@ -114,13 +123,16 @@ def _led_nowhere(step: Step) -> bool:
     return turned_down or step.missed or step.idle or step.verdict == "no"
 
 
-def misses_in_a_row(steps: Iterable[Step], worked: Collection[str]) -> int:
+def misses_in_a_row(steps: Iterable[Step], worked: Collection[str], again: Collection[str] = ()) -> int:
     """How many answers in a row, up to now, had only steps that missed, whatever the reason.
 
-    A step that nobody knows about yet says nothing. One that ``worked`` ends the row.
+    A step that nobody knows about yet says nothing. Nor does one that only left the screen as it was: so do
+    "Copy link" and "Mute". It missed if the model wanted it ``again``. One that ``worked`` ends the row.
     """
     answers: set[int] = set()
     for step in sorted(steps, key=lambda s: s.ended, reverse=True):
+        if step.idle and step.verdict != "no" and step.id not in again:
+            continue
         if _led_nowhere(step):
             answers.add(step.answer)
         elif step.status == "done" and step.id in worked:

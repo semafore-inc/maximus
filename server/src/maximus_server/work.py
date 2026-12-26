@@ -20,7 +20,7 @@ from .seeing import Frame
 from .state import Turn
 from .tasks import Step, describe, ends_with, leaves, same_place
 from .tidying import Tidier
-from .trying import AIMS, but_first
+from .trying import AIMS, but_first, what_ran
 
 log = logging.getLogger("maximus.session")
 
@@ -198,7 +198,9 @@ class Worker(Tidier):
         mine = [s for s in self._mine() if not (s.action.draws or s.missed or self._was_dropped(s))]
         mine = [s for s in mine if not (twice and s.sent >= turn.at)]
         moved = self._moved(action, turn, mine)
-        same = [s for s in self._may_repeat(action, mine) if same_place(action, s.action) or s.id in moved]
+        same = [
+            s for s in self._may_repeat(action, mine, turn) if same_place(action, s.action) or s.id in moved
+        ]
         same = [s for s in same if s not in missed]
         # A picture from the middle of the typing shows a part of it, so it does not count as one of the step.
         new = [s for s in mine if s.id in turn.unseen or not self._shows(s)]
@@ -209,9 +211,11 @@ class Worker(Tidier):
         if self._hold_unseen(action, same, [s for s in mine if s not in missed], turn):
             return True
         if any(s.id in turn.unseen or (self._runs(s) and not several) for s in same):
+            self._too_soon |= {s.id for s in same}
             return True
         done = [s for s in same if s.status == "done"]
         if not several and turn.at < (until := self._until_told_apart(done)) - 0.002:
+            self._too_soon |= {s.id for s in same}
             self._wait_for_effect(action, until, turn)
             return True
         return self._needs_a_look(action, done, turn, moved)
@@ -239,12 +243,10 @@ class Worker(Tidier):
         self._last_end = "ask"
         self._end_turn("ask", question, publish)
 
-    def _wait_for_picture(self, action: m.Action) -> None:
+    def _wait_for_picture(self, action: m.Action, ran: m.Action | None = None) -> None:
         """The model cannot see yet that a step is done. It is asked again later, but not for ever."""
         self._blind += 1
-        self._briefing.note(
-            f"not sent again: {describe(action)} is done, but your picture did not show it yet."
-        )
+        self._briefing.note(f"{what_ran(action, ran)}, but your picture did not show it yet.")
         if self._blind > self.options.max_model_errors:
             self._give_up(
                 "I cannot see whether it worked. Please have a look.", self.runtime.publish, rule="unseen"
