@@ -51,7 +51,7 @@ class Picky(Stage):
     def judge(self, call):
         shown, lines = self.showed(call), call.messages[-1].text.splitlines()
         steps = {
-            step.short: self.did.index(name) for name, step in self.session.steps.items() if name in self.did
+            step.short: self.did[name] for name, step in self.session.steps.items() if name in self.did
         }
         answers = []
         for label in (line[4:] for line in lines if line.startswith("___ ")):
