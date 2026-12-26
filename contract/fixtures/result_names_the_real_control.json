@@ -77,7 +77,8 @@
       "target": {
        "label": "Search",
        "role": "button"
-      }
+      },
+      "check": "name"
      }
     }
    ],

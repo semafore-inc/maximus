@@ -257,7 +257,7 @@ struct Surroundings: Sendable {
 extension ControlReading {
     /// The approval's words are the core's to compare. Here it has to be the very same control, not one like it.
     func isSameControl(as other: ControlReading) -> Bool {
-        at == other.at && to == other.to && window == other.window && value == other.value
+        at == other.at && to == other.to && textField == other.textField && window == other.window && value == other.value
             && browserUI == other.browserUI && identity == other.identity && endIdentity == other.endIdentity
     }
 }

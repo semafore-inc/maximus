@@ -190,6 +190,9 @@ public struct ControlReading: Sendable, Hashable {
     public var at: Place
     /// Where a drag would end.
     public var to: Place?
+    /// The text field at the point, if a group in it or around it was hit. The core uses it only for a click that was meant
+    /// for a field.
+    public var textField: Place?
     /// The window's title.
     public var window: String?
     /// True only for a part of the browser itself, such as the address bar. Nothing when that is not certain.
@@ -251,7 +254,7 @@ public struct ControlReading: Sendable, Hashable {
         at.fields.merging([
             "element": .string(names.element), "incomplete": isIncomplete ? true : nil,
             "to": to.map { .fields($0.fields.merging(["element": .string(names.end)]) { $1 }) }, "window": window.map(JSONValue.string),
-            "value": value.map(JSONValue.string), "browser_ui": browserUI.map(JSONValue.bool),
+            "text_field": textField.map { .fields($0.fields) }, "value": value.map(JSONValue.string), "browser_ui": browserUI.map(JSONValue.bool),
             "around": around.map { .array($0.map(\.json)) }, "context": context.isEmpty ? nil : .array(context.map(\.json)),
         ]) { $1 }
     }

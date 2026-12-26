@@ -49,6 +49,7 @@ MAX_TYPED_CHARS = 8000
 MAX_INSTRUCTIONS_CHARS = 2000
 MAX_WORDS = 2000  #: How many times of words one utterance may bring.
 MAX_ID_CHARS = 128
+MAX_CHECK_CHARS = 20
 MAX_REAL_NAME = 200  #: The contract says 80 characters. A longer one is left out.
 MAX_NAMED, MAX_LABEL_CHARS, MAX_NAMES_BYTES = 200, 80, 15_000
 _ROLE = re.compile(r"(?=.{1,40}\Z)[a-z]+(?: [a-z]+)*")
@@ -128,6 +129,7 @@ class Result:
     target: Target | None = None
     no_field: bool = False  #: A text or a key had no text field to go to.
     field_unknown: bool = False  #: A text was typed, and nobody knows whether that is the right field.
+    check: str | None = None  #: With ``target_changed``: which check found that out. For the log.
 
 
 @dataclass(frozen=True)
@@ -383,7 +385,10 @@ def parse_result(value: Any) -> Result:
     target = _real_control(body.get("target"))
     status, no_field = _one_of(body, "status", STATUSES), body.get("no_field") is True
     unknown = body.get("field_unknown") is True
-    return Result(epoch, _name(body, "id"), status, frame, known, target, no_field, unknown)
+    check = body.get("check")  # one short word, because it goes to the log
+    if not (isinstance(check, str) and len(check) <= MAX_CHECK_CHARS and check.isascii() and check.isalpha()):
+        check = None
+    return Result(epoch, _name(body, "id"), status, frame, known, target, no_field, unknown, check)
 
 
 def _real_control(value: Any) -> Target | None:

@@ -18,6 +18,7 @@ JITTER = 8
 CLICKS = ("click", "double_click", "right_click")
 #: A name on the screen can be a whole message.
 MOST_OF_A_NAME = 80
+MOST_OF_A_ROLE = 20
 #: Keys that only change a text. Without a text field, they do nothing or something else.
 _EDITS = frozenset({"delete", "backspace"}) | {("cmd", key) for key in "avxz"}
 
@@ -30,6 +31,13 @@ def _name(text: str) -> str:
 
 def _control(target: Target) -> str:
     return f"{_name(target.label)}, and its role is {_name(target.role)}"
+
+
+def role_only(target: Target | None) -> str:
+    """For the log. The model writes it, so one of more than two words could be something else."""
+    role = target.role if target is not None else ""
+    is_plain = len(role) <= MOST_OF_A_ROLE and len(role.split()) <= 2 and role.replace(" ", "").isalpha()
+    return role if is_plain else "thing"
 
 
 def aims_anew(action: Action, step: Step) -> bool:
@@ -53,7 +61,10 @@ def what_was_there(step: Step) -> str:
     if step.found is None:
         return ""
     if not step.found.label.strip():
-        return ". There is no control with a name there. Take the right one from the list of controls"
+        return (
+            f". There is no control with a name there, only one with the role {_name(step.found.role)}. "
+            "Take the right one from the list of controls"
+        )
     meant = f", not {_name(step.action.target.label)}" if step.action.target is not None else ""
     return (
         f". What is there is called {_control(step.found)}{meant}. Write the step again with that name only "

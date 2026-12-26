@@ -31,8 +31,10 @@ pub enum Verdict {
     Level(Level),
     /// It never runs. The person does it.
     Refuse(&'static str),
-    /// The control is not the one that was meant.
+    /// There is nothing to do it on.
     Stale(&'static str),
+    /// The control is not the one that was meant. It says which check found that out.
+    Changed(&'static str),
     /// What was meant does not exist.
     Fail(&'static str),
 }
@@ -192,6 +194,30 @@ pub(crate) fn types_a_letter(action: &Action, place: &Place) -> bool {
     matches!(&action.kind, Kind::Key { chord } if chord.types_a_character()) && is_a_text_field(place)
 }
 
+/// A page often has a paragraph in a text field, or something over it that Accessibility does not know. A click there hits
+/// a group. If the step was meant for a field, the field at that place is what it is judged by, and what the server hears of.
+/// For any other step, and wherever something is off limits or says that it does something serious, only what was hit counts.
+pub(crate) fn as_meant(action: &Action, mut seen: Observed) -> Observed {
+    let Some(field) = seen.text_field.take() else { return seen };
+    let is_field = holds_text(role(&field)) || field.role.contains("secure");
+    let may_be_in_it = seen.at.found
+        && seen.at.role == "group"
+        && forbidden(&seen.at).is_none()
+        && !seen.at.any_name(words::text_is_serious);
+    let is_meant = |hint: &Target| is_said_to_be_a_field(hint) || is_exactly(&hint.label, &field);
+    if is_field && may_be_in_it && matches!(action.kind, Kind::Click { .. }) && action.target().is_some_and(is_meant) {
+        let hit = std::mem::take(&mut seen.at);
+        seen.at = Place { element: hit.element, app: hit.app, bundle: hit.bundle, own: hit.own, ..field };
+    }
+    seen
+}
+
+/// It has a name of just these words.
+fn is_exactly(said: &str, place: &Place) -> bool {
+    let said = text::words(&text::plain(said));
+    !said.is_empty() && place.any_name(|name| text::words(&text::plain(name)) == said)
+}
+
 /// Decides what an action counts as on the control the app found.
 pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     match &action.kind {
@@ -206,7 +232,7 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
         return Verdict::Stale("target_not_found");
     }
     if is_beside_an_icon(action, &seen.at) {
-        return Verdict::Stale("target_changed");
+        return Verdict::Changed("beside");
     }
     let judged = match &action.kind {
         Kind::Click { name: "click", .. } if lands_in_a_bin(seen) => Edit,
@@ -231,11 +257,11 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     let unread = is_unread(&seen.at) || seen.to.as_ref().is_some_and(is_unread);
     let level = if named && !unread { judged } else { Consequential };
     if action.target().is_some_and(|hint| misses_the_field(hint, &seen.at)) {
-        return Verdict::Stale("target_changed");
+        return Verdict::Changed("kind");
     }
     let needs_its_name = !runs_under_any_name(action, level, &seen.at);
     if needs_its_name && action.target().is_some_and(|hint| !fits(hint, &seen.at)) {
-        return Verdict::Stale("target_changed");
+        return Verdict::Changed("name");
     }
     Verdict::Level(level)
 }
@@ -252,12 +278,15 @@ fn runs_under_any_name(action: &Action, level: Level, place: &Place) -> bool {
 /// A field was meant, and what is there is no field and has no name. A page, a canvas or the space around a text may take
 /// typed text without saying so.
 fn misses_the_field(hint: &Target, place: &Place) -> bool {
-    let said = text::normal_role(&hint.role);
-    let is_field = holds_text(role_named(&said))
-        || text::words(&said).iter().any(|word| matches!(word.as_str(), "field" | "input" | "textbox" | "textarea"));
     let may_be_one = holds_text(role(place))
         || matches!(place.role.as_str(), "web area" | "canvas" | "layout area" | "layout item" | "scroll area");
-    is_field && !may_be_one && !place.any_name(words::has_words)
+    is_said_to_be_a_field(hint) && !may_be_one && !place.any_name(words::has_words)
+}
+
+fn is_said_to_be_a_field(hint: &Target) -> bool {
+    let said = text::normal_role(&hint.role);
+    holds_text(role_named(&said))
+        || text::words(&said).iter().any(|word| matches!(word.as_str(), "field" | "input" | "textbox" | "textarea"))
 }
 
 /// Typed text ends up in a text field or in a cell of a table.

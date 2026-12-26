@@ -37,6 +37,9 @@ pub struct Observed {
     pub at: Place,
     /// Where a drag would end.
     pub to: Option<Place>,
+    /// The text field that a place belongs to where a group was hit: the group is a part of it, or lies around it. It only
+    /// counts for a click that was meant for a field.
+    pub text_field: Option<Place>,
     /// The window's title.
     pub window: Option<String>,
     /// The control is part of the browser itself, outside the page's content. Only the app can tell.
@@ -149,6 +152,7 @@ impl Observed {
         Self {
             at: Place::parse(event),
             to: event.get("to").filter(|v| v.is_object()).map(Place::parse),
+            text_field: event.get("text_field").filter(|v| v.is_object()).map(Place::parse).filter(|field| field.found),
             window: string(event, "window"),
             browser_ui: event.get("browser_ui") == Some(&Value::Bool(true)),
             too_much_context: is_too_much(listed, held),

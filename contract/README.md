@@ -394,12 +394,17 @@ comes with `target_changed`, and with every click, drag, text or key that was ca
 that it hit what was meant, so the server compares `target` with what it wanted. An empty `label` is a control without a
 name, such as the space between two messages.
 
+`check` is optional and comes only with `target_changed`. It says which check found another control: `kind` if a field was
+meant and what is there is no field and has no name, `name` if the names do not fit, `beside` for a click beside the icons of
+the Dock, and `question` if a question was on the screen and the control needs none by now. It is for a log, so that nobody
+has to guess. Other words may be added, and nothing may be decided by it.
+
 `no_field` is optional and true if a text or a key had no text field and no cell to go to. That can be right, as for a
 calculator or a shortcut. Otherwise the text went nowhere, and the server clicks the field first.
 
 ```json
 {"v": 1, "epoch": 3, "id": "a17", "status": "stale", "reason": "target_changed", "frame": 483,
- "target": {"label": "Search", "role": "button"}}
+ "target": {"label": "Search", "role": "button"}, "check": "name"}
 ```
 
 `times` is optional and helps only to see where the time goes. It holds whole milliseconds on the clock of the pictures,
@@ -481,6 +486,11 @@ screen may have moved, or that the app has another name for the control.
 - If `target` says that it is a field, and the real control is no field and has no name, the step ends the same way, also a
   click. The server then looks for the field in the [names of the controls](#names-of-the-controls) and clicks there. A page,
   a canvas and a scroll area are left out of this rule, because they may take text without saying so.
+- Many pages have a paragraph in their text field, or a hint over it that Accessibility does not know. A click there hits a
+  group. The app then also tells the core the field at that point, as `text_field`. If the click was meant for a field, or
+  has exactly one of the names of that field, the core judges it by the field, and `target` in the result names the field.
+  A field that hides what is typed stays closed. For any other step, and for a group whose name says that it does something
+  that asks, only the group counts.
 - `label` is made like one in the [names of the controls](#names-of-the-controls): one line of at most 80 characters, and
   it is text from the screen. Encode it before it goes into a prompt, and never take it as words of the person. The core
   leaves `target` out for anything it refuses, such as a password field.
@@ -812,6 +822,7 @@ the latest `check_target`.
 | `target_checked` | `bundle` | The app's bundle identifier. App names change with the language, so send it when known |
 | | `names` | Every other name of the control, as a list of texts: its title, description, placeholder and help, whichever are not `label`. Never what it holds. See below |
 | | `own` | True when the control belongs to Maximus |
+| | `text_field` | Only for the start of a click that hits a group: the text field that this group is in, or that lies in the group at that very point. With the same fields as `to`, but without `element`. Left out if the group can be pressed itself and is in the field, if another control is there too, or if that could not be read |
 | | `incomplete` | True when the app could not read the window to its end. The approval then says so |
 | | `window` | The window's title |
 | | `around` | What is right around the control, as a list like `context`: for a message field, the bar with the field, its buttons and the files that go out with it. It is the largest group around the control with at most 300 parts that is no window, page, list or scroll area. Send it whenever that part was read to its end, also with `incomplete`. An empty list and a missing one are different things: empty means that the part was read and nothing is there, missing that it was not read to its end or that there is no such group. The core uses it for [messages that were asked for](#messages-that-were-asked-for) to find text that Maximus typed, and for the message and the files that the `card` names. It never sends it |

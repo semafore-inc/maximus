@@ -8,6 +8,7 @@ use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DENIED, MAX_DISPLAYS, MAX_
 use crate::action::{self, Action, Kind};
 use crate::effect;
 use crate::observed::Observed;
+use crate::safety::as_meant;
 use crate::text::shortened;
 
 const MAX_TITLE: usize = 200;
@@ -648,7 +649,7 @@ impl Core {
         if event.get("check").and_then(Value::as_u64) != Some(self.checks) {
             return;
         }
-        let seen = Observed::parse(event);
+        let seen = as_meant(&item.action, Observed::parse(event));
         match &item.stage {
             Stage::Waiting { .. } => {}
             Stage::Checking { void: true, .. } => item.stage = READY,

@@ -11,4 +11,14 @@ struct PlaceTests {
         #expect(told["names"] == names && told["to"]?["names"] == names)
         #expect(JSONValue.fields(Place(found: true, label: "Bold").fields)["names"] == nil)
     }
+
+    @Test func theCoreIsToldTheFieldAtAPlaceButNotWhatItHolds() {
+        let page = Place(found: true, role: "group")
+        var reading = ControlReading(at: page)
+        #expect(JSONValue.fields(reading.json(ReadingNames()))["text_field"] == nil)
+        reading.textField = Place(found: true, label: "Message to Priya", names: ["Write something"], role: "text area")
+        let told = JSONValue.fields(reading.json(ReadingNames()))["text_field"]
+        #expect(told?["label"]?.string == "Message to Priya" && told?["role"]?.string == "text area" && told?["value"] == nil)
+        #expect(told?["secure"] == .bool(false))
+    }
 }

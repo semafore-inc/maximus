@@ -102,9 +102,11 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
             let isOutOfReach = isHidden(last) || hidden.areInTheWay(at: end, of: endIdentity?.processes ?? [])
             to = isOutOfReach ? .hidden : last?.place ?? Place(found: false, secure: nil)
         }
-        return Self.reading(
+        var reading = Self.reading(
             of: element, isFocus: false, to: to, endIdentity: endIdentity, use: window, isHidden: hidden.contains,
             frontWindow: finder.frontWindow)
+        if end == nil { reading.textField = element.textField(at: start)?.place }
+        return reading
     }
 
     nonisolated private func readFocus(_ use: WindowUse) -> ControlReading {
