@@ -453,8 +453,12 @@ screen may have moved, or that the app has another name for the control.
   gets any.
 - A click on a button, a menu item, a switch, a radio button, a group or an image runs too if `target` says the same kind,
   and the real one needs no question by its own names. `target` in the result says what was hit, so the server compares
-  it. If both the kind and the name differ, the click does not run, because a switch changes something at once. A check box
-  counts as a switch. A button that puts something into a bin runs only under its own name.
+  it. If both the kind and the name differ, the click does not run. A button that puts something into a bin runs only
+  under its own name.
+- A switch, a check box and a radio button change something at once, and others of their kind stand beside them. So one of
+  their names has to fit. If `label` is empty or the control has no name, it has to be of the same kind instead, unless
+  `target` has no `role` either. A check box and a switch are the same kind.
+- Names fit if one has all words of the other. Case, signs and spaces do not matter, so "WiFi" fits "Wi-Fi, on".
 - Any other step does not run and does not ask. It ends as `stale` with the reason `target_changed`, and `target` gives
   the main name and the role of the real control. If it is the one that was meant, the server may propose the step again,
   as a new action with that name. A step that needs a yes then asks as always.

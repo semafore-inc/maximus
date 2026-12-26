@@ -237,14 +237,16 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
         return Verdict::Stale("target_changed");
     }
     let needs_its_name = !runs_under_any_name(action, level, seen);
-    if needs_its_name && action.target().is_some_and(|hint| !fits(hint, &seen.at)) {
+    let has_another_name = || action.target().is_some_and(|hint| !fits(hint, &seen.at));
+    if misses_the_setting(action, &seen.at) || (needs_its_name && has_another_name()) {
         return Verdict::Stale("target_changed");
     }
     Verdict::Level(level)
 }
 
 /// What an app calls a control is often not what a person sees on it. The level comes from the real control, so a step that
-/// changes nothing, or only fills an ordinary text field, does no harm if the screen moved. A surface, such as a page or a
+/// changes nothing, or only fills an ordinary text field, does no harm if the screen moved. A switch among others is told
+/// apart by its name alone, so it always needs that. A surface, such as a page or a
 /// canvas, is not named after what is drawn on it. A click on a control of the kind that was meant runs as well: were it one
 /// that needs a question, its level would say so. The result tells the server what it hit. Something is only put into a bin
 /// under its own name.
@@ -255,12 +257,26 @@ fn runs_under_any_name(action: &Action, level: Level, seen: &Observed) -> bool {
     let is_of_that_kind = |hint: &Target| {
         let said = text::normal_role(&hint.role);
         let meant = kind_of_press(&said);
-        meant.is_some() && meant == kind_of_press(&place.role)
+        meant.is_some() && meant == kind_of_press(&place.role) && !is_a_setting(place)
     };
     let is_meant = matches!(action.kind, Kind::Click { .. })
         && !lands_in_a_bin(seen)
         && action.target().is_some_and(is_of_that_kind);
     level <= Navigate || (level == Edit && (fills_a_field || is_on_a_surface || is_meant))
+}
+
+/// A click changes it at once, and others of its kind are often right beside it.
+fn is_a_setting(place: &Place) -> bool {
+    matches!(kind_of_press(&place.role), Some("switch" | "radio button"))
+}
+
+/// Either side has no name, so only the kind can tell that this switch is not what was meant.
+fn misses_the_setting(action: &Action, place: &Place) -> bool {
+    let Kind::Click { name, target, .. } = &action.kind else { return false };
+    let is_named = !text::words(&target.label).is_empty() && place.any_name(|name| !text::words(name).is_empty());
+    let said = text::normal_role(&target.role);
+    let is_another_kind = !said.is_empty() && kind_of_press(&said) != kind_of_press(&place.role);
+    *name != "right_click" && is_a_setting(place) && !is_named && is_another_kind
 }
 
 /// A switch changes something at once and a button may not, so for a control with another name they are not the same.
@@ -372,10 +388,29 @@ fn fits(hint: &Target, place: &Place) -> bool {
     let agree = |wanted: &str, real: &str| {
         let (wanted, real) = (text::words(wanted), text::words(real));
         // An empty description claims nothing.
-        within(&wanted, &real) || (within(&real, &wanted) && !(real.is_empty() && is_named))
+        within(&wanted, &real)
+            || (within(&real, &wanted) && !(real.is_empty() && is_named))
+            || is_spelt_in(&wanted, &real)
+            || is_spelt_in(&real, &wanted)
     };
     // A list of names leaves out what cannot be seen. A label that has such characters always asks before a click.
     place.any_name(|name| agree(&hint.label, name) || agree(&text::plain(&hint.label), &text::plain(name)))
+}
+
+/// All words of `a` follow each other in `b`, but may be split in another way, such as "WiFi" and "Wi-Fi, on".
+fn is_spelt_in(a: &[String], b: &[String]) -> bool {
+    let whole = a.concat();
+    let starts_with_it = |rest: &[String]| {
+        rest.iter()
+            .try_fold(whole.as_str(), |left, word| match left.strip_prefix(word.as_str()) {
+                Some("") => Err(true),
+                Some(left) => Ok(left),
+                None => Err(false),
+            })
+            .err()
+            .unwrap_or(false)
+    };
+    !whole.is_empty() && (0..b.len()).any(|start| b.get(start..).is_some_and(starts_with_it))
 }
 
 /// The app that would really open decides. The name the server used can only make it stricter.

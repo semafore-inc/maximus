@@ -553,8 +553,11 @@ fn a_click_does_not_hit_another_kind_of_control_under_another_name() {
         for (k, there) in kinds.iter().enumerate() {
             for (meant, there) in meant.iter().flat_map(|m| there.iter().map(move |t| (*m, *t))) {
                 let effects = click(&mut App::working(), meant, "Next", there);
-                assert_eq!(has(&effects, "perform"), i == k, "{meant} was meant, {there} is there");
-                if i != k {
+                let is_setting =
+                    there.contains("check") || there.contains("radio") || ["switch", "toggle"].contains(&there);
+                let runs = i == k && !is_setting;
+                assert_eq!(has(&effects, "perform"), runs, "{meant} was meant, {there} is there");
+                if !runs {
                     let result = &effects.iter().find(|e| e["track"] == "maximus.result").unwrap()["payload"];
                     assert_eq!((&result["status"], &result["reason"]), (&json!("stale"), &json!("target_changed")));
                     assert_eq!(result["target"], json!({"label":"Dark mode","role":there,"x":400,"y":205}));
@@ -566,4 +569,42 @@ fn a_click_does_not_hit_another_kind_of_control_under_another_name() {
             }
         }
     }
+}
+
+/// Switches stand in long lists. The one beside it is of the same kind, so only the name tells them apart.
+#[test]
+fn a_switch_is_only_clicked_under_its_own_name() {
+    let result = |said: &str, meant: &str, real: Value, there: &str| {
+        let seen = merged(json!({"element":"one","role":there,"app":"Safari","secure":false}), &real);
+        let (mut app, effects) = step(json!({"target":{"label":said,"role":meant}}), "", &seen);
+        let is_run = has(&effects, "perform");
+        (outcome(&effects), told(&if is_run { app.done("a") } else { effects }))
+    };
+    let named = |name: &str| json!({ "label": name });
+    for role in ["switch", "check box", "radio button"] {
+        let dark = result("Wi-Fi", role, named("Dark mode"), role);
+        assert_eq!(dark, (MOVED.into(), json!({"label":"Dark mode","role":role})));
+        // Trifles do not matter.
+        for (said, real) in [
+            ("dark  MODE", "Dark mode"),
+            ("Dark mode", "Dark mode, on"),
+            ("Dark mode: off", "Dark mode"),
+            ("WiFi", "Wi-Fi"),
+            ("Wi-Fi", "WiFi, on"),
+            ("Turn on Wi Fi", "WiFi"),
+        ] {
+            assert_eq!(result(said, role, named(real), role).0, "run", "{said} on {real}, {role}");
+        }
+        let other = json!({"label":"Appearance","names":["Dark mode"]});
+        assert_eq!(result("Dark mode", role, other, role).0, "run", "any of its names");
+        assert_eq!(result("WiFi", role, named("Wi-Max"), role).0, MOVED, "a part is not enough");
+        // Without a name on either side, the kind decides, and the server hears what it was.
+        for (said, real) in [("", "Dark mode"), ("Wi-Fi", "")] {
+            assert_eq!(result(said, role, named(real), role), ("run".into(), json!({"label":real,"role":role})));
+            assert_eq!(result(said, "button", named(real), role), (MOVED.into(), json!({"label":real,"role":role})));
+        }
+        assert_eq!(result("", "", named("Dark mode"), role).0, "run", "nothing was claimed");
+    }
+    // A button without a name may be called an image, or the other way round.
+    assert_eq!(result("Settings", "button", named(""), "image").0, "run");
 }
