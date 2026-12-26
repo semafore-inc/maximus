@@ -118,10 +118,12 @@ impl Core {
     }
 
     pub(super) fn send_typed(&mut self, text: &str) {
+        self.send_wishes_first();
         self.send("maximus.typed", json!({"v": 1, "epoch": self.epoch, "ask": self.asks.newest(), "text": text}));
     }
 
     pub(super) fn send_asked(&mut self, ask: u64, source: Source) {
+        self.send_wishes_first();
         let mut payload = json!({"v": 1, "epoch": self.epoch, "event": "asked", "ask": ask});
         let from = match source {
             Source::Typed => None,
@@ -244,6 +246,7 @@ impl Core {
             self.running.as_ref().map(|r| r.until),
             self.live_view_ends(),
             self.wishes.due().filter(|_| self.online && self.linked),
+            self.keeping.due(),
         ];
         let Some(next) = due.into_iter().flatten().filter(|at| *at > self.now).min() else { return };
         // An earlier wake-up is already on its way, and what is left is asked for then.

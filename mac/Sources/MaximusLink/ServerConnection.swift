@@ -430,6 +430,7 @@ import MaximusKit
             onEvent?(.ready(message))
         case .message("maximus.task", let message): onEvent?(.task(message))
         case .message("maximus.say", let message): onEvent?(.say(message))
+        case .message("maximus.keep", let message): onEvent?(.keep(message))
         case .message("maximus.seen", let message):
             guard countDropped() else { return }
             onEvent?(.seen(message.changing("frame") { confirmed($0) }))

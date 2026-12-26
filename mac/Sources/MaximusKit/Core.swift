@@ -47,6 +47,9 @@ public enum CoreEvent: Sendable, Equatable {
     case action(JSONValue)
     case say(JSONValue)
     case seen(JSONValue)
+    case keep(JSONValue)
+    /// `saved` is true once the line is in the file, and false if it could not be written or was taken out again.
+    case kept(id: String, saved: Bool)
     /// Whether the person paused every picture, and whether anybody can see the screen.
     case screen(paused: Bool, available: Bool)
     /// `check` is the number of the look this answers, so that an old reading never passes for a new one. `front` is the app
@@ -83,6 +86,8 @@ public enum CoreEvent: Sendable, Equatable {
         case .action(let message): ["event": "action", "message": message]
         case .say(let message): ["event": "say", "message": message]
         case .seen(let message): ["event": "seen", "message": message]
+        case .keep(let message): ["event": "keep", "message": message]
+        case .kept(let id, let saved): ["event": "kept", "id": .string(id), "saved": .bool(saved)]
         case .screen(let paused, let available): ["event": "screen", "paused": .bool(paused), "available": .bool(available)]
         case .targetChecked(let id, let check, let reading, let names, let front):
             .fields(reading.json(names).merging([
@@ -144,7 +149,13 @@ public struct Approval: Sendable, Equatable, Identifiable {
     public let parts: [[PartRow]]
     /// Why it asks although the server says that the person asked for just this message. One word, and only for the log.
     public let notAsRequested: String?
-    public init(id: String, digest: String, summary: String, lines: [Detail] = [], about: String = "", details: [Detail], notAsRequested: String? = nil) {
+    /// It is no step, but a line for the lasting memory.
+    public let isAboutMemory: Bool
+    public init(
+        id: String, digest: String, summary: String, lines: [Detail] = [], about: String = "", details: [Detail], notAsRequested: String? = nil,
+        isAboutMemory: Bool = false
+    ) {
+        self.isAboutMemory = isAboutMemory
         self.notAsRequested = notAsRequested
         self.id = id
         self.digest = digest
@@ -208,6 +219,9 @@ public enum CoreEffect: Sendable, Equatable {
     case send(track: String, payload: JSONValue)
     case wake(atMs: UInt64)
     case epoch(Int)
+    /// Write this line of the lasting memory into the file, and show it with Undo.
+    case keep(id: String, text: String)
+    case keepUndo(id: String)
 
     public init(_ json: JSONValue) throws {
         func need(_ key: String) throws -> String {
@@ -240,7 +254,8 @@ public enum CoreEffect: Sendable, Equatable {
                     id: try need("approval"), digest: try need("digest"),
                     summary: try json["card"]?["sentence"]?.string ?? need("summary"), lines: Self.details(json["card"]?["lines"]),
                     about: json["card"]?["about"]?.string ?? "",
-                    details: Self.details(json["details"]), notAsRequested: json["not_as_requested"]?.string))
+                    details: Self.details(json["details"]), notAsRequested: json["not_as_requested"]?.string,
+                    isAboutMemory: json["kind"]?.string == "memory"))
         case "approval_hide": self = .approvalHide(id: try need("approval"))
         case "bar":
             guard let state = BarState(rawValue: try need("state")) else { throw ContractError.missing("state") }
@@ -257,6 +272,8 @@ public enum CoreEffect: Sendable, Equatable {
         case "epoch":
             guard let epoch = json["epoch"]?.int else { throw ContractError.missing("epoch") }
             self = .epoch(epoch)
+        case "keep": self = .keep(id: try need("id"), text: try need("text"))
+        case "keep_undo": self = .keepUndo(id: try need("id"))
         case let other: throw ContractError.unknownKind(other)
         }
     }
@@ -276,10 +293,13 @@ public enum CoreEffect: Sendable, Equatable {
         case .send: "send"
         case .wake: "wake"
         case .epoch: "epoch"
+        case .keep: "keep"
+        case .keepUndo: "keep_undo"
         }
     }
 
-    var isQuestion: Bool { if case .approvalShow = self { true } else { false } }
+    /// About a step, whose control was looked at.
+    var isQuestion: Bool { if case .approvalShow(let approval) = self { !approval.isAboutMemory } else { false } }
 
     /// Accepts a list of name and value pairs, or an object, whose names are then sorted.
     private static func details(_ json: JSONValue?) -> [Detail] {

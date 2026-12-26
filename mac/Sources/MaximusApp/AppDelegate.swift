@@ -22,6 +22,7 @@ import SwiftUI
     private var status: StatusItem?
     private var escapeMonitor: Any?
     private var hadApproval = false
+    private var hadRemembered = false
     private var away: Away?
     private let download: HearingDownload
     private let hearing: HearingKeeper
@@ -41,7 +42,8 @@ import SwiftUI
         let model = AppModel(
             store: SavedSettings(), permissions: SystemPermissions(), clock: SystemClock(), canConnect: Self.canConnect, tokens: KeychainTokens(),
             account: HostedService.shipped().map { Account(service: $0, keys: KeychainKeys(for: $0), page: SystemPage()) },
-            ownApp: OwnApp(keys: KeychainAppKeys(), former: SavedFormerKeys()), hearing: download, isAway: !Away.now.isEmpty
+            ownApp: OwnApp(keys: KeychainAppKeys(), former: SavedFormerKeys()), hearing: download, memory: Memory(MemoryFile()),
+            isAway: !Away.now.isEmpty
         ) { wish in
             let hosted = wish.hosted.flatMap { Self.link(through: $0, wish.settings) }
             let live = Live(
@@ -118,6 +120,10 @@ import SwiftUI
             // A question brings the bar back, but never takes the keyboard from what the person is typing.
             if isAsking, !hadApproval, model.isMinimised { model.isMinimised = false }
             hadApproval = isAsking
+            // Nothing is saved for good without the person seeing it.
+            let hasRemembered = model.session.remembered != nil
+            if hasRemembered, !hadRemembered, model.isMinimised { model.isMinimised = false }
+            hadRemembered = hasRemembered
             _ = (model.settings.corner, model.settings.textSize, model.session.reply, model.session.problem, model.notice, model.missing, model.session.drawings.count)
             if model.isMinimised, !model.needsStrip { bar?.hide() } else { bar?.show(takingKeyboard: false) }
             _ = (model.fieldRequests, model.reviewRequests)

@@ -25,6 +25,11 @@ pub(crate) fn digest(action: &Action, seen: &Observed) -> String {
     }))
 }
 
+/// For a line of the lasting memory.
+pub(crate) fn digest_of_a_line(line: &str) -> String {
+    hashed(&json!({"purpose": "maximus.keep.v1", "line": line}))
+}
+
 fn hashed(content: &Value) -> String {
     Sha256::digest(content.to_string().as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }

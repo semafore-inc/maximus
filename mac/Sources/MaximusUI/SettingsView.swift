@@ -48,6 +48,7 @@ public struct SettingsView: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             HearingSection(files: model.hearing, here: model.heardHere)
+            if let memory = model.memory { MemorySection(memory: memory) { model.session.forgot($0) } }
             Section("Privacy") {
                 Toggle("Listen while Maximus is open", isOn: Binding(get: { model.settings.microphoneOn }, set: { model.chooseMicrophone($0) }))
                 Text("The bar shows that the microphone is on, and one press there turns it off. It pauses at password fields and while the Mac is locked or asleep.")
@@ -59,7 +60,7 @@ public struct SettingsView: View {
                 Text("“All the time” ends while you pause it on the bar, lock the Mac or let it sleep. A screen on which nothing changes sends nothing.")
                     .font(.callout).foregroundStyle(.secondary)
                 hiddenApps
-                LabeledContent("Memory") { Button("Forget everything") { model.session.clearMemory() } }
+                LabeledContent("Conversation") { Button("Forget this conversation") { model.session.clearMemory() } }
                 LabeledContent("Activity log") {
                     Button(copied ? "Copied" : "Copy log") {
                         NSPasteboard.general.clearContents()

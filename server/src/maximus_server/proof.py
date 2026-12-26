@@ -205,6 +205,7 @@ class Prover(State):
                         self._request(),
                         self._told_person(),
                         wishes=self._wishes,
+                        remembered=self._facts or (),
                         seconds=self.options.check,
                     )
                 if before is None:
@@ -218,6 +219,8 @@ class Prover(State):
                     goal_text,
                     on_the_way=tuple(f for f in left if f and f not in (before, after)),
                     wishes=self._wishes,
+                    remembered=self._facts or (),
+                    settled=self._about_memory,
                     seconds=self.options.check,
                 )
         except TimeoutError:

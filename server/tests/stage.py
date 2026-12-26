@@ -4,6 +4,7 @@ import asyncio
 
 from maximus_server import messages as m
 from maximus_server.checker import Checker
+from maximus_server.keeping import Judge
 from maximus_server.models.scripted import ScriptedModel
 from maximus_server.proof import CHECKING
 from maximus_server.runtime import Options
@@ -18,16 +19,24 @@ WORKS = "\n".join([*(f"yes a{n}" for n in range(1, 100)), "yes goal"])
 
 class Stage:
     def __init__(self, answers=(), checks=(), *, obey=True, first=0.05, per_piece=0.005, options=None,
-                 then="wait", then_check=WORKS):  # fmt: skip
+                 then="wait", then_check=WORKS, keeps=(), core=None):  # fmt: skip
         self.model = ScriptedModel(answers, first=first, per_piece=per_piece, then=then)
         self.check_model = ScriptedModel(checks, first=0.05, then=then_check)
+        self.judge_model = ScriptedModel(keeps, first=0.05, then="none")
+        self.core = (
+            core or {}
+        )  #: What the device answers to a line for the lasting memory: status and reason.
         self.events = []
         self.obey = obey
         self.drops = True  #: Says at once that a change made it drop the steps that it had not begun.
         self.out = {}  #: Steps without a result, and their ``rev``.
         self.runtime = DirectRuntime(self.on_event)
         self.session = LiveSession(
-            self.model, self.runtime, checker=Checker(self.check_model), options=options or Options()
+            self.model,
+            self.runtime,
+            checker=Checker(self.check_model),
+            judge=Judge(self.judge_model),
+            options=options or Options(),
         )
         self.runtime.session = self.session
         self.shows_again = True  #: Sends a picture on a new connection, as the contract asks.
@@ -50,6 +59,10 @@ class Stage:
         if topic == m.TASK and self.drops and not self.obey:
             for name in [name for name, rev in self.out.items() if rev < data["rev"]]:
                 asyncio.get_running_loop().call_soon(self.finish, name, "cancelled", False)
+        if topic == m.KEEP and self.core is not None:
+            status = "undone" if data.get("undo") else self.core.get("status", "saved")
+            if status is not None:
+                asyncio.get_running_loop().call_later(0.03, self.kept, data["id"], status)
         if topic == m.ACTION and self.obey and data["kind"] in m.INPUT_KINDS:
             asyncio.get_running_loop().call_later(0.03, self.finish, data["id"])
 
@@ -58,6 +71,10 @@ class Stage:
         self.session.result(m.Result(self.session.epoch, action_id, status, self.shown or None))
         if picture:
             self.show()
+
+    def kept(self, line, status="saved"):
+        reason = "" if status in ("saved", "undone") else self.core.get("reason", "")
+        self.session.kept(m.Kept(self.session.epoch, line, status, reason))
 
     def show(self, data=None, *, changed=None):
         """``changed`` is the part of the screen that is new, as ``(x, y, width, height)``. The Mac app knows it."""

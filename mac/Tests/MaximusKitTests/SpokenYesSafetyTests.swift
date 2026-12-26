@@ -383,4 +383,50 @@ import Testing
         speak(ms: 600)
         #expect(core.speech.isEmpty)
     }
+
+    // MARK: A line for the lasting memory
+
+    private func askAboutALine() {
+        session.use(Memory(FakeFile()))
+        server.onEvent?(.keep(["v": 1, "epoch": 1, "from": 1, "id": "k1", "text": "Mom is Mama in WhatsApp"]))
+        quiet(ms: 1500)
+    }
+
+    @Test func aSpokenYesSavesALineUnderTheSameRules() {
+        speakers.isAloud = true
+        askAboutALine()
+        #expect(session.approval?.isAboutMemory == true && !session.hearsYes)
+        say("yes")
+        #expect(core.answers.isEmpty && session.remembered == nil)
+        speakers.isAloud = false
+        quiet(ms: 1000)
+        #expect(session.hearsYes)
+        say("yes")
+        #expect(core.answers == [true] && session.remembered != nil)
+    }
+
+    @Test func aLineThatNobodySeesIsNotSaved() throws {
+        askAboutALine()
+        session.card(isSeen: false)
+        #expect(!session.canSayYes && !session.hearsYes)
+        say("yes")
+        session.answer(try #require(session.approval), yes: true)
+        #expect(core.answers.isEmpty && session.remembered == nil)
+        session.card(isSeen: true)
+        quiet(ms: 500)
+        say("yes")
+        #expect(core.answers == [true] && session.remembered != nil)
+    }
+
+    /// The step before it was turned down. Nothing about it can be taken back any more.
+    @Test func aYesToALineIsNoneToTheStepBefore() {
+        ask()
+        say("no")
+        quiet(ms: 1500)
+        askAboutALine()
+        #expect(session.approval?.isAboutMemory == true)
+        say("yes")
+        speak(ms: 100)
+        #expect(core.answers == [false, true] && core.speech.isEmpty && world.sentTo.isEmpty)
+    }
 }

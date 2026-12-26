@@ -228,7 +228,7 @@ has the rules, and the core keeps them. This is what the app adds:
   or the keyboard. If macOS says nothing at all about the session, nothing is sent, and the bar says why. If macOS no longer says whether the screen is locked, Maximus writes that once to the system log:
   `log show --last 1h --predicate 'subsystem == "inc.semafore.maximus" && category == "screen"'`.
 - **A still screen sends nothing.** Pictures leave no faster than you and the server want, 10 a second at most. The newest one is never left out.
-- **After Stop, after hiding an app, after "Forget everything" and when the reason for the pictures changes** a new full picture follows, because on a still
+- **After Stop, after hiding an app, after "Forget this conversation" and when the reason for the pictures changes** a new full picture follows, because on a still
   screen the server would go on with the old one, or have none.
 - **Without a server**, or without the Screen Recording permission, there is no live view.
 
@@ -262,6 +262,16 @@ has the rules, and the core keeps them. This is what the app adds:
   If the microphone goes off or changes in that time, for example because headphones connect, nobody hears whether you go on. Maximus then asks again too.
 - **If the recogniser fails in the middle of a sentence**, the card stops offering a spoken yes until the recogniser works again.
 - **While the screen is paused**, nothing that you say or ask for is sent. The bar says so, and its button ends the pause.
+
+### What it remembers
+
+- **Only what you ask for.** Say or type "remember that Mom is Mama in WhatsApp". A card shows the whole line and asks once. After your
+  yes, the bar shows that it is saved, with Undo. "Undo that" works as well.
+- **Where it is.** In one file, `~/Library/Application Support/Maximus/Memory/memory.json`, which only you can read. It goes to your server with each
+  connection, and from there to the model that it uses. So keep passwords out of it.
+- **Settings** shows every line, with Delete, "Delete all" and a switch. While it is off, nothing is added and the server gets no line.
+- **"Forget this conversation"** deletes what was said, and keeps these lines.
+- **A file that cannot be read** is never written over, until you press "Delete all".
 
 ### The download for speech
 

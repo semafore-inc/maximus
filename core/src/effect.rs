@@ -150,6 +150,21 @@ pub(crate) fn approval_hide(approval: &str) -> Value {
     json!({"effect": "approval_hide", "approval": approval})
 }
 
+/// The app saves this line of the lasting memory, and shows it with a way to take it back.
+pub(crate) fn keep(id: &str, line: &str) -> Value {
+    json!({"effect": "keep", "id": id, "text": line})
+}
+
+pub(crate) fn keep_undo(id: &str) -> Value {
+    json!({"effect": "keep_undo", "id": id})
+}
+
+pub(crate) fn ask_about_a_line(approval: &str, digest: &str, line: &str) -> Value {
+    let (question, rows) = ("Remember this?", json!([{"name": "Remember", "value": crate::text::visible(line)}]));
+    json!({"effect": "approval_show", "approval": approval, "digest": digest, "kind": "memory", "summary": question,
+        "details": rows, "card": {"sentence": question, "lines": rows, "about": digest}})
+}
+
 pub(crate) fn bar(state: BarState, text: &str) -> Value {
     json!({"effect": "bar", "state": state.name(), "text": text})
 }
