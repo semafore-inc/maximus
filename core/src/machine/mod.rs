@@ -47,6 +47,8 @@ const MAX_SENT: usize = 5;
 const ESCAPE_WINDOW_MS: u64 = 1_000;
 /// How long the app may take to read a control.
 const CHECK_LIMIT_MS: u64 = 5_000;
+/// How long a question waits for the server to take up what the person wrote after it.
+const ANEW_LIMIT_MS: u64 = 5_000;
 /// How long the app may take to report an action it was told to let go of.
 const LET_GO_LIMIT_MS: u64 = 5_000;
 /// How long the app may take to carry out an action, plus some time for every character typed.
@@ -103,6 +105,8 @@ struct Item {
     asked: Option<Approval>,
     /// What on that card may be a message.
     texts: Vec<String>,
+    /// It waits for news from the server, and goes on as soon as that comes.
+    held: bool,
 }
 
 impl Item {

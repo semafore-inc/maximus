@@ -3,8 +3,8 @@
 use serde_json::Value;
 
 use super::asks::{Asks, Source};
+use super::{ANEW_LIMIT_MS, MAX_WAITING, Pointer, READY, Stage, Task, TaskState};
 use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DENIED, MAX_DISPLAYS, MAX_PAST_TASKS, MAX_PICTURED};
-use super::{MAX_WAITING, Pointer, READY, Stage, Task, TaskState};
 use crate::action::{self, Action, Kind};
 use crate::effect;
 use crate::observed::Observed;
@@ -153,7 +153,7 @@ impl Core {
         let newest = self.asks.newest();
         self.typed.extend(crate::text::words(text).into_iter().map(|word| (newest, word)));
         self.send_typed(text);
-        self.take_back_a_yes();
+        self.put_the_question_aside();
     }
 
     fn escape(&mut self) {
@@ -305,6 +305,29 @@ impl Core {
         }
     }
 
+    /// They were asked about a step, or said yes to it, and then wrote something that may correct it. The question comes back
+    /// as a new one when the server has taken up the words. So an answer that was meant for something else says no yes.
+    fn put_the_question_aside(&mut self) {
+        self.take_back_a_yes();
+        let until = self.now.saturating_add(ANEW_LIMIT_MS);
+        let Some(item) = self.queue.front_mut() else { return };
+        let Some(approval) = &item.asked else { return };
+        if matches!(item.stage, Stage::Asking) {
+            self.out.push(effect::approval_hide(&approval.name));
+        }
+        (item.held, item.stage) = (true, Stage::Waiting { until, for_silence: false });
+    }
+
+    /// The news that the first step waited for is there, so it goes on.
+    fn release_held(&mut self) {
+        if let Some(item) = self.queue.front_mut().filter(|item| item.held) {
+            item.held = false;
+            if matches!(item.stage, Stage::Waiting { .. }) {
+                item.stage = READY;
+            }
+        }
+    }
+
     /// Whoever speaks or types after a yes may be taking it back, so the action asks again.
     fn take_back_a_yes(&mut self) {
         if let Some(item) = self.queue.front_mut() {
@@ -395,6 +418,9 @@ impl Core {
                     self.report_task(Task { name, rev, ask, state: TaskState::Working, title });
                 }
             }
+        }
+        if state != "listening" && ask == self.asks.newest() {
+            self.release_held();
         }
         self.drop_settled("task_finished");
     }
@@ -598,6 +624,9 @@ impl Core {
             return;
         }
         let pictured = self.pictured.get(&(action.frame, action.display)).cloned();
+        if action.ask == Some(self.asks.newest()) {
+            self.release_held();
+        }
         self.queue.push_back(Item {
             action,
             arrived: self.now,
@@ -606,6 +635,7 @@ impl Core {
             pictured,
             asked: None,
             texts: Vec::new(),
+            held: false,
         });
     }
 

@@ -149,6 +149,42 @@ pub(crate) fn may_send(action: &Action, place: &Place) -> bool {
     }
 }
 
+/// Whether a key that needs a question sends what is in the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sends {
+    Yes,
+    /// It could also start a new line, or press the button of a dialog.
+    Maybe,
+    No,
+}
+
+/// Goes by what the rules below found, and not by which key it is. A key that presses a button does what that button says,
+/// so it is none of these.
+pub(crate) fn key_sends(action: &Action, seen: &Observed) -> Sends {
+    let Kind::Key { chord } = &action.kind else { return Sends::No };
+    let (place, kind) = (&seen.at, role(&seen.at));
+    let is_elsewhere = apps::runs_commands(place) || apps::is_launcher(place) || apps::always_asks(place);
+    if is_elsewhere || judge_key(chord, seen) != Consequential {
+        return Sends::No;
+    }
+    if chord.key != "return" {
+        return if sends_mail(chord, place) { Sends::Yes } else { Sends::No };
+    }
+    let is_for_searching = seen.browser_ui || kind == Role::Search;
+    let is_text = holds_text(kind) || !place.found;
+    match () {
+        () if is_for_searching => Sends::No,
+        () if sends_with_return(seen) => Sends::Yes,
+        () if is_text && !chord.modifiers.is_empty() => Sends::Yes,
+        () if kind == Role::Area || !place.found => Sends::Maybe,
+        () => Sends::No,
+    }
+}
+
+fn sends_mail(chord: &Chord, place: &Place) -> bool {
+    chord.key == "d" && ["cmd", "shift"].iter().all(|m| chord.modifiers.contains(m)) && apps::is_mail(place)
+}
+
 /// The step puts a letter into a text field.
 pub(crate) fn types_a_letter(action: &Action, place: &Place) -> bool {
     matches!(&action.kind, Kind::Key { chord } if chord.types_a_character()) && is_a_text_field(place)
@@ -569,13 +605,12 @@ fn shortcut_level(chord: &Chord, place: &Place) -> Level {
     let holds = |modifier: &str| chord.modifiers.contains(&modifier);
     let deletes_for_good =
         matches!(key, "delete" | "forward_delete") && holds("cmd") && (holds("shift") || holds("alt"));
-    let sends = key == "d" && holds("cmd") && holds("shift") && apps::is_mail(place);
     // Only a row or a cell says which file is selected.
     let is_known_file = matches!(role(place), Role::Content | Role::Cell | Role::Field)
         && place.any_name(words::has_words)
         && !place.any_name(words::names_a_program_file);
     let opens = apps::is_file_manager(place) && chord.modifiers.contains(&"cmd") && matches!(key, "o" | "down");
-    if deletes_for_good || sends || (opens && !is_known_file) {
+    if deletes_for_good || sends_mail(chord, place) || (opens && !is_known_file) {
         return Consequential;
     }
     match chord.modifiers.as_slice() {

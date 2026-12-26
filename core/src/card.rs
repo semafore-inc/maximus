@@ -11,9 +11,11 @@ use sha2::{Digest, Sha256};
 
 use crate::action::{Action, Kind};
 use crate::approval::summary;
+use crate::keys::Chord;
 use crate::observed::Observed;
+use crate::safety::{self, Sends};
 use crate::text::{is_line_break, normal_role, plain, words as split};
-use crate::{apps, requested, safety, words};
+use crate::{apps, requested, words};
 
 const MOST_LINES: usize = 3;
 /// Of a message, a recipient or a field in the sentence.
@@ -40,7 +42,8 @@ impl Card {
     /// - `may_repeat`: the same step may have happened already.
     pub(crate) fn new(action: &Action, seen: &Observed, may_repeat: bool) -> Self {
         let sent = Sent::of(action, seen);
-        let files = files(seen).filter(|_| sent.is_some());
+        let may_send = sent.is_some() || safety::key_sends(action, seen) != Sends::No;
+        let files = files(seen).filter(|_| may_send);
         let totals = totals(action, seen, sent.is_some());
         // Only in a messenger does the app say what goes out. Elsewhere, any words may say who gets it or what goes away.
         let whole_message = sent.as_ref().filter(|sent| {
@@ -49,9 +52,14 @@ impl Card {
         });
         let is_certain = whole_message.is_some();
         let doubts = sent.as_ref().and_then(Sent::doubts);
-        let care = [warning(seen, may_repeat), doubts, each_line(action, seen, sent.is_some())];
+        let care = [
+            warning(seen, may_repeat),
+            doubts.or_else(|| unsure(action, seen)),
+            each_line(action, seen, sent.is_some()),
+        ];
         let files_line = files.as_ref().map(|(name, files)| (*name, several(files)));
-        let holds = if sent.is_some() { None } else { held(action, seen) };
+        let is_said = sent.as_ref().is_some_and(|sent| sent.message.is_some());
+        let holds = if is_said { None } else { held(action, seen) };
         let own = [files_line, totals.as_deref().map(total), command(action, seen), holds];
         let mut lines = joined(care.into_iter().flatten().collect(), own.into_iter().flatten().collect());
         lines.extend(if sent.is_some() { subject(seen) } else { item(action, seen) });
@@ -249,12 +257,23 @@ impl Sent {
             && (place.any_name(words::names_a_message)
                 || (apps::is_messenger(place) && normal_role(&place.role) != "search field"));
         let own = || std::iter::once(&place.label).chain(&place.names).map(String::as_str).collect();
-        let is_empty = || seen.value.as_ref().is_some_and(|value| value.trim().is_empty());
+        // Each of these presses the button that has the keyboard.
+        let presses =
+            |chord: &Chord| !safety::is_a_text_field(place) && (chord.is(&[], "return") || chord.is(&[], "space"));
+        let whole: String;
         let (message, fields): (Option<&str>, Vec<&str>) = match &action.kind {
             Kind::Click { name: "click", .. } if requested::only_sends(place) => written(seen),
+            Kind::Key { chord } if presses(chord) && requested::only_sends(place) => written(seen),
             Kind::Key { chord } if is_message && chord.is(&[], "return") => (seen.value.as_deref(), own()),
-            Kind::Key { chord } if apps::is_mail(place) && chord.is(&["cmd"], "return") => written(seen),
-            Kind::Type { text, .. } if is_message && text.contains(is_line_break) && is_empty() => (Some(text), own()),
+            Kind::Key { .. } if safety::key_sends(action, seen) == Sends::Yes => match written(seen) {
+                (None, _) if is_message => (seen.value.as_deref(), own()),
+                found => found,
+            },
+            Kind::Type { text, .. } if is_message && text.contains(is_line_break) => {
+                // Without what is there already, nobody can say what goes out.
+                whole = value(seen)?.to_owned() + text;
+                (Some(&whole), own())
+            }
             _ => return None,
         };
         let message = message.filter(|message| !message.trim().is_empty()).map(str::to_owned);
@@ -419,22 +438,53 @@ fn total(totals: &[&str]) -> Line {
 
 /// What Return would run. A line that goes on from the one before belongs to it.
 fn command(action: &Action, seen: &Observed) -> Option<Line> {
-    /// The app sends no more than this of what a control holds, so the end may be missing.
-    const LONGEST_VALUE: usize = 50_000;
     let is_return = matches!(&action.kind, Kind::Key { chord } if chord.is(&[], "return"));
     if !is_return || !apps::runs_commands(&seen.at) {
         return None;
     }
-    let unsure = || Some(("Not certain", "What this runs. Look at the window first".to_owned()));
-    let Some(value) = seen.value.as_deref().filter(|value| value.chars().count() < LONGEST_VALUE) else {
-        return unsure();
-    };
+    let last = value(seen).and_then(last_command);
+    Some(last.map_or(("Not certain", "What this runs. Look at the window first".to_owned()), |last| {
+        ("Runs", command_line(&last))
+    }))
+}
+
+/// What the control holds, if the app read all of it.
+fn value(seen: &Observed) -> Option<&str> {
+    /// The app sends no more than this, so the end may be missing.
+    const LONGEST_VALUE: usize = 50_000;
+    seen.value.as_deref().filter(|value| value.chars().count() < LONGEST_VALUE)
+}
+
+/// The last line that is not empty, with the ones before that go on in it.
+fn last_command(value: &str) -> Option<String> {
     let mut lines = value.lines().rev().skip_while(|text| text.trim().is_empty());
-    let Some(last) = lines.next() else { return unsure() };
-    let mut whole = vec![last];
+    let mut whole = vec![lines.next()?];
     whole.extend(lines.take_while(|text| text.trim_end().ends_with('\\')));
     whole.reverse();
-    Some(("Runs", command_line(&whole.join(" "))))
+    Some(whole.join(" "))
+}
+
+/// What is there already, and goes out or runs together with what is typed. Nothing if there is nothing.
+fn before(seen: &Observed) -> Option<String> {
+    let value = value(seen).filter(|value| !value.trim().is_empty())?;
+    if !apps::runs_commands(&seen.at) {
+        return Some(value.to_owned());
+    }
+    // A line that was started with nothing in it yet goes on from the one above.
+    let is_new_line = value.trim_end_matches([' ', '\t']).ends_with(is_line_break);
+    last_command(value).map(|last| if is_new_line { last + " " } else { last })
+}
+
+/// What the sentence of a step that types or presses a key cannot say.
+fn unsure(action: &Action, seen: &Observed) -> Option<Line> {
+    let what = match &action.kind {
+        Kind::Type { text, .. } => {
+            let matters = text.contains(is_line_break) || apps::runs_commands(&seen.at);
+            (matters && value(seen).is_none()).then_some("What is typed there already")
+        }
+        _ => (safety::key_sends(action, seen) == Sends::Maybe).then_some("Whether this sends it, and to whom"),
+    };
+    what.map(|what| ("Not certain", format!("{what}. Look at the window first")))
 }
 
 /// Every line break in a typed text can run or send what stands before it.
@@ -454,7 +504,8 @@ fn each_line(action: &Action, seen: &Observed, sends: bool) -> Option<Line> {
     } else {
         format!("Each of its {count} lines by itself")
     };
-    let what = if runs && cut(text, LONGEST_PART).1.is_some() { what + ". The middle is in Details" } else { what };
+    let whole = before(seen).unwrap_or_default() + text;
+    let what = if runs && cut(&whole, LONGEST_PART).1.is_some() { what + ". The middle is in Details" } else { what };
     Some((if runs { "Runs" } else { "May send" }, what))
 }
 
@@ -489,7 +540,17 @@ fn typed(action: &Action, seen: &Observed) -> Option<String> {
     let Kind::Type { text, .. } = &action.kind else { return None };
     let field =
         if seen.at.label.trim().is_empty() { String::new() } else { format!(" into {}", quoted(&seen.at.label)) };
-    Some(format!("Type {}{field} in {}?", quoted(text), app(&seen.at.app)))
+    let app = app(&seen.at.app);
+    Some(match before(seen) {
+        Some(before) if apps::runs_commands(&seen.at) && text.contains(is_line_break) => {
+            format!("Run {} in {app}?", quoted(&(before + text)))
+        }
+        Some(before) => {
+            let field = field.replacen(" into ", " in ", 1);
+            format!("Type {} after {}{field} in {app}?", quoted(text), quoted(&before))
+        }
+        None => format!("Type {}{field} in {app}?", quoted(text)),
+    })
 }
 
 #[cfg(test)]
@@ -646,7 +707,7 @@ mod tests {
         );
         says(
             json!({"kind": "type", "text": "ls"}),
-            json!({"label": "shell", "role": "text area", "app": "Terminal"}),
+            json!({"label": "shell", "role": "text area", "app": "Terminal", "value": ""}),
             "Type “ls” into “shell” in Terminal?",
             &[],
         );
@@ -770,7 +831,7 @@ mod tests {
 
     #[test]
     fn every_line_of_a_typed_text_can_be_told_apart() {
-        let shell = || json!({"label": "shell", "role": "text area", "app": "Terminal"});
+        let shell = || json!({"label": "shell", "role": "text area", "app": "Terminal", "value": ""});
         let type_it = |text: &str| json!({"kind": "type", "text": text});
         let sentence = "Type “echo a ⏎ rm b” into “shell” in Terminal?";
         says(type_it("echo a\nrm b\n"), shell(), sentence, &[("Runs", "Each of its 2 lines by itself")]);
@@ -802,7 +863,60 @@ mod tests {
         assert!(!card(send(), field("search field")).0.starts_with("Send"));
         // Anywhere else, the text is said all the same.
         let page = json!({"label": "Ask", "role": "text area", "app": "Safari", "window": "Garden", "value": "Hi"});
-        says(send(), page, "Press return in “Ask” in Safari?", &[("Text", "Hi"), ("Window", "Garden")]);
+        let unsure = "Whether this sends it, and to whom. Look at the window first";
+        let lines = [("Not certain", unsure), ("Text", "Hi"), ("Window", "Garden")];
+        says(send(), page, "Press return in “Ask” in Safari?", &lines);
+    }
+
+    /// Whatever sends a message says what goes out, to whom and with which files.
+    #[test]
+    fn every_way_to_send_says_the_same() {
+        let mail = rows(&[("To", "lee@example.com"), ("Message Body", "Hi"), ("Attachment", "taxes.pdf")]);
+        let key = |keys: Value| json!({"kind": "key", "keys": keys});
+        let body = |app: &str| json!({"label": "Message Body", "role": "text area", "app": app, "value": "Hi", "context": mail});
+        let button = json!({"label": "Send", "role": "button", "app": "Mail", "context": mail});
+        let with_it = [("Files in the window", "taxes.pdf")];
+        let says_all = |kind: Value, seen: Value, app: &str| {
+            says(kind, seen, &format!("Send “Hi” to lee@example.com in {app}?"), &with_it);
+        };
+        says_all(key(json!(["cmd", "return"])), body("Safari"), "Safari");
+        says_all(key(json!(["ctrl", "return"])), body("Safari"), "Safari");
+        says_all(key(json!(["cmd", "return"])), body("Mail"), "Mail");
+        says_all(key(json!(["cmd", "shift", "d"])), body("Mail"), "Mail");
+        says_all(key(json!(["space"])), button.clone(), "Mail");
+        says_all(key(json!(["return"])), button, "Mail");
+        // Nobody can tell what this one sends.
+        let page = json!({"label": "Ask", "role": "text area", "app": "Safari", "value": "Hi", "context": rows(&[("Ask", "Hi")])});
+        let lines = [("Not certain", "What goes out, and to whom. Look at the window first"), ("Text", "Hi")];
+        says(key(json!(["cmd", "return"])), page, "Send in Safari?", &lines);
+        // These only type, delete or open something.
+        let row = json!({"label": "Letter", "role": "row", "app": "Finder", "context": mail});
+        assert!(!card(key(json!(["cmd", "shift", "delete"])), row).0.starts_with("Send"));
+        let bar = json!({"label": "Address", "role": "text field", "app": "Safari", "browser_ui": true, "value": "a.com", "context": mail});
+        assert!(!card(key(json!(["cmd", "return"])), bar).0.starts_with("Send"));
+    }
+
+    /// What is typed goes out or runs together with what is in the field already.
+    #[test]
+    fn what_is_in_the_field_already_is_said() {
+        let type_it = |text: &str| json!({"kind": "type", "text": text});
+        let shell = |value: Value| json!({"label": "shell", "role": "text area", "app": "Terminal", "value": value});
+        let runs = [("Runs", "At once, because it ends the line")];
+        says(type_it("/\n"), shell(json!("$ ls\na b\n$ rm -rf ")), "Run “$ rm -rf /” in Terminal?", &runs);
+        says(type_it("/"), shell(json!("$ ls\n$ rm -rf ")), "Type “/” after “$ rm -rf” in “shell” in Terminal?", &[]);
+        says(type_it("b\n"), shell(json!("$ rm a \\\n  ")), "Run “$ rm a \\ b” in Terminal?", &runs);
+        let unread = ("Not certain", "What is typed there already. Look at the window first");
+        says(type_it("ls\n"), shell(Value::Null), "Type “ls” into “shell” in Terminal?", &[unread, runs[0]]);
+        let long = shell(json!("old\n".repeat(20_000)));
+        says(type_it("ls\n"), long, "Type “ls” into “shell” in Terminal?", &[unread, runs[0]]);
+        let chat = |value: Value| json!({"label": "Type a message to Mom", "role": "text area", "app": "WhatsApp", "value": value});
+        says(type_it("dear\n"), chat(json!("I hate you ")), "Send “I hate you dear” to Mom in WhatsApp?", &[]);
+        let sent = card(type_it("dear\n"), chat(Value::Null));
+        assert_eq!(sent.1[0], (unread.0, unread.1.to_owned()));
+        let page = json!({"label": "Ask", "role": "text area", "app": "Safari", "value": "No "});
+        let (sentence, lines) = card(type_it("Hi\n"), page);
+        assert_eq!(sentence, "Type “Hi” after “No” in “Ask” in Safari?");
+        assert_eq!(lines[0].0, "May send");
     }
 
     #[test]
