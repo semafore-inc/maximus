@@ -343,6 +343,8 @@ class State(Announcer):
         open_steps = {s.frame for s in mine if s.verdict is None}
         first = (self._that_ran(mine) or mine)[:1]
         began = {self.task.frame} if self.task is not None and self.task.frame is not None else set()
+        if self._turn is not None and self._turn.frame is not None:
+            began |= {self._turn.frame.number}  # the next steps are compared with it, however late they come
         self.frames.keep_for_check(open_steps | began | {s.frame for s in first} | set(self._left_apps))
 
     @staticmethod

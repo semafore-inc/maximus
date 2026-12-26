@@ -29,8 +29,7 @@ NO_STEP = "could not work out the next step."
 NO_MODEL = "I cannot reach the model right now."
 #: The words were clear. Without a picture no step can be sent, so asking for other words would mislead.
 NO_SCREEN = "I cannot see your screen. Press Continue in the bar, or allow Screen Recording."
-#: After this long without news of a request, the device closes it by itself.
-DEVICE_GIVES_UP = 75.0
+DEVICE_GIVES_UP = 75.0  #: After so long without news of a request, the device closes it by itself.
 DECIDE = (
     "The person has finished speaking, so do not wait. If everything is done, answer done. "
     "If not, go on, or answer ask or ignore."
@@ -301,6 +300,7 @@ class Worker(Tidier):
             self.frames.latest, self._go_on, [], read, queued, reread, unseen=self._unseen(), at=self._now()
         )
         self._turn = current
+        self._pin()
         self._ready, self._go_on = frozenset(), False
         self._asked_with = self.frames.seen
         self.counters["asked"] += 1
@@ -320,7 +320,9 @@ class Worker(Tidier):
                     for line in whole:
                         if current.ended:
                             break
-                        self._read(line, current, publish)
+                        await self._have_it_checked(line, current)
+                        if turn == self._turns:
+                            self._read(line, current, publish)
                         if turn != self._turns:
                             return
                     if current.ended:

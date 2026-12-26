@@ -56,10 +56,12 @@ def test_as_often_as_needed_if_the_one_before_had_an_effect(line):
     assert s.said == []
 
 
-def test_a_click_that_shows_waits_for_no_check():
-    s = steps_with(PLUS, lambda s: s.show(changed=(480, 280, 40, 40)), seconds=2)
+def test_a_click_that_shows_waits_only_for_the_check():
+    """The answer waits for it, so the model is not asked a second time with the same picture."""
+    yes = "\n".join(f"yes a{n}" for n in range(1, 200))
+    s = steps_with(PLUS, lambda s: s.show(changed=(480, 280, 40, 40)), check=yes, seconds=2)
     assert s.sent > 5
-    assert s.check_model.asked == []
+    assert len(s.model.asked) <= s.sent + 1
 
 
 @pytest.mark.parametrize("line", STEPS)

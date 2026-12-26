@@ -1,7 +1,8 @@
 """Made-up sessions in which no step may run more often than the task needs it, whatever is said meanwhile.
 
 The model is right but goes only by its newest picture, so it writes a step again as long as it does not see it.
-Everything else is drawn: how long it thinks, when a step shows and where, a clock, and what somebody says.
+Everything else is drawn: how long it thinks, when a step shows and where, a clock, what changes besides, and what
+somebody says.
 """
 
 import asyncio
@@ -21,6 +22,8 @@ STEPS = {
     "key cmd+z": (400, 400, 60, 60),
 }
 CLOCK = (960, 0, 30, 10)
+#: What may change right after a step without being its effect: the button, a bar, the whole window, something else.
+EARLY = [None, None, (450, 860, 100, 80), (0, 860, 1000, 80), (0, 0, 1000, 1000), (700, 100, 200, 200)]
 #: Nothing here takes back, stops or limits what was asked for.
 SAID = ["um", "uh", "hm", "well", "quickly", "please", "and then look at the weather", "it is late today"]
 
@@ -36,6 +39,7 @@ class Picky(Stage):
         self.did, self.seen = {}, []
         self.slow = dice.choice([0.05, 0.2, 0.4, 0.8, 1.6, 4])
         self.at_once = dice.choice([1, 1, 2, 3])
+        self.early = random.Random(dice.random()).choice(EARLY)
         super().__init__(then=self.answer, then_check=self.judge, first=self.slow)
 
     def showed(self, call):
@@ -78,6 +82,8 @@ class Picky(Stage):
         number = wanted[0] if wanted else -1  # a step that nobody wants any more shows nothing new
         self.did = {**self.did, data["id"]: number}
         self.finish(data["id"], picture=False)
+        if self.early is not None:
+            asyncio.get_running_loop().call_later(0.1, self.look, self.early)
         if wanted:
             shows = self.dice.choice([0.1, 0.3, 0.5, 0.9, 1.5, 2.4])
             asyncio.get_running_loop().call_later(shows, self.effect, number, STEPS[self.plan[number]])
