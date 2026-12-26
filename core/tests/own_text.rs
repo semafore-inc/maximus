@@ -136,6 +136,20 @@ fn one_yes_is_enough_for_one_text() {
     assert!(has(&app.seen("c", "", window(json!({ "context": context }))), "approval_show"));
 }
 
+/// The first button without a name was the one for a picture. The text is still in its field.
+#[test]
+fn a_yes_to_another_button_does_not_free_the_text() {
+    let there = |more: Value| window(merged(json!({"context":[{"name":"Message","value":TEXT}]}), &more));
+    let mut app = typed_into(field(json!({})), TEXT);
+    app.act("a", json!({}));
+    let card = find(&app.seen("a", "", there(json!({}))), "approval_show").unwrap().clone();
+    app.answer(&card, true);
+    assert!(has(&app.seen("a", "", there(json!({}))), "perform"));
+    app.done("a");
+    app.act("b", json!({}));
+    assert!(has(&app.seen("b", "", there(json!({}))), "approval_show"));
+}
+
 #[test]
 fn a_noise_does_not_make_it_forget() {
     let mut app = typed_into(field(json!({})), TEXT);

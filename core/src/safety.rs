@@ -177,6 +177,8 @@ pub(crate) fn key_sends(action: &Action, seen: &Observed) -> Sends {
         () if sends_with_return(seen) => Sends::Yes,
         () if is_text && !chord.modifiers.is_empty() => Sends::Yes,
         () if kind == Role::Area || !place.found => Sends::Maybe,
+        // With Command or Control, a page or a form can send something else than what has the keyboard.
+        () if chord.modifiers.iter().any(|m| matches!(*m, "cmd" | "ctrl")) => Sends::Maybe,
         () => Sends::No,
     }
 }

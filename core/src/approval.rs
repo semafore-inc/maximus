@@ -54,7 +54,8 @@ fn named(label: &str) -> String {
     if label.trim().is_empty() {
         "a control without a name".to_owned()
     } else {
-        format!("“{}”", shortened(label, 80))
+        // On one line, or a name could push the rest of the question away.
+        format!("“{}”", shortened(&label.split_whitespace().collect::<Vec<_>>().join(" "), 80))
     }
 }
 
