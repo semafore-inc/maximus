@@ -44,7 +44,7 @@ class Device:
             if frame["type"] == "app.event":
                 topic, data = frame["payload"]["topic"], frame["payload"]["data"]
                 self.events.append((self.now(), topic, data))
-                if topic != m.SAY and topic != m.READY and data.get("ask") is None:
+                if topic not in (m.SAY, m.READY, m.VOICE) and data.get("ask") is None:
                     raise AssertionError(f"{topic} without the number of its request")
                 if topic == m.ACTION and self.obey and data["kind"] in m.INPUT_KINDS:
                     self.finish(data["id"])

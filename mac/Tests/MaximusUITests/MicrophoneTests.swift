@@ -15,6 +15,8 @@ import Testing
         var links: [Link] = []
         var screens: [FakeScreen] = []
         var starts = 0
+        /// What each session was made for.
+        var ways: [HeardHere] = []
         private(set) var model: AppModel!
 
         final class Link: ServerLink {
@@ -32,20 +34,21 @@ import Testing
 
         init(
             refused: [Permission] = [], destination: Destination = .server(address: "maximus.example.com"), store: MemorySettings? = nil,
-            finished: Bool = true
+            finished: Bool = true, hearing: FakeHearingFiles? = nil
         ) {
             var settings = AppSettings()
             (settings.destination, settings.finishedSetup) = (destination, finished)
             self.store = store ?? MemorySettings(settings)
             permissions = FakePermissions(.all(but: refused))
-            model = AppModel(store: self.store, permissions: permissions, clock: clock, canConnect: true, waitsForBar: false) { [unowned self] wish in
+            model = AppModel(store: self.store, permissions: permissions, clock: clock, canConnect: true, hearing: hearing, waitsForBar: false) { [unowned self] wish in
+                ways.append(wish.heardHere)
                 links.append(Link())
                 microphones.append(FakeMicrophone())
                 screens.append(FakeScreen())
                 let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
                 let session = Session(
                     core: RustCore(settings: wish.settings.core), screen: screens.last!, microphone: microphones.last!, targets: computer, input: computer,
-                    link: links.last!, clock: clock, destination: "test")
+                    link: links.last!, clock: clock, destination: "test", heardHere: wish.heardHere)
                 return LiveComputer(session: session, tryOut: nil, start: { [unowned self] in starts += 1 }, end: {})
             }
         }
@@ -83,6 +86,112 @@ import Testing
         let last = Desk(store: desk.store)
         last.ready()
         #expect(last.isOn)
+    }
+
+    /// Nobody has to restart the app for it, and nobody loses a task to it.
+    @Test func theFinishedDownloadTurnsSoundIntoWordsOnceNothingIsGoingOn() async throws {
+        let files = FakeHearingFiles(.missing(left: 1, of: 1))
+        let desk = Desk(hearing: files)
+        desk.ready()
+        desk.model.session.submit("open the budget")
+        #expect(desk.ways == [.later] && desk.model.session.isBusy)
+        files.state = .ready
+        for _ in 0..<20 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(desk.ways == [.later] && desk.model.heardHere == .later, "Settings say what is true now")
+        desk.model.session.stop()
+        for _ in 0..<500 where desk.ways.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(desk.ways == [.later, .everything] && desk.model.heardHere == .everything)
+    }
+
+    // MARK: The download cannot be used any more
+
+    private func until(_ way: HeardHere, _ desk: Desk) async throws {
+        for _ in 0..<300 where desk.model.heardHere != way { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(desk.model.heardHere == way && (way == .notNow || desk.ways.last == way))
+    }
+    private func hearsNobody(_ desk: Desk) {
+        desk.ready()
+        desk.microphones.last?.onSamples?([Float](repeating: 0.2, count: 16_000))
+        #expect(!desk.isOn && desk.links.last?.samples == 0 && desk.model.session.voiceWords == "No voice")
+        #expect(desk.model.session.problem == HeardHere.notNow.cannotHear)
+        desk.model.session.submit("open the budget")
+        #expect(desk.links.last?.asked == ["open the budget"], "typing works")
+    }
+
+    /// They were told that the sound never leaves this Mac, so a server that can hear gets none of it.
+    @Test(arguments: [.failed(.damaged, left: 1), .failed(.unreadable, left: 0), .missing(left: 1, of: 1), .loading(done: 0, of: 1)] as [HearingFilesState])
+    func withoutTheFilesNobodyIsHeardAndNoSoundLeaves(state: HearingFilesState) async throws {
+        let files = FakeHearingFiles(.ready)
+        let desk = Desk(hearing: files)
+        files.state = state
+        try await until(.notNow, desk)
+        #expect(desk.model.session.problem == HeardHere.notNow.cannotHear, "also before there is a connection")
+        #expect(desk.ways == [.everything], "nothing has to begin again for it")
+        hearsNobody(desk)
+        // It is still so when the app starts again.
+        let next = Desk(store: desk.store, hearing: FakeHearingFiles(state))
+        #expect(next.ways == [.notNow])
+        hearsNobody(next)
+    }
+
+    @Test func onceTheFilesAreBackTheMicrophoneComesBackByItself() async throws {
+        let files = FakeHearingFiles(.ready)
+        let desk = Desk(hearing: files)
+        files.state = .failed(.damaged, left: 1)
+        try await until(.notNow, desk)
+        files.state = .ready
+        try await until(.everything, desk)
+        desk.ready()
+        #expect(desk.isOn && desk.model.session.problem == nil)
+    }
+
+    @Test func onlyThePersonsChoiceSendsTheSoundAgain() async throws {
+        let files = FakeHearingFiles(.ready)
+        let desk = Desk(hearing: files)
+        desk.model.sendSoundInstead()
+        #expect(desk.store.load().soundStaysHere, "there is nothing to choose while it works")
+        files.state = .failed(.damaged, left: 1)
+        try await until(.notNow, desk)
+        desk.model.sendSoundInstead()
+        try await until(.later, desk)
+        desk.ready()
+        #expect(desk.isOn)
+        #expect(Desk(store: desk.store, hearing: FakeHearingFiles(files.state)).ways == [.later], "it is remembered")
+        files.state = .ready
+        try await until(.everything, desk)
+        files.state = .missing(left: 1, of: 1)
+        try await until(.notNow, desk)
+    }
+
+    /// The bar must not say that Maximus listens when nobody does. But nobody loses a task to it.
+    @Test func inTheMiddleOfATaskOnlyTheMicrophoneGoesOff() async throws {
+        let files = FakeHearingFiles(.ready)
+        let desk = Desk(hearing: files)
+        desk.ready()
+        desk.model.session.submit("open the budget")
+        #expect(desk.isOn)
+        files.state = .failed(.damaged, left: 1)
+        try await until(.notNow, desk)
+        #expect(!desk.isOn && desk.model.session.isBusy && desk.ways == [.everything])
+        #expect(desk.model.session.problem == HeardHere.notNow.cannotHear)
+        files.state = .ready
+        for _ in 0..<20 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(desk.model.heardHere == .notNow && !desk.isOn, "Settings say what is true now")
+        desk.model.session.stop()
+        try await until(.everything, desk)
+        desk.ready()
+        #expect(desk.isOn)
+    }
+
+    /// Muted, there is nothing to say about it.
+    @Test func whoeverIsMutedIsToldNothing() async throws {
+        let files = FakeHearingFiles(.ready)
+        let desk = Desk(hearing: files)
+        desk.model.chooseMicrophone(false)
+        files.state = .failed(.damaged, left: 1)
+        try await until(.notNow, desk)
+        desk.ready()
+        #expect(desk.model.session.problem == nil)
     }
 
     @Test func anotherServerListensToo() {

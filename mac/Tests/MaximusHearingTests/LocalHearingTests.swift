@@ -178,6 +178,29 @@ import os
         #expect(!hearing.isReady)
     }
 
+    /// A disk that is busy or away for a moment says nothing about the files, so it looks once more and then says only that.
+    @Test(arguments: [1, 9]) func filesThatCannotBeReadAreNotCalledChanged(failures: Int) async {
+        let left = OSAllocatedUnfairLock(initialState: failures)
+        let hearing = LocalHearing(
+            command: { ["/usr/bin/python3", Self.script, String($0), "good"] },
+            compare: {
+                let fails = left.withLock { left in
+                    left -= 1
+                    return left >= 0
+                }
+                if fails { throw CocoaError(.fileReadUnknown) }
+                return Self.fits
+            }, timing: .init(again: .milliseconds(50)))
+        defer { hearing.close() }
+        var isTold = false
+        hearing.onNotGenuine = { Issue.record("nobody knows that") }
+        hearing.onUnreadable = { isTold = true }
+        hearing.open()
+        #expect(await until { hearing.isReady || isTold })
+        #expect(isTold == (failures > 1) && hearing.isReady != isTold)
+        #expect(left.withLock { $0 } == (failures > 1 ? 7 : -1))
+    }
+
     /// That says nothing about the files that are there now, so the person is not asked to load them again.
     @Test func oneThatRunsWithOtherFilesIsEndedAndStartedAgain() async {
         let looks = Looks([.no, .notYet, .notYet, .yes])

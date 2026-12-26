@@ -90,7 +90,7 @@ def test_bad_speech_settings_are_refused_with_the_reason(env, reason):
     ],
 )
 def test_the_address_is_written_like_the_one_of_the_model(given, used):
-    assert VllmRecogniser(MODEL, given).url == used
+    assert VllmRecogniser(MODEL, given).address(given) == used
 
 
 # ---- what it hears

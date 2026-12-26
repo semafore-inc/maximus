@@ -95,6 +95,7 @@ def test_a_hosted_model_needs_no_engine_and_reads_nothing_ahead(tmp_path):
     service = hosting.service
     assert hosting.engines == ()
     assert (service.url, service.key) == ("https://openrouter.ai/api/v1", "a-secret-key")
+    assert service.pictures_go_to == "openrouter.ai"
     assert (service.reads_ahead, hosting.slow) == (False, 60)
     assert "a-secret" not in repr(hosting)
     assert Hosting.from_env({**env, "MAXIMUS_READ_AHEAD": "yes"}).service.reads_ahead
