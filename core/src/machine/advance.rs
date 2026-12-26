@@ -257,7 +257,7 @@ impl Core {
         let limit = PERFORM_LIMIT_MS.saturating_add(characters.saturating_mul(PERFORM_LIMIT_PER_CHAR_MS));
         self.out.push(effect::perform(&item.action, seen));
         let is_serious = level == Level::Consequential;
-        let settles = is_serious && may_send(&item.action);
+        let settles = is_serious && may_send(&item.action, &seen.at);
         if may_be_sent_later(seen) && !settles {
             match &item.action.kind {
                 Kind::Type { text, .. } => self.own_text.add_text(text, seen),

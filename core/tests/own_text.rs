@@ -272,7 +272,7 @@ fn a_new_line_in_a_mail_sends_nothing() {
     let mail = |more: Value| merged(json!({"app":"Mail","bundle":"com.apple.mail","window":"New Message"}), &more);
     let there = field(mail(json!({"label":"Message body","context":null})));
     let mut app = App::working();
-    app.act("typing", json!({"kind":"type","text":format!("{TEXT}\n"),"names":[]}));
+    app.act("typing", json!({"kind":"type","text":format!("{TEXT}\n")}));
     let effects = app.seen("typing", "", there);
     assert!(has(&effects, "perform"), "{effects:?}");
     app.done("typing");

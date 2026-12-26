@@ -595,7 +595,8 @@ tabs, menus, shortcuts, saving, downloading, printing, opening ordinary apps and
   above. The server's words can only make a step stricter.
 - A button, a link or a picture without a readable name asks while text that Maximus typed in that app may still wait there,
   because it may send it. That is so if the text stands in `context`, `around` or `value`, or if the window was not read to
-  its end and its title is the same but for numbers. A text of one or two words has to stand at the start or the end of a
+  its end and its title is the same but for numbers. For letters that were pressed as keys, it is enough if
+  their field holds something. A text of one or two words has to stand at the start or the end of a
   `value`. What was typed into a search field, an address bar, a launcher, a document or a table does not count, nor does
   text before a click or Return in that app that asked or sent a message that was asked for, and was done. With nothing typed,
   such a button runs. The core keeps only hashes of the text, also after `clear_memory`.
@@ -660,14 +661,11 @@ it, which is Return, the text with a line break at its end, or a click on Send:
 2. `context` is text from the screen. It can never lower the safety level of an action.
 3. If a consequential action has no `context`, the core still asks, and `details` says what could not be read.
 4. After a yes, the core sends `check_target` again. It performs the action only if the control and what the `card` is about
-   still match `digest`. If they changed, it asks again. The card is about:
-   - for a message whose text and recipient are known, these two, the files, an amount, and every other field: those in
-     `around` in a messenger, and all in `context` elsewhere. In a messenger also the title, without a counter such as "(2) ",
-   - for a payment whose total is known, or a control in a row, a group or a selection, that and all fields and the title,
-   - otherwise the whole window.
-
-   So in the first two cases the last entry `Text` makes no difference, such as a chat that goes on, a clock or an ad. The
-   `details` may then be a little older than the window. A field with an unknown name always counts.
+   still match `digest`. If they changed, it asks again. For a message in a messenger, that is the text, the recipient, the
+   files, an amount, all of `around`, and the title without a counter such as "(2) ". So a chat that goes on makes no
+   difference, and `details` may then be a little older than the window. That needs `around`, and the text and the
+   recipient have to be known. For every other step it is all of the window, because any words in it may say who gets the
+   money or what is deleted.
 5. Once an action has been asked about, it runs only after a yes. If its control turns into one that would not need a
    question, the action ends as `stale`.
 6. If the person starts speaking or types to Maximus after a yes and before the action runs, the yes no longer counts.
@@ -689,8 +687,8 @@ it, which is Return, the text with a line break at its end, or a click on Send:
    they approve: if it changes, the core asks again. An action that needs no yes runs. Keep `context` empty then, or the
    same from one look to the next, so that the question stays on the screen.
 9. A no covers the same step under a new `id`. The core then does not ask, and the action ends as `denied` with the
-   reason `already_denied`, until the person asks for something again, as below. It is the same step if the `card` is about
-   the same as in the first two cases above, or if everything the approval showed is equal: `summary` and every entry of `details`, except a warning that it may already have
+   reason `already_denied`, until the person asks for something again, as below. It is the same step if it is such
+   a message and the `card` is about the same, or if everything the approval showed is equal: `summary` and every entry of `details`, except a warning that it may already have
    happened. What was not shown makes no difference, such as `id`, `rev`, `frame`, the exact point, `role`,
    `browser_ui` or `element`, so a page that is drawn again does not ask again and again. It is denied even if it would
    no longer need a question. A no also counts if the question just went away and the core is looking at the control

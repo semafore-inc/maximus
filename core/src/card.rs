@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use crate::action::{Action, Kind};
 use crate::approval::summary;
-use crate::observed::{Observed, running_words};
+use crate::observed::Observed;
 use crate::text::{is_line_break, shortened, words as split};
 use crate::{apps, requested, safety, words};
 
@@ -21,8 +21,6 @@ const LONGEST_PART: usize = 60;
 const LONGEST_LINE: usize = 120;
 /// More totals than this in one window say nothing.
 const MOST_TOTALS: usize = 3;
-/// The app sends no more than this of what a control holds, so the end may be missing.
-const LONGEST_VALUE: usize = 50_000;
 
 type Line = (&'static str, String);
 
@@ -33,8 +31,8 @@ pub(crate) struct Card {
     /// Stands for everything that the card is about, also for what it had to cut. If only this changes, the person has to
     /// look again all the same.
     pub about: String,
-    /// It says what the step does. Then the running words of the window make no difference, such as the history of a chat,
-    /// a clock or an ad. Otherwise anything in the window does.
+    /// It says all that goes out, and to whom. Then the rest of the window makes no difference, such as the history of a
+    /// chat. Otherwise anything in the window does.
     pub is_certain: bool,
 }
 
@@ -46,13 +44,12 @@ impl Card {
         let totals = totals(action, seen, sent.is_some());
         let command = command(action, seen);
         let item = if sent.is_some() { subject(seen) } else { item(action, seen) };
-        let is_certain = totals.as_ref().is_none_or(|totals| is_known(totals))
-            && match &sent {
-                Some(sent) => sent.message.is_some() && !sent.to.is_empty(),
-                None => {
-                    command.is_none() && (totals.is_some() || item.as_ref().is_some_and(|(name, _)| *name == "About"))
-                }
-            };
+        // Only in a messenger does the app say what goes out. Elsewhere, any words may say who gets it or what goes away.
+        let whole_message = sent.as_ref().filter(|sent| {
+            let is_told = seen.around.is_some() && apps::is_messenger(&seen.at);
+            is_told && sent.message.is_some() && !sent.to.is_empty() && totals.as_deref().is_none_or(is_known)
+        });
+        let is_certain = whole_message.is_some();
         let mut lines: Vec<Line> = warning(seen, may_repeat).into_iter().collect();
         lines.extend(sent.as_ref().and_then(Sent::doubts));
         lines.extend(files.as_ref().map(|(name, files)| (*name, several(files))));
@@ -65,11 +62,12 @@ impl Card {
             Some(sent) => sent.sentence(&seen.at.app),
             None => typed(action, seen).unwrap_or_else(|| summary(action, seen)),
         };
-        let whole = if is_certain {
-            let sent = sent.as_ref().map(|sent| json!([sent.message, sent.to]));
-            json!([sent, files, totals, parts(seen, sent.is_some()), window(seen, sent.is_some()), seen.value])
-        } else {
-            json!([action.to_json(), seen.to_json()])
+        let whole = match whole_message {
+            Some(Sent { message, to }) => {
+                let title = seen.window.as_deref().map(without_counter);
+                json!([message, to, files, totals, seen.around, title, seen.value])
+            }
+            None => json!([action.to_json(), seen.to_json(), seen.around]),
         };
         let about = json!([is_certain, sentence, lines, whole]).to_string();
         let about = Sha256::digest(about.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect();
@@ -158,28 +156,6 @@ fn is_called(name: &str, list: &str) -> bool {
 
 fn has(list: &str, text: &str) -> bool {
     split(text).iter().any(|word| list.split_whitespace().any(|known| known == word))
-}
-
-/// Whatever may go out or be changed as well, also if no list here knows its name. In a messenger, that is what is right
-/// around the field, if the app could tell. Elsewhere it is all but the running words.
-fn parts(seen: &Observed, sends: bool) -> Vec<(&str, &str)> {
-    if let Some(around) = seen.around.as_ref().filter(|_| sends && apps::is_messenger(&seen.at)) {
-        return pairs(Some(around)).collect();
-    }
-    let words = seen.context.as_deref().and_then(running_words);
-    let is_whole = seen.value.as_ref().is_none_or(|value| value.chars().count() < LONGEST_VALUE);
-    // What the app had to cut comes last, so with running words in the list no field was cut.
-    let is_only_words = |at: usize, name: &str| {
-        words.is_some_and(|words| at == words || (name == "Not shown" && at < words && is_whole))
-    };
-    let kept = context(seen).enumerate().filter(|(at, (name, _))| !is_only_words(*at, name)).map(|(_, row)| row);
-    kept.chain(pairs(seen.around.as_ref())).collect()
-}
-
-/// The title says whose chat it is, or who gets the money.
-fn window(seen: &Observed, sends: bool) -> Option<&str> {
-    let title = seen.window.as_deref()?;
-    if sends { apps::is_messenger(&seen.at).then(|| without_counter(title)) } else { Some(title) }
 }
 
 /// `Mom` in `(2) Mom`. The number is that of new messages.
@@ -313,9 +289,12 @@ fn in_the_name(field: &str) -> Option<String> {
 }
 
 fn files(seen: &Observed) -> Option<(&'static str, Vec<String>)> {
-    let found = distinct(near(seen).filter(|(name, _)| requested::names_a_file(name)).map(|(_, value)| value));
-    // Without the part around the field, these can be files of the history as well.
-    let name = if seen.around.is_some() { "With it" } else { "Files in the window" };
+    let is_file = |(name, _): &(&str, &str)| requested::names_a_file(name);
+    // In a mail, the files do not stand around the text. In a messenger, others can be files of the history.
+    let is_told = seen.around.is_some() && apps::is_messenger(&seen.at);
+    let elsewhere = context(seen).filter(|_| !is_told);
+    let found = distinct(pairs(seen.around.as_ref()).chain(elsewhere).filter(is_file).map(|(_, value)| value));
+    let name = if is_told { "With it" } else { "Files in the window" };
     (!found.is_empty()).then_some((name, found))
 }
 
@@ -373,6 +352,8 @@ fn total(totals: &[&str]) -> Line {
 
 /// What Return would run. A line that goes on from the one before belongs to it.
 fn command(action: &Action, seen: &Observed) -> Option<Line> {
+    /// The app sends no more than this of what a control holds, so the end may be missing.
+    const LONGEST_VALUE: usize = 50_000;
     let is_return = matches!(&action.kind, Kind::Key { chord } if chord.is(&[], "return"));
     if !is_return || !apps::runs_commands(&seen.at) {
         return None;
@@ -639,7 +620,8 @@ mod tests {
     #[test]
     fn a_change_that_does_not_show_is_a_change() {
         let about = |message: &str, history: &str, to: &str| {
-            let mut event = json!({"found": true, "element": "e", "secure": false, "label": "Send", "role": "button", "app": "Mail"});
+            let mut event = json!({"found": true, "element": "e", "secure": false, "label": "Send", "role": "button", "app": "WhatsApp"});
+            event["around"] = rows(&[("Message", message)]);
             event["context"] = rows(&[("To", to), ("Message", message), ("Text", history)]);
             let step = json!({"v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1, "id": "a", "frame": 1, "display": 1, "target": {"label": "a"}, "kind": "click", "x": 5, "y": 5});
             Card::new(&Action::parse(&step).unwrap(), &Observed::parse(&event), false).about
