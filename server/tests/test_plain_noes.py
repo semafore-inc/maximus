@@ -141,7 +141,7 @@ def test_ok_and_return_are_free_again_in_later_work():
     async def scene(s):
         await s.say("open the mail but don't press enter")
         await asyncio.sleep(5)
-        await s.say("search for flights", utterance="u2")
+        await s.say("write hello and press enter", utterance="u2")
 
     s = play(scene, [BAR + "done"], then="key enter\ndone", seconds=15)
     assert len(s.actions) == 2
@@ -161,7 +161,7 @@ def test_ok_and_return_are_free_again_in_later_work():
 @pytest.mark.parametrize("asked", [False, True])
 def test_a_denied_step_can_be_asked_for_by_its_name(line, words, asked):
     async def scene(s):
-        await s.say("go on with it")
+        await s.say("go on with it and click go")
         await asyncio.sleep(0.5)
         s.finish(s.actions[0]["id"], status="denied")
         s.obey = True
@@ -251,6 +251,7 @@ def test_a_no_at_the_end_of_a_sentence_that_stop_ended_is_kept(track, state):
 @pytest.mark.parametrize("late", [0.1, 1.3, 2.5])
 def test_the_same_step_again_is_not_done_after_the_first(late):
     async def scene(s):
+        stage.append(s)
         finished = set()
         await s.say("click next twice")
         for _ in range(16):
@@ -261,8 +262,15 @@ def test_the_same_step_again_is_not_done_after_the_first(late):
                     asyncio.get_running_loop().call_later(late, s.show)
             await asyncio.sleep(0.5)
 
-    s = play(scene, [NEXT + "wait", NEXT + "done", NEXT + "done"], then="done", obey=False, seconds=15)
-    assert s.labels[:2] == ["Next", "Next"]
+    stage = []
+
+    def answer(_):
+        if len(stage[0].actions) >= 2:
+            return "done"
+        return NEXT + ("done" if stage[0].actions else "wait")
+
+    s = play(scene, then=answer, obey=False, seconds=15)
+    assert s.labels == ["Next", "Next"]
 
 
 @pytest.mark.parametrize("empty", ["", "..."])

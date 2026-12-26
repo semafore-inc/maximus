@@ -5,16 +5,20 @@ import asyncio
 from maximus_server import messages as m
 from maximus_server.checker import Checker
 from maximus_server.models.scripted import ScriptedModel
+from maximus_server.proof import CHECKING
 from maximus_server.runtime import Options
-from maximus_server.seeing import Frame
+from maximus_server.seeing import Area, Frame
 from maximus_server.session import LiveSession
 from maximus_server.testing.direct import DirectRuntime
 from maximus_server.testing.virtual import run_virtual
 
+#: A check that finds nothing wrong, however many steps there are.
+WORKS = "\n".join([*(f"yes a{n}" for n in range(1, 100)), "yes goal"])
+
 
 class Stage:
     def __init__(self, answers=(), checks=(), *, obey=True, first=0.05, per_piece=0.005, options=None,
-                 then="wait", then_check="yes a1\nyes a2\nyes a3\nyes goal"):  # fmt: skip
+                 then="wait", then_check=WORKS):  # fmt: skip
         self.model = ScriptedModel(answers, first=first, per_piece=per_piece, then=then)
         self.check_model = ScriptedModel(checks, first=0.05, then=then_check)
         self.events = []
@@ -35,7 +39,7 @@ class Stage:
                 self.show()
 
         self.session.reconnected = back
-        self.shown = 0
+        self.shown, self.changes = 0, []
         self.ask, self.numbered = 0, set()
 
     # -- the device
@@ -55,10 +59,13 @@ class Stage:
         if picture:
             self.show()
 
-    def show(self, data=None):
+    def show(self, data=None, *, changed=None):
+        """``changed`` is the part of the screen that is new, as ``(x, y, width, height)``. The Mac app knows it."""
         self.shown += 1
         at = int(asyncio.get_running_loop().time() * 1000)
-        self.session.picture(Frame(self.shown, at, 1, "image/png", data or b"p%d" % self.shown))
+        self.changes += [Area(*changed, self.shown)] if changed else []
+        areas = tuple(self.changes) if changed else None
+        self.session.picture(Frame(self.shown, at, 1, "image/png", data or b"p%d" % self.shown, areas))
 
     # -- the person
     async def say(self, *texts, utterance="u1", gap=0.2, final=True):
@@ -91,8 +98,13 @@ class Stage:
         return [(t["state"], t["rev"]) for t in self.of(m.TASK)]
 
     @property
-    def said(self):
+    def every_reply(self):
         return [s["text"] for s in self.of(m.SAY)]
+
+    @property
+    def said(self):
+        """The same without what is only said while a check is out."""
+        return [text for text in self.every_reply if not text.endswith(CHECKING)]
 
     def heard_by_model(self, index=-1):
         return self.model.asked[index].messages[-1].text
