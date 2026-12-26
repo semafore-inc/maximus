@@ -598,7 +598,9 @@ class Worker(Tidier):
             return False
         if self._briefing.unread(self._transcript, (last.id,)):
             self.counters["ignored_early"] += 1
-            self._briefing.note("not ignored yet: that sentence went on. Read the rest first.")
+            self._briefing.note("not ignored yet: that sentence went on. This is all of it so far.")
+            # Its rest alone, after words that the model has left out, would look like a part of the request.
+            self._briefing.forget_utterance(last.id)
             return True
         self._transcript.mark_aside(last.id)
         self.counters["ignored"] += 1
