@@ -327,11 +327,12 @@ docker build -t maximus-server .
 | `MAXIMUS_MODEL_URL` | The address of its server, ending in `/v1` |
 | `MAXIMUS_MODEL_KEY` | The key for that server, if it has one |
 | `MAXIMUS_MODEL_KEY_FILE` | A file with that key instead, for platforms that give secrets as files |
-| `MAXIMUS_MODEL_SERVICE` | `openrouter` if the model runs there: [a hosted model](#a-hosted-model). It needs `MAXIMUS_MODEL_FILE` and a key. The next six belong to it |
+| `MAXIMUS_MODEL_SERVICE` | `openrouter` if the model runs there: [a hosted model](#a-hosted-model). It needs `MAXIMUS_MODEL_FILE` and a key. The next seven belong to it |
 | `MAXIMUS_MODEL_PROVIDER`, `MAXIMUS_MODEL_THINKING` | Who runs the model there, such as `deepinfra/fp8`, or several with commas, and how much it thinks: `none`, `minimal`, `low` and so on. Default: `providers` and `tested_with` in the model's file, as well as for `MAXIMUS_MODEL` |
 | `MAXIMUS_MODEL_USD_PER_DAY`, `MAXIMUS_MODEL_USD_PER_SESSION` | The most that may be spent. Default: `5` and `2` |
 | `MAXIMUS_MODEL_USD_IN_ALL` | The most that may ever be spent. It needs the file. Default: no limit |
 | `MAXIMUS_MODEL_SPENT_FILE` | A file that remembers what was spent today and in all |
+| `MAXIMUS_MODEL_KEY_LIMIT` | `none` also asks with a key that has no credit limit that never resets. That limit is needed only without the file |
 | `MAXIMUS_CHECK_MODEL` | Another model for the check after each step. Without it, the action model checks |
 | `MAXIMUS_CHECK_MODEL_FILE` | The same kind of file for that model |
 | `MAXIMUS_CHECK_MODEL_URL`, `MAXIMUS_CHECK_MODEL_KEY` | Where that model is |

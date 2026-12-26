@@ -90,11 +90,13 @@ class Service:
         times: Times | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         counted_by: Spending | None = None,
+        needs_limit: bool = True,
     ) -> None:
         """``counted_by`` is a count that does not outlive the server. Then the service has to help: it says
-        what the key has spent today, and the key must have a limit there that lasts."""
+        what the key has spent today, and the key must have a limit there that lasts. Whoever runs the server
+        can do without that limit (``needs_limit``). Then only the limits for a day and a session hold."""
         self.rules, self.times = rules, times or Times()
-        self._counted_by = counted_by
+        self._counted_by, self._needs_limit = counted_by, needs_limit
         self.reads = Reads()  #: Corrected by what questions really take.
         self._url, self._key, self._transport = url.rstrip("/"), key, transport
         self.stopped: Stopped | None = None  #: Why nothing more is asked until the server starts again.
@@ -205,7 +207,7 @@ class Service:
         if self._counted_by is not None:
             if (spent := spent_today(key)) is None:
                 raise ModelError("the service does not say what the key has spent", tell=NO_COUNT)
-            if not self._limited:
+            if self._needs_limit and not self._limited:
                 self._offers = {}  # so each question looks again, and the first one after a change is asked
                 raise NeedsLimit
             self._counted_by.at_least(spent, day)
