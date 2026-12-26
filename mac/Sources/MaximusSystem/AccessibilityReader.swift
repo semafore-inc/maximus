@@ -58,6 +58,8 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
     private let displays: @MainActor (Int) -> CGRect?
     private let hidden: HiddenApps
     private let finder: ControlFinder
+    /// Used on `queue` only.
+    private let measure = FieldMeasure()
 
     @MainActor init(hidden: HiddenApps, finder: ControlFinder, displays: @escaping @MainActor (Int) -> CGRect?) {
         self.hidden = hidden
@@ -80,6 +82,7 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
         queue.async { [self] in
             // Where a drag ends is not known to be harmless, so it always counts as needing a yes.
             let reading = readNow(start, end: end, on: display, window: check.needsWindow || end != nil ? .always : .ifLikely)
+            measure.line(check, reading) { FieldMeasure.keyboard((try? finder.focused())?.control) }.map(FieldMeasure.write)
             Task { @MainActor in
                 // The person hid an app in the meantime. What was read may be from it.
                 guard version == hidden.version else { return read(check, reply: reply) }
