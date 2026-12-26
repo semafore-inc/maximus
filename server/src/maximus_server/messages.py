@@ -20,6 +20,7 @@ ACTION = "maximus.action"
 SAY = "maximus.say"
 READY = "maximus.ready"
 SEEN = "maximus.seen"
+VOICE = "maximus.voice"
 
 RESULT_TRACK = "maximus.result"
 CONTROL_TRACK = "maximus.control"
@@ -310,6 +311,11 @@ def ready_message(
     knows = {"words": True, "field_unknown": True}
     ready = {**known, "live": True, "rate": rate, "names": True, **knows}
     return ready if hosted is None else {**ready, "hosted": hosted}
+
+
+def voice_message(epoch: int, voice: bool) -> dict[str, Any]:
+    """``maximus.voice``: what ``voice`` in ``maximus.ready`` said is no longer so."""
+    return {"v": VERSION, "epoch": epoch, "voice": voice}
 
 
 def seen_message(epoch: int, frame: int) -> dict[str, Any]:
