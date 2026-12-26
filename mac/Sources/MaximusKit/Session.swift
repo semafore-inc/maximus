@@ -90,10 +90,16 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var hadToWait = false
     /// When the person last asked for something, if it waits for the server. The bar offers Stop then.
     private var askedAt: UInt64?
+    /// Their words. If it gets too late for them, they go back to the person.
+    @ObservationIgnored private var askedWords = ""
     /// What they said is not kept, because nobody can tell how long it takes.
     @ObservationIgnored private var hasTalked = false
-    /// Somebody who asked longer ago may be doing something else by now.
-    static let freshMs: UInt64 = 60_000
+    /// Somebody who asked longer ago may be doing something else by now. A hosted model takes up to 90 seconds to start.
+    static let freshMs: UInt64 = 180_000
+    /// The core gives up a request that waited longer than this for a connection. It does not know that a server can take
+    /// longer to start, so it is given more time for that one moment.
+    @ObservationIgnored private var idleMs = AppSettings().requestIdleMs
+    @ObservationIgnored private var hasMoreTime = false
     static let longestWaitMs: UInt64 = 70_000
     /// Whether the words about the pictures can be seen. Without them there are no pictures.
     @ObservationIgnored private var isShown = true
@@ -113,6 +119,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var isReady = false
     /// The person wants to be heard. This holds while something else keeps the microphone off, so that it comes back by itself.
     @ObservationIgnored private var wantsVoice = false
+    /// They stopped a start. Until they use Maximus again the microphone stays off, or any noise would begin the next one.
+    @ObservationIgnored private var hasStoppedStart = false
     /// They were told once that the server cannot hear them. Not again before one could.
     @ObservationIgnored private var saidCannotHear = false
     /// The microphone came on without a press, and nothing was said yet.
@@ -173,6 +181,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// Called before each picture is used, and before the pictures begin again. It may say that the screen is locked, and then
     /// neither happens.
     @ObservationIgnored public var onPicture: (() -> Void)?
+    /// Called when the words of a request came back in `unfinished`, because it is too late to send them without the person.
+    @ObservationIgnored public var onGivenBack: (() -> Void)?
     /// Called when the pictures ended by themselves. Says whether the person ended them.
     @ObservationIgnored public var onEnded: ((_ byPerson: Bool) -> Void)?
     /// The step the last question was about, and what it said. A core may give every card a new name.
@@ -184,14 +194,16 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// How often it asked since it had nothing to do.
     @ObservationIgnored private var questions = 0
     @ObservationIgnored private var settling = 0
-    public static let settleMs: UInt64 = 700
+    /// Nobody reads a card and answers it sooner. A press that comes earlier was meant for what was there before.
+    public static let settleMs: UInt64 = 400
     /// A question that comes back within this time is still the one that the person was reading.
     static let sameQuestionMs: UInt64 = 3000
     /// Called with the points that the next step needs, and the display, before anything is read there. Nothing in the way of
     /// Maximus's own may stay. Says whether something had to move. Called without points when the work is over.
     @ObservationIgnored public var onAim: ((_ points: [ScreenPoint], _ display: Int) -> Bool)?
-    /// Until macOS finds what was below a window that has just moved.
+    /// The longest time until macOS finds what was below a window that has just moved. Most often it does so at once.
     static let makeWayMs: UInt64 = 150
+    static let lookAgainMs: UInt64 = 15
     /// Goes up whenever everything is let go, so checks and results from before are ignored.
     @ObservationIgnored private var round = 0
 
@@ -264,6 +276,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     // MARK: From the person
 
     public func connect() {
+        hasStoppedStart = false
         // Retry is a use like any other.
         if linkState == .waiting(.madeRoom) { return getReady() }
         if !hasFailed { link.connect() }
@@ -287,8 +300,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// The server is starting or full, and the person does not want to wait for it any more.
     private func stopWaiting() {
-        if linkState == .connecting { return link.stopConnecting() }
+        if linkState == .connecting {
+            closeForNobody()
+            hasStoppedStart = true
+            return link.stopConnecting()
+        }
         guard case .waiting(let wait) = linkState, wait.isForAll else { return }
+        hasStoppedStart = true
         link.rest()
         hadToWait = false
         // A link that makes a connection for each use has said so.
@@ -316,11 +334,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case "clear", "clear that", "clear the drawings": clearDrawings()
         default:
             clearReply()
+            hasStoppedStart = false
             // What was said during a wait that is over is no reason to ask again for what comes now.
             if case .refused = linkState { hasTalked = false }
             if !hasFailed { link.need(.task) }
             // It takes the place of what was typed before, so only its own age counts.
-            if bar == .offline { askedAt = clock.nowMs }
+            if bar == .offline { (askedAt, askedWords) = (clock.nowMs, words) }
             let goesOn = isBusy && bar != .offline
             unfinished = nil
             tell(.typed(words))
@@ -363,17 +382,26 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// The person's own press.
     public func setMicrophone(on: Bool) {
-        (wantsVoice, cameByItself) = (on, false)
+        (wantsVoice, cameByItself, hasStoppedStart) = (on, false, false)
         // It would be open for nobody, and the bar would say that Maximus is listening.
         if on, !isHeard { return sayCannotHear() }
         if on, case .waiting(let wait) = linkState, wait.isForAll {
             hasTalked = true
             return link.need(.listening)
         }
+        if on, isLost {
+            link.need(.listening)
+            // After a refusal that is a new try, and the first words wait for it. Otherwise it comes on with the connection.
+            if isLost { return }
+        }
         // Whatever the bar says, mute ends with the microphone off.
         if on { talk() } else { mic.stop() }
         // Resting counts as on: it would come back by itself after the password field.
-        guard on != (microphone == .on || microphone == .resting), !on || !hasFailed else { return }
+        guard on != (microphone == .on || microphone == .resting), !on || !hasFailed else {
+            // It came on by itself, and this is the wish to connect.
+            if on, !hasFailed { link.need(.listening) }
+            return
+        }
         microphone = on ? (atPassword || isAway ? .resting : .on) : .off
         problem = nil
         if microphone == .on { mic.start() } else { rest() }
@@ -394,12 +422,28 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         sayNeed()
     }
 
+    /// The connection is gone, and nobody knows when there is another one.
+    private var isLost: Bool {
+        switch linkState {
+        case .tryingAgain, .refused: true
+        default: false
+        }
+    }
+
+    /// Nobody hears it any more. What the server is needed for stays the same, so that the link goes on trying.
+    private func closeForNobody() {
+        guard microphone == .on || microphone == .resting else { return }
+        if early?.isSpeech == true { hasMissedWords = true }
+        microphone = .off
+        rest()
+    }
+
     /// Whether anybody hears it, or would after the first word made a connection.
     private var canBeHeard: Bool { isReady ? isHeard : linkState == .resting && canHear }
 
     /// The microphone comes back by itself, unless the person turned it off.
     private func listenAgain() {
-        guard wantsVoice, microphone == .off, canBeHeard, !hasFailed else { return }
+        guard wantsVoice, !hasStoppedStart, microphone == .off, canBeHeard, !hasFailed else { return }
         // Somebody may be in the middle of a sentence.
         voice.shut()
         (early, cameByItself) = (nil, true)
@@ -414,6 +458,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         microphone = .on
         // The person may have been speaking all the time.
         voice.shut()
+        if !isRestOfSentence { voice.forgetSentence() }
         mic.start()
     }
 
@@ -518,11 +563,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         // Nothing was heard since the password field took the focus, so the gate stays as it is.
         case .resting: break
         case .on: if !voice.isMidSentence { begin() }
-        case .off, .blocked:
-            let isRest = sentenceCutAt.map { clock.nowMs < $0 + Self.sentenceMs } ?? false
-            if isRest { voice.shut() } else { begin() }
+        case .off, .blocked: if isRestOfSentence { voice.shut() } else { begin() }
         }
     }
+
+    /// The microphone went off in the middle of a sentence a moment ago.
+    private var isRestOfSentence: Bool { sentenceCutAt.map { clock.nowMs < $0 + Self.sentenceMs } ?? false }
 
     private func begin() {
         voice.open()
@@ -608,7 +654,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     public func apply(_ settings: AppSettings) {
-        speed = settings.actionSpeed
+        (speed, idleMs) = (settings.actionSpeed, settings.requestIdleMs)
         tell(.settings(settings.core))
     }
 
@@ -638,6 +684,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             }
             if !knowsScreen { tellScreen() }
             tell(.connection(up: up, resume: up ? resumeToken : nil, to: up ? destination : nil))
+            if up, hasMoreTime {
+                hasMoreTime = false
+                tell(.settings(["request_idle_ms": .number(Double(idleMs))]))
+            }
             if up, let words = early?.samples {
                 early = nil
                 if microphone == .on, bar != .offline, !words.isEmpty { link.send(samples: words) }
@@ -685,7 +735,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func heardAgain() {
         saidCannotHear = false
         if problem == Self.cannotHear { problem = nil }
-        if hasMissedWords, microphone == .on { problem = "Maximus is connected now. Please say that again." }
+        if hasMissedWords, wantsVoice { problem = "Maximus is connected now. Please say that again." }
         hasMissedWords = false
         listenAgain()
     }
@@ -729,7 +779,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             listenAgain()
         case .connecting: note("Connecting to the server")
         case .connected: note("Connected to the server")
-        case .tryingAgain(let why): note("No connection. \(why). Trying again")
+        case .tryingAgain(let why):
+            note("No connection. \(why). Trying again")
+            closeForNobody()
         case .waiting(let wait):
             if case .waiting = before {} else { note(wait.words) }
             hadToWait = wait.isForAll
@@ -741,18 +793,33 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             // Nobody hears it for minutes.
             hasTalked = hasTalked || !cameByItself
             closeMicrophone()
-        case .refused(let why): note("Not connected. \(why)")
+        case .refused(let why):
+            note("Not connected. \(why)")
+            closeForNobody()
         }
     }
 
     /// What was asked for minutes ago must not begin now, when the person may be doing something else.
     private func endWait() {
-        let isOld = askedAt.map { clock.nowMs >= $0 + Self.freshMs } ?? false
-        let (waited, talked) = (hadToWait, hasTalked)
+        let age = askedAt.map { clock.nowMs - $0 }
+        let isOld = age.map { $0 >= Self.freshMs } ?? false
+        let talked = hadToWait && hasTalked
         (hadToWait, askedAt, hasTalked) = (false, nil, false)
-        guard waited, isOld || talked else { return }
+        if let age, !isOld {
+            // No more than that, so what the person asked for before it still ends.
+            if age >= UInt64(idleMs) {
+                hasMoreTime = true
+                tell(.settings(["request_idle_ms": .number(Double(age + 1))]))
+            }
+            waitForAnswer()
+        }
+        guard isOld || talked else { return }
         // Before the core hears of the connection, or it would send what it kept.
-        if isOld { stop() }
+        if isOld {
+            stop()
+            unfinished = askedWords
+            onGivenBack?()
+        }
         problem = "Maximus is ready now. Please ask again."
     }
 
@@ -1031,12 +1098,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// The cursor travels first and the control is read on arrival, so the click follows the check at once.
     private func look(at check: TargetCheck) {
         let started = round
-        var delay: UInt64 = 0
+        var delay: UInt64 = 0, hasMoved = false
         if let point = check.point {
             delay = speed.travelMs
             cursor = OwnCursor(point: point, display: check.display, travelMs: delay, clicks: cursor?.clicks ?? 0)
-            if onAim?([point] + [check.end].compactMap { $0 }, check.display) == true { delay = max(delay, Self.makeWayMs) }
+            hasMoved = onAim?([point] + [check.end].compactMap { $0 }, check.display) == true
         }
+        let mayBeInTheWay = hasMoved ? clock.nowMs + max(delay, Self.makeWayMs) : 0
         clock.at(clock.nowMs + delay) { [weak self] in
             guard let self, round == started else { return }
             // Keys go to whatever has the keyboard, and that must not be Maximus's own bar. Only now and not while a
@@ -1044,13 +1112,24 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if check.point == nil, check.app == nil { keyboard.giveUp() }
             var check = check
             check.needsWindow = check.id == needsWindow
-            lists?.hold(true)
-            targets.read(check) { [weak self, check] reading in
-                guard let self, round == started else { return }
-                lists?.hold(false)
-                checks = [check.id: check]
-                tellRead(check, reading)
+            read(check, mayBeInTheWay: mayBeInTheWay)
+        }
+    }
+
+    /// As long as macOS still finds the bar there, which has moved away, this looks again.
+    private func read(_ check: TargetCheck, mayBeInTheWay until: UInt64) {
+        let started = round
+        lists?.hold(true)
+        targets.read(check) { [weak self] reading in
+            guard let self, round == started else { return }
+            lists?.hold(false)
+            if reading.at.own || reading.to?.own == true, clock.nowMs < until {
+                return clock.at(clock.nowMs + Self.lookAgainMs) { [weak self] in
+                    if let self, round == started { read(check, mayBeInTheWay: until) }
+                }
             }
+            checks = [check.id: check]
+            tellRead(check, reading)
         }
     }
 

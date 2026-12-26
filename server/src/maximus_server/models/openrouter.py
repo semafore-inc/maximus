@@ -16,18 +16,28 @@ from typing import Any
 from ..controls import Controls
 from ..conversation import Conversation, Picture
 from ..settings import MOST_USD, THINKING, BadSettings, Hosted
+from ..spending import SILENT
 from . import ModelError
 from .profile import Profile
 
 #: More room for an answer if a model thinks and its file does not say how much.
 THINK_TOKENS = 4000
-#: Tokens. No model should count more for a picture of ours. Only for the limits.
+#: Tokens. No model should count more for a picture of ours. Only for the limits, see :class:`Reads`.
 PICTURE_MOST = 6000
+#: The same for what the service puts around the messages, for each question and for each message.
+AROUND, AROUND_EACH = 500, 20
+#: No answer can raise those two above this, so a number that makes no sense locks nobody out.
+LEARNED_MOST = 60_000
+#: Of the usual price for tokens that a model knows already, if the service does not name one.
+KNOWN_SHARE = 0.1
 #: Longer than this, nobody waits for a next try.
 MOST_REST_S = 20.0
 #: These say no before a model has done anything. After any other fault, the question may have been charged.
 FREE = frozenset({400, 401, 402, 403, 404, 413, 422, 429, 503, 529})
 _KIND = re.compile(r"[a-z_]{1,40}")
+
+#: For a failure without output, until its cost is known. The service promises not to charge for those.
+FAILED_USD = 0.0001
 
 BUSY = "The model service has too much to do right now. Please try again in a minute."
 _FINAL: Mapping[int, str] = {
@@ -102,6 +112,52 @@ def rules_from(profile: Profile, hosted: Hosted) -> Rules:
 
 
 @dataclass(frozen=True)
+class Size:
+    """How much a question holds, without what it holds."""
+
+    text: int  #: Tokens at most.
+    pictures: int
+
+    @classmethod
+    def of(cls, conversation: Conversation) -> Size:
+        """Counts it."""
+        text = pictures = 0
+        for message in conversation.messages:
+            text += AROUND_EACH
+            for part in message.parts:
+                if isinstance(part, Picture):
+                    pictures += 1
+                else:  # a token has at least one byte
+                    text += len(
+                        (part.text if isinstance(part, Controls) else part).encode("utf-8", "replace")
+                    )
+        return cls(text, pictures)
+
+
+@dataclass(frozen=True)
+class Reads:
+    """How many tokens a model counts at most for what it is sent."""
+
+    picture: int = PICTURE_MOST
+    around: int = AROUND
+
+    def most(self, size: Size) -> int:
+        """For a whole question."""
+        return self.around + size.text + size.pictures * self.picture
+
+    def after(self, size: Size, tokens: int) -> Reads:
+        """The same once a question of that size took so many tokens, with some room."""
+        if tokens <= self.most(size):
+            return self
+        if size.pictures:
+            each = math.ceil(1.2 * (tokens - self.around - size.text) / size.pictures)
+            return replace(self, picture=max(self.picture, min(each, LEARNED_MOST)))
+        return replace(
+            self, around=max(self.around, min(math.ceil(1.2 * (tokens - size.text)), LEARNED_MOST))
+        )
+
+
+@dataclass(frozen=True)
 class Offer:
     """What one provider takes for this model."""
 
@@ -109,24 +165,40 @@ class Offer:
     named: str | None  #: How answers name this provider.
     prices: Mapping[str, float]  #: USD for one token, one picture or one question.
 
-    def most(self, conversation: Conversation, max_tokens: int) -> float:
+    def most(self, size: Size, max_tokens: int, reads: Reads = Reads()) -> float:
         """The most that a question can cost."""
-        letters = pictures = 0
-        for message in conversation.messages:
-            for part in message.parts:
-                if isinstance(part, Picture):
-                    pictures += 1
-                else:  # a token has at least one byte
-                    letters += len(
-                        (part.text if isinstance(part, Controls) else part).encode("utf-8", "replace")
-                    )
         price = self.prices
         return (
-            (letters + pictures * PICTURE_MOST) * max(price["prompt"], price.get("input_cache_write", 0))
+            reads.most(size) * max(price["prompt"], price.get("input_cache_write", 0))
             + max_tokens * max(price["completion"], price.get("internal_reasoning", 0))
             + price.get("request", 0)
-            + pictures * price.get("image", 0)
+            + size.pictures * price.get("image", 0)
         )
+
+    def cost_in(
+        self, usage: Mapping[str, Any], most: float, *, name: str = "cost", failed: bool = False
+    ) -> float | None:
+        """What a question did cost, or ``None`` if nobody can tell.
+
+        Far less than its tokens cost is not believed. Then those count at their price, up to ``most``.
+        After a failure it is: the service does not charge for that.
+        """
+        told = cost_in(usage, name=name)
+        if told is None or failed or not any(self.prices.values()):
+            return told
+        read = _count(usage, "prompt_tokens", "native_tokens_prompt")
+        written = _count(usage, "completion_tokens", "native_tokens_completion")
+        prompt, completion = self.prices["prompt"], self.prices["completion"]
+        known = min(prompt, self.prices.get("input_cache_read", prompt * KNOWN_SHARE))
+        if told > 0 and told >= (read * known + written * completion) / 2:
+            return told
+        return min(most, read * prompt + written * completion + self.prices.get("request", 0)) or None
+
+
+def _count(usage: Mapping[str, Any], *names: str) -> int:
+    """A number of tokens under the first of these names that has one."""
+    found = (usage.get(name) for name in names)
+    return next((n for n in found if type(n) is int and 0 <= n < 10**9), 0)
 
 
 def offers_from(content: object, rules: Rules) -> dict[str, Offer]:
@@ -191,9 +263,31 @@ def cost_in(usage: Mapping[str, Any], *, name: str = "cost") -> float | None:
     return None if own is None or own > MOST_USD else cost + own
 
 
-def spent_today(key: Mapping[str, Any]) -> float:
+def spent_today(key: Mapping[str, Any]) -> float | None:
     """What the service has counted for this key since midnight, UTC, also on other servers."""
-    return sum(_amount(key.get(name)) or 0.0 for name in ("usage_daily", "byok_usage_daily"))
+    usage = _amount(key.get("usage_daily"))
+    return None if usage is None else usage + (_amount(key.get("byok_usage_daily")) or 0.0)
+
+
+def limit_lasts(key: Mapping[str, Any]) -> bool:
+    """Whether the key has a limit that never begins again. If the service leaves that out, nobody knows."""
+    return _amount(key.get("limit")) is not None and key.get("limit_reset", "unknown") is None
+
+
+def key_left(key: Mapping[str, Any]) -> float | None:
+    """What the key may still spend, or ``None`` if the service does not say. An overdrawn one has nothing."""
+    left = key.get("limit_remaining")
+    is_below = isinstance(left, int | float) and -math.inf < left < 0
+    return 0.0 if is_below else _amount(left)
+
+
+def account_left(content: object) -> float | None:
+    """The same for the account that pays for the key. Many keys may not see that."""
+    data = content.get("data") if isinstance(content, Mapping) else None
+    if not isinstance(data, Mapping):
+        return None
+    bought, used = _amount(data.get("total_credits")), _amount(data.get("total_usage"))
+    return None if bought is None or used is None else max(0.0, bought - used)
 
 
 def refusal(status: int, headers: Mapping[str, str], content: object) -> ModelError:
@@ -204,7 +298,7 @@ def refusal(status: int, headers: Mapping[str, str], content: object) -> ModelEr
         return Fault(why, tell=_FINAL[status], again=False, lasts=True)
     if status in _FINAL and not (status == 402 and rest is not None):
         return ModelError(why, tell=_FINAL[status], again=False)
-    tell = BUSY if status in (402, 429, 503, 529) else ""
+    tell = BUSY if status in (402, 429, 503, 529) else SILENT if status == 408 or status >= 500 else ""
     if rest is not None and rest > MOST_REST_S:
         return Fault(why, tell=BUSY, again=False)
     # Without a time, not everybody comes back at once.

@@ -16,7 +16,7 @@ from maximus_server.conversation import Conversation, Picture
 from maximus_server.guests import Guests
 from maximus_server.models import ModelError
 from maximus_server.models.making import HostedInPixels, hosted_from
-from maximus_server.models.openrouter import Offer, cost_in, offers_from, rules_from
+from maximus_server.models.openrouter import Offer, Size, cost_in, offers_from, rules_from
 from maximus_server.models.profile import profile_from, read_profile
 from maximus_server.runtime import Options
 from maximus_server.settings import BadSettings, Hosted, Settings
@@ -114,7 +114,7 @@ def test_a_key_of_the_providers_own_costs_more_than_the_fee():
 def test_the_most_counts_pictures_and_every_byte():
     offer = Offer("x", None, {"prompt": 1.0, "completion": 10.0, "image": 5.0, "request": 7.0})
     talk = Conversation().add("user", "é", Picture(1, "image/jpeg", JPEG))
-    assert offer.most(talk, 3) == 2 + 6000 + 30 + 5 + 7
+    assert offer.most(Size.of(talk), 3) == (500 + 20 + 2 + 6000) + 30 + 5 + 7
 
 
 @pytest.mark.parametrize("content", [None, [], {}, {"data": None}, {"data": {"endpoints": [{}]}}])

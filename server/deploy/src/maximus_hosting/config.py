@@ -92,6 +92,8 @@ class Hosting:
             raise BadSettings("set MAXIMUS_HOSTED_MODEL to the name of a file in models/, or to demo")
         profile = DEFAULT if model == DEMO else read_profile(_file(env, model))
         service = ModelService.from_env(env, model, profile)
+        if entry == "semafore" and service is not None and service.hosted.spent_file is not None:
+            raise BadSettings("no folder lasts there, so MAXIMUS_MODEL_SPENT_FILE cannot remember what was spent")
         return cls(
             entry=entry,
             model=model,

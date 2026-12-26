@@ -38,6 +38,15 @@ struct FixtureTests {
         return real?.object != nil && fields.allSatisfy { holds($0.value, real?[$0.key]) }
     }
 
+    @Test func theInstructionsFromTheSettingsAreSentAfterTheHello() throws {
+        var settings = AppSettings()
+        settings.instructions = "Use British spelling."
+        let answer = RustCore(settings: settings.core).handle(CoreEvent.connection(up: true).json.text, nowMs: 0)
+        let sent = try #require(JSONValue(parsing: answer).array).filter { $0["effect"] == "send" }
+        #expect(sent.map { $0["track"]?.string } == ["maximus.hello", "maximus.instructions"])
+        #expect(sent.last?["payload"]?["text"] == "Use British spelling.")
+    }
+
     @Test func entriesMatchOnTheFieldsTheyGive() {
         let effect: JSONValue = ["effect": "send", "payload": ["event": "asked", "ask": 2, "list": [1, 2]]]
         #expect(Self.matches("send", effect) && !Self.matches("capture", effect))

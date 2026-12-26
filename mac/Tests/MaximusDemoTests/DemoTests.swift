@@ -119,7 +119,7 @@ import Testing
                 performedWhilePaused = demo.computer.performed.count - before
             }
         }
-        #expect(pausedAt.count * 20 >= 1500, "it waits for the person's hands to rest")
+        #expect(pausedAt.count * 20 >= AppSettings().core["resume_after_ms"]?.int ?? .max, "it waits for the person's hands to rest")
         #expect(performedWhilePaused == 0)
         #expect((0..<4).allSatisfy { demo.world.text["total-\($0)"] == PracticeWorld.total($0) })
         #expect(demo.world.isBold)
@@ -207,7 +207,7 @@ import Testing
     @Test func pressingInThePracticeWindowTakesOver() throws {
         let demo = Demo(clock: clock)
         demo.server.play(try chapter("takeover"))
-        clock.advance(by: 2600)
+        for _ in 0..<200 where demo.session.bar != .working { clock.advance(by: 20) }
         #expect(demo.session.bar == .working)
         demo.personPressed("Line")
         #expect(demo.session.bar == .paused)

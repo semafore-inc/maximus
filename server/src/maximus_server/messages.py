@@ -7,7 +7,7 @@ import math
 import re
 import secrets
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import count
 from typing import Any, Literal
 
@@ -30,6 +30,7 @@ VIEW_TRACK = "maximus.view"
 NAMES_TRACK = "maximus.names"
 WORDS_TRACK = "maximus.words"
 HELLO_TRACK = "maximus.hello"
+INSTRUCTIONS_TRACK = "maximus.instructions"
 SCREEN_TRACK = "screen"
 
 TaskState = Literal["listening", "working", "asking", "done", "failed", "ignored"]
@@ -44,6 +45,7 @@ LIVE, REQUEST, OFF = "live", "request", "off"
 VIEWS = frozenset({LIVE, REQUEST, OFF})
 
 MAX_TYPED_CHARS = 8000
+MAX_INSTRUCTIONS_CHARS = 2000
 MAX_ID_CHARS = 128
 MAX_NAMED, MAX_LABEL_CHARS, MAX_NAMES_BYTES = 200, 80, 15_000
 _ROLE = re.compile(r"(?=.{1,40}\Z)[a-z]+(?: [a-z]+)*")
@@ -208,6 +210,14 @@ class Hello:
     waiting: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class Instructions:
+    """What the person always wants, from the settings of the app. Empty if they deleted it."""
+
+    epoch: int
+    text: str = field(repr=False)
+
+
 class Ids:
     """Names that no other connection, or restart of the server, will use again."""
 
@@ -331,9 +341,9 @@ def _one_of(value: Mapping[str, Any], name: str, allowed: frozenset[str]) -> str
     return found
 
 
-def _text(value: Mapping[str, Any]) -> str:
+def _text(value: Mapping[str, Any], most: int = MAX_TYPED_CHARS) -> str:
     found = value.get("text")
-    if not isinstance(found, str) or len(found) > MAX_TYPED_CHARS:
+    if not isinstance(found, str) or len(found) > most:
         raise BadMessage("text is missing or too long")
     return found.strip()
 
@@ -371,6 +381,12 @@ def parse_typed(value: Any) -> Typed:
     if not text:
         raise BadMessage("text is empty")
     return Typed(epoch, text, None if body.get("ask") is None else _whole(body, "ask"))
+
+
+def parse_instructions(value: Any) -> Instructions:
+    """``maximus.instructions``."""
+    body, epoch = _envelope(value)
+    return Instructions(epoch, _text(body, MAX_INSTRUCTIONS_CHARS))
 
 
 def parse_pointer(value: Any) -> Pointer:
