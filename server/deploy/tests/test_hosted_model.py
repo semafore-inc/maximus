@@ -120,3 +120,23 @@ def test_a_refused_key_stops_the_start_and_a_service_that_is_away_does_not(run):
             await d.task("done")
 
     run(away())
+
+
+def test_a_key_without_a_limit_that_lasts_is_told_in_the_app(run):
+    """Nobody can read the log of a container that holds a key, so the server starts and says it there."""
+    service = made_up()
+    service.limit_reset = "daily"
+
+    async def scene():
+        async with server(service) as s, device(s) as d:
+            d.show()
+            await d.ready()
+            d.type("please show it")
+            await d.task("failed")
+            assert "credit limit that never resets" in str(d.events)
+            assert service.asked == []
+            service.limit_reset = None
+            d.type("please show it")
+            await d.task("done")
+
+    run(scene())

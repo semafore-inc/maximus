@@ -7,9 +7,9 @@
     python3 server/deploy/release.py --service openrouter         the same without a GPU: the model is a hosted one
 
 A deployed app rents the GPUs of its model while it runs. With ``--warm 1``, that is all the time. With ``--warm 0``, it
-is from the first session until a while after the last. Use that only for later deployments: the first one waits for a
-copy that is ready, and without ``--warm 1`` nobody starts it. During a later deployment, the old and the new copy run
-side by side until the last session of the old one is over. ``sema-app app delete`` ends everything.
+is from the first session until a while after the last. An older platform starts nothing by itself for the first
+deployment, and that one then waits in vain without ``--warm 1``. During a later deployment, the old and the new copy
+run side by side until the last session of the old one is over. ``sema-app app delete`` ends everything.
 
 It needs ``sema-app``, signed in. Uses nothing but the standard library.
 """
@@ -149,8 +149,10 @@ def assemble(whole: dict[str, Any], source: dict[str, Any], model: str, project:
 
 #: Printed each time, because nothing else limits the money whatever happens to the copies.
 OWN_KEY = """
-The limits of a copy begin again with each new copy, and each copy counts for itself. What always holds is the limit
-of the key at the service. So make a key for this app alone, with a limit that never begins again (no "reset")."""
+The limit for a day also holds for a new copy, because it asks the service what the key has spent today. The limit for a
+session begins again with each session, and nothing here holds over several days. What always holds is the limit of the
+key at the service. So make a key for this app alone, with a credit limit that never resets. Without one, the server
+asks the model nothing, and says so in the app."""
 
 #: ``sema-app deploy`` cannot give an app its first secret. Later deployments keep the one that is in use.
 FIRST = f"""
@@ -175,7 +177,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--usd-per-session", type=float, default=2, help="the most for one session (default: 2)")
     parser.add_argument("--places", type=int, default=8, help="sessions on one copy (default: 8)")
-    parser.add_argument("--warm", type=int, choices=(0, 1), default=1, help="copies that wait for people (default: 1)")
+    parser.add_argument(
+        "--warm", type=int, choices=(0, 1), help="copies that wait for people (default: 1, or 0 with --service)"
+    )
     parser.add_argument("--most", type=int, default=1, help="the most copies for sessions (default: 1)")
     parser.add_argument("--deploy-and-pay", action="store_true", help="deploy it. This costs money")
     args = parser.parse_args(argv)
@@ -186,7 +190,8 @@ def main(argv: list[str] | None = None) -> int:
     if not 0 < args.usd_per_session <= args.usd_per_day <= 1000:
         parser.error("--usd-per-session is above 0 and at most --usd-per-day, which is at most 1000")
     model = args.model or (SERVED if args.service else MODEL)
-    whole, source = app(model, places=args.places, warm=args.warm, most=args.most)
+    warm = args.warm if args.warm is not None else 0 if args.service else 1
+    whole, source = app(model, places=args.places, warm=warm, most=args.most)
     if args.service:
         whole = without_gpu(whole, args.service, args.usd_per_day, args.usd_per_session)
     project = assemble(whole, source, model)
@@ -195,13 +200,13 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"it is put together in {project}, but sema-app is missing, so it could not be checked")
     if subprocess.run([tool, "validate", "--spec", "app.json"], cwd=project, check=False).returncode:
         return 1
+    if args.service:
+        print(OWN_KEY)
     if not args.deploy_and_pay:
         rents = f"rents {whole['gpu']['count']} {whole['gpu']['type']} for each copy"
         if args.service:
             rents = "rents a small machine without a GPU. The service is paid for each request"
         print(f"Checked, and nothing was sent. With --deploy-and-pay it is deployed. While it runs, it {rents}.")
-        if args.service:
-            print(OWN_KEY)
         return 0
     if args.service:
         return _deploy_with_key(tool, project)
@@ -214,7 +219,6 @@ def _deploy_with_key(tool: str, project: Path) -> int:
     """This image is small, so it is built here. That leaves its proof here, which the first step with a key needs."""
     code = subprocess.run([tool, "deploy", "--timeout", "15m"], cwd=project, check=False).returncode
     if code:
-        print(OWN_KEY)
         print(FIRST.format(project=project))
     return code
 

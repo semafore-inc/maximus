@@ -76,8 +76,8 @@ def hosted_from(
     in_all = math.inf if hosted.usd_in_all is None else hosted.usd_in_all
     spending = Spending(Limits(hosted.usd_per_day, hosted.usd_per_session, in_all), hosted.spent_file)
     # The key may be used for other things too. With a file, this server knows by itself what it has spent.
-    tell = spending.at_least if hosted.spent_file is None else None
+    forgets = spending if hosted.spent_file is None else None
     rules = rules_from(profile, hosted)
-    service = Service(url, key, rules, times=times, transport=transport, spent=tell)
+    service = Service(url, key, rules, times=times, transport=transport, counted_by=forgets)
     model = HostedModel(service, spending, reads_ahead=reads_ahead)
     return HostedInPixels(model) if profile.places == PIXELS else model

@@ -58,6 +58,7 @@ class Refuses:
     status: int
     headers: Mapping[str, str] = field(default_factory=dict)
     kind: str = "made_up"
+    cost: float | None = None  #: What it names for it later. ``None``: it has no name for the question.
 
 
 Answer = Says | Refuses | str
@@ -93,6 +94,9 @@ class MadeUpService:
         self.unfit: list[str] = []  #: Why it refused a question that the real one would refuse as well.
         self.hung_up = 0  #: How often somebody left before the end of an answer.
         self.limit: float | None = 5  #: Of the key, in USD.
+        self.limit_reset: str | None = None  #: When that begins again, such as ``daily``.
+        self.says_spent = True  #: ``False`` answers for the key without any data.
+        self.counting = True  #: ``False``: for now, it cannot say what a question did cost.
         self.spent_today = 0.0  #: What the service says that the key has spent before.
         self.up = True  #: ``False`` answers every address with 503.
         self._costs: dict[str, float | None] = {}
@@ -130,9 +134,11 @@ class MadeUpService:
             return _error(404 if why == "provider" else 400)
         self.asked.append(question)
         answer = self._next(question)
-        if isinstance(answer, Refuses):
-            return _error(answer.status, answer.headers, answer.kind)
         name = f"gen-{len(self.asked)}"
+        if isinstance(answer, Refuses):
+            self._costs[name] = answer.cost
+            named = {} if answer.cost is None else {"x-generation-id": name}
+            return _error(answer.status, {**answer.headers, **named}, answer.kind)
         self._costs[name] = answer.cost if answer.known_later else None
         kind = {"content-type": "text/event-stream", "x-generation-id": name}
         return _Reply(200, kind, self._write(answer, name, self._named(self.providers[-1])))
@@ -145,8 +151,10 @@ class MadeUpService:
 
     def _look(self, path: str, query: str) -> _Reply:
         if path == "/key":
+            if not self.says_spent:
+                return _json({})
             spent = {"usage_daily": self.spent_today, "byok_usage_daily": 0}
-            return _json({"data": {"limit": self.limit, "limit_reset": "daily", **spent}})
+            return _json({"data": {"limit": self.limit, "limit_reset": self.limit_reset, **spent}})
         if path == f"/models/{self.model}/endpoints":
             all_of = [
                 {"tag": one, "provider_name": self._named(one), "pricing": self.prices}
@@ -154,7 +162,7 @@ class MadeUpService:
             ]
             return _json({"data": {"id": self.model, "endpoints": all_of}})
         if path == "/generation":
-            cost = self._costs.get(query.removeprefix("id="))
+            cost = self._costs.get(query.removeprefix("id=")) if self.counting else None
             return _error(404) if cost is None else _json({"data": {"total_cost": cost, "is_byok": False}})
         return _error(404)
 

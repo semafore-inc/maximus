@@ -72,7 +72,7 @@ def test_a_hosted_model_needs_no_gpu_no_engine_and_no_weights(tmp_path, monkeypa
     assert release.main(["--service", "openrouter", "--usd-per-day", "3", "--usd-per-session", "0.5"]) == 0
     said = capsys.readouterr().out
     assert "without a GPU" in said
-    assert "never begins again" in said
+    assert "credit limit that never resets" in said
     project = tmp_path / "project"
     app = json.loads((project / "app.json").read_text())
     assert app["gpu"] == {"type": "", "count": 0}
@@ -81,7 +81,7 @@ def test_a_hosted_model_needs_no_gpu_no_engine_and_no_weights(tmp_path, monkeypa
     assert app["resources"]["memory_bytes"] <= 1536 << 20
     assert (app["network"], app["observe"], app["process"]) == ("internet", {"capture": "off"}, {"strict": True})
     assert "artifacts" not in app
-    assert app["scaling"] == {"min_warm": 1, "max_replicas": 1, "idle_after_s": 900}
+    assert app["scaling"] == {"min_warm": 0, "max_replicas": 1, "idle_after_s": 900}
     assert app["recycle"] == "reuse"
     assert not (project / "artifact-source.json").exists()
     env = dict(line.split("=", 1) for line in app["env"])
@@ -109,7 +109,12 @@ def test_the_first_deployment_with_a_key_says_what_is_left_to_do(tmp_path, monke
     monkeypatch.setenv("SEMA_APP", str(made_up))
     assert release.main(["--service", "openrouter", "--deploy-and-pay"]) == 1
     assert (tmp_path / "calls").read_text().splitlines()[1:] == ["deploy --timeout 15m"]
-    assert "--secret-versions" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "--secret-versions" in said
+    assert "credit limit that never resets" in said
+    made_up.write_text("#!/bin/sh\n")  # and a later one, which works
+    assert release.main(["--service", "openrouter", "--deploy-and-pay"]) == 0
+    assert "credit limit that never resets" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

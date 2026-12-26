@@ -114,8 +114,8 @@ def test_after_one_fault_it_is_asked_again(fault):
         (Refuses(404), 1, "keep nothing"),
         (Refuses(429, {"retry-after": "900"}), 1, "in a minute"),
         (Refuses(429), 3, "in a minute"),
-        (Refuses(500), 3, "cannot reach the model"),
-        (Says("x", first=60), 3, "cannot reach the model"),
+        (Refuses(500), 3, "not answering"),
+        (Says("x", first=60), 3, "not answering"),
     ],
     ids=["key", "money", "forbidden", "privacy", "long rest", "too many", "broken", "silent"],
 )

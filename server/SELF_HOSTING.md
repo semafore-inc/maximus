@@ -200,7 +200,7 @@ alone. You choose one with a setting of its own:
 
 Without a GPU, the model can run at a hosted service. [OpenRouter](https://openrouter.ai) is the first. On your own Mac:
 
-1. At the service, make a key **with a limit for a day**, and turn on "ZDR only" in the privacy settings of the account.
+1. At the service, make a key **with a credit limit that never resets**, and turn on "ZDR only" in the privacy settings of the account.
 2. Run `server/try-hosted.sh` and paste the key. Nothing of it is shown or stored.
 3. In the app's Settings, choose "This Mac" at "Maximus runs on", and turn on "Use my real screen, microphone and input".
 4. Type a request in the bar. Speech does not work yet.
@@ -224,10 +224,14 @@ that: it is for a model of your own. To go back to one, leave out `MAXIMUS_MODEL
   finds, unless the account is set to "ZDR only". And it looks for pictures of child abuse itself, and may keep those.
 - **Costs.** Before each question, the most that it can cost is set aside, and written down if there is a file. If that
   does not fit into the limit for the day, the session or all together, it is not asked, and the app says why. Afterwards,
-  what the service reports counts. If it reports nothing, or a cost of 0 although there is a price, all that was set aside
-  does. If a question took more than was set aside for it, the server asks nothing more until it is started again. The day begins at midnight UTC.
-  Without a file, the server reads at its start, and about once an hour, what the key has spent today, so a new start does
-  not begin at zero. Several servers with one key can go over the limit together. **The limit of the key at the service is the one that always holds.**
+  what the service reports counts. If that is far less than the tokens cost, those count at their price. If it reports
+  nothing, all that was set aside does, until it says more. If a question took more than was set aside for it, that counts too,
+  and the next ones set aside more. A failure without an answer counts for next to nothing, because the service does not
+  charge for it. The day begins at midnight UTC.
+  Without a file, the server reads at its start, and about once an hour, what the key has spent today, so the limit for a
+  day also holds after a new start. **The key then needs a credit limit at the service that never resets**, or nothing is
+  asked, because nothing here holds over several days. Several servers with one key can go over the limit for a day together.
+  The limit of the key at the service is the one that always holds.
 - **Nothing is sent while nobody asks for anything.** Pictures are not read ahead, unless you set
   `MAXIMUS_READ_AHEAD=yes` and pay for each. **"Tell me when ..." does ask again and again while the screen changes:** every 10 to 30 seconds, which is
   about 60 paid questions in the half hour after which it stops. `MAXIMUS_WATCH_MINUTES` makes that shorter, or `0` turns it off.
