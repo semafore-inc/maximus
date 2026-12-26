@@ -53,10 +53,11 @@ fn after(before: &Value, now: &Value) -> (&'static str, &'static str) {
 
 #[test]
 fn what_goes_on_around_it_changes_nothing() {
+    let cut = |code: &str| json!({"context": rows(&[("Not shown", code), ("Message", "Hi")])});
     for (before, now) in [
         (chat("10:00\nHello"), chat("10:01\nHello\nAre you there?")),
-        (mail(&[], "10:00"), mail(&[], "10:01")),
-        (shop("Total: $12.99", "Shop", "Ad: chairs"), shop("Total: $12.99", "Shop", "Ad: tables")),
+        // The app had to cut the history. What is around the field is whole all the same.
+        (merged(chat("x"), &cut("1")), merged(chat("y"), &cut("2"))),
         (chat("x"), merged(chat("x"), &json!({"window": "(2) Mom"}))),
         (merged(chat("x"), &json!({"window": "(2) Mom"})), merged(chat("x"), &json!({"window": "(13) Mom"}))),
     ] {
@@ -92,31 +93,59 @@ fn whatever_goes_out_counts() {
     }
 }
 
-/// Where the card cannot say what a step does, anything in the window may be about it.
+/// Only in a messenger does the app say what goes out. Anywhere else, anything in the window may be about it.
 #[test]
-fn what_is_not_certain_is_for_the_whole_window() {
-    let delete = |text: &str| button("Delete", "Safari", "Settings", &rows(&[("Text", text)]));
+fn elsewhere_the_whole_window_counts() {
+    let delete = |more: &[(&str, &str)], text: &str| {
+        button("Delete", "Photos", "Photos", &rows(&[more, &[("Text", text)]].concat()))
+    };
+    let (one, all) = ("Delete one photo?", "Delete all 3,000 photos?");
     let unknown = |text: &str| button("Send", "WhatsApp", "WhatsApp", &rows(&[("Message", "Hi"), ("Text", text)]));
+    let not_told = |text: &str| button("Send", "WhatsApp", "Mom", &rows(&[("Message", "Hi"), ("Text", text)]));
     for (before, now) in [
-        (delete("Delete one photo?"), delete("Delete all photos?")),
-        (unknown("Mom"), unknown("Dad")),
+        (delete(&[], one), delete(&[], all)),
+        // Something else in the window is selected.
+        (delete(&[("Selected", "Library")], one), delete(&[("Selected", "Library")], all)),
+        (delete(&[("Around it", "Cancel")], one), delete(&[("Around it", "Cancel")], all)),
+        (shop("Total: $500", "Bank", "Pay Alice"), shop("Total: $500", "Bank", "Pay Eve")),
         (shop("$12.99", "Shop", "x"), shop("$92.99", "Shop", "x")),
+        // A copy may go to somebody whose name stands in no field.
+        (mail(&[], "Copy: Alice"), mail(&[], "Copy: Eve")),
+        (unknown("Mom"), unknown("Dad")),
+        (not_told("One"), not_told("Two")),
     ] {
         assert_eq!(after(&before, &now), ("asks again", "asks again"), "{now}");
     }
 }
 
-/// If the app had to cut something, only running words may be missing.
+/// The last entry with the name `Text` can be a field without a name.
 #[test]
-fn a_cut_field_is_not_certain() {
-    let cut = |code: &str, rest: &[(&str, &str)]| {
-        let mut all = vec![("Not shown", code), ("To", "ana@example.com"), ("Message", "Hi")];
-        all.extend(rest);
-        button("Send", "Mail", "New Message", &rows(&all))
-    };
-    let text = [("Text", "The first words")];
-    assert_eq!(after(&cut("1", &text), &cut("2", &text)), ("stays", "runs"));
-    assert_eq!(after(&cut("1", &[]), &cut("2", &[])), ("asks again", "asks again"));
+fn a_field_without_a_name_counts() {
+    let mail =
+        |to: &str| button("Send", "Mail", "New Message", &rows(&[("To", "Mom"), ("Message", "Hi"), ("Text", to)]));
+    assert_eq!(after(&mail("Ana"), &mail("Eve")), ("asks again", "asks again"));
+}
+
+#[test]
+fn a_no_is_only_for_what_was_shown() {
+    for (before, now) in [
+        (shop("Total: $5", "Bank", "Pay Eve"), shop("Total: $5", "Bank", "Pay Alice")),
+        (chat("x"), merged(chat("x"), &json!({"around": rows(&[("Message", "Hi"), ("Caption", "Mine")])}))),
+    ] {
+        let mut app = App::working();
+        let card = asks(&mut app, "a", &before);
+        app.answer(&card, false);
+        asks(&mut app, "b", &now);
+    }
+}
+
+/// The group around the text of a mail does not hold its files.
+#[test]
+fn files_beside_the_text_of_a_mail_are_named() {
+    let context = rows(&[("To", "Mom"), ("Message", "Hi"), ("File named here", "taxes.pdf"), ("Text", "x")]);
+    let seen = merged(button("Send", "Mail", "Plan", &context), &json!({"around": rows(&[("Message", "Hi")])}));
+    let card = asks(&mut App::working(), "a", &seen);
+    assert!(card["card"]["lines"].to_string().contains("taxes.pdf"), "{}", card["card"]);
 }
 
 #[test]
@@ -141,7 +170,7 @@ fn a_long_window_can_be_answered() {
         assert!(details.contains(&json!({"name": name, "value": value})), "{name}");
     }
     assert!(details.iter().any(|row| row["name"] == "Not read"), "it says that something is missing");
-    assert_eq!(after(&mail(&[], &words("a")), &mail(&[], &words("b"))), ("stays", "runs"));
+    assert_eq!(after(&chat(&words("a")), &chat(&words("b"))), ("stays", "runs"));
     // Nobody could review a message like that.
     let mut app = App::working();
     app.act("a", json!({}));

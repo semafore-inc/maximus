@@ -249,6 +249,36 @@ fn letters_that_were_pressed_count_too() {
     assert_eq!(step(&mut app, json!({}), window(json!({}))), "ask");
 }
 
+/// Nobody knows what the whole text is, but whether its field holds something.
+#[test]
+fn letters_wait_only_while_their_field_holds_something() {
+    let pressed = |label: &str, shown: Value| {
+        let mut app = App::working();
+        app.act("one", json!({"kind":"key","keys":["h"]}));
+        assert!(has(&app.seen("one", "", field(json!({ "label": label }))), "perform"));
+        app.done("one");
+        step(&mut app, json!({}), window(shown))
+    };
+    let holds = |name: &str| json!({"context":[{"name":name,"value":"oh"},{"name":"Text","value":"Hello"}]});
+    assert_eq!(pressed("Message", holds("Message")), "ask");
+    assert_eq!(pressed("Message", holds("Other")), "run");
+    assert_eq!(pressed("Message", json!({"context":null})), "ask", "it was not read");
+    assert_eq!(pressed("", holds("Other")), "ask", "a field without a name can be any text");
+}
+
+/// Return in the text of a mail starts a new line, also if somebody said yes to it.
+#[test]
+fn a_new_line_in_a_mail_sends_nothing() {
+    let mail = |more: Value| merged(json!({"app":"Mail","bundle":"com.apple.mail","window":"New Message"}), &more);
+    let there = field(mail(json!({"label":"Message body","context":null})));
+    let mut app = App::working();
+    app.act("typing", json!({"kind":"type","text":format!("{TEXT}\n"),"names":[]}));
+    let effects = app.seen("typing", "", there);
+    assert!(has(&effects, "perform"), "{effects:?}");
+    app.done("typing");
+    assert_eq!(step(&mut app, json!({}), window(mail(json!({})))), "ask");
+}
+
 #[test]
 fn much_typing_elsewhere_does_not_make_it_forget() {
     let mut app = typed_into(field(json!({})), TEXT);
