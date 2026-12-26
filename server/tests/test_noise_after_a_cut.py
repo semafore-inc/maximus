@@ -624,6 +624,8 @@ def test_a_sentence_that_overlaps_the_answer_can_be_cut_too(cut):
         assert s.actions
         await cut(s, "u2")
         s.before = len(s.actions)
+        if cut is fall_silent:
+            await s.say("and open the mail", utterance="u4")
 
     s = play(scene, [], then=CLICK, first=0.1, seconds=30)
     if cut is fall_silent:  # a whole sentence was said since, so that one counts

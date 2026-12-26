@@ -172,6 +172,12 @@ Measured on 24 December 2026 on an Apple silicon Mac with 16 GB, Python 3.12.7 a
 Other programs kept the computer busy. Earlier runs under much more load had up to 5.2 ms at p50 and 44 ms at p95.
 Either way, the model will take nearly all of the time.
 
+### Ordinary tasks
+
+`python -m bench.everyday` runs 15 tasks in which a step comes more than once or keys belong together: three buttons of one
+name, a counter, checkboxes, undo, a form, a menu in another language, selecting with keys. Nothing is in the way, and the
+made-up model is always right, so every step that is missing or too many is the server's. It asks no real model.
+
 ## Quality first, behind a hosted service
 
 A GPU is only rented for a model that is good enough. That can be found out without one, through
