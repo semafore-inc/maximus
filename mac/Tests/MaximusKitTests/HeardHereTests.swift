@@ -11,6 +11,24 @@ import Testing
         #expect(HeardHere(.impossible) == .never && HeardHere(nil) == .never)
     }
 
+    /// They were told that the sound never leaves this Mac. A broken file changes nothing about that.
+    @Test func whoeverHadTheDownloadKeepsTheSound() {
+        for state in [nil, .impossible, .missing(left: 1, of: 2), .loading(done: 1, of: 2), .checking, .failed(.damaged, left: 1)] as [HearingFilesState?] {
+            #expect(HeardHere(state, staysHere: true) == .notNow)
+        }
+        #expect(HeardHere(.ready, staysHere: true) == .everything)
+        #expect(HeardHere.allCases.filter(\.keepsSound) == [.everything, .notNow])
+    }
+
+    @Test func whileItIsNotReadyItSaysThatTheMicrophoneIsOff() throws {
+        let here = HeardHere.notNow
+        #expect(here.inUse == "Does not leave your Mac" && here.inUseText.contains("the microphone is off"))
+        #expect(here.sentTitle.hasSuffix("as text") && here.sentText.contains("stays off"))
+        #expect(here.staysHere != nil && !here.everythingSent.contains("voice"))
+        #expect(here.cannotHear.count <= 60 && !here.cannotHear.contains("server"))
+        #expect(HeardHere.allCases.filter { $0.sendsSoundInstead != nil } == [.notNow])
+    }
+
     @Test(arguments: [HeardHere.later, .never]) func whileSoundLeavesItSaysSoEverywhere(here: HeardHere) {
         #expect(here.sentTitle.hasSuffix("as sound") && here.staysHere == nil)
         #expect(here.everythingSent == "your screen, voice and requests")

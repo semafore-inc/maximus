@@ -52,7 +52,7 @@ import Foundation
         /// The question went away since the person began, or has to be read again. Even if the same one is back by the end, a yes is none.
         var isTooOld = false
         var saidNo = false
-        /// The Mac played something meanwhile, or the question was out of sight, so it may be nobody's yes.
+        /// The Mac played something meanwhile, the question was out of sight, or the beginning is missing. So it may be nobody's yes.
         var isDoubtful = false
         var isAnnounced = false
         /// The recogniser gets nothing more of it, and is asked for the end.
@@ -79,6 +79,8 @@ import Foundation
     private var count = 0
     /// The last sentence did not come back whole. Nothing says that the next one will.
     private var hasFailed = false
+    /// A sentence had to be cut without a pause. Whatever follows at once is the rest of it, and only its end might say yes.
+    private var isRest = false
 
     /// - Parameter isDoubtful: a yes that is heard now may be no answer. The microphone may hear what this Mac plays, or nobody
     ///   sees the question. A no counts all the same.
@@ -111,7 +113,7 @@ import Foundation
 
     /// What is being said is given up, as after Stop. Nothing more comes of it.
     func forget() {
-        (sentence, next, recent) = (nil, nil, [])
+        (sentence, next, recent, isRest) = (nil, nil, [], false)
         hearing.stop()
     }
 
@@ -121,6 +123,7 @@ import Foundation
     func take(_ samples: [Float], isSpeaking: Bool, isSure: Bool) {
         if sentence == nil || sentence?.isEnding == true {
             recent += samples
+            if !isSpeaking { isRest = false }
             if isSpeaking, next == nil { next = new() }
             if next == nil { recent = recent.suffix(Self.before) }
             doubt()
@@ -142,7 +145,8 @@ import Foundation
     private func new() -> Sentence {
         count += 1
         // The card does not offer it while the recogniser is away.
-        return Sentence(name: "u\(count)", beganAt: clock.nowMs, question: isReady ? question : nil)
+        defer { isRest = false }
+        return Sentence(name: "u\(count)", beganAt: clock.nowMs, question: isReady ? question : nil, isDoubtful: isRest)
     }
 
     private func begin() {
@@ -174,7 +178,10 @@ import Foundation
     private func follow(isSpeaking: Bool, isSure: Bool) {
         if isSure { announce() }
         guard let now = sentence, now.hasStarted else { return }
-        guard now.count < Self.longest else { return finish() }
+        guard now.count < Self.longest else {
+            isRest = isSpeaking
+            return finish()
+        }
         guard !isSpeaking else { return }
         // Somebody who speaks softly is not heard by loudness alone.
         if let last = now.heard.words.last, clock.nowMs < time(of: last, in: now) + Self.wordMs { return }
@@ -194,7 +201,7 @@ import Foundation
     private func heard(_ words: HeardWords) {
         guard let now = sentence, now.hasStarted, !words.text.isEmpty else { return }
         hasFailed = false
-        guard words.text.count <= Self.mostText else { return breakOff() }
+        guard words.text.utf8.count <= Self.mostText else { return breakOff() }
         sentence?.heard = words
         guard let question = now.question else {
             announce()
@@ -259,10 +266,10 @@ import Foundation
     /// The end of a request.
     private func close(_ words: HeardWords) {
         guard let now = sentence else { return }
-        if words.text.isEmpty, !now.isAnnounced, !words.isCut || now.question != nil {
+        if words.text.isEmpty, !now.isAnnounced {
             // What follows would be the rest of it, and only its end might say yes.
-            if words.isCut { tell(.lost) }
-            // Otherwise it was a noise that nobody was told of.
+            if words.isCut, now.question != nil { tell(.lost) }
+            // Otherwise it was a noise that nobody was told of, too short for a word.
             if sentence?.name == now.name { goOn() }
             return
         }
@@ -296,6 +303,8 @@ import Foundation
 extension Listener.Words {
     /// The most words with a time that a server takes, and the most characters of one.
     private static let most = (words: 2000, characters: 128)
+    /// The client sends no message above 16 KB. That is about 450 words with their times, or less than half a minute of a fast talker.
+    private static let mostBytes = 12_000
 
     /// As the contract wants `maximus.words`. Without times if one of them would not be taken, because then nothing would be.
     func message(epoch: Int, isLast: Bool, isCut: Bool) -> JSONValue {
@@ -304,7 +313,8 @@ extension Listener.Words {
         ]
         if isLast, isCut { fields["cut"] = true }
         if !words.isEmpty, words.count <= Self.most.words, words.allSatisfy({ (1...Self.most.characters).contains($0.text.count) }) {
-            fields["words"] = .array(words.map { ["w": .string($0.text), "at": .number(Double($0.at))] })
+            let times = JSONValue.array(words.map { ["w": .string($0.text), "at": .number(Double($0.at))] })
+            if text.utf8.count + times.text.utf8.count <= Self.mostBytes { fields["words"] = times }
         }
         return .object(fields)
     }

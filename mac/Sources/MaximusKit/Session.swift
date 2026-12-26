@@ -124,7 +124,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// The person pressed Talk to begin something new, and none of it was sent yet.
     @ObservationIgnored private var early: EarlyWords?
     /// What the bar says if nobody turns speech into words.
-    @ObservationIgnored public let cannotHear: String
+    @ObservationIgnored public private(set) var cannotHear: String
+    /// False where the sound has to stay on this Mac and nothing here turns it into words. Then the microphone never opens.
+    @ObservationIgnored private var mayBeHeard: Bool
     /// The same for this connection only. The next one may lead to another server.
     @ObservationIgnored private var isHeard = true
     /// The server has said on this connection what it can do.
@@ -231,6 +233,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         sound: (any SoundLooking)? = nil
     ) {
         cannotHear = (hearing != nil ? .everything : heardHere ?? .never).cannotHear
+        mayBeHeard = hearing != nil || heardHere != .notNow
+        (isHeard, canHear) = (mayBeHeard, mayBeHeard)
         played = PlayedSound(sound, clock: clock)
         self.keyboard = keyboard
         self.isTypingPassword = isTypingPassword
@@ -445,6 +449,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public func listen() {
         wantsVoice = true
         if case .blocked = microphone { microphone = .off }
+        // No server has to say this first.
+        if !mayBeHeard, !saidCannotHear { sayCannotHear() }
         listenAgain()
     }
 
@@ -478,6 +484,16 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         if microphone == .on { mic.start() } else { rest() }
         if on { link.need(.listening) }
         sayNeed()
+    }
+
+    /// What this Mac needs to turn speech into text is gone, and no sound may leave instead. A task that is under way goes on. Only another
+    /// session hears again.
+    public func hearNobody() {
+        guard mayBeHeard else { return }
+        // First, because the server has to know that the sentence is cut.
+        closeMicrophone()
+        (mayBeHeard, isHeard, canHear, cannotHear) = (false, false, false, HeardHere.notNow.cannotHear)
+        if wantsVoice { sayCannotHear() }
     }
 
     private func sayCannotHear() {
@@ -826,7 +842,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             // What is said meanwhile is lost. The rest of that sentence could mean the opposite of the whole one.
             isReady = false
             if !up {
-                isHeard = true
+                isHeard = mayBeHeard
                 onward = .notSaid
                 endSpeech()
                 ear?.forget()
@@ -847,7 +863,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             guard var fields = message.object else { return }
             resumeToken = fields.removeValue(forKey: "resume")
             let (hears, takesWords) = (fields.removeValue(forKey: "voice")?.bool ?? true, fields.removeValue(forKey: "words")?.bool ?? false)
-            isHeard = ear == nil ? hears : takesWords
+            isHeard = mayBeHeard && (ear == nil ? hears : takesWords)
             (isReady, canHear) = (true, isHeard)
             onward = Onward(fields.removeValue(forKey: "hosted"))
             // For the connection, which makes the pictures ready.
@@ -1002,7 +1018,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func receive(samples: [Float]) {
-        guard microphone == .on, mayLookAndListen(), !hasFailed else { return }
+        guard microphone == .on, mayBeHeard, mayLookAndListen(), !hasFailed else { return }
         hasHeard = true
         ear?.lookForNewRecogniser()
         let allowed = voice.pass(samples)

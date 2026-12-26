@@ -154,7 +154,34 @@ import Testing
         #expect(abs(at - Int(begin)) <= 80, "\(at), \(begin)")
     }
 
+    /// The client sends no message above 16 KB, not even the last one, and then the sentence would never end for the server.
+    @Test(arguments: [(60, true), (600, false)]) func aLongSentenceGoesWithoutTimesAndNotAtAll(count: Int, hasTimes: Bool) throws {
+        connect()
+        speak(ms: 400)
+        quiet(ms: 520)
+        let words = (0..<count).map { HeardWords.Word("word\($0)", begin: Double($0) / 10) }
+        let whole = words.map(\.text).joined(separator: " ")
+        ear.end(HeardWords(whole, words: words))
+        let last = try #require(link.words.last)
+        #expect(text(last) == whole && last["final"] == true && last["cut"] == nil && last.text.utf8.count < 13_000)
+        #expect((last["words"]?.array?.count == count) == hasTimes && (last["words"] == nil) != hasTimes)
+    }
+
     // MARK: Noise
+
+    /// Nobody said anything, so there is nothing to say again.
+    @Test func aKnockWhileTheRecogniserIsAwayIsNothing() {
+        ear.isReady = false
+        connect()
+        speak(ms: 80)
+        quiet(ms: 12_000)
+        #expect(session.problem == nil && speech.isEmpty && link.words.isEmpty)
+        ear.isReady = true
+        speak(ms: 400)
+        quiet(ms: 520)
+        ear.end("open the budget")
+        #expect(link.words.map(text) == ["open the budget"])
+    }
 
     @Test func aKnockIsNoRequest() {
         connect()
@@ -364,6 +391,22 @@ import Testing
         speak(ms: 21_000)
         #expect(speech == ["started", "ended cut"] && link.words.first?["cut"] == true)
         #expect(session.problem?.contains("say it again") == true)
+    }
+
+    /// The files that it needs turned out to be changed. The server must not wait for the end, and gets no sound instead.
+    @Test func withoutARecogniserTheSentenceEndsAndNothingFollows() {
+        connect(["words": true, "voice": true])
+        speak(ms: 400)
+        ear.says("do not")
+        session.hearNobody()
+        #expect(link.words.last.map(text) == "do not" && link.words.last?["cut"] == true && speech.last == "ended cut")
+        #expect(session.microphone == .off && !session.canHear && session.problem == HeardHere.notNow.cannotHear)
+        let count = link.words.count
+        for up in [false, true] { link.onEvent?(.connection(up: up)) }
+        link.onEvent?(.ready(["v": 1, "epoch": 1, "words": true, "voice": true]))
+        session.setMicrophone(on: true)
+        speak(ms: 800)
+        #expect(session.microphone == .off && link.words.count == count && link.sound == 0)
     }
 
     // MARK: Servers

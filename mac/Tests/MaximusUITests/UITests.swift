@@ -311,7 +311,7 @@ import Testing
     /// The offer has a place of its own there, and a Mac that cannot do it shows nothing.
     @Test func settingsOfferTheDownloadOnlyWhereItWorks() {
         func height(_ state: HearingFilesState?) -> CGFloat {
-            let host = NSHostingView(rootView: HearingSection(files: state.map(FakeHearingFiles.init)).frame(width: 500))
+            let host = NSHostingView(rootView: HearingSection(files: state.map(FakeHearingFiles.init), here: .later).frame(width: 500))
             host.layoutSubtreeIfNeeded()
             return host.fittingSize.height
         }

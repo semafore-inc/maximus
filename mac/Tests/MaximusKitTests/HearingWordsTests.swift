@@ -5,9 +5,9 @@ import Testing
 @Suite struct HearingWordsTests {
     static let all: Int64 = 707_000_000
 
-    private func words(_ state: HearingFilesState) throws -> HearingWords { try #require(HearingWords(state)) }
+    private func words(_ state: HearingFilesState, _ here: HeardHere = .later) throws -> HearingWords { try #require(HearingWords(state, here: here)) }
 
-    @Test func aMacThatCannotDoItOffersNothing() { #expect(HearingWords(.impossible) == nil) }
+    @Test func aMacThatCannotDoItOffersNothing() { #expect(HearingWords(.impossible, here: .never) == nil) }
 
     /// Nobody should press it without knowing how much it is, where it comes from and on which terms.
     @Test func theSizeIsThereBeforeTheFirstPress() throws {
@@ -28,10 +28,25 @@ import Testing
         }
         let offer = try words(.missing(left: Self.all, of: Self.all)).text
         #expect(offer.contains("the sound never leaves it") && offer.contains("“yes” or “no”"))
-        let ready = try words(.ready).text
-        let soon = try #require(HearingWords(.ready, isInUse: false)).text
+        let ready = try words(.ready, .everything).text
+        let soon = try words(.ready).text
         #expect(soon.contains("Until then, it leaves as sound") && !soon.contains("never"))
         #expect(ready.contains("the sound never leaves it") && ready.contains("“yes” or “no”") && !ready.contains("Until then"))
+    }
+
+    /// Whoever had it before was told that no sound leaves. That stays true while it is loaded again.
+    @Test func whileItIsLoadedAgainNothingSpeaksOfSoundThatLeaves() throws {
+        for state in [.missing(left: 1, of: Self.all), .missing(left: Self.all, of: Self.all), .ready] as [HearingFilesState] {
+            let text = try words(state, .notNow).text
+            #expect(!text.contains("as sound") && text.contains("microphone"), "\(text)")
+        }
+    }
+
+    /// Nobody has to load 700 MB again because a disk was busy.
+    @Test func filesThatCannotBeReadAreNotDamaged() throws {
+        let words = try words(.failed(.unreadable, left: 0), .notNow)
+        #expect(words.button == .init("Try again", .load) && words.canWait && words.kind == .care)
+        #expect(words.text.contains("nothing has to be downloaded") && !words.text.contains("MB"))
     }
 
     @Test func itSaysWhatHappensAfterQuitting() throws {
@@ -82,6 +97,7 @@ import Testing
         // They may have been in use before, and be there still. And often only a part has to come again.
         case .damaged: #expect(words.text.contains("does not use them. 300 MB have to be downloaded again") && !words.text.contains("deleted"))
         case .offline, .other: #expect(words.text.contains("300 MB"))
+        case .unreadable: Issue.record("this has a test of its own")
         }
     }
 

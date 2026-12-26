@@ -36,7 +36,8 @@ import SwiftUI
         self.keyboard = keyboard
         Updates.takeSignIns()
         let (download, recogniser) = (HearingDownload(), LocalHearing())
-        recogniser.onNotGenuine = { [weak download] in download?.areNotGenuine() }
+        recogniser.onNotGenuine = { [weak download] in download?.replaceIfNotGenuine() }
+        recogniser.onUnreadable = { [weak download] in download?.areUnreadable() }
         self.download = download
         let model = AppModel(
             store: SavedSettings(), permissions: SystemPermissions(), clock: SystemClock(), canConnect: Self.canConnect, tokens: KeychainTokens(),

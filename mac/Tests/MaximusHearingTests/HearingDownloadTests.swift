@@ -178,6 +178,48 @@ import Testing
         #expect(try HearingFiles.digest(ofCodeIn: folder.appending(path: "release")) == plan.code)
     }
 
+    /// The person has asked for them once, so nobody has to press anything. But whatever changes them could do so again and again.
+    @Test func changedFilesComeAgainByThemselvesOnce() async throws {
+        let plan = try plan()
+        let download = HearingDownload(plan, settings: settings)
+        download.load()
+        #expect(await until { download.state == .ready })
+        try Data("other".utf8).write(to: folder.appending(path: "model.gguf"))
+        download.replaceIfNotGenuine()
+        #expect(download.state == .checking)
+        #expect(await until { download.state == .ready })
+        #expect(try Data(contentsOf: folder.appending(path: "model.gguf")) == model)
+        download.replaceIfNotGenuine()
+        #expect(download.state == .failed(.damaged, left: plan.archive.size + 200_000))
+    }
+
+    /// Somebody who deletes them wants the space, and gets them back only after a press.
+    @Test func deletedFilesDoNotComeBackByThemselves() async throws {
+        let plan = try plan()
+        let download = HearingDownload(plan, settings: settings)
+        download.load()
+        #expect(await until { download.state == .ready })
+        try FileManager.default.removeItem(at: folder.appending(path: "model.gguf"))
+        download.replaceIfNotGenuine()
+        #expect(download.state == .missing(left: 200_000, of: 200_000))
+    }
+
+    @Test func filesThatCouldNotBeReadAreNotLoadedAgain() async throws {
+        let plan = try plan()
+        let download = HearingDownload(plan, settings: settings)
+        download.areUnreadable()
+        #expect(download.state == .missing(left: plan.archive.size + 200_000, of: plan.archive.size + 200_000), "it is about files that are there")
+        download.load()
+        #expect(await until { download.state == .ready })
+        let before = asked
+        download.areUnreadable()
+        #expect(download.state == .failed(.unreadable, left: 0))
+        download.load()
+        #expect(download.state == .checking)
+        #expect(await until { download.state == .ready })
+        #expect(asked == before)
+    }
+
     @Test func withoutAConnectionItSaysSoAndCanBeTriedAgain() async throws {
         let plan = try plan()
         page.terminate()

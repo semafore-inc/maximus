@@ -250,13 +250,18 @@ What you say leaves this Mac in one of two ways, and Settings says under Privacy
 | | What leaves this Mac | What the server needs |
 |---|---|---|
 | With [the download for speech](#the-download-for-speech) | Only text (`maximus.words`), while you speak. Never sound, also not if something fails | `"words": true` in `maximus.ready` |
-| Without it, or on a Mac that cannot use it | The sound of your voice (`mic`) | Speech recognition of its own |
+| Before you get it, or on a Mac that cannot use it | The sound of your voice (`mic`) | Speech recognition of its own |
 
 - **This Mac decides, and no server does.** Once the download is there, Maximus changes over as soon as no task is going on, with a new connection.
-  If its files turn out to be damaged, it changes back in the same way.
+- **It never goes back to sound by itself.** If the files of the download are gone or damaged, or cannot be read, the microphone goes off, the bar asks you
+  to type, and Settings says what is wrong. Changed files are loaded again by themselves, once each time that Maximus runs. After that, and if you deleted
+  them, it takes a press. Files that could not be read are kept, and "Try again" only looks again. The microphone comes back once they are fine.
+  To send the sound meanwhile, press "Send the sound to my server instead" in Settings under Privacy. That holds until your Mac can do it again.
 - **A server that does not take words** gets no sound instead. The bar then asks you to type.
-- **Each word has its time**, so that "this one" means what the pointer was on when you said it.
+- **Each word has its time**, so that "this one" means what the pointer was on when you said it. A sentence of more than about 350 words goes without
+  the times, because one message has room for only 16 KB.
 - **A sentence ends after half a second of quiet.** One that is broken off says so to the server, with only the words from before. After Stop, nothing of it follows.
+  After a minute without a pause, a new one begins. A yes at its start does not count, because it may be the rest of something else.
 - **In English only.** For another language, use a server that hears, without the download.
 
 ### Answering a question
@@ -367,7 +372,7 @@ uses the same files. Without them, `LocalHearing.isPossible()` is false, and peo
   have it any more, the program is not started.
 - **Its files are compared with known checksums before each start,** because other programs of the same person can write into that
   folder. Once the program runs, the app looks whether it has loaded exactly these files, and whether none of them was changed in the
-  meantime. If not, it is ended, and all of it is compared again. Another program could still change the model later, while it runs.
+  meantime. If not, it is ended, and all of it is compared again. A file that cannot be read is read once more after a second, and does not count as changed. Another program could still change the model later, while it runs.
 - **The app only believes its own program.** The program shares its port, so another program of the same person could listen there
   too, take the sound and answer "yes". So for each sentence, the app checks that the program that it has started has the other end
   of the connection. Before that, no sound goes out and no word counts. If somebody else has it, the app starts its program again on

@@ -25,17 +25,18 @@ public struct HearingWords: Sendable, Equatable {
     /// For VoiceOver when it changes. Without numbers, which change all the time.
     public var spoken: String { fraction == nil ? text : "Downloading what speech needs" }
 
-    /// - Parameter isInUse: false while the session from before the download still sends sound.
-    public init?(_ state: HearingFilesState, isInUse: Bool = true) {
+    /// - Parameter here: what the present session does. It can still be the one from before the download.
+    public init?(_ state: HearingFilesState, here: HeardHere) {
+        let until = here.keepsSound ? Self.untilOff : Self.untilSound
         switch state {
         case .impossible: return nil
         case .missing(let left, let all) where left < all:
             (kind, brief) = (.plain, "Not finished")
-            text = "The download for speech is not finished. \(Self.up(left)) of \(Self.up(all)) are left." + Self.until
+            text = "The download for speech is not finished. \(Self.up(left)) of \(Self.up(all)) are left." + until
             (button, canWait) = (Button("Go on", .load), true)
         case .missing(_, let all):
             (kind, brief) = (.plain, "Not downloaded")
-            text = Self.offer(Self.up(all)) + Self.until
+            text = Self.offer(Self.up(all)) + until
             more = "It comes from huggingface.co (Nemotron by NVIDIA, NVIDIA Open Model License) and github.com (NeMo-Speech.cpp, Apache 2.0)."
             (button, canWait) = (Button("Download \(Self.up(all))", .load), true)
         case .loading(let done, let all):
@@ -45,7 +46,7 @@ public struct HearingWords: Sendable, Equatable {
             more = "If you quit Maximus, it goes on at the next start."
             button = Button("Pause", .pause)
         case .checking: (kind, brief, text) = (.plain, "Almost ready", "Checking the download. This takes a few seconds.")
-        case .ready: (kind, brief, text) = (.good, "Ready", isInUse ? Self.ready : Self.soon)
+        case .ready: (kind, brief, text) = (.good, "Ready", Self.ready(here))
         case .failed(let problem, let left):
             (kind, brief, text) = (.care, "Not finished", Self.words(for: problem, left: left))
             (button, canWait) = (Button("Try again", .load), true)
@@ -55,15 +56,23 @@ public struct HearingWords: Sendable, Equatable {
     private static func offer(_ size: String) -> String {
         "Your Mac can turn what you say into text itself, so that the sound never leaves it. You can then also answer Maximus with “yes” or “no”. That needs a download of \(size), once. English only."
     }
-    private static let until = " Until then, what you say goes to your server as sound, if that can hear."
-    private static let soon = "The download is there. Your Mac turns what you say into text itself as soon as Maximus has finished what it is doing. Until then, it leaves as sound."
-    private static let ready = "Your Mac turns what you say into text itself, and the sound never leaves it. You can also answer Maximus with “yes” or “no”. English only."
+    private static let untilSound = " Until then, what you say goes to your server as sound, if that can hear."
+    private static let untilOff = " Until then, the microphone stays off."
+
+    private static func ready(_ here: HeardHere) -> String {
+        switch here {
+        case .everything: "Your Mac turns what you say into text itself, and the sound never leaves it. You can also answer Maximus with “yes” or “no”. English only."
+        case .notNow: "The download is there. The microphone comes back as soon as Maximus has finished what it is doing."
+        case .later, .never: "The download is there. Your Mac turns what you say into text itself as soon as Maximus has finished what it is doing. Until then, it leaves as sound."
+        }
+    }
 
     private static func words(for problem: HearingFilesProblem, left: Int64) -> String {
         switch problem {
         case .offline: "The download stopped, because there is no connection to the internet. \(up(left)) are left."
         case .noSpace(let needed): "There is not enough space on your Mac. The download needs \(up(needed)) of free space."
         case .damaged: "The files for speech are not what their makers published, so Maximus does not use them. \(up(left)) have to be downloaded again."
+        case .unreadable: "Maximus could not read the files for speech. They are still there, so nothing has to be downloaded again."
         case .other: "The download stopped, and Maximus does not know why. \(up(left)) are left."
         }
     }
