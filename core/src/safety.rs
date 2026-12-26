@@ -383,7 +383,8 @@ fn judge_key(chord: &Chord, seen: &Observed) -> Level {
         // The same as clicking whatever has the focus.
         return judge_click("click", "", place);
     }
-    let is_in_the_bin = apps::keeps_a_bin(place) && seen.window.as_deref().is_some_and(words::names_the_bin);
+    let is_in_the_bin =
+        (apps::keeps_a_bin(place) || apps::is_mail(place)) && seen.window.as_deref().is_some_and(words::names_the_bin);
     if is_in_the_bin && matches!(chord.key.as_str(), "delete" | "forward_delete") {
         return Consequential;
     }

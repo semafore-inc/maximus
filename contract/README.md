@@ -505,7 +505,7 @@ void maximus_core_free(maximus_core *core);
 | `perform` | `id`, `action`. Carry it out now. For `open_app`, `action` also has `bundle` when it is known: open exactly that app |
 | `draw`, `clear` | `action`, or `ids` |
 | `release_all` | none. Let go of every key and button, and abandon the action being carried out, including the rest of a long `type`. Then report `performed` with `ok` false |
-| `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs |
+| `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs. Optional `not_as_requested`: why a step with `requested` still asks. See [Messages that were asked for](#messages-that-were-asked-for) |
 | `approval_hide` | `approval` |
 | `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused`, `offline` or `failed`, and `text` |
 | `capture` | `on`. With `on` true also `view`: `live` or `request`, and what to show while it is on: `text`, and `to` if the app named the place. With `view` `live` also `rate`. `names` true, only while the app should read the [names of the controls](#names-of-the-controls). Optional `why`, only if the person chose `live` and it does not run: `offline`, `not_ready`, `unsupported`, `paused`, `unavailable` or `silent`. With `on` false, `text` then says why nothing is sent. `not_ready` lasts until the server sent `maximus.ready` and the app sent both fields of `screen`. The effect comes again when any of these changes, also with the same `on` |
@@ -553,7 +553,7 @@ A step runs at once unless the real control says that it does one of these:
    or Return in a field for messages.
 2. It pays, buys, orders or moves money, or is a button with a price.
 3. It deletes for good, empties the bin, or closes without saving. Moving something to the bin runs, and so does "Delete"
-   in Notes and Mail, which keep what is deleted. That needs a `window` title that says more than the name of the app. If
+   in Notes, which keeps what is deleted. That needs a `window` title that says more than the name of the app. If
    it names the bin, as in "Recently Deleted", Delete is final and asks.
 4. It installs or runs a program, types or presses a key in a terminal, a code editor or a remote screen, grants access,
    or agrees to a contract.
@@ -597,8 +597,14 @@ it, which is Return, the text with a line break at its end, or a click on Send:
   messenger, or a browser whose window title names one. `to` has to be exactly the name in the field's label, as in "Type a
   message to Mom", in a line "To" of `context`, or in the window title of a messenger app. `text` has to be all that the
   field holds. For a click, that is an entry of `context` with the name of the field.
+- `context` has to be there, not empty and not `incomplete`, because a file or another recipient could be in the part that
+  was not read.
 - If the request was typed, its words have to contain `to`.
 - The same message goes out once like this for the newest `ask`, and at most five do. After that the core asks.
+- If such a step asks, `not_as_requested` in `approval_show` is one word for the first thing that did not fit: `app` (no
+  known messenger), `step` (no plain sending step), `not_read`, `file`, `text`, `recipient`, `request` (the typed words do
+  not name the recipient) or `again`. It says nothing about the screen, so the app may write it to its log. It is not for
+  the person.
 - It covers nothing but messages. Mail, posts, files, payments and calls still ask.
 
 ### Approvals

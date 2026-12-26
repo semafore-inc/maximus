@@ -179,8 +179,8 @@ const MAIL: Family = Family {
     bundles: &["com.apple.mail", "com.microsoft.outlook", "org.mozilla.thunderbird", "com.readdle.spark"],
 };
 
-/// What is deleted here stays in a bin for some weeks.
-const KEEPS_A_BIN: Family = Family { names: &["notes", "mail"], bundles: &["com.apple.notes", "com.apple.mail"] };
+/// What is deleted here stays in a bin for some weeks. The titles of the windows of other such apps are not known yet.
+const KEEPS_A_BIN: Family = Family { names: &["notes"], bundles: &["com.apple.notes"] };
 
 /// Return here sends what was typed.
 const MESSENGERS: Family = Family {

@@ -165,8 +165,10 @@ impl Core {
             return match (from_partial, self.asks.is_speaking()) {
                 (true, _) => self.finish_first(Ending::Stale, "unfinished_speech"),
                 (false, true) => self.set_stage(Stage::Waiting { until: 0, for_silence: true }),
-                (false, false) if self.may_go_out(&seen) => self.start(&seen, level),
-                (false, false) => self.ask(&seen),
+                (false, false) => match self.may_go_out(&seen) {
+                    Ok(()) => self.start(&seen, level),
+                    Err(reason) => self.ask(&seen, reason),
+                },
             };
         }
         let clear = level == Level::Navigate && item.action.clause_clear;
@@ -179,23 +181,26 @@ impl Core {
     }
 
     /// The first action sends a message that the person asked for, and the screen shows just that. Each one goes out once
-    /// for a request, so a server that tries again has to ask.
-    fn may_go_out(&mut self, seen: &Observed) -> bool {
-        let Some(Item { action, asked: None, .. }) = self.queue.front() else { return false };
-        let Some(requested) = action.requested.as_ref().filter(|r| r.covers(action, seen)) else { return false };
-        let is_said = self.said.as_ref().is_none_or(|said| requested.is_named_in(said));
+    /// for a request, so a server that tries again has to ask. An error says why it asks.
+    fn may_go_out(&mut self, seen: &Observed) -> Result<(), Option<&'static str>> {
+        let Some(Item { action, asked, .. }) = self.queue.front() else { return Err(None) };
+        let requested = action.requested.as_ref().ok_or(None)?;
+        requested.check(action, seen).map_err(Some)?;
+        if self.said.as_ref().is_some_and(|said| !requested.is_named_in(said)) {
+            return Err(Some("request"));
+        }
         let newest = self.asks.newest();
         self.went_out.retain(|(ask, _)| *ask == newest);
-        let is_new = self.went_out.iter().all(|(_, sent)| sent != requested) && self.went_out.len() < MAX_SENT;
-        let may_repeat = self.uncertain.contains(&approval::likeness(action, seen));
-        let may = is_said && is_new && !may_repeat;
-        if may {
-            self.went_out.push((newest, requested.clone()));
+        let went_out = self.went_out.len() >= MAX_SENT || self.went_out.iter().any(|(_, sent)| sent == requested);
+        if went_out || asked.is_some() || self.uncertain.contains(&approval::likeness(action, seen)) {
+            return Err(Some("again"));
         }
-        may
+        self.went_out.push((newest, requested.clone()));
+        Ok(())
     }
 
-    fn ask(&mut self, seen: &Observed) {
+    /// `not_as_requested` says why a message that the server calls asked for needs a question.
+    fn ask(&mut self, seen: &Observed, not_as_requested: Option<&str>) {
         let Some(item) = self.queue.front_mut() else { return };
         if let Some(reason) = seen.reason_not_to_ask(matches!(item.action.kind, Kind::Drag { .. })) {
             return self.finish_first(Ending::Refused, reason);
@@ -203,7 +208,7 @@ impl Core {
         self.approvals = self.approvals.saturating_add(1);
         let approval = Approval::new(self.approvals, &item.action, seen);
         let may_repeat = self.uncertain.contains(&approval::likeness(&item.action, seen));
-        self.out.push(approval.show(&item.action, seen, may_repeat));
+        self.out.push(approval.show(&item.action, seen, may_repeat, not_as_requested));
         item.asked = Some(approval);
         item.stage = Stage::Asking;
     }

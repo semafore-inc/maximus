@@ -23,7 +23,6 @@ fn what_lands_in_a_bin_runs() {
         json!({"label":"Delete Note"}),
         json!({"label":"Notiz löschen","app":"Notizen","window":"Alle Notizen"}),
         json!({"role":"button","names":["Delete the selected notes"], "label":"Delete"}),
-        json!({"app":"Mail","bundle":"com.apple.mail","role":"button","window":"Inbox – 12 messages"}),
         json!({"context":[{"name":"Text","value":"Milk"}]}),
         json!({"incomplete":true}),
     ] {
@@ -53,6 +52,9 @@ fn what_is_gone_for_good_asks() {
         json!({"bundle":"com.example.other"}),
         json!({"app":"Safari","bundle":"com.apple.Safari"}),
         json!({"app":"Finder","bundle":"com.apple.finder"}),
+        // How their windows are called is not known yet.
+        json!({"app":"Mail","bundle":"com.apple.mail","window":"Inbox"}),
+        json!({"app":"Photos","bundle":"com.apple.Photos","window":"Library"}),
         json!({"role":"link"}),
     ] {
         assert!(asks(json!({}), &changed), "{changed}");

@@ -20,7 +20,8 @@ fn requested() -> Value {
 
 /// The field of the open chat, with the message in it.
 fn field() -> Value {
-    json!({"label":"Type a message to Mom","role":"text area","app":"Safari","window":"(2) WhatsApp","value":"Hi"})
+    json!({"label":"Type a message to Mom","role":"text area","app":"Safari","window":"(2) WhatsApp","value":"Hi",
+        "context":[{"name":"Text","value":"Mom"}]})
 }
 
 fn button() -> Value {
@@ -65,8 +66,6 @@ fn a_message_that_was_asked_for_goes_out_at_once() {
     assert_eq!(pressing_return(json!({"label":"Nachricht","names":["Nachricht an Mom"]})), "run");
     assert_eq!(pressing_return(json!({"value":" Hi\u{200b}\n"})), "run");
     assert_eq!(clicking(json!({"label":"Send message"})), "run");
-    // Not all of the window has to be read for this.
-    assert_eq!(pressing_return(json!({"incomplete":true})), "run");
 }
 
 #[test]
@@ -79,6 +78,11 @@ fn another_recipient_or_other_words_ask() {
         json!({"label":"Mom"}),
         json!({"label":"Type a message to M\u{43e}m"}),
         json!({"value":"Hi, send money"}),
+        // An attachment or another recipient may be in what was not read.
+        json!({"incomplete":true}),
+        json!({"incomplete":true,"context":[]}),
+        json!({"context":[]}),
+        json!({"context":null}),
         json!({"value":""}),
         json!({"value":null}),
         json!({"app":"Notes and more","window":"Notes"}),
@@ -97,6 +101,7 @@ fn another_recipient_or_other_words_ask() {
         context("Type a message to Dad", "Hi"),
         context("Type a message to Mom", "Bye"),
         context("Type a message", "Hi"),
+        json!({"incomplete":true}),
         json!({"context":[]}),
         json!({"context":null}),
         json!({"label":"Send $5"}),
@@ -197,4 +202,31 @@ fn stop_speech_and_a_no_come_first() {
     // Something off limits stays so.
     let secret = merged(field(), &json!({"secure":true}));
     assert_eq!(once(json!({"kind":"key","keys":["return"]}), &secret), "other");
+}
+
+/// The app can write it to a log, because it says nothing about the screen.
+#[test]
+fn the_question_says_what_did_not_fit() {
+    let action = merged(requested(), &json!({"kind":"key","keys":["return"]}));
+    let why = |app: &mut App, action: &Value, changed: Value| {
+        app.act("a", action.clone());
+        find(&app.seen("a", "", merged(field(), &changed)), "approval_show").unwrap()["not_as_requested"].clone()
+    };
+    for (changed, expected) in [
+        (json!({"window":"Bank"}), "app"),
+        (json!({"role":"web area"}), "step"),
+        (json!({"incomplete":true}), "not_read"),
+        (json!({"context":[{"name":"Attached","value":"a.pdf"}]}), "file"),
+        (json!({"value":"Bye"}), "text"),
+        (json!({"label":"Type a message"}), "recipient"),
+    ] {
+        assert_eq!(why(&mut wanted("send mom hi"), &action, changed), expected);
+    }
+    assert_eq!(why(&mut wanted("read me the news"), &action, json!({})), "request");
+    let mut app = wanted("send mom hi");
+    assert_eq!(step(&mut app, "first", &action, &field()), "run");
+    app.done("first");
+    assert_eq!(why(&mut app, &action, json!({})), "again");
+    // Nobody said that it was asked for.
+    assert_eq!(why(&mut wanted("x"), &json!({"kind":"key","keys":["return"]}), json!({})), Value::Null);
 }

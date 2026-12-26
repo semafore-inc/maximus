@@ -37,7 +37,7 @@ const STEPS: &[(&str, &str, &str, &str, &str)] = &[
     ("Mail", "read a mail about a payment", "Pay your rent|row", "click", "runs"),
     ("Mail", "write several lines", "|text area", "type:Hi,\nsee you", "runs"),
     ("Mail", "put a mail in the bin", "Move to Trash|button", "click", "runs"),
-    ("Mail", "delete a mail", "Delete|button", "click", "runs"),
+    ("Mail", "delete a mail", "Delete|button", "click", "asks"),
     ("Mail", "send it", "Send|button", "click", "asks"),
     ("Mail", "send it with cmd+shift+d", "|text area", "cmd+shift+d", "asks"),
     ("WhatsApp Web", "search for a chat", "Search or start a new chat|text field", "type:Mom", "runs"),

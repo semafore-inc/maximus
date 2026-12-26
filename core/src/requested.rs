@@ -38,32 +38,41 @@ impl Requested {
         (!text::words(&requested.to).is_empty()).then_some(requested)
     }
 
-    /// The step sends this message to this person, and nothing else.
-    pub(crate) fn covers(&self, action: &Action, seen: &Observed) -> bool {
+    /// The step sends this message to this person, and nothing else. Otherwise, one word for what does not fit. It says
+    /// nothing about what is on the screen, so the app may write it to a log.
+    pub(crate) fn check(&self, action: &Action, seen: &Observed) -> Result<(), &'static str> {
         let place = &seen.at;
-        let is_clear = place.found && !place.has_unread_names && !seen.too_much_context;
+        // A file or another recipient could be in the part that was not read.
+        let is_read =
+            seen.context.as_ref().is_some_and(|c| !c.is_empty()) && !seen.incomplete && !seen.too_much_context;
         let brings_a_file = seen.context.iter().flatten().any(|(name, _)| names_a_file(name));
-        if !is_clear || brings_a_file || !is_a_chat(seen) {
-            return false;
-        }
         let is_field = safety::is_a_text_field(place);
         let holds = |value: Option<&str>, wanted: &str| value.is_some_and(|value| normal(value) == wanted);
-        match &action.kind {
+        let (sends, has_text, is_open) = match &action.kind {
             Kind::Key { chord } => {
-                is_field && chord.is(&[], "return") && holds(seen.value.as_deref(), &self.text) && self.is_open(seen)
+                (is_field && chord.is(&[], "return"), holds(seen.value.as_deref(), &self.text), self.is_open(seen))
             }
             Kind::Type { text, .. } => {
                 // Every line of it would be a message of its own.
                 let is_one = !text.trim().contains(text::is_line_break) && normal(text) == self.text;
-                is_field && is_one && holds(seen.value.as_deref(), "") && self.is_open(seen)
+                (is_field, is_one && holds(seen.value.as_deref(), ""), self.is_open(seen))
             }
             Kind::Click { name: "click", .. } => {
                 let mut fields = seen.context.iter().flatten().filter(|(_, value)| holds(Some(value), &self.text));
-                let shows_it = fields.clone().next().is_some();
-                only_sends(place) && shows_it && (self.is_open(seen) || fields.any(|(name, _)| self.names(name)))
+                let has_text = fields.clone().next().is_some();
+                (only_sends(place), has_text, self.is_open(seen) || fields.any(|(name, _)| self.names(name)))
             }
-            _ => false,
-        }
+            _ => (false, false, false),
+        };
+        let checks = [
+            (is_a_chat(seen), "app"),
+            (place.found && !place.has_unread_names && sends, "step"),
+            (is_read, "not_read"),
+            (!brings_a_file, "file"),
+            (has_text, "text"),
+            (is_open, "recipient"),
+        ];
+        checks.into_iter().find(|(fits, _)| !fits).map_or(Ok(()), |(_, reason)| Err(reason))
     }
 
     /// The person's own words name whom it goes to.
