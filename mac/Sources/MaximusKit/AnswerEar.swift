@@ -52,10 +52,10 @@ import Foundation
     var isReady: Bool { hearing.isReady }
 
     /// Whether a yes can be offered. After a failure, not until the recogniser gave words again or was started again.
-    func canBeOffered() -> Bool {
-        if !isReady { hasFailed = false }
-        return isReady && !hasFailed
-    }
+    var canBeOffered: Bool { isReady && !hasFailed }
+
+    /// Called as long as the microphone is on, also when nothing of it comes here. One that was away is a new one when it is back.
+    func lookForNewRecogniser() { if !isReady { hasFailed = false } }
 
     /// The microphone went off, and the recogniser with it.
     func expectNewRecogniser() { hasFailed = false }

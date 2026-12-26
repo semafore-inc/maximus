@@ -222,6 +222,24 @@ import Testing
         #expect(session.hearsYes)
     }
 
+    /// Nobody asked for a yes meanwhile, so nothing looked at the recogniser because of a card.
+    @Test func aRecogniserThatWasStartedAgainWithoutACardIsOfferedWithTheNextOne() throws {
+        ask()
+        speak(ms: 400)
+        quiet(ms: 520)
+        ear.end("", isCut: true)
+        session.answer(try #require(session.approval), yes: false)
+        #expect(session.approval == nil)
+        ear.isReady = false
+        quiet(ms: 300)
+        ear.isReady = true
+        session.submit("Send it after all")
+        server.task(rev: 2, ask: 2)
+        server.click("b", on: "Send", rev: 2)
+        quiet(ms: 1500)
+        #expect(session.approval != nil && session.hearsYes)
+    }
+
     // MARK: A recogniser that was let go of
 
     enum Break: CaseIterable { case mute, device, password, crash }

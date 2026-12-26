@@ -966,6 +966,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func receive(samples: [Float]) {
         guard microphone == .on, mayLookAndListen(), !hasFailed else { return }
         hasHeard = true
+        ear?.lookForNewRecogniser()
         let wasSpeaking = voice.isSpeaking
         let allowed = voice.pass(samples)
         // Before anything else, because the first words would also make a connection.
@@ -1193,7 +1194,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// can begin.
     private func followEar() {
         played.watch(ear != nil && microphone == .on && (approval != nil || agreedAloud != nil))
-        let can = ear?.canBeOffered() == true && !played.isAloud && isCardSeen
+        let can = ear?.canBeOffered == true && !played.isAloud && isCardSeen
         if can != canHearYes { canHearYes = can }
     }
 
