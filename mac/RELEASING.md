@@ -16,7 +16,11 @@ wrongly signed ones. **What a person still has to try once** is under "Try befor
 | `MAXIMUS_KEYS=<folder> scripts/release.sh finish` | Signs what was built, and puts everything for a release into `dist/release/` |
 | `scripts/release.sh` | Both steps without keys, for a trial copy |
 | `scripts/release/keys.sh make <new folder>` | Makes the two keys. Once and never again |
-| `python3 -m unittest discover scripts/tests` | Tests all of this. First run `scripts/build-core.sh` and `swift package resolve`. It takes about three minutes |
+| `python3 -m unittest discover scripts/tests` | Tests the scripts with stand-ins for the tools of macOS. Everything with real signatures, updates and keychains runs only on GitHub, see below |
+
+**Tests with real signatures or keychains run only on GitHub,** where `GITHUB_ACTIONS` is `true` and the Macs are thrown away. Elsewhere they skip themselves and say why. They use a keychain and a home folder of their own, but the service of macOS behind them is the
+same for the whole Mac. It can show windows that ask for a password, and it can crash if a program that waits for an answer is stopped, which locks your own keychain too. So never set `GITHUB_ACTIONS` yourself. Push a branch and run the workflow `release` on it
+instead: `gh workflow run release.yml --ref <branch>`. `scripts/tests/test_safe.py` holds the list of the tests that may run elsewhere.
 
 It needs Rust for both kinds of Mac, once: `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
 
