@@ -134,9 +134,11 @@ extension Tone {
     })
 }
 
+enum NoticeKind { case good, care, plain }
+
 /// A box with an icon and words, so that no meaning hangs on the colour alone.
 struct Notice<Extra: View>: View {
-    enum Kind { case good, care, plain }
+    typealias Kind = NoticeKind
     let kind: Kind
     let text: String
     let extra: Extra
