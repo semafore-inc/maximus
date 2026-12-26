@@ -148,6 +148,18 @@ import Testing
         #expect(desk.core.answers == [true])
     }
 
+    /// The shortcut of the Yes button takes Return before the field does.
+    @Test func aHeldReturnOnTheShortcutOfYesIsNoYes() throws {
+        let desk = Desk()
+        desk.ask("d1")
+        desk.settle()
+        let bar = Bar(desk.model)
+        try bar.focus()
+        #expect(bar.pressShortcut(isHeld: true), "the button takes it, so nothing else does")
+        #expect(desk.core.answers.isEmpty)
+        #expect(bar.pressShortcut(isHeld: false) && desk.core.answers == [true])
+    }
+
     /// The bar in a window that nobody sees, and that believes to have the keyboard.
     @MainActor private final class Bar {
         private final class Panel: NSWindow {
@@ -177,21 +189,32 @@ import Testing
             (view as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? view.subviews.lazy.compactMap(field).first
         }
 
-        func type(_ words: String) throws {
-            window.makeFirstResponder(try #require(Self.field(in: window.contentView!)))
+        func focus() throws {
+            let field: NSTextField = try #require(Self.field(in: window.contentView!))
+            window.makeFirstResponder(field)
             settle()
+        }
+
+        func type(_ words: String) throws {
+            try focus()
             try #require(window.firstResponder as? NSTextView).insertText(words, replacementRange: NSRange(location: NSNotFound, length: 0))
             settle()
         }
 
         /// As macOS does it: first to the buttons, and then to whatever has the keyboard.
         func pressReturn(isHeld: Bool = false) {
+            if !pressShortcut(isHeld: isHeld) { window.firstResponder?.keyDown(with: model.currentEvent()!) }
+            settle()
+        }
+
+        /// Whether a button took it.
+        func pressShortcut(isHeld: Bool) -> Bool {
             let event = NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
                 characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: isHeld, keyCode: 36)!
             model.currentEvent = { event }
-            if !window.performKeyEquivalent(with: event) { window.firstResponder?.keyDown(with: event) }
-            settle()
+            defer { settle() }
+            return window.performKeyEquivalent(with: event)
         }
     }
 
