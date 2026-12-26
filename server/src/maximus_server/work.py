@@ -14,7 +14,6 @@ from .gate import NO_PICTURE
 from .hearing import must_finish
 from .lines import FAULTS, BadLine, Line, LineAssembler, parse_line, was_step
 from .models import End, ModelError
-from .requested import is_asked_for, sends
 from .rules import may_limit, needs_finished_speech
 from .runtime import Publish
 from .seeing import Frame
@@ -171,12 +170,14 @@ class Worker(Tidier):
         """Whether the model asks for a step again only because it has not seen the first one work.
 
         A step may come as often as the task needs, as long as the one before it had an effect or was at
-        another place. A key or a scroll may come several times in one answer. That is on purpose.
+        another place. A key or a scroll may come several times in one answer. That is on purpose, and so is a
+        click with other steps in between, as on the keys of a calculator.
         """
         if self._still_waits(action, turn):
             return True
         several = action.kind in ("key", "scroll")
-        if not several and any(same_place(action, wrote) for wrote in turn.wrote):
+        twice = not several and any(same_place(action, wrote) for wrote in turn.wrote)
+        if twice and (action.kind != "click" or same_place(action, turn.wrote[-1])):
             turn.twice += 1
             self._briefing.note(
                 f"not sent: {describe(action)} was twice in one answer, and nothing after it was sent. Look "
@@ -193,10 +194,13 @@ class Worker(Tidier):
             self._wait_for_effect(action, until, turn)
             return True
         mine = [s for s in self._mine() if not (s.action.draws or s.missed or self._was_dropped(s))]
+        mine = [s for s in mine if not (twice and s.sent >= turn.at)]
         moved = self._moved(action, turn, mine)
         same = [s for s in self._may_repeat(action, mine) if same_place(action, s.action) or s.id in moved]
         same = [s for s in same if s not in missed]
-        same += [s for s in mine if ends_with(s.action, action) and s not in same and not self._shows(s)]
+        # A picture from the middle of the typing shows a part of it, so it does not count as one of the step.
+        new = [s for s in mine if s.id in turn.unseen or not self._shows(s)]
+        same += [s for s in new if ends_with(s.action, action) and s not in same]
         blind = any(s.status == "done" and s.id in turn.unseen and not self._shows_effect(s) for s in same)
         if blind or len(missed) >= AIMS:
             self._wait_for_picture(action)
@@ -526,22 +530,9 @@ class Worker(Tidier):
         self.counters["lines"] += 1
         if line.action is not None:
             self._asks.accept(turn.read)  # it would have said that they were not for us
-            self._propose(self._with_message(line.action, turn), turn, publish)
-            return
-        if line.message is not None:
-            turn.message = line.message
+            self._propose(line.action, turn, publish)
             return
         self._say_or_end(line, turn, publish)
-
-    def _with_message(self, action: m.Action, turn: Turn) -> m.Action:
-        """Says with the step that sends a message that the person asked for it, if their own words do."""
-        message = turn.message
-        if message is None or self.task is None or not sends(action):
-            return action
-        turn.message = None
-        said = [text for _, text in self._transcript.texts(self.task.utterances)]
-        asked = self.options.direct_messages and is_asked_for(message, said)
-        return replace(action, message=message, requested=message if asked else None)
 
     def _say_or_end(self, line: Line, turn: Turn, publish: Publish) -> None:
         text = line.text or ""
@@ -609,7 +600,9 @@ class Worker(Tidier):
             return False
         if self._briefing.unread(self._transcript, (last.id,)):
             self.counters["ignored_early"] += 1
-            self._briefing.note("not ignored yet: that sentence went on. Read the rest first.")
+            self._briefing.note("not ignored yet: that sentence went on. This is all of it so far.")
+            # Its rest alone, after words that the model has left out, would look like a part of the request.
+            self._briefing.forget_utterance(last.id)
             return True
         self._transcript.mark_aside(last.id)
         self.counters["ignored"] += 1
@@ -765,7 +758,9 @@ class Worker(Tidier):
             from_partial=self._unfinished, ask=ask,
         )  # fmt: skip
         self._asks.sent(ask)
-        self._gate.sent(name, action, during=self._open)
+        self._gate.sent(action)
+        if self._is_checked_at_once(action):
+            self._wanted_again |= {name}
         self._looked = False
         self.steps = {**self.steps, name: step}
         self.counters["actions"] += 1

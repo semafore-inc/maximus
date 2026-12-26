@@ -54,6 +54,10 @@ import Testing
             links.last?.onEvent?(.connection(up: true))
             links.last?.onEvent?(.ready(["v": 1, "epoch": 1, "voice": .bool(voice)]))
         }
+        func lose(_ state: LinkState) {
+            links.last?.onEvent?(.connection(up: false))
+            links.last?.onEvent?(.link(state))
+        }
         var isOn: Bool { model.session.microphone == .on && microphones.last?.isOn == true }
     }
 
@@ -115,6 +119,35 @@ import Testing
         let desk = Desk(finished: false)
         desk.ready()
         #expect(!desk.isOn)
+    }
+
+    // MARK: While nobody hears it
+
+    /// The microphone is closed then, but it would come back with the connection. Whoever wants it off has to be able to say so.
+    @Test(arguments: [LinkState.tryingAgain(""), .refused(""), .waiting(.starting(minutes: 2)), .waiting(.busy)])
+    func aPressWhileTheServerIsAwayTurnsItOffForGood(_ away: LinkState) {
+        let desk = Desk()
+        desk.ready()
+        desk.lose(away)
+        #expect(!desk.isOn && desk.microphones.last?.isOn == false)
+        #expect(desk.model.session.voiceWords == "Mic on, waiting for the connection")
+        desk.model.toggleMicrophone()
+        #expect(desk.model.session.voiceWords == "Mic off" && !desk.store.load().microphoneOn)
+        desk.ready()
+        #expect(!desk.isOn, "it stays off when the server is back")
+        #expect(desk.model.session.problem == nil)
+    }
+
+    @Test func aSecondPressWhileTheServerIsAwayTurnsItOnAgain() {
+        let desk = Desk()
+        desk.ready()
+        desk.lose(.tryingAgain(""))
+        desk.model.toggleMicrophone()
+        desk.model.toggleMicrophone()
+        #expect(desk.model.session.voiceWords == "Mic on, waiting for the connection" && desk.store.load().microphoneOn)
+        #expect(desk.microphones.last?.isOn == false)
+        desk.ready()
+        #expect(desk.isOn)
     }
 
     // MARK: Talk after Mute
@@ -231,6 +264,32 @@ import Testing
         #expect(desk.model.missing == nil)
         desk.model.submitField()
         #expect(desk.links[0].asked == ["Open the garden page"] && desk.model.fieldText.isEmpty)
+    }
+
+    /// A pause is remembered, and whoever asks for something later may have forgotten it.
+    @Test func aRequestDuringAPauseIsNotSentBlind() {
+        let before = Desk()
+        before.ready()
+        before.model.pauseScreen(true)
+        let desk = Desk(store: before.store)
+        desk.ready()
+        #expect(desk.model.session.isPaused && desk.model.missing == nil, "it stays, and nobody asked for anything")
+        desk.model.fieldText = "Write a list"
+        desk.model.submitField()
+        #expect(desk.model.missing == .paused && desk.links[0].asked.isEmpty && desk.model.fieldText == "Write a list")
+        desk.model.fixMissing()
+        #expect(!desk.model.session.isPaused && !desk.store.load().screenPaused && desk.model.missing == nil)
+        #expect(desk.links[0].asked == ["Write a list"] && desk.model.fieldText.isEmpty, "one press is enough")
+    }
+
+    @Test func theOtherContinueOnlyEndsThePause() {
+        let desk = Desk()
+        desk.ready()
+        desk.model.pauseScreen(true)
+        desk.model.fieldText = "Write a list"
+        desk.model.submitField()
+        desk.model.pauseScreen(false)
+        #expect(desk.model.missing == nil && desk.links[0].asked.isEmpty && desk.model.fieldText == "Write a list")
     }
 
     @Test func withoutTheScreenTalkSaysItToo() {

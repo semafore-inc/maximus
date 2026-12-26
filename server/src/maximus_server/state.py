@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from . import messages as m
 from .announcer import Announcer
 from .briefing import Briefing
+from .changes import has_changed
 from .checker import Checker, Verdict
 from .conversation import Conversation
 from .gate import Gate
@@ -18,7 +19,7 @@ from .leftovers import Leftovers
 from .models import ActionModel, PerSession
 from .prompt import ACTION_PROMPT, with_wishes
 from .runtime import Options, Runtime
-from .seeing import Frame, Frames, PointerTrail
+from .seeing import DeviceClock, Frame, Frames, PointerTrail
 from .tasks import Step
 from .traffic import Traffic
 
@@ -55,7 +56,6 @@ class Turn:
     reply: str = ""  # the text of the last line
     complete: bool = False
     at: float = 0.0  # when the model was asked
-    message: m.Requested | None = None  # what the next step sends, as the model says
     silent: bool = True  # nothing has come yet
 
     @property
@@ -91,6 +91,7 @@ class State(Announcer):
         #: What happened, as numbers only. Safe to log.
         self.counters: Counter[str] = Counter()
         self._trail = PointerTrail()
+        self._device_clock = DeviceClock()
         self._briefing = Briefing()
         self._displays: dict[int, int] = {}
         self._wake = asyncio.Event()
@@ -111,6 +112,9 @@ class State(Announcer):
         self._told_early = False  # whether the person has heard what was done, before its check
         self._said_unseen: frozenset[str] = frozenset()  # steps that the model knows no picture shows yet
         self._wanted_again: frozenset[str] = frozenset()  # steps that the model wants to repeat
+        #: The steps of the last check, and its newest picture.
+        self._looked_at: tuple[frozenset[str], Frame | None] = (frozenset(), None)
+        self._awaited: tuple[m.Action, Frame] | None = None  # a step, and the picture without its effect
         self._rest_until = 0.0  # when to ask again after a step that needs a moment
         self._worked: frozenset[str] = frozenset()  # steps after which some picture looked different
         self._asked_at = -1.0  # when the person was asked the last time because nothing worked
@@ -308,6 +312,10 @@ class State(Announcer):
         self._worked = self._worked | {
             s.id for s in self._mine() if s.status == "done" and self._shows_effect(s)
         }
+        if self._awaited is not None and self.frames.latest is not None:
+            action, saw = self._awaited
+            if has_changed(saw, self.frames.latest, action):
+                self._rest_until, self._awaited = 0.0, None  # it may be there now
 
     def _note_left_app(self, step: Step) -> None:
         """Another app was opened: keeps what the one before it showed last, as proof."""

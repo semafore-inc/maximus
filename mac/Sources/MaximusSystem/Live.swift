@@ -18,13 +18,16 @@ public struct RealInputPermit: Sendable {
     private let watcher: PersonWatcher
 
     private let hidden: HiddenApps
+    private let front = FrontApps()
     private var displays: (any NSObjectProtocol)?
 
     /// The computer below is the person's own. Tests have to bring a made-up one.
     static let isTest = NSClassFromString("XCTestCase") != nil || CommandLine.arguments.contains { $0.contains(".xctest") }
 
-    /// - Parameter server: the connection, and what the bar calls the place that the screen goes to.
-    public init(settings: AppSettings, keyboard: OwnKeyboard, server: (link: any ServerLink, name: String)? = nil) {
+    /// - Parameters:
+    ///   - server: the connection, and what the bar calls the place that the screen goes to.
+    ///   - answers: recognises on this Mac what the person answers to a question.
+    public init(settings: AppSettings, keyboard: OwnKeyboard, server: (link: any ServerLink, name: String)? = nil, answers: (any WordHearing)? = nil) {
         precondition(!Self.isTest, "A test must never reach the real screen, microphone or input")
         let core = RustCore(settings: settings.core)
         let clock = SystemClock()
@@ -44,7 +47,8 @@ public struct RealInputPermit: Sendable {
             input: RealInput(
                 permit: RealInputPermit(), reader: reader, hidden: hidden, keyboard: keyboard, displays: display),
             link: server?.link ?? stand, clock: clock, destination: server?.name ?? "this Mac only", speed: settings.actionSpeed, keyboard: keyboard, controls: lister,
-            isTypingPassword: { IsSecureEventInputEnabled() })
+            isTypingPassword: { IsSecureEventInputEnabled() }, answers: answers, sound: Speakers())
+        session.frontApp = { [front] in front.bundle(at: $0) }
         tryOut?.session = session
         if let tryOut { lister.onEnd = { [weak tryOut] in tryOut?.read($0) } }
         let pointer = PointerGate.real(hidden, clock: clock) { [weak session] point in
@@ -70,6 +74,7 @@ public struct RealInputPermit: Sendable {
 
     public func start() {
         watcher.start()
+        front.start()
         // The pictures would go on showing a display that is no longer the main one.
         displays = displays ?? NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -77,6 +82,7 @@ public struct RealInputPermit: Sendable {
     }
     public func end() {
         watcher.stop()
+        front.stop()
         displays.map(NotificationCenter.default.removeObserver)
         displays = nil
     }

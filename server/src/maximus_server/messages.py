@@ -46,6 +46,7 @@ VIEWS = frozenset({LIVE, REQUEST, OFF})
 
 MAX_TYPED_CHARS = 8000
 MAX_INSTRUCTIONS_CHARS = 2000
+MAX_WORDS = 2000  #: How many times of words one utterance may bring.
 MAX_ID_CHARS = 128
 MAX_REAL_NAME = 200  #: The contract says 80 characters. A longer one is left out.
 MAX_NAMED, MAX_LABEL_CHARS, MAX_NAMES_BYTES = 200, 80, 15_000
@@ -62,14 +63,6 @@ class Target:
 
     label: str
     role: str
-
-
-@dataclass(frozen=True)
-class Requested:
-    """A message in the person's own words: who gets it, and all of its text."""
-
-    to: str
-    text: str
 
 
 @dataclass(frozen=True)
@@ -90,9 +83,6 @@ class Action:
     keys: tuple[str, ...] | None = None
     app: str | None = None
     ids: tuple[str, ...] | None = None
-    requested: Requested | None = None  #: Set if this step sends a message that the person asked for.
-    #: The message that this step sends, as the model says. It stays here: it only prevents a second one.
-    message: Requested | None = field(default=None, compare=False)
 
     @property
     def draws(self) -> bool:
@@ -113,8 +103,6 @@ class Action:
             out["app"] = self.app
         if self.ids is not None:
             out["ids"] = list(self.ids)
-        if self.requested is not None:
-            out["requested"] = {"to": self.requested.to, "text": self.requested.text}
         return out
 
 
@@ -138,6 +126,7 @@ class Result:
     #: The control that the step really hit, or that was there instead. Without a name, its label is empty.
     target: Target | None = None
     no_field: bool = False  #: A text or a key had no text field to go to.
+    field_unknown: bool = False  #: A text was typed, and nobody knows whether that is the right field.
 
 
 @dataclass(frozen=True)
@@ -313,11 +302,13 @@ def ready_message(
     """``maximus.ready``. ``voice`` says whether the server turns the microphone into words.
 
     ``live`` promises the rules of the live view, and ``rate`` is the most pictures a second to send there.
-    ``names`` asks for the names of the controls in a picture. ``hosted`` names the
-    service that gets the pictures.
+    ``names`` asks for the names of the controls in a picture. ``words`` says that the device may turn speech
+    into words itself, and that ``cut`` is known. ``field_unknown`` says that the server knows it in a result:
+    the core sends it to no other. ``hosted`` names the service that gets the pictures.
     """
     known = {"v": VERSION, "epoch": epoch, "resume": resume, "resumed": resumed, "voice": voice}
-    ready = {**known, "live": True, "rate": rate, "names": True}
+    knows = {"words": True, "field_unknown": True}
+    ready = {**known, "live": True, "rate": rate, "names": True, **knows}
     return ready if hosted is None else {**ready, "hosted": hosted}
 
 
@@ -385,7 +376,8 @@ def parse_result(value: Any) -> Result:
     known = reason if isinstance(reason, str) and len(reason) <= MAX_ID_CHARS else None
     target = _real_control(body.get("target"))
     status, no_field = _one_of(body, "status", STATUSES), body.get("no_field") is True
-    return Result(epoch, _name(body, "id"), status, frame, known, target, no_field)
+    unknown = body.get("field_unknown") is True
+    return Result(epoch, _name(body, "id"), status, frame, known, target, no_field, unknown)
 
 
 def _real_control(value: Any) -> Target | None:
@@ -471,10 +463,11 @@ def _named(item: Any) -> Named:
 
 
 def parse_words(value: Any) -> WordUpdate:
-    """``maximus.words``."""
+    """``maximus.words``. With too many ``words``, the text counts alone. Its end must not get lost."""
     body, epoch = _envelope(value)
-    words = []
-    for item in _list(body, "words", 2000):
+    words, given = [], body.get("words")
+    too_many = isinstance(given, list) and len(given) > MAX_WORDS
+    for item in [] if too_many else _list(body, "words", MAX_WORDS):
         if not isinstance(item, Mapping):
             raise BadMessage("words holds something else")
         at = None if item.get("at") is None else _whole(item, "at")

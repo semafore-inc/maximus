@@ -250,7 +250,10 @@ The other keys in these files are for [running the model](deploy/README.md).
 
 ## Speech from the microphone
 
-> Not tried with a real speech model yet. The commands here come from the model card and vLLM's documentation, read on 24
+**On a Mac with Apple silicon, one command does all of this:** [README.md](README.md#on-a-mac). The rest of this section is
+about a recogniser that you start yourself.
+
+> Not tried like this yet. The commands here come from the model card and vLLM's documentation, read on 24
 > December 2026.
 
 The server can listen to the microphone if you give it a speech recogniser that writes while a person speaks. It runs as
@@ -340,7 +343,6 @@ docker build -t maximus-server .
 | `MAXIMUS_CHECK_MODEL_FILE` | The same kind of file for that model |
 | `MAXIMUS_CHECK_MODEL_URL`, `MAXIMUS_CHECK_MODEL_KEY` | Where that model is |
 | `MAXIMUS_READ_AHEAD` | `yes` has the newest picture read before words come. Only for a model server of your own: it reads pictures that nobody has asked about. Default: `no` |
-| `MAXIMUS_DIRECT_MESSAGES` | `yes` tells the app which messages the person asked for in their own words, so that an app that knows this sends them without a question. Default: `no`, and the app asks before every message |
 | `MAXIMUS_WATCH_MINUTES` | How long "tell me when ..." watches the screen, in minutes. `0` does not watch. Default: `30`. The model is asked again up to every 2 to 10 seconds while the screen changes, and every 10 to 30 with a hosted model |
 | `MAXIMUS_TOKEN` | What each connection must bring. Required on every address but `127.0.0.1`. At least 24 letters, digits, `-`, `.`, `_` or `~` |
 | `MAXIMUS_SPEECH_URL` | The address of your speech recogniser, ending in `/v1`. Without it, people can only type |
@@ -348,6 +350,8 @@ docker build -t maximus-server .
 | `MAXIMUS_SPEECH_KEY` | The key for that server, if it has one |
 | `MAXIMUS_SPEECH_PROVIDER` | What kind of server that is: `vllm`, which is the default, or `nemo` |
 | `MAXIMUS_SPEECH_FILE` | A file that says so instead, from [`deploy/speech/`](deploy/speech) |
+| `MAXIMUS_SPEECH_PROGRAM` | The full path of a recogniser on this computer, which the server starts itself. It takes the place of `MAXIMUS_SPEECH_URL` and `MAXIMUS_SPEECH_KEY`: [`beside.py`](src/maximus_server/recognisers/beside.py) says what the program is told |
+| `MAXIMUS_VOICE_FOLDER` | Where `voice-on-mac.sh` keeps the speech model. Default: `~/.local/share/maximus/voice` |
 | `MAXIMUS_ALLOW_EVERYONE` | `yes` lets everybody in without a token. For servers behind another sign-in only |
 | `MAXIMUS_MOST_SESSIONS` | How many sessions may be open at once. 50 unless set |
 | `MAXIMUS_MOST_SESSIONS_PER_ADDRESS` | The same for one address. 10 unless set |

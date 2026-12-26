@@ -269,7 +269,7 @@ def test_a_text_that_was_cut_by_its_own_quote_is_never_sent():
     assert "type" not in [a["kind"] for a in s.actions]
 
 
-@pytest.mark.parametrize("bad", ['type field "Message" "a "b" c"', 'message "Mom" hi', "click 5 field"])
+@pytest.mark.parametrize("bad", ['type field "Message" "a "b" c"', "open Mom hi", "click 5 field"])
 def test_return_waits_for_another_look_if_a_step_before_it_was_dropped(bad):
     """It would send what stood in the field before."""
 

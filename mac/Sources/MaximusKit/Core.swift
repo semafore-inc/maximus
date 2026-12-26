@@ -49,18 +49,24 @@ public enum CoreEvent: Sendable, Equatable {
     case seen(JSONValue)
     /// Whether the person paused every picture, and whether anybody can see the screen.
     case screen(paused: Bool, available: Bool)
-    /// `check` is the number of the look this answers, so that an old reading never passes for a new one.
-    case targetChecked(id: String, check: Int? = nil, ControlReading, ReadingNames = ReadingNames())
+    /// `check` is the number of the look this answers, so that an old reading never passes for a new one. `front` is the app
+    /// in front at that look.
+    case targetChecked(id: String, check: Int? = nil, ControlReading, ReadingNames = ReadingNames(), front: String? = nil)
     /// Where the person's own pointer is, or nothing over an app that they hid.
     case pointer(ScreenPoint?, display: Int)
     /// `frame` is the last picture that was taken before the step's input ended, and for keys and text before the last key went
     /// down. Only a later one shows what the step did.
     case performed(id: String, Outcome, frame: Int? = nil)
-    case frame(Int, display: Int)
+    /// `app` is the one that was in front when the picture was taken, if that is known and it was not Maximus.
+    case frame(Int, display: Int, app: String? = nil)
     /// Every control that this picture shows. The core decides whether the server gets them.
     case names(frame: Int, [ListedControl])
     case userInput(InputSource)
-    case speech(SpeechState)
+    /// `isCut` goes with the end: the speech broke off, and nobody heard how it would have gone on.
+    /// `isUnsure` goes with the end too: the app does not know yet, and tells it with `speechComplete`.
+    case speech(SpeechState, isCut: Bool = false, isUnsure: Bool = false)
+    /// About the speech that ended last, also if somebody speaks again by now.
+    case speechComplete(isCut: Bool)
     case typed(String)
     case stop, resume, escape
     case approval(id: String, digest: String, yes: Bool)
@@ -78,9 +84,9 @@ public enum CoreEvent: Sendable, Equatable {
         case .say(let message): ["event": "say", "message": message]
         case .seen(let message): ["event": "seen", "message": message]
         case .screen(let paused, let available): ["event": "screen", "paused": .bool(paused), "available": .bool(available)]
-        case .targetChecked(let id, let check, let reading, let names):
+        case .targetChecked(let id, let check, let reading, let names, let front):
             .fields(reading.json(names).merging([
-                "event": "target_checked", "id": .string(id), "check": check.map { .number(Double($0)) },
+                "event": "target_checked", "id": .string(id), "check": check.map { .number(Double($0)) }, "front": front.map(JSONValue.string),
             ]) { $1 })
         case .pointer(let point, let display):
             .fields([
@@ -91,12 +97,16 @@ public enum CoreEvent: Sendable, Equatable {
             .fields(outcome.json.merging([
                 "event": "performed", "id": .string(id), "frame": frame.map { .number(Double($0)) },
             ]) { $1 })
-        case .frame(let frame, let display):
-            ["event": "frame", "frame": .number(Double(frame)), "display": .number(Double(display))]
+        case .frame(let frame, let display, let app):
+            .fields([
+                "event": "frame", "frame": .number(Double(frame)), "display": .number(Double(display)), "app": app.map(JSONValue.string),
+            ])
         case .names(let frame, let controls):
             ["event": "names", "frame": .number(Double(frame)), "complete": true, "controls": .array(controls.map(\.json))]
         case .userInput(let source): ["event": "user_input", "source": .string(source.rawValue)]
-        case .speech(let state): ["event": "speech", "state": .string(state.rawValue)]
+        case .speech(let state, let isCut, let isUnsure):
+            .fields(["event": "speech", "state": .string(state.rawValue), "cut": isCut ? true : nil, "unsure": isUnsure ? true : nil])
+        case .speechComplete(let isCut): ["event": "speech", "state": "complete", "cut": .bool(isCut)]
         case .typed(let text): ["event": "typed", "text": .string(text)]
         case .stop: ["event": "stop"]
         case .resume: ["event": "resume"]
@@ -122,17 +132,38 @@ public enum BarState: String, Sendable, CaseIterable {
 public struct Approval: Sendable, Equatable, Identifiable {
     public let id: String
     public let digest: String
+    /// The whole question in one sentence, such as `Send “Hi” to Mom in WhatsApp?`.
     public let summary: String
+    /// At most three, for what the sentence cannot say, such as a file that goes out as well.
+    public let lines: [Detail]
+    /// The same as long as the question is about the same, also in what its words had to cut. Empty if the core does not say.
+    public let about: String
+    /// All that was read of the window. The card shows it only to a person who asks for it.
     public let details: [Detail]
-    /// As the card shows them, a part at a time: warnings first, and the rest in the core's order.
+    /// The details, a part at a time: warnings first, and the rest in the core's order.
     public let parts: [[PartRow]]
-    public init(id: String, digest: String, summary: String, details: [Detail]) {
+    /// Why it asks although the server says that the person asked for just this message. One word, and only for the log.
+    public let notAsRequested: String?
+    public init(id: String, digest: String, summary: String, lines: [Detail] = [], about: String = "", details: [Detail], notAsRequested: String? = nil) {
+        self.notAsRequested = notAsRequested
         self.id = id
         self.digest = digest
         self.summary = summary
+        self.lines = Array(lines.prefix(Self.mostLines))
+        self.about = about
         self.details = details
         parts = TextParts.cut(details.filter(\.isWarning) + details.filter { !$0.isWarning })
     }
+    static let mostLines = 3
+
+    /// For someone who hears the question instead of reading it.
+    public var spoken: String {
+        guard !lines.isEmpty else { return summary }
+        return "\(summary) \(lines.map { "\($0.name): \($0.value)" }.joined(separator: ". "))"
+    }
+
+    /// A yes to one would mean a yes to the other, although something else in the window changed.
+    func asksTheSame(as other: Self) -> Bool { !about.isEmpty && (about, summary, lines) == (other.about, other.summary, other.lines) }
 }
 
 public struct TargetCheck: Sendable, Equatable, Identifiable {
@@ -206,8 +237,10 @@ public enum CoreEffect: Sendable, Equatable {
         case "approval_show":
             self = .approvalShow(
                 Approval(
-                    id: try need("approval"), digest: try need("digest"), summary: try need("summary"),
-                    details: Self.details(json["details"])))
+                    id: try need("approval"), digest: try need("digest"),
+                    summary: try json["card"]?["sentence"]?.string ?? need("summary"), lines: Self.details(json["card"]?["lines"]),
+                    about: json["card"]?["about"]?.string ?? "",
+                    details: Self.details(json["details"]), notAsRequested: json["not_as_requested"]?.string))
         case "approval_hide": self = .approvalHide(id: try need("approval"))
         case "bar":
             guard let state = BarState(rawValue: try need("state")) else { throw ContractError.missing("state") }

@@ -127,8 +127,8 @@ struct RealServerTests {
         try await app.connected()
         first.end()
         try await eventually { app.session.bar == .offline }
-        try await Task.sleep(for: .milliseconds(700))
-        #expect(app.session.linkState == .tryingAgain("The server does not answer"))
+        // Once the first new try has failed.
+        try await eventually { app.session.linkState == .tryingAgain("The server does not answer") }
         let second = try await RealServer(["port": .number(Double(port)), "answers": .array([.string(WholeApp.click("Bar"))])])
         try await eventually(within: 40) { app.session.linkState == .connected && app.session.bar != .offline }
         app.session.submit("Are you back?")

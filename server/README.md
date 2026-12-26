@@ -39,14 +39,70 @@ To use a real model and to run it for yourself, read [SELF_HOSTING.md](SELF_HOST
 ## Speech from the microphone
 
 Words can come from the device, as `maximus.words`. Or the server listens to the microphone itself. For that it needs a
-speech recogniser that you run, and its address in `MAXIMUS_SPEECH_URL`:
-[SELF_HOSTING.md](SELF_HOSTING.md#speech-from-the-microphone) says how. Without one, `maximus.ready` tells the app that
-there is no voice.
+speech recogniser that you run: [Nemotron on a Mac](#on-a-mac), which the server starts itself, or any other one with an
+address in `MAXIMUS_SPEECH_URL`. [SELF_HOSTING.md](SELF_HOSTING.md#speech-from-the-microphone) says how. Without one,
+`maximus.ready` tells the app that there is no voice.
 
 **Live words need a newer semafore than the released 0.1.1.** With 0.1.1 the server starts without voice, and its log
 says why.
 
-There are two kinds: a streaming model behind vLLM's `/v1/realtime`, and one served by NeMo-Speech.cpp, such as Nemotron. To add another provider, write a class with a
+### On a Mac
+
+NVIDIA's [Nemotron](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b) writes English down while a person
+speaks. On a Mac with Apple silicon it runs beside the server. It costs nothing, and no sound leaves the Mac. One command
+gets everything and starts the server with voice:
+
+```bash
+MAXIMUS_SEMAFORE=/path/to/semafore-0.2.0-cp311-abi3-macosx_11_0_arm64.whl ./voice-on-mac.sh --demo
+```
+
+In place of `--demo`, it takes a script of yours that starts the server with `$PYTHON`: `./voice-on-mac.sh ./my-start.sh`.
+
+- **The first time, it downloads two files** into `~/.local/share/maximus/voice`, and compares them with the checksums that
+  their makers published: the model from Hugging Face (700 MB, NVIDIA Open Model License) and
+  [NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp) 0.4.0, which runs it, from GitHub (7 MB, Apache-2.0).
+- **It needs** Python 3.11 and a file with a newer semafore. In the source of semafore, `maturin build --release` in
+  `python/` makes one. It is needed the first time only. If something for the voice is missing, the server starts without it
+  and says why.
+- **Typing does not wait for the recogniser.** It starts beside the server, and what a person says meanwhile is heard once
+  it is there. If it cannot start, the server says why and goes on trying. Who connects until then is told to type.
+- **The recogniser ends with the server,** also if that is killed. If it ends by itself, or leaves two sentences in a row
+  without an answer, it is started again. It listens on this computer only, and asks for a key that is new each time.
+- **The server only believes its own recogniser.** NeMo-Speech.cpp shares its port, so another program of the same person
+  could listen there too, get the sound and make up words. So for each sentence, the server checks that the program that it
+  has started has the other end of the connection. Before that, no sound goes out and no word counts. This works on macOS
+  and Linux. Elsewhere, `MAXIMUS_SPEECH_PROGRAM` hears nothing.
+- **The log `maximus.speed` has the time to the finished text,** from the end of the sound and from the last word. The
+  second one includes the silence that ends the speech.
+
+Measured on a Mac with an M2 Pro and 16 GB, macOS 26.2, with NeMo-Speech.cpp 0.4.0 on the graphics chip and semafore 0.2.0
+built from source. Other programs kept the Mac busy. The voices are [made up](bench/README.md#hearing). **No real voice, no
+real microphone and no real action model were measured.**
+
+| Through the whole server, with a sentence of 2.4 s, 10 times | Median | Lowest and highest |
+|---|---|---|
+| First sound to the first word on the device | 0.45 s | 0.44 to 0.95 s, the first time after the start |
+| First sound to the first step, with a script as the model | 0.61 s | 0.60 to 1.00 s |
+| Last sound to the final text. semafore waits half a second to see whether the person goes on | 0.64 s | 0.63 to 0.67 s |
+
+| The recogniser alone, with the bench's 29 English sentences and 6 stretches without speech, once | |
+|---|---|
+| End of a word to the word shown | median 0.21 s, 95% within 0.70 s |
+| Wrong words | 0.7%, and 3.2% with hiss or typing behind the voice |
+| Lost words that turn the meaning round | 3 of 25: all are the same sentence, see below |
+| Words made up in silence, hiss, typing, a hum or music | none |
+| Memory, and the processor while it listens | about 420 MB, and 3% of one core. The graphics chip was not measured |
+
+**It got one sentence wrong each time:** "make it a pie chart, no, a bar chart" became "nah, a bar chart" or "you know, a bar
+chart". Every "don't", "never", "except" and "no wait" was right.
+
+`voice-on-mac/measure.py` repeats the first table with a sound file of yours.
+
+### Other recognisers
+
+There are two clients: one for a streaming model behind vLLM's `/v1/realtime`, and one for NeMo-Speech.cpp. A program on this
+computer with one of these two protocols can also be started by the server: `MAXIMUS_SPEECH_PROGRAM` names it, and
+[`beside.py`](src/maximus_server/recognisers/beside.py) says what it is told. To add another provider, write a class with a
 name, a sample rate and one method, `hear`, and add it to `PROVIDERS` in
 [`recognisers/`](src/maximus_server/recognisers/__init__.py). In your own program, any
 `sf.models.StreamingTranscriber` works too:
@@ -113,12 +169,10 @@ results ------------------------- -+                                            
 | [`tidying.py`](src/maximus_server/tidying.py), [`shorten.py`](src/maximus_server/shorten.py) | Keep the conversation with the model short |
 | [`stuck.py`](src/maximus_server/stuck.py) | What happens if steps do not work: another way, one question, then the end. Also the log of the steps |
 | [`trying.py`](src/maximus_server/trying.py) | Which steps wore out, what they really hit, and how far it got |
-| [`once_more.py`](src/maximus_server/once_more.py) | Whether the person asks for a message once more that went out, may have, or got a "no" |
-| [`requested.py`](src/maximus_server/requested.py) | Whether the person themself named the recipient and the text of a message |
 | [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, one for a hosted model, and a scripted model |
 | [`spending.py`](src/maximus_server/spending.py) | What a hosted model may cost, in a day and in a session |
 | [`speed.py`](src/maximus_server/speed.py) | How long each request waits for its first token and its first step. Numbers only |
-| [`recognisers/`](src/maximus_server/recognisers) | The interface for a speech recogniser that you run, and a client for vLLM |
+| [`recognisers/`](src/maximus_server/recognisers) | The interface for a speech recogniser that you run, clients for vLLM and NeMo-Speech.cpp, and the start of one beside the server |
 | [`speech.py`](src/maximus_server/speech.py), [`joining.py`](src/maximus_server/joining.py) | The interface for speech to text, and one sentence made from its pieces |
 | [`newer.py`](src/maximus_server/newer.py) | What only a newer semafore than 0.1.1 can do |
 | [`bench/`](bench) | [Compares action models](bench/README.md) |
@@ -155,10 +209,13 @@ Messages between the server and the device follow the [contract](../contract/REA
   does a key that only moves the caret or selects, or the same key once more.
   Where the device sends only the areas that changed, a clock or a blinking caret does not count.
 - **A step goes out as often as the task needs, if the one before had an effect.** Three buttons "Remove" are three
-  steps, because they are in three places. "+" may be clicked ten times, each time as soon as the last one shows. Several
-  keys in one answer are on purpose. If a click shows nothing close to it, it goes out again only after 3 seconds or once
-  the check has seen its effect. After two without an effect the model has to look, and then the person is asked. A key
-  has no place, so any change counts until the check has looked. For a step that sends, the device asks each time.
+  steps, because they are in three places. "+" may be clicked ten times, each time as soon as the last one shows, and
+  nobody is asked. What counts is the picture that the model saw when it wrote the step again. If the effect came later,
+  the model gets the newer picture first. A clock or a film that moves is no effect: a click has to show close to it or
+  change much, and a key has no place, so the check has to see it. Without either, the step goes out again after
+  3 seconds. After two that changed nothing the model has to look, and then the person is asked, once for a request.
+- **Several keys in one answer are on purpose**, and so is a button with other steps in between, as in "5 + 5 =". The same
+  click twice in a row may be a slip, so the model has to look after the first one.
 - **The model hears that a step is done together with a picture of it.** Without one, it cannot know whether the
   step worked. So also new words wait for that picture, but 0.6 seconds at most; then the model is told that nothing shows
   the step yet. After several steps in one answer, an early picture may show only the first ones, so it waits until as
@@ -166,18 +223,11 @@ Messages between the server and the device follow the [contract](../contract/REA
 - **A button that moved is still the same button.** If a banner pushes the page down, the names of the controls in both
   pictures tell it from a second one of that name. It is not pressed again until its effect shows, the check says that it
   worked, or 3 seconds have passed. Without the names, it counts as another button.
-- **A message says whose wish it is.** The step that sends it carries the recipient and the text (`requested`), but only
-  if both stand in one sentence of the person. The device then need not ask. A name or a text that only the screen or the
-  model knows is never passed on like that. **This is off** unless `MAXIMUS_DIRECT_MESSAGES=yes` is set.
-- **A message goes out once.** After it went out, or a "no", it is not proposed again by any button or key, also not
-  with another case or punctuation, until the person asks for it once more: with "again" and the name of the recipient,
-  with recipient and text, or with a yes to that question. "Did it work?" or an "again" about something else is no such
-  request. If nobody knows whether it went out, a picture without it is no proof. It is free again only if the device
-  says that the step did not run, or if it ran and the check sees that it did not work. All this holds for later
-  requests too.
 - **The model hears what is really there.** If a name or a place did not fit, it hears the real name of the control, as
   quoted text and at most 80 characters of it. It also hears if a step ran but hit something else, or if a text had no
-  field to go to.
+  field to go to. If the device cannot tell whether a text went into the right field (`field_unknown`), the check looks
+  where it is, and Return and other steps for the keyboard that are not out yet wait for a picture of it. If the
+  device holds such a key back itself, that is no failed try.
 - **A step that led nowhere twice at the same place is not sent a third time.** The model has to choose another way, unless
   another step opened something in between or the person has spoken since.
 - **A click that changed nothing may aim anew.** If no picture shows a change 3 seconds after it, the same control may
@@ -274,11 +324,14 @@ Messages between the server and the device follow the [contract](../contract/REA
   and it is asked again with them.
 
 - **"Tell me when the download is finished" stays open.** This works in the live view only. The model says what it waits
-  for, and the bar shows it. The model is asked again only when the screen has changed: at once after a quiet time, then
-  at most every 2 seconds, and more and more seldom, down to every 10 seconds. Between two questions it also gets a
-  picture or two from in between, so a notice that stays for 4 seconds is seen. People who have just spoken go first,
-  for up to 10 seconds, but a question that is already running is not interrupted for another person.
-  After 30 minutes the server says that it has stopped. `MAXIMUS_WATCH_MINUTES` changes that.
+  for, and the bar shows it. The model is asked again only when the screen has changed. The first 20 questions come soon
+  after a change, because most things that somebody waits for happen within seconds: after 0.2 seconds, and more slowly,
+  up to 2 seconds, while something goes on turning or counting. Once the screen rests, the next question comes at once.
+  After those 20 it is asked at most every 2 seconds (10 at a hosted model), and more and more seldom, down to every 10
+  seconds (30 at a hosted model). After a quiet time, a change is looked at soon again. Between two questions it also
+  gets a picture or two from in between, so a notice that stays for 4 seconds is seen. People who have just spoken go
+  first, for up to 10 seconds, but a question that is already running is not interrupted for another person. After 30
+  minutes the server says that it has stopped. `MAXIMUS_WATCH_MINUTES` changes that.
 - **Waiting gives no permission.** "When it is done, open it" acts afterwards under the same rules as always. It goes on
   watching while the person uses the computer, but sends no step until they rest. New words, Stop, a pause and a locked
   screen end or change it. A sentence that was cut off or that the model does not understand is never watched for.
@@ -287,10 +340,12 @@ Messages between the server and the device follow the [contract](../contract/REA
 
 ### What it does not do yet
 
-- **"This one" with speech from the microphone.** semafore counts the time of a word from the start of the sound, and
-  nothing ties that to the clock of the pictures and the pointer. It works with `maximus.words`.
-- **A real speech model.** The client for vLLM was written from the source of vLLM 0.35.0 and tested against a made-up
-  server that follows it. No real model has recognised anything yet.
+- **An exact "this one" with speech from the microphone.** semafore counts the time of a word from the start of the sound.
+  The server ties that to the clock of the pictures and the pointer by when both arrive, so a slow connection moves it. When
+  a word began is an estimate too: NeMo-Speech.cpp tells about when it ended. vLLM tells no times, so there "this one" is
+  left to the model.
+- **Real voices, and a speech model behind vLLM.** Nemotron has only heard made-up voices. The client for vLLM was written
+  from the source of vLLM 0.35.0 and tested against a made-up server that follows it.
 - **Other languages.** The quick rules know English only. In another language the model alone decides.
 - **More than one picture a second with semafore 0.1.1.** It accepts no more, and no picture above 256 KiB. A newer one
   takes 4 a second, of 1 MiB at most. The device reads the limits when it connects.

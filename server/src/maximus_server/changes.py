@@ -6,6 +6,7 @@ window. Without them, any difference counts.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable
 from itertools import pairwise
 
@@ -16,6 +17,8 @@ from .seeing import Area, Frame
 SMALL = 0.02
 #: How close to the place of a step a change matters, in thousandths of the picture.
 NEAR = 25
+#: What a step does shows in one or two pictures. What changes more often for each step moves by itself.
+MOVES = 2
 
 
 def _touches(area: Area, x: int, y: int) -> bool:
@@ -35,6 +38,23 @@ def _covered(areas: Iterable[Area]) -> int:
             down_to = max(down_to, bottom)
         total += high * (right - left)
     return total
+
+
+def moved_by_itself(before: Frame, now: Frame, steps: int, *, since: int = 0) -> bool:
+    """Whether only places changed that move without any step: a clock, a caret or a film.
+
+    They moved ``before`` too, after the picture number ``since``, or far more often than ``steps`` went out.
+    """
+    if now.areas is None:
+        return False  # nobody knows
+    earlier = {_place(a) for a in now.areas if since < a.number <= before.number}
+    earlier |= {_place(a) for a in before.areas or () if a.number > since}
+    new = Counter(_place(a) for a in now.areas if a.number > before.number)
+    return all(place in earlier or often > MOVES * steps for place, often in new.items())
+
+
+def _place(area: Area) -> tuple[int, int, int, int]:
+    return area.x, area.y, area.width, area.height
 
 
 def has_changed(saw: Frame, now: Frame, action: Action) -> bool:
