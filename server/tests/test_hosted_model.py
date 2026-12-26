@@ -629,11 +629,10 @@ def test_a_number_that_makes_no_sense_does_not_lock_anybody_out():
     assert run_virtual(main())[0] == "done"
 
 
-FAILURES = [Refuses(408), Refuses(500), Refuses(502), Says("", cost=0.0), Says("x", fails_after=0, cost=0.0),
-            Says("x", first=60, known_later=False)]  # fmt: skip
+FAILURES = [Refuses(408), Refuses(500), Refuses(502), Says("", cost=0.0), Says("x", fails_after=0, cost=0.0)]  # fmt: skip
 
 
-@pytest.mark.parametrize("failed", FAILURES, ids=["408", "500", "502", "empty", "error", "silent"])
+@pytest.mark.parametrize("failed", FAILURES, ids=["408", "500", "502", "empty", "error"])
 def test_a_long_outage_uses_up_no_limit(failed):
     service = MadeUpService([failed] * 100, then="done")
 

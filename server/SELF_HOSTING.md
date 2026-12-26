@@ -226,11 +226,12 @@ that: it is for a model of your own. To go back to one, leave out `MAXIMUS_MODEL
   does not fit into the limit for the day, the session or all together, it is not asked, and the app says why. Afterwards,
   what the service reports counts. If that is far less than the tokens cost, those count at their price. If it reports
   nothing, all that was set aside does, until it says more. If a question took more than was set aside for it, that counts too,
-  and the next ones set aside more. A failure without an answer counts for next to nothing, because the service does not
-  charge for it. The day begins at midnight UTC.
+  and the next ones set aside more. If the service itself says that it failed before it wrote anything, next to
+  nothing counts, because it does not charge for that. If it was only too slow, or nobody waited for the answer, the most does
+  until the service names the cost. The day begins at midnight UTC.
   Without a file, the server reads at its start, and about once an hour, what the key has spent today, so the limit for a
-  day also holds after a new start. **The key then needs a credit limit at the service that never resets**, or nothing is
-  asked, because nothing here holds over several days. Several servers with one key can go over the limit for a day together.
+  day also holds after a new start. **The key then needs a credit limit at the service that never resets**, and the
+  service has to say so. Else nothing is asked, because nothing here holds over several days. Several servers with one key can go over the limit for a day together.
   The limit of the key at the service is the one that always holds.
 - **Nothing is sent while nobody asks for anything.** Pictures are not read ahead, unless you set
   `MAXIMUS_READ_AHEAD=yes` and pay for each. **"Tell me when ..." does ask again and again while the screen changes:** every 10 to 30 seconds, which is
