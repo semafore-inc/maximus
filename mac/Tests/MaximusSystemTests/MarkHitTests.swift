@@ -131,4 +131,23 @@ import Testing
             #expect((sparse[model]?.hits ?? 0) >= old.hits, "model \(model)")
         }
     }
+
+    /// Nothing moves or changes here, so whatever is marked stays marked. Each look for it counts the silences of its app.
+    @Test func marksStayWhileNothingChanges() async throws {
+        let recorded = try Recorded(), area = Screen.both[0].area
+        for (index, controls) in recorded.screens.enumerated() {
+            let rig = MarkRig(made(controls, in: area, silent: nil), area: area)
+            for (number, answer) in recorded.answers.enumerated() where answer.screen == index {
+                let id = "s\(number)"
+                rig.point(answer.point.x, answer.point.y, answer.name, id: id)
+                try #require(await rig.wait { rig.mark?.place != nil }, "\(answer.name)")
+                let found = rig.mark?.place
+                for _ in 0..<(MarkFinder.mostSilences + 1) {
+                    let now = await withCheckedContinuation { done in rig.finder.follow([id]) { done.resume(returning: $0[id]) } }
+                    try #require(now == found, "\(answer.name) on screen \(index)")
+                }
+                rig.session.clearDrawings()
+            }
+        }
+    }
 }
