@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use crate::action::{Action, Kind};
 use crate::approval::summary;
-use crate::observed::Observed;
+use crate::observed::{Observed, running_words};
 use crate::text::{is_line_break, shortened, words as split};
 use crate::{apps, requested, safety, words};
 
@@ -19,6 +19,10 @@ const MOST_LINES: usize = 3;
 /// Of a message, a recipient or a field in the sentence.
 const LONGEST_PART: usize = 60;
 const LONGEST_LINE: usize = 120;
+/// More totals than this in one window say nothing.
+const MOST_TOTALS: usize = 3;
+/// The app sends no more than this of what a control holds, so the end may be missing.
+const LONGEST_VALUE: usize = 50_000;
 
 type Line = (&'static str, String);
 
@@ -29,6 +33,9 @@ pub(crate) struct Card {
     /// Stands for everything that the card is about, also for what it had to cut. If only this changes, the person has to
     /// look again all the same.
     pub about: String,
+    /// It says what the step does. Then the running words of the window make no difference, such as the history of a chat,
+    /// a clock or an ad. Otherwise anything in the window does.
+    pub is_certain: bool,
 }
 
 impl Card {
@@ -36,27 +43,37 @@ impl Card {
     pub(crate) fn new(action: &Action, seen: &Observed, may_repeat: bool) -> Self {
         let sent = Sent::of(action, seen);
         let files = files(seen).filter(|_| sent.is_some());
-        let amount = amount(action, seen, sent.is_some());
+        let totals = totals(action, seen, sent.is_some());
+        let command = command(action, seen);
+        let item = if sent.is_some() { subject(seen) } else { item(action, seen) };
+        let is_certain = totals.as_ref().is_none_or(|totals| is_known(totals))
+            && match &sent {
+                Some(sent) => sent.message.is_some() && !sent.to.is_empty(),
+                None => {
+                    command.is_none() && (totals.is_some() || item.as_ref().is_some_and(|(name, _)| *name == "About"))
+                }
+            };
         let mut lines: Vec<Line> = warning(seen, may_repeat).into_iter().collect();
         lines.extend(sent.as_ref().and_then(Sent::doubts));
         lines.extend(files.as_ref().map(|(name, files)| (*name, several(files))));
-        lines.extend(amount);
-        lines.extend(command(action, seen));
+        lines.extend(totals.as_deref().map(total));
+        lines.extend(command);
         let mut lines = joined(lines);
-        lines.extend(if sent.is_some() { subject(seen) } else { item(action, seen) });
+        lines.extend(item);
         lines.truncate(MOST_LINES);
         let sentence = match &sent {
             Some(sent) => sent.sentence(&seen.at.app),
             None => typed(action, seen).unwrap_or_else(|| summary(action, seen)),
         };
-        let whole = match &sent {
-            // The rest of the window, such as the history of a chat, makes no difference to these.
-            Some(Sent { message: Some(message), to }) if !to.is_empty() => json!([message, to, files]),
-            _ => json!([action.to_json(), seen.to_json()]),
+        let whole = if is_certain {
+            let sent = sent.as_ref().map(|sent| json!([sent.message, sent.to]));
+            json!([sent, files, totals, parts(seen, sent.is_some()), window(seen, sent.is_some()), seen.value])
+        } else {
+            json!([action.to_json(), seen.to_json()])
         };
-        let about = json!([sentence, lines, whole]).to_string();
+        let about = json!([is_certain, sentence, lines, whole]).to_string();
         let about = Sha256::digest(about.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect();
-        Self { sentence, lines, about }
+        Self { sentence, lines, about, is_certain }
     }
 
     pub(crate) fn to_json(&self) -> Value {
@@ -143,9 +160,39 @@ fn has(list: &str, text: &str) -> bool {
     split(text).iter().any(|word| list.split_whitespace().any(|known| known == word))
 }
 
+/// Whatever may go out or be changed as well, also if no list here knows its name. In a messenger, that is what is right
+/// around the field, if the app could tell. Elsewhere it is all but the running words.
+fn parts(seen: &Observed, sends: bool) -> Vec<(&str, &str)> {
+    if let Some(around) = seen.around.as_ref().filter(|_| sends && apps::is_messenger(&seen.at)) {
+        return pairs(Some(around)).collect();
+    }
+    let words = seen.context.as_deref().and_then(running_words);
+    let is_whole = seen.value.as_ref().is_none_or(|value| value.chars().count() < LONGEST_VALUE);
+    // What the app had to cut comes last, so with running words in the list no field was cut.
+    let is_only_words = |at: usize, name: &str| {
+        words.is_some_and(|words| at == words || (name == "Not shown" && at < words && is_whole))
+    };
+    let kept = context(seen).enumerate().filter(|(at, (name, _))| !is_only_words(*at, name)).map(|(_, row)| row);
+    kept.chain(pairs(seen.around.as_ref())).collect()
+}
+
+/// The title says whose chat it is, or who gets the money.
+fn window(seen: &Observed, sends: bool) -> Option<&str> {
+    let title = seen.window.as_deref()?;
+    if sends { apps::is_messenger(&seen.at).then(|| without_counter(title)) } else { Some(title) }
+}
+
+/// `Mom` in `(2) Mom`. The number is that of new messages.
+fn without_counter(title: &str) -> &str {
+    let rest = title.trim_start().strip_prefix('(').and_then(|rest| rest.split_once(')'));
+    let is_number = |text: &str| !text.is_empty() && text.trim_end_matches('+').chars().all(|c| c.is_ascii_digit());
+    rest.filter(|(number, name)| is_number(number) && !name.trim().is_empty())
+        .map_or(title, |(_, name)| name.trim_start())
+}
+
 fn warning(seen: &Observed, may_repeat: bool) -> Option<Line> {
     let nothing = seen.context.as_ref().is_none_or(Vec::is_empty);
-    let is_cut = seen.incomplete || context(seen).any(|(name, _)| name == "Not shown");
+    let is_cut = seen.incomplete || seen.too_much_context || context(seen).any(|(name, _)| name == "Not shown");
     let unread = if nothing { Some("What this would affect") } else { is_cut.then_some("A part of this window") };
     match (may_repeat, unread) {
         (true, None) => Some(("Careful", "This may already have happened".to_owned())),
@@ -236,7 +283,8 @@ fn recipients(fields: &[&str], seen: &Observed) -> Vec<String> {
     if let Some(name) = fields.iter().find_map(|field| in_the_name(field)) {
         return vec![name];
     }
-    let title = seen.window.as_deref().filter(|title| apps::is_messenger(&seen.at) && !title.trim().is_empty());
+    let title = seen.window.as_deref().map(without_counter);
+    let title = title.filter(|title| apps::is_messenger(&seen.at) && !title.trim().is_empty());
     title.filter(|title| !apps::is_only_its_name(title, &seen.at)).map(str::to_owned).into_iter().collect()
 }
 
@@ -277,17 +325,15 @@ fn subject(seen: &Observed) -> Option<Line> {
     context(seen).find(is_one).map(|(_, value)| ("Subject", line(value)))
 }
 
-/// What a payment would cost, going by a line that says total or a field for an amount. Page text can say anything, so if
-/// there are many of them, none is shown.
+/// What a payment would cost, going by a line that says total or a field for an amount. Nothing if the step does not pay.
 /// - `sends`: the button only says Send. Then an amount counts if it stands in a field, or on a page that is no chat.
-fn amount(action: &Action, seen: &Observed, sends: bool) -> Option<Line> {
+fn totals<'a>(action: &Action, seen: &'a Observed, sends: bool) -> Option<Vec<&'a str>> {
     const PAYS: &str = "buy pay order purchase subscribe checkout donate kaufen bezahlen zahlen bestellen acheter payer
         commander comprar pagar acquista paga ordina kopen betalen";
     const TOTAL: &str =
         "total totals due amount gesamt gesamtbetrag betrag summe gesamtsumme montant totale importe importo
         totaal bedrag valor monto";
     const SAVED: &str = "saved save savings discount gespart rabatt économisé ahorro ahorras";
-    const MOST: usize = 3;
     let place = &seen.at;
     let pays = matches!(action.kind, Kind::Click { .. } | Kind::Key { .. }) && place.any_name(|name| has(PAYS, name));
     if !(pays || sends) || words::names_a_price(&place.label) {
@@ -302,24 +348,31 @@ fn amount(action: &Action, seen: &Observed, sends: bool) -> Option<Line> {
         for text in value.lines().filter(|_| !is_chat || is_field) {
             let is_total = has(TOTAL, text) || has(TOTAL, before);
             let is_price = words::names_a_price(text) || is_field;
-            if is_total && is_price && !has(SAVED, text) && !found.contains(&text.trim()) && found.len() <= MOST {
+            if is_total && is_price && !has(SAVED, text) && !found.contains(&text.trim()) && found.len() <= MOST_TOTALS
+            {
                 found.push(text.trim());
             }
             before = text;
         }
     }
-    match found.as_slice() {
-        [] if sends => None,
-        [one] => Some(("Total", line(one))),
-        some if (1..=MOST).contains(&some.len()) => Some(("Totals in the window", line(&some.join(", ")))),
-        _ => Some(("Not certain", "How much it costs. Look at the window first".to_owned())),
+    (!found.is_empty() || !sends).then_some(found)
+}
+
+/// Page text can say anything, so if there are many of them, none is shown.
+fn is_known(totals: &[&str]) -> bool {
+    (1..=MOST_TOTALS).contains(&totals.len())
+}
+
+fn total(totals: &[&str]) -> Line {
+    match totals {
+        [one] => ("Total", line(one)),
+        some if is_known(some) => ("Totals in the window", line(&some.join(", "))),
+        _ => ("Not certain", "How much it costs. Look at the window first".to_owned()),
     }
 }
 
 /// What Return would run. A line that goes on from the one before belongs to it.
 fn command(action: &Action, seen: &Observed) -> Option<Line> {
-    /// The app sends no more than this of what a control holds, so the end may be missing.
-    const LONGEST_VALUE: usize = 50_000;
     let is_return = matches!(&action.kind, Kind::Key { chord } if chord.is(&[], "return"));
     if !is_return || !apps::runs_commands(&seen.at) {
         return None;
@@ -607,7 +660,8 @@ mod tests {
         let text = (0..15_000).map(|n| format!("total ${n}")).collect::<Vec<_>>().join("\n");
         let start = std::time::Instant::now();
         let seen = json!({"label": "Buy now", "role": "button", "app": "Safari", "context": rows(&[("Selected", &text), ("Text", &text)])});
-        assert_eq!(card(click(), seen).1.len(), 2);
+        let names: Vec<_> = card(click(), seen).1.into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["Not read", "Not certain", "About"]);
         assert!(start.elapsed().as_millis() < 500, "{:?}", start.elapsed());
     }
 
