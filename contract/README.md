@@ -611,11 +611,19 @@ it, which is Return, the text with a line break at its end, or a click on Send:
   Without `around`, `context` has to be there, not empty and not `incomplete`.
 - A field for a caption always asks. Its file may be shown in a preview over the page, which is not in `around`.
 - If the request was typed, its words have to contain `to`.
-- The same message goes out once like this for the newest `ask`, and at most five do. After that the core asks.
+- The app has to say when it makes the core that it does all that protects such a message: `settings` with
+  `"tells": ["cut", "front", "around"]`. That stands for `cut` in `speech`, `front` in `target_checked` with `app` in `frame`,
+  and `around`. Without all three, every message asks. A later `settings` event does not change this.
+- The same message goes out once like this, and at most five do for the newest `ask`. After that the core asks. It also asks
+  if the person answered a card with this message before, with yes or no, and neither Stop nor `clear_memory` changes that.
+  Only typed words that name `to` and `text` ask for it again. After spoken words the core asks, because it does not hear
+  them.
 - If such a step asks, `not_as_requested` in `approval_show` is one word for the first thing that did not fit: `app` (no
   known messenger), `step` (no plain sending step), `not_read`, `file`, `text`, `recipient`, `request` (the typed words do
-  not name the recipient), `unfinished` (the person's last words broke off) or `again`. It says nothing about the screen, so
+  not name the recipient), `unfinished` (the person's last words broke off), `abilities` (the app did not name all in `tells`) or `again`. It says nothing about the screen, so
   the app may write it to its log. It is not for the person.
+- After words with `cut`, a message asks for as long as a request up to those words is open, also with a newer `ask`, because
+  that may come from a noise. Typed words that name `to` and `text` end this.
 - It covers nothing but messages. Mail, posts, files, payments and calls still ask.
 
 ### Approvals

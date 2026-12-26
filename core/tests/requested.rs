@@ -170,7 +170,7 @@ fn it_goes_out_once_for_a_request() {
     let mut app = wanted("send mom hi");
     assert_eq!(step(&mut app, "a", &action, &field()), "run");
     app.done("a");
-    app.typed("again, to mom");
+    app.typed("again, hi to mom");
     app.task(1, 1, "working");
     assert_eq!(step(&mut app, "b", &action, &field()), "run");
 }

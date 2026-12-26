@@ -142,14 +142,14 @@ impl Core {
             return;
         }
         self.before_asking(true);
-        let words = crate::text::words(text);
-        self.said = if self.asks.is_open() {
-            self.said.take().map(|said| said.into_iter().chain(words).collect())
-        } else {
-            Some(words)
-        };
+        if !self.asks.is_open() {
+            self.typed.clear();
+            self.has_unheard = false;
+        }
         // Without a connection, the text waits and is sent on the next one.
         self.asks.typed(self.now);
+        let newest = self.asks.newest();
+        self.typed.extend(crate::text::words(text).into_iter().map(|word| (newest, word)));
         self.send_typed(text);
         self.take_back_a_yes();
     }
@@ -198,6 +198,7 @@ impl Core {
             // A no also counts if the question went away at that moment, to look again.
             Some(Value::Bool(false)) => {
                 self.denied.push_back((self.asks.newest(), approval.shown.clone()));
+                self.sent.answered(self.asks.newest(), item.texts.clone());
                 if self.denied.len() > MAX_DENIED {
                     self.denied.pop_front();
                 }
@@ -285,7 +286,7 @@ impl Core {
         match state {
             "started" => {
                 self.before_asking(false);
-                self.said = None;
+                self.has_unheard = true;
                 self.asks.start_speaking(self.now, self.online, !self.unreachable);
                 self.send_asked(self.asks.newest(), Source::Speech);
                 self.take_back_a_yes();
@@ -595,7 +596,15 @@ impl Core {
             return;
         }
         let pictured = self.pictured.get(&(action.frame, action.display)).cloned();
-        self.queue.push_back(Item { action, arrived: self.now, stage: READY, approved: None, pictured, asked: None });
+        self.queue.push_back(Item {
+            action,
+            arrived: self.now,
+            stage: READY,
+            approved: None,
+            pictured,
+            asked: None,
+            texts: Vec::new(),
+        });
     }
 
     fn target_checked(&mut self, event: &Value) {

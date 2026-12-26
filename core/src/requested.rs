@@ -20,7 +20,7 @@ pub struct Requested {
 }
 
 const LONGEST_NAME: usize = 80;
-const LONGEST_MESSAGE: usize = 2_000;
+pub(crate) const LONGEST_MESSAGE: usize = 2_000;
 
 /// The same words, however they are spaced.
 fn normal(text: &str) -> String {
@@ -80,8 +80,13 @@ impl Requested {
 
     /// The person's own words name whom it goes to.
     pub(crate) fn is_named_in(&self, said: &[String]) -> bool {
-        let to = text::words(&self.to);
-        said.windows(to.len()).any(|part| part == to)
+        has(said, &text::words(&self.to))
+    }
+
+    /// They name the whole message as well.
+    pub(crate) fn is_all_in(&self, said: &[String]) -> bool {
+        let message = text::words(&self.text);
+        self.is_named_in(said) && !message.is_empty() && has(said, &message)
     }
 
     /// The chat with this person is the open one, going by the names of the message field, the window's title or a line for
@@ -114,6 +119,10 @@ impl Requested {
             !before.is_empty() && before.iter().all(|word| BEFORE.split_whitespace().any(|known| known == word))
         })
     }
+}
+
+fn has(said: &[String], words: &[String]) -> bool {
+    said.windows(words.len()).any(|part| part == words)
 }
 
 /// All that was read of the window.
