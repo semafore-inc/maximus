@@ -19,7 +19,7 @@ Run these in `mac/`, the first one first. Without the core, `swift test` stops a
 | `scripts/build-core.sh [core folder]` | Builds the Rust core from `../core`, or from another checkout. Run it again when the core changes |
 | `swift test` | All tests |
 | `MAXIMUS_PICTURES=<folder> swift test --filter DrawsInLightAndDark` | Saves pictures of every bar state, setup page and settings page, without showing a window |
-| `scripts/make-app.sh` | Makes `dist/Maximus.app`, not signed by a developer and not for sharing |
+| `scripts/make-app.sh` | Makes `dist/Maximus.app` for your own Mac, not for sharing. With `--keep-permissions`, macOS keeps its permissions after the next build |
 | `scripts/release.sh` | Makes the disk image that people download. [RELEASING.md](RELEASING.md) says how, and which keys it needs |
 
 Tests use a made-up screen, microphone and mouse. They cannot reach the real ones: the app stops at once if a test makes them. Pictures are
@@ -41,8 +41,8 @@ of the app.
 
 ## What the app may do
 
-One entitlement, `com.apple.security.device.audio-input`: without it, macOS blocks the microphone in a signed app, and people could not talk to
-Maximus. Seeing the screen and clicking need no entitlement, only the person's yes in System Settings. [RELEASING.md](RELEASING.md) lists the words
+It has two entitlements. Without `com.apple.security.device.audio-input`, macOS blocks the microphone in the released app, and people could not talk to
+Maximus. The other one lets it load Sparkle, and a stricter rule of our own takes its place. Seeing the screen and clicking need no entitlement, only the person's yes in System Settings. [RELEASING.md](RELEASING.md) lists the words
 that people see, and what is left out on purpose.
 
 ## Setup
@@ -75,12 +75,19 @@ scripts/build-core.sh
 scripts/make-app.sh
 ```
 
+### Keep the permissions after a new build
+
+Build with `scripts/make-app.sh --keep-permissions`. Otherwise macOS takes every build for another app and asks for Screen Recording and Accessibility again. The first time, this makes a certificate that is only
+for this Mac, in `~/Library/Application Support/Maximus/Local signing`. It needs no Apple account and no release key, and changes no keychain. After that, `scripts/make-app.sh` alone uses it too. If you allowed an earlier
+build, remove that "Maximus" with the minus button under both permissions in System Settings first, and allow the new one once. The Keychain is stricter: it still asks after each build before Maximus may read a saved
+token or sign-in. Any program that you run could use this certificate to pass for your Maximus, so delete the folder, and the permissions, when you are done.
+
 ### Try it on your own Mac
 
 The stand-in for the model points at the middle of the screen and shows what it heard. It never clicks or types.
 
 1. In the `server` folder, start it as its README says, with `--demo`. It waits at `ws://127.0.0.1:8765/agent`, which only this Mac can reach.
-2. Build the app as above, run `open dist/Maximus.app`, and allow Screen Recording and Accessibility in setup.
+2. Build the app as above, with `--keep-permissions` if you will build it again. Run `open dist/Maximus.app`, and allow Screen Recording and Accessibility in setup.
 3. In setup or in Settings, choose "This Mac" at "Maximus runs on". The bar must say "Connected".
 4. Type "hello" in the bar. While it works, the bar says "Screen → this Mac". A pointer with your words appears in the middle of the screen. Then the bar says "Not looking".
    **Type, do not speak:** the server as it is started here has nothing that turns sound into words. The bar says so once.
@@ -106,7 +113,7 @@ the app is not signed by a developer.
 
 Semafore can run Maximus for people who do not want a server of their own. The app then signs in at the service that `server/deploy/SIGN_IN.md`
 describes. `MaximusSignInAddress` in `App/Info.plist` holds its address. **While that is empty, the app offers no sign-in**, neither in setup nor
-in Settings. For one build, set it like this. A signed release takes only an address with encryption.
+in Settings. For a copy for your own Mac, set it like this. A release takes it only from `App/Info.plist`, and only with encryption.
 
 ```bash
 export MAXIMUS_SIGN_IN_ADDRESS=https://sign-in.example.com
@@ -127,6 +134,9 @@ Nobody has to sign in for "This Mac" or for a server of their own. `Sources/Maxi
 - **Connected only while it is used.** The service counts the time that a session is open. The app connects when you open the bar, begin to type,
   press Talk or begin to speak while the microphone is on. Until then all sound stays on this Mac. Loud noise can count as speech and connect too. What you write or say before the connection is there waits on this Mac, up to a second and a half of speech, and then goes out in order.
   If you said more than that, nothing of it goes out, and the bar asks you to say it again.
+  A typed request waits up to three minutes for a server that is starting. After that it is not sent, and its words are back in the field.
+- **Nobody listens for nobody.** When the server is lost or refuses, the microphone goes off, and it comes back with the connection. Stop during a start keeps it off
+  until you ask for something, press Talk or press Retry.
   Five minutes after the last use the app ends the session, and at once if the screen is locked or goes to sleep. The bar then says "Ready". It never
   connects only because it runs, except for the live view below, which keeps it connected until you pause it. `Staying.swift` has the rule. Other servers
   stay connected all the time.
@@ -377,7 +387,7 @@ password is being typed.
 Nothing here happens by itself, and no automated test covers it. Without a server, pictures and sound stay on this Mac. The buttons under
 "Try each part" are there only while no server is connected, so choose "Not chosen" at "Maximus runs on" for this.
 
-1. Run `scripts/build-core.sh`, then `scripts/make-app.sh`, then `open dist/Maximus.app`.
+1. Run `scripts/build-core.sh`, then `scripts/make-app.sh --keep-permissions`, then `open dist/Maximus.app`.
 2. In setup, press "Allow..." for Seeing (Screen Recording), Clicking (Accessibility) and Listening (Microphone). Refuse one first: setup should
    say what still works, and let you go on. macOS may ask you to reopen Maximus after Screen Recording.
 3. Open Settings (Command+comma) and go to "This computer". All three permissions must say "Allowed".

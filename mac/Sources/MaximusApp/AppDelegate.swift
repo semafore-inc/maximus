@@ -31,6 +31,7 @@ import SwiftUI
     override init() {
         let keyboard = KeyboardKeeper()
         self.keyboard = keyboard
+        Updates.takeSignIns()
         model = AppModel(
             store: SavedSettings(), permissions: SystemPermissions(), clock: SystemClock(), canConnect: Self.canConnect, tokens: KeychainTokens(),
             account: HostedService.shipped().map { Account(service: $0, keys: KeychainKeys(for: $0), page: SystemPage()) },
@@ -94,7 +95,10 @@ import SwiftUI
         model.lookAtPermissions()
     }
 
-    func applicationWillTerminate(_ notification: Notification) { model.quit() }
+    func applicationWillTerminate(_ notification: Notification) {
+        model.quit()
+        updates.quit()
+    }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     /// Shows, hides and places the bar as the model changes.

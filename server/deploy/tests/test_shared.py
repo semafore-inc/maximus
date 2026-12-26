@@ -8,7 +8,7 @@ import pytest
 from maximus_hosting.shared import Places, SaltedVllm, SharedModel
 from maximus_server.controls import Control, Controls
 from maximus_server.conversation import Conversation, Picture
-from maximus_server.models import End, ModelError
+from maximus_server.models import End, ModelError, PerSession
 from maximus_server.models.scripted import ScriptedModel
 
 
@@ -188,3 +188,41 @@ def test_every_question_has_the_salt(how):
     model = SaltedVllm("m", "http://127.0.0.1:1/v1")
     talk = Conversation().add("system", "same for all").add("user", "typed: open")
     assert salt(model, talk, how) == salt(model, talk)
+
+
+class Paid:
+    """Keeps something for each session, as a hosted model does."""
+
+    name = "paid"
+
+    def __init__(self, account="all", use="work"):
+        self.account, self.use = account, use
+
+    def for_session(self):
+        return Paid(object(), self.use)
+
+    def for_checks(self):
+        return Paid(self.account, "checks")
+
+    async def stream(self, _talk, *, max_tokens):
+        yield self.use
+
+    async def warm(self, _talk):
+        pass
+
+
+def test_each_session_and_its_checks_have_one_account(run):
+    shared = SharedModel(Paid())
+    assert isinstance(shared, PerSession)
+    one, two = shared.for_session(), shared.for_session()
+    assert isinstance(one, PerSession)
+    assert one._model.account is not two._model.account
+    assert one.for_checks()._model.account is one._model.account
+    assert run(read(one.for_checks())) == ["checks"]
+    assert run(read(one)) == ["work"]
+
+
+def test_a_model_without_accounts_is_the_same_for_all():
+    shared = SharedModel(ScriptedModel(["x"]))
+    assert shared.for_session() is shared
+    assert shared.for_checks() is shared

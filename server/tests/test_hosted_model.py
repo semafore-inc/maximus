@@ -10,9 +10,9 @@ from hosted_stage import RULES, TALK, URL, hosted, whole
 
 from maximus_server.models import End, ModelError, PerSession, TakesPattern
 from maximus_server.models.hosted import HostedModel, Service, _Question
-from maximus_server.models.openrouter import cost_in
+from maximus_server.models.openrouter import Size, cost_in
 from maximus_server.spending import Limits, Spending
-from maximus_server.testing.service import KEY, MODEL, PROVIDER, MadeUpService, Refuses, Says
+from maximus_server.testing.service import KEY, MODEL, PROVIDER, Inside, MadeUpService, Refuses, Says
 from maximus_server.testing.virtual import run_virtual
 
 
@@ -139,10 +139,10 @@ def test_nothing_is_asked_without_room_for_the_most_it_can_cost():
 
 
 def test_each_session_has_its_own_limit_and_all_share_the_day():
-    service = MadeUpService(then=Says("done", cost=0.03))
+    service = MadeUpService(then=Says("done", cost=0.02))
 
     async def main():
-        model = hosted(service, session=0.05)
+        model = hosted(service, session=0.04)
         assert isinstance(model, PerSession)
         first, second = model.for_session(), model.for_session()
         await whole(first)
@@ -154,7 +154,7 @@ def test_each_session_has_its_own_limit_and_all_share_the_day():
 
     refused, today = run_virtual(main())
     assert "session" in refused.tell
-    assert today == pytest.approx(0.06)
+    assert today == pytest.approx(0.04)
 
 
 @pytest.mark.parametrize(
@@ -169,8 +169,9 @@ def test_each_session_has_its_own_limit_and_all_share_the_day():
         (429, {"retry-after": "7"}, True, "too much"),
         (429, {"retry-after": "3600"}, False, "in a minute"),
         (400, {}, True, ""),
-        (500, {}, True, ""),
-        (502, {}, True, ""),
+        (408, {}, True, "not answering"),
+        (500, {}, True, "not answering"),
+        (502, {}, True, "not answering"),
         (503, {}, True, "too much"),
         (529, {}, True, "too much"),
         (302, {"location": "https://elsewhere.example/"}, True, ""),
@@ -343,12 +344,76 @@ def test_a_new_copy_of_the_server_knows_what_was_spent_before():
     assert (service.asked, spent) == ([], 4.999)
 
 
-@pytest.mark.parametrize(("limit", "told"), [(None, True), (5, False)])
-def test_a_key_without_a_limit_is_told_to_the_operator(limit, told, caplog):
+NO_LIMITS = pytest.mark.parametrize(("limit", "reset"), [(None, None), (5, "daily"), (5, "monthly")])
+
+
+@NO_LIMITS
+def test_without_a_count_that_lasts_a_key_needs_a_limit_that_lasts(limit, reset):
+    """A container forgets what it has spent. Nobody can read its log, so the person is told."""
+    service = MadeUpService(then="done")
+    service.limit, service.limit_reset = limit, reset
+
+    async def main():
+        model = hosted(service)
+        await model.check()  # the server starts, or else nobody could be told
+        refused = await failure(model)
+        asked = len(service.asked)
+        service.limit, service.limit_reset = 5, None
+        return refused, asked, await whole(model)  # without a new start
+
+    refused, asked, (text, _) = run_virtual(main())
+    assert not refused.again
+    assert "credit limit that never resets" in refused.tell
+    assert (asked, text) == (0, "done")
+
+
+def test_a_limit_that_is_taken_away_later_is_noticed():
+    service = MadeUpService(then="done")
+
+    async def main():
+        model = hosted(service)
+        await whole(model)
+        service.limit = None
+        await asyncio.sleep(3)
+        model.service._looked = -1e9  # an hour later
+        await whole(model)
+        await asyncio.sleep(1)
+        return await failure(model)
+
+    assert "credit limit" in run_virtual(main()).tell
+
+
+@NO_LIMITS
+def test_with_a_count_that_lasts_the_operator_is_told(limit, reset, caplog):
     service = MadeUpService()
-    service.limit = limit
-    run_virtual(hosted(service).check())
-    assert ("the key has no limit" in caplog.text) is told
+    service.limit, service.limit_reset = limit, reset
+    model = HostedModel(Service(URL, KEY, RULES, transport=Inside(service)), Spending(Limits(1, 1)))
+
+    async def main():
+        await model.check()
+        return await whole(model)
+
+    assert run_virtual(main())[0] == "wait"
+    assert "limit" in caplog.text
+    assert "never resets" in caplog.text
+    assert "daily" not in caplog.text
+
+
+def test_a_service_that_does_not_say_what_was_spent_is_not_asked():
+    service = MadeUpService(then="done")
+    service.says_spent = False
+
+    async def main():
+        model = hosted(service)
+        refused = await failure(model)
+        service.says_spent = True
+        return refused, await whole(model)
+
+    refused, (text, _) = run_virtual(main())
+    assert refused.again
+    assert "cannot count" in refused.tell
+    assert text == "done"
+    assert len(service.asked) == 1
 
 
 def test_no_word_no_picture_and_no_key_gets_into_the_log(caplog):
@@ -444,3 +509,180 @@ def test_a_model_that_only_thinks_is_given_up_before_the_session_does():
     failed, took = run_virtual(main())
     assert "too slow" in str(failed)
     assert 34 < took < 40
+
+
+async def settled(service, talk=TALK, **limits):
+    """What one question costs in the books, once everything about it is known, and what was set aside."""
+    model = hosted(service, **limits)
+    pieces = model.stream(talk, max_tokens=100)
+    await anext(pieces)
+    held = model.account.spent
+    async for _ in pieces:
+        pass
+    await asyncio.sleep(300)
+    return held, model.account.spent
+
+
+@pytest.mark.parametrize("cost", [0.0, 1e-9])
+def test_a_cost_far_below_the_price_is_not_believed(cost):
+    """Else no limit would ever be reached. What it says it has read and written counts at its price."""
+    held, spent = run_virtual(settled(MadeUpService([Says("done", cost=cost, read=6000)])))
+    assert spent == pytest.approx(6000 * 1e-6 + 10 * 4e-6)
+    assert spent < held
+
+
+def test_a_model_that_is_free_costs_nothing():
+    service = MadeUpService([Says("done", cost=0.0)], prices={"prompt": "0", "completion": "0"})
+    assert run_virtual(settled(service)) == (0, 0)
+
+
+def test_a_cost_that_is_named_before_the_end_is_not_the_whole_one():
+    """The session leaves early, and the service is asked later."""
+    service = MadeUpService([Says("x" * 40_000, early=0.0001, cost=0.004)])
+
+    async def main():
+        model = hosted(service)
+        pieces = model.stream(TALK, max_tokens=100)
+        await anext(pieces)
+        await pieces.aclose()
+        await asyncio.sleep(100)
+        return model.account.spent
+
+    assert run_virtual(main()) == pytest.approx(0.004)
+    assert "/generation" in service.looked
+
+
+def test_and_if_nobody_can_say_it_later_the_most_counts():
+    service = MadeUpService([Says("click it now", early=0.0001, breaks_after=2, known_later=False)])
+
+    async def main():
+        model = hosted(service)
+        await failure(model)
+        held = model.account.spent
+        await asyncio.sleep(300)
+        return held, model.account.spent
+
+    held, spent = run_virtual(main())
+    assert spent == held > 0.001
+
+
+@pytest.mark.parametrize("counts", [True, False], ids=["after the usage", "before the usage"])
+def test_a_whole_answer_is_kept_if_the_connection_breaks_at_its_end(counts):
+    service = MadeUpService([Says("click 1 2", cost=0.002, breaks_at_end=True, counts=counts)])
+
+    async def main():
+        model = hosted(service)
+        answer = await whole(model)
+        await asyncio.sleep(100)
+        return answer, model.account.spent
+
+    (text, end), spent = run_virtual(main())
+    assert text == "click 1 2"
+    assert end.complete
+    assert spent == pytest.approx(0.002)
+
+
+def test_a_question_that_took_more_than_expected_is_booked_and_the_next_one_expects_more():
+    """How many tokens a model counts for a picture is only assumed. Nobody is locked out because of that."""
+    service = MadeUpService(then=Says("done", read=50_000, cost=0.06))
+
+    async def main():
+        model = hosted(service)
+        before = (await model.service.offer()).most(Size.of(TALK), 0, model.service.reads)
+        first = await whole(model)
+        await asyncio.sleep(0)
+        spent = model.account.spent
+        after = (await model.service.offer()).most(Size.of(TALK), 0, model.service.reads)
+        return first[0], spent, before, after, (await whole(model.for_session()))[0]
+
+    first, spent, before, after, second = run_virtual(main())
+    assert (first, second) == ("done", "done")
+    assert spent == pytest.approx(0.06)
+    assert before < 0.01
+    assert 0.05 < after < 0.07
+
+
+def test_a_true_cost_that_breaks_a_limit_ends_only_what_that_limit_is_for():
+    service = MadeUpService([Says("done", cost=0.5)], then="done")
+
+    async def main():
+        model = hosted(service, session=0.3)
+        first = model.for_session()
+        await whole(first)
+        await asyncio.sleep(0)
+        return await failure(first), await whole(model.for_session())
+
+    refused, (text, _) = run_virtual(main())
+    assert "this session" in refused.tell
+    assert text == "done"
+
+
+def test_a_number_that_makes_no_sense_does_not_lock_anybody_out():
+    service = MadeUpService([Says("done", read=900_000_000)], then="done")
+
+    async def main():
+        model = hosted(service)
+        await whole(model)
+        await asyncio.sleep(0)
+        return await whole(model)
+
+    assert run_virtual(main())[0] == "done"
+
+
+FAILURES = [Refuses(408), Refuses(500), Refuses(502), Says("", cost=0.0), Says("x", fails_after=0, cost=0.0),
+            Says("x", first=60, known_later=False)]  # fmt: skip
+
+
+@pytest.mark.parametrize("failed", FAILURES, ids=["408", "500", "502", "empty", "error", "silent"])
+def test_a_long_outage_uses_up_no_limit(failed):
+    service = MadeUpService([failed] * 100, then="done")
+
+    async def main():
+        model = hosted(service, day=0.2, session=0.1)
+        for _ in range(100):
+            await failure(model)
+        return model.account.spent, model.spending.today, await whole(model)
+
+    spent, today, (text, _) = run_virtual(main())
+    assert spent <= 0.0101
+    assert today <= 0.0101
+    assert text == "done"
+
+
+def test_an_error_that_did_cost_something_counts_once_that_is_known():
+    service = MadeUpService([Refuses(502, cost=0.02)])
+
+    async def main():
+        model = hosted(service)
+        await failure(model)
+        await asyncio.sleep(0)
+        at_once = model.account.spent
+        await asyncio.sleep(60)
+        return at_once, model.account.spent
+
+    at_once, later = run_virtual(main())
+    assert at_once < 0.001
+    assert later == pytest.approx(0.02)
+
+
+def test_costs_that_are_not_known_yet_are_no_limit_that_is_used_up():
+    """Answers that broke off count in full, until the service can say again what they did cost."""
+    service = MadeUpService([Says("click it now", breaks_after=2, cost=0.0001)] * 3, then="done")
+    service.counting = False
+
+    async def main():
+        model = hosted(service, day=0.08, session=0.06)
+        for _ in range(2):
+            assert (await failure(model)).again
+            await asyncio.sleep(0)
+        refused = await failure(model)
+        await asyncio.sleep(3600)  # a long outage
+        service.counting = True
+        await asyncio.sleep(3600)
+        return refused, model.account.spent, len(service.asked)
+
+    refused, spent, asked = run_virtual(main())
+    assert "not answering" in refused.tell
+    assert "limit" not in refused.tell
+    assert spent == pytest.approx(0.0002)
+    assert asked == 2

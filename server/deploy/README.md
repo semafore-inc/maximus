@@ -36,26 +36,40 @@ python3 server/deploy/release.py --service openrouter --usd-per-day 5 --usd-per-
 The key is a secret of the platform with the name `model-key`. It is never in the image, in `app.json` or in a log. For the
 first deployment, `release.py` says how to add it. Leave out `--service` to go back to a GPU. Before you use this shape:
 
-- **Give it a key of its own, with a limit at the service.** The limits here count for each copy and start again with a new
-  one, because no folder of a copy lasts. During a deployment, there are two copies for a while.
+- **Give it a key of its own, with a credit limit at the service that never resets.** That one holds whatever happens.
+  Without it, the server asks the model nothing, and says so in the app. The limit for a day also holds for a new copy,
+  because it asks the service what the key has spent today. The limit for a session begins again with each session. Nothing
+  here holds over several days, because no folder of a copy lasts. If you also ask the model elsewhere, the limits of all keys
+  add up. So with a budget of 100 USD you could give 70 to this key and 25 to the one for
+  [tries on your own computer](../SELF_HOSTING.md#a-hosted-model). The rest is for questions that are open when a limit is
+  reached.
+- **One copy at most.** `release.py` refuses `--most 2` here. Copies hear only once an hour what the others have spent, so
+  together they can pass the limit for a day. During a deployment, there are two for a while.
+- **An empty copy stays for 15 minutes** (`idle_after_s`), and then its machine goes. With `--warm 0`, the default here, whoever comes after that
+  waits a minute or two for a new one. The app says that the server is starting.
+- **Sessions do not need a restart in between** (`recycle` is `reuse`). What a session holds is only in memory. After a
+  lost connection it stays there for two minutes, so that the same device can go on with its task, and then it goes. A restart
+  in between would lose that task and make the next session wait.
 - **Read [what goes to the service](PRIVACY.md#with-a-hosted-model).**
 - **The log cannot be read there.** While a copy holds a secret, Semafore keeps back all of its output. To see speeds and
   costs, run the server somewhere else.
 
-The image holds no key and no weights, so it can be public. If the platform cannot read a private one, the workflow
-[`server-image`](../../.github/workflows/server-image.yml) can put it on GitHub's public registry. **It has never published
-anything, and does not until an owner of the repository has done all of this once:**
+The image holds no key and no weights, so it can be public. The workflow
+[`server-image`](../../.github/workflows/server-image.yml) puts it on GitHub's registry, as `ghcr.io/OWNER/REPOSITORY-server` with
+the commit as its tag and label. It publishes only when somebody starts it by hand, on `main`:
 
-1. Make the environment `server-image` in the settings of the repository, with yourself as a required reviewer and only
-   the branch `main`.
-2. Set the variable `SERVER_IMAGE_IS_PUBLIC` to `yes` in that repository.
-3. Start the workflow by hand on `main`, and write `publish` in its field. Without that word, it only builds and checks.
-4. A new package is private. Make it public on its page at GitHub. This cannot be undone.
+1. Once, set the variable `SERVER_IMAGE_IS_PUBLIC` to `yes`: `gh variable set SERVER_IMAGE_IS_PUBLIC --body yes`.
+2. Start it: `gh workflow run server-image.yml --ref main -f confirm=publish`. Without that word, it only builds and checks.
+3. Once, make the package public on its page at GitHub, because a new one is private. This cannot be undone.
 
-The run then shows the name with its digest. `sema-app image publish --image NAME@sha256:... --proof-out
+**Nobody else has to agree.** Everybody who may start workflows in the repository can publish. GitHub makes the environment
+`server-image` by itself, without a reviewer. To have one, add yourself as a required reviewer in the settings of the repository.
+
+Before that, [`check-image.sh`](check-image.sh) looks for keys, weights and personal folders in it, and compares each file of ours
+with the commit. The run then shows the name with its digest. `sema-app image publish --image NAME@sha256:... --proof-out
 image-proof.json` makes the proof that the first deployment needs.
 
-The deployment waits until a copy is ready. With `--warm 1`, the default, that copy and its GPU stay until you delete
+The deployment waits until a copy is ready. With `--warm 1`, the default with a GPU, that copy and its GPU stay until you delete
 the app or deploy again with `--warm 0`. After that, a GPU is rented only from the first session until a while after the
 last, and the first person waits for a cold start. `--model` takes another file of `models/`, and `--places` sets how
 many sessions share the GPU. `sema-app app delete` ends everything.
@@ -64,8 +78,6 @@ It needs a `sema-app` that knows `load`, `startup` and `observe` in `app.json`, 
 does not.
 
 People can connect once the [sign-in service](SIGN_IN.md#running-the-service) runs too. It cannot run on Semafore.
-**For yourself alone, you can do without it:** the Mac app then opens the sessions with [a key of its own](../../mac/README.md#your-own-app-at-semafore).
-When a second person joins, start the sign-in service and revoke that key.
 
 ## Host it yourself
 

@@ -2,14 +2,18 @@ name: server-image
 
 # The image of the server without a GPU: built and checked. It holds no key and no weights.
 #
-# It is published only by hand, on main, by somebody who writes "publish", after an owner has allowed it for this
-# repository. server/deploy/README.md says how. Everything else here only builds.
+# It is published only by hand, on main, by somebody who writes "publish", once the variable SERVER_IMAGE_IS_PUBLIC allows
+# it for this repository. server/deploy/README.md says how. For pushes and pull requests, it only builds and checks.
 
 on:
   push:
-    paths: [server/deploy/Dockerfile, server/deploy/requirements.lock, .github/workflows/server-image.yml]
+    paths: &parts
+      - server/deploy/Dockerfile
+      - server/deploy/requirements.lock
+      - server/deploy/check-image.sh
+      - .github/workflows/server-image.yml
   pull_request:
-    paths: [server/deploy/Dockerfile, server/deploy/requirements.lock, .github/workflows/server-image.yml]
+    paths: *parts
   workflow_dispatch:
     inputs:
       confirm:
