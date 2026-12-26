@@ -148,6 +148,50 @@ import Testing
         #expect(desk.core.answers == [true])
     }
 
+    /// The person writes to Maximus, and the question comes in the middle of it. They take their words back and press Return.
+    @Test func aQuestionThatComesWhileSomeoneTypesGetsNoYesFromIt() throws {
+        let desk = Desk()
+        let bar = Bar(desk.model)
+        try bar.type("not")
+        desk.ask("d1")
+        for _ in 0..<5 {
+            desk.clock.advance(by: 150)
+            try bar.type("x")
+        }
+        try bar.empty()
+        #expect(desk.model.fieldText.isEmpty && desk.model.session.approval != nil)
+        desk.clock.advance(by: Session.settleMs - 50)
+        bar.pressReturn()
+        #expect(desk.core.answers.isEmpty, "the card was there for a second, but the person was typing")
+        desk.settle()
+        bar.pressReturn()
+        #expect(desk.core.answers == [true])
+    }
+
+    /// The Mac was busy, and the key was pressed before the question could be read.
+    @Test func aKeyFromBeforeIsNoYes() throws {
+        let desk = Desk()
+        desk.ask("d1")
+        let bar = Bar(desk.model)
+        try bar.focus()
+        desk.clock.advance(by: Session.settleMs + 100)
+        bar.pressReturn(secondsAgo: 0.3)
+        #expect(desk.core.answers.isEmpty)
+        bar.pressReturn()
+        #expect(desk.core.answers == [true])
+    }
+
+    /// Return confirms a character that is put together from several keys, as in Japanese.
+    @Test func returnForACharacterThatIsNotFinishedIsNoYes() throws {
+        let desk = Desk()
+        desk.ask("d1")
+        let bar = Bar(desk.model)
+        try bar.compose("に")
+        desk.settle()
+        bar.pressReturn()
+        #expect(desk.core.answers.isEmpty)
+    }
+
     /// The shortcut of the Yes button takes Return before the field does.
     @Test func aHeldReturnOnTheShortcutOfYesIsNoYes() throws {
         let desk = Desk()
@@ -202,15 +246,30 @@ import Testing
         }
 
         /// As macOS does it: first to the buttons, and then to whatever has the keyboard.
-        func pressReturn(isHeld: Bool = false) {
-            if !pressShortcut(isHeld: isHeld) { window.firstResponder?.keyDown(with: model.currentEvent()!) }
+        func empty() throws {
+            let text = try #require(window.firstResponder as? NSTextView)
+            text.selectAll(nil)
+            text.insertText("", replacementRange: NSRange(location: NSNotFound, length: 0))
+            settle()
+        }
+
+        /// Characters that are still underlined, because they are not confirmed.
+        func compose(_ words: String) throws {
+            try focus()
+            let text = try #require(window.firstResponder as? NSTextView)
+            text.setMarkedText(words, selectedRange: NSRange(location: words.utf16.count, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            settle()
+        }
+
+        func pressReturn(isHeld: Bool = false, secondsAgo: TimeInterval = 0) {
+            if !pressShortcut(isHeld: isHeld, secondsAgo: secondsAgo) { window.firstResponder?.keyDown(with: model.currentEvent()!) }
             settle()
         }
 
         /// Whether a button took it.
-        func pressShortcut(isHeld: Bool) -> Bool {
+        func pressShortcut(isHeld: Bool, secondsAgo: TimeInterval = 0) -> Bool {
             let event = NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime - secondsAgo, windowNumber: window.windowNumber, context: nil,
                 characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: isHeld, keyCode: 36)!
             model.currentEvent = { event }
             defer { settle() }

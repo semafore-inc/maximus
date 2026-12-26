@@ -44,7 +44,12 @@ public struct LiveWish: Sendable {
     public private(set) var live: LiveComputer
     public private(set) var session: Session
     public var isMinimised = false
-    public var fieldText = "" { didSet { if oldValue.isEmpty, !fieldText.isEmpty { session.getReady() } } }
+    public var fieldText = "" {
+        didSet {
+            if oldValue.isEmpty, !fieldText.isEmpty { session.getReady() }
+            if oldValue != fieldText { session.personTyped() }
+        }
+    }
     /// Goes up when the field should take the keyboard.
     public private(set) var fieldRequests = 0
     /// Goes up when the approval card should take the keyboard.
@@ -401,13 +406,19 @@ public struct LiveWish: Sendable {
 
     /// Takes a yes from the card, but not from a key that is held down.
     func answer(_ approval: Approval, yes: Bool) {
-        if !yes || !isKeyHeld { session.answer(approval, yes: yes) }
+        if !yes || !isKeyHeld { session.answer(approval, yes: yes, msAgo: eventAgeMs) }
+    }
+
+    /// How long the key or the button waited until the app got to it.
+    private var eventAgeMs: UInt64 {
+        guard let event = currentEvent(), event.timestamp > 0 else { return 0 }
+        return UInt64(max(0, ProcessInfo.processInfo.systemUptime - event.timestamp) * 1000)
     }
 
     public func submitField() {
         let text = fieldText
         // Return in the empty field.
-        if text.isEmpty, let approval = session.approval { return session.answer(approval, yes: true) }
+        if text.isEmpty, let approval = session.approval { return answer(approval, yes: true) }
         lookAtPermissions()
         // Before anything leaves. The words stay in the field, so that they can be sent once it is put right.
         if Session.isForServer(text), let missing = lack() { return say(missing) }

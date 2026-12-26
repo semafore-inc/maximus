@@ -192,6 +192,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// How often it asked since it had nothing to do.
     @ObservationIgnored private var questions = 0
     @ObservationIgnored private var settling = 0
+    /// When the question came, or when the person last wrote something since then.
+    @ObservationIgnored private var waitsSince: UInt64 = 0
     /// Nobody reads a card and answers it sooner. A press that comes earlier was meant for what was there before.
     public static let settleMs: UInt64 = 400
     /// Called with the points that the next step needs, and the display, before anything is read there. Nothing in the way of
@@ -359,8 +361,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     /// Only the approval card calls this, for the person's own press.
-    public func answer(_ approval: Approval, yes: Bool) {
-        guard self.approval == approval, canSayYes || !yes else { return }
+    /// - Parameter msAgo: how long ago the key or the button went down. If the Mac was busy, that can be before the question.
+    public func answer(_ approval: Approval, yes: Bool, msAgo: UInt64 = 0) {
+        guard self.approval == approval, !yes || (canSayYes && clock.nowMs >= waitsSince + Self.settleMs + msAgo) else { return }
         // Without the question, because that can hold a message and a name.
         note(yes ? "You said yes" : "You said no")
         saidYes = yes ? asked?.id : nil
@@ -1059,9 +1062,15 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         if !goesOn { waitForYes() }
     }
 
+    /// Someone who writes in the bar while a question is there, or comes, is not answering it.
+    public func personTyped() {
+        if approval != nil { waitForYes() }
+    }
+
     /// A press that comes right now was meant for something else.
     private func waitForYes() {
         canSayYes = false
+        waitsSince = clock.nowMs
         settling += 1
         let turn = settling
         clock.at(clock.nowMs + Self.settleMs) { [weak self] in
