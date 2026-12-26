@@ -227,5 +227,5 @@ CHATS = Program(
         "drafts": {}, "mode": None, "kept": Box(), "menu": None, "focus": None, "calls": (),
         "boxes": {"message": Box(), "find": Box()}, "starred": frozenset(),
     },
-    _view, _use, _press, _facts,
+    _view, _use, _press, _facts, also=("chat", "messages", "messenger", "message"),
 )  # fmt: skip

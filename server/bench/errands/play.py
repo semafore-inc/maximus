@@ -208,7 +208,7 @@ async def _settle(mac: PersonsMac, session: LiveSession) -> bool:
     while loop.time() < limit:
         await asyncio.sleep(0.05)
         idle = session.task is None or session.task.state == "asking"
-        quiet = quiet + 0.05 if idle and not mac.waits else 0.0
+        quiet = quiet + 0.05 if idle and not (mac.waits or mac.talks) else 0.0
         if quiet >= QUIET_S + ACT_S + SHOW_S:
             return True
     return False

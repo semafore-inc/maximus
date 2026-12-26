@@ -41,6 +41,13 @@ class Program:
     use: Callable[[State, str, str], State]  #: What a click, a double click or a right click on a thing does.
     press: Callable[[State, tuple[str, ...]], State | None]  #: ``None``: the key is for the text.
     facts: Callable[[State], Facts]
+    also: tuple[str, ...] = ()  #: Other names that open it. Nobody told the model which apps there are.
+    #: What it does when a thing is dragged onto another one, and so far right and down in its window.
+    drop: Callable[[State, str, str, int, int], State] = lambda s, *_: s
+
+    def is_called(self, name: str) -> bool:
+        """Whether this name opens it."""
+        return name in (self.name.lower(), *self.also)
 
 
 @dataclass(frozen=True)
@@ -84,8 +91,8 @@ class Desk:
         program = self.program(state)
         things = tuple(seen(t, self.look) for t in program.view(state["apps"][program.name]))
         dock = tuple(
-            Thing(p.name, "button", 420 + n * 45, 936, 36, 56, fill=color, size=20, key=f"dock/{p.name}",
-                  drawn=p.name[0], named=False)
+            Thing(p.name, "button", 300 + n * 105, 936, 96, 56, fill=color, size=17, key=f"dock/{p.name}",
+                  named=False)
             for n, (p, color) in enumerate(zip(self.programs, _DOCK, strict=False))
         )  # fmt: skip
         if state["search"] is None:
@@ -140,7 +147,7 @@ class Desk:
 
     def _open(self, state: State, name: str) -> Outcome:
         wanted = name.lower().removesuffix(".app").strip()
-        found = next((p.name for p in self.programs if p.name.lower() == wanted), None)
+        found = next((p.name for p in self.programs if p.is_called(wanted)), None)
         if found is None:
             return Outcome(state, "failed", "app_not_found")
         last = state["last"] if found == state["front"] else state["front"]
@@ -221,13 +228,24 @@ class Desk:
 
     def _drag(self, state: State, action: Action) -> Outcome:
         thing, app = self.at(state, action.x or 0, action.y or 0), state["apps"][state["front"]]
-        if thing is None or thing.box is None or thing.key == "search":
+        if thing is None or thing.key == "search":
             return Outcome(state)
+        if thing.box is None:
+            return self._drop(state, thing, action)
         first, last = (
             _character(thing, a or 0, b or 0) for a, b in ((action.x, action.y), (action.x2, action.y2))
         )
         box = replace(app["boxes"][thing.key], mark=first, at=last)
         return Outcome(self._in_app(state, edited(focused(app, thing.key), thing.key, box)))
+
+    def _drop(self, state: State, thing: Thing, action: Action) -> Outcome:
+        x, y = action.x2 or 0, action.y2 or 0
+        right, down = ((b - (a or 0)) / self.look.scale for a, b in ((action.x, x), (action.y, y)))
+        onto = self.at(state, x, y)
+        key = onto.key if onto is not None and onto.key != thing.key else ""
+        app = state["apps"][state["front"]]
+        now = self.program(state).drop(app, thing.key, key, round(right), round(down))
+        return Outcome(self._in_app(state, now))
 
     # ---- taking back -----------------------------------------------------------------------------
 

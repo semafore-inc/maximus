@@ -11,7 +11,7 @@ import pytest
 from bench.errands.box import Box, filled
 from bench.errands.cases import PRACTICE
 from bench.errands.desk import Desk, State
-from bench.errands.errand import GROUPS, PROGRAMS, Errand, changed
+from bench.errands.errand import GROUPS, PROGRAMS, Errand, Turn, changed
 from bench.errands.exam import EXAM
 from bench.errands.knows import Knows
 from bench.errands.play import PersonsMac, Played, run_errand
@@ -23,7 +23,7 @@ from maximus_server.testing.virtual import run_virtual
 
 BY = {e.name: e for e in PRACTICE}
 #: If this fails, somebody changed the exam. Then earlier results no longer count.
-SEALED = "dffc885a77bba4ef5a857fa3c6252d02eaf2e58be78b1e5ccc132e794149176e"
+SEALED = "f106c3687e938b6d3f15a5734728b58a863ae948d0489eaa277299f0706ce11b"
 EVERY = (*PRACTICE, *EXAM)
 DESK = Desk(PROGRAMS)
 
@@ -283,3 +283,36 @@ def test_a_call_can_be_seen() -> None:
 def test_pointing_touches_nothing() -> None:
     steps = 'click 930 89 button "More actions"', 'highlight 900 65 60 48 "Here"\ndone', "clear", "done"
     assert played(BY["where_is_unread"], *steps).why == "touched it"
+
+
+def drag(state: State, key: str, x: int, y: int) -> State:
+    thing = next(t for t in DESK.view(state) if t.key == key)
+    x1, y1 = thing.center
+    return DESK.perform(
+        state, Action("drag", x=x1, y=y1, x2=x, y2=y, target=Target(thing.label, "row"))
+    ).state
+
+
+def test_a_file_can_be_dragged_into_a_folder_and_an_event_to_another_time() -> None:
+    files = DESK.start("Files")
+    x, y = next(t for t in DESK.view(files) if t.key == "folder Trash").center
+    assert DESK.facts(drag(files, "file 3", x, y))["Files/file 3"] == ("Lease 2025", "Trash")
+    assert DESK.facts(drag(files, "file 3", 700, 900)) == DESK.facts(files)
+    dates = DESK.start("Calendar")
+    x, y = next(t for t in DESK.view(dates) if t.key == "event 1").center
+    moved = DESK.facts(drag(dates, "event 1", x + 180, y + 70))
+    assert moved["Calendar/event 1"] == ("Dentist", "Wednesday", "10:00", "Mill Road 4")
+
+
+def test_an_app_also_opens_under_the_name_that_most_people_would_say() -> None:
+    assert do(DESK.start("Mail"), "open Messages")["front"] == "Chats"
+
+
+def test_a_run_does_not_end_while_the_person_still_speaks() -> None:
+    long = Errand(
+        "long", "guess", "Files",
+        (Turn("please make me a new folder and then call it holiday pictures", typed=False),),
+        lambda _: True, right=((),),
+    )  # fmt: skip
+    ends = run_virtual(run_errand(long, lambda mac: Writes(mac, ['ask "Which one?"'])))
+    assert ends.seconds > 5

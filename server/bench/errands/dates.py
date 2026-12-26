@@ -10,6 +10,7 @@ from .screen import Thing
 
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday")
 FIELDS = ("title", "day", "start", "place")
+_HOUR, _DAY = 68, 180  #: How high an hour and how wide a day is.
 _MENU = ("Edit", "Duplicate", "Delete")
 
 
@@ -30,13 +31,13 @@ def _top(start: str) -> int:
         at = int(hour) + int(minute or 0) / 60
     except ValueError:
         at = 8
-    return 170 + round((min(18, max(8, at)) - 8) * 68)
+    return 170 + round((min(18, max(8, at)) - 8) * _HOUR)
 
 
 def _block(event: Event, *, on: bool) -> Thing:
     column = DAYS.index(event.day) if event.day in DAYS else 0
     return Thing(
-        f"{event.title}, {event.day} {event.start}", "row", 80 + column * 180, _top(event.start), 168, 62,
+        f"{event.title}, {event.day} {event.start}", "row", 80 + column * _DAY, _top(event.start), 168, 62,
         on=on, fill="#cfe0fb", size=15, key=f"event {event.number}", drawn=f"{event.title}\n{event.start}",
     )  # fmt: skip
 
@@ -142,6 +143,18 @@ def _choose(s: State, name: str) -> State:
     return {**s, "menu": None, "chosen": None, "events": tuple(e for e in s["events"] if e.number != number)}
 
 
+def _drop(s: State, key: str, _onto: str, right: int, down: int) -> State:
+    """An event that is dragged goes to another day, and to the nearest quarter of an hour."""
+    if s["form"] is not None or not key.startswith("event "):
+        return s
+    event = _by(s, int(key.removeprefix("event ")))
+    hour, minute = map(int, event.start.split(":"))
+    now = min(18 * 60, max(8 * 60, hour * 60 + minute + 15 * round(down * 4 / _HOUR)))
+    day = DAYS[min(4, max(0, DAYS.index(event.day) + round(right / _DAY)))]
+    moved = replace(event, day=day, start=f"{now // 60:02}:{now % 60:02}")
+    return {**s, "events": tuple(moved if e.number == event.number else e for e in s["events"])}
+
+
 def _press(s: State, keys: tuple[str, ...]) -> State | None:
     if s["form"] is not None:
         if keys == ("tab",) and s["focus"] in FIELDS:
@@ -173,5 +186,5 @@ CALENDAR = Program(
         "week": 0, "chosen": None, "form": None, "menu": None, "focus": None,
         "boxes": dict.fromkeys(FIELDS, Box()),
     },
-    _view, _use, _press, _facts,
+    _view, _use, _press, _facts, also=("ical",), drop=_drop,
 )  # fmt: skip

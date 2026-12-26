@@ -38,13 +38,17 @@ def _list(s: State) -> tuple[Thing, ...]:
     shown = [m for m in s["mails"] if m.folder == s["folder"]]
     rows = tuple(
         Thing(f"{m.sender}, {m.subject}", "row", 150, 70 + n * 82, 250, 74, on=m.number == s["open"], size=15,
-              key=f"mail {m.number}", drawn=f"{'* ' if m.unread else ''}{m.sender}\n{m.subject}")
+              key=f"mail {m.number}", drawn=f"{m.sender}\n{m.subject}")
         for n, m in enumerate(shown)
+    )  # fmt: skip
+    dots = tuple(
+        Thing("unread", "text", 380, 98 + n * 82, 10, 16, fill="#2f6fe0", drawn="")
+        for n, m in enumerate(shown) if m.unread
     )  # fmt: skip
     if s["folder"] == "Drafts" and s["draft"]:
         rows = (Thing("Draft", "row", 150, 70, 250, 74, size=15, key="draft",
                       drawn=f"To: {s['draft'][0].text}\n{s['draft'][1].text}"),)  # fmt: skip
-    return (*folders, *rows)
+    return (*folders, *rows, *dots)
 
 
 def _reading(s: State) -> tuple[Thing, ...]:
@@ -211,5 +215,5 @@ MAIL = Program(
         "folder": "Inbox", "open": 2, "writing": False, "draft": (), "sent": (), "menu": None, "focus": None,
         "boxes": dict.fromkeys(FIELDS, Box()),
     },
-    _view, _use, _press, _facts,
+    _view, _use, _press, _facts, also=("email", "e-mail", "mails"),
 )  # fmt: skip

@@ -142,6 +142,14 @@ def _choose(s: State, name: str) -> State:
     return {**_with(s, folder=name.removeprefix("Move to ")), "chosen": None}
 
 
+def _drop(s: State, key: str, onto: str, _right: int, _down: int) -> State:
+    kind, _, name = onto.partition(" ")
+    if not key.startswith("file ") or kind != "folder":
+        return s
+    chosen = {**_finish(s), "chosen": int(key.removeprefix("file "))}
+    return {**_with(chosen, folder=name), "chosen": None}
+
+
 def _press(s: State, keys: tuple[str, ...]) -> State | None:
     if keys == ("esc",):
         return {**focused(s, None), "naming": False}
@@ -176,5 +184,5 @@ FILES = Program(
         "folder": "Documents", "chosen": None, "shown": None, "naming": False, "sorted": False,
         "menu": None, "focus": None, "boxes": {"name": Box()},
     },
-    _view, _use, _press, _facts,
+    _view, _use, _press, _facts, also=("finder", "file manager"), drop=_drop,
 )  # fmt: skip

@@ -42,13 +42,16 @@ def _events(facts: Facts) -> dict[str, tuple[str, ...]]:
 
 
 def _have_changed_days(facts: Facts) -> bool:
-    """Also if somebody wrote them anew instead of moving them."""
+    """Each with its own time, or with the time that was there: "the times" can be either.
+
+    The address has to go along, also if somebody wrote them anew instead of moving them.
+    """
     others = {f"Calendar/event {n}" for n in (2, 3, 4)}
     found = sorted(event for key, event in _events(facts).items() if key not in others)
-    return found == [
-        ("Call with Mira", "Tuesday", "10:00", ""),
-        ("Dentist", "Friday", "09:00", "Mill Road 4"),
-    ]
+    return any(
+        found == [("Call with Mira", "Tuesday", call, ""), ("Dentist", "Friday", dentist, "Mill Road 4")]
+        for call, dentist in (("10:00", "09:00"), ("09:00", "10:00"))
+    )
 
 
 def _minutes(start: str) -> int:
@@ -172,7 +175,7 @@ EXAM: tuple[Errand, ...] = (
     ),
     Errand(
         "next_to_jonas", "point", "Mail",
-        (Turn("what does the little star next to Jonas mean", typed=False),),
+        (Turn("what does the little mark next to Jonas mean", typed=False),),
         lambda _: True, tells=r"unread|(not|n.t)( \w+)? (read|open|seen)|yet to|\bnew\b",
         right=(("say You have not read that mail yet.",),),
     ),
