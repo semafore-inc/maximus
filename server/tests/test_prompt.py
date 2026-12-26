@@ -20,6 +20,12 @@ def test_it_names_no_app():
     assert not re.search(APPS, ACTION_PROMPT, re.IGNORECASE)
 
 
+def test_its_rules_are_for_every_kind_of_task():
+    """Messages are one case of many. A rule about them alone says nothing for a form, a file or a payment."""
+    rules = ACTION_PROMPT.split("\nRules:\n")[1].split("\nExample.")[0]
+    assert not re.search(r"\b(messages?|e?mails?|chats?|posts?)\b", rules, re.IGNORECASE)
+
+
 def test_it_stays_short():
     """Every question carries it. This is about 1,600 tokens."""
     assert len(ACTION_PROMPT) < 6500
