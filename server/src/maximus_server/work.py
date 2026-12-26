@@ -18,7 +18,7 @@ from .rules import may_limit, needs_finished_speech
 from .runtime import Publish
 from .seeing import Frame
 from .state import Turn
-from .tasks import Step, describe, ends_with, moves_on, same_place
+from .tasks import Step, describe, ends_with, leaves, same_place
 from .tidying import Tidier
 from .trying import AIMS, but_first
 
@@ -215,11 +215,11 @@ class Worker(Tidier):
     def _is_next(action: m.Action, before: m.Action) -> bool:
         """Whether a step that was in the same answer already is a new one because of the step ``before`` it.
 
-        A click is, after anything else. A text is after a key such as Tab, as in the cells of a table. Return
+        A click is, after anything else. A text is after a key that has left the field, as in a table. Return
         may have sent the text, so it does not count here.
         """
         if action.kind == "type":
-            return before.keys is not None and moves_on(before)
+            return leaves(before, action)
         return action.kind == "click" and not same_place(action, before)
 
     def _pause(self, question: str, publish: Publish) -> None:
