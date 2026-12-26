@@ -35,5 +35,10 @@ jobs:
       # Only here: it needs a Mac that nobody uses, see the test.
       - name: Test how macOS keeps a key
         run: python3 scripts/tests/test_own_key.py
+      # Only here and alone: it shows a made-up window and drawings around its controls.
+      - name: Test marks on a real window
+        run: swift test --skip-build --filter RealMarkTests
+        env:
+          MAXIMUS_REAL_MARKS: "1"
       - name: Make the app, unsigned
         run: scripts/make-app.sh

@@ -60,8 +60,10 @@ final class Flipped: NSView { override var isFlipped: Bool { true } }
         case "where":
             let top = NSScreen.screens[0].frame.maxY
             for button in buttons {
-                let shown = button.convert(button.visibleRect, to: nil), place = window.convertToScreen(shown)
-                if shown.height > 1 { say("\(button.title.replacingOccurrences(of: " ", with: "_")) \(place.minX) \(top - place.maxY) \(place.width) \(place.height)") }
+                var shown = button.convert(button.bounds, to: nil)
+                if button.isDescendant(of: list) { shown = shown.intersection(list.contentView.convert(list.contentView.bounds, to: nil)) }
+                let place = window.convertToScreen(shown)
+                if !shown.isNull, shown.height > 1 { say("\(button.title.replacingOccurrences(of: " ", with: "_")) \(place.minX) \(top - place.maxY) \(place.width) \(place.height)") }
             }
             say("end")
         default: say("unknown")

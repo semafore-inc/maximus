@@ -71,51 +71,62 @@ import Testing
             height: frame.height / 1000 * area.height)
     }
 
+    private struct Screen {
+        let size: CGSize, scale: CGFloat
+        var area: CGRect { CGRect(origin: .zero, size: size) }
+        /// The picture for the model was smaller than either.
+        static let both = [Screen(size: CGSize(width: 1440, height: 900), scale: 1), Screen(size: CGSize(width: 1512, height: 982), scale: 2)]
+    }
+
+    /// - Parameter looks: also at the pixels, on two kinds of display in turn.
     /// - Returns: the count for each model.
-    private func measure(_ recorded: Recorded, snaps: Bool, silent: Int? = nil, scale: CGFloat, size: CGSize) async throws -> [Int: Count] {
-        let area = CGRect(origin: .zero, size: size)
+    private func measure(_ recorded: Recorded, snaps: Bool, silent: Int? = nil, looks: Bool = true) async throws -> [Int: Count] {
         var counts: [Int: Count] = [:]
         for (index, controls) in recorded.screens.enumerated() {
-            let rig = MarkRig(made(controls, in: area, silent: silent), area: area, snaps: snaps)
-            for answer in recorded.answers where answer.screen == index {
-                let control = try #require(controls.first { $0.name == answer.name })
-                let began = ContinuousClock.now
-                rig.point(answer.point.x, answer.point.y, answer.name, id: "m\(answer.model)-\(answer.name)")
-                #expect(await rig.wait { rig.mark != nil && (!snaps || rig.mark?.place != nil) })
-                let took = ContinuousClock.now - began
-                let mark = try #require(rig.mark)
-                let middle = mark.frame?.middle ?? answer.point
-                let ring = try #require(try rig.picture(size, scale: scale).ring(around: DisplaySpace.point(middle, on: area)), "\(answer)")
-                let target = Self.real(control.frame, in: area)
-                var count = counts[answer.model] ?? Count()
-                count.all += 1
-                // Half of a pixel is lost at each side.
-                if target.insetBy(dx: -1, dy: -1).contains(ring.middle) { count.hits += 1 }
-                if ring.insetBy(dx: -1, dy: -1).contains(target.intersection(area.insetBy(dx: 4, dy: 4))), ring.width < target.width + 24, ring.height < target.height + 24 { count.whole += 1 }
-                count.waits.append(Double(took.components.attoseconds) / 1e15 + Double(took.components.seconds) * 1000)
-                counts[answer.model] = count
-                rig.session.clearDrawings()
+            for (turn, screen) in Screen.both.enumerated() {
+                let rig = MarkRig(made(controls, in: screen.area, silent: silent), area: screen.area, snaps: snaps)
+                for (number, answer) in recorded.answers.enumerated() where answer.screen == index && number % 2 == turn {
+                    let control = try #require(controls.first { $0.name == answer.name })
+                    let began = ContinuousClock.now
+                    rig.point(answer.point.x, answer.point.y, answer.name, id: "m\(number)")
+                    #expect(await rig.wait { rig.mark != nil && (!snaps || rig.mark?.place != nil) })
+                    let took = (ContinuousClock.now - began) / .milliseconds(1)
+                    let mark = try #require(rig.mark)
+                    let middle = DisplaySpace.point(mark.frame?.middle ?? answer.point, on: screen.area), target = Self.real(control.frame, in: screen.area)
+                    var count = counts[answer.model] ?? Count()
+                    count.all += 1
+                    if target.contains(middle) { count.hits += 1 }
+                    if looks {
+                        let ring = try #require(try rig.picture(screen.size, scale: screen.scale).ring(around: middle), "\(answer)")
+                        #expect(ring.insetBy(dx: -1, dy: -1).contains(middle))
+                        // Half of a pixel is lost at each side, and a little at the edge of the display.
+                        let shown = target.intersection(screen.area.insetBy(dx: 4, dy: 4))
+                        if ring.insetBy(dx: -1, dy: -1).contains(shown), ring.width < target.width + 24, ring.height < target.height + 24 { count.whole += 1 }
+                    }
+                    count.waits.append(took)
+                    counts[answer.model] = count
+                    rig.session.clearDrawings()
+                }
             }
         }
         return counts
     }
 
-    @Test(arguments: [(1.0, CGSize(width: 1280, height: 800)), (2.0, CGSize(width: 1512, height: 982))])
-    func marksSitOnTheControl(scale: Double, size: CGSize) async throws {
+    @Test func marksSitOnTheControl() async throws {
         let recorded = try Recorded()
         #expect(recorded.answers.count == 260)
-        let before = try await measure(recorded, snaps: false, scale: scale, size: size)
-        let after = try await measure(recorded, snaps: true, scale: scale, size: size)
-        let sparse = try await measure(recorded, snaps: true, silent: 3, scale: scale, size: size)
+        let before = try await measure(recorded, snaps: false)
+        let after = try await measure(recorded, snaps: true)
+        let sparse = try await measure(recorded, snaps: true, silent: 3, looks: false)
         for model in after.keys.sorted() {
-            print("MARKS at \(scale), model \(model), before: \(before[model] ?? Count())")
-            print("MARKS at \(scale), model \(model), after: \(after[model] ?? Count())")
-            print("MARKS at \(scale), model \(model), every third control unknown: \(sparse[model] ?? Count())")
+            print("MARKS of model \(model), before: \(before[model] ?? Count())")
+            print("MARKS of model \(model), after: \(after[model] ?? Count())")
+            print("MARKS of model \(model), every third control unknown: \(sparse[model]?.hits ?? 0) of 65 on the control")
         }
         for (model, count) in after {
             let old = try #require(before[model])
             #expect(old.all == 65 && count.all == 65)
-            #expect(count.hits >= 64 && count.whole >= 64, "model \(model): \(count)")
+            #expect(count.hits == 65 && count.whole == 65, "model \(model): \(count)")
             // Where the app says nothing about a control, the mark must not jump to another one.
             #expect((sparse[model]?.hits ?? 0) >= old.hits, "model \(model)")
         }

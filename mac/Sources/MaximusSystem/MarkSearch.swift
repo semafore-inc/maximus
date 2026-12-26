@@ -8,6 +8,8 @@ struct MarkHit {
     /// Whether the mark takes its frame. Otherwise it only moves along with it.
     let isControl: Bool
     let label: String
+    /// What says the name: the control, or the words in it.
+    let namer: Element
     /// The whole of it, and what shows.
     let frame: CGRect
     let shown: CGRect
@@ -41,6 +43,7 @@ struct MarkSearch {
 
     private struct Candidate {
         let element: Element
+        let namer: Element
         let label: String
         let frame: CGRect
         let shown: CGRect
@@ -74,7 +77,7 @@ struct MarkSearch {
     mutating func find(_ wish: MarkWish) -> MarkHit? {
         guard screen.isAllowed(), let all = screen.panes() else { return nil }
         // The picture did not show hidden apps, so the mark is for what lies behind them.
-        let panes = all.filter { !($0.bundle.map(hidden.contains) ?? false) }
+        let panes = all.filter { !isHidden($0) }
         let point = DisplaySpace.point(wish.point, on: area)
         let here = top(at: point, among: panes)
         let hit = here.flatMap { pane in screen.at(point, process(of: pane)).map { (element: $0, pane: pane) } }
@@ -88,7 +91,7 @@ struct MarkSearch {
                 }
                 if let found = best ?? here.flatMap({ onlyOne(in: $0, wish, point, panes) }) {
                     return MarkHit(
-                        element: found.element, isControl: true, label: found.label, frame: found.frame, shown: found.shown, pane: found.pane.number,
+                        element: found.element, isControl: true, label: found.label, namer: found.namer, frame: found.frame, shown: found.shown, pane: found.pane.number,
                         clips: found.clips)
                 }
                 if let hit, let found = direct(hit.element, hit.pane, wish, panes, nameless: true) { return found }
@@ -96,7 +99,7 @@ struct MarkSearch {
         }
         guard let hit, let frame = try? hit.element.frame() else { return nil }
         let around = (try? clips(of: hit.element)) ?? []
-        return MarkHit(element: hit.element, isControl: false, label: "", frame: frame, shown: frame, pane: hit.pane.number, clips: around, point: point)
+        return MarkHit(element: hit.element, isControl: false, label: "", namer: hit.element, frame: frame, shown: frame, pane: hit.pane.number, clips: around, point: point)
     }
 
     /// The estimate is far off sometimes. If only one control in the whole window has exactly this name, it is meant.
@@ -111,7 +114,8 @@ struct MarkSearch {
     /// What lies at the point itself, if its name fits.
     /// - Parameter nameless: takes also one without any name.
     private func direct(_ element: Element, _ pane: Pane, _ wish: MarkWish, _ panes: [Pane], nameless: Bool) -> MarkHit? {
-        var next: Element? = element
+        // What is inside a field is what somebody typed.
+        var next: Element? = field(around: element) ?? element
         for _ in 0..<6 {
             guard let one = next, let role = try? one.read(kAXRoleAttribute) as? String, !Self.containers.contains(role) else { return nil }
             let label = Self.name(one, role)
@@ -127,10 +131,20 @@ struct MarkSearch {
         return nil
     }
 
+    private func field(around element: Element) -> Element? {
+        var next: Element? = element
+        for _ in 0..<12 {
+            guard let one = next, !Self.windows.contains(one.role) else { return nil }
+            if Self.fields.contains(one.role) { return one }
+            next = one.element(kAXParentAttribute)
+        }
+        return nil
+    }
+
     private func whole(_ element: Element, _ label: String, _ pane: Pane, _ panes: [Pane]) -> MarkHit? {
         guard let frame = try? element.frame(), isSmall(frame), let clips = try? clips(of: element) else { return nil }
         guard let shown = visible(frame, clips, pane, panes) else { return nil }
-        return MarkHit(element: element, isControl: true, label: label, frame: frame, shown: shown, pane: pane.number, clips: clips)
+        return MarkHit(element: element, isControl: true, label: label, namer: element, frame: frame, shown: shown, pane: pane.number, clips: clips)
     }
 
     private func isSmall(_ frame: CGRect) -> Bool { frame.width >= 3 && frame.height >= 3 && frame.area <= area.area * Self.largest }
@@ -168,7 +182,8 @@ struct MarkSearch {
     private static func name(_ element: Element, _ role: String) -> String {
         if fields.contains(role) {
             let title = element.string(kAXTitleAttribute) ?? element.string(kAXDescriptionAttribute)
-            return title ?? element.element(kAXTitleUIElementAttribute)?.string(kAXValueAttribute) ?? element.string(kAXPlaceholderValueAttribute) ?? ""
+            let words = element.element(kAXTitleUIElementAttribute).flatMap { $0.role == "AXStaticText" ? $0.string(kAXValueAttribute) : nil }
+            return title ?? words ?? element.string(kAXPlaceholderValueAttribute) ?? ""
         }
         if role == "AXImage" { return element.string(kAXTitleAttribute) ?? element.string(kAXDescriptionAttribute) ?? "" }
         return element.label
@@ -217,6 +232,7 @@ struct MarkSearch {
         guard isWords || Self.isControl(role) else { return }
         let fit = NameFit.of(label, in: wish.name)
         guard fit != .no, fit == .whole || !isEverywhere && (!isWords || part.holder != nil) else { return }
+        let namer = element
         var (element, frame, cost) = (element, frame, isWords ? Self.wordsCost : 0)
         // Words in a control without a name are its name.
         if isWords, let holder = part.holder {
@@ -231,7 +247,7 @@ struct MarkSearch {
         if !isEverywhere, let best, best.cost <= cost { return }
         guard isInFront(element, at: shown.middle, pane, panes) else { return }
         alike += 1
-        best = Candidate(element: element, label: label, frame: frame, shown: shown, pane: pane, clips: part.clips, cost: cost)
+        best = Candidate(element: element, namer: namer, label: label, frame: frame, shown: shown, pane: pane, clips: part.clips, cost: cost)
     }
 
     /// To the nearest edge, and a little for the middle, so that the nearer of two wins also inside of both.
@@ -247,9 +263,10 @@ struct MarkSearch {
     }
 
     /// The first window there that is not Maximus's own. What macOS draws behind everything counts as nothing.
-    private func top(at point: CGPoint, among panes: [Pane]) -> Pane? {
+    /// - Parameter countsOwn: also its settings, which can lie over a mark. Its bar and its drawings are never in the way.
+    private func top(at point: CGPoint, among panes: [Pane], countsOwn: Bool = false) -> Pane? {
         panes.first { pane in
-            guard pane.process != own || pane.isMenuBar, !pane.isBackground, !pane.isSystem || pane.isMenuBar, pane.frame.contains(point) else { return false }
+            guard pane.process != own || pane.isMenuBar || countsOwn && pane.layer == 0, !pane.isBackground, !pane.isSystem || pane.isMenuBar, pane.frame.contains(point) else { return false }
             // Its window is as large as the display, and only the strip with the icons is really there.
             return !pane.isDock || isOnDock(point, pane)
         }
@@ -286,6 +303,8 @@ struct MarkSearch {
         return nil
     }
 
+    private func isHidden(_ pane: Pane) -> Bool { pane.bundle.map(hidden.contains) ?? false }
+
     private func isHidden(_ element: Element) -> Bool {
         guard !hidden.isEmpty else { return false }
         return element.node.owner?.bundle.map(hidden.contains) ?? false
@@ -302,7 +321,7 @@ struct MarkSearch {
 
     /// Whether this is what somebody sees at that point. Another part of the same window can lie over it.
     private func isInFront(_ element: Element, at point: CGPoint, _ pane: Pane, _ panes: [Pane]) -> Bool {
-        guard top(at: point, among: panes)?.number == pane.number else { return false }
+        guard top(at: point, among: panes, countsOwn: true)?.number == pane.number else { return false }
         guard let hit = screen.at(point, process(of: pane)) else { return true }
         return isInside(hit, element) || isInside(element, hit)
     }
@@ -319,12 +338,14 @@ struct MarkSearch {
 
     /// Where something is now that was found before.
     func place(of hit: MarkHit, among panes: [Pane]) throws -> MarkPlace {
+        // The person can hide an app at any time.
+        if isHidden(hit.element) { return .gone }
         guard let frame = try hit.element.frame() else { throw NoAnswer() }
         // Lists and pages use the same part again for something else.
         if hit.isControl {
-            guard let role = try hit.element.read(kAXRoleAttribute) as? String else { throw NoAnswer() }
-            let label = Self.name(hit.element, role)
-            if !label.isEmpty, !hit.label.isEmpty, NameFit.of(label, in: hit.label) == .no { return .gone }
+            guard let role = try hit.namer.read(kAXRoleAttribute) as? String else { throw NoAnswer() }
+            let label = Self.name(hit.namer, role)
+            if !label.isEmpty, !hit.label.isEmpty, NameFit.of(label, in: hit.label) != .whole { return .gone }
         }
         guard let pane = panes.first(where: { $0.number == hit.pane }) else { return .covered }
         guard let shown = visible(frame, hit.clips, pane, panes) else { return .covered }

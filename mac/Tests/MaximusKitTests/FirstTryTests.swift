@@ -179,6 +179,29 @@ import Testing
 
     // MARK: The bar and the control
 
+    /// A mark that goes while the cursor is on its way must not bring the bar back over the control.
+    @Test func aMarkThatGoesDoesNotTakeAwayTheRoomForAStep() {
+        let session = session(view: "request")
+        var told: [[ScreenPoint]] = []
+        session.onAim = { points, _ in
+            told.append(points)
+            return false
+        }
+        ready()
+        session.submit("Please start")
+        server.task()
+        server.act("m", ["kind": "point", "x": 100, "y": 900, "text": "Here"])
+        #expect(told.last == [ScreenPoint(x: 100, y: 900)])
+        server.click("a", on: "Bar")
+        #expect(told.last?.count == 2)
+        session.remove(drawing: "m")
+        #expect(told.last?.count == 1 && told.last != [ScreenPoint(x: 100, y: 900)])
+        clock.advance(by: 2000)
+        #expect(server.statuses("a") == ["done"])
+        server.task(state: "done")
+        #expect(told.last == [])
+    }
+
     @Test func theBarHearsOfThePlaceBeforeTheControlIsRead() {
         let session = session(view: "request")
         var told: [[ScreenPoint]] = []

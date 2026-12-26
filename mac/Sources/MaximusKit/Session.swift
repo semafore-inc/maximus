@@ -41,6 +41,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// What the bar says for marks without any words of the server.
     @ObservationIgnored private var markWords = ""
     @ObservationIgnored private var markPoints: [ScreenPoint] = []
+    /// What the step under way needs free. A mark that moves meanwhile must not bring the bar back over it.
+    @ObservationIgnored private var stepPoints: [ScreenPoint] = []
     public private(set) var cursor: OwnCursor?
     public private(set) var microphone = MicrophoneState.off
     /// The core allows pictures. The app may still hold them back.
@@ -643,7 +645,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let points = marks.points
         guard points != markPoints else { return }
         markPoints = points
-        _ = onAim?(points, MarkKeeper.display)
+        _ = onAim?(stepPoints + points, MarkKeeper.display)
     }
     public func clearReply() {
         if !reply.isEmpty { oldAnswer = reply }
@@ -1077,6 +1079,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         barText = text
         if state == .idle || state == .offline || state == .failed {
             cursor = nil
+            stepPoints = []
             _ = onAim?(markPoints, MarkKeeper.display)
         }
     }
@@ -1096,7 +1099,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         if let point = check.point {
             delay = speed.travelMs
             cursor = OwnCursor(point: point, display: check.display, travelMs: delay, clicks: cursor?.clicks ?? 0)
-            hasMoved = onAim?([point] + [check.end].compactMap { $0 } + markPoints, check.display) == true
+            stepPoints = [point] + [check.end].compactMap { $0 }
+            hasMoved = onAim?(stepPoints + markPoints, check.display) == true
         }
         let mayBeInTheWay = hasMoved ? clock.nowMs + max(delay, Self.makeWayMs) : 0
         clock.at(clock.nowMs + delay) { [weak self] in

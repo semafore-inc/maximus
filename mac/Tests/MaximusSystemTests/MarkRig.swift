@@ -72,6 +72,9 @@ import SwiftUI
         act(id, ["kind": .string(kind), "x": .number(x), "y": .number(y), "text": .string(text)])
     }
 
+    /// Changes the made-up screen while nobody reads it.
+    func change(_ change: () -> Void) { finder.queue.sync(execute: change) }
+
     var mark: Drawing? { session.drawings.first }
 
     /// Waits for something that happens on another thread, for two seconds at most.

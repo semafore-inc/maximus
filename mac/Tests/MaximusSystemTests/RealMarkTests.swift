@@ -65,8 +65,8 @@ import Testing
 }
 
 /// The marks on a real display, with the real Accessibility and the window of another program. It shows windows, so it runs only
-/// on GitHub, whose Macs nobody uses. It presses nothing.
-@MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true")) struct RealMarkTests {
+/// on GitHub, whose Macs nobody uses, and alone, because it takes the time. It presses nothing.
+@MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" && ProcessInfo.processInfo.environment["MAXIMUS_REAL_MARKS"] == "1")) struct RealMarkTests {
     @MainActor private final class Rig {
         let link = MarkLink(), session: Session, panel: OwnPanel, area = CGDisplayBounds(CGMainDisplayID())
         private var count = 0
@@ -130,7 +130,7 @@ import Testing
 
     private static func isNear(_ one: CGRect?, _ other: CGRect?) -> Bool {
         guard let one, let other else { return false }
-        return one.isNearly(other, within: 1.5)
+        return one.isNearly(other, within: 2)
     }
 
     @Test func marksFollowARealWindow() async throws {

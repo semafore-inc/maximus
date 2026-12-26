@@ -9,7 +9,8 @@ public final class MarkFinder: MarkPlacing, @unchecked Sendable {
     /// An app may be busy for a moment, and then its control is not gone.
     nonisolated static let mostSilences = 4
 
-    private let queue = DispatchQueue(label: "maximus.marks", qos: .userInteractive)
+    /// Everything is read here. Tests change their made-up screen here, too.
+    let queue = DispatchQueue(label: "maximus.marks", qos: .userInteractive)
     private let screen: ControlScreen
     private let hidden: HiddenApps
     private let displays: @MainActor (Int) -> CGRect?
@@ -52,6 +53,9 @@ public final class MarkFinder: MarkPlacing, @unchecked Sendable {
             deadline: Date().addingTimeInterval(Self.longest))
         guard let hit = search.find(wish) else { return .spot(moved: ScreenPoint(x: 0, y: 0)) }
         kept[wish.id] = Kept(hit: hit, area: area)
+        // What lies behind a window that the picture did not show is not marked on top of it.
+        let now = screen.panes().flatMap { try? search.place(of: hit, among: $0) }
+        if let now, now != .gone { return now }
         return hit.isControl ? .control(DisplaySpace.frame(hit.shown, in: area), label: hit.label) : .spot(moved: ScreenPoint(x: 0, y: 0))
     }
 
@@ -68,6 +72,8 @@ public final class MarkFinder: MarkPlacing, @unchecked Sendable {
                 one.silences = 0
             } catch {
                 one.silences += 1
+                // Without its window, nothing of it is on the screen, whatever the app says.
+                if !panes.contains(where: { $0.number == one.hit.pane }) { places[id] = .covered }
                 if one.silences >= Self.mostSilences { places[id] = .gone }
             }
             kept[id] = places[id] == .gone ? nil : one

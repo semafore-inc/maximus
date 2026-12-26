@@ -99,6 +99,34 @@ import Testing
         #expect(await rig.wait { Self.isAt(rig.mark, 200, 200, 200, 30) })
     }
 
+    /// In a page, the typed words are a part of their own inside the field.
+    @Test func wordsInsideAFieldAreNeverAName() async {
+        let typed = MadeUpScreen.part("AXStaticText", CGRect(x: 205, y: 205, width: 100, height: 20), [], [kAXValueAttribute: "Secret plan"])
+        let field = MadeUpScreen.part("AXTextArea", CGRect(x: 200, y: 200, width: 300, height: 100), [typed], name: "Message")
+        let rig = MarkRig(window([field]))
+        rig.point(210, 210, "Secret plan")
+        #expect(await rig.wait { rig.mark?.place != nil })
+        #expect(rig.mark?.frame == nil)
+    }
+
+    @Test func aMarkGoesWhenItsAppIsHidden() async {
+        let rig = MarkRig(window([Self.button("Save", 200, 200)], bundle: "com.example.secret"))
+        rig.point(210, 210, "Save")
+        #expect(await rig.wait { Self.isAt(rig.mark, 200, 200) })
+        rig.hidden.replace(["com.example.secret"])
+        #expect(await rig.wait { rig.session.drawings.isEmpty })
+    }
+
+    /// The person sees that window, and the picture did not show it.
+    @Test func whatLiesBehindAHiddenAppIsNotMarkedOnTopOfIt() async {
+        let made = MadeUpScreen()
+        made.window(11, CGRect(x: 0, y: 0, width: 800, height: 800), [], bundle: "com.example.secret")
+        made.window(10, CGRect(x: 100, y: 100, width: 600, height: 500), [Self.button("Save", 200, 200)])
+        let rig = MarkRig(made, hides: ["com.example.secret"])
+        rig.point(210, 210, "Save")
+        #expect(await rig.wait { rig.mark?.isVisible == false })
+    }
+
     @Test func aHiddenAppIsNotRead() async {
         let rig = MarkRig(window([Self.button("Save", 200, 200)], bundle: "com.example.secret"), hides: ["com.example.secret"])
         rig.point(210, 210, "Save")
@@ -160,9 +188,9 @@ import Testing
     @Test func theMarkMovesWithItsWindow() async {
         let save = Self.button("Save", 200, 200)
         let rig = await marked([save])
-        save.values[kAXPositionAttribute] = CGPoint(x: 260, y: 240)
+        rig.change { save.values[kAXPositionAttribute] = CGPoint(x: 260, y: 240) }
         let old = rig.made.panes[0]
-        rig.made.panes[0] = Pane(number: old.number, process: old.process, bundle: old.bundle, frame: old.frame.offsetBy(dx: 60, dy: 40), layer: old.layer)
+        rig.change { rig.made.panes[0] = Pane(number: old.number, process: old.process, bundle: old.bundle, frame: old.frame.offsetBy(dx: 60, dy: 40), layer: old.layer) }
         #expect(await rig.wait { Self.isAt(rig.mark, 260, 240) })
     }
 
@@ -170,34 +198,60 @@ import Testing
         let save = Self.button("Save", 200, 200)
         let list = MadeUpScreen.part("AXScrollArea", CGRect(x: 150, y: 150, width: 400, height: 300), [save])
         let rig = await marked([list])
-        save.values[kAXPositionAttribute] = CGPoint(x: 200, y: 20)
+        rig.change { save.values[kAXPositionAttribute] = CGPoint(x: 200, y: 20) }
         #expect(await rig.wait { rig.mark?.isVisible == false })
         #expect(rig.aims.isEmpty)
-        save.values[kAXPositionAttribute] = CGPoint(x: 200, y: 300)
+        rig.change { save.values[kAXPositionAttribute] = CGPoint(x: 200, y: 300) }
         #expect(await rig.wait { rig.mark?.isVisible == true && Self.isAt(rig.mark, 200, 300) })
     }
 
     @Test func theMarkHidesUnderAnotherWindow() async {
         let rig = await marked([Self.button("Save", 200, 200)])
         let old = rig.made.panes
-        rig.made.panes = [Pane(number: 90, process: 11, bundle: "com.example.other", frame: CGRect(x: 0, y: 0, width: 900, height: 900), layer: 0)] + old
+        rig.change { rig.made.panes = [Pane(number: 90, process: 11, bundle: "com.example.other", frame: CGRect(x: 0, y: 0, width: 900, height: 900), layer: 0)] + old }
         #expect(await rig.wait { rig.mark?.isVisible == false })
-        rig.made.panes = old
+        rig.change { rig.made.panes = old }
         #expect(await rig.wait { rig.mark?.isVisible == true })
     }
 
     @Test func theMarkGoesWithAControlThatIsGone() async {
         let save = Self.button("Save", 200, 200)
         let rig = await marked([save])
-        save.silent = [kAXPositionAttribute]
+        rig.change { save.silent = [kAXPositionAttribute] }
         #expect(await rig.wait { rig.session.drawings.isEmpty })
     }
 
     @Test func theMarkGoesWhenThePartBecomesSomethingElse() async {
         let save = Self.button("Save", 200, 200)
         let rig = await marked([save])
-        save.values[kAXTitleAttribute] = "Delete all"
+        rig.change { save.values[kAXTitleAttribute] = "Delete all" }
         #expect(await rig.wait { rig.session.drawings.isEmpty })
+    }
+
+    /// A list gives its rows new words when it scrolls.
+    @Test func theMarkGoesWhenTheRowShowsSomethingElse() async {
+        let words = MadeUpScreen.part("AXStaticText", CGRect(x: 210, y: 205, width: 60, height: 20), [], [kAXValueAttribute: "Invoice 12"])
+        let row = MadeUpScreen.part("AXRow", CGRect(x: 200, y: 200, width: 300, height: 30), [words])
+        let rig = MarkRig(window([row]))
+        rig.point(300, 210, "Invoice 12")
+        #expect(await rig.wait { Self.isAt(rig.mark, 200, 200, 300, 30) })
+        rig.change { words.values[kAXValueAttribute] = "Invoice 12 draft" }
+        #expect(await rig.wait { rig.session.drawings.isEmpty })
+    }
+
+    @Test func aClosedWindowTakesItsMarkAlongAtOnce() async {
+        let save = Self.button("Save", 200, 200)
+        let rig = await marked([save])
+        rig.change { save.silent = [kAXPositionAttribute] }
+        rig.change { rig.made.panes = [] }
+        #expect(await rig.wait { rig.mark?.isVisible != true })
+        #expect(await rig.wait { rig.session.drawings.isEmpty })
+    }
+
+    @Test func maximusOwnSettingsCoverAMark() async {
+        let rig = await marked([Self.button("Save", 200, 200)])
+        rig.change { rig.made.panes.insert(Pane(number: 91, process: MadeUpScreen.own, bundle: "own", frame: CGRect(x: 0, y: 0, width: 900, height: 900), layer: 0), at: 0) }
+        #expect(await rig.wait { rig.mark?.isVisible == false })
     }
 
     @Test func anEstimateMovesWithWhatLiesThere() async {
@@ -205,7 +259,7 @@ import Testing
         let rig = MarkRig(window([picture]))
         rig.point(300, 300, "The red roof")
         #expect(await rig.wait { rig.mark?.place != nil })
-        picture.values[kAXPositionAttribute] = CGPoint(x: 230, y: 260)
+        rig.change { picture.values[kAXPositionAttribute] = CGPoint(x: 230, y: 260) }
         #expect(await rig.wait { rig.mark?.moved == ScreenPoint(x: 30, y: 60) })
     }
 
