@@ -57,6 +57,8 @@ import SwiftUI
             ("long", question(long, [], chat), false),
             ("chat", question("Send “Dear neighbours, thank you for the … see you all on Sunday!” (640 characters) to Garden club in WhatsApp?", [], manyLinks), false),
             ("chat-details", question("Send “Dear neighbours, thank you for the … see you all on Sunday!” (640 characters) to Garden club in WhatsApp?", [], manyLinks), true),
+            ("mail-key", question("Send “See you on Sunday” to mom@example.com in Safari?", [Detail("Files in the window", "garden.pdf"), Detail("Subject", "Garden")], manyLinks), false),
+            ("terminal", question("Run “$ rm -rf /” in Terminal?", [Detail("Runs", "At once, because it ends the line")], chat), false),
             ("pay", question("Click “Place your order” in Safari?", [Detail("Total", "$12.99"), Detail("Window", "Garden shop")], chat), false),
             ("not-read", question("Send in Mail?", [Detail("Not read", "A part of this window. Look at it first"), Detail("Not certain", "Whom it goes to. Look at the window first")], [cut]), false),
         ].map { name, asked, isOpen in
