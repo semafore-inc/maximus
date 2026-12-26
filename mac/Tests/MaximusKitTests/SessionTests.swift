@@ -280,22 +280,89 @@ private let extremes: [Double] = [
         #expect(rig.server.samples > before, "a new sentence is heard after a second of quiet")
     }
 
-    /// Nobody can see that it is on, and whoever comes back does not expect it. Also while it rests at a password field.
-    @Test(arguments: [false, true]) func aLockTurnsTheMicrophoneOff(_ isAtPassword: Bool) {
+    /// Nobody can see that it is on. Whoever comes back finds it as they left it, also if a password field had the focus.
+    @Test(arguments: [false, true]) func aLockPausesTheMicrophone(_ isAtPassword: Bool) {
         let rig = Rig()
         rig.server.task(state: "done")
         rig.session.setMicrophone(on: true)
         rig.session.passwordField(focused: isAtPassword)
         rig.session.screen(isAway: true)
-        #expect(rig.session.microphone == .off && !rig.microphone.isOn)
-        #expect(rig.session.problem == "The screen was locked or went to sleep, so the microphone is off. Press Talk to go on.")
-        rig.session.screen(isAway: false)
-        rig.session.passwordField(focused: false)
+        #expect(rig.session.microphone == .resting && !rig.microphone.isOn && rig.session.problem == nil)
         let before = rig.server.samples
         rig.microphone.hear()
-        #expect(rig.session.microphone == .off && !rig.microphone.isOn && rig.server.samples == before)
+        #expect(rig.server.samples == before)
+        rig.session.screen(isAway: false)
+        #expect(rig.microphone.isOn == !isAtPassword, "only once nothing is in the way")
+        rig.session.passwordField(focused: false)
+        #expect(rig.session.microphone == .on && rig.microphone.isOn && rig.session.problem == nil)
+    }
+
+    @Test func whoTurnsItOffDuringALockFindsItOff() {
+        let rig = Rig()
         rig.session.setMicrophone(on: true)
-        #expect(rig.microphone.isOn && rig.session.problem == nil)
+        rig.session.screen(isAway: true)
+        rig.session.setMicrophone(on: false)
+        rig.session.screen(isAway: false)
+        #expect(rig.session.microphone == .off && !rig.microphone.isOn)
+        rig.session.screen(isAway: true)
+        rig.session.setMicrophone(on: true)
+        #expect(!rig.microphone.isOn, "nor does a press open it behind a lock")
+    }
+
+    // MARK: Without a press on Talk
+
+    @Test func itComesOnAsSoonAsTheServerCanHear() {
+        let rig = Rig()
+        rig.server.onEvent?(.connection(up: false))
+        rig.session.listen()
+        #expect(rig.session.microphone == .off && !rig.microphone.isOn, "nobody hears it yet")
+        rig.server.onEvent?(.connection(up: true))
+        rig.server.onEvent?(ready(nil))
+        #expect(rig.session.microphone == .on && rig.microphone.isOn && rig.session.problem == nil)
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        #expect(rig.server.samples == 0, "somebody may be in the middle of a sentence")
+        rig.microphone.hear()
+        #expect(rig.server.samples > 0)
+    }
+
+    @Test func thePersonsOffStays() {
+        let rig = Rig()
+        rig.session.listen()
+        rig.server.onEvent?(ready(nil))
+        rig.session.setMicrophone(on: false)
+        for _ in 0..<2 {
+            rig.server.onEvent?(.connection(up: false))
+            rig.server.onEvent?(.connection(up: true))
+            rig.server.onEvent?(ready(nil))
+            rig.session.screen(isAway: true)
+            rig.session.screen(isAway: false)
+        }
+        #expect(rig.session.microphone == .off && !rig.microphone.isOn)
+    }
+
+    /// Speech is added to a server while the app runs, or a server without it comes back again and again.
+    @Test func aServerWithoutSpeechIsSaidOnceAndHearsLater() {
+        let rig = Rig()
+        rig.session.listen()
+        rig.server.onEvent?(ready(false))
+        #expect(rig.session.microphone == .off && rig.session.problem == Session.cannotHear)
+        rig.session.clearProblem()
+        for _ in 0..<3 {
+            rig.server.onEvent?(.connection(up: false))
+            rig.server.onEvent?(.connection(up: true))
+            rig.server.onEvent?(ready(false))
+            #expect(rig.session.microphone == .off && rig.session.problem == nil, "once is enough")
+        }
+        rig.server.onEvent?(.connection(up: false))
+        rig.server.onEvent?(.connection(up: true))
+        rig.server.onEvent?(ready(true))
+        #expect(rig.session.microphone == .on && rig.microphone.isOn && rig.session.problem == nil)
+        rig.server.onEvent?(.connection(up: false))
+        rig.server.onEvent?(.connection(up: true))
+        rig.server.onEvent?(ready(false))
+        #expect(rig.session.problem == Session.cannotHear, "it could hear in between, so this is news")
+        rig.server.onEvent?(ready(true))
+        #expect(rig.session.problem == nil && rig.session.microphone == .on, "what was said is over")
     }
 
     @Test func afterAFailureUnlockingDoesNotConnect() {
@@ -430,7 +497,7 @@ private let extremes: [Double] = [
         #expect(rig.session.problem == nil)
     }
 
-    /// The microphone rests at a password field, and would come back by itself.
+    /// The microphone rests at a password field, and would come back with the end of it.
     @Test func aRestingMicrophoneDoesNotComeBackForNobody() {
         let rig = Rig()
         rig.session.setMicrophone(on: true)
@@ -665,7 +732,7 @@ private let extremes: [Double] = [
         broken.server.onEvent?(.link(.connected))
         broken.session.escape()
         #expect(broken.session.bar == .failed && broken.session.linkState == .none)
-        #expect(LinkState.connected.badge(isPractice: false, bar: .failed) == nil)
+        #expect(LinkState.connected.badge(bar: .failed) == nil)
     }
 
     @Test func quittingMakesNoNewConnection() {

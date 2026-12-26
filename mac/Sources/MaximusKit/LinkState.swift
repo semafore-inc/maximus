@@ -1,6 +1,6 @@
 /// Whether there is a server behind the bar, and how it stands with it.
 public enum LinkState: Sendable, Equatable {
-    /// There is none, as in the practice window.
+    /// There is none.
     case none
     /// Maximus is not used, so there is no connection. The next use makes one.
     case resting
@@ -46,10 +46,8 @@ extension LinkState {
         }
     }
 
-    /// What the bar says next to its state, so that practising is never taken for the real thing. While the connection is
-    /// missing, the state itself says so.
-    public func badge(isPractice: Bool, bar: BarState) -> (words: String, icon: String)? {
-        if isPractice { return ("Practice", "graduationcap") }
+    /// What the bar says next to its state. While the connection is missing, the state itself says so.
+    public func badge(bar: BarState) -> (words: String, icon: String)? {
         switch self {
         // There is nothing behind the bar at all until the restart.
         case _ where bar == .failed: return nil

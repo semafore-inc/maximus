@@ -8,8 +8,10 @@ import Testing
 /// None of these show a window.
 @MainActor @Suite(.serialized) struct SetupViewTests {
     @Test func everyPageDrawsInLightAndDarkAndWithLargerText() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("maximus-setup-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
+        // For people who want to look at them.
+        let wanted = ProcessInfo.processInfo.environment["MAXIMUS_PICTURES"].map { URL(fileURLWithPath: $0).appendingPathComponent("setup") }
+        let folder = wanted ?? FileManager.default.temporaryDirectory.appendingPathComponent("maximus-setup-\(UUID().uuidString)")
+        defer { if wanted == nil { try? FileManager.default.removeItem(at: folder) } }
         let names = SetupPictures.save(to: folder)
         #expect(names.count == SetupPictures.scenes.count * 3)
         #expect(Set(SetupPictures.scenes.map(\.step)) == Set(SetupStep.allCases), "no page is left out")
@@ -29,15 +31,6 @@ import Testing
         script.waitUntilExit()
         let said = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         #expect(said == "/tmp/a \"b\" $(id) `id`; id.app\n")
-    }
-
-    @Test func bothWindowsCanBeSeenDuringAnExercise() {
-        for area in [NSRect(x: 0, y: 0, width: 1470, height: 900), NSRect(x: 100, y: 50, width: 2560, height: 1400)] {
-            let (setup, other) = SetupWindow.beside(NSSize(width: 800, height: 620), NSSize(width: 860, height: 640), in: area)
-            #expect(area.contains(setup) && area.contains(other))
-            #expect(setup.intersection(other).width <= max(0, 720 + 860 - area.width), "no more than has to be")
-            #expect(setup.minX < other.minX)
-        }
     }
 
     /// Types into a window that is never shown.
