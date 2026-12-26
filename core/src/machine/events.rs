@@ -310,6 +310,7 @@ impl Core {
     fn put_the_question_aside(&mut self) {
         self.take_back_a_yes();
         let until = self.now.saturating_add(ANEW_LIMIT_MS);
+        self.anew = Some(until);
         let Some(item) = self.queue.front_mut() else { return };
         let Some(approval) = &item.asked else { return };
         if matches!(item.stage, Stage::Asking) {
@@ -320,6 +321,7 @@ impl Core {
 
     /// The news that the first step waited for is there, so it goes on.
     fn release_held(&mut self) {
+        self.anew = None;
         if let Some(item) = self.queue.front_mut().filter(|item| item.held) {
             item.held = false;
             if matches!(item.stage, Stage::Waiting { .. }) {

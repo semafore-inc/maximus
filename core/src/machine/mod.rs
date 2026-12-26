@@ -198,6 +198,8 @@ pub struct Core {
     last_escape: Option<u64>,
 
     unsent: VecDeque<Value>,
+    /// Until then, no question comes up, because the person wrote something that the server has not taken up.
+    anew: Option<u64>,
     /// Actions that ended while the connection was down.
     ended_offline: VecDeque<String>,
     shown_bar: Option<(BarState, String)>,
@@ -266,6 +268,7 @@ impl Core {
             takeover_sent: false,
             last_escape: None,
             unsent: VecDeque::new(),
+            anew: None,
             ended_offline: VecDeque::new(),
             shown_bar: None,
             shown_pictures: Pictures::default(),
