@@ -44,6 +44,12 @@ BUSY_S = 0.25
 #: The longest time between two pictures that the model is shown. A notice stays for longer than that.
 UNSEEN_S = 3.4
 SLOWER = 1.2
+#: The longest time between two quick looks, while something turns or counts on the screen.
+SOON_AT_MOST = 2.0
+#: Without a change for so long, a screen that was moving has come to rest.
+CALM_S = 0.25
+#: After a quiet time, a change is worth at least so many quick looks again.
+QUICK_AGAIN = 2
 
 
 @dataclass(frozen=True)
@@ -58,6 +64,15 @@ class _Watch:
     gap: float  # between two questions, if the screen keeps changing
     next: float  # no question before this
     changed: float  # when the screen last changed
+    quick: int = 0  # looks that may still come soon
+    soon: float = 0.0  # between two of these. It grows while the screen goes on changing
+    free: float = 0.0  # no quick look before this
+    pace: float = 0.0  # about how long it lately took from one change to the next
+
+    @property
+    def calm(self) -> float:
+        """When the screen has rested for longer than it lately did between two changes."""
+        return self.changed + max(CALM_S, 1.5 * self.pace)
 
 
 @dataclass(frozen=True)
@@ -106,8 +121,16 @@ class Watcher(Reader):
         kept = before is not None and not news
         since = before.since if before is not None and kept else now
         title = before.title if before is not None else self.task.title
-        gap = self.options.watch_often
-        self._watch = _Watch(text, title, since, self._asked_about, now, gap, now + gap, now)
+        gap, quick = self.options.watch_often, self.options.watch_quick
+        if before is not None and kept:
+            quick = min(quick, before.quick)
+        if news:
+            self._spoke = -math.inf  # the model has read these words, so there is nothing to wait for
+        soon = self.options.watch_soon
+        self._watch = _Watch(
+            text, title, since, self._asked_about, now, gap, now + (soon if quick else gap), now,
+            quick=quick, soon=soon, free=now + soon,
+        )  # fmt: skip
         self._nudge_at, self._nudged, self._question = None, False, ""
         self.task = replace(self.task, title=short_title(f"Waiting: {text}"), named=True)
         self.counters["watches"] += 1
@@ -156,7 +179,8 @@ class Watcher(Reader):
         latest = self.frames.latest
         if not self._is_live or latest is None or latest.data == watch.seen or self._nudge_at is not None:
             return []
-        due = max(watch.next, self._spoke + WORDS_S)
+        soonest = min(watch.next, max(watch.free, watch.calm)) if watch.quick else watch.next
+        due = max(soonest, self._spoke + WORDS_S)
         if due > now:
             return [due - now]
         crowded = not self._traffic.is_quiet and now < max(due, watch.changed) + self.options.watch_seldom
@@ -170,8 +194,12 @@ class Watcher(Reader):
         if watch is None or latest is None or (before is not None and before.data == latest.data):
             return
         now, often = self._now(), self.options.watch_often
-        if now - watch.changed >= self.options.watch_seldom:  # the first change after a quiet time
-            watch = replace(watch, gap=often, next=min(watch.next, watch.looked + often))
+        apart = now - watch.changed
+        watch = replace(watch, pace=max(apart, watch.pace / 2) if apart < SOON_AT_MOST else 0.0)
+        if apart >= self.options.watch_seldom:  # the first change after a quiet time
+            quick = max(watch.quick, min(QUICK_AGAIN, self.options.watch_quick))
+            following = min(watch.next, watch.looked + (self.options.watch_soon if quick else often))
+            watch = replace(watch, gap=often, quick=quick, soon=self.options.watch_soon, next=following)
         self._watch = replace(watch, changed=now)
 
     def _somebody_speaks(self) -> None:
@@ -212,7 +240,8 @@ class Watcher(Reader):
         self._briefing.note(f"You wait for: {quoted(watch.text)}. The screen has changed. Has it happened?")
         for frame in self.frames.between(watch.looked, now, int((now - watch.looked) / UNSEEN_S)):
             self._briefing.show(frame)
-        self._watch = replace(watch, seen=self._asked_about, looked=now)
+        soon = self.options.watch_soon if now >= watch.calm else watch.soon
+        self._watch = replace(watch, seen=self._asked_about, looked=now, soon=soon)
         self.counters["looks"] += 1
         return True
 
@@ -259,6 +288,13 @@ class Watcher(Reader):
         self._look_later(watch)
 
     def _look_later(self, watch: _Watch) -> None:
+        if watch.quick:
+            now, least = self._now(), self.options.watch_soon
+            following = min(2 * watch.soon, SOON_AT_MOST)
+            self._watch = replace(
+                watch, quick=watch.quick - 1, soon=following, next=now + watch.soon, free=now + least
+            )
+            return
         gap = min(self.options.watch_seldom, watch.gap * SLOWER)
         self._watch = replace(watch, gap=gap, next=self._now() + watch.gap)
 
