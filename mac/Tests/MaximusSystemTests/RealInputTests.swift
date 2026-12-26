@@ -119,6 +119,17 @@ final class FakeMac: @unchecked Sendable {
         #expect(try #require(at) >= #require(posts.posts.last?.at))
     }
 
+    /// Someone who reads the log has to find out whether the person, the app or Maximus was the reason.
+    @Test func theLogSaysWhyKeysStop() {
+        let around = mac.surroundings
+        #expect(around.whyKeysStop(FakeMac.field(1)) == nil)
+        #expect(around.whyKeysStop(FakeMac.field(2)) == "another control of the same app has the keyboard")
+        #expect(around.whyKeysStop(FakeMac.field(1, process: 7)) == "another app has the keyboard")
+        #expect(around.whyKeysStop(nil) == "no control was checked")
+        mac.change { $0.focus = nil }
+        #expect(around.whyKeysStop(FakeMac.field(1)) == "the app did not say what has the keyboard")
+    }
+
     @Test func aClickLandsAndThePointerGoesBack() async throws {
         #expect(try await act(click) == .done)
         let place = CGPoint(x: 500, y: 500)

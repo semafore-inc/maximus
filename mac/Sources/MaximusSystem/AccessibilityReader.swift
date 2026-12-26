@@ -268,7 +268,10 @@ extension Owner {
     }
 }
 
-struct NoAnswer: Error {}
+struct NoAnswer: Error {
+    /// Which question and which error of macOS, such as `AXHelp -25200`. Never anything that is on the screen.
+    var why = ""
+}
 /// There was not enough time to read everything.
 struct TooLong: Error {}
 struct TooMuch: Error {}
@@ -280,7 +283,7 @@ struct RealNode: AccessibleNode {
         var value: CFTypeRef?
         let answer = AXUIElementCopyAttributeValue(ax, name as CFString, &value)
         if answer == .success { return Self.readable(value) }
-        guard Self.saysNone(answer, for: name) else { throw NoAnswer() }
+        guard Self.saysNone(answer, for: name) else { throw NoAnswer(why: "\(name) \(answer.rawValue)") }
         return nil
     }
 
@@ -360,7 +363,8 @@ struct KnownNode: AccessibleNode {
             var error = AXError.success
             if CFGetTypeID(value) == AXValueGetTypeID(), AXValueGetType(value as! AXValue) == .axError {
                 AXValueGetValue(value as! AXValue, .axError, &error)
-                known[name] = RealNode.saysNone(error, for: name) ? .success(nil) : .failure(NoAnswer())
+                let none = RealNode.saysNone(error, for: name)
+                known[name] = none ? .success(nil) : .failure(NoAnswer(why: "\(name) \(error.rawValue)"))
             } else {
                 known[name] = .success(RealNode.readable(value))
             }

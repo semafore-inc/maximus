@@ -3,6 +3,7 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 import MaximusKit
+import os
 
 extension OwnEvents {
     /// Builds the events for a step, or none for a wait. Building one does not send it.
@@ -85,6 +86,8 @@ public final class RealEvents: EventPosting, @unchecked Sendable {
     }
 }
 
+private let log = Logger(subsystem: "inc.semafore.maximus", category: "input")
+
 /// What `RealInput` asks of macOS besides sending events. Tests answer for themselves.
 struct Surroundings: Sendable {
     /// Someone may be typing a password, which also hides their keys from Maximus.
@@ -132,8 +135,21 @@ struct Surroundings: Sendable {
         switch step {
         case .press(_, let point, _), .scroll(let point, _, _): return !isCovered(point, expecting.identity?.processes ?? [])
         case .release(_, let point, _): return !isCovered(point, expecting.endIdentity?.processes ?? [])
-        default: return !keyboard.isHeld && (expecting.identity.map(isStill) ?? false)
+        default:
+            guard let why = whyKeysStop(expecting.identity) else { return true }
+            // Half a text on the screen looks like a fault. This says whose it was, and nothing of what was typed or where.
+            log.notice("typing stopped half way: \(why, privacy: .public)")
+            return false
         }
+    }
+
+    /// Nothing when the keys still go to the control that was checked.
+    func whyKeysStop(_ expected: ControlIdentity?) -> String? {
+        guard !keyboard.isHeld else { return "Maximus itself has the keyboard" }
+        guard let expected else { return "no control was checked" }
+        guard let now = try? focus() else { return "the app did not say what has the keyboard" }
+        guard now != expected else { return nil }
+        return now.processes == expected.processes ? "another control of the same app has the keyboard" : "another app has the keyboard"
     }
 
     private func isStill(_ identity: ControlIdentity) -> Bool { (try? focus()) == identity }

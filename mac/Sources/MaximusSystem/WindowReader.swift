@@ -1,6 +1,9 @@
 import ApplicationServices
 import Foundation
 import MaximusKit
+import os
+
+private let log = Logger(subsystem: "inc.semafore.maximus", category: "reading")
 
 /// Reads what an approval should say about the window the control is in: its fields, choices and selected rows, and all
 /// its text. Leaving some of it out could leave out the name of what a yes is for.
@@ -33,7 +36,7 @@ struct WindowReader {
         _ window: Element, control: Element? = nil, value: String? = nil, within seconds: TimeInterval = longestLook,
         isHidden: @escaping (Owner?) -> Bool = { _ in false }
     ) -> Look {
-        let deadline = Date().addingTimeInterval(seconds)
+        let start = Date(), deadline = start.addingTimeInterval(seconds)
         var look = Look()
         // A page can change while it is read, so there is a second try if the first one failed quickly.
         for _ in 0..<2 {
@@ -46,6 +49,10 @@ struct WindowReader {
                 return Look(context: reader.card(note + item, value), parts: reader.parts, end: .whole)
             } catch {
                 look = Look(parts: reader.parts, end: error is TooLong ? .tooLong : error is TooMuch ? .tooMuch : .noAnswer)
+                // Without this, nobody can find out why a step was left to the person. It holds nothing of what is on the screen.
+                let why = (error as? NoAnswer)?.why ?? "\(type(of: error))"
+                let (last, parts, ms) = (reader.last, reader.parts, Int(Date().timeIntervalSince(start) * 1000))
+                log.notice("a window was not read to its end: \(why, privacy: .public) at \(last, privacy: .public), part \(parts), \(ms) ms")
             }
         }
         return look
@@ -78,6 +85,8 @@ struct WindowReader {
     private var unticked: [String] = []
     private var unknown: [String] = []
     private var length = 0
+    /// The role of the part that was read last.
+    private(set) var last = ""
 
     /// The control that `ItemWords` looks around, and that long lists beside it are not part of.
     private let item: Element?
@@ -135,6 +144,7 @@ struct WindowReader {
         let element = part.element.asked
         guard !isHidden(element.node.owner) else { throw NoAnswer() }
         let role = try element.read(kAXRoleAttribute) as? String ?? ""
+        last = role
         if let item, part.element.node.id != item.node.id, parts > 1, ItemWords.areas.contains(role) { return [] }
         var inside = part
         inside.isPage = try part.isPage || Self.isPage(element, role)
