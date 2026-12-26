@@ -32,6 +32,8 @@ from .trying import CLICKS, aims_anew
 
 #: How often the same step goes out if nobody can tell what it does, unless the person says more.
 MOST = 2
+#: So many changes just before a step, none of them ours, mean that something moves on the screen.
+MOVES = 2
 
 
 class Holder(Prover):
@@ -309,9 +311,12 @@ class Holder(Prover):
         for step in self._mine():
             if step.idle or step.unsure or not self._left_all_as_it_was(step):
                 continue
-            out = self._may_be_out(step)
-            self.steps = {**self.steps, step.id: replace(step, idle=not out, unsure=out)}
-            if out:
+            out, stopped = self._may_be_out(step), self._may_have_stopped_it(step)
+            unsure = out or stopped
+            self.steps = {**self.steps, step.id: replace(step, idle=not unsure, unsure=unsure)}
+            if stopped and not out:
+                then = "It moved before that and stands still now, so this may be what the step did"
+            elif out:
                 then = "It may be out all the same, so do not send it again"
             else:
                 then = (
@@ -336,6 +341,12 @@ class Holder(Prover):
         patience = self.options.after_step if self._may_be_out(step) else self.options.proof
         return self._now() >= step.ended + patience - 0.002 and not self._shows_effect(step)
 
+    def _may_have_stopped_it(self, step: Step) -> bool:
+        """Whether the screen moved by itself up to this step. "Stop" shows only in that nothing changes."""
+        ended = [s.ended for s in self._mine() if s.id != step.id and s.ended and s.sent < step.sent]
+        ours = max(ended, default=0.0) + self.options.after_step
+        return self.frames.changes(max(ours, step.sent - 2 * self.options.proof), step.sent) >= MOVES
+
     def _hold_unseen(self, action: m.Action, same: list[Step], mine: list[Step], turn: Turn) -> bool:
         """Whether the model writes a step again that ran and has changed nothing that anybody could see.
 
@@ -353,6 +364,8 @@ class Holder(Prover):
             self._wait_for_effect(action, until, turn)
             turn.ended = ended  # only the repeat is left out. A new step after it goes out
             self._awaited = (action, turn.frame) if turn.frame is not None else None
+        elif any(s.unsure for s in still):
+            self._wait_for_picture(action)
         else:
             self._changed_nothing(action, turn)
         return True

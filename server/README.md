@@ -238,7 +238,8 @@ Messages between the server and the device follow the [contract](../contract/REA
   hears nothing, because a slow program would then do the same thing twice. Only for a step that may have sent something
   it hears at once not to send it again, and that never counts as a step that failed. All this needs a picture
   that is exactly as before, so a clock or a blinking caret hides it. A shortcut, a click into a field and an app that is
-  opened may work without showing it, so nothing is said about them.
+  opened may work without showing it, so nothing is said about them. If something moved on the screen before the step and
+  stands still after it, the model hears that this may be what the step did, as with "Stop".
 - **A click that changed nothing may aim anew.** If no picture shows a change 3 seconds after it, the same control may
   be clicked at another place, four times in all.
 - **After two answers in a row that missed, the model makes a new plan.** It does not matter why they missed: a wrong name,

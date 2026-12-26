@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from collections import deque
 from dataclasses import dataclass, field, replace
 
@@ -142,6 +143,12 @@ class Frames:
         self._frames = {**self._frames, number: fixed}
         if self.latest is found:
             self.latest = fixed
+
+    def changes(self, start: float, end: float) -> int:
+        """How many pictures came between these moments that differ from the one before them."""
+        came = sorted((at, n) for n, at in self._came.items() if n in self._frames and at <= end)
+        pairs = itertools.pairwise(came)
+        return sum(b[0] > start and self._frames[a[1]].data != self._frames[b[1]].data for a, b in pairs)
 
     def newest_by(self, moment: float) -> Frame | None:
         """The newest picture that had arrived by then, on the clock of the server."""

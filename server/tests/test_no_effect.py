@@ -126,3 +126,26 @@ def test_a_new_step_after_a_repeat_does_not_wait_for_it():
     """The model repeats a step that the picture does not show yet, and goes on. Only the repeat is left out."""
     s = work([SAVE, SAVE + "key cmd+s\n"], late=2, seconds=1)
     assert s.labels == ["Apply", "key"]
+
+
+@pytest.mark.parametrize("moves", [True, False])
+def test_a_screen_that_stands_still_may_be_what_the_step_did(moves):
+    """ "Stop" works, and the counter stands still. The model must not hear that it was of no use."""
+
+    async def scene(s):
+        s.obey = False
+        for n in range(6):
+            s.show(b"%d" % (n if moves else 0))
+            await asyncio.sleep(0.8)
+        s.type("stop the counter")
+        await asyncio.sleep(0.5)
+        s.finish(s.actions[0]["id"], picture=False)
+        await asyncio.sleep(0.05)
+        s.show(b"5" if moves else b"0")
+        await asyncio.sleep(12)
+
+    s = play(scene, then='click 500 500 button "Stop"\n', sees=False)
+    assert s.labels == ["Stop"]
+    assert ("That was no use" in told(s)) is not moves
+    assert ("stands still now, so this may be what the step did" in told(s)) is moves
+    assert ("Take another way" in told(s)) is not moves
