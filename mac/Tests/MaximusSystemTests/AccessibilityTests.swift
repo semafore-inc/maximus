@@ -531,6 +531,24 @@ struct AccessibilityTests {
         #expect(try node.read(kAXTitleAttribute) == nil && node.id == live.id, "no title is an answer too")
     }
 
+    /// What macOS answers for the text area of a plain document, such as in TextEdit: an error in place of "no description".
+    @Test func aTextAreaWithoutADescriptionIsAnOpenField() throws {
+        var (failure, none) = (AXError.failure, AXError.attributeUnsupported)
+        let failed = try #require(AXValueCreate(.axError, &failure)), nothing = try #require(AXValueCreate(.axError, &none))
+        let names = [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute]
+        let area = KnownNode(
+            node: FakeNode("AXTextArea"), known: KnownNode.answers(names, ["AXTextArea" as CFString, nothing, nothing, failed]))
+        #expect(Element(area).place.secure == false && Element(area).place.label.isEmpty)
+        // For everything else an error stays an error, above all for what tells a password field.
+        let unclear = KnownNode(
+            node: FakeNode("AXTextArea"), known: KnownNode.answers(names, ["AXTextArea" as CFString, failed, nothing, nothing]))
+        #expect(Element(unclear).place.secure == nil)
+        let secret = KnownNode(
+            node: FakeNode("AXTextField"),
+            known: KnownNode.answers(names, ["AXTextField" as CFString, "AXSecureTextField" as CFString, nothing, failed]))
+        #expect(Element(secret).place.secure == true)
+    }
+
     /// A card can be the button itself.
     @Test func aGroupThatIsPressedBringsItsOwnWords() {
         let (card, name) = (FakeNode("AXGroup"), FakeNode("AXStaticText", [kAXValueAttribute: "Alice"]))

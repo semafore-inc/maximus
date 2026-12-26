@@ -278,10 +278,19 @@ struct RealNode: AccessibleNode {
 
     func read(_ name: String) throws -> Any? {
         var value: CFTypeRef?
-        switch AXUIElementCopyAttributeValue(ax, name as CFString, &value) {
-        case .success: return Self.readable(value)
-        case .noValue, .attributeUnsupported: return nil
-        default: throw NoAnswer()
+        let answer = AXUIElementCopyAttributeValue(ax, name as CFString, &value)
+        if answer == .success { return Self.readable(value) }
+        guard Self.saysNone(answer, for: name) else { throw NoAnswer() }
+        return nil
+    }
+
+    /// Whether the app answered that there is no such thing. For the text area of a plain document, such as in TextEdit,
+    /// macOS answers `failure` when there is no description. Only there: what tells a password field has to be certain.
+    static func saysNone(_ answer: AXError, for name: String) -> Bool {
+        switch answer {
+        case .noValue, .attributeUnsupported: true
+        case .failure: name == kAXDescriptionAttribute
+        default: false
         }
     }
 
@@ -351,7 +360,7 @@ struct KnownNode: AccessibleNode {
             var error = AXError.success
             if CFGetTypeID(value) == AXValueGetTypeID(), AXValueGetType(value as! AXValue) == .axError {
                 AXValueGetValue(value as! AXValue, .axError, &error)
-                known[name] = [.noValue, .attributeUnsupported].contains(error) ? .success(nil) : .failure(NoAnswer())
+                known[name] = RealNode.saysNone(error, for: name) ? .success(nil) : .failure(NoAnswer())
             } else {
                 known[name] = .success(RealNode.readable(value))
             }
