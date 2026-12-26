@@ -15,6 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from . import batch, decide, gate, guard, own, rehearse, scores, servers, setup
+from .errands.table import table as errands_table
 from .speech import soundness, voices
 
 DEFAULT_IDLE = 30.0
@@ -72,6 +73,10 @@ def add(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
 
     judge = commands.add_parser("decide", help="show the results and what follows from them")
     judge.add_argument("results", nargs="+", type=Path, help="folders or files")
+
+    done = commands.add_parser("errands", help="show how the errands of a hosted run went")
+    done.add_argument("result", type=Path)
+    done.add_argument("--against", type=Path, help="an earlier run of the same errands")
 
     shares = commands.add_parser("scores", help="show how sure the results of hosted runs are")
     shares.add_argument("results", nargs="+", type=Path, help="folders or files")
@@ -248,6 +253,11 @@ def _decide(args: argparse.Namespace) -> int:
     return 0
 
 
+def _errands(args: argparse.Namespace) -> int:
+    print(errands_table(args.result, args.against))
+    return 0
+
+
 def _scores(args: argparse.Namespace) -> int:
     files = _files(args.results)
     print(scores.table(files), end="")
@@ -274,6 +284,7 @@ def _rehearse(args: argparse.Namespace) -> int:
 RUN: Mapping[str, Callable[[argparse.Namespace], int]] = {
     "guard": _guard, "fetch": _fetch, "voices": _voices, "model": _model, "decide": _decide,
     "rehearse": _rehearse, "gate": _gate, "scores": _scores, "own": _own,
+    "errands": _errands,
 }  # fmt: skip
 
 

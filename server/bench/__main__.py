@@ -21,6 +21,8 @@ from maximus_server.testing.virtual import run_virtual
 from . import commands as more
 from . import delays, quality, report, setup
 from .cases import CASES, Case
+from .errands.cases import PRACTICE
+from .errands.exam import EXAM as ERRAND_EXAM
 from .fake import FAKES, FakeModel
 from .hosted import KEY as HOSTED_KEY
 from .more_cases import FULL
@@ -54,7 +56,11 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--second-provider", help="with --second: who runs it")
     run.add_argument("--second-places", choices=("thousandths", "pixels"), default="")
     run.add_argument("--repeats", type=int, default=5)
-    run.add_argument("--case", action="append", choices=[c.name for c in FULL], help="only this case")
+    known = [*(c.name for c in FULL), *(e.name for e in PRACTICE)]
+    run.add_argument("--case", action="append", choices=known, help="only this one")
+    run.add_argument(
+        "--errands", choices=("practice", "exam"), help="with --hosted: the apps that answer like real ones"
+    )
     run.add_argument("--exam", action="store_true", help="with --hosted: the cases nobody may practise on")
     run.add_argument("--full", action="store_true", help="all cases, and not only the first 18")
     run.add_argument("--out", type=Path, required=True, help="a new results file")
@@ -136,6 +142,13 @@ def _with_files(args: argparse.Namespace) -> argparse.Namespace:
     return argparse.Namespace(**told)
 
 
+def _plan(args: argparse.Namespace) -> quality.Plan:
+    if args.errands:
+        chosen = PRACTICE if args.errands == "practice" else ERRAND_EXAM
+        return quality.errands(chosen, args.case or ())
+    return quality.exam() if args.exam else quality.only(args.case or ())
+
+
 def _run_hosted(args: argparse.Namespace) -> int:
     args = _with_files(args)
     if not args.model or args.limit is None:
@@ -146,9 +159,9 @@ def _run_hosted(args: argparse.Namespace) -> int:
     if not 0 <= args.names <= 1:
         raise setup.Unfit("--names is a share from 0 to 1")
     help_ = {name: getattr(args, name) for name in ("names", "places", "second", "second_places")}
-    if args.exam and not args.places:
-        raise setup.Unfit("--exam needs to know how the model gives places. Use --file or --places")
-    plan = replace(quality.exam() if args.exam else quality.only(args.case or ()), **help_)
+    if (args.exam or args.errands) and not args.places:
+        raise setup.Unfit("this needs to know how the model gives places. Use --file or --places")
+    plan = replace(_plan(args), **help_)
     return quality.run(
         key, args.model, args.provider, args.limit, args.out, plan, args.looks, args.second_provider
     )

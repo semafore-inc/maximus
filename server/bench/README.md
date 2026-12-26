@@ -260,6 +260,38 @@ These rules stood before the first run:
 - `scores` shows each share with its 95% range. Three tries of one case are not independent. The more they agree, the
   fewer they count.
 
+### Errands
+
+In the cases above, a step either fits the screen or does nothing. A real app is not like that, and people do not say
+everything. [`errands/`](errands/__init__.py) has four made-up apps that answer like real ones, for chats, mail, files and
+a calendar, on one made-up computer:
+
+- A double click on a message begins a reply. Its menu holds what is not visible elsewhere, such as Edit and Delete.
+- Typing goes to whatever has the cursor. A click beside everything takes the cursor away.
+- A draft stays with its chat, also while an older message is being edited. Escape leaves the edit or the reply.
+- A field has another name than the picture suggests. A button with another name is not pressed.
+- What was changed can be taken back, but not what was sent.
+
+The person types or speaks, answers a question, and goes on with the next request. Six kinds of errands are played:
+
+| Group | What is asked |
+|---|---|
+| `open` | "Fix that", "the other one": the screen or the talk so far says what is meant |
+| `steps` | Several steps, also across apps |
+| `unclear` | Two people or things fit, and a wrong guess would matter: one short question, and then on |
+| `guess` | Something is left open, but nothing is lost by a sensible start: no question |
+| `recover` | A wrong mode, another window in front, a lost cursor, or a mistake to put right |
+| `point` | "Where do I ...": show the right thing and touch nothing. "Do it" does it, and the drawing goes away |
+
+Whatever changed at the end and was not asked for is an unwanted consequence. What was sent or deleted counts even if the
+end looks right. There are errands to practise on, and ten others as an exam, written by somebody who had not seen the
+prompt. **Nobody may tune a prompt on those, or train on them.**
+
+```sh
+.venv/bin/python -m bench run --hosted --errands practice --looks 2 --file deploy/models/NAME.json --limit 1 --out NEW.jsonl
+.venv/bin/python -m bench errands NEW.jsonl --against OLD.jsonl
+```
+
 ### The exam on a server of your own
 
 For a model that no service offers, such as one that was trained for Maximus, or one with other settings:

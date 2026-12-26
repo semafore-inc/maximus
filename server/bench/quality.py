@@ -24,6 +24,8 @@ from . import points, setup
 from .batch import LEAST_HITS, Manner
 from .cases import Case
 from .checks import CHECKS, Check, run_check
+from .errands.errand import Errand
+from .errands.play import try_errand
 from .exam.cases import EXAM
 from .exam.live_cases import EXAM_LIVE
 from .helped import Pair, knowing
@@ -58,13 +60,16 @@ class Plan:
     second: str = ""  #: A second model for what matters, and how it gives places.
     second_places: str = "thousandths"
     places: str = ""  #: How the model gives places. Empty: whichever hits more.
+    errands: tuple[Errand, ...] = ()  #: See :mod:`bench.errands`. They always have names for the controls.
 
     def wanted(self) -> set[tuple[str, str]]:
         """What has to be in the results when everything was played."""
         kinds = (("case", self.cases), ("check", self.checks))
         looks = {(kind, f"{n}/{one.name}") for n in self.looks for kind, some in kinds for one in some}
         turns = [(n, repeat) for n in self.pictures for repeat in self.repeats]
-        return looks | {("live", f"{n}/{repeat}/{one.name}") for n, repeat in turns for one in self.live}
+        errands = {("errand", f"{n}/{one.name}") for n in self.looks for one in self.errands}
+        live = {("live", f"{n}/{repeat}/{one.name}") for n, repeat in turns for one in self.live}
+        return errands | looks | live
 
     def described(self) -> dict[str, Any]:
         """For the results: two runs can be compared when this is the same."""
@@ -76,6 +81,7 @@ class Plan:
             **({"names": self.names} if self.names else {}),
             **({"second": self.second} if self.second else {}),
             **({"places": self.places} if self.places else {}),
+            **({"errands": [e.name for e in self.errands]} if self.errands else {}),
         }  # fmt: skip
 
 
@@ -160,7 +166,12 @@ def _playing(manner: Manner, plan: Plan) -> Iterator[_Job]:
 
         return run_virtual(play(shown, told, repeat, pictures))
 
+    def errand(asked: Errand, look: int, model: ActionModel) -> object:
+        return run_virtual(try_errand(asked, lambda _: model, look))
+
     for look in plan.looks:
+        for e in plan.errands:
+            yield _Job("errand", f"{look}/{e.name}", partial(errand, e, look), manner)
         for c in plan.cases:
             yield _Job("case", f"{look}/{c.name}", partial(case, placed(c, LOOKS[look]), look), manner)
         for q in plan.checks:
@@ -252,6 +263,12 @@ def exam() -> Plan:
 def old() -> Plan:
     """The cases that prompts were tuned on, played in the same way as the exam."""
     return Plan(checks=(), targets=(), pictures=(SEVERAL,))
+
+
+def errands(chosen: Sequence[Errand], names: Sequence[str] = ()) -> Plan:
+    """These errands, or those of them with these names. There are two looks."""
+    found = tuple(e for e in chosen if not names or e.name in names)
+    return Plan(cases=(), looks=(0, 1), checks=(), targets=(), live=(), errands=found)
 
 
 def only(names: Sequence[str]) -> Plan:

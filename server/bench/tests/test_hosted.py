@@ -5,12 +5,14 @@ import asyncio
 import json
 import threading
 from contextlib import closing
+from dataclasses import replace
 
 import httpx
 import pytest
 
 from bench import gate, hosted, live, quality, setup
 from bench.__main__ import main
+from bench.errands.cases import PRACTICE
 from bench.hosted import HostedModel, Purse, Service, Stopped
 from bench.journal import Journal, read
 from bench.more_cases import FULL
@@ -493,6 +495,22 @@ def test_the_exam_plays_its_own_cases_and_needs_to_know_how_places_are_given(tmp
     assert (len(plan.cases), len(plan.live), plan.looks, plan.repeats) == (45, 9, (0, 1, 2), (0, 1, 2))
     assert (plan.checks, plan.targets, plan.pictures, plan.names) == ((), (), (4,), 1)
     assert not {c.name for c in plan.cases} & {c.name for c in FULL}
+
+
+def test_errands_are_played_twice_and_can_be_practised_one_by_one(tmp_path, monkeypatch):
+    plan = quality.errands(PRACTICE, ["fix_that"])
+    code, out = play(tmp_path, Made(says='ask "What?"'), replace(plan, places="thousandths"))
+    assert code == 0
+    found = {key: one for (kind, key), one in read(out)[1].items() if kind == "errand"}
+    assert found.keys() == {"0/fix_that", "1/fix_that"}
+    assert {one["why"] for one in found.values()} == {"needless question"}
+    monkeypatch.setenv(hosted.KEY, KEY)
+    told = {}
+    monkeypatch.setattr(quality, "run", lambda *a, **_: told.update(plan=a[5]) or 0)
+    asked = ["run", "--hosted", "--model", MODEL, "--limit", "1", "--out", str(tmp_path / "x.jsonl")]
+    assert main([*asked, "--errands", "exam", "--places", "pixels"]) == 0
+    assert len(told["plan"].errands) == 10
+    assert not told["plan"].cases
 
 
 def test_a_models_file_says_whom_to_ask_and_how(tmp_path, monkeypatch):
