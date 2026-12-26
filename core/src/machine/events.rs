@@ -630,8 +630,11 @@ impl Core {
         if action.ask == Some(self.asks.newest()) {
             self.release_held();
         }
+        let before = self.turned_back.take();
+        let insists = action.spot().zip(before).is_some_and(|(spot, before)| spot.is_near(before));
         self.queue.push_back(Item {
             action,
+            insists,
             arrived: self.now,
             stage: READY,
             approved: None,

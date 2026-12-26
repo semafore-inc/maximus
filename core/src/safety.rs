@@ -5,7 +5,7 @@
 //! stricter. Pages can lie about their own controls, so this is one layer of several, and the approval shows the person
 //! what the control says.
 
-use crate::action::{Action, Kind, Point, Target};
+use crate::action::{Action, Kind, Point};
 use crate::apps::{self, Opening};
 use crate::keys::Chord;
 use crate::observed::{Observed, Place};
@@ -33,7 +33,7 @@ pub enum Verdict {
     Refuse(&'static str),
     /// There is nothing to do it on.
     Stale(&'static str),
-    /// The control is not the one that was meant. It says which check found that out.
+    /// A click there does nothing. It says which check found that out.
     Changed(&'static str),
     /// What was meant does not exist.
     Fail(&'static str),
@@ -232,34 +232,7 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     };
     let unread = is_unread(&seen.at) || seen.to.as_ref().is_some_and(is_unread);
     let level = if named && !unread { judged } else { Consequential };
-    if action.target().is_some_and(|hint| misses_the_field(hint, &seen.at)) {
-        return Verdict::Changed("kind");
-    }
-    let needs_its_name = !runs_under_any_name(action, level, &seen.at);
-    if needs_its_name && action.target().is_some_and(|hint| !fits(hint, &seen.at)) {
-        return Verdict::Changed("name");
-    }
     Verdict::Level(level)
-}
-
-/// What an app calls a control is often not what a person sees on it. The level comes from the real control, so a step that
-/// changes nothing, or only fills an ordinary text field, does no harm if the screen moved. A surface, such as a page or a
-/// canvas, is not named after what is drawn on it.
-fn runs_under_any_name(action: &Action, level: Level, place: &Place) -> bool {
-    let fills_a_field = matches!(action.kind, Kind::Type { .. }) && holds_text(role(place));
-    let is_on_a_surface = matches!(action.kind, Kind::Click { .. }) && role(place) == Role::Container;
-    level <= Navigate || (level == Edit && (fills_a_field || is_on_a_surface))
-}
-
-/// A field was meant, and what is there is no field and has no name. A page, a canvas or the space around a text may take
-/// typed text without saying so.
-fn misses_the_field(hint: &Target, place: &Place) -> bool {
-    let said = text::normal_role(&hint.role);
-    let is_field = holds_text(role_named(&said))
-        || text::words(&said).iter().any(|word| matches!(word.as_str(), "field" | "input" | "textbox" | "textarea"));
-    let may_be_one = holds_text(role(place))
-        || matches!(place.role.as_str(), "web area" | "canvas" | "layout area" | "layout item" | "scroll area");
-    is_field && !may_be_one && !place.any_name(words::has_words)
 }
 
 /// Typed text ends up in a text field or in a cell of a table.
@@ -308,20 +281,6 @@ fn forbidden(place: &Place) -> Option<&'static str> {
     setting.then_some("security_settings")
 }
 
-/// One of the control's own names agrees with the description. Either may say more than the other.
-fn fits(hint: &Target, place: &Place) -> bool {
-    let within = |a: &[String], b: &[String]| a.iter().all(|w| b.contains(w));
-    // Signs alone are no name. A control that has nothing else is judged as unknown.
-    let is_named = place.any_name(|name| !text::words(name).is_empty());
-    let agree = |wanted: &str, real: &str| {
-        let (wanted, real) = (text::words(wanted), text::words(real));
-        // An empty description claims nothing.
-        within(&wanted, &real) || (within(&real, &wanted) && !(real.is_empty() && is_named))
-    };
-    // A list of names leaves out what cannot be seen. A label that has such characters always asks before a click.
-    place.any_name(|name| agree(&hint.label, name) || agree(&text::plain(&hint.label), &text::plain(name)))
-}
-
 /// The app that would really open decides. The name the server used can only make it stricter.
 fn judge_opening(name: &str, real: &Place) -> Verdict {
     let by_name = apps::opening(name);
@@ -335,7 +294,8 @@ fn judge_opening(name: &str, real: &Place) -> Verdict {
     Verdict::Level(if unclear || by_name == Opening::Asks { Consequential } else { Navigate })
 }
 
-/// `said` is what the server calls it. It counts where the app has no name for what is there.
+/// `said` is what the server calls it. That can only make a click stricter: if the app has no name for what is there, or
+/// one that does not tell what it does.
 fn judge_click(name: &str, said: &str, place: &Place) -> Level {
     let kind = role(place);
     if apps::always_asks(place) {
@@ -355,7 +315,9 @@ fn judge_click(name: &str, said: &str, place: &Place) -> Level {
         return Consequential;
     }
     let is_serious = match kind {
-        Role::Press | Role::Unknown => press_is_serious(place),
+        Role::Press | Role::Unknown => {
+            press_is_serious(&place.role, &place.label, &place.names) || press_is_serious(&place.role, said, &[])
+        }
         Role::Link => place.any_name(words::text_is_serious),
         Role::Content => !is_a_title(place) && place.any_name(words::text_is_serious),
         _ => false,
@@ -383,12 +345,13 @@ fn lands_in_a_bin(seen: &Observed) -> bool {
 }
 
 /// Its main name says what a button does. The others may be sentences of help.
-fn press_is_serious(place: &Place) -> bool {
-    match place.role.as_str() {
-        "check box" | "checkbox" | "radio button" | "radio" | "switch" | "toggle" => place.any_name(words::agrees),
+fn press_is_serious(role: &str, label: &str, names: &[String]) -> bool {
+    let any_name = |test: fn(&str) -> bool| test(label) || names.iter().any(|name| test(name));
+    match role {
+        "check box" | "checkbox" | "radio button" | "radio" | "switch" | "toggle" => any_name(words::agrees),
         // A card or a picture brings the words that are on it.
-        "group" | "image" => place.any_name(words::text_is_serious),
-        _ => words::button_is_serious(&place.label) || place.names.iter().any(|n| words::text_is_serious(n)),
+        "group" | "image" => any_name(words::text_is_serious),
+        _ => words::button_is_serious(label) || names.iter().any(|n| words::text_is_serious(n)),
     }
 }
 

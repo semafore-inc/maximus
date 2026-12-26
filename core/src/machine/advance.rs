@@ -143,6 +143,8 @@ impl Core {
         let is_open_app = matches!(item.action.kind, Kind::OpenApp { .. });
         let came_forward = !is_open_app && item.pictured.as_ref().is_some_and(|app| seen.is_in_another_app_than(app));
         let is_expected = self.opened.as_ref().is_some_and(is_opened);
+        // A yes is for the control, and not for how the spot looks.
+        let spot = item.action.spot().filter(|_| seen.moved && item.asked.is_none() && !item.insists);
         let level = match judge(&item.action, &seen) {
             Verdict::Refuse(reason) => return self.finish_first(Ending::Refused, reason),
             Verdict::Changed(check) => return self.finish_changed(&seen, check),
@@ -153,6 +155,10 @@ impl Core {
             Verdict::Fail(reason) => return self.finish_first(Ending::Failed, reason),
             // It would land in an app that came forward since, and not where the server saw it.
             Verdict::Level(_) if came_forward && !is_expected => return self.finish_first(Ending::Stale, "other_app"),
+            Verdict::Level(_) if spot.is_some() => {
+                self.turned_back = spot;
+                return self.finish_first(Ending::Stale, "screen_moved");
+            }
             Verdict::Level(_) if presses_without_a_name(&item.action, &seen.at) && self.own_text.may_wait_in(&seen) => {
                 Level::Consequential
             }

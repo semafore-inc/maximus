@@ -97,14 +97,8 @@ const REAL_STEPS: &[(&str, &str, &str, &str, &str)] = &[
     ("Dock", "open an app whose icon tells something", "Claude|button", "Claude, 2 new|AXDockItem", "runs"),
     ("Dock", "click beside the icons", "Claude|button", "|AXList", "turned back"),
     ("WhatsApp", "click into the message field, and hit it", "Type a message|text field", "|AXTextArea", "runs"),
-    (
-        "WhatsApp",
-        "click into the message field, but hit an area",
-        "Type a message|text field",
-        "|AXGroup",
-        "turned back",
-    ),
-    ("WhatsApp", "click into the message field, but hit a row", "Type a message|text field", "|AXCell", "turned back"),
+    ("WhatsApp", "click into the message field, but hit an area", "Type a message|text field", "|AXGroup", "runs"),
+    ("WhatsApp", "click into the message field, but hit a row", "Type a message|text field", "|AXCell", "asks"),
 ];
 
 fn real_result(app: &str, meant: &str, there: &str) -> String {

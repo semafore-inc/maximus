@@ -20,14 +20,8 @@ fn told(label: &str, role: &str, seen: Value) -> Value {
 #[test]
 fn a_step_that_was_turned_back_says_which_check_it_was() {
     let dock = json!({"label":"","role":"list","app":"Dock","bundle":"com.apple.dock"});
-    for (meant, seen, check) in [
-        (("Write something", "field"), json!({"label":"","role":"group"}), "kind"),
-        (("Write something", "field"), json!({"label":"Voice","role":"button"}), "name"),
-        (("Notes", "dock item"), dock, "beside"),
-    ] {
-        let told = told(meant.0, meant.1, seen);
-        assert_eq!((told["reason"].as_str(), told["check"].as_str()), (Some("target_changed"), Some(check)));
-    }
+    let told = told("Notes", "dock item", dock);
+    assert_eq!((told["reason"].as_str(), told["check"].as_str()), (Some("target_changed"), Some("beside")));
 }
 
 #[test]

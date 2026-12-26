@@ -1,6 +1,6 @@
 {
  "name": "result_names_the_real_control",
- "why": "A change under another name does not run. The result says what the control is called, so that the next try can fit.",
+ "why": "An ordinary click runs under any name. The result says what the control is called, so that the model sees what it hit.",
  "steps": [
   {
    "at": 0,
@@ -68,94 +68,35 @@
    },
    "expect": [
     {
+     "effect": "perform",
+     "id": "a1"
+    }
+   ],
+   "never": [
+    "approval_show"
+   ]
+  },
+  {
+   "at": 25,
+   "in": {
+    "event": "performed",
+    "id": "a1",
+    "ok": true
+   },
+   "results": {
+    "a1": "done"
+   },
+   "expect": [
+    {
      "effect": "send",
      "track": "maximus.result",
      "payload": {
       "id": "a1",
-      "status": "stale",
-      "reason": "target_changed",
+      "status": "done",
       "target": {
        "label": "Search",
        "role": "button"
       },
-      "check": "name"
-     }
-    }
-   ],
-   "never": [
-    "perform",
-    "approval_show"
-   ]
-  },
-  {
-   "at": 30,
-   "in": {
-    "event": "action",
-    "message": {
-     "v": 1,
-     "epoch": 1,
-     "task": "t1",
-     "rev": 1,
-     "ask": 1,
-     "id": "a2",
-     "frame": 10,
-     "display": 1,
-     "kind": "click",
-     "x": 500,
-     "y": 300,
-     "target": {
-      "label": "Search",
-      "role": "button"
-     }
-    }
-   },
-   "expect": [
-    {
-     "effect": "check_target",
-     "id": "a2"
-    }
-   ]
-  },
-  {
-   "at": 40,
-   "in": {
-    "event": "target_checked",
-    "id": "a2",
-    "check": "$check",
-    "found": true,
-    "label": "Search",
-    "role": "AXButton",
-    "secure": false,
-    "app": "Notes",
-    "element": "el-1"
-   },
-   "expect": [
-    {
-     "effect": "perform",
-     "id": "a2"
-    }
-   ],
-   "never": [
-    "approval_show"
-   ]
-  },
-  {
-   "at": 50,
-   "in": {
-    "event": "performed",
-    "id": "a2",
-    "ok": true
-   },
-   "results": {
-    "a2": "done"
-   },
-   "expect": [
-    {
-     "effect": "send",
-     "track": "maximus.result",
-     "payload": {
-      "id": "a2",
-      "status": "done",
       "serious": false
      }
     }

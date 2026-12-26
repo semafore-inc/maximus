@@ -24,7 +24,7 @@ use self::live::Live;
 use self::names::Names;
 use self::report::Known;
 use self::wishes::Wishes;
-use crate::action::Action;
+use crate::action::{Action, Spot};
 use crate::approval::Approval;
 use crate::effect::{self, BarState, Pictures, View};
 use crate::settings::{self, Settings};
@@ -107,6 +107,8 @@ struct Item {
     texts: Vec<String>,
     /// It waits for news from the server, and goes on as soon as that comes.
     held: bool,
+    /// The step before it did not run because this spot had changed, and it means the same one. The model saw it again.
+    insists: bool,
 }
 
 impl Item {
@@ -161,6 +163,8 @@ pub struct Core {
 
     /// Every accepted action name, with how it ended, and whether what it did was serious.
     names: BTreeMap<[u8; 16], Option<(Ending, Option<bool>)>>,
+    /// The last step did not run because this spot had changed. A film would never hold still, so the next one may.
+    turned_back: Option<Spot>,
     name_limit: usize,
     queue: VecDeque<Item>,
     running: Option<Running>,
@@ -245,6 +249,7 @@ impl Core {
             opened: None,
             looked_again: None,
             names: BTreeMap::new(),
+            turned_back: None,
             name_limit: MAX_NAMES,
             queue: VecDeque::new(),
             running: None,

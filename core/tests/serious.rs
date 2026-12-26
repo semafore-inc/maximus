@@ -94,8 +94,8 @@ fn a_step_that_failed_before_it_began_did_nothing_serious() {
 #[test]
 fn a_step_that_did_not_run_does_not_say_it() {
     let mut app = App::working();
-    app.act("a", json!({"target":{"label":"Voice","role":"button"}}));
-    let told = result(&app.seen("a", "Bold", json!({"role":"button"})));
+    app.act("a", json!({}));
+    let told = result(&app.seen("a", "Bold", json!({"moved":true})));
     assert_eq!((told["status"].as_str(), &told["serious"]), (Some("stale"), &Value::Null));
     let mut app = App::working();
     let shown = asking(&mut app);

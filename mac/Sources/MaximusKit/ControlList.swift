@@ -111,7 +111,7 @@ public enum ControlReadingEnd: Sendable, Equatable {
         let now = clock.nowMs
         if pictures.last?.display != display { (pictures, last) = ([], nil) }
         pictures = (pictures + [Picture(number: number, display: display, at: min(takenAt ?? now, now), isExact: takenAt != nil)])
-            .suffix(Session.mostPictures)
+            .suffix(SeenPictures.most)
         look()
     }
 

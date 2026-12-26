@@ -156,10 +156,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// is not shown again unless the server says it again.
     @ObservationIgnored private var oldAnswer = ""
     @ObservationIgnored private var epoch = 0
-    /// The newest pictures, the oldest first, and when each was taken.
-    @ObservationIgnored private var pictures: [(number: Int, at: UInt64)] = []
-    /// Six seconds of them. No step takes so long to say that it ended.
-    static let mostPictures = 64
+    @ObservationIgnored private var pictures = SeenPictures()
     /// From when a picture can show what the last step did.
     @ObservationIgnored private var stepEndedAt: UInt64?
     /// Lets a new connection carry on the same task. Treated like a password: in memory only, never logged.
@@ -639,6 +636,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         guard on != isScreenOn else { return }
         isScreenOn = on
         lists?.forget()
+        if !on { pictures = pictures.withoutSketches }
         if on { screen.start() } else { screen.stop() }
     }
 
@@ -813,6 +811,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
     public func clearMemory() {
         lists?.forget()
+        pictures = pictures.withoutSketches
         tell(.clearMemory)
         // The server has just deleted its pictures.
         lookAfresh()
@@ -1007,7 +1006,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         guard isCapturing, !isAway, isShown, mayLookAndListen(), !hasFailed else { return }
         var frame = frame
         let now = clock.nowMs
-        pictures = (pictures + [(frame.number, min(frame.takenAt ?? now, now))]).suffix(Self.mostPictures)
+        pictures = pictures.adding(frame, at: min(frame.takenAt ?? now, now))
         if let taken = frame.takenAt, let ended = stepEndedAt { frame.isLate = taken <= ended }
         tell(.frame(frame.number, display: frame.display, app: frame.takenAt.flatMap { frontApp?($0) }))
         if frame.display != 1 {
@@ -1171,7 +1170,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if next == .speech(.partial), !isSpeaking { continue }
             do {
                 let effects = try core.handle(next, nowMs: clock.nowMs)
-                if case .targetChecked(let id, _, _, _, _) = next, effects.contains(where: \.isQuestion) { asked = checks[id] }
+                if case .targetChecked(let id, _, _, _, _, _) = next, effects.contains(where: \.isQuestion) { asked = checks[id] }
                 effects.forEach(carryOut)
                 if case .say(let message) = next { hearAgain(message) }
                 if isFailure(effects) { fail("The safety core stopped working") }
@@ -1371,7 +1370,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let reading = steadied(reading, for: check.id)
         readings[check.id] = reading
         let given = ReadingNames(element: names.name(for: reading.identity), end: names.name(for: reading.endIdentity))
-        tell(.targetChecked(id: check.id, check: check.check, reading, given, front: frontApp?(nil)))
+        let moved = pictures.hasMoved(since: check.frame, display: check.display, [check.point, check.end].compactMap { $0 })
+        tell(.targetChecked(id: check.id, check: check.check, reading, given, front: frontApp?(nil), moved: moved))
     }
 
     private func steadied(_ reading: ControlReading, for id: String) -> ControlReading {
@@ -1464,7 +1464,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         lists?.hold(false)
         let ended = min(ms ?? clock.nowMs, clock.nowMs)
         stepEndedAt = max(stepEndedAt ?? 0, ended)
-        tell(.performed(id: id, outcome, frame: pictures.last { $0.at <= ended }?.number))
+        tell(.performed(id: id, outcome, frame: pictures.newest(by: ended)))
     }
 
     private func capture(_ next: Sending) {

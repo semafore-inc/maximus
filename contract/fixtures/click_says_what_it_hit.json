@@ -1,6 +1,6 @@
 {
  "name": "click_says_what_it_hit",
- "why": "An area without a name is not the field that was meant. Whatever is clicked, the result says what it was.",
+ "why": "Web chats build their field out of areas without a name. Whatever is clicked, it runs, and the result says what it was.",
  "steps": [
   {
    "at": 0,
@@ -68,22 +68,34 @@
    },
    "expect": [
     {
+     "effect": "perform",
+     "id": "a1"
+    }
+   ],
+   "never": [
+    "approval_show"
+   ]
+  },
+  {
+   "at": 25,
+   "in": {
+    "event": "performed",
+    "id": "a1",
+    "ok": true
+   },
+   "expect": [
+    {
      "effect": "send",
      "track": "maximus.result",
      "payload": {
       "id": "a1",
-      "status": "stale",
+      "status": "done",
       "target": {
        "label": "",
        "role": "group"
-      },
-      "reason": "target_changed"
+      }
      }
     }
-   ],
-   "never": [
-    "perform",
-    "approval_show"
    ]
   },
   {
@@ -159,7 +171,7 @@
   }
  ],
  "results": {
-  "a1": "stale",
+  "a1": "done",
   "a2": "done"
  }
 }

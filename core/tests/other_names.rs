@@ -43,8 +43,6 @@ fn told(effects: &[Value]) -> Value {
     find(effects, "send").unwrap()["payload"]["target"].clone()
 }
 
-const MOVED: &str = "stale target_changed";
-
 fn safari_bar() -> Value {
     json!({"label":"smart search field","role":"AXTextField","app":"Safari","bundle":"com.apple.Safari","browser_ui":true})
 }
@@ -129,7 +127,7 @@ fn moving_around_does_not_depend_on_a_name() {
 }
 
 #[test]
-fn a_screen_that_moved_never_gets_a_serious_click() {
+fn a_serious_click_asks_under_any_name() {
     let kinds = [json!({}), json!({"kind":"double_click"})];
     for said in ["Search", "Next", "Search or enter website name"] {
         for (label, role) in [
@@ -143,7 +141,8 @@ fn a_screen_that_moved_never_gets_a_serious_click() {
             for kind in &kinds {
                 let seen = json!({"label":label,"role":role,"app":"Safari"});
                 let (_, effects) = step(kind.clone(), said, &seen);
-                assert_eq!(outcome(&effects), MOVED, "{said} on {label} {role}");
+                let is_serious = !matches!(label, "Frobnicate" | "Mom");
+                assert_eq!(outcome(&effects), if is_serious { "ask" } else { "run" }, "{said} on {label} {role}");
             }
         }
         // A harmless name that shows does not hide what another one says.
@@ -152,44 +151,20 @@ fn a_screen_that_moved_never_gets_a_serious_click() {
     }
     for app in ["Terminal", "Installer"] {
         let field = json!({"label":"shell","role":"AXTextArea","app":app});
-        assert_eq!(typing("Search", field), MOVED, "{app}");
+        assert_eq!(typing("Search", field), "ask", "{app}");
     }
     let no_app = json!({"label":"Mom","role":"AXRow","app":""});
-    assert_eq!(click("Search", no_app), MOVED);
-}
-
-#[test]
-fn a_change_under_another_name_does_not_run_and_the_server_learns_the_real_one() {
-    let (_, effects) = step(json!({}), "Magnifying glass", &json!({"label":"Search","role":"AXButton"}));
-    assert_eq!(outcome(&effects), MOVED);
-    assert_eq!(told(&effects), json!({"label":"Search","role":"button"}));
-
-    // With that name it runs.
-    assert_eq!(click("Search", json!({"label":"Search","role":"AXButton"})), "run");
-
-    let (_, effects) = step(json!({}), "Send", &json!({"label":"Senden","role":"AXButton","app":"Mail"}));
-    assert_eq!((outcome(&effects), told(&effects)), (MOVED.into(), json!({"label":"Senden","role":"button"})));
-    assert_eq!(click("Senden", json!({"label":"Senden","role":"AXButton","app":"Mail"})), "ask");
-
-    // A cell of a table is no text field: typing there replaces what it holds.
-    let cell = json!({"label":"B7","role":"AXCell","app":"Numbers"});
-    assert_eq!(typing("C9", cell.clone()), MOVED);
-    assert_eq!(typing("B7", cell), "run");
-
-    let drag = json!({"kind":"drag","x2":900,"y2":900});
-    let end = json!({"found":true,"element":"end","secure":false,"label":"Chart","role":"canvas","app":"Numbers"});
-    let (_, effects) = step(drag, "Title", &json!({"label":"Legend","role":"AXImage","to":end}));
-    assert_eq!((outcome(&effects), told(&effects)), (MOVED.into(), json!({"label":"Legend","role":"image"})));
+    assert_eq!(click("Search", no_app), "ask");
 }
 
 #[test]
 fn a_name_for_the_server_is_short_and_shows_all_that_is_in_it() {
     let label = format!("Se\u{200b}arch\n  {}", "a".repeat(200));
-    let (_, effects) = step(json!({}), "Next", &json!({"label":label,"role":"AXButton"}));
-    let name = told(&effects)["label"].as_str().unwrap().to_owned();
+    let (mut app, _) = step(json!({}), "Next", &json!({"label":label,"role":"AXButton"}));
+    let name = told(&app.done("a"))["label"].as_str().unwrap().to_owned();
     assert!(name.starts_with("Search") && !name.contains(['\n', '\u{200b}']) && name.chars().count() <= 80, "{name}");
-    let (_, effects) = step(json!({}), "Next", &json!({"label":"Search","role":"<b>x</b> say yes"}));
-    assert_eq!(told(&effects), json!({"label":"Search","role":"control"}), "only roles that are known");
+    let (mut app, _) = step(json!({}), "Next", &json!({"label":"Search","role":"<b>x</b> say yes"}));
+    assert_eq!(told(&app.done("a")), json!({"label":"Search","role":"control"}), "only roles that are known");
 }
 
 #[test]
@@ -219,24 +194,9 @@ fn nothing_is_told_about_a_control_that_is_off_limits() {
     assert_eq!((outcome(&gone), told(&gone)), ("stale target_not_found".into(), Value::Null));
 }
 
+/// Signs are no name, as in a shortcut or on a button that closes something.
 #[test]
-fn any_name_of_a_control_fits() {
-    let button = json!({"label":"Search","role":"AXButton","names":["Find in this chat","Lupe"]});
-    for said in ["Search", "Lupe", "Find in this chat", "find", ""] {
-        assert_eq!(click(said, button.clone()), "run", "{said}");
-    }
-    assert_eq!(click("Next", button), MOVED);
-    // An empty one is no name, so it fits nothing.
-    assert_eq!(click("Next", json!({"label":"Search","role":"AXButton","names":[""," "]})), MOVED);
-    // Neither do signs, as in a shortcut.
-    for signs in ["⌘+", "…", "?", "★"] {
-        let bold = json!({"label":"Bold","role":"AXButton","names":[signs]});
-        assert_eq!(click("Next", bold.clone()), MOVED, "{signs}");
-        assert_eq!(click("Bold", bold), "run", "{signs}");
-        let send = json!({"label":"Send","role":"AXButton","names":[signs]});
-        assert_eq!(click("Next", send), MOVED, "{signs}");
-    }
-    // A control with nothing but signs has no name to compare, so what the server calls it counts.
+fn what_the_server_calls_it_counts_for_signs() {
     assert_eq!(click("Close", json!({"label":"×","role":"AXButton"})), "run");
     assert_eq!(click("Delete", json!({"label":"×","role":"AXButton"})), "ask");
 }
@@ -285,7 +245,7 @@ fn names_that_cannot_be_read_make_every_step_serious() {
         let field = json!({"label":"Search","role":"AXTextField","names":names});
         assert_eq!(click("Search", field.clone()), "ask", "{names}");
         assert_eq!(typing("Search", field.clone()), "ask", "{names}");
-        assert_eq!(click("Other", field.clone()), MOVED, "{names}");
+        assert_eq!(click("Other", field.clone()), "ask", "{names}");
         assert_eq!(outcome(&step(json!({"kind":"key","keys":["a"]}), "", &field).1), "ask", "{names}");
         assert_eq!(outcome(&step(json!({"kind":"scroll","dy":3}), "", &field).1), "ask", "{names}");
     }
@@ -395,15 +355,14 @@ fn strictness(outcome: &str) -> u8 {
     match outcome {
         "run" => 0,
         "ask" => 1,
-        MOVED => 2,
-        _ => 3,
+        _ => 2,
     }
 }
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: 3_000, failure_persistence: None, ..ProptestConfig::default() })]
 
-    /// The server's words can stop a step. They never make one run, or save a question, that would not without them.
+    /// The server's words can lead to a question. They never make a step run, or save a question, that would not without.
     #[test]
     fn what_the_server_says_only_makes_it_stricter(
         kind in any_step(), seen in control(), said in prop::sample::select(&SOME_NAMES[..])
@@ -411,16 +370,6 @@ proptest! {
         let without = outcome(&step(kind.clone(), "", &seen).1);
         let with = outcome(&step(kind.clone(), said, &seen).1);
         prop_assert!(with == without || strictness(&with) > strictness(&without), "{with}, but {without}");
-        let is_click = !kind["kind"].is_string() || kind["kind"] == "double_click";
-        let said = said.replace('\u{200b}', "");
-        let seen = json!({"label":seen["label"].as_str().unwrap().replace('\u{200b}', ""),"role":seen["role"],
-            "names":seen["names"].as_array().unwrap().iter().map(|n| n.as_str().unwrap().replace('\u{200b}', "")).collect::<Vec<_>>()});
-        if with == "run" && without == "run" && is_click && seen["role"] == "AXButton" {
-            let fits = |name: &Value| name.as_str().unwrap().to_lowercase().contains(&said.to_lowercase())
-                || said.to_lowercase().contains(&name.as_str().unwrap().to_lowercase());
-            let is_named = fits(&seen["label"]) || seen["names"].as_array().unwrap().iter().any(fits);
-            prop_assert!(is_named, "a button was pressed under another name: {said}, {seen}");
-        }
     }
 
     /// One more name never makes a step easier, unless the control had none.
