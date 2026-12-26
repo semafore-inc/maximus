@@ -1,4 +1,5 @@
-//! Words that only help to say what a step does on a card. None of them decides whether it asks.
+//! Words that only help to say what a step does on a card. None of them decides whether it asks the
+//! first time. If they know the message and the recipient in a messenger, the rest of the window does not make it ask again.
 
 use crate::observed::{Observed, Place};
 use crate::{apps, text, words};
