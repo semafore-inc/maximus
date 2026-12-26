@@ -11,10 +11,13 @@ from maximus_server.session import LiveSession
 from maximus_server.testing.direct import DirectRuntime
 from maximus_server.testing.virtual import run_virtual
 
+#: A check that finds nothing wrong, however many steps there are.
+WORKS = "\n".join([*(f"yes a{n}" for n in range(1, 100)), "yes goal"])
+
 
 class Stage:
     def __init__(self, answers=(), checks=(), *, obey=True, first=0.05, per_piece=0.005, options=None,
-                 then="wait", then_check="yes a1\nyes a2\nyes a3\nyes goal"):  # fmt: skip
+                 then="wait", then_check=WORKS):  # fmt: skip
         self.model = ScriptedModel(answers, first=first, per_piece=per_piece, then=then)
         self.check_model = ScriptedModel(checks, first=0.05, then=then_check)
         self.events = []

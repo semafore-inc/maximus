@@ -101,10 +101,16 @@ def agent_from(settings: Settings, speech: SpeechSource | None = None) -> Maximu
         check = model_from(
             special, settings.check_model, settings.check_model_url, api_key=settings.check_model_key
         )
-    options = Options(read_ahead=settings.read_ahead, watch=settings.watch_minutes * 60.0)
+    options = Options(
+        read_ahead=settings.read_ahead,
+        watch=settings.watch_minutes * 60.0,
+        direct_messages=settings.direct_messages,
+    )
     if settings.hosted is not None:
         options = sparing(options)
-    return build_agent(model, check_model=check, speech=speech, options=options)
+    return build_agent(
+        model, check_model=check, speech=speech, options=options, hosted=settings.pictures_go_to
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

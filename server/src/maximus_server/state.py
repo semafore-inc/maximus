@@ -44,10 +44,15 @@ class Turn:
     held: int = 0  # steps of earlier answers that it wrote again before it could see what they did
     wrote: tuple[m.Action, ...] = ()  # steps sent, or waiting to be
     dropped: int = 0
+    faults: tuple[str, ...] = ()  # why lines were dropped
+    lost: bool = False  # one of them was a step, and what follows may have needed it
     ignored: bool = False
     ended: str | None = None
     reply: str = ""  # the text of the last line
     complete: bool = False
+    at: float = 0.0  # when the model was asked
+    message: m.Requested | None = None  # what the next step sends, as the model says
+    silent: bool = True  # nothing has come yet
 
 
 class State(Announcer):
@@ -93,6 +98,11 @@ class State(Announcer):
         self._blind = 0  # times that a step was proposed again before a picture showed it
         self._go_on = False
         self._last_words = 0.0
+        self._told_early: m.Reply | None = None  # a reply that was shown before its check
+        self._wanted_again: frozenset[str] = frozenset()  # steps that the model wants to repeat
+        self._rest_until = 0.0  # when to ask again after a step that needs a moment
+        self._worked: frozenset[str] = frozenset()  # steps after which some picture looked different
+        self._asked_at = -1.0  # when the person was asked the last time because nothing worked
         self._look_after: int | None = None
         self._look_until = 0.0
         self._nudge_at: float | None = None  # when to ask again about a request that is still unclear
@@ -103,8 +113,9 @@ class State(Announcer):
         self._gate = Gate()
         self._finishing: m.Reply | None = None
         self._was_done: m.Reply | None = None  # until it is clear whether newer words were for us
-        self._failure: tuple[str, bool] | None = None  # said once the person has finished speaking
+        self._failure: tuple[str, bool, str] | None = None  # said once the person has finished speaking
         self._alone = 0  # questions to the model since the person last said something
+        self._checks_alone = 0  # the same for checks
         self._errors = 0
         self._check_timer: asyncio.TimerHandle | None = None
         self._silent_checks = 0  # in a row
@@ -260,11 +271,19 @@ class State(Announcer):
         return self.frames.seen > step.arrivals
 
     def _shows_effect(self, step: Step) -> bool:
-        """Whether a newer picture came, and looks different."""
+        """Whether a newer picture came that looks different, even if the newest is as before again."""
+        if step.id in self._worked:
+            return True
         before, latest = self.frames.get(step.frame), self.frames.latest
         if before is None or latest is None or before is latest:
             return self._shows(step)
         return self._shows(step) and before.data != latest.data
+
+    def _note_effects(self) -> None:
+        """With each new picture: which steps show in it."""
+        self._worked = self._worked | {
+            s.id for s in self._mine() if s.status == "done" and self._shows_effect(s)
+        }
 
     def _not_shown(self) -> list[Step]:
         """Steps that ran or may have run, and that no picture shows yet."""

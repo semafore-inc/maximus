@@ -66,7 +66,7 @@ def test_words_do_not_wait_long_for_a_picture_that_never_comes():
     async def scene(s):
         await typing(s, words_after=0.0, next_picture=None)
         s.words_at = asyncio.get_running_loop().time()
-        await asyncio.sleep(0.9)
+        await asyncio.sleep(0.5)
         s.asked_early = len(s.model.asked)
         await asyncio.sleep(0.3)
         s.asked_then = len(s.model.asked)
@@ -119,23 +119,36 @@ class SlowDevice(Stage):
 @pytest.mark.parametrize(
     "steps",
     [
-        ['type field "M" "hi"', "key enter", 'type field "M" "bye"', "key enter"],
         ['type field "M" "Draft"', "key cmd+a", 'type field "M" "Final"'],
         ['type field "M" "one "', 'type field "M" "two"'],
-        [
-            'click 1 1 field "Name"',
-            'type field "Name" "Ann"',
-            'click 1 300 field "Name"',
-            'type field "Name" "Bob"',
-        ],
     ],
 )
 def test_one_answer_may_type_into_a_field_twice(steps):
     async def scene(s):
-        s.type("do it")
+        s.type("write both and send them")
 
     s = play(scene, ["\n".join([*steps, "done"])], then="done", first=0.05, seconds=20, stage=SlowDevice)
     assert len(s.actions) == len(steps)
+
+
+@pytest.mark.parametrize(
+    ("first", "rest"),
+    [
+        (['type field "M" "hi"', "key enter", 'type field "M" "bye"'], ["key enter"]),
+        (
+            ['click 1 1 field "Name"', 'type field "Name" "Ann"'],
+            ['click 1 300 field "Name"', 'type field "Name" "Bob"'],
+        ),
+    ],
+)
+def test_the_same_key_or_label_goes_out_again_once_the_first_one_was_seen(first, rest):
+    async def scene(s):
+        s.type("write both and send them")
+
+    answers = ["\n".join([*first, *rest, "done"]), "\n".join([*rest, "done"])]
+    s = play(scene, answers, then="done", first=0.05, seconds=20, stage=SlowDevice)
+    assert len(s.actions) == 4
+    assert len(s.model.asked) <= 3
 
 
 def notes(s):
@@ -202,7 +215,7 @@ def test_it_is_not_asked_over_and_over_while_no_picture_comes():
 @pytest.mark.parametrize("first", ["a", "a\\n"])
 def test_the_next_text_goes_out_even_if_no_picture_ever_comes(first, second):
     async def scene(s):
-        s.type("write a then b")
+        s.type("write a then b and send it")
         await asyncio.sleep(0.3)
         (step,) = s.of(m.ACTION)
         s.finish(step["id"], picture=False)
@@ -233,3 +246,15 @@ def test_after_the_same_text_once_more_the_rest_of_the_answer_goes_out():
     answers = ['type field "M" "a"', 'type field "M" "a"\nclick 700 700 button "Picture"\ndone']
     s = play(scene, answers, then="done", first=0.05, seconds=6, obey=False)
     assert s.early == ["M", "Picture"]
+
+
+def test_the_end_of_a_text_is_not_typed_again_if_its_picture_got_lost():
+    """The newest picture shows half of the text for ever, although all of it was typed."""
+
+    async def scene(s):
+        await typing(s, words_after=0.0, words="I can't wait to see her", next_picture=None)
+
+    s = play(scene, [], then=by_the_picture, first=0.05, seconds=60, obey=False)
+    assert typed_by(s) == [TEXT]
+    assert s.states[-1][0] in ("done", "failed")
+    assert "please" in s.said[-1].lower()

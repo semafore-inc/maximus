@@ -47,6 +47,10 @@ class LiveSession(Watcher):
     @one_message()
     def heard(self, update: m.WordUpdate) -> None:
         """Speech that the device recognised, finished or not."""
+        if update.cut:  # words that go on, and then an end of which nothing was heard
+            self.heard(replace(update, final=False, cut=False))
+            self.heard(replace(update, text="", words=(), cut=False))
+            return
         speech, name, said = self._speech, update.utterance, update.text
         warned = False
         if update.epoch is not None:
@@ -643,6 +647,7 @@ class LiveSession(Watcher):
             self._answer_asks()
         self._notice()
         self._poke()
+        self._do_not_wait()
 
     def _notice_cut(self, utterance: str) -> None:
         """The end can go missing in an update that has no new words."""
@@ -743,6 +748,18 @@ class LiveSession(Watcher):
         for name in cut:
             self._unlearn(name)
         self._briefing.note("The person gave up the earlier request.")
+
+    def _question_runs_out(self) -> bool:
+        """After that, a "yes" cannot be the answer any more, and another order has nothing to do with it."""
+        if self.task is None:
+            return False
+        if self._speaking or self._turn is not None:
+            return True
+        self.log.add("unanswered", self.task.id, self.task.rev)
+        self._dismiss()
+        self._drop_request()
+        self._briefing.note("Nobody answered the question. That request is over.")
+        return False
 
     def _put_away_steps(self) -> None:
         """The person may still be looking at a question about one of them."""

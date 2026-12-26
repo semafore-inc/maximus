@@ -1,0 +1,119 @@
+"""What is known about the steps that were tried: which ones wore out, what they hit, and how far it got."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+
+from .messages import Action, Target
+from .prompt import quoted
+from .rules import plain
+from .tasks import Step, could_not, describe, is_again, near, opens, told
+
+#: How often a step may fail at the same place, or run without a sign of it, before another way is needed.
+TRIES = 2
+#: A name on the screen can be a whole message.
+MOST_OF_A_NAME = 80
+#: Keys that only change a text. Without a text field, they do nothing or something else.
+_EDITS = frozenset({"delete", "backspace"}) | {("cmd", key) for key in "avxz"}
+
+
+def _name(text: str) -> str:
+    """A name from the screen: quoted, on one line, and not too long, so that it is only something to read."""
+    short = " ".join(text.split())
+    return quoted(short if len(short) <= MOST_OF_A_NAME else f"{short[:MOST_OF_A_NAME]}…")
+
+
+def _control(target: Target) -> str:
+    return f"{_name(target.label)}, and its role is {_name(target.role)}"
+
+
+def needs_a_field(action: Action) -> bool:
+    """Whether a step does nothing without a text field, as far as its kind can tell."""
+    if action.keys is not None:
+        return action.keys in _EDITS or (len(action.keys) == 1 and action.keys[0] in _EDITS)
+    return action.kind == "type"
+
+
+def what_was_there(step: Step) -> str:
+    """For the model, about a step that did nothing because its control was not there."""
+    if step.found is None:
+        return ""
+    if not step.found.label.strip():
+        return ". There is no control with a name there. Take the right one from the list of controls"
+    meant = f", not {_name(step.action.target.label)}" if step.action.target is not None else ""
+    return (
+        f". What is there is called {_control(step.found)}{meant}. Write the step again with that name only "
+        "if you mean that control"
+    )
+
+
+def what_it_hit(step: Step) -> str:
+    """For the model, about a step that ran: whether it may have hit something else than was meant."""
+    if step.missed:
+        if step.action.keys is not None:
+            return ", but no text field had the keyboard, so it changed no text. Click the field first"
+        return (
+            ", but no text field had the keyboard. If the text was for a field, click that field first, "
+            "look, and type it again"
+        )
+    meant, hit = step.action.target, step.found
+    if meant is None or hit is None or plain(hit.label) == plain(meant.label):
+        return ""
+    if not hit.label.strip():
+        return ", but what it hit has no name. Look whether it did what you wanted"
+    return f". What it hit is called {_control(hit)}. Look whether that is what you wanted"
+
+
+def _led_nowhere(step: Step) -> bool:
+    return step.status in ("stale", "failed") or step.missed or step.verdict == "no"
+
+
+def is_worn_out(action: Action, steps: Iterable[Step], since: float) -> bool:
+    """Whether this step led nowhere so often that only another way makes sense.
+
+    Another step that opened something in between may have made room for it.
+    """
+    tries = 0
+    for step in steps:
+        again = is_again(step.action, action)
+        if step.sent < since or (again and not _led_nowhere(step)):
+            continue
+        if again:
+            tries += action.x is None or step.action.x is None or near(step.action, action)
+        elif step.status == "done" and not _led_nowhere(step) and opens(step.action):
+            tries = 0
+    return tries >= TRIES
+
+
+def what_failed(steps: Sequence[Step]) -> str:
+    """The last steps that led nowhere, for the model, each only once."""
+    lines: dict[str, None] = {}
+    for step in steps:
+        if _led_nowhere(step):
+            there = (
+                f" (there was {_name(step.found.label)})" if step.found and step.found.label.strip() else ""
+            )
+            lines[f"{describe(step.action)}{there}"] = None
+    return "; ".join([*lines][-5:])
+
+
+def so_far(steps: Sequence[Step]) -> str:
+    """What was done, for the person, to go after "I". Empty if nothing was."""
+    done: dict[str, None] = {}
+    for step in steps:
+        if step.status == "done" and not _led_nowhere(step) and step.action.kind not in ("key", "scroll"):
+            done[told(step.action)] = None
+    last = [*done][-3:]
+    return last[0] if len(last) == 1 else " and ".join(filter(None, (", ".join(last[:-1]), *last[-1:])))
+
+
+def how_far(steps: Sequence[Step], failed: Action, where: str) -> str:
+    """One sentence for the end: how far it got, and what was in the way."""
+    others = [s for s in steps if not is_again(s.action, failed)]
+    return but_first(others, f"could not {could_not(failed)}{where}.")
+
+
+def but_first(steps: Sequence[Step], problem: str) -> str:
+    """What was done, and then the ``problem``, which goes after "I"."""
+    did = so_far(steps)
+    return f"I {did}, but I {problem}" if did else f"I {problem}"

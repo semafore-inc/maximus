@@ -141,7 +141,7 @@ def test_ok_and_return_are_free_again_in_later_work():
     async def scene(s):
         await s.say("open the mail but don't press enter")
         await asyncio.sleep(5)
-        await s.say("search for flights", utterance="u2")
+        await s.say("write hello and press enter", utterance="u2")
 
     s = play(scene, [BAR + "done"], then="key enter\ndone", seconds=15)
     assert len(s.actions) == 2
@@ -161,7 +161,7 @@ def test_ok_and_return_are_free_again_in_later_work():
 @pytest.mark.parametrize("asked", [False, True])
 def test_a_denied_step_can_be_asked_for_by_its_name(line, words, asked):
     async def scene(s):
-        await s.say("go on with it")
+        await s.say("go on with it and click go")
         await asyncio.sleep(0.5)
         s.finish(s.actions[0]["id"], status="denied")
         s.obey = True

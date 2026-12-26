@@ -10,6 +10,7 @@ once, and none is sent while the person uses the computer. ``Options.watch`` swi
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 from collections.abc import AsyncGenerator
@@ -32,6 +33,7 @@ from .work import NO_MODEL
 log = logging.getLogger("maximus.watching")
 
 NO_LIVE_VIEW = "I can only watch the screen in the live view."
+HAPPENED = "What you wait for is on the screen now."
 DECIDE = (
     "The person has finished speaking. If you wait for something to happen on the screen, answer wait and "
     'what for, such as wait "the download is finished". Otherwise do not wait: if everything is done, answer '
@@ -43,6 +45,8 @@ WORDS_S = 2.0
 BUSY_S = 0.25
 #: The longest time between two pictures that the model is shown. A notice stays for longer than that.
 UNSEEN_S = 3.4
+#: The most of them. After a long time without an answer, the rest is left out.
+MOST_BETWEEN = 3
 SLOWER = 1.2
 
 
@@ -53,7 +57,7 @@ class _Watch:
     text: str
     title: str  # of the request, from before
     since: float
-    seen: bytes | None  # the picture that the model was asked about last
+    seen: bytes | None  # the digest of the picture that the model was asked about last
     looked: float  # when that was
     gap: float  # between two questions, if the screen keeps changing
     next: float  # no question before this
@@ -74,7 +78,9 @@ class Watcher(Reader):
     _watch: _Watch | None = None
     _look: _Look | None = None  # the open question is only one of these
     _waits_for: str | None = None  # what the model wrote after ``wait``
-    _asked_about: bytes | None = None  # the newest picture of the last question
+    #: The digest of the newest picture of the last question. The picture itself would outlive its time.
+    _asked_about: bytes | None = None
+    _not_drawn: str | None = None  # the text of a drawing that the person did not see
     _spoke: float = -math.inf
 
     # ---- beginning and ending ------------------------------------------------------------------
@@ -154,7 +160,7 @@ class Watcher(Reader):
 
     def _next_look(self, watch: _Watch, now: float) -> list[float]:
         latest = self.frames.latest
-        if not self._is_live or latest is None or latest.data == watch.seen or self._nudge_at is not None:
+        if not self._is_live or latest is None or _digest(latest) == watch.seen or self._nudge_at is not None:
             return []
         due = max(watch.next, self._spoke + WORDS_S)
         if due > now:
@@ -171,6 +177,7 @@ class Watcher(Reader):
             return
         now, often = self._now(), self.options.watch_often
         if now - watch.changed >= self.options.watch_seldom:  # the first change after a quiet time
+            often = max(often, self._least_gap(watch))
             watch = replace(watch, gap=often, next=min(watch.next, watch.looked + often))
         self._watch = replace(watch, changed=now)
 
@@ -188,16 +195,25 @@ class Watcher(Reader):
             self._go_on = False
 
     def _after_open_end(self, turn: Turn) -> None:
+        if turn.shown and self._not_drawn is not None:
+            self._finishing = self._finishing or m.Reply(self._not_drawn or HAPPENED)
+            return
         if not (turn.ignored and self._watch is not None):
             super()._after_open_end(turn)
+
+    def _delete_pictures(self) -> None:
+        self._asked_about = None
+        if self._watch is not None:
+            self._watch = replace(self._watch, seen=None)
+        super()._delete_pictures()
 
     # ---- one look ------------------------------------------------------------------------------
 
     def _starts(self) -> bool:
         """Before every question. ``False`` if it is not to be asked."""
         latest = self.frames.latest
-        self._waits_for = None
-        self._asked_about = latest.data if latest is not None else None
+        self._waits_for = self._not_drawn = None
+        self._asked_about = _digest(latest) if latest is not None else None
         watch, task, now = self._watch, self.task, self._now()
         if watch is None or task is None:
             return True
@@ -210,7 +226,8 @@ class Watcher(Reader):
             return False
         self._look = _Look(self.conversation, self._briefing.mark())
         self._briefing.note(f"You wait for: {quoted(watch.text)}. The screen has changed. Has it happened?")
-        for frame in self.frames.between(watch.looked, now, int((now - watch.looked) / UNSEEN_S)):
+        between = min(MOST_BETWEEN, int((now - watch.looked) / UNSEEN_S))
+        for frame in self.frames.between(watch.looked, now, between):
             self._briefing.show(frame)
         self._watch = replace(watch, seen=self._asked_about, looked=now)
         self.counters["looks"] += 1
@@ -237,6 +254,11 @@ class Watcher(Reader):
         super()._say_or_end(line, turn, publish)
 
     def _propose(self, action: m.Action, turn: Turn, publish: Publish) -> None:
+        if self._watch is not None and self._paused and action.draws:
+            # Nothing is drawn over what the person is doing. That it has happened is still said.
+            turn.shown += 1
+            self._not_drawn = action.text or ""
+            return
         if self._watch is not None and not action.draws:
             self._end_watch()
             if self._paused:
@@ -259,8 +281,14 @@ class Watcher(Reader):
         self._look_later(watch)
 
     def _look_later(self, watch: _Watch) -> None:
-        gap = min(self.options.watch_seldom, watch.gap * SLOWER)
-        self._watch = replace(watch, gap=gap, next=self._now() + watch.gap)
+        gap = max(min(self.options.watch_seldom, watch.gap * SLOWER), self._least_gap(watch))
+        self._watch = replace(watch, gap=gap, next=self._now() + max(watch.gap, self._least_gap(watch)))
+
+    def _least_gap(self, watch: _Watch) -> float:
+        """Half of the questions may come soon. The rest has to last until the watch is over."""
+        left = self.options.max_alone - self._alone - self._checks_alone
+        until = watch.since + self.options.watch - self._now()
+        return until / max(1, left - 1) if 2 * left < self.options.max_alone else 0.0
 
     def _close_turn(self) -> None:
         turn, look, self._look = self._turn, self._look, None
@@ -289,7 +317,7 @@ class Watcher(Reader):
         self.counters["model_errors"] += 1
         log.warning("%s", error)
         if not error.again or self._errors >= self.options.watch_errors:
-            self._fail(error.tell or NO_MODEL, publish)
+            self._fail(error.tell or NO_MODEL, publish, rule="no_model")
             return
         self._watch = replace(
             watch, seen=None, next=self._now() + max(error.after, self.options.watch_seldom)
@@ -306,6 +334,10 @@ class Watcher(Reader):
             self._tell_rules()
         if view.view == m.REQUEST and self._watch is not None:
             self._give_up(NO_LIVE_VIEW, self.runtime.publish, about_step=False)
+
+
+def _digest(frame: Frame) -> bytes:
+    return hashlib.sha256(frame.data).digest()
 
 
 def _came_of(turn: Turn) -> bool:

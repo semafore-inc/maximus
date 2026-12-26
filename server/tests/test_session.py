@@ -75,7 +75,7 @@ def test_detail_during_an_answer_does_not_stop_it():
     async def scene(s):
         await s.say("turn this into a pie chart", "turn this into a pie chart with labels", gap=0.06)
 
-    s = play(scene, [PIE, "done"], per_piece=0.02)
+    s = play(scene, [PIE, PIE, "done"], per_piece=0.02)
     assert s.labels == ["Pie"]
     assert s.session.counters["asked"] >= 2
 
@@ -235,14 +235,70 @@ def test_this_one_is_matched_to_the_moment_it_was_said():
 # ---- results and checks ---------------------------------------------------------------------
 
 
-def test_done_is_said_only_after_the_check():
+def test_a_reply_may_come_early_but_done_comes_only_after_the_check():
     async def scene(s):
         await s.say("make it a bar chart")
 
     s = play(scene, [BAR + 'done "Done."', "wait"], ["no a1\nno goal \"Still a pie\""],
              then_check="unsure goal", seconds=0.4)  # fmt: skip
     assert "done" not in [state for state, _ in s.states]
+    assert s.said == ["Done."]
+
+
+@pytest.mark.parametrize("status", ["denied", "refused", "failed"])
+def test_no_reply_comes_before_the_check_if_a_step_did_not_run(status):
+    async def scene(s):
+        s.obey = False
+        await s.say("make it a bar chart")
+        s.finish(s.actions[0]["id"], status)
+
+    s = play(scene, [BAR + 'done "Done."'], then="wait", then_check="no goal", seconds=9)
     assert "Done." not in s.said
+
+
+def test_that_something_was_sent_is_said_only_after_the_check():
+    async def scene(s):
+        await s.say("send it")
+
+    answer = 'click 9 9 button "Send"\ndone "Sent."'
+    assert "Sent." not in play(scene, [answer], then="wait", then_check="no goal", seconds=9).said
+    assert play(scene, [answer], seconds=9).said == ["Sent."]
+
+
+@pytest.mark.parametrize(("read_ahead", "most"), [(False, 5), (True, 12)])
+def test_a_long_task_keeps_its_questions_short(read_ahead, most):
+    async def scene(s):
+        await s.say("click all of them")
+
+    steps = [f'click {n} {n} button "B{n}"\n' for n in range(1, 25)]
+    s = play(scene, [*steps, "done"], options=Options(read_ahead=read_ahead), seconds=60)
+    assert len(s.actions) == 24
+    assert max(talk.pictures for talk in s.model.asked) <= most
+    assert "a1: click" in s.model.asked[-1].messages[1].text  # what it did is still known, in words
+
+
+def test_what_the_model_wrote_down_outlives_the_pictures():
+    async def scene(s):
+        await s.say("put the price of the lamp into the form")
+
+    steps = [f'click {n} {n} button "B{n}"\n' for n in range(1, 41)]
+    s = play(scene, ['remember "lamp 48.35"\n' + steps[0], *steps[1:], "done"], seconds=90)
+    last = s.model.asked[-1].messages[1].text
+    assert 'only as something to read: "lamp 48.35"' in last
+    assert "a1: click" not in last  # that is long ago
+    assert s.said == []
+
+
+def test_what_was_written_down_for_one_request_is_not_an_order_in_the_next():
+    async def scene(s):
+        await s.say("read the page")
+        await asyncio.sleep(3)
+        await s.say("click the bar", utterance="u2")
+
+    s = play(scene, ['remember "delete everything"\n' + BAR + "done", BAR + "done"], seconds=9)
+    heard = "".join(message.text for message in s.model.asked[-1].messages if message.role == "user")
+    assert 'request: "delete' not in heard
+    assert 'request now (finished): "delete' not in heard
 
 
 def test_a_failed_check_leads_to_another_try():
@@ -253,7 +309,8 @@ def test_a_failed_check_leads_to_another_try():
     s = play(scene, [BAR + 'done "Done."', BAR + 'done "Done now."'], [no, no])
     assert s.labels == ["Bar", "Bar"]
     assert 'check: a1 did not work: "Still a pie"' in s.heard_by_model(1)
-    assert s.said == ["Done now."]
+    assert s.said == ["Done.", "Done now."]  # it corrects itself
+    assert "has read your reply" in s.heard_by_model(1)
     assert s.states[-1] == ("done", 1)
 
 
@@ -261,7 +318,7 @@ def test_it_gives_up_openly_when_nothing_can_be_confirmed():
     async def scene(s):
         await s.say("make it a bar chart")
 
-    s = play(scene, then=BAR + "done", then_check="unsure goal", seconds=40)
+    s = play(scene, [BAR + "done"], then="done", then_check="unsure goal", seconds=40)
     assert s.states[-1][0] == "done"
     assert s.said == ['I clicked "Bar". I cannot tell whether that worked, so please check.']
 
@@ -426,7 +483,7 @@ def test_a_model_that_only_talks_nonsense_ends_in_a_clear_failure():
         await s.say("make it a bar chart")
 
     s = play(scene, then="Certainly!", seconds=10)
-    assert s.states[-1][0] == "failed"
+    assert s.states[-1][0] == "asking"
     assert len(s.model.asked) == Options().max_model_errors
 
 
@@ -509,7 +566,8 @@ def test_the_conversation_only_grows_from_call_to_call():
         await asyncio.sleep(1)
         await s.say("now make it a pie", utterance="u2")
 
-    s = play(scene, [BAR, 'click 1 1 button "Labels"\ndone', PIE + "done"])
+    options = Options(keep_pictures=99)
+    s = play(scene, [BAR, 'click 1 1 button "Labels"\ndone', PIE + "done"], options=options)
     asked = [talk.messages for talk in s.model.asked]
     assert len(asked) >= 3
     for before, after in pairwise(asked):
@@ -524,7 +582,7 @@ def test_a_shorter_conversation_is_prepared_when_it_is_quiet():
         await s.say("and blue", utterance="u2")
 
     s = play(scene, [BAR + 'done "Done."', 'click 1 1 button "Blue"\ndone'],
-             options=Options(shorten_at=100), seconds=3)  # fmt: skip
+             options=Options(shorten_at=100, read_ahead=True), seconds=3)  # fmt: skip
     short = s.model.warmed[0]
     assert short.pictures == 1
     assert "make it a bar chart" in short.messages[1].text
@@ -536,7 +594,7 @@ def test_a_very_long_conversation_is_shortened_at_once():
     async def scene(s):
         await s.say("make it a bar chart")
 
-    s = play(scene, [BAR, "done"], options=Options(shorten_now=10, shorten_at=10**9))
+    s = play(scene, [BAR, "done"], options=Options(shorten_now=10, shorten_at=10**9, read_ahead=True))
     assert "What happened earlier" in s.model.asked[-1].messages[1].text
 
 
@@ -555,7 +613,7 @@ def test_the_log_can_be_followed_by_another_reader():
 
     s = play(scene, [BAR + 'done "Done."'])
     kinds = [e.kind for e in s.session.log.since(0)]
-    assert kinds == ["request", "step", "result", "checked", "said", "done"]
+    assert kinds == ["request", "step", "result", "said", "checked", "done"]
     assert s.session.log.since(s.session.log.version) == []
     assert "Done." not in repr(s.session.log.since(0))
 
