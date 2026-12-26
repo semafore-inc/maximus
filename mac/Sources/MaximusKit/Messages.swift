@@ -213,7 +213,7 @@ public struct ControlReading: Sendable, Hashable {
     /// Where the field is that has the keyboard, on the whole desktop and from the top left. Only for the bar, which must not
     /// lie over it. Never told to the core.
     public var field: CGRect?
-    /// The middle of a control under a point, if it shows there. So the server learns where the control is that has another name.
+    /// The middle of the control, if it shows there. So the server learns where the control is that has another name.
     public var middle: ScreenPoint?
 
     public init(

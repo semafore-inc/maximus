@@ -91,7 +91,7 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
     /// Asks the other app and waits for its answer, so never call it on the main thread.
     nonisolated func readNow(_ start: CGPoint?, end: CGPoint?, on display: CGRect? = nil, window: WindowUse = .ifLikely) -> ControlReading {
         guard finder.isAllowed() else { return .nothing }
-        guard let start else { return readFocus(window) }
+        guard let start else { return readFocus(window, on: display) }
         let element = finder.at(start)
         guard !isHidden(element), !hidden.areInTheWay(at: start, of: element?.identity?.processes ?? []) else { return .hidden }
         guard let element else { return .nothing }
@@ -117,7 +117,7 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
         return DisplaySpace.point(point, in: display)
     }
 
-    nonisolated private func readFocus(_ use: WindowUse) -> ControlReading {
+    nonisolated private func readFocus(_ use: WindowUse, on display: CGRect?) -> ControlReading {
         let app = finder.focusedApp()
         guard !hidden.contains(app) else { return .hidden }
         guard let element = try? finder.focused() as Element?? else { return .nothing }
@@ -134,7 +134,9 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
             return reading
         }
         guard !isHidden(element) else { return .hidden }
-        return Self.reading(of: element, isFocus: true, use: use, isHidden: hidden.contains, frontWindow: finder.frontWindow)
+        var reading = Self.reading(of: element, isFocus: true, use: use, isHidden: hidden.contains, frontWindow: finder.frontWindow)
+        reading.middle = display.flatMap { middle(of: element.control, on: $0) }
+        return reading
     }
 
     /// Reads the window in front as for an approval, and tells only how that went. Nothing in it is pressed or kept.
