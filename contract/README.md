@@ -385,20 +385,6 @@ for text the last one before its last key. Without a number from the app, it is 
 result that is sent a second time because the server repeated the action also names the newest. It is left out if the core
 knows none. Only a picture with a higher number can show what the step did.
 
-#### Names that do not fit
-
-The core judges a step by the real control and never by `target`. So a `target` that does not fit only says that the
-screen may have moved, or that the app has another name for the control.
-
-- A step runs all the same if it only draws or navigates, or if it types into an ordinary text field. Typing into a
-  password field or a terminal, or typing a line break that could send something, is none of these.
-- Any other step does not run and does not ask. It ends as `stale` with the reason `target_changed`, and `target` gives
-  the main name and the role of the real control. If it is the one that was meant, the server may propose the step again,
-  as a new action with that name. A step that needs a yes then asks as always.
-- `label` is made like one in the [names of the controls](#names-of-the-controls): one line of at most 80 characters, and
-  it is text from the screen. Encode it before it goes into a prompt, and never take it as words of the person. The core
-  leaves `target` out for anything it refuses, such as a password field, and while there is no connection.
-
 **Words from before Stop.** Words belong to the `ask` during which their sound began, however late somebody recognises
 them. Stop settles that `ask`, so they are no part of the next request:
 
@@ -414,6 +400,20 @@ them. Stop settles that `ask`, so they are no part of the next request:
 Pictures and the microphone use semafore-sdk's own media tracks, named `screen` and `mic`. If the server's runtime
 offers `video.areas`, the app may send only the areas of `screen` that changed, as semafore-sdk describes. Such an
 update counts as a picture like any other: it has a number and a capture time of its own, also if nothing changed.
+
+### Names that do not fit
+
+The core judges a step by the real control and never by `target`. So a `target` that does not fit only says that the
+screen may have moved, or that the app has another name for the control.
+
+- A step runs all the same if it only draws or navigates, or if it types into an ordinary text field. Typing into a
+  password field or a terminal, or typing a line break that could send something, is none of these.
+- Any other step does not run and does not ask. It ends as `stale` with the reason `target_changed`, and `target` gives
+  the main name and the role of the real control. If it is the one that was meant, the server may propose the step again,
+  as a new action with that name. A step that needs a yes then asks as always.
+- `label` is made like one in the [names of the controls](#names-of-the-controls): one line of at most 80 characters, and
+  it is text from the screen. Encode it before it goes into a prompt, and never take it as words of the person. The core
+  leaves `target` out for anything it refuses, such as a password field.
 
 ### Optional additions
 

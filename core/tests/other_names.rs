@@ -441,3 +441,46 @@ proptest! {
         prop_assert!(strictness(&after) >= strictness(&before), "{after}, but {before}");
     }
 }
+
+#[test]
+fn a_file_is_opened_by_its_strictest_name() {
+    let opened = |seen: Value| outcome(&step(json!({"kind":"double_click"}), "", &seen).1);
+    let picture = json!({"label":"Image","role":"AXImage","app":"Safari"});
+    assert_eq!(opened(picture.clone()), "run");
+    assert_eq!(opened(merged(picture, &json!({"names":["holiday.pkg"]}))), "ask");
+    let file = json!({"label":"report.pdf","role":"AXTextField","app":"Finder"});
+    assert_eq!(opened(file.clone()), "run");
+    assert_eq!(opened(merged(file, &json!({"names":["report.pdf.app"]}))), "ask");
+    let menu = json!({"label":"Next","role":"AXMenuItem","app":"Finder"});
+    assert_eq!(click("", menu.clone()), "run");
+    assert_eq!(click("", merged(menu, &json!({"names":["Open folder"]}))), "ask");
+}
+
+#[test]
+fn a_yes_does_not_cover_names_that_were_not_read() {
+    let send = |names: Value| json!({"label":"Send","role":"AXButton","app":"Mail","names":names});
+    let (mut app, effects) = step(json!({}), "Send", &send(json!([])));
+    let card = find(&effects, "approval_show").unwrap().clone();
+    app.answer(&card, true);
+    assert_eq!(outcome(&app.seen("a", "Send", send(json!([7])))), "ask");
+}
+
+#[test]
+fn the_card_shows_every_name_of_the_end_of_a_drag() {
+    let end = json!({"found":true,"element":"end","secure":false,"label":"Bin","role":"dock item","app":"Dock","names":["Trash"]});
+    let seen = json!({"label":"Legend","role":"AXImage","to":end});
+    let (_, effects) = step(json!({"kind":"drag","x2":900,"y2":900}), "Legend", &seen);
+    let card = find(&effects, "approval_show").unwrap();
+    assert!(card["details"].as_array().unwrap().contains(&json!({"name":"Drop on, also called","value":"Trash"})));
+}
+
+#[test]
+fn a_real_name_is_not_kept_for_a_later_connection() {
+    let mut app = App::working();
+    app.act("a", json!({"target":{"label":"Next"}}));
+    let mut effects = app.send(json!({"event":"connection","up":false}));
+    effects.extend(app.seen("a", "Search", json!({})));
+    effects.extend(app.send(json!({"event":"connection","up":true})));
+    effects.extend(app.seen("a", "Search", json!({})));
+    assert!(!json!(effects).to_string().contains("Search"), "{effects:?}");
+}
