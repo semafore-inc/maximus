@@ -1,0 +1,175 @@
+{
+ "name": "remembered_at_once_and_taken_back",
+ "why": "The person asked for it in their own words, so it is saved without a question. Undo in the app and \"undo that\" both take it back.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "facts": []
+    }
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.hello"
+    },
+    {
+     "effect": "send",
+     "track": "maximus.instructions",
+     "payload": {
+      "v": 1,
+      "text": "",
+      "facts": []
+     }
+    }
+   ]
+  },
+  {
+   "at": 100,
+   "in": {
+    "event": "typed",
+    "text": "remember that Mom is Mama in WhatsApp"
+   }
+  },
+  {
+   "at": 900,
+   "in": {
+    "event": "keep",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "from": 1,
+     "id": "k1",
+     "text": "Mom is Mama in WhatsApp",
+     "sure": true
+    }
+   },
+   "expect": [
+    {
+     "effect": "keep",
+     "id": "k1",
+     "text": "Mom is Mama in WhatsApp"
+    }
+   ],
+   "never": [
+    "approval_show",
+    "perform"
+   ]
+  },
+  {
+   "at": 950,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "facts": [
+      "Mom is Mama in WhatsApp"
+     ]
+    }
+   }
+  },
+  {
+   "at": 960,
+   "in": {
+    "event": "kept",
+    "id": "k1",
+    "saved": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.kept",
+     "payload": {
+      "v": 1,
+      "epoch": 1,
+      "id": "k1",
+      "status": "saved"
+     }
+    }
+   ]
+  },
+  {
+   "at": 1950,
+   "in": {
+    "event": "tick"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions",
+     "payload": {
+      "facts": [
+       "Mom is Mama in WhatsApp"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "at": 3000,
+   "in": {
+    "event": "typed",
+    "text": "undo that"
+   }
+  },
+  {
+   "at": 3700,
+   "in": {
+    "event": "keep",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "from": 2,
+     "id": "k1",
+     "undo": true
+    }
+   },
+   "expect": [
+    {
+     "effect": "keep_undo",
+     "id": "k1"
+    }
+   ],
+   "never": [
+    "keep"
+   ]
+  },
+  {
+   "at": 3750,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "facts": []
+    }
+   }
+  },
+  {
+   "at": 3760,
+   "in": {
+    "event": "kept",
+    "id": "k1",
+    "saved": false
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.kept",
+     "payload": {
+      "v": 1,
+      "epoch": 1,
+      "id": "k1",
+      "status": "undone"
+     }
+    }
+   ]
+  }
+ ]
+}

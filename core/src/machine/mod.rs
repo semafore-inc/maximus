@@ -1,13 +1,14 @@
 //! The state machine: one event in, a list of effects out.
 //!
 //! `events` applies an event, `asks` knows what the person still wants, `live` knows whether the screen is sent without a
-//! request, `names` passes on what the controls in a picture are called, `wishes` what the person always wants, `advance`
-//! moves the queue on, and `report` tells the server and the bar. Events are applied before anything moves, so a Stop, a
+//! request, `names` passes on what the controls in a picture are called, `wishes` what the person always wants, `keeping`
+//! what they asked to have remembered, `advance` moves the queue on, and `report` tells the server and the bar. Events are applied before anything moves, so a Stop, a
 //! correction or the person's own input always wins over work that became due at the same moment.
 
 mod advance;
 mod asks;
 mod events;
+mod keeping;
 mod live;
 mod names;
 mod own_text;
@@ -20,6 +21,7 @@ use std::collections::{BTreeMap, VecDeque};
 use serde_json::Value;
 
 use self::asks::Asks;
+use self::keeping::Keeping;
 use self::live::Live;
 use self::names::Names;
 use self::report::Known;
@@ -213,6 +215,7 @@ pub struct Core {
     live: Live,
     names_of_controls: Names,
     wishes: Wishes,
+    keeping: Keeping,
     last_input: Option<u64>,
     takeover_sent: bool,
     last_escape: Option<u64>,
@@ -288,6 +291,7 @@ impl Core {
             live: Live::default(),
             names_of_controls: Names::default(),
             wishes: Wishes::new(&given),
+            keeping: Keeping::default(),
             last_input: None,
             takeover_sent: false,
             last_escape: None,
@@ -328,6 +332,8 @@ impl Core {
                 self.told_epoch = Some(self.epoch);
             }
             self.advance();
+            self.end_old_questions();
+            self.show_a_question();
             if !self.asks.is_open() {
                 self.denied.clear();
             }

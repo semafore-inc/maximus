@@ -379,7 +379,8 @@ Sent as JSON observations. The track name is in the first column.
 | `maximus.control` | `{"v":1,"epoch":4,"event":"stop"}` | Stop, `takeover`, `resume`, `clear_memory` |
 | `maximus.control` | `{"v":1,"epoch":4,"event":"asked","ask":6,"from":"speech"}` | New speech or `resume`. The request is open. Again after `maximus.hello`. `from` is `speech` or `resume`, and may be left out |
 | `maximus.typed` | `{"v":1,"epoch":3,"ask":5,"text":"use blue"}` | The person typed to Maximus |
-| `maximus.instructions` | `{"v":1,"epoch":3,"text":"Use British spelling."}` | The person's [lasting wishes](#lasting-wishes), after `maximus.hello` and when they change |
+| `maximus.instructions` | `{"v":1,"epoch":3,"text":"Use British spelling.","facts":["Uses Apple Mail"]}` | The person's [lasting wishes](#lasting-wishes) and what they [had remembered](#lasting-memory), after `maximus.hello` and when they change |
+| `maximus.kept` | `{"v":1,"epoch":3,"id":"k1","status":"saved"}` | What became of a line for the [lasting memory](#lasting-memory) |
 
 Result `status` is one of `done`, `denied`, `refused`, `stale`, `cancelled`, `failed`, `unknown`. `unknown` means it may have
 run: look at the screen before trying again. An optional `reason` says why, such as `old_rev`, `target_changed` or
@@ -513,6 +514,8 @@ void maximus_core_free(maximus_core *core);
 |---|---|
 | `task`, `action`, `say` | `message`: the server message above |
 | `permit` | Optional. `message`: the `maximus.permit` message. See [What the person asked for](#what-the-person-asked-for) |
+| `keep` | Optional. `message`: the `maximus.keep` message. See [Lasting memory](#lasting-memory) |
+| `kept` | `id`, `saved`: true once the line is in the file, false if it could not be saved or was taken out again. See [Lasting memory](#lasting-memory) |
 | `judged` | Optional. `message`: the `maximus.intent` message. See [What the server judged](#what-the-server-judged) |
 | `target_checked` | `id`, `check`: the number from the latest `check_target`, `found`, `element` (see [Approvals](#approvals)), and `label`, `role`, `secure`, `app` as read from the real control. Optional `context`: what the action would affect, as `[{"name": "To", "value": "priya@example.com"}]`. Optional for [permits](#what-the-person-asked-for) and [judgements](#what-the-server-judged): `fields`, all text fields that go with the control and are not empty, as in `context`, with an empty list if there are none. `files`, a list of the names of the files that go out with it, such as an attachment or a picture in a preview, also empty if there are none. `selected`, a list of the names of what is chosen. `program`, whether the control or what is chosen is a file that the computer would run or install, by its type. Leave each out if it was not read to its end |
 | `performed` | `id`, `ok`, optional `reason`. Optional `partial`: true if some of it was already carried out. The result is then `unknown`. Optional `frame`: the number of the last picture that was taken before the step's input ended, and for a key or text before the last key went down, for the `maximus.result`. The core never passes on a higher number than the newest one from a `frame` event |
@@ -538,13 +541,15 @@ void maximus_core_free(maximus_core *core);
 | `perform` | `id`, `action`. Carry it out now. For `open_app`, `action` also has `bundle` when it is known: open exactly that app |
 | `draw`, `clear` | `action`, or `ids` |
 | `release_all` | none. Let go of every key and button, and abandon the action being carried out, including the rest of a long `type`. Then report `performed` with `ok` false |
-| `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs. Optional `not_as_requested`: why a step that was asked for still asks. See [What the person asked for](#what-the-person-asked-for) |
+| `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs. Optional `not_as_requested`: why a step that was asked for still asks. See [What the person asked for](#what-the-person-asked-for). Optional `about`: `memory` if it is no step but a line for the [lasting memory](#lasting-memory) |
 | `approval_hide` | `approval` |
 | `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused`, `offline` or `failed`, and `text` |
 | `capture` | `on`. With `on` true also `view`: `live` or `request`, and what to show while it is on: `text`, and `to` if the app named the place. With `view` `live` also `rate`. `names` true, only while the app should read the [names of the controls](#names-of-the-controls). Optional `why`, only if the person chose `live` and it does not run: `offline`, `not_ready`, `unsupported`, `paused`, `unavailable` or `silent`. With `on` false, `text` then says why nothing is sent. `not_ready` lasts until the server sent `maximus.ready` and the app sent both fields of `screen`. The effect comes again when any of these changes, also with the same `on` |
 | `send` | `track`, `payload` |
 | `wake` | `at_ms` |
 | `epoch` | `epoch`. Sent when the core starts and whenever the number changes |
+| `keep` | `id`, `text`: save this line of the [lasting memory](#lasting-memory) and show it with Undo |
+| `keep_undo` | `id`: take that line out again |
 
 The core sends `bar` again after every `maximus.say` for the current task, so the same answer can be shown twice.
 
@@ -861,6 +866,51 @@ What the person always wants, such as "Use British spelling". They write it in t
 - The core only passes it on. It makes no step less serious, stands for no yes, and lifts nothing that the core refuses.
 - A server that does not know the message ignores it.
 
+## Lasting memory
+
+Facts and habits that the person asked Maximus to remember, such as "Mom is Mama in WhatsApp". They are in a file on the
+computer, and nowhere else for good.
+
+**What gets in.** Only what the person asked for in their own words. The server judges that from these words alone,
+without the screen, the page or the plan of the model, and sends the app event `maximus.keep`:
+
+```json
+{"v": 1, "epoch": 3, "from": 7, "id": "k1", "text": "Mom is Mama in WhatsApp", "sure": true}
+{"v": 1, "epoch": 3, "from": 8, "id": "k1", "undo": true}
+```
+
+- `from` is the request whose words asked for it. One without words, such as `resume`, does not count. Newer words
+  change nothing, because a fact stays true.
+- With `sure` true, the core answers with the effect `keep` at once. There is no question. The bar shows one line,
+  "Remembered: Mom is Mama in WhatsApp", with Undo.
+- Without it, the core asks once, with `approval_show` and `"about": "memory"`. [Who can say yes](#who-can-say-yes)
+  holds as for a step. The question waits while a step has one, stays while the person speaks, and ends after 60 seconds
+  or with Stop.
+- A line has at most 160 characters and nothing that a person cannot see, and there are at most 50. A row of 13 or more
+  digits stays out, because card and account numbers look like that. A phone number that starts with + may have 15.
+  There is no list of forbidden words. The model is told not to save secrets, the app never takes words from a password
+  field, and the person sees what was saved.
+- Each `id` counts once, and one request brings at most 5 lines.
+
+**The app keeps the list.** After `keep` it writes the line to the file, which only the person can read, sends
+`settings` with the new `facts`, and then `kept` with `saved` true. After `keep_undo`, Undo in the bar or Delete in the
+settings, it takes the line out, sends `settings`, and `kept` with `saved` false if the line has an `id` since the app
+started. `facts` is null while the person has switched memory off, and an app without memory leaves it out. The core
+takes no line from the list that breaks the rules above.
+
+**The server hears** in `maximus.kept` how it ended, so that it says nothing wrong about it:
+
+| `status` | `reason` |
+|---|---|
+| `saved`, `failed`, `undone` | |
+| `denied` | Empty after a no, `no_answer` after 60 seconds |
+| `refused` | `off`, `full`, `known`, `too_long`, `digits`, `unreadable` or `too_many` for one request |
+
+The list goes out as `facts` in `maximus.instructions`, whole each time, at the same moments as the [lasting
+wishes](#lasting-wishes) and under the same rules: quoted behind the rules of the server, no request, no yes, never
+logged or written to its disk. Without `facts`, nothing can be remembered, and the server says so if it is asked to.
+`clear_memory` forgets the conversation and keeps the list.
+
 ## Defaults to try first
 
 These are starting points to adjust in testing. Named ones are sent to the core in `settings`.
@@ -876,4 +926,5 @@ These are starting points to adjust in testing. Named ones are sent to the core 
 | The most pictures a second in the live view, 1 to 30 | `live_rate` | 10 |
 | Stop the live view when the server confirms no picture, at least 10000 | `live_wait_ms` | 15000 |
 | The person's [lasting wishes](#lasting-wishes) | `instructions` | Empty |
+| The lines of the [lasting memory](#lasting-memory), or null while it is off | `facts` | Null in the core. The app gives a list |
 | Where it runs | | Nothing chosen in advance |

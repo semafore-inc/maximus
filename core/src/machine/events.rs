@@ -15,7 +15,7 @@ use crate::text::shortened;
 const MAX_TITLE: usize = 200;
 const MAX_REPLY: usize = 2_000;
 
-const EVENTS: [&str; 24] = [
+const EVENTS: [&str; 26] = [
     "stop",
     "escape",
     "user_input",
@@ -28,6 +28,8 @@ const EVENTS: [&str; 24] = [
     "say",
     "judged",
     "permit",
+    "keep",
+    "kept",
     "target_checked",
     "performed",
     "frame",
@@ -57,13 +59,18 @@ impl Core {
         if name != "connection" {
             // What ran out of time before this event is over, even if the tick for it is late.
             self.expire();
+            self.end_old_questions();
         }
         match name {
             "stop" => self.stop(),
             "escape" => self.escape(),
             "user_input" => self.user_input(),
             "resume" => self.resume(),
-            "approval" => self.answer(event),
+            "approval" => {
+                if !self.answer_about_a_line(event) {
+                    self.answer(event);
+                }
+            }
             "connection" => self.connection(event),
             "speech" => {
                 let is_so =
@@ -76,6 +83,8 @@ impl Core {
             "say" => self.say_message(message),
             "judged" => self.judged_message(message),
             "permit" => self.permit_message(message),
+            "keep" => self.keep_message(message),
+            "kept" => self.kept(event),
             "target_checked" => self.target_checked(event),
             "performed" => self.performed(event),
             "frame" => self.frame(event),
@@ -108,6 +117,7 @@ impl Core {
             self.settle(&running.action.id, Ending::Unknown, "stopped");
         }
         self.cancel_waiting("stopped");
+        self.drop_questions();
         self.judged.clear();
         self.permits.clear();
         self.has_a_past = false;

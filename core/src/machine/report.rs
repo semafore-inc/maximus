@@ -250,6 +250,7 @@ impl Core {
             self.running.as_ref().map(|r| r.until),
             self.live_view_ends(),
             self.wishes.due().filter(|_| self.online && self.linked),
+            self.keeping.due(),
         ];
         let Some(next) = due.into_iter().flatten().filter(|at| *at > self.now).min() else { return };
         // An earlier wake-up is already on its way, and what is left is asked for then.

@@ -6,7 +6,7 @@ use maximus_core::Core;
 use serde_json::{Value, json};
 
 /// Every effect the contract names. A misspelt one in `never` would otherwise never be found.
-const EFFECTS: [&str; 12] = [
+const EFFECTS: [&str; 14] = [
     "check_target",
     "perform",
     "draw",
@@ -19,6 +19,8 @@ const EFFECTS: [&str; 12] = [
     "send",
     "wake",
     "epoch",
+    "keep",
+    "keep_undo",
 ];
 
 /// The core's latest answers, for the placeholders in a fixture.
