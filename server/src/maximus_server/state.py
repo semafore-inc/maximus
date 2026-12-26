@@ -115,6 +115,7 @@ class State(Announcer):
         #: The steps of the last check, and its newest picture.
         self._looked_at: tuple[frozenset[str], Frame | None] = (frozenset(), None)
         self._awaited: tuple[m.Action, Frame] | None = None  # a step, and the picture without its effect
+        self._recalled: frozenset[str] = frozenset()  # steps that newer words took back at once
         self._rest_until = 0.0  # when to ask again after a step that needs a moment
         self._worked: frozenset[str] = frozenset()  # steps after which some picture looked different
         self._asked_at = -1.0  # when the person was asked the last time because nothing worked

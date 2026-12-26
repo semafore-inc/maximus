@@ -9,7 +9,7 @@ from . import messages as m
 from .runtime import Publish
 from .seeing import Frame
 from .stuck import Stuck
-from .tasks import Step, told
+from .tasks import Step, describe, told
 from .trying import needs_a_field
 
 #: The device says so only of a step that did nothing.
@@ -75,6 +75,9 @@ class Results(Stuck):
             self._count_setback(step, reason)
         elif step.status not in DID_NOTHING:
             self._plan_again()
+        elif step.id in self._recalled and step.status in ("cancelled", "stale"):
+            self._briefing.note(f"not sent, because more was said: {describe(step.action)}.")
+            self._go_on = True
         elif step.id in self._taken_back and step.status in ("cancelled", "stale"):
             self._let_go(step)
         if step.status == "unknown" and self._turn is not None:
