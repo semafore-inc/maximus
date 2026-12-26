@@ -85,7 +85,7 @@ import MaximusUI
     private func follow() {
         withObservationTracking {
             let session = model.session
-            let words = "\(session.words.state), \(session.microphone.words.lowercased()), \(session.looking.short)"
+            let words = "\(session.words.state), \(session.voiceWords.lowercased()), \(session.looking.short)"
             item.button?.image = NSImage(systemSymbolName: session.words.icon, accessibilityDescription: nil)
             item.button?.imagePosition = .imageLeading
             item.button?.title = model.isMinimised ? words : ""

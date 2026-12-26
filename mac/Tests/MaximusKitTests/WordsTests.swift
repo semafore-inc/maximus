@@ -41,6 +41,7 @@ struct WordsTests {
         let waits: [(ServerWait, String)] = [
             (.starting(minutes: nil), "Maximus is starting. This can take a while"), (.starting(minutes: 1), "Maximus is starting. About a minute left"),
             (.starting(minutes: 42), "Maximus is starting. About 42 minutes left"), (.full, "All places are taken. Maximus keeps trying"),
+            (.busy, "The Maximus server has too much to do at the moment. Maximus keeps trying"),
             (.cannotStart, "The Maximus server cannot start. Please tell whoever runs it"),
         ]
         for (wait, words) in waits {

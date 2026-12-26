@@ -18,12 +18,12 @@ import Testing
         var ended = 0
         private(set) var model: AppModel!
 
-        init(canConnect: Bool = true, tokens other: (any TokenStoring)? = nil, saved: AppSettings = AppSettings(), account: Account? = nil) {
+        init(canConnect: Bool = true, tokens other: (any TokenStoring)? = nil, saved: AppSettings = AppSettings(), account: Account? = nil, ownApp: OwnApp? = nil) {
             store.save(saved)
             let clock = ManualClock()
             model = AppModel(
                 store: store, permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: canConnect,
-                tokens: other ?? tokens, account: account
+                tokens: other ?? tokens, account: account, ownApp: ownApp
             ) { [unowned self] wish in
                 wishes.append(wish)
                 links.append(Snapshots.NoLink())
@@ -114,6 +114,51 @@ import Testing
         for state in [LinkState.connecting, .tryingAgain("x"), .refused("x")] {
             #expect(state.badge(isPractice: false, bar: .offline) == nil, "the bar's own words say it")
         }
+    }
+
+    // MARK: The person's own app at Semafore
+
+    @Test func theOwnAppHasItsOwnWayIn() {
+        let app = OwnApp.pretend(endsIn: 20)
+        let desk = Desk(ownApp: app)
+        #expect(desk.model.offersOwnApp && !desk.model.usesServer, "nobody chose it yet")
+        desk.model.choose(.ownApp)
+        #expect(desk.model.isOwnApp && !desk.model.isHosted && desk.model.serverName == "your app at Semafore")
+        desk.model.useThisComputer(true)
+        #expect(desk.wishes[0].server == nil && desk.wishes[0].hosted != nil)
+        #expect(desk.model.notice == nil)
+        // Another key, or none, is another connection.
+        app.forget()
+        #expect(desk.wishes.count == 2 && desk.ended == 1)
+        desk.model.choose(.thisMac)
+        app.onChange()
+        #expect(desk.wishes.count == 3, "it matters only to those who use it")
+    }
+
+    /// The bar says it to those who never open Settings, and only while the real computer is used.
+    @Test func theBarSaysInTimeThatTheKeyRunsOut() {
+        var saved = AppSettings()
+        saved.destination = .ownApp
+        let desk = Desk(saved: saved, ownApp: .pretend(endsIn: 3))
+        #expect(desk.model.notice == nil, "the practice window uses no key")
+        desk.model.useThisComputer(true)
+        #expect(desk.model.notice?.contains("in 3 days") == true)
+        desk.model.ownApp?.clearNotice()
+        #expect(desk.model.notice == nil)
+    }
+
+    @Test func theOwnAppIsNotOfferedBesideASignIn() {
+        #expect(!Desk(account: .pretend(), ownApp: .pretend()).model.offersOwnApp)
+        #expect(Desk(account: .pretend(), ownApp: .pretend(endsIn: 9)).model.offersOwnApp, "or nobody could remove the key")
+        let forgotten = Desk(account: .pretend(), ownApp: .pretend(endsIn: 9))
+        forgotten.model.ownApp?.forget()
+        #expect(forgotten.model.offersOwnApp, "or nobody would see how to end the key")
+        #expect(!Desk(canConnect: false, ownApp: .pretend()).model.offersOwnApp)
+        var saved = AppSettings()
+        saved.destination = .ownApp
+        let desk = Desk(saved: saved, account: .pretend(), ownApp: .pretend(endsIn: 9))
+        #expect(desk.model.offersOwnApp && desk.model.isOwnApp, "who has it can go on")
+        #expect(!Desk(saved: saved).model.usesServer, "a copy without it leads nowhere")
     }
 
     // MARK: The hosted Maximus

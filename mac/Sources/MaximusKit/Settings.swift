@@ -3,6 +3,8 @@ import Foundation
 public enum Destination: Codable, Sendable, Hashable {
     case notChosen
     case semafore
+    /// The person's own app on Semafore's platform, for them alone.
+    case ownApp
     case server(address: String)
     case thisMac
 
@@ -10,6 +12,7 @@ public enum Destination: Codable, Sendable, Hashable {
         switch self {
         case .notChosen: "nowhere yet"
         case .semafore: "Semafore"
+        case .ownApp: "your app at Semafore"
         case .server(let address): address.isEmpty ? "your server" : address
         case .thisMac: "this Mac"
         }

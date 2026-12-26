@@ -1,0 +1,34 @@
+{
+  "name": "maximus-bench",
+  "image": "vllm/vllm-openai@sha256:b1c67f3e2b6921e829381cb6ba65cb1e3a781eed5f4cd73d71af134b4a64e52e",
+  "cloud": "SECURE",
+  "gpu": {
+    "id": "NVIDIA H200",
+    "count": 1,
+    "minRamPerGpu": 128,
+    "minCudaVersion": "13.0"
+  },
+  "disk": 500,
+  "ports": [
+    "22/tcp"
+  ],
+  "startSsh": false,
+  "env": {
+    "PUBLIC_KEY": "FILL IN: the public half of a key made for this run"
+  },
+  "entrypoint": [
+    "timeout",
+    "--kill-after=30",
+    "225m",
+    "bash",
+    "-c"
+  ],
+  "cmd": [
+    "export -p | grep -E ' (PATH|LD_LIBRARY_PATH|CUDA_HOME)=' > /etc/profile.d/image.sh; apt-get update -q && apt-get install -qy openssh-server rsync tmux git procps; mkdir -p /run/sshd ~/.ssh; printf '%s\\n' \"$PUBLIC_KEY\" > ~/.ssh/authorized_keys; chmod 700 ~/.ssh; chmod 600 ~/.ssh/authorized_keys; /usr/sbin/sshd -o PasswordAuthentication=no; exec sleep infinity"
+  ],
+  "restarts": {
+    "policy": "NEVER",
+    "terminateOnExit": true
+  },
+  "stopAt": "FILL IN: 3 hours and 55 minutes from now, such as 2027-01-15T18:00:00Z"
+}

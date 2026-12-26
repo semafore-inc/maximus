@@ -35,7 +35,7 @@ public struct LiveWish: Sendable {
     public let settings: AppSettings
     /// Nothing if no server is chosen, or if this build has no connection to one.
     public let server: ServerAccess?
-    /// In place of `server` for the hosted Maximus, which wants a new grant for each connection.
+    /// In place of `server` where each connection wants a new grant: at the hosted Maximus, and at the person's own app.
     public var hosted: (any ServerEntry)? = nil
 }
 
@@ -70,6 +70,8 @@ public struct LiveWish: Sendable {
     @ObservationIgnored private let tokens: any TokenStoring
     /// The sign-in at the hosted Maximus. Nothing if this build has none to offer.
     @ObservationIgnored public let account: Account?
+    /// The person's own app at Semafore, for them alone. Nothing if this build cannot connect to it.
+    @ObservationIgnored public let ownApp: OwnApp?
     /// What is wrong with the address or the token.
     public private(set) var serverProblem: String?
     /// Every new session has to know these three before it connects.
@@ -83,7 +85,7 @@ public struct LiveWish: Sendable {
     public init(
         store: any SettingsStoring, permissions: any PermissionAsking, clock: any SessionClock,
         answersForPerson: Bool = false, liveObstacle: String?, canConnect: Bool = false,
-        tokens: any TokenStoring = MemoryTokens(), account: Account? = nil, isAway: Bool = false, waitsForBar: Bool = true,
+        tokens: any TokenStoring = MemoryTokens(), account: Account? = nil, ownApp: OwnApp? = nil, isAway: Bool = false, waitsForBar: Bool = true,
         makeLive: @escaping (LiveWish) throws -> LiveComputer
     ) {
         let settings = store.load()
@@ -97,13 +99,15 @@ public struct LiveWish: Sendable {
         self.tokens = tokens
         // Without a connection there is nothing to sign in for.
         self.account = canConnect ? account : nil
+        self.ownApp = canConnect ? ownApp : nil
         self.makeLive = makeLive
         self.settings = settings
         self.demo = demo
         self.isAway = isAway
         isBarShown = !waitsForBar
         session = demo.session
-        account?.onChange = { [weak self] in if self?.isHosted == true { self?.rebuild() } }
+        self.account?.onChange = { [weak self] in if self?.isHosted == true { self?.rebuild() } }
+        self.ownApp?.onChange = { [weak self] in if self?.isOwnApp == true { self?.rebuild() } }
         if settings.useThisComputer { useThisComputer(true) }
     }
 
@@ -152,6 +156,8 @@ public struct LiveWish: Sendable {
 
     /// Set by the bar. Called before each picture is used, because nobody may have told that it is not on the screen any more.
     @ObservationIgnored var lookAtBar: () -> Void = {}
+    /// Set by the bar, which moves off the points that the next step needs. Without points it goes back.
+    @ObservationIgnored var makeWay: (_ points: [ScreenPoint], _ display: Int) -> Bool = { _, _ in false }
     /// Called before each picture is used, to find out about a lock that nobody told of.
     @ObservationIgnored public var onPicture: () -> Void = {}
 
@@ -182,9 +188,16 @@ public struct LiveWish: Sendable {
 
     /// Whether requests go to the hosted Maximus.
     public var isHosted: Bool { account != nil && settings.destination == .semafore }
-    public var usesServer: Bool { isHosted || server != nil }
+    /// Whether requests go to the person's own app at Semafore.
+    public var isOwnApp: Bool { ownApp != nil && settings.destination == .ownApp }
+    /// The sign-in service takes its place, so it is not offered beside it. Who has a key can go on, or remove it.
+    public var offersOwnApp: Bool { ownApp != nil && (account == nil || settings.destination == .ownApp || ownApp?.about != nil || ownApp?.former.isEmpty == false) }
+    private var entry: (any ServerEntry)? { isHosted ? account?.entry : isOwnApp ? ownApp?.entry : nil }
+    public var usesServer: Bool { entry != nil || server != nil }
     /// How the bar and Settings call the place that the screen goes to.
-    public var serverName: String? { isHosted ? Destination.semafore.name : server?.words }
+    public var serverName: String? { entry != nil ? settings.destination.name : server?.words }
+    /// Something that the person should know in time, although all goes well.
+    public var notice: String? { live != nil && isOwnApp ? ownApp?.notice : nil }
 
     /// Chooses anything that needs no address.
     public func choose(_ destination: Destination) {
@@ -251,7 +264,7 @@ public struct LiveWish: Sendable {
             do {
                 var asked = given
                 asked.useThisComputer = true
-                let next = try makeLive(LiveWish(settings: asked, server: access(), hosted: isHosted ? account?.entry : nil))
+                let next = try makeLive(LiveWish(settings: asked, server: access(), hosted: entry))
                 session.shutDown()
                 demo?.server.halt()
                 demo = nil
@@ -261,6 +274,7 @@ public struct LiveWish: Sendable {
                     self?.onPicture()
                     self?.lookAtBar()
                 }
+                session.onAim = { [weak self] in self?.makeWay($0, $1) ?? false }
                 // Whoever ends the pictures with the button of macOS wants the same as with Pause.
                 session.onEnded = { [weak self] byPerson in byPerson ? self?.pauseScreen(true) : self?.stay() }
                 session.pauseScreen(settings.screenPaused)
@@ -268,6 +282,7 @@ public struct LiveWish: Sendable {
                 session.sendingIsShown(isBarShown)
                 next.start()
                 session.connect()
+                if isOwnApp { ownApp?.remind() }
             } catch {
                 problem = "Maximus could not start on this computer: \(error)"
                 change { $0.useThisComputer = false }
@@ -284,6 +299,7 @@ public struct LiveWish: Sendable {
         session.shutDown()
         live?.end()
         live = nil
+        _ = makeWay([], 1)
     }
 
     private func practise() {
@@ -334,6 +350,15 @@ public struct LiveWish: Sendable {
         let text = fieldText
         fieldText = ""
         session.submit(text)
+    }
+
+    /// Puts the words of a request that was not finished back into the field. The person sends them, because some of it may
+    /// have been done already.
+    public func askAgain() {
+        guard fieldText.isEmpty, let words = session.unfinished else { return }
+        session.clearUnfinished()
+        fieldText = words
+        fieldRequests += 1
     }
 
     /// The shortcut: opens the bar ready to type, or minimises it. A task keeps going either way.

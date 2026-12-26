@@ -1,7 +1,8 @@
 """The real sign-in service for the app's tests, with a made-up identity provider. Nothing leaves this computer.
 
 Its argument is a JSON object: ``limits``, and ``server`` to start a real Maximus server as well: ``own``, or
-``semafore`` for one behind the stand-in for Semafore's gateway. It writes JSON lines: first its address, then which
+``semafore`` for one behind the stand-in for Semafore's gateway. It writes JSON lines: its address, before that
+the one of the gateway with a made-up key for it, then which
 sessions it ended, and a ``problem`` if it cannot go on, such as a package that is missing. It reads JSON lines: ``open``
 a session on the made-up platform, ``block`` somebody, or move the clock with ``later``. It ends when its input closes, so
 it never outlives the test that started it.
@@ -107,6 +108,7 @@ async def behind_the_gateway(copies, folder):
     for name, key in KEYS.items():
         (folder / name).write_text(key)
     address = gateway.url.replace("http", "ws", 1)
+    tell(gateway=gateway.url, organisation=ORG, app=APP, key=KEYS["mint"])
     return listening, Semafore(gateway.url, address, ORG, APP, folder)
 
 

@@ -84,6 +84,9 @@ public final class WatchOnlyWindow: NSWindow {
     private let model: AppModel
     private var observers: [Any] = []
     private var dragged = false
+    /// Where the bar went because Maximus needs what is below, and the points that have to stay free.
+    private var away: BarSpot?
+    private var aims: [NSPoint] = []
     private let isSeen: (NSWindow) -> Bool
 
     /// - Parameter isSeen: whether any of the window is on a screen. Tests answer for themselves.
@@ -98,6 +101,7 @@ public final class WatchOnlyWindow: NSWindow {
         panel.onVoiceSwitch = { [weak model] in model?.switchVoiceAndTyping() }
         panel.onMove = { [weak self, weak model] step in
             model?.change { $0.corner = $0.corner.moved(by: step) }
+            self?.away = nil
             self?.settle()
         }
         let centre = NotificationCenter.default
@@ -117,6 +121,7 @@ public final class WatchOnlyWindow: NSWindow {
             },
         ]
         model.lookAtBar = { [weak self] in self?.look() }
+        model.makeWay = { [weak self] in self?.makeWay(for: $0, on: $1) ?? false }
         look()
     }
 
@@ -158,20 +163,30 @@ public final class WatchOnlyWindow: NSWindow {
     private func dropped() {
         guard dragged, let screen = panel.screen ?? NSScreen.main else { return }
         dragged = false
+        away = nil
         model.change { $0.corner = .nearest(to: panel.frame.midX - screen.frame.minX, in: screen.frame.width) }
         settle()
     }
 
     public func settle() {
         guard !dragged, let area = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
-        let width = panel.frame.width
-        let x =
-            switch model.settings.corner {
-            case .left: area.minX + 4
-            case .centre: area.midX - width / 2
-            case .right: area.maxX - width - 4
-            }
-        panel.setFrameTopLeftPoint(NSPoint(x: x, y: area.maxY))
+        let home = model.settings.corner, size = panel.frame.size
+        let spot = BarSpot.choose(home: home, now: away, size: size, in: area, clearOf: aims)
+        away = spot == BarSpot(corner: home) ? nil : spot
+        let frame = spot.frame(of: size, in: area)
+        panel.setFrameTopLeftPoint(NSPoint(x: frame.minX, y: frame.maxY))
+    }
+
+    /// Pictures leave the bar out, so the server cannot know what it covers. A step on a control below it would be read as
+    /// one on the bar, and refused. The points count until the work is over, also while the card of a question makes the bar larger.
+    /// - Returns: whether the bar had to move.
+    private func makeWay(for points: [ScreenPoint], on display: Int) -> Bool {
+        // Display 1 is the main one, whose menu bar is where macOS begins to count.
+        guard display == 1, let screen = NSScreen.screens.first?.frame else { return false }
+        aims = points.map { NSPoint(x: screen.minX + $0.x / 1000 * screen.width, y: screen.maxY - $0.y / 1000 * screen.height) }
+        let before = panel.frame.origin
+        settle()
+        return panel.frame.origin != before
     }
 }
 

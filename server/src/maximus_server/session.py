@@ -17,20 +17,19 @@ from .asking import asks_for_something
 from .conversation import Conversation
 from .hearing import KEEP, Judgement, Relation, wants_nothing
 from .joining import Joined, Part, alone_if_it_stops
-from .listener import UNHEARD, Listener
+from .listener import UNHEARD
 from .once import one_message
-from .prompt import ACTION_PROMPT
 from .refusals import named_verbs, negated_verbs
 from .rules import may_limit, plain
 from .runtime import Runtime
-from .seeing import Frame
 from .tasks import Task
+from .watching import Watcher
 
 #: How soon after a new connection the device repeats the numbers that are still open.
 AGAIN_S = 0.5
 
 
-class LiveSession(Listener):
+class LiveSession(Watcher):
     """See the module text."""
 
     _stopped: bool = False  # until the device numbers a new request
@@ -72,6 +71,7 @@ class LiveSession(Listener):
                     self._way_out.sounds(name)
                     others = {other: at for other, at in self._others.items() if other != name}
                     self._others = others if update.final else {**others, name: self._now()}
+            self._leave_late(self._as_part(update) if name in self._joined else None, update.text)
             self._joins_lost(name, update.text)
             self._starts_anew(name, self._as_part(update) if name in self._joined else None, update.text)
         # Unless something was cut off, a new sentence is one of its own, even if another is still being said.
@@ -137,6 +137,7 @@ class LiveSession(Listener):
                 if part.state == "gap":
                     self._end_speech(name)  # the sound stopped, so more words may be missing
                 return
+        self._leave_late(part, part.text)
         self._joins_lost("", part.text)
         self._starts_anew("", part, part.text)
         cut = self._transcript.get(self._speech.name or "")
@@ -157,6 +158,19 @@ class LiveSession(Listener):
             self._asks.accept((joined.update.utterance,))
             self._ask_about(f"{part.source}-{part.number}")
         self._ask_for_the_rest(joined)
+
+    def _leave_late(self, part: Part | None, text: str) -> None:
+        """The device had closed the number of a sentence that went on, and then that was cut off.
+
+        What is said next has a number of its own, and that must get an answer. The old words are left out.
+        But a piece is missing right before the new ones, so the person is asked to say it again.
+        """
+        name = self._speech.name
+        late = name is not None and name in self._late and self._speech.waits
+        if not late or not plain(text) or (part is not None and self._speech.goes_on_in(part)):
+            return
+        self._late = self._late - {str(name)}
+        self._speech.outlive(missing=True)
 
     def _joins_lost(self, name: str, text: str) -> None:
         """A sentence lost its end, and nobody was asked yet. These words may be the rest of it."""
@@ -188,6 +202,7 @@ class LiveSession(Listener):
             elif asks_for_something(typed.text, typed=True):
                 self._leave_unheard(self._speech.name)
             self._speech.asked(self._now())  # what is said very soon may still be the rest of it
+        self._asked_anew()
         self.counters["typed"] += 1
         name = f"typed-{self.counters['typed']}"
         if typed.ask is None:
@@ -197,24 +212,6 @@ class LiveSession(Listener):
             self._stopped = False
             self._asks.complete(typed.ask)
         self._take_words(m.WordUpdate(name, typed.text, True, epoch=typed.epoch), typed=True)
-
-    def picture(self, frame: Frame, *, arrival: int | None = None) -> None:
-        """A new picture of the screen. ``arrival`` is from ``frames.arrive()``, if it came some time ago."""
-        display = self._displays.pop(frame.number, frame.display)
-        if not self.frames.add(replace(frame, display=display), arrival):
-            return
-        self._blind = 0
-        if self._look_after is not None and self.frames.seen > self._look_after:
-            self._look_after = None
-        self._maybe_check()
-        self._wake.set()
-
-    def screen_info(self, info: m.ScreenInfo) -> None:
-        """Which display the next picture shows."""
-        self.adopt_epoch(info.epoch)
-        self.frames.set_display(info.frame, info.display)
-        if info.epoch == self.epoch:
-            self._displays = {**dict(list(self._displays.items())[-8:]), info.frame: info.display}
 
     def pointer(self, point: m.Pointer) -> None:
         """Where the person's own pointer is."""
@@ -241,13 +238,15 @@ class LiveSession(Listener):
             self._paused = True
             self._drop_queue("the person used the computer")
             self._replace_work("takeover")
+            self._poke()  # which only looking goes on after
         elif control.event == "resume":
             self._paused = False
             self._resumed = self._now()
             self._expect_results()
-            self._look_again()
-            self._briefing.note("The person used the computer themselves and gave it back. Look again.")
-            self._go_on = self.task is not None
+            if self._watch is None:
+                self._look_again()
+                self._briefing.note("The person used the computer themselves and gave it back. Look again.")
+                self._go_on = self.task is not None
             self._maybe_check()  # a picture may have come while the person was busy
             self._poke()
         else:
@@ -258,6 +257,7 @@ class LiveSession(Listener):
         if number is None:
             return
         self._stopped = False
+        self._asked_anew()
         self._leftovers.numbered(self._now())
         if source == "resume" or (source is None and self._now() - self._resumed <= 0.2):
             self._resumed = -1.0  # only the first one belongs to that
@@ -265,6 +265,7 @@ class LiveSession(Listener):
         else:
             again = self._now() - self._back <= AGAIN_S
             self._asks.opened(number, self._now(), again=again)
+            self._somebody_speaks()
         self._answer_asks()
         self._notice()
         self._notice_sound()
@@ -279,22 +280,28 @@ class LiveSession(Listener):
     def stop_acting(self, epoch: int) -> None:
         """The person pressed Stop. The device has already dropped everything; so do we."""
         self.epoch = max(self.epoch, epoch)
-        self._stopped = True
-        self._leftovers.stop(self._now())
-        self._left, self._late = None, frozenset()
-        self._ended = self._reply = None
         busy = self.task is not None
-        if self.task is not None:
-            self.log.add("stopped", self.task.id, self.task.rev)
+        if busy:
             self._refuse_the_rest()
-        self._drop_request()
-        self._asks.close()
-        self._stop_timers()
-        self._paused = False
+        self._close_request()
         if busy:
             self._briefing.note(
                 "The person pressed Stop. That request is over. Its last step may be half done."
             )
+        self._confirm()  # with the new epoch
+
+    def _close_request(self) -> None:
+        """Ends the request, and drops what is still being said."""
+        self._stopped = True
+        self._leftovers.stop(self._now())
+        self._left, self._late = None, frozenset()
+        self._ended = self._reply = None
+        if self.task is not None:
+            self.log.add("stopped", self.task.id, self.task.rev)
+        self._drop_request()
+        self._asks.close()
+        self._stop_timers()
+        self._paused = False
 
     def stop_talking(self) -> None:
         """Ends spoken output only. The first version does not speak, so there is nothing to end."""
@@ -316,10 +323,10 @@ class LiveSession(Listener):
         self._ended = self._reply = None
         self._paused = False
         self.log.clear()
-        self.frames.clear()
+        self._delete_pictures()
         self._trail.clear()
         self._briefing.forget()
-        self.conversation = Conversation().add("system", ACTION_PROMPT)
+        self.conversation = Conversation().add("system", self._prompt)
 
     def reconnected(self, runtime: Runtime, hello: m.Hello) -> None:
         """The device is back on a new connection. Anything not answered may or may not have run."""
@@ -373,6 +380,7 @@ class LiveSession(Listener):
         self._close_turn()
         self._stop_timers()
         self._listen_until(None)
+        self._leave_view()
         self._working = self._checking = self._tidying = False
         self._drop_queue("the connection was lost")
         self._pin()
@@ -701,7 +709,7 @@ class LiveSession(Listener):
             self._briefing.know_finished(update.utterance)
 
     def _open_task(self, update: m.WordUpdate) -> None:
-        latest = self.frames.latest if self.frames.seen > self._seen_before else None
+        latest = self.frames.latest if self._has_current_picture() else None
         left, self._left = self._left, None
         task = Task(
             self._ids.task(),
@@ -762,3 +770,6 @@ class LiveSession(Listener):
         self._replace_work("dropped")
         for name in not_whole:
             self._unlearn(name)
+        if self._is_live:
+            self._delete_shown()
+            self._look_at_age()

@@ -43,6 +43,10 @@ async def stay_away(s, _name):
 CUTS = [lose_connection, stay_away, lose_the_words, fall_silent]
 
 
+#: The model below writes the same step until it may ask no more.
+WORKS = "\n".join([f"yes a{n}" for n in range(1, 100)] + ["yes goal"])
+
+
 def pieces(sentence):
     """Its words, or for writing without spaces, every three letters. Not those that say little by themselves."""
     words = sentence.split()
@@ -193,7 +197,7 @@ WAYS = [
 
 def run(sentence, cut, way, words, before=None):
     scene = scene_of(sentence, cut, lambda s: way(s, words), before=before)
-    s = play(scene, [], then=answer, first=0.1, seconds=4)
+    s = play(scene, [], then=answer, then_check=WORKS, first=0.1, seconds=4)
     check(s, sentence)
     assert "make the title green" in given(s.model.asked[-1:])
     return s

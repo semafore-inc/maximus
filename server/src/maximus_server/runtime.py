@@ -50,10 +50,12 @@ class Options:
     no_words_alone: float = 25.0
     patience: float = 3.0  #: How long a finished request may stay unclear before the model has to decide.
     proof: float = 3.0  #: How long to wait for a picture that shows the last step, before saying "done".
-    #: How long a sent step may go without a result, and how much longer for each character of a text. The
-    #: device gives its app 30 s and 0.05 s each. It may also ask the person first, without telling us.
+    #: How long a sent step may go without a result before it is taken back, and how much longer for each
+    #: character of a text. The device gives its app 30 s and 0.05 s each. It may also ask the person first,
+    #: without telling us.
     result: float = 300.0
-    #: The same for a step from before a change. The device drops it at once, or lets go of it within 5 s.
+    #: How long the device may take to answer that, or a change by the person. Then the request ends. It drops
+    #: a step at once, or lets go of it within 5 s.
     result_dropped: float = 10.0
     result_per_char: float = 0.05
     #: How long to wait for a picture on a new connection. Nothing is planned on an older one.
@@ -81,4 +83,17 @@ class Options:
     silence: float = 12.0
     unheard: float = 1.0  #: How long speech with a missing piece has to clear up before we ask again.
     say_again: float = 30.0  #: How long the person has to say it again. Then those words are left out.
+    #: Has the model server read the newest picture of the live view before words come, and checks only while
+    #: the model is not asked anything. ``False`` does neither.
+    read_ahead: bool = True
+    read_ahead_every: float = 1.0  #: At most this often, if the screen keeps changing.
+    read_ahead_for: float = (
+        120.0  #: For this long after somebody has spoken. Later, only once they speak again.
+    )
+    read_ahead_wait: float = 0.5  #: How long a question waits until its own picture has been read.
+    #: How long to watch the live view for something that the person waits for. 0 does not watch at all.
+    watch: float = 1800.0
+    watch_often: float = 2.0  #: How soon to look again, if the screen keeps changing.
+    watch_seldom: float = 10.0  #: The same after a while in which nothing came of it.
+    watch_errors: int = 8  #: Looks in a row without an answer before giving up.
     max_setbacks: int = 4  #: Steps in a row that did not work before giving up.

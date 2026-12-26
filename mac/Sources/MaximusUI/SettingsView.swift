@@ -158,7 +158,7 @@ struct DestinationPicker: View {
     /// Typing an address is not yet a choice.
     @State private var isEntering = false
 
-    private enum Choice: Hashable { case none, semafore, server, mac }
+    private enum Choice: Hashable { case none, semafore, ownApp, server, mac }
 
     private var choice: Binding<Choice> {
         Binding {
@@ -166,6 +166,7 @@ struct DestinationPicker: View {
             return switch model.settings.destination {
             case .notChosen: .none
             case .semafore: model.account == nil ? .none : .semafore
+            case .ownApp: model.ownApp == nil ? .none : .ownApp
             case .server: .server
             case .thisMac: .mac
             }
@@ -174,6 +175,7 @@ struct DestinationPicker: View {
             switch choice {
             case .none: model.choose(.notChosen)
             case .semafore: model.choose(.semafore)
+            case .ownApp: model.choose(.ownApp)
             case .mac: model.choose(.thisMac)
             case .server: break
             }
@@ -185,6 +187,7 @@ struct DestinationPicker: View {
             Picker("Maximus runs on", selection: choice) {
                 Text("Not chosen").tag(Choice.none)
                 if model.account != nil { Text("Semafore").tag(Choice.semafore) }
+                if model.offersOwnApp { Text("My own app at Semafore").tag(Choice.ownApp) }
                 Text("My server").tag(Choice.server)
                 Text("This Mac").tag(Choice.mac)
             }
@@ -198,8 +201,15 @@ struct DestinationPicker: View {
                 Divider()
                 AccountPanel(account: account)
             }
+            if choice.wrappedValue == .ownApp, let app = model.ownApp {
+                Divider()
+                OwnAppPanel(app: app)
+            }
         }
-        .onAppear { if case .server(let saved) = model.settings.destination { address = saved } }
+        .onAppear {
+            if case .server(let saved) = model.settings.destination { address = saved }
+            model.ownApp?.look()  // whether there is a key decides whether it is offered
+        }
     }
 
     @ViewBuilder private var fields: some View {
@@ -233,6 +243,7 @@ struct DestinationPicker: View {
             switch choice.wrappedValue {
             case .none: "Nothing is chosen for you. Whoever runs it receives your screen, voice and requests while it works."
             case .semafore: "Semafore, the company behind Maximus, runs it for you. Your screen, voice and requests go there while it works. You need to sign in."
+            case .ownApp: "You have deployed the Maximus server to Semafore, for yourself alone. Your screen, voice and requests go to that app while it works. Semafore counts the time of each session."
             case .server: "You run the model. Your screen, voice and requests go to this address. How long they are kept is up to that server."
             case .mac: "The server runs here, at \(ServerPlace.thisMac.host). Your screen, voice and requests go no further than that server."
             }

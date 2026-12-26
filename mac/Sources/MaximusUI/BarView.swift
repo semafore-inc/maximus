@@ -35,7 +35,12 @@ public struct BarView: View {
             .compositingGroup()
             .shadow(color: .black.opacity(0.22), radius: 7, y: 3)
             if let problem = session.problem { NoteRow(text: problem, icon: "exclamationmark.triangle", hasKeys: model.fieldText.isEmpty, remove: session.clearProblem) }
-            if !session.reply.isEmpty, session.approval == nil { NoteRow(text: session.reply, icon: nil, hasKeys: model.fieldText.isEmpty, remove: session.clearReply) }
+            if let notice = model.notice { NoteRow(text: notice, icon: "key", hasKeys: false) { model.ownApp?.clearNotice() } }
+            if let words = session.unfinished {
+                NoteRow(
+                    text: session.reply.isEmpty ? "It did not work. Please have a look." : session.reply, icon: "exclamationmark.bubble",
+                    hasKeys: model.fieldText.isEmpty, unfinished: words, askAgain: model.askAgain, remove: session.clearUnfinished)
+            } else if !session.reply.isEmpty, session.approval == nil { NoteRow(text: session.reply, icon: nil, hasKeys: model.fieldText.isEmpty, remove: session.clearReply) }
             if !session.drawings.isEmpty { drawingsRow }
         }
         .frame(width: 400 * scale)
@@ -46,6 +51,7 @@ public struct BarView: View {
             if let new, old != nil || session.approvalChanged { announce("This changed. \(new.summary)") }
         }
         .onChange(of: session.problem) { _, problem in announce(problem ?? "") }
+        .onChange(of: model.notice) { _, notice in announce(notice ?? "") }
         .onChange(of: session.isPaused) { announce(session.looking.words) }
         .onChange(of: session.reply) { _, reply in announce(reply) }
         .onChange(of: session.notice) { _, notice in announce(notice) }
@@ -73,7 +79,7 @@ public struct BarView: View {
 
     /// The field often has the keyboard while Maximus works. What is happening still has to show.
     /// The words only invite the person to write here.
-    private var isInvitation: Bool { (session.bar == .idle || session.linkState == .resting) && session.notice.isEmpty }
+    private var isInvitation: Bool { (session.bar == .idle || session.linkState == .resting) && session.notice.isEmpty && session.unfinished == nil }
     /// The end of these says what to do.
     private var isWaiting: Bool { if case .waiting = session.linkState, session.bar == .offline { true } else { false } }
     private var showsHeadline: Bool { !isTyping || words.state != "Ready" }
@@ -110,6 +116,7 @@ public struct BarView: View {
             }
         }
         .buttonStyle(PillButton(kind: kind(button), iconOnly: iconOnly))
+        .disabled(button == .talk && hasNoVoice)
         .help(help(button))
         .accessibilityLabel(help(button))
     }
@@ -122,8 +129,12 @@ public struct BarView: View {
         }
     }
 
+    /// The server has said that nobody would hear it.
+    private var hasNoVoice: Bool { !session.canHear && session.microphone != .on && session.microphone != .resting }
+
     private func help(_ button: BarButton) -> String {
         switch button {
+        case .talk where hasNoVoice: Session.cannotHear
         case .talk: "Talk. The microphone stays on until you mute it"
         case .mute: "Mute the microphone"
         case .stop: "Stop. Escape twice does the same"
@@ -151,11 +162,11 @@ public struct BarView: View {
             }
             // In every state, also the ones whose buttons leave no room for a mute button above.
             Button { session.toggleMicrophone() } label: {
-                Label(session.microphone.words, systemImage: session.microphone.icon)
+                Label(session.voiceWords, systemImage: session.microphone.icon)
                     .foregroundStyle(session.microphone == .on ? Look.hotText : Look.quiet).fixedSize()
                     .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).disabled(hasNoVoice)
             .help(session.microphone == .on ? help(.mute) : help(.talk))
             .accessibilityHint(session.microphone == .on ? help(.mute) : help(.talk))
         }
@@ -234,15 +245,28 @@ private struct NoteRow: View {
     let text: String
     let icon: String?
     let hasKeys: Bool
+    /// What the person had asked for, if this says that it was not finished.
+    var unfinished: String?
+    var askAgain: () -> Void = {}
     let remove: () -> Void
     @Environment(\.textScale) private var scale
 
     var body: some View {
         let parts = TextParts.cut(text)
         HStack(alignment: .top, spacing: 8) {
-            if let icon { Image(systemName: icon).sized(12).foregroundStyle(.white).accessibilityLabel("Problem") }
-            PartsView(count: parts.count, height: 330 * scale, name: "the message", hasKeys: hasKeys) { part in
-                Text(parts[part]).sized(13).foregroundStyle(.white).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            if let icon { Image(systemName: icon).sized(12).foregroundStyle(.white).accessibilityLabel(icon == "key" ? "Reminder" : "Problem") }
+            VStack(alignment: .leading, spacing: 4) {
+                if let unfinished {
+                    Text("Not finished: “\(unfinished)”").sized(13, .semibold).lineLimit(2).fixedSize(horizontal: false, vertical: true).help(unfinished)
+                }
+                PartsView(count: parts.count, height: 330 * scale, name: "the message", hasKeys: hasKeys) { part in
+                    Text(parts[part]).sized(13).foregroundStyle(.white).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+                if unfinished != nil {
+                    Button("Ask again", action: askAgain).buttonStyle(PillButton()).padding(.top, 2)
+                        .disabled(!hasKeys)
+                        .help("Puts your words back into the field. Nothing is sent before you press Return")
+                }
             }
             .foregroundStyle(.white)
             Button { remove() } label: { Image(systemName: "xmark").sized(9, .bold).foregroundStyle(.white) }

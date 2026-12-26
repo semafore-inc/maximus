@@ -86,6 +86,17 @@ import Testing
         #expect(desk.model.settings.destination == .thisMac)
     }
 
+    /// Its key belongs in Settings, so setup only shows and keeps what was chosen there.
+    @Test func setupKeepsTheOwnApp() {
+        let desk = Desk()
+        #expect(!desk.setup.serverChoices.contains(.ownApp))
+        desk.model.choose(.ownApp)
+        desk.setup.go(to: .server)
+        #expect(desk.setup.serverChoices.contains(.ownApp) && desk.setup.choice == .ownApp && !desk.setup.hasServerEdits)
+        desk.setup.goOn()
+        #expect(desk.model.settings.destination == .ownApp)
+    }
+
     final class SilentLink: ServerLink {
         var onEvent: ((ServerEvent) -> Void)?
         func connect() {}

@@ -1,0 +1,8 @@
+# Adds encryption. The server and the sign-in service check everybody themselves. Nothing is written about requests.
+{$MAXIMUS_SERVER_NAME} {
+	reverse_proxy maximus:8765
+}
+
+{$MAXIMUS_SIGNIN_NAME} {
+	reverse_proxy signin:8770
+}

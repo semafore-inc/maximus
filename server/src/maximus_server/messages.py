@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import math
+import re
 import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import count
 from typing import Any, Literal
+
+from .controls import Control as Named
 
 VERSION = 1
 
@@ -15,12 +19,15 @@ TASK = "maximus.task"
 ACTION = "maximus.action"
 SAY = "maximus.say"
 READY = "maximus.ready"
+SEEN = "maximus.seen"
 
 RESULT_TRACK = "maximus.result"
 CONTROL_TRACK = "maximus.control"
 TYPED_TRACK = "maximus.typed"
 POINTER_TRACK = "maximus.pointer"
 SCREEN_INFO_TRACK = "maximus.screen"
+VIEW_TRACK = "maximus.view"
+NAMES_TRACK = "maximus.names"
 WORDS_TRACK = "maximus.words"
 HELLO_TRACK = "maximus.hello"
 SCREEN_TRACK = "screen"
@@ -32,8 +39,14 @@ INPUT_KINDS = frozenset({"click", "double_click", "right_click", "drag", "scroll
 STATUSES = frozenset({"done", "denied", "refused", "stale", "cancelled", "failed", "unknown"})
 CONTROLS = frozenset({"stop", "takeover", "resume", "clear_memory", "asked"})
 
+#: What the device sends pictures for.
+LIVE, REQUEST, OFF = "live", "request", "off"
+VIEWS = frozenset({LIVE, REQUEST, OFF})
+
 MAX_TYPED_CHARS = 8000
 MAX_ID_CHARS = 128
+MAX_NAMED, MAX_LABEL_CHARS, MAX_NAMES_BYTES = 200, 80, 15_000
+_ROLE = re.compile(r"(?=.{1,40}\Z)[a-z]+(?: [a-z]+)*")
 
 
 class BadMessage(ValueError):
@@ -151,6 +164,23 @@ class ScreenInfo:
 
 
 @dataclass(frozen=True)
+class View:
+    """What the device sends pictures for from now on: ``live``, ``request`` or ``off``."""
+
+    epoch: int
+    view: str
+
+
+@dataclass(frozen=True)
+class Names:
+    """The names of all controls that one picture shows."""
+
+    epoch: int
+    frame: int
+    controls: tuple[Named, ...]
+
+
+@dataclass(frozen=True)
 class Word:
     """One word and, when known, the moment it was spoken on the device's clock."""
 
@@ -249,9 +279,19 @@ def say_message(epoch: int, task: str, reply: Reply) -> dict[str, Any]:
     return message if reply.spoken is None else {**message, "speech": reply.spoken}
 
 
-def ready_message(epoch: int, resume: str, resumed: bool, *, voice: bool) -> dict[str, Any]:
-    """``maximus.ready``. ``voice`` says whether the server turns the microphone into words."""
-    return {"v": VERSION, "epoch": epoch, "resume": resume, "resumed": resumed, "voice": voice}
+def ready_message(epoch: int, resume: str, resumed: bool, *, voice: bool, rate: int) -> dict[str, Any]:
+    """``maximus.ready``. ``voice`` says whether the server turns the microphone into words.
+
+    ``live`` promises the rules of the live view, and ``rate`` is the most pictures a second to send there.
+    ``names`` asks for the names of the controls in a picture.
+    """
+    known = {"v": VERSION, "epoch": epoch, "resume": resume, "resumed": resumed, "voice": voice}
+    return {**known, "live": True, "rate": rate, "names": True}
+
+
+def seen_message(epoch: int, frame: int) -> dict[str, Any]:
+    """``maximus.seen``: the newest picture that arrived in the live view."""
+    return {"v": VERSION, "epoch": epoch, "frame": frame}
 
 
 # ---- device to server ------------------------------------------------------------------------
@@ -349,6 +389,35 @@ def parse_screen(value: Any) -> ScreenInfo:
     """``maximus.screen``."""
     body, epoch = _envelope(value)
     return ScreenInfo(epoch, _whole(body, "frame"), _whole(body, "display"))
+
+
+def parse_view(value: Any) -> View:
+    """``maximus.view``."""
+    body, epoch = _envelope(value)
+    return View(epoch, _one_of(body, "view", VIEWS))
+
+
+def parse_names(value: Any) -> Names:
+    """``maximus.names``. A list with a gap does harm, so one bad entry makes all of it useless."""
+    body, epoch = _envelope(value)
+    given = _list(body, "controls", MAX_NAMED)
+    if not given:
+        raise BadMessage("controls is empty")
+    whole = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+    if len(whole.encode(errors="replace")) > MAX_NAMES_BYTES:
+        raise BadMessage("controls is too long")
+    return Names(epoch, _whole(body, "frame"), tuple(map(_named, given)))
+
+
+def _named(item: Any) -> Named:
+    if not isinstance(item, Mapping):
+        raise BadMessage("controls holds something else")
+    label, role = item.get("label"), item.get("role")
+    if not isinstance(label, str) or len(label) > MAX_LABEL_CHARS:
+        raise BadMessage("label is missing or too long")
+    if not isinstance(role, str) or not _ROLE.fullmatch(role):
+        raise BadMessage("role is not in plain words")
+    return Named(label, role, _whole(item, "x", 0, 1000), _whole(item, "y", 0, 1000))
 
 
 def parse_words(value: Any) -> WordUpdate:

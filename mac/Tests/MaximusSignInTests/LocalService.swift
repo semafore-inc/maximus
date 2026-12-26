@@ -1,5 +1,6 @@
 import Foundation
 import MaximusKit
+import MaximusLink
 import Testing
 
 @testable import MaximusSignIn
@@ -22,7 +23,15 @@ final class LocalService: @unchecked Sendable {
     private var orders = 0
     private var lines: [JSONValue] { lock.withLock { told } }
     var ended: [String] { lines.compactMap { $0["ended"]?.string } }
-    var service: HostedService { HostedService(lines.first?["address"]?.string ?? "")! }
+    var service: HostedService { HostedService(lines.lazy.compactMap { $0["address"]?.string }.first ?? "")! }
+    /// For an app that asks the made-up platform itself.
+    func key(_ secret: String? = nil) throws -> AppKey {
+        let told = try #require(lines.first { $0["gateway"] != nil })
+        let about = AppKey.About(
+            address: try #require(told["gateway"]?.string), organisation: try #require(told["organisation"]?.string),
+            app: try #require(told["app"]?.string), id: "key_1", ends: .now + 86400)
+        return try AppKey(about: about, token: ServerToken(secret ?? #require(told["key"]?.string)))
+    }
 
     init(_ options: [String: JSONValue] = [:]) async throws {
         let source = URL(filePath: try #require(Self.source))

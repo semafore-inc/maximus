@@ -14,6 +14,7 @@ import base64
 import contextlib
 import hashlib
 import hmac
+import ipaddress
 import logging
 from collections import Counter
 from collections.abc import AsyncGenerator, Callable, Coroutine
@@ -23,7 +24,7 @@ import semafore as sf
 
 from .app import MaximusAgent
 from .guests import Guests, answer_of
-from .settings import MOST_SESSIONS, BadSettings, Door, is_only_here
+from .settings import BadSettings, Door, is_only_here
 
 log = logging.getLogger("maximus.door")
 
@@ -34,6 +35,8 @@ OPENING_SECONDS = 10.0
 #: How long somebody may take nothing of what waits for them, and how long the rest may take at the end.
 STALLED_SECONDS = 30.0
 CLOSING_SECONDS = 2.0
+#: How long a connection without a place may take to say that it continues a session that has one.
+TRIAL_SECONDS = 10.0
 #: The only address behind the door that a device needs. The runtime has others, for this computer alone.
 PATH = "/agent"
 #: How the runtime lets whoever stands before it name a session.
@@ -120,18 +123,30 @@ def _whose(writer: asyncio.StreamWriter) -> str:
     return str(peer[0]) if peer else ""
 
 
-class Doorkeeper:
-    """Answers new connections. ``token`` is kept only as a digest. Without one, every program may come in."""
+def _network(address: str) -> str:
+    """What counts as one address. Whoever has one of IPv6 has at least the 2^64 that begin like it."""
+    try:
+        found = ipaddress.ip_address(address.partition("%")[0])
+    except ValueError:
+        return address
+    if isinstance(found, ipaddress.IPv4Address):
+        return str(found)
+    if found.ipv4_mapped is not None:
+        return str(found.ipv4_mapped)
+    return str(ipaddress.ip_network((found, 64), strict=False))
 
-    def __init__(self, token: str | None, port: int, guests: Guests, *, most: int = MOST_SESSIONS) -> None:
-        self._expected = None if token is None else _digest(token)
+
+class Doorkeeper:
+    """Answers new connections. The token is kept only as a digest. Without one, every program may come in."""
+
+    def __init__(self, entry: Door, port: int, guests: Guests) -> None:
+        self._expected = None if entry.token is None else _digest(entry.token)
+        self._entry = entry
         self._port = port
         self._guests = guests
         self._strangers: tuple[asyncio.StreamWriter, ...] = ()  # the oldest first
         self._all: frozenset[asyncio.StreamWriter] = frozenset()  # until they are really closed
         self._closed = False
-        self._most = most
-        self._sessions = 0
 
     def close(self) -> None:
         """Ends every connection at once, also one that comes only now."""
@@ -167,23 +182,50 @@ class Doorkeeper:
         try:
             head, refusal = await self._first_request(reader)
             self._strangers = tuple(w for w in self._strangers if w is not writer)
-            if head is None:
-                await _send(writer, refusal)
-            elif self._sessions >= self._most:
-                log.warning("refused a session, because %d are open", self._sessions)
-                await _send(writer, _FULL)
-            else:
-                self._sessions += 1
-                try:
-                    await self._pass_on(head, reader, writer)
-                finally:
-                    self._sessions -= 1
+            name = self._invite(head, writer) if head is not None else None
+            if head is None or name is None:
+                await _send(writer, refusal or _FULL)
+                return
+            trial = asyncio.get_running_loop().call_later(TRIAL_SECONDS, self._guests.time_is_up, name)
+            try:
+                await self._pass_on(head, name, reader, writer)
+            finally:
+                trial.cancel()
+                self._guests.left(name)
         except (OSError, asyncio.IncompleteReadError):
             log.debug("a connection ended early")
         finally:
             self._strangers = tuple(w for w in self._strangers if w is not writer)
             await _let_go(writer)
             self._all = self._all - {writer}
+
+    def _comes_from(self, head: _Head, writer: asyncio.StreamWriter) -> str:
+        """The address of the device. Of those that a proxy passes on, only the last one is its own."""
+        passed_on = ",".join(head.all("x-forwarded-for")).rpartition(",")[2].strip()
+        if self._entry.behind_proxy and passed_on:
+            return _network(passed_on)
+        return _network(_whose(writer))
+
+    def _invite(self, head: _Head, writer: asyncio.StreamWriter) -> str | None:
+        """A name for a new session, or ``None`` if there is no place.
+
+        If somebody at this address has a session, this may be the same device, whose network went away. It
+        says so only once its session is open, so one at a time gets the chance.
+        """
+        address, seated = self._comes_from(head, writer), self._guests.addresses()
+        crowded = seated.count(address) >= self._entry.most_each
+        full = crowded or len(seated) >= self._entry.most_sessions
+        if crowded:
+            hint = "" if self._entry.behind_proxy else ". Behind a proxy, set MAXIMUS_BEHIND_PROXY=yes"
+            log.warning(
+                "%d sessions are open from one address, which is the most%s", seated.count(address), hint
+            )
+        elif full:
+            log.warning("%d sessions are open, which is the most", len(seated))
+        if full and (address not in seated or address in self._guests.addresses(on_trial=True)):
+            log.warning("refused a session")
+            return None
+        return self._guests.invite(address, on_trial=full, send_away=writer.transport.abort)
 
     async def _first_request(self, reader: asyncio.StreamReader) -> tuple[_Head | None, bytes]:
         """The request to pass on, or ``None`` and the answer to give instead."""
@@ -194,7 +236,7 @@ class Doorkeeper:
         except (TimeoutError, ValueError, asyncio.LimitOverrunError):
             return None, _BAD
         if head.method == "GET" and head.path == "/health":
-            return None, _OK  # says nothing but that the program runs
+            return None, _OK  # says nothing but that the program runs, so a web page may ask as well
         if head.all("origin"):  # every browser says so by itself, and no app does
             log.warning("refused a web page")
             return None, _FORBIDDEN
@@ -205,14 +247,15 @@ class Doorkeeper:
             return None, _NOT_FOUND
         return head, b""
 
-    async def _pass_on(self, head: _Head, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    async def _pass_on(
+        self, head: _Head, name: str, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
         """Opens a session, and carries its bytes until one side is gone.
 
         Before the runtime has opened it, whatever the device sends would be another request, and could reach
         what is only for this computer, such as the sessions of others. So nothing of that is passed on.
         """
         inner_reader, inner_writer = await asyncio.open_connection("127.0.0.1", self._port)
-        name = self._guests.invite()
 
         def found(given: str) -> None:
             if given != name:
@@ -238,7 +281,6 @@ class Doorkeeper:
                         _carry_in(early, reader, inner_writer), _carry_out(pieces, inner_reader, writer)
                     )
         finally:
-            self._guests.left(name)
             early.cancel()
             await asyncio.gather(early, return_exceptions=True)
             inner_writer.close()
@@ -328,7 +370,7 @@ async def serve(
             if serving.done():
                 await serving  # says why it could not start
             raise
-        keeper = Doorkeeper(door.token, await inside, agent.guests, most=door.most_sessions)
+        keeper = Doorkeeper(door, await inside, agent.guests)
         async with await asyncio.start_server(keeper.answer, host, port, limit=HEAD_BYTES) as outside:
             bound = outside.sockets[0].getsockname()[1]
             whom = "everybody who can reach it" if door.token is None else "those who know the token"

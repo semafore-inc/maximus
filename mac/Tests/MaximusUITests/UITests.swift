@@ -241,7 +241,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         Snapshots(folder: folder).renderAll()
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        #expect(files.count == 2 * (Snapshots.moments.count + 20 + 3 + Snapshots.accounts.count + Snapshots.practiceMoments.count))
+        #expect(files.count == 2 * (Snapshots.moments.count + 25 + 3 + Snapshots.accounts.count + Snapshots.ownApps.count + 1 + Snapshots.practiceMoments.count))
         let different = try Set(files.map { try Data(contentsOf: $0) })
         #expect(different.count == files.count, "every state looks different")
     }
@@ -362,7 +362,7 @@ import Testing
         chosen.destination = .server(address: "my-server.local")
         chosen.hiddenApps = ["com.example.bank"]
         #expect(size(chosen, problem: true).height > size(AppSettings()).height, "the address has a field of its own")
-        for destination in [Destination.semafore, .thisMac] {
+        for destination in [Destination.semafore, .ownApp, .thisMac] {
             chosen.destination = destination
             #expect(size(chosen).height > 0)
         }

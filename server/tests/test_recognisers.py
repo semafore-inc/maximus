@@ -9,7 +9,7 @@ from made_up_vllm import KEY, MODEL, MadeUpVllm
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
-from maximus_server.recognisers import RecogniserError, recogniser_from, vllm
+from maximus_server.recognisers import RecogniserError, recogniser_from, wire
 from maximus_server.recognisers.vllm import VllmRecogniser
 from maximus_server.settings import BadSettings, SpeechSettings
 
@@ -302,7 +302,7 @@ def test_no_word_and_no_key_reaches_the_log(caplog):
 @pytest.mark.parametrize("takes_sound", [True, False])
 def test_a_recogniser_that_is_stuck_is_left(monkeypatch, takes_sound):
     """Its connection stays open, and it answers every ping."""
-    monkeypatch.setattr(vllm, "STUCK_SECONDS", 0.2)
+    monkeypatch.setattr(wire, "STUCK_SECONDS", 0.2)
     loud = b"\1\2" * 200_000
 
     async def never(ws):
