@@ -104,7 +104,9 @@ def agent_from(settings: Settings, speech: SpeechSource | None = None) -> Maximu
     options = Options(read_ahead=settings.read_ahead, watch=settings.watch_minutes * 60.0)
     if settings.hosted is not None:
         options = sparing(options)
-    return build_agent(model, check_model=check, speech=speech, options=options)
+    return build_agent(
+        model, check_model=check, speech=speech, options=options, hosted=settings.pictures_go_to
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

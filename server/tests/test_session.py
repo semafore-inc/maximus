@@ -235,14 +235,46 @@ def test_this_one_is_matched_to_the_moment_it_was_said():
 # ---- results and checks ---------------------------------------------------------------------
 
 
-def test_done_is_said_only_after_the_check():
+def test_a_reply_may_come_early_but_done_comes_only_after_the_check():
     async def scene(s):
         await s.say("make it a bar chart")
 
     s = play(scene, [BAR + 'done "Done."', "wait"], ["no a1\nno goal \"Still a pie\""],
              then_check="unsure goal", seconds=0.4)  # fmt: skip
     assert "done" not in [state for state, _ in s.states]
+    assert s.said == ["Done."]
+
+
+@pytest.mark.parametrize("status", ["denied", "refused", "failed"])
+def test_no_reply_comes_before_the_check_if_a_step_did_not_run(status):
+    async def scene(s):
+        s.obey = False
+        await s.say("make it a bar chart")
+        s.finish(s.actions[0]["id"], status)
+
+    s = play(scene, [BAR + 'done "Done."'], then="wait", then_check="no goal", seconds=9)
     assert "Done." not in s.said
+
+
+def test_that_something_was_sent_is_said_only_after_the_check():
+    async def scene(s):
+        await s.say("send it")
+
+    answer = 'click 9 9 button "Send"\ndone "Sent."'
+    assert "Sent." not in play(scene, [answer], then="wait", then_check="no goal", seconds=9).said
+    assert play(scene, [answer], seconds=9).said == ["Sent."]
+
+
+@pytest.mark.parametrize(("read_ahead", "most"), [(False, 4), (True, 12)])
+def test_a_long_task_keeps_its_questions_short(read_ahead, most):
+    async def scene(s):
+        await s.say("click all of them")
+
+    steps = [f'click {n} {n} button "B{n}"\n' for n in range(1, 25)]
+    s = play(scene, [*steps, "done"], options=Options(read_ahead=read_ahead), seconds=60)
+    assert len(s.actions) == 24
+    assert max(talk.pictures for talk in s.model.asked) <= most
+    assert "a1: click" in s.model.asked[-1].messages[1].text  # what it did is still known, in words
 
 
 def test_a_failed_check_leads_to_another_try():
@@ -253,7 +285,8 @@ def test_a_failed_check_leads_to_another_try():
     s = play(scene, [BAR + 'done "Done."', BAR + 'done "Done now."'], [no, no])
     assert s.labels == ["Bar", "Bar"]
     assert 'check: a1 did not work: "Still a pie"' in s.heard_by_model(1)
-    assert s.said == ["Done now."]
+    assert s.said == ["Done.", "Done now."]  # it corrects itself
+    assert "has read your reply" in s.heard_by_model(1)
     assert s.states[-1] == ("done", 1)
 
 
@@ -509,7 +542,8 @@ def test_the_conversation_only_grows_from_call_to_call():
         await asyncio.sleep(1)
         await s.say("now make it a pie", utterance="u2")
 
-    s = play(scene, [BAR, 'click 1 1 button "Labels"\ndone', PIE + "done"])
+    options = Options(keep_pictures=99)
+    s = play(scene, [BAR, 'click 1 1 button "Labels"\ndone', PIE + "done"], options=options)
     asked = [talk.messages for talk in s.model.asked]
     assert len(asked) >= 3
     for before, after in pairwise(asked):
@@ -555,7 +589,7 @@ def test_the_log_can_be_followed_by_another_reader():
 
     s = play(scene, [BAR + 'done "Done."'])
     kinds = [e.kind for e in s.session.log.since(0)]
-    assert kinds == ["request", "step", "result", "checked", "said", "done"]
+    assert kinds == ["request", "step", "result", "said", "checked", "done"]
     assert s.session.log.since(s.session.log.version) == []
     assert "Done." not in repr(s.session.log.since(0))
 

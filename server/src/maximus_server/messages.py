@@ -63,6 +63,14 @@ class Target:
 
 
 @dataclass(frozen=True)
+class Requested:
+    """A message in the person's own words: who gets it, and all of its text."""
+
+    to: str
+    text: str
+
+
+@dataclass(frozen=True)
 class Action:
     """One proposed step, without the envelope that says which request it belongs to."""
 
@@ -80,6 +88,7 @@ class Action:
     keys: tuple[str, ...] | None = None
     app: str | None = None
     ids: tuple[str, ...] | None = None
+    requested: Requested | None = None  #: Set if this step sends a message that the person asked for.
 
     @property
     def draws(self) -> bool:
@@ -100,6 +109,8 @@ class Action:
             out["app"] = self.app
         if self.ids is not None:
             out["ids"] = list(self.ids)
+        if self.requested is not None:
+            out["requested"] = {"to": self.requested.to, "text": self.requested.text}
         return out
 
 
@@ -281,14 +292,18 @@ def say_message(epoch: int, task: str, reply: Reply) -> dict[str, Any]:
     return message if reply.spoken is None else {**message, "speech": reply.spoken}
 
 
-def ready_message(epoch: int, resume: str, resumed: bool, *, voice: bool, rate: int) -> dict[str, Any]:
+def ready_message(
+    epoch: int, resume: str, resumed: bool, *, voice: bool, rate: int, hosted: str | None = None
+) -> dict[str, Any]:
     """``maximus.ready``. ``voice`` says whether the server turns the microphone into words.
 
     ``live`` promises the rules of the live view, and ``rate`` is the most pictures a second to send there.
-    ``names`` asks for the names of the controls in a picture.
+    ``names`` asks for the names of the controls in a picture. ``hosted`` names the
+    service that gets the pictures.
     """
     known = {"v": VERSION, "epoch": epoch, "resume": resume, "resumed": resumed, "voice": voice}
-    return {**known, "live": True, "rate": rate, "names": True}
+    ready = {**known, "live": True, "rate": rate, "names": True}
+    return ready if hosted is None else {**ready, "hosted": hosted}
 
 
 def seen_message(epoch: int, frame: int) -> dict[str, Any]:

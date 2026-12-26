@@ -25,8 +25,10 @@ class Tidier(Holder):
         """Whether the next question needs a shorter conversation, although the model has to read it anew."""
         talk, options = self.conversation, self.options
         # One that is prepared in a quiet moment is read for nothing if something changes meanwhile.
-        most = options.shorten_now if options.read_ahead else options.shorten_at
-        return talk.tokens > most or talk.pictures > options.max_pictures - ROOM
+        if options.read_ahead:
+            return talk.tokens > options.shorten_now or talk.pictures > options.max_pictures - ROOM
+        # Each question takes time and money for everything before it, even if the model has read it before.
+        return talk.tokens > options.shorten_at or talk.pictures > options.keep_pictures
 
     def _maybe_tidy(self) -> None:
         options = self.options

@@ -184,8 +184,8 @@ def may_have_sent(action: Action, then: Sequence[Action]) -> bool:
 
     A button such as "Send", or a text with Return after it. A search or a web address may be entered again.
     """
-    if action.kind == "click":
-        return needs_finished_speech(action)
+    if action.requested is not None or action.kind == "click":
+        return action.requested is not None or needs_finished_speech(action)
     if action.kind != "type" or not any(one.keys is not None and one.keys[-1] == "enter" for one in then[:1]):
         return False
     text = (action.text or "").strip()

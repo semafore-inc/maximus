@@ -49,6 +49,7 @@ class Turn:
     reply: str = ""  # the text of the last line
     complete: bool = False
     at: float = 0.0  # when the model was asked
+    message: m.Requested | None = None  # what the next step sends, as the model says
     silent: bool = True  # nothing has come yet
 
 
@@ -94,6 +95,8 @@ class State(Announcer):
         self._blind = 0  # times that a step was proposed again before a picture showed it
         self._go_on = False
         self._last_words = 0.0
+        self._told_early: m.Reply | None = None  # a reply that was shown before its check
+        self._wanted_again: frozenset[str] = frozenset()  # steps that the model wants to repeat
         self._rest_until = 0.0  # when to ask again after a step that needs a moment
         self._asked_at = -1.0  # when the person was asked the last time because nothing worked
         self._look_after: int | None = None

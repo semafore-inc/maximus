@@ -10,7 +10,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .messages import Action, Target
+from .messages import Action, Requested, Target
 
 MAX_LINE_CHARS = 16_000
 MAX_LABEL_CHARS = 200
@@ -45,6 +45,7 @@ class Line:
     verb: str
     action: Action | None = None
     text: str | None = None
+    message: Requested | None = None  #: With ``message``: what the next step sends, and to whom.
 
 
 def _number(token: str, low: int = 0, high: int = 1000) -> int:
@@ -211,9 +212,12 @@ def _split(line: str) -> list[str]:
 def parse_line(line: str) -> Line:
     """Reads one line, or raises :class:`BadLine`."""
     verb = line.split(maxsplit=1)[0] if line.strip() else ""
-    if verb not in _ACTIONS and verb not in _WORDS:
+    if verb not in _ACTIONS and verb not in _WORDS and verb != "message":
         raise BadLine("unknown_verb")
     fields = _split(line)[1:]
+    if verb == "message":
+        _need(fields, 2)
+        return Line(verb, message=Requested(_string(fields[0]), _string(fields[1])))
     if verb in _ACTIONS:
         return Line("act", action=_ACTIONS[verb](fields))
     if verb in ("done", "wait") and fields == ['""']:

@@ -25,6 +25,7 @@ from .openrouter import (
     FAILED_USD,
     FREE,
     Fault,
+    NoCredit,
     Offer,
     Reads,
     Rules,
@@ -142,8 +143,11 @@ class Service:
         """Whether the key and the model are good. Asks no question and costs nothing."""
         try:
             await self.offers()
-        except NeedsLimit as error:  # the server starts all the same, so that the person can be told
-            log.error("%s. Nothing is asked until it has one", error)
+        except (
+            NeedsLimit,
+            NoCredit,
+        ) as error:  # the server starts all the same, so that the person can be told
+            log.error("%s. %s", error, error.tell)
             return
         if not self._limited:
             log.warning(

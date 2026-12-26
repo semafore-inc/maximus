@@ -191,6 +191,11 @@ class Settings:
     watch_minutes: int = 30  #: How long a request may wait for something on the screen. 0: not at all.
     hosted: Hosted | None = None  #: Set if the model runs at a service.
 
+    @property
+    def pictures_go_to(self) -> str | None:
+        """The host name of the service that gets the pictures. ``None`` without a hosted model."""
+        return (urlsplit(self.model_url).hostname or self.hosted.service) if self.hosted is not None else None
+
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Settings:
         """Reads ``MAXIMUS_*``. The check model is the action model unless it is set."""
