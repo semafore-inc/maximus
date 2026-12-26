@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 
 use super::asks::Asks;
+use super::keyboard::Aim;
 use super::own_text;
 use super::report::{Known, Times};
 use super::sent;
@@ -14,9 +15,7 @@ use crate::controls;
 use crate::effect;
 use crate::observed::Observed;
 use crate::requested::Requested;
-use crate::safety::{
-    Level, Verdict, judge, may_be_another_field, may_be_sent_later, may_send, presses_without_a_name, types_a_letter,
-};
+use crate::safety::{Level, Verdict, judge, may_be_sent_later, may_send, presses_without_a_name, types_a_letter};
 
 impl Core {
     pub(super) fn advance(&mut self) {
@@ -160,7 +159,7 @@ impl Core {
             }
             Verdict::Level(level) => level,
         };
-        if may_be_another_field(&item.action, &seen.at) && !self.keyboard.is_where_meant(&item.action, &seen) {
+        if self.keyboard.aim(&item.action, &seen) == Aim::Another {
             return self.finish_elsewhere("target_changed", &seen);
         }
         // The person said no to just this. That it needs no question any more does not make it a yes.
@@ -268,6 +267,7 @@ impl Core {
         };
         let limit = PERFORM_LIMIT_MS.saturating_add(characters.saturating_mul(PERFORM_LIMIT_PER_CHAR_MS));
         self.out.push(effect::perform(&item.action, seen));
+        let field_unknown = self.keyboard.aim(&item.action, seen) == Aim::Unknown;
         self.keyboard.follow(&item.action, seen);
         let is_serious = level == Level::Consequential;
         let settles = is_serious && may_send(&item.action, &seen.at);
@@ -289,6 +289,7 @@ impl Core {
             likeness: is_serious.then(|| approval::likeness(&item.action, seen)),
             known: Known {
                 times: Some(Times { began: Some(self.now), ..item.times }),
+                field_unknown,
                 ..Known::of(&item.action, seen)
             },
             action: item.action,

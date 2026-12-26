@@ -51,6 +51,8 @@ pub(super) struct Known {
     pub target: Option<Value>,
     /// It types or presses a key, and no text field had the keyboard.
     pub no_field: bool,
+    /// Text went to a place that does not say whether it is the field that was meant.
+    pub field_unknown: bool,
     pub times: Option<Times>,
 }
 
@@ -63,6 +65,7 @@ impl Known {
             frame: None,
             target: (is_on_a_control && seen.at.found).then(|| controls::named(&seen.at)),
             no_field: types && !safety::takes_text(&seen.at),
+            field_unknown: false,
             times: None,
         }
     }
@@ -118,6 +121,9 @@ impl Core {
             }
             if known.no_field {
                 fields.insert("no_field".to_owned(), json!(true));
+            }
+            if known.field_unknown {
+                fields.insert("field_unknown".to_owned(), json!(true));
             }
             if let Some(times) = known.times {
                 fields.insert("times".to_owned(), times.to_json(self.now));

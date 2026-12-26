@@ -230,10 +230,10 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     };
     let unread = is_unread(&seen.at) || seen.to.as_ref().is_some_and(is_unread);
     let level = if named && !unread { judged } else { Consequential };
-    if action.target().is_some_and(|hint| misses_the_field(hint, &seen.at)) {
-        return Verdict::Stale("target_changed");
-    }
-    if matches!(action.kind, Kind::Type { .. }) && !may_take_text(&seen.at) {
+    let types = matches!(action.kind, Kind::Type { .. });
+    let misses = || action.target().is_some_and(|hint| misses_the_field(hint, &seen.at));
+    // Text goes to whatever has the keyboard, so a place that says little may well be the field.
+    if (types && !may_take_text(&seen.at)) || (!(types && says_little(&seen.at)) && misses()) {
         return Verdict::Stale("target_changed");
     }
     let needs_its_name = !runs_under_any_name(action, level, seen);
@@ -265,25 +265,40 @@ fn runs_under_any_name(action: &Action, level: Level, seen: &Observed) -> bool {
 /// A field was meant, and what is there is no field and has no name. A page, a canvas or the space around a text may take
 /// typed text without saying so.
 fn misses_the_field(hint: &Target, place: &Place) -> bool {
-    let said = text::normal_role(&hint.role);
-    let is_field = holds_text(role_named(&said))
-        || text::words(&said).iter().any(|word| matches!(word.as_str(), "field" | "input" | "textbox" | "textarea"));
     let may_be_one = holds_text(role(place))
         || matches!(place.role.as_str(), "web area" | "canvas" | "layout area" | "layout item" | "scroll area");
-    is_field && !may_be_one && !place.any_name(words::has_words)
+    is_said_to_be_a_field(hint) && !may_be_one && !has_a_name(place)
 }
 
 /// Text typed onto a button or a link goes nowhere, and a space in it presses the button. A page, a canvas or the keys of a
 /// calculator may take it without saying so.
 fn may_take_text(place: &Place) -> bool {
-    takes_text(place) || place.role == "group" || matches!(role(place), Role::Container | Role::Unknown)
+    takes_text(place) || says_little(place)
 }
 
-/// Text would go into a field that the server calls something else. Its app may have another name for it, or it is another
-/// one.
-pub(crate) fn may_be_another_field(action: &Action, place: &Place) -> bool {
-    let types = matches!(action.kind, Kind::Type { .. });
-    types && is_a_text_field(place) && !action.target().is_some_and(|hint| fits(hint, place))
+/// Its role does not tell whether it takes text. Some everyday apps describe their fields no better than that.
+fn says_little(place: &Place) -> bool {
+    place.role == "group" || matches!(role(place), Role::Container | Role::Unknown)
+}
+
+/// The control has a name, and it fits what the server calls it.
+pub(crate) fn is_called_that(action: &Action, place: &Place) -> bool {
+    has_a_name(place) && action.target().is_some_and(|hint| fits(hint, place))
+}
+
+pub(crate) fn has_a_name(place: &Place) -> bool {
+    place.any_name(words::has_words)
+}
+
+/// The server says that it means a field for text.
+pub(crate) fn means_a_field(action: &Action) -> bool {
+    action.target().is_some_and(is_said_to_be_a_field)
+}
+
+fn is_said_to_be_a_field(hint: &Target) -> bool {
+    let said = text::normal_role(&hint.role);
+    holds_text(role_named(&said))
+        || text::words(&said).iter().any(|word| matches!(word.as_str(), "field" | "input" | "textbox" | "textarea"))
 }
 
 /// Typed text ends up in a text field or in a cell of a table.

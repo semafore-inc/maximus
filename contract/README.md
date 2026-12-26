@@ -394,6 +394,9 @@ name, such as the space between two messages.
 `no_field` is optional and true if a text or a key had no text field and no cell to go to. That can be right, as for a
 calculator or a shortcut. Otherwise the text went nowhere, and the server clicks the field first.
 
+`field_unknown` is optional and true if text was typed into a place that does not say whether it is the field that was
+meant. The server then looks at the next picture to see where the text is, also if `no_field` is true.
+
 ```json
 {"v": 1, "epoch": 3, "id": "a17", "status": "stale", "reason": "target_changed", "frame": 483,
  "target": {"label": "Search", "role": "button"}}
@@ -433,12 +436,17 @@ The core judges a step by the real control and never by `target`. So a `target` 
 screen may have moved, or that the app has another name for the control.
 
 - A step runs all the same if it only draws or navigates.
-- Text goes into the field that was meant, or nowhere. An ordinary text field takes it if one of its names fits, if it
-  has no name, or if the core's own steps put the keyboard there: a click on just this field for the same `label`, or a
-  shortcut right before, for the same request, that moved the keyboard. So a field that shows "Type a message" and is
-  called something else by its app works after a click. A cell and a terminal have to fit by name.
+- Text never goes into a field that is clearly another one. An ordinary text field takes it if one of its names fits, or
+  if the core's own steps put the keyboard there: a click on just this field for the same `label`, or a shortcut right
+  before, for the same request, that moved the keyboard. So a field that shows "Type a message" and is called something
+  else by its app works after a click. A cell and a terminal have to fit by name.
+- Some apps say little about their fields. If the place with the keyboard has no name, or if the last click was for the
+  same `label` and the app now tells of another control in that app, the text goes there, and the result has
+  `field_unknown` true. It does not go there if that click hit a text field with a name of its own, and the one with the
+  keyboard has another name.
 - A control that takes no text, such as a button, a link or a row, never gets any. A page, a canvas, a group or a
-  window may take it without saying so, and gets it if one of its names fits or if it has none.
+  window may take it without saying so, and gets it if one of its names fits or if it has none. A password field never
+  gets any.
 - A click on a button runs too if `target` also says a button, and the real one needs no question by its own names. A
   menu item, a check box and a switch count as buttons here. `target` in the result says what was hit, so the server
   compares it. A button that puts something into a bin runs only under its own name.

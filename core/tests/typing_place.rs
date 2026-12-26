@@ -49,7 +49,84 @@ fn text_does_not_go_into_another_field() {
     assert_eq!(step(&mut app, "e", &type_into("Message"), &subject), (MOVED.into(), was_there));
     // With its real name it runs, and so does a field without a name.
     assert_eq!(step(&mut app, "f", &type_into("Subject"), &subject).0, "run");
-    assert_eq!(step(&mut app, "g", &type_into("Message"), &field("two", "")).0, "run");
+}
+
+/// The result of a step that ran.
+fn ran(app: &mut App, id: &str, action: &Value, seen: &Value) -> Value {
+    app.act(id, action.clone());
+    assert!(has(&app.seen(id, "", seen.clone()), "perform"), "{action} {seen}");
+    app.done(id).iter().find(|e| e["track"] == "maximus.result").expect("a result")["payload"].clone()
+}
+
+#[test]
+fn a_place_that_says_nothing_about_itself_gets_the_text_and_the_result_says_so() {
+    for role in ["text field", "text area", "group", "web area", "hologram"] {
+        let place = json!({"element":"one","role":role,"app":"WhatsApp"});
+        let result = ran(&mut App::working(), "a", &type_into("Message"), &place);
+        assert_eq!((&result["field_unknown"], &result["target"]["label"]), (&json!(true), &json!("")), "{role}");
+    }
+    // It may hide what is typed.
+    for place in [
+        json!({"element":"one","role":"group","secure":null}),
+        json!({"element":"one","role":"text field","secure":true}),
+    ] {
+        assert_eq!(step(&mut App::working(), "a", &type_into("Message"), &place).0, "secure_field");
+    }
+    // Nothing is unknown if the name fits, if it was clicked, or if no field was named.
+    let known = |action: Value, place: Value| ran(&mut App::working(), "a", &action, &place)["field_unknown"].is_null();
+    assert!(known(type_into("Subject"), field("one", "Subject")));
+    assert!(known(json!({"kind":"type","text":"12*7","target":{}}), field("one", "Subject")));
+    assert!(known(
+        json!({"kind":"type","text":"12*7","target":{"label":"Keypad","role":"group"}}),
+        json!({"role":"group"})
+    ));
+    let mut app = App::working();
+    ran(&mut app, "a", &click("Message"), &field("one", ""));
+    assert_eq!(ran(&mut app, "b", &type_into("Message"), &field("one", ""))["field_unknown"], Value::Null);
+}
+
+/// Some apps tell of one control under a click, and of another one that has the keyboard.
+#[test]
+fn a_click_and_the_keyboard_may_have_different_controls() {
+    let (shell, inner) = (field("shell", ""), field("inner", "Compose"));
+    let after = |clicked: &Value, between: &dyn Fn(&mut App), said: &str, there: &Value| {
+        let mut app = App::working();
+        assert_eq!(step(&mut app, "a", &click("Message"), clicked).0, "run");
+        between(&mut app);
+        step(&mut app, "b", &type_into(said), there).0
+    };
+    let nothing = |_: &mut App| {};
+    let mut app = App::working();
+    ran(&mut app, "a", &click("Message"), &shell);
+    for id in ["b", "c"] {
+        assert_eq!(ran(&mut app, id, &type_into("Message"), &inner)["field_unknown"], json!(true), "{id}");
+    }
+    let clears = |app: &mut App| {
+        ran(app, "k", &keys(&["cmd", "a"]), &inner);
+        ran(app, "l", &keys(&["delete"]), &inner);
+    };
+    assert_eq!(after(&shell, &clears, "Message", &inner), "run");
+
+    assert_eq!(after(&field("shell", "Compose"), &nothing, "Message", &inner), "run", "both have the same name");
+
+    // These are clearly another field.
+    assert_eq!(after(&shell, &nothing, "Subject", &inner), MOVED, "clicked for something else");
+    assert_eq!(after(&field("shell", "Message"), &nothing, "Message", &inner), MOVED, "it has left the field");
+    assert_eq!(after(&field("two", "Body"), &nothing, "Message", &inner), MOVED, "both have a name");
+    assert_eq!(
+        after(&shell, &nothing, "Message", &merged(inner.clone(), &json!({"app":"Mail"}))),
+        MOVED,
+        "another app"
+    );
+    let tab = |app: &mut App| {
+        ran(app, "t", &keys(&["tab"]), &inner);
+    };
+    assert_eq!(after(&shell, &tab, "Message", &field("next", "Subject")), MOVED, "a key moved it");
+    let person = |app: &mut App| {
+        app.event("user_input");
+        app.now += 2_000;
+    };
+    assert_eq!(after(&shell, &person, "Message", &inner), MOVED, "the person did something");
 }
 
 /// The name that shows is often not the one that the app gives.
