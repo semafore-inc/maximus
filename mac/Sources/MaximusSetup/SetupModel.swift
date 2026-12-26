@@ -211,17 +211,22 @@ enum ServerChoice: String, CaseIterable, Identifiable {
     var hearing: HearingWords? {
         guard let state = host.hearing?.state else { return nil }
         switch state {
-        case .loading, .checking: return HearingWords(state)
-        case .impossible, .missing, .ready, .failed: return states[.microphone] == .allowed ? HearingWords(state) : nil
+        case .loading, .checking: return HearingWords(state, host.heardHere)
+        case .impossible, .missing, .ready, .failed: return states[.microphone] == .allowed ? HearingWords(state, host.heardHere) : nil
         }
     }
 
     /// Later. It loads nothing, and the offer stays here and in Settings.
-    func leaveHearing() { goOn() }
+    func leaveHearing() {
+        // Somebody pressed Download before it failed. Without this, it would go on at the next start.
+        if case .failed = host.hearing?.state { host.hearing?.pause() }
+        goOn()
+    }
 
-    /// Whether the first request can be spoken. Without a download to offer, the server listens, if it can.
+    /// Whether the first request can be spoken. The server listens, if it can, unless this Mac hears everything itself.
     var canSpeak: Bool {
         guard states[.microphone] == .allowed, host.settings.microphoneOn else { return false }
+        guard host.heardHere == .everything else { return true }
         switch host.hearing?.state {
         case nil, .impossible, .ready: return true
         case .missing, .loading, .checking, .failed: return false

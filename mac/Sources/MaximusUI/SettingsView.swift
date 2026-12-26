@@ -47,7 +47,7 @@ public struct SettingsView: View {
                 Text("Model speed and keep focus are only saved for now. The server does not take them yet.")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            HearingSection(files: model.hearing)
+            HearingSection(files: model.hearing, here: model.heardHere)
             Section("Privacy") {
                 Toggle("Listen while Maximus is open", isOn: Binding(get: { model.settings.microphoneOn }, set: { model.chooseMicrophone($0) }))
                 Text("The bar shows that the microphone is on, and one press there turns it off. It pauses at password fields and while the Mac is locked or asleep.")
@@ -224,13 +224,14 @@ struct DestinationPicker: View {
     }
 
     private var explanation: String {
+        let here = model.heardHere
         let what =
             switch choice.wrappedValue {
-            case .none: "Nothing is chosen for you. Whoever runs it receives your screen, voice and requests while it works."
-            case .semafore: "Semafore, the company behind Maximus, runs it for you. Your screen, voice and requests go there while it works. You need to sign in."
-            case .ownApp: "You have deployed the Maximus server to Semafore, for yourself alone. Your screen, voice and requests go to that app while it works. Semafore counts the time of each session."
-            case .server: "You run the model. Your screen, voice and requests go to this address. How long they are kept is up to that server."
-            case .mac: "The server runs here, at \(ServerPlace.thisMac.host). Your screen, voice and requests go no further than that server."
+            case .none: "Nothing is chosen for you. Whoever runs it receives \(here.everythingSent) while it works."
+            case .semafore: "Semafore, the company behind Maximus, runs it for you. \(here.everythingSentFirst) go there while it works. You need to sign in."
+            case .ownApp: "You have deployed the Maximus server to Semafore, for yourself alone. \(here.everythingSentFirst) go to that app while it works. Semafore counts the time of each session."
+            case .server: "You run the model. \(here.everythingSentFirst) go to this address. How long they are kept is up to that server."
+            case .mac: "The server runs here, at \(ServerPlace.thisMac.host). \(here.everythingSentFirst) go no further than that server."
             }
         guard choice.wrappedValue != .none else { return what }
         return model.canConnect ? what : what + " This copy of Maximus was made without the connection to a server, so this is only saved."

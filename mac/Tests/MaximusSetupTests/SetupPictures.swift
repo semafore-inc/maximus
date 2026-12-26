@@ -15,10 +15,10 @@ import SwiftUI
         then: @escaping (SetupModel, PretendHost) -> Void = { _, _ in }
     ) -> Scene { Scene(name: name, step: step, prepare: prepare, then: then) }
 
-    private static func hearing(_ name: String, _ state: HearingFilesState) -> Scene {
+    private static func hearing(_ name: String, _ state: HearingFilesState, _ here: HeardHere = .answers) -> Scene {
         scene("microphone-" + name, .microphone, prepare: { host, _ in
             host.fakes.states[.microphone] = .allowed
-            host.hearing = FakeHearingFiles(state)
+            (host.hearing, host.heardHere) = (FakeHearingFiles(state), here)
         })
     }
 
@@ -46,14 +46,18 @@ import SwiftUI
         hearing("loading", .loading(done: 210_000_000, of: 707_000_000)),
         hearing("checking", .checking),
         hearing("ready", .ready),
+        hearing("download-everything", .missing(left: 707_000_000, of: 707_000_000), .everything),
+        hearing("ready-everything", .ready, .everything),
         hearing("offline", .failed(.offline, left: 300_000_000)),
         hearing("no-space", .failed(.noSpace(needed: 1_450_000_000), left: 707_000_000)),
         hearing("damaged", .failed(.damaged, left: 700_000_000)),
         hearing("failed", .failed(.other, left: 300_000_000)),
         scene("data", .data),
+        scene("data-hears-everything", .data, prepare: { host, _ in host.heardHere = .everything }),
         scene("stop-ready", .stop),
         scene("server-later", .server, prepare: { host, _ in host.canConnect = false }),
         scene("server-mine", .server, then: { model, _ in model.choice = .mine }),
+        scene("server-mine-hears-everything", .server, prepare: { host, _ in host.heardHere = .everything }, then: { model, _ in model.choice = .mine }),
         scene("server-problem", .server, then: { model, host in
             model.choice = .mine
             model.address = "ws://my-server.example"
@@ -94,6 +98,11 @@ import SwiftUI
             host.settings.destination = .server(address: "maximus.example.com")
             host.fakes.states = [.screen: .allowed, .accessibility: .allowed, .microphone: .allowed]
             host.hearing = FakeHearingFiles(.loading(done: 210_000_000, of: 707_000_000))
+        }),
+        scene("ready-while-it-loads-everything", .firstTask, prepare: { host, _ in
+            host.settings.destination = .server(address: "maximus.example.com")
+            host.fakes.states = [.screen: .allowed, .accessibility: .allowed, .microphone: .allowed]
+            (host.hearing, host.heardHere) = (FakeHearingFiles(.loading(done: 210_000_000, of: 707_000_000)), .everything)
         }),
         scene("ready-to-speak", .firstTask, prepare: { host, _ in
             host.settings.destination = .server(address: "maximus.example.com")

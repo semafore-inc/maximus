@@ -37,7 +37,7 @@ struct HearingBox: View {
                 ProgressView(value: fraction) { Text(words.text).words(13.5).monospacedDigit() }.tint(Tone.hot)
                 if let button = words.button { SetupButton(button.title, icon: "pause") { files.press(button.press) } }
             }
-            Text("You can go on with setup, type, or close this window meanwhile.").words(12.5).foregroundStyle(Tone.quiet)
+            Text(["You can go on with setup or close this window meanwhile.", words.more].compactMap(\.self).joined(separator: " ")).words(12.5).foregroundStyle(Tone.quiet)
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
         .background(Tone.box, in: .rect(cornerRadius: 10))

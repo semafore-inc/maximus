@@ -37,10 +37,11 @@ struct SetupPage: View {
     @ViewBuilder private var data: some View {
         Text("Maximus needs a server, which is the computer that does the thinking. You choose which one in a moment. This goes there, and nowhere else:").words()
         Point("rectangle.on.rectangle", "Pictures of your screen", "While it works on something you asked for, or all the time while it is open. You choose that in a moment.")
-        Point("mic", "What you say", "While the bar says “Mic on”. It is on from the start, and one press on the bar turns it off.")
+        Point("mic", host.heardHere.sentTitle, host.heardHere.sentText)
         Point("keyboard", "What you type to Maximus", "Your requests and your answers.")
         Point("cursorarrow.rays", "What happens meanwhile", "Where your pointer is, whether a step worked, and when you stop it or step in.")
         Text("This is never sent").words(15, .semibold).accessibilityAddTraits(.isHeader)
+        if let here = host.heardHere.staysHere { Point("waveform", "The sound of your voice", here) }
         Point("eye.slash", "Apps you hide", "They are cut out before a picture leaves your Mac.")
         Point("key", "Password fields", host.permissions.state(.accessibility) == .allowed
             ? "Maximus stops looking and listening as soon as you are in one."
@@ -142,7 +143,8 @@ private struct PermissionPage: View {
         Text(why).words()
         status
         if permission == .microphone { HearingBox(model: model) }
-        Text("Without it").words(15, .semibold).accessibilityAddTraits(.isHeader)
+        // The box above can be about a download, and this is not.
+        Text(permission == .microphone ? "Without the microphone" : "Without it").words(15, .semibold).accessibilityAddTraits(.isHeader)
         Text(without).words(13.5).foregroundStyle(Tone.quiet)
     }
 
@@ -277,12 +279,13 @@ private struct ServerPage: View {
         }
     }
     private func text(_ choice: ServerChoice) -> String {
-        switch choice {
+        let sent = model.host.heardHere.everythingSentFirst
+        return switch choice {
         case .later: "Maximus does nothing until you have chosen. You can do that in Settings."
-        case .mac: "For people who run the Maximus server on this Mac. Your screen, voice and requests go to that server. If it uses a hosted model, they go on to that service."
-        case .mine: "Your screen, voice and requests go to an address that you enter."
-        case .semafore: "Semafore, the company behind Maximus, runs it for you. Your screen, voice and requests go there. You need to sign in."
-        case .ownApp: "Your screen, voice and requests go to the app that you have deployed. Its key is in Settings."
+        case .mac: "For people who run the Maximus server on this Mac. \(sent) go to that server. If it uses a hosted model, they go on to that service."
+        case .mine: "\(sent) go to an address that you enter."
+        case .semafore: "Semafore, the company behind Maximus, runs it for you. \(sent) go there. You need to sign in."
+        case .ownApp: "\(sent) go to the app that you have deployed. Its key is in Settings."
         }
     }
 }
@@ -328,7 +331,7 @@ private struct FirstTaskPage: View {
         Text("How it is set up").words(15, .semibold).accessibilityAddTraits(.isHeader)
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Permission.allCases) { line(name($0), model.states[$0] == .allowed ? "Allowed" : "Not allowed", model.states[$0] == .allowed) }
-            if let hearing = model.hearing { line("Speech on this Mac", hearing.brief, hearing.kind == .good) }
+            if let hearing = model.hearing { line(host.heardHere.name, hearing.brief, hearing.kind == .good) }
             line("Where it runs", place, host.settings.destination != .notChosen && (host.connection ?? .connected).isReady)
             line("Hidden apps", host.settings.hiddenApps.isEmpty ? "None" : "\(host.settings.hiddenApps.count)", !host.settings.hiddenApps.isEmpty)
         }

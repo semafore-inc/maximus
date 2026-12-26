@@ -10,14 +10,14 @@ public enum HearingFilesState: Sendable, Equatable {
     /// Comparing the checksums and unpacking, which takes a few seconds.
     case checking
     case ready
-    /// `load` tries again. It goes on where it stopped, except after `damaged`.
+    /// `load` tries again. It goes on where it stopped, and loads what is damaged anew.
     case failed(HearingFilesProblem, left: Int64)
 }
 
 public enum HearingFilesProblem: Sendable, Equatable {
     case offline
     case noSpace(needed: Int64)
-    /// Not what its maker published. It was deleted.
+    /// Not what their makers published, so they are not used.
     case damaged
     case other
 }
