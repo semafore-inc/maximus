@@ -54,6 +54,31 @@ def test_a_control_that_moved_is_found_in_the_next_picture(late, think):
     assert s.clicked_at <= max(late, 2 * think) + 2 * think + 0.2  # as soon as the picture shows it
 
 
+@pytest.mark.parametrize("instead", ["wait", 'wait "the switch is on"', 'fail "the switch is gone"'])
+@pytest.mark.parametrize("think", [0.002, 0.02, 0.1, 0.5])
+@pytest.mark.parametrize("late", [0.1, 0.5, 1.0])
+def test_a_model_that_waits_gets_the_next_picture_too(late, think, instead):
+    """It does not write the step again. That is right, for its picture is an old one."""
+
+    def answer(call):
+        pictures = [part.data for one in call.messages for part in one.parts if hasattr(part, "data")]
+        if pictures[-1] != b"old":
+            return "done" if pictures[-1] == b"on" else NEW
+        return instead if len(call.messages) > 2 else OLD
+
+    s = turn_on(late, think, then=answer)
+    assert s.states[-1][0] == "done"
+    assert s.said == []
+    assert s.clicked_at <= max(late, 2 * think) + 2 * think + 0.2
+    assert len(s.model.asked) <= 5
+
+
+def test_a_model_that_waits_for_ever_is_not_waited_for():
+    s = turn_on(None, 0.02, then=lambda call: "wait" if len(call.messages) > 2 else OLD)
+    assert s.states[-1][0] in ("asking", "failed")
+    assert len(s.model.asked) <= 7
+
+
 def test_a_model_that_only_aimed_wrong_does_not_wait():
     """It hears at once what is there, and needs no other picture."""
     s = turn_on(None, 0.1, then=lambda call: NEW if "is called" in call.messages[-1].text else OLD)

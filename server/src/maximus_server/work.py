@@ -475,12 +475,21 @@ class Worker(Tidier):
         else:
             self._go_on = True  # newer words came in between
 
+    def _gets_a_newer_picture(self) -> bool:
+        """Whether the model has only waited or failed for want of the picture after a step that did not fit.
+
+        It is asked again with that picture. :class:`~maximus_server.stuck.Stuck` does it.
+        """
+        raise NotImplementedError
+
     def _must_decide(self) -> None:
         """The model waits. Once the person has finished, that must not go on for ever."""
         if self.task is None or self._speaking or self._undecided() or self._gate.queue:
             return
         if self.task.state == "asking" and self._question:
             return  # it is the person's turn
+        if self._gets_a_newer_picture():
+            return
         if self._mine() or self._nudged:
             self._briefing.note(self._decide)
             self._try_again(about_step=True)
@@ -596,7 +605,7 @@ class Worker(Tidier):
         elif verb == "fail":
             if self._may_still_show():
                 self._ask_with_newer()
-            else:
+            elif not self._gets_a_newer_picture():
                 self._give_up(text, publish, about_step=False, rule="model")
         elif verb == "change":
             self.counters["model_changes"] += 1

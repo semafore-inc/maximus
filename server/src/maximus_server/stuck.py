@@ -123,10 +123,8 @@ class Stuck(Timed):
         """
         ended = [
             s.ended
-            for s in self._mine()
-            if s.status == "stale"
-            and not (self._is_excused(s) or self._was_dropped(s) or self._shows(s))
-            and (same_place(action, s.action) or is_something_else(action, s))
+            for s in self._did_not_fit()
+            if same_place(action, s.action) or is_something_else(action, s)
         ]
         until = max(ended, default=-NEXT_PICTURE) + NEXT_PICTURE
         if turn.frame is None or self._now() >= until - 0.002:
@@ -135,6 +133,24 @@ class Stuck(Timed):
         turn.ended = "look"
         self._go_on, self._rest_until = True, until
         self._awaited = (action, turn.frame)
+        return True
+
+    def _did_not_fit(self) -> list[Step]:
+        """The steps whose control had moved or changed, and no newer picture shows yet what is there."""
+        stale = [s for s in self._mine() if s.status == "stale"]
+        return [s for s in stale if not (self._is_excused(s) or self._was_dropped(s) or self._shows(s))]
+
+    def _gets_a_newer_picture(self) -> bool:
+        stale = [s for s in self._mine() if s.status == "stale" and s.arrivals >= self._asked_with]
+        if any(self._shows(s) and not (self._is_excused(s) or self._was_dropped(s)) for s in stale):
+            self._go_on = True  # it came while the model was still writing
+            return True
+        latest = self.frames.latest
+        last = max(self._did_not_fit(), key=lambda s: s.ended, default=None)
+        if last is None or latest is None or self._now() >= last.ended + NEXT_PICTURE - 0.002:
+            return False
+        self._go_on, self._rest_until = True, last.ended + NEXT_PICTURE
+        self._awaited = (last.action, latest)
         return True
 
     def _waits_for_the_person(self) -> bool:
