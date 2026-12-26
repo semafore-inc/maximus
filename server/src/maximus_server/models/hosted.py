@@ -12,7 +12,7 @@ import logging
 import math
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,6 +29,8 @@ from .openrouter import (
     Reads,
     Rules,
     Size,
+    account_left,
+    key_left,
     limit_lasts,
     offers_from,
     refusal,
@@ -53,6 +55,13 @@ class NeedsLimit(ModelError):
         super().__init__("the key has no limit that never resets", tell=NEEDS_LIMIT, again=False)
 
 
+class Stopped(ModelError):
+    """Nothing more is asked until the server starts again."""
+
+    def __init__(self, why: str, tell: str) -> None:
+        super().__init__(why, tell=tell, again=False)
+
+
 @dataclass(frozen=True)
 class Times:
     """In seconds. The service writes comments while it waits, so a silent connection says nothing."""
@@ -65,6 +74,7 @@ class Times:
     #: When to ask what a question did cost. Until then, the most may count, so this goes on for long.
     ask_cost: tuple[float, ...] = (1.0, 3.0, 10.0, 30.0, 120.0, 600.0, 1800.0, *(_HOUR,) * 8)
     offer: float = _HOUR  #: How long the prices of the service are taken as known.
+    credit: float = 5.0  #: For what the account has left. Nobody needs that to begin.
     rest: float = 60.0  #: How long a provider with a fault is passed over, if there is another one.
 
 
@@ -87,12 +97,13 @@ class Service:
         self._counted_by = counted_by
         self.reads = Reads()  #: Corrected by what questions really take.
         self._url, self._key, self._transport = url.rstrip("/"), key, transport
-        self.stopped: ModelError | None = None  #: Why nothing more is asked until the server starts again.
+        self.stopped: Stopped | None = None  #: Why nothing more is asked until the server starts again.
         self._http: httpx.AsyncClient | None = None
         self._offers: dict[str, Offer] = {}  #: Of each provider that can be asked.
         self._resting: dict[str, float] = {}  #: Until when a provider is passed over.
         self._looked = 0.0
         self._limited = False
+        self._key_left: float | None = None
         self._looking: asyncio.Task[None] | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
 
@@ -143,6 +154,22 @@ class Service:
                 "the key has no limit at the service that never resets. One there holds whatever happens here"
             )
 
+    async def compare_credit(self, needed: float) -> None:
+        """Says so if the key or the account has less than that. The limits here cannot know it."""
+        account = None
+        with suppress(ModelError, TimeoutError):
+            async with asyncio.timeout(self.times.credit):
+                account = account_left(await self.look("/credits"))
+        for who, left in (("key", self._key_left), ("account", account)):
+            if left is not None and left < needed:
+                log.warning(
+                    "the %s at the model service has %.2f USD left. That is less than the %.2f USD that may "
+                    "be spent here in a day. When it is used up, every question is refused",
+                    who, math.floor(left * 100) / 100, needed,
+                )  # fmt: skip
+        if account is None:
+            log.info("the service does not tell this key what the account has left. Its website does")
+
     async def offers(self) -> Mapping[str, Offer]:
         """The prices. When they are old, the next question still goes by them, and they are read again."""
         old = not self._offers or time.monotonic() - self._looked > self.times.offer
@@ -174,7 +201,7 @@ class Service:
         day = self._counted_by.day() if self._counted_by is not None else ""
         content = await self.look("/key")
         key = content["data"] if _is_about(content) else {}
-        self._limited = limit_lasts(key)
+        self._limited, self._key_left = limit_lasts(key), key_left(key)
         if self._counted_by is not None:
             if (spent := spent_today(key)) is None:
                 raise ModelError("the service does not say what the key has spent", tell=NO_COUNT)
@@ -217,10 +244,10 @@ class Service:
                     return cost
         return None
 
-    def stop(self, why: str, tell: str) -> ModelError:
+    def stop(self, why: str, tell: str) -> Stopped:
         """Nothing more is asked until the server starts again."""
         log.error("%s. Nothing more is asked", why)
-        self.stopped = ModelError(why, tell=tell, again=False)
+        self.stopped = Stopped(why, tell)
         return self.stopped
 
     async def close(self) -> None:
@@ -336,8 +363,9 @@ class HostedModel:
                     pass
 
     async def check(self) -> None:
-        """See :meth:`Service.check`."""
+        """See :meth:`Service.check`. Also compares what is left there with what may be spent here."""
         await self.service.check()
+        await self.service.compare_credit(self.spending.most_in_a_day)
 
     async def close(self) -> None:
         """Closes the connections."""
@@ -360,7 +388,7 @@ class _Question:
         self._service, self._offer, self._hold = service, offer, hold
         self._post = posted(service.rules.body(max_tokens, offer.provider), conversation)
         self._empty = not warming  #: Whether it is a fault that nothing was written so far.
-        self._failed = False  #: The service says so itself.
+        self._failed = False  #: The service says so itself, or says that an empty answer is whole.
         self._wrote = False  #: Whether the model wrote or thought anything.
         self._found: asyncio.Queue[str | End | ModelError] = asyncio.Queue()
         self._limit: asyncio.Timeout | None = None
@@ -400,8 +428,9 @@ class _Question:
         try:
             async with asyncio.timeout(self._service.times.first) as self._limit:
                 self._found.put_nowait(await self._ask())
-        except ModelError as error:
-            self._found.put_nowait(error)
+        except ModelError as error:  # after a whole answer, only one matters: that somebody else gave it
+            stops = isinstance(error, Stopped)
+            self._found.put_nowait(error if stops else self._ending or error)
         except TimeoutError:
             self._found.put_nowait(self._ending or Fault("the model service was too slow", tell=SILENT))
         except (httpx.ConnectError, httpx.ConnectTimeout) as error:
@@ -424,15 +453,20 @@ class _Question:
         self._hold.settle(self._cost)
 
     async def _ask_cost(self) -> float:
-        """Until it is known, a failure counts for next to nothing, and a broken answer for the most."""
-        failed = self._failed or not self._wrote
+        """Until it is known, the most counts, because the model may have worked on it.
+
+        Only if the service itself says that it failed, and nothing was written, next to nothing does.
+        """
+        failed = self._failed and not self._wrote
         if failed:
             self._hold.count(min(FAILED_USD, self._hold.most))
         else:
             self._hold.doubt()
         cost = None
         if self._name:
-            cost = await self._service.cost_of(self._name, self._offer, self._hold.most, failed=failed)
+            cost = await self._service.cost_of(
+                self._name, self._offer, self._hold.most, failed=not self._wrote
+            )
         if cost is not None:
             return cost
         log.warning(
@@ -479,6 +513,7 @@ class _Question:
         if (end.prompt_tokens or 0) > self._most_read:
             self._service.learn(self._size, end.prompt_tokens or 0)
         if self._empty:  # some providers do that with 200, or put all of it into the thoughts
+            self._failed = reason in ("stop", "error")  # with ``length``, it has used all its room
             raise Fault("the model service sent an empty answer")
         return end
 
