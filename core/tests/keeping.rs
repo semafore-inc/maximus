@@ -203,7 +203,7 @@ fn if_it_is_not_certain_the_person_is_asked_once() {
         let effects = app.keep("k1", unsure);
         assert!(!has(&effects, "keep"));
         let card = find(&effects, "approval_show").unwrap().clone();
-        assert_eq!(card["about"], "memory");
+        assert_eq!(card["kind"], "memory");
         assert_eq!(card["details"], json!([{"name": "Remember", "value": MOM}]));
         assert_eq!(card["card"]["lines"], card["details"]);
         let effects = app.answer(&card, true);
@@ -268,12 +268,12 @@ fn the_question_waits_while_a_step_has_one() {
     app.act("a1", json!({"target":{"label":"Send","role":"button"}}));
     let step = app.seen("a1", "Send", json!({"context":[{"name":"To","value":"Mom"}]}));
     let step = find(&step, "approval_show").unwrap().clone();
-    assert_eq!(step.get("about"), None);
+    assert_eq!(step.get("kind"), None);
     let effects = app.keep("k1", json!({"permit": null}));
     assert!(!has(&effects, "approval_show"));
     let effects = app.answer(&step, false);
     let card = find(&effects, "approval_show").unwrap().clone();
-    assert_eq!(card["about"], "memory");
+    assert_eq!(card["kind"], "memory");
     assert!(has(&app.answer(&card, true), "keep"));
 }
 

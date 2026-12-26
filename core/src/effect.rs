@@ -161,7 +161,7 @@ pub(crate) fn keep_undo(id: &str) -> Value {
 
 pub(crate) fn ask_about_a_line(approval: &str, digest: &str, line: &str) -> Value {
     let (question, rows) = ("Remember this?", json!([{"name": "Remember", "value": crate::text::visible(line)}]));
-    json!({"effect": "approval_show", "approval": approval, "digest": digest, "about": "memory", "summary": question,
+    json!({"effect": "approval_show", "approval": approval, "digest": digest, "kind": "memory", "summary": question,
         "details": rows, "card": {"sentence": question, "lines": rows, "about": digest}})
 }
 

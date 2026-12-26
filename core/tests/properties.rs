@@ -101,7 +101,7 @@ impl Witness {
         for effect in effects {
             match effect["effect"].as_str().unwrap() {
                 "approval_show" => {
-                    let is_memory = effect["about"] == "memory";
+                    let is_memory = effect["kind"] == "memory";
                     let is_other = self.card.as_ref().is_some_and(|(_, was_memory)| is_memory || *was_memory);
                     prop_assert!(!is_other, "two cards at once: {}", effect);
                     self.card = Some((effect.clone(), is_memory));
@@ -237,7 +237,7 @@ impl Witness {
         self.asks.after(event, effects).map_err(TestCaseError::fail)?;
         self.check_the_memory(event, effects)?;
         // A card about a line has nothing to do with the steps.
-        for effect in effects.iter().filter(|effect| effect["about"] != "memory") {
+        for effect in effects.iter().filter(|effect| effect["kind"] != "memory") {
             self.check_the_noes(event, effect)?;
             match effect["effect"].as_str().unwrap() {
                 "perform" => self.check_perform(effect, event, now)?,
@@ -597,7 +597,7 @@ proptest! {
             let rest: Vec<Value> = effects.iter().filter(|e| e["track"] != "maximus.names").cloned().collect();
             prop_assert_eq!(&rest, &plain.at(now, instead), "a list changed something else");
             let asks = |e: &&Value| {
-                e["about"] != "memory" && matches!(e["effect"].as_str(), Some("check_target" | "perform" | "approval_show"))
+                e["kind"] != "memory" && matches!(e["effect"].as_str(), Some("check_target" | "perform" | "approval_show"))
             };
             if let Some(newest) = effects.iter().rfind(asks) {
                 open = newest.clone();
