@@ -75,6 +75,11 @@ def test_each_word_has_the_time_when_it_began():
     assert [end for _, _, end in last.words] == [0.5, 1.0, 1.5, 2.0]
 
 
+def test_a_sentence_that_comes_again_with_a_comma_is_not_doubled():
+    steps = [(320, "delta", "wait"), (640, "delta", "Wait, stop"), (960, "delta", " it")]
+    assert hear(MadeUpNemo(steps, last="Wait, stop it."))[:3] == ["wait", "Wait, stop", "Wait, stop it"]
+
+
 def test_a_word_keeps_its_time_when_words_before_it_change():
     """ "Twenty five" becomes "25", and "this" still belongs to where the hand was then."""
 

@@ -80,9 +80,10 @@ def _bare(word: str) -> str:
 
 def _joined(part: str, added: str) -> str:
     """If earlier words change, the whole part comes again, and nothing says so."""
-    first = part.split(maxsplit=1)[0].lower() if part.strip() else None
-    again = first is not None and added.lower().split(maxsplit=1)[:1] == [first] and not added[0].isspace()
-    return added if again else part + added
+    if not part.strip() or not added.strip() or added[0].isspace():
+        return part + added
+    first, now = (_bare(text.split(maxsplit=1)[0]) for text in (part, added))
+    return added if first == now else part + added
 
 
 class NemoRecogniser(Realtime):
