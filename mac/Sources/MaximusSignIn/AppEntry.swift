@@ -22,17 +22,19 @@ public final class AppEntry: ServerEntry {
     private let carrier: any Carrying
     private let waiting: HostedEntry.Waiting
     private let now: @Sendable () -> Date
-    private let onAnswer: @Sendable (AppProblem?) -> Void
+    private let onAnswer: @Sendable (Int, AppProblem?) -> Void
     private let memory = OSAllocatedUnfairLock(initialState: Memory())
 
-    /// - Parameter onAnswer: hears how each attempt went, and nothing if it went well.
+    /// - Parameter onAnswer: hears for which ``turn`` an attempt was, and how it went: nothing if it went well.
     init(
         keys: any AppKeyKeeping, carrier: any Carrying, waiting: HostedEntry.Waiting = .init(), now: @escaping @Sendable () -> Date = { .now },
-        onAnswer: @escaping @Sendable (AppProblem?) -> Void = { _ in }
+        onAnswer: @escaping @Sendable (Int, AppProblem?) -> Void = { _, _ in }
     ) {
         (self.keys, self.carrier, self.waiting, self.now, self.onAnswer) = (keys, carrier, waiting, now, onAnswer)
     }
 
+    /// Which key counts now.
+    var turn: Int { memory.withLock { $0.turn } }
     /// With another key, the past does not count.
     func startAnew() { memory.withLock { $0 = Memory(turn: $0.turn + 1) } }
 
@@ -47,11 +49,11 @@ public final class AppEntry: ServerEntry {
         memory.withLock { if $0.turn == turn { change(&$0) } }
     }
     private func tell(_ turn: Int, _ problem: AppProblem?) {
-        if memory.withLock({ $0.turn == turn }) { onAnswer(problem) }
+        if memory.withLock({ $0.turn == turn }) { onAnswer(turn, problem) }
     }
 
     public func enter() async throws -> Entrance {
-        let turn = memory.withLock { $0.turn }
+        let turn = turn
         do {
             let access = try await access(turn)
             tell(turn, nil)
@@ -71,6 +73,7 @@ public final class AppEntry: ServerEntry {
         do { found = try keys.key() } catch { throw AppProblem.noKeychain }
         guard let key = found else { throw AppProblem.noKey }
         try await takeTime(turn)
+        guard self.turn == turn else { throw CancellationError() }  // there is another key by now
         let token = try await grant(key)
         note(turn) { $0.pace.grant() }
         guard let place = key.about.place else { throw AppProblem.mistake }

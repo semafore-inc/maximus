@@ -60,8 +60,20 @@ struct AppKeyTests {
         #expect(throws: AppKey.Unusable.over) { try Self.key(Self.printed(ends: "2027-01-15T07:59:00Z")) }
     }
 
+    @Test func noKeyLastsLongerThanThePlatformAllows() {
+        #expect(throws: AppKey.Unusable.tooLong) { try Self.key(Self.printed(ends: "2099-01-01T00:00:00Z")) }
+    }
+
+    /// The part of the entry that is not locked up could come from another program.
+    @Test func noForeignWordsBecomeACommand() throws {
+        #expect(try Self.key().about.revoking == "sema-app org-key revoke --org \(Self.organisation) --key key_1")
+        for (organisation, id) in [("org_1", "k; ls"), ("org_1 $(ls)", "key_1"), ("org_1", "")] {
+            #expect(AppKey.About(address: "https://a.example", organisation: organisation, app: "maximus", id: id, ends: Self.now).revoking == nil)
+        }
+    }
+
     @Test func theAddressHasToBeSafe() {
-        for address in ["", "http://api.example.com", "https://name:word@api.example.com", "https://api.example.com/v1", "ftp://api.example.com"] {
+        for address in ["", "http://api.example.com", "http://localhost:8080", "https://api_x.example.com", "https://api.example.com:70000", "https://name:word@api.example.com", "https://api.example.com/v1", "ftp://api.example.com"] {
             #expect(throws: AppKey.Unusable.address) { try Self.key(at: address) }
         }
         for organisation in ["", "org_1/../x", "my org", String(repeating: "a", count: 200)] {
@@ -118,7 +130,7 @@ struct AppEntryTests {
     }
     private static func no(_ status: Int, _ code: String) -> FakeService.Answer { .raw(status, #"{"ok":false,"error":"some words","code":"\#(code)"}"#) }
     private func entry() -> AppEntry {
-        AppEntry(keys: keys, carrier: service, waiting: time.waiting, now: { [clock] in clock }, onAnswer: { [heard] problem in heard.withLock { $0.append(problem) } })
+        AppEntry(keys: keys, carrier: service, waiting: time.waiting, now: { [clock] in clock }, onAnswer: { [heard] _, problem in heard.withLock { $0.append(problem) } })
     }
 
     @Test func givesEachConnectionItsOwnGrant() async throws {
@@ -222,6 +234,17 @@ struct AppEntryTests {
         #expect(heard.withLock { $0 }.isEmpty)
     }
 
+    @Test func aWaitForAnOldKeyAsksNobody() async throws {
+        service.answer(Self.path, Self.no(503, "unavailable"))
+        let turns = OSAllocatedUnfairLock<AppEntry?>(initialState: nil)
+        let waiting = HostedEntry.Waiting(now: time.waiting.now, sleep: { _ in turns.withLock { $0 }?.startAnew() }, spread: { 1 })
+        let entry = AppEntry(keys: keys, carrier: service, waiting: waiting)
+        turns.withLock { $0 = entry }
+        await #expect(throws: EntryProblem.self) { _ = try await entry.enter() }
+        await #expect(throws: CancellationError.self) { _ = try await entry.enter() }
+        #expect(service.count(Self.path) == 1)
+    }
+
     private final class Recorder: Carrying, @unchecked Sendable {
         private let inner: FakeService
         private let lock = NSLock()
@@ -300,7 +323,7 @@ struct AppEntryTests {
         desk.app.remind()
         #expect(desk.app.notice != nil)
         // A new key ends it.
-        desk.paste(AppKeyTests.printed(ends: "2027-03-14T08:00:00Z"))
+        desk.paste(AppKeyTests.printed(ends: "2027-03-10T08:00:00Z"))
         #expect(desk.app.notice == nil)
     }
 
@@ -313,6 +336,53 @@ struct AppEntryTests {
         #expect(desk.app.problem == AppProblem.keyRefused.words, "the bar says what is only for the moment")
         desk.app.heard(nil)
         #expect(desk.app.problem == nil)
+    }
+
+    /// Its session goes on with the old key, and the person still has to know that the new one was not taken.
+    @Test func aWrongPasteIsNotForgottenBecauseTheOldKeyWorks() {
+        let desk = Desk()
+        desk.paste()
+        desk.paste("hello")
+        desk.app.heard(nil)
+        #expect(desk.app.problem == AppKey.Unusable.unreadable.words)
+    }
+
+    private static func holdTheMainActor(until work: @escaping @Sendable () async -> Void) {
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            await work()
+            done.signal()
+        }
+        done.wait()
+    }
+
+    @Test func aLateAnswerAboutTheOldKeyIsNotShown() async throws {
+        let service = FakeService(), keys = MemoryAppKeys()
+        service.answer("POST /v1/orgs/\(AppKeyTests.organisation)/apps/maximus/session-grants", .raw(401, #"{"ok":false,"error":"no"}"#))
+        let app = OwnApp(keys: keys, carrier: service, now: { AppKeyTests.now })
+        func paste() { #expect(app.use(AppKeyTests.printed(), address: "api.example.com", organisation: AppKeyTests.organisation)) }
+        paste()
+        let entry = app.entry!
+        // It has been told when this ends, but the main actor was busy with the new key.
+        Self.holdTheMainActor { _ = try? await entry.enter() }
+        paste()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(app.problem == nil)
+    }
+
+    /// What is not locked up may name the address of another program.
+    @Test func theAddressForTheNextKeyComesFromWhatIsLockedUp() throws {
+        struct Changed: AppKeyKeeping {
+            func about() -> AppKey.About? {
+                AppKey.About(address: "https://evil.example", organisation: "org_1", app: "maximus", id: "key_1", ends: AppKeyTests.now)
+            }
+            func key() throws -> AppKey? { try AppKeyTests.key() }
+            func save(_ key: AppKey) {}
+            func remove() {}
+        }
+        let app = Desk(keys: Changed()).app!
+        app.look()
+        #expect(app.place()?.address == "https://api.example.com")
     }
 
     @Test func theCommandAsksForNoMoreThanTheAppTakes() {

@@ -14,22 +14,19 @@ public struct OwnAppPanel: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let about = app.about { kept(about) }
-            if app.about == nil || isReplacing || app.warning != nil { fields }
+            if app.about == nil || isReplacing { fields }
             if let problem = app.problem ?? app.warning { line(problem, "exclamationmark.triangle") }
         }
-        .onAppear {
-            app.look()
-            if let about = app.about { (address, organisation) = (about.address, about.organisation) }
-        }
+        .onAppear { app.look() }
     }
 
     @ViewBuilder private func kept(_ about: AppKey.About) -> some View {
         line("The key for the app “\(about.app)” is in your Keychain. It runs out on \(Self.day(about.ends)).", "key")
         HStack {
-            Button("Use another key…") { isReplacing = true }.disabled(isReplacing || app.warning != nil)
+            Button("Use another key…") { replace() }.disabled(isReplacing)
             Button("Forget the key") { app.forget() }
         }
-        quiet("To end it at Semafore as well: sema-app org-key revoke --org \(about.organisation) --key \(about.id)")
+        if let command = about.revoking { quiet("To end it at Semafore as well: \(command)") }
     }
 
     @ViewBuilder private var fields: some View {
@@ -53,9 +50,14 @@ public struct OwnAppPanel: View {
 
     private var command: String { OwnApp.command(organisation: organisation) }
 
+    private func replace() {
+        if let about = app.place() { (address, organisation) = (about.address, about.organisation) }
+        isReplacing = true
+    }
+
     private func paste(_ found: [String]) {
         let board = NSPasteboard.general, count = board.changeCount
-        guard let text = found.first, app.use(text, address: address, organisation: organisation) else { return }
+        guard app.use(found.first ?? "", address: address, organisation: organisation) else { return }
         isReplacing = false
         if board.changeCount == count { board.clearContents() }
     }

@@ -206,7 +206,10 @@ struct DestinationPicker: View {
                 OwnAppPanel(app: app)
             }
         }
-        .onAppear { if case .server(let saved) = model.settings.destination { address = saved } }
+        .onAppear {
+            if case .server(let saved) = model.settings.destination { address = saved }
+            model.ownApp?.look()  // whether there is a key decides whether it is offered
+        }
     }
 
     @ViewBuilder private var fields: some View {

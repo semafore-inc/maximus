@@ -188,8 +188,8 @@ public struct LiveWish: Sendable {
     public var isHosted: Bool { account != nil && settings.destination == .semafore }
     /// Whether requests go to the person's own app at Semafore.
     public var isOwnApp: Bool { ownApp != nil && settings.destination == .ownApp }
-    /// The sign-in service takes its place, so it is not offered beside it. Who uses it already can go on.
-    public var offersOwnApp: Bool { ownApp != nil && (account == nil || settings.destination == .ownApp) }
+    /// The sign-in service takes its place, so it is not offered beside it. Who has a key can go on, or remove it.
+    public var offersOwnApp: Bool { ownApp != nil && (account == nil || settings.destination == .ownApp || ownApp?.about != nil) }
     private var entry: (any ServerEntry)? { isHosted ? account?.entry : isOwnApp ? ownApp?.entry : nil }
     public var usesServer: Bool { entry != nil || server != nil }
     /// How the bar and Settings call the place that the screen goes to.

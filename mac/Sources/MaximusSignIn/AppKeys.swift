@@ -70,13 +70,12 @@ public struct KeychainAppKeys: AppKeyKeeping {
         return try Self.key(from: data)
     }
 
+    /// Always a new entry. An old one would keep its list of programs that may read it, and Maximus may be missing there.
     public func save(_ key: AppKey) throws {
-        let values = try Self.values(for: key)
-        var status = SecItemUpdate(Self.entry as CFDictionary, values as CFDictionary)
-        if status == errSecItemNotFound {
-            let new = Self.entry.merging(values) { $1 }.merging([kSecAttrLabel as String: "Maximus key for your app at Semafore"]) { $1 }
-            status = SecItemAdd(new as CFDictionary, nil)
-        }
+        let new = Self.entry.merging(try Self.values(for: key)) { $1 }
+            .merging([kSecAttrLabel as String: "Maximus key for your app at Semafore"]) { $1 }
+        try remove()
+        let status = SecItemAdd(new as CFDictionary, nil)
         guard status == errSecSuccess else { throw KeychainKeys.Refused(status: status) }
     }
 

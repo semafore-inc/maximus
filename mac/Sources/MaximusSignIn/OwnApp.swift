@@ -19,13 +19,18 @@ import Observation
     @ObservationIgnored private let keys: any AppKeyKeeping
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private var reminded: Date?
+    /// Whether `problem` is about a key that was just pasted. A session of the old key does not solve that.
+    @ObservationIgnored private var isAboutPaste = false
 
     public convenience init(keys: any AppKeyKeeping) { self.init(keys: keys, carrier: WebCarrier()) }
 
     init(keys: any AppKeyKeeping, carrier: any Carrying, waiting: HostedEntry.Waiting = .init(), now: @escaping () -> Date = { .now }) {
         (self.keys, self.now) = (keys, now)
-        entry = AppEntry(keys: keys, carrier: carrier, waiting: waiting, onAnswer: { [weak self] problem in
-            Task { @MainActor in self?.heard(problem) }
+        entry = AppEntry(keys: keys, carrier: carrier, waiting: waiting, onAnswer: { [weak self] turn, problem in
+            Task { @MainActor in
+                // It may be about a key that the person has replaced meanwhile.
+                if let self, self.entry.turn == turn { self.heard(problem) }
+            }
         })
     }
 
@@ -33,6 +38,10 @@ import Observation
     public func look() {
         do { about = try keys.about() } catch { problem = AppProblem.noKeychain.words }
     }
+
+    /// Where the key that is there belongs, for a new one. Only from what is locked up with the key: another program could
+    /// change the rest, and the next key would go to its address. macOS may ask the person.
+    func place() -> AppKey.About? { try? keys.key()?.about }
 
     /// Whether the key can be used, and is kept.
     @discardableResult public func use(_ pasted: String, address: String, organisation: String) -> Bool {
@@ -42,7 +51,9 @@ import Observation
             changed(to: key.about)
             return true
         } catch {
-            problem = (error as? AppKey.Unusable)?.words ?? AppProblem.noKeychain.words
+            // The old key may be gone, if only the new one could not be kept.
+            if !(error is AppKey.Unusable) { look() }
+            (problem, isAboutPaste) = ((error as? AppKey.Unusable)?.words ?? AppProblem.noKeychain.words, true)
             return false
         }
     }
@@ -56,6 +67,7 @@ import Observation
 
     private func changed(to about: AppKey.About?) {
         (self.about, problem, notice, reminded) = (about, nil, nil, nil)
+        isAboutPaste = false
         entry.startAnew()
         onChange()
     }
@@ -63,11 +75,11 @@ import Observation
     /// How an attempt to open a session went.
     func heard(_ problem: AppProblem?) {
         guard let problem else {
-            self.problem = nil
+            if !isAboutPaste { self.problem = nil }
             return remind()
         }
         // The bar says the others, which are only for the moment.
-        if problem.needsPerson { self.problem = problem.words }
+        if problem.needsPerson { (self.problem, isAboutPaste) = (problem.words, false) }
     }
 
     public var warning: String? { about?.warning(at: now()) }

@@ -20,16 +20,19 @@ public struct AppKey: Sendable, Equatable {
     }
 
     public enum Unusable: Error, Sendable, Equatable, CaseIterable {
-        case address, organisation, unreadable, canDoMore, noApp, renews, over
+        case address, organisation, unreadable, canDoMore, noApp, renews, tooLong, over
 
+        /// A key that Maximus does not want still works for whoever finds it on the clipboard.
         public var words: String {
-            switch self {
+            let still = "The key on the clipboard still works, so revoke it if you do not need it."
+            return switch self {
             case .address: "This is not the address of a platform. It looks like api.example.com, and it needs encryption."
             case .organisation: "This is not the ID of an organisation. “sema-app org list” shows it."
             case .unreadable: "The clipboard has no key in it. Run the command, and then press Paste."
-            case .canDoMore: "This key can do more than open sessions. Make one with the command that is shown here."
-            case .noApp: "This key is for all apps. Make one for a single app, with the command that is shown here."
-            case .renews: "This key can renew itself, so a stolen copy would never end. Make one with the command that is shown here."
+            case .canDoMore: "This key can do more than open sessions. Make one with the command that is shown here. \(still)"
+            case .noApp: "This key is for all apps. Make one for a single app, with the command that is shown here. \(still)"
+            case .renews: "This key can renew itself, so a stolen copy would never end. Make one with the command that is shown here. \(still)"
+            case .tooLong: "This key lasts longer than 30 days. Make one with the command that is shown here. \(still)"
             case .over: "This key has run out already. Make a new one."
             }
         }
@@ -43,7 +46,9 @@ public struct AppKey: Sendable, Equatable {
     /// - Parameter pasted: what `sema-app org-key create --output json` prints.
     init(pasted: String, address: String, organisation: String, now: Date) throws(Unusable) {
         let address = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let service = HostedService(address.contains("://") ? address : "https://" + address) else { throw .address }
+        guard let service = HostedService(address.contains("://") ? address : "https://" + address),
+            service.address.hasPrefix("https://"), (try? ServerPlace(service.address)) != nil
+        else { throw .address }
         guard let organisation = Self.organisation(organisation) else { throw .organisation }
         guard let printed = try? JSONDecoder().decode(Printed.self, from: Data(pasted.utf8)), printed.ok,
             printed.data.token.hasPrefix("svc_"), let token = try? ServerToken(printed.data.token),
@@ -54,10 +59,15 @@ public struct AppKey: Sendable, Equatable {
         let key = printed.data
         guard key.scopes == ["sessions:mint"], key.legacy_read_access != true else { throw .canDoMore }
         guard let app = key.app, Self.isName(app) else { throw .noApp }
+        // The platform leaves this out for a key that does not renew itself.
         guard key.renewable != true else { throw .renews }
         guard ends > now else { throw .over }
+        guard ends < now.addingTimeInterval(Self.longest) else { throw .tooLong }
         self.init(about: About(address: service.address, organisation: organisation, app: app, id: key.id, ends: ends), token: token)
     }
+
+    /// The platform allows 30 days. One more, because the clock of this Mac can be wrong.
+    private static let longest = 31 * 86400.0
 
     /// Nothing for what is no ID. It becomes a part of an address.
     static func organisation(_ typed: String) -> String? {
@@ -85,6 +95,12 @@ public struct AppKey: Sendable, Equatable {
 }
 
 extension AppKey.About {
+    /// To end the key at the platform. Another program could have changed what is not locked up, and this is a command.
+    var revoking: String? {
+        guard AppKey.organisation(organisation) == organisation, AppKey.organisation(id) == id else { return nil }
+        return "sema-app org-key revoke --org \(organisation) --key \(id)"
+    }
+
     /// From so many days before the end, the person hears of it.
     static let inTime = 7.0
     private static let day = 86400.0
