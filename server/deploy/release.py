@@ -164,7 +164,10 @@ asks the model nothing, and says so in the app. This asks for the key, and says 
 NO_LIMIT = """
 The key may be without a credit limit, because you said so. The limit for a day also holds for a new copy, because it
 asks the service what the key has spent today, wherever it was used. The limit for a session begins again with each
-session. Nothing holds over several days but the credit of the account.
+session. Nothing holds over several days but the credit of the account, and not even that if the account
+buys more by itself. This looks at the key and the account:
+
+    python3 server/deploy/check_key.py --usd-per-day {day:g} --key-without-limit
 """
 
 #: ``sema-app deploy`` cannot give an app its first secret. Later deployments keep the one that is in use.
@@ -222,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
     if subprocess.run([tool, "validate", "--spec", "app.json"], cwd=project, check=False).returncode:
         return 1
     if args.service:
-        print(NO_LIMIT if args.key_without_limit else OWN_KEY.format(day=args.usd_per_day))
+        print((NO_LIMIT if args.key_without_limit else OWN_KEY).format(day=args.usd_per_day))
     if not args.deploy_and_pay:
         rents = f"rents {whole['gpu']['count']} {whole['gpu']['type']} for each copy"
         if args.service:

@@ -232,7 +232,8 @@ that: it is for a model of your own. To go back to one, leave out `MAXIMUS_MODEL
   counts for good. The day begins at midnight UTC.
   Without a file, the server reads at its start, and about once an hour, what the key has spent today, so the limit for a
   day also holds after a new start. **The key then needs a credit limit at the service that never resets**, and the
-  service has to say so. Else nothing is asked, because nothing here holds over several days. Several servers with one key can go over the limit for a day together.
+  service has to say so. Else nothing is asked, because nothing here holds over several days.
+  `MAXIMUS_MODEL_KEY_LIMIT=none` asks all the same. Several servers with one key can go over the limit for a day together.
   The limit of the key at the service is the one that always holds.
   When it starts, the server compares what the key and the account have left with what it may spend in a day, and its log
   says so if one of them has less. It starts all the same. When nothing is left, the service refuses each question, and the
