@@ -442,8 +442,12 @@ them. Stop settles that `ask`, so they are no part of the next request:
 
 **Words that the device recognises itself.** An app can send `maximus.words` instead of sound, with any recogniser:
 
-- On one connection, the app sends either `mic` or `maximus.words`, never both. It may send words also if the server said
-  `voice` true.
+- It does so only if the server said `words` true in `maximus.ready`. Another server may not know `cut`, and would take half a
+  sentence for a whole one. The app then says that the person can type. Whether the server can hear, `voice`, does not matter.
+- On one connection, the app sends either `mic` or `maximus.words`, never both. Before `maximus.ready` it sends no words.
+- An utterance goes on through short pauses. It ends after about half a second of quiet, as sound does, and at the
+  latest after a minute. If the person speaks on after that, this is a new utterance, with a new name in `utterance`. Names are never used twice.
+- An utterance without any word, such as a knock, may still have given `started`. Its last message then has an empty `text`.
 - Each message has the whole utterance so far. Earlier words may still change, because a recogniser corrects itself.
 - `at` in `words` is when that word began, or the best estimate. Without it, "this one" is matched to the picture only.
 - The last message has `final` true. If the end of the utterance is missing, because the recogniser or the microphone
@@ -489,7 +493,7 @@ Each one may be left out. The server then falls back to what the last column say
 |---|---|---|---|
 | `maximus.pointer` | `{"v":1,"epoch":3,"at":8120,"display":1,"x":512,"y":340}` | The person's own pointer moved while `capture` is on, and not over a hidden app. At most 20 a second, plus one when it comes to rest | "This one" is matched to the picture only |
 | `maximus.screen` | `{"v":1,"epoch":3,"frame":482,"display":2}` | Before a picture that is not of display 1 | The picture shows display 1 |
-| `maximus.words` | `{"v":1,"epoch":3,"utterance":"u4","text":"click this one","final":false,"words":[{"w":"click","at":8010}]}` | The device recognises speech itself, or a test plays a script. `text` is the whole utterance so far | The server turns `mic` into words |
+| `maximus.words` | `{"v":1,"epoch":3,"utterance":"u4","text":"click this one","final":false,"words":[{"w":"click","at":8010}]}` | Only to a server that said `words`: the device recognises speech itself. `text` is the whole utterance so far | The server turns `mic` into words |
 | `maximus.view` | `{"v":1,"epoch":3,"view":"live"}` | Only to a server that said `live`: after its `maximus.ready`, and each time the pictures start, stop or change their reason. `view` is `live`, `request` or `off` | The server treats pictures as pictures for a request |
 | `maximus.names` | `{"v":1,"epoch":3,"frame":482,"controls":[{"label":"Send","role":"button","x":512,"y":340}]}` | Only to a server that asked for [names](#names-of-the-controls), at some time after a picture. `x` and `y` are the middle of the part that shows, in whole numbers from 0 to 1000 across the display of that picture. `role` is in plain words, as in `target`, and `control` for one that the core does not know | The model sees the picture only |
 | `maximus.hello` | `{"v":1,"epoch":3,"resume":"<from maximus.ready>","waiting":["k3f9-a17"]}` | First, after connecting. `waiting` lists actions the core had not finished, or finished while offline | The server starts with nothing remembered |
@@ -497,7 +501,7 @@ Each one may be left out. The server then falls back to what the last column say
 The server answers `maximus.hello` with the app event `maximus.ready`:
 
 ```json
-{"v": 1, "epoch": 3, "resume": "<opaque>", "resumed": true, "voice": true, "live": true, "rate": 10}
+{"v": 1, "epoch": 3, "resume": "<opaque>", "resumed": true, "voice": true, "words": true, "live": true, "rate": 10}
 ```
 
 - `live` and `rate` are optional. `live` true says that the server knows the [live view](#the-live-view) and keeps its
@@ -512,6 +516,8 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
   - `words` there has at most 2,000 entries. With more, the server takes `text` and leaves out the times of the words.
 - `names` is optional. `names` true says that the server wants the [names of the controls](#names-of-the-controls) and
   keeps their rules. Anything else means that it does not.
+- `words` is optional. `words` true says that the server takes `maximus.words` from a device that recognises speech itself,
+  and keeps their rules, also for `cut`. Anything else means that it does not.
 - `hosted` is optional. A text such as `"models.example.com"` names a service outside the server that gets pictures of the
   screen, for example because the model runs there. `false` says that no picture leaves the server. It counts for this
   connection. The app says it next to the words of `capture`. Without the field, the app does not claim either.
@@ -521,6 +527,13 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
   sound, and says that the person can type instead. It also tells the core of no speech, unless it recognises the words
   itself and sends `maximus.words`: if speech is under way, it sends the core `ended`, and after that no `started`. The
   server answers an `ask` from speech that began before this with `ignored`. Without the field, the app takes it as true.
+- The app event `maximus.voice`, `{"v":1,"epoch":3,"voice":false}`, follows if that changes, for example because the
+  recogniser of the server failed or works again. It means the same as `voice` in `maximus.ready`, from then on and for
+  this connection, whatever its `epoch`. While the recogniser starts for the first time, `voice` is true, because the
+  server keeps what is said until then. It is about `mic` only and changes nothing about `maximus.words`, so an app that
+  recognises the words itself ignores it. After `false`, a sentence that was under way counts as cut off on both sides: the
+  server starts no step from it, but may ask for the rest. The next `maximus.ready` replaces the value, also after resuming,
+  so the app keeps none of it for another connection. An app that does not know this event keeps to what `maximus.ready` said.
 - After resuming, the server treats every `waiting` action as `unknown`, and any other action it has no result for. It
   looks at a new picture before it proposes anything. While a request is open, the app therefore sends a whole picture
   on the new connection, also if nothing has changed. If none comes within 10 s, the server ends the request as `failed`.

@@ -50,6 +50,14 @@ def test_a_request_with_a_hosted_model(run, caplog):
     assert KEY not in caplog.text
 
 
+def test_the_app_is_told_where_the_pictures_go(run):
+    async def scene():
+        async with server(made_up()) as s, device(s) as d:
+            assert (await d.ready())["hosted"] == "127.0.0.1"  # where the made-up service is
+
+    run(scene())
+
+
 def test_each_session_has_its_own_limit_and_the_person_is_told(run):
     service = made_up()
 

@@ -196,7 +196,7 @@ class Worker(Tidier):
             self._wait_for_effect(action, until, turn)
             return True
         mine = [s for s in self._mine() if not (s.action.draws or s.missed or self._was_dropped(s))]
-        mine = [s for s in mine if not (twice and s.sent >= turn.at)]
+        mine = [s for s in mine if not ((twice and s.sent >= turn.at) or self._was_asked_about(s))]
         moved = self._moved(action, turn, mine)
         same = [
             s for s in self._may_repeat(action, mine, turn) if same_place(action, s.action) or s.id in moved

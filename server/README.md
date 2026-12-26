@@ -65,13 +65,15 @@ In place of `--demo`, it takes a script of yours that starts the server with `$P
   `python/` makes one. It is needed the first time only. If something for the voice is missing, the server starts without it
   and says why.
 - **Typing does not wait for the recogniser.** It starts beside the server, and what a person says meanwhile is heard once
-  it is there. If it cannot start, the server says why and goes on trying. Who connects until then is told to type.
+  it is there. If it cannot start, the server says why and goes on trying. Until then, people are told to type.
 - **The recogniser ends with the server,** also if that is killed. If it ends by itself, or leaves two sentences in a row
   without an answer, it is started again. It listens on this computer only, and asks for a key that is new each time.
 - **The server only believes its own recogniser.** NeMo-Speech.cpp shares its port, so another program of the same person
   could listen there too, get the sound and make up words. So for each sentence, the server checks that the program that it
-  has started has the other end of the connection. Before that, no sound goes out and no word counts. This works on macOS
-  and Linux. Elsewhere, `MAXIMUS_SPEECH_PROGRAM` hears nothing.
+  has started has the other end of the connection. Before that, no sound goes out and no word counts. Another program that
+  has it, refuses the connection or hangs up may have seen the key, so the recogniser is started again with a new key and on
+  another port. Each start is checked before anybody speaks. While the check fails, people are told to type. This works on
+  macOS and Linux. Elsewhere, `MAXIMUS_SPEECH_PROGRAM` hears nothing.
 - **The log `maximus.speed` has the time to the finished text,** from the end of the sound and from the last word. The
   second one includes the silence that ends the speech.
 

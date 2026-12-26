@@ -187,10 +187,11 @@ def test_a_recogniser_that_fails_makes_us_ask_again():
         assert d.of(m.TASK)[-1]["state"] == "asking"
         await asyncio.sleep(3.2)  # to read it. Words that come sooner were not said in answer
         await d.talk(800)
-        await d.until(m.SAY, 2)
+        await d.until(m.SAY, 3)
 
     d = run(server, scene)
-    assert [s["text"][:21] for s in d.of(m.SAY)] == ["I did not hear all of", "It is a bar chart now"]
+    said = ["I did not hear all of", 'I clicked "Bar". I am', "It is a bar chart now"]
+    assert [s["text"][:21] for s in d.of(m.SAY)] == said
 
 
 @needs_live
