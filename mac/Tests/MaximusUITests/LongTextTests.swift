@@ -12,11 +12,11 @@ import Testing
         private(set) var answers: [Bool] = []
         var host: NSView { window.contentView! }
 
-        init(_ details: [Detail], canSayYes: Bool = true, keysAnswer: Bool = true) {
+        init(_ details: [Detail], canSayYes: Bool = true, keysAnswer: Bool = true, fieldHasFocus: Bool = true, lines: [Detail] = [Detail("With it", "taxes.pdf")]) {
             window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
             window.isReleasedWhenClosed = false
-            let approval = Approval(id: "a", digest: "d", summary: "Send “Hi” to Mom?", lines: [Detail("With it", "taxes.pdf")], details: details)
-            let card = ApprovalCard(approval: approval, canSayYes: canSayYes, keysAnswer: keysAnswer) { [unowned self] in answers.append($0) }
+            let approval = Approval(id: "a", digest: "d", summary: "Send “Hi” to Mom?", lines: lines, details: details)
+            let card = ApprovalCard(approval: approval, canSayYes: canSayYes, keysAnswer: keysAnswer, fieldHasFocus: fieldHasFocus) { [unowned self] in answers.append($0) }
             window.contentView = NSHostingView(rootView: card.frame(width: 400))
             settle()
         }
@@ -64,6 +64,18 @@ import Testing
     @Test func aPressThatWasMeantForSomethingElseIsNoYes() {
         let card = Card(lines(3), canSayYes: false)
         #expect(!card.yes() && card.answers.isEmpty)
+    }
+
+    /// Such as No, Stop or Details.
+    @Test func returnOnAnotherButtonIsNoYes() {
+        let card = Card(lines(3), fieldHasFocus: false)
+        #expect(!card.yes() && card.answers.isEmpty)
+    }
+
+    @Test func aLineOfTheQuestionIsNeverCut() {
+        let words = String(repeating: "garden-chairs-and-tables.pdf, ", count: 12)
+        let height = { (count: Int) in Card([], lines: [Detail("With it", String(words.prefix(count * 30)))]).host.fittingSize.height }
+        #expect(height(4) > height(1) && height(8) > height(4) && height(12) > height(8))
     }
 
     @Test func theDetailsOpenAndCloseAgain() {
