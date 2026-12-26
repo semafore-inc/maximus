@@ -14,15 +14,18 @@ import Sparkle
     private var hasStarted = false
     private var activation: (any NSObjectProtocol)?
     private let clock: any SessionClock
-    /// Only tests put something else here.
-    var giveSignIns: () -> Void = { Handover.ofApp.give() }
+    private let giveSignIns: @MainActor () -> Void
     /// When Sparkle said that it is about to end this version and start the next one.
     private var relaunchMs: UInt64?
     private static let relaunchTakesMs: UInt64 = 30_000
 
-    /// `doing` is asked again whenever it matters.
-    public init(bundle: Bundle = .main, clock: any SessionClock = SystemClock(), doing: @escaping () -> Doing) {
-        self.clock = clock
+    /// - Parameters:
+    ///   - giveSignIns: `Updates.giveSignIns` in the app. It has no default, so that no test reaches the Keychain by accident.
+    ///   - doing: asked again whenever it matters.
+    public init(
+        bundle: Bundle = .main, clock: any SessionClock = SystemClock(), giveSignIns: @escaping @MainActor () -> Void, doing: @escaping () -> Doing
+    ) {
+        (self.clock, self.giveSignIns) = (clock, giveSignIns)
         timing = UpdateTiming(clock: clock, doing: doing)
         super.init()
         guard Self.isPossible(bundle.infoDictionary ?? [:]) else { return }
@@ -56,6 +59,8 @@ import Sparkle
 
     /// Before anything reads a saved sign-in: takes the ones that the version before this one left.
     public static func takeSignIns() { Handover.ofApp.take() }
+    /// Moves the saved sign-ins out of the person's Keychain, for the version that starts next.
+    public static func giveSignIns() { Handover.ofApp.give() }
 
     /// Last of all, when the app quits. The sign-ins move only if the next version starts at once: nobody could open the small
     /// keychain some minutes later. So if the update stopped, and the person quits long after that, they stay.
