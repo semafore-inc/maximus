@@ -71,6 +71,11 @@ def _string(token: str) -> str:
     return str(value)
 
 
+def parse_text(token: str) -> str:
+    """One JSON string that is not empty, or raises :class:`BadLine`."""
+    return _string(token)
+
+
 def _target(role: str, label: str) -> Target:
     text = _string(label)
     if not _ROLE.fullmatch(role) or not text.isprintable() or len(text) > MAX_LABEL_CHARS:
@@ -186,6 +191,7 @@ _WORDS: dict[str, tuple[int, ...]] = {
     "ignore": (0,),
     "done": (0, 1),
     "say": (1,),
+    "keep": (0,),
     "ask": (1,),
     "title": (1,),
     "change": (1,),

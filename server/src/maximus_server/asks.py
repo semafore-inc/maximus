@@ -86,6 +86,11 @@ class Asks:
         ours = {n for n, ask in self._numbers.items() if ask.ours} | self._carried
         return max((n for n in ours - self._ignored if n > self._ended), default=None)
 
+    @property
+    def newest(self) -> int:
+        """The newest number that the device gave to anything, or 0."""
+        return max(self._numbers, default=0)
+
     def is_any_open(self, since: float) -> bool:
         """Whether the device waits for news of a number that was opened after ``since``.
 
