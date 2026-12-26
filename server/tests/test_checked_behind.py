@@ -1,5 +1,7 @@
 """The person hears at once what was done. That it worked is said only once somebody has looked."""
 
+import asyncio
+
 import pytest
 from stage import play
 
@@ -47,3 +49,28 @@ def test_only_the_last_steps_are_named():
     many = "".join(f'click {n} {n} button "B{n}"\n' for n in range(1, 6))
     first = play(chart, [many + 'done "All."'], seconds=30).every_reply[0]
     assert first.startswith('I clicked "B3", clicked "B4" and clicked "B5".')
+
+
+@pytest.mark.parametrize("typed", [True, False])
+def test_a_new_request_does_not_wait_for_the_check_of_the_last_one(typed):
+    """The check takes 5 seconds here. The next request is asked about, and its step goes out, at once."""
+
+    async def scene(s):
+        s.check_model._first = 5.0
+        await chart(s)
+        await asyncio.sleep(1.5)  # it was told what was done, and the check is under way
+        assert s.every_reply == [DID]
+        s.began = asyncio.get_running_loop().time()
+        if typed:
+            s.type("now open the report")
+        else:
+            await s.say("now open the report", utterance="u2", gap=0.0)
+
+    answers = [BAR + 'done "Bars."', 'click 9 9 button "Report"\ndone "Here it is."']
+    s = play(scene, answers, seconds=20)
+    sent = [
+        at for at, topic, data in s.events if topic == "maximus.action" and data["id"] == s.actions[1]["id"]
+    ]
+    assert s.labels == ["Bar", "Report"]
+    assert sent[0] - s.began < 0.6
+    assert s.states[-1][0] == "done"

@@ -81,6 +81,18 @@ Each number of talks is measured twice: once when the model server may reuse wha
 when each question begins with other words. vLLM may still remember pictures that it has seen, so
 "without reuse" is a little faster than a server that knows nothing. One talk is also measured with larger pictures.
 
+### How fast it reacts and works
+
+`python -m bench.reaction` lets the real session of the server play windows that change at random moments, and everyday
+tasks of several steps ([`reaction_cases.py`](reaction_cases.py)). It costs nothing: the model is a made-up one that
+always knows the next step and takes a fixed time, and time is simulated. So it shows what the server adds to the time
+of the model, and nothing about how often a real model is right. Speed is told only together with the share of finished
+tasks.
+
+- **Reaction**: from the change in the window until the right input was made.
+- **Step to step**: from when one step shows until the input of the next one.
+- **Right steps a minute**: steps of finished tasks, from the request until the last of them.
+
 ### Hearing
 
 [`sentences.py`](speech/sentences.py) holds 39 sentences and 6 stretches without speech. The voices come from

@@ -264,11 +264,17 @@ Messages between the server and the device follow the [contract](../contract/REA
   and it is asked again with them.
 
 - **"Tell me when the download is finished" stays open.** This works in the live view only. The model says what it waits
-  for, and the bar shows it. The model is asked again only when the screen has changed: at once after a quiet time, then
-  at most every 2 seconds, and more and more seldom, down to every 10 seconds. Between two questions it also gets a
-  picture or two from in between, so a notice that stays for 4 seconds is seen. People who have just spoken go first,
-  for up to 10 seconds, but a question that is already running is not interrupted for another person.
-  After 30 minutes the server says that it has stopped. `MAXIMUS_WATCH_MINUTES` changes that.
+  for, and the bar shows it. The model is asked again only when the screen has changed. The first 20 questions come soon
+  after a change, because most things that somebody waits for happen within seconds: after 0.2 seconds, and more slowly,
+  up to 2 seconds, while something goes on turning or counting. Once the screen rests, the next question comes at once.
+  After those 20 it is asked at most every 2 seconds (10 at a hosted model), and more and more seldom, down to every 10
+  seconds (30 at a hosted model). After a quiet time, a change is looked at at once again. Between two questions it also
+  gets a picture or two from in between, so a notice that stays for 4 seconds is seen. People who have just spoken go
+  first, for up to 10 seconds, but a question that is already running is not interrupted for another person. After 30
+  minutes the server says that it has stopped. `MAXIMUS_WATCH_MINUTES` changes that.
+- **Where the time goes.** With `MAXIMUS_CLOCK=1` the log gets one line for each request with the times of its steps:
+  picture taken, arrived, model asked, first word, step sent, result, change visible. It holds numbers only, and
+  nothing that was said or shown.
 - **Waiting gives no permission.** "When it is done, open it" acts afterwards under the same rules as always. It goes on
   watching while the person uses the computer, but sends no step until they rest. New words, Stop, a pause and a locked
   screen end or change it. A sentence that was cut off or that the model does not understand is never watched for.

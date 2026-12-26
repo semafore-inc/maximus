@@ -12,8 +12,8 @@ from dataclasses import replace
 from types import MappingProxyType
 
 from . import messages as m
+from .clock import Clocked
 from .runtime import Publish
-from .speed import Timed
 from .state import Turn
 from .tasks import Step, could_not, describe, is_again, moves_on, told
 from .trying import TRIES, how_far, is_worn_out, what_failed
@@ -42,13 +42,14 @@ AFRESH = (
 )
 
 
-class Stuck(Timed):
+class Stuck(Clocked):
     """Counts what does not work. The model decides how to go on, until it has no way left."""
 
     _reasons: Mapping[str, str] = MappingProxyType({})  #: Why steps of this request did not run, for the log.
 
     def _count_setback(self, step: Step, reason: str | None) -> None:
         """Stops a plan whose step did not work, and asks the person when nothing works."""
+        self._note_end(step)
         self._log_step(step, reason)
         if self.task is None or step.status == "cancelled":
             return

@@ -92,6 +92,10 @@ class Frames:
         self._early = {**kept, number: controls}
         return False
 
+    def came(self, number: int) -> float | None:
+        """When a picture arrived, if it is still kept."""
+        return self._came.get(number)
+
     @property
     def oldest(self) -> int | None:
         """The lowest number that is kept."""

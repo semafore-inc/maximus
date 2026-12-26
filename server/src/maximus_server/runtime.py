@@ -33,6 +33,10 @@ class Runtime(Protocol):
         ...
 
 
+#: How many looks of a watch come soon after a change, at a hosted model too. See ``Options.watch_quick``.
+QUICK_LOOKS = 20
+
+
 @dataclass(frozen=True)
 class Options:
     """Times are in seconds."""
@@ -107,5 +111,11 @@ class Options:
     watch: float = 1800.0
     watch_often: float = 2.0  #: How soon to look again, if the screen keeps changing.
     watch_seldom: float = 10.0  #: The same after a while in which nothing came of it.
+    #: So many looks of a watch come soon after a change, because what somebody waits for mostly happens
+    #: within seconds. The time between them grows from ``watch_soon`` while the screen goes on changing.
+    #: Once it rests, the next look comes at once. After them it goes on as above. The server sets
+    #: :data:`QUICK_LOOKS`.
+    watch_quick: int = 0
+    watch_soon: float = 0.2
     watch_errors: int = 8  #: Looks in a row without an answer before giving up.
     max_setbacks: int = 4  #: Steps in a row that did not work before giving up.

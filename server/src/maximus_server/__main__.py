@@ -22,7 +22,7 @@ from .models.profile import DEFAULT, read_profile
 from .models.vllm import VllmModel
 from .newer import NeedsNewerSemafore
 from .recognisers import recogniser_from
-from .runtime import Options
+from .runtime import QUICK_LOOKS, Options
 from .settings import BadSettings, Door, Hosted, Settings, SpeechSettings, is_only_here
 from .speech import LiveSpeech, SpeechSource, transcriber_of
 
@@ -104,6 +104,7 @@ def agent_from(settings: Settings, speech: SpeechSource | None = None) -> Maximu
     options = Options(
         read_ahead=settings.read_ahead,
         watch=settings.watch_minutes * 60.0,
+        watch_quick=QUICK_LOOKS,
         direct_messages=settings.direct_messages,
     )
     if settings.hosted is not None:
@@ -123,6 +124,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    if os.environ.get("MAXIMUS_CLOCK", "").strip() == "1":  # times and counts only
+        logging.getLogger("maximus.clock").setLevel(logging.DEBUG)
     try:
         host = args.host or os.environ.get("SEMAFORE_HOST", "").strip() or "127.0.0.1"
         port = args.port if args.port is not None else _port(os.environ.get("PORT", ""))
