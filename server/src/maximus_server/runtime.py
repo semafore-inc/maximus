@@ -89,7 +89,7 @@ class Options:
     silent: float = 2.0  #: After this long without any answer, new words are asked about at once instead.
     #: So many earlier pictures may go with a question. After that, a shorter conversation begins: what
     #: happened in words, and the newest picture. With ``read_ahead`` only ``max_pictures`` counts.
-    keep_pictures: int = 2
+    keep_pictures: int = 3
     max_pictures: int = 12  #: The most pictures in one question. Before that, a shorter conversation begins.
     #: Has the model server read the newest picture of the live view before words come, and checks only while
     #: the model is not asked anything. ``False`` does neither. It is only for a model server of one's own:

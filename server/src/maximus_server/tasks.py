@@ -19,7 +19,7 @@ _STAYS = frozenset(("cmd", key) for key in "acvxzbiu")
 #: Words on a field that finds or opens something, so that the same text may go in once more.
 _LOOKS_UP = frozenset({"search", "find", "address", "website", "url", "filter", "go"})
 #: Entries that hold what the person said, or what the model made of it.
-FROM_WORDS = frozenset({"request", "changed", "restated", "said"})
+FROM_WORDS = frozenset({"request", "changed", "restated", "said", "remembered"})
 
 
 @dataclass(frozen=True)

@@ -229,8 +229,9 @@ Messages between the server and the device follow the [contract](../contract/REA
   the words to read. Nothing is read while a question is open, and no check runs beside one: steps are checked when the
   model is not asked anything, at the latest before `done`. So a step that did not work can be noticed later than without
   it. The gain has not been measured on a GPU yet.
-- **The conversation stays short.** Everything in it costs time with each question. After two earlier pictures a shorter
-  one begins, with what was done so far in words and the newest picture. With `MAXIMUS_READ_AHEAD=yes` old text costs
+- **The conversation stays short.** Everything in it costs time with each question. After three earlier pictures a
+  shorter one begins, with what was done so far in words, what the model wrote down with `remember`, and the newest
+  picture. With `MAXIMUS_READ_AHEAD=yes` old text costs
   little, so it may hold up to 12 pictures.
 - **An empty answer is a fault, not "done" and not "wait".** The model is asked again, and after three faults in a row the
   person is told.

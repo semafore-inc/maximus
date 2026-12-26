@@ -52,6 +52,7 @@ to the model. Both must change together with this page.
 | `wait "TEXT"` | The request is clear, and `TEXT` is what has to happen on the screen first. In the live view the server then watches for it. Without the live view it is the same as `wait` | Yes |
 | `ignore` | The newest words were not for Maximus | No. Unfinished work may follow |
 | `say "TEXT"` | A short reply on the screen | No |
+| `remember "TEXT"` | What the model will need from this screen later. Older pictures are taken away, and this stays | No |
 | `title "TEXT"` | A few words for the bar | No |
 | `message "TO" "TEXT"` | The next step sends a message that the person asked for: who gets it, and all of its text. The server passes that on as `requested` only if both stand in the person's own words | No |
 | `ask "TEXT"` | A question that must be answered first | Yes |

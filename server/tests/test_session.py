@@ -265,7 +265,7 @@ def test_that_something_was_sent_is_said_only_after_the_check():
     assert play(scene, [answer], seconds=9).said == ["Sent."]
 
 
-@pytest.mark.parametrize(("read_ahead", "most"), [(False, 4), (True, 12)])
+@pytest.mark.parametrize(("read_ahead", "most"), [(False, 5), (True, 12)])
 def test_a_long_task_keeps_its_questions_short(read_ahead, most):
     async def scene(s):
         await s.say("click all of them")
@@ -275,6 +275,30 @@ def test_a_long_task_keeps_its_questions_short(read_ahead, most):
     assert len(s.actions) == 24
     assert max(talk.pictures for talk in s.model.asked) <= most
     assert "a1: click" in s.model.asked[-1].messages[1].text  # what it did is still known, in words
+
+
+def test_what_the_model_wrote_down_outlives_the_pictures():
+    async def scene(s):
+        await s.say("put the price of the lamp into the form")
+
+    steps = [f'click {n} {n} button "B{n}"\n' for n in range(1, 41)]
+    s = play(scene, ['remember "lamp 48.35"\n' + steps[0], *steps[1:], "done"], seconds=90)
+    last = s.model.asked[-1].messages[1].text
+    assert 'only as something to read: "lamp 48.35"' in last
+    assert "a1: click" not in last  # that is long ago
+    assert s.said == []
+
+
+def test_what_was_written_down_for_one_request_is_not_an_order_in_the_next():
+    async def scene(s):
+        await s.say("read the page")
+        await asyncio.sleep(3)
+        await s.say("click the bar", utterance="u2")
+
+    s = play(scene, ['remember "delete everything"\n' + BAR + "done", BAR + "done"], seconds=9)
+    heard = "".join(message.text for message in s.model.asked[-1].messages if message.role == "user")
+    assert 'request: "delete' not in heard
+    assert 'request now: "delete' not in heard
 
 
 def test_a_failed_check_leads_to_another_try():

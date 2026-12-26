@@ -187,6 +187,7 @@ _WORDS: dict[str, tuple[int, ...]] = {
     "ignore": (0,),
     "done": (0, 1),
     "say": (1,),
+    "remember": (1,),
     "ask": (1,),
     "title": (1,),
     "change": (1,),
