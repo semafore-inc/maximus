@@ -24,13 +24,13 @@ import MaximusKit
 
     public convenience init(folder: URL? = nil) {
         let files = HearingFiles(folder: folder ?? HearingFiles.usual)
-        self.init(command: { files.command(port: $0) }, isGenuine: { files.areGenuine() })
+        self.init(command: { files.command(port: $0) }, compare: { files.compared() })
     }
 
-    init(command: @escaping @Sendable (UInt16) -> [String], isGenuine: @escaping @Sendable () -> Bool, timing: Helper.Timing = .init()) {
+    init(command: @escaping @Sendable (UInt16) -> [String], compare: @escaping @Sendable () -> Helper.Look?, timing: Helper.Timing = .init()) {
         let settings = URLSessionConfiguration.ephemeral
         settings.connectionProxyDictionary = [:]  // one that is set for something else knows nothing of this program
-        helper = Helper(command: command, isGenuine: isGenuine, timing: timing, web: URLSession(configuration: settings))
+        helper = Helper(command: command, compare: compare, timing: timing, web: URLSession(configuration: settings))
     }
 
     /// Starts the program, which takes about 420 MB of memory until `close`. Does nothing if it runs already.

@@ -28,11 +28,8 @@ import Testing
         try Data("library".utf8).write(to: release.appending(path: "lib/one.1"))
         try files.createSymbolicLink(atPath: release.appending(path: "lib/one").path, withDestinationPath: "one.1")
         try files.createDirectory(at: shelf, withIntermediateDirectories: true)
-        let tar = Process()
-        tar.executableURL = URL(filePath: "/usr/bin/tar")
-        tar.arguments = ["-czf", shelf.appending(path: "release.tar.gz").path, "-C", root.appending(path: "made").path, "release"]
-        try tar.run()
-        tar.waitUntilExit()
+        let archive = ["-czf", shelf.appending(path: "release.tar.gz").path, "-C", root.appending(path: "made").path, "release"]
+        try #require(try Tool.succeeds("/usr/bin/tar", archive, within: .seconds(20)))
         try model.write(to: shelf.appending(path: "model.gguf"))
         let output = Pipe()
         page.executableURL = URL(filePath: "/usr/bin/python3")
@@ -149,6 +146,16 @@ import Testing
 
     private func isLoading(_ download: HearingDownload) -> Bool { if case .loading = download.state { true } else { false } }
 
+    /// Nobody can press anything while it is checked, so that has to come to an end.
+    @Test func aToolThatHangsIsNotWaitedFor() throws {
+        let began = ContinuousClock.now
+        #expect(try !Tool.succeeds("/bin/sleep", ["30"], within: .milliseconds(200)))
+        #expect(began.duration(to: .now) < .seconds(5))
+        #expect(try !Tool.succeeds("/usr/bin/false", [], within: .seconds(10)))
+        #expect(try Tool.succeeds("/usr/bin/true", [], within: .seconds(10)))
+        #expect(throws: (any Error).self) { try Tool.succeeds("/nowhere", [], within: .seconds(1)) }
+    }
+
     @Test func aFileThatIsNotThePublishedOneIsDeleted() async throws {
         let plan = try plan(modelSum: "0")
         let download = HearingDownload(plan, settings: settings)
@@ -183,7 +190,7 @@ import Testing
     @Test func withoutAConnectionItSaysSoAndCanBeTriedAgain() async throws {
         let plan = try plan()
         page.terminate()
-        page.waitUntilExit()
+        #expect(await until { !page.isRunning })
         let download = HearingDownload(plan, settings: settings)
         download.load()
         #expect(await until { download.state == .failed(.offline, left: plan.left) })
