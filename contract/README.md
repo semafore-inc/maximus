@@ -141,7 +141,8 @@ for a picture. The person ends the live view with a pause or in `settings`.
 
 **It is always visible.** The same `capture` effect that turns the pictures on says what the app has to show for as
 long as they are on: `text`, with `to`, the place they go to. The app shows that text also between requests, and sends
-no picture while it cannot show it. Hidden apps and the windows of Maximus are left out of every picture, as during a
+no picture while it cannot show it. For a server on the same computer it may say in its own words that Maximus sees the
+screen, for how long, and that its server runs there. Hidden apps and the windows of Maximus are left out of every picture, as during a
 request. The app may always send less than `capture` allows, for example at a password field.
 
 **Pictures a second.** `rate` in `capture` is the most that the app sends in the live view. It is the lower one of the
@@ -430,6 +431,9 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
   rules. It does not turn it on. `rate` is the most pictures a second that it wants there.
 - `names` is optional. `names` true says that the server wants the [names of the controls](#names-of-the-controls) and
   keeps their rules. Anything else means that it does not.
+- `hosted` is optional. A text such as `"models.example.com"` names a service outside the server that gets pictures of the
+  screen, for example because the model runs there. `false` says that no picture leaves the server. It counts for this
+  connection. The app says it next to the words of `capture`. Without the field, the app does not claim either.
 - `resume` lets a new connection continue the same task for a short time. Treat it like a password: keep it in memory
   and never log it.
 - `voice` is false if the server cannot turn `mic` into words. It counts for this connection. The app then sends no

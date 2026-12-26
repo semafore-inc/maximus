@@ -68,7 +68,7 @@ public struct BarWords: Sendable, Equatable {
 
     public init(
         state: BarState, text: String, transcript: String, microphone: MicrophoneState, approval: Approval?,
-        atPassword: Bool = false, link: LinkState = .none, hasAsked: Bool = false
+        atPassword: Bool = false, link: LinkState = .none, hasAsked: Bool = false, isUnfinished: Bool = false
     ) {
         // For the person this is no different from a connection where nothing is running.
         let state = state == .offline && (link == .resting || link == .moving) ? .idle : state
@@ -80,6 +80,11 @@ public struct BarWords: Sendable, Equatable {
             self.state = "Listening"
             headline = !transcript.isEmpty ? transcript : text.isEmpty ? "Go ahead, I'm listening" : text
             buttons = [hears ? .mute : .talk] + (state == .idle ? [.settings] : [.stop])
+        case .idle where isUnfinished && text.isEmpty:
+            icon = "exclamationmark.bubble"
+            self.state = "Not finished"
+            headline = "Check your screen, then ask again"
+            buttons = [.talk, .settings]
         case .idle:
             icon = "circle"
             self.state = "Ready"

@@ -156,6 +156,8 @@ public struct LiveWish: Sendable {
 
     /// Set by the bar. Called before each picture is used, because nobody may have told that it is not on the screen any more.
     @ObservationIgnored var lookAtBar: () -> Void = {}
+    /// Set by the bar, which moves off the points that the next step needs. Without points it goes back.
+    @ObservationIgnored var makeWay: (_ points: [ScreenPoint], _ display: Int) -> Bool = { _, _ in false }
     /// Called before each picture is used, to find out about a lock that nobody told of.
     @ObservationIgnored public var onPicture: () -> Void = {}
 
@@ -272,6 +274,7 @@ public struct LiveWish: Sendable {
                     self?.onPicture()
                     self?.lookAtBar()
                 }
+                session.onAim = { [weak self] in self?.makeWay($0, $1) ?? false }
                 // Whoever ends the pictures with the button of macOS wants the same as with Pause.
                 session.onEnded = { [weak self] byPerson in byPerson ? self?.pauseScreen(true) : self?.stay() }
                 session.pauseScreen(settings.screenPaused)
@@ -296,6 +299,7 @@ public struct LiveWish: Sendable {
         session.shutDown()
         live?.end()
         live = nil
+        _ = makeWay([], 1)
     }
 
     private func practise() {
@@ -346,6 +350,15 @@ public struct LiveWish: Sendable {
         let text = fieldText
         fieldText = ""
         session.submit(text)
+    }
+
+    /// Puts the words of a request that was not finished back into the field. The person sends them, because some of it may
+    /// have been done already.
+    public func askAgain() {
+        guard fieldText.isEmpty, let words = session.unfinished else { return }
+        session.clearUnfinished()
+        fieldText = words
+        fieldRequests += 1
     }
 
     /// The shortcut: opens the bar ready to type, or minimises it. A task keeps going either way.

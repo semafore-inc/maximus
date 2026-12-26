@@ -295,7 +295,7 @@ private struct ServerPage: View {
     private func text(_ choice: ServerChoice) -> String {
         switch choice {
         case .later: "You can use the practice window. Nothing is sent anywhere."
-        case .mac: "For people who run the Maximus server on this Mac. Nothing goes further than that server."
+        case .mac: "For people who run the Maximus server on this Mac. Your screen, voice and requests go to that server. If it uses a hosted model, they go on to that service."
         case .mine: "Your screen, voice and requests go to an address that you enter."
         case .semafore: "Semafore, the company behind Maximus, runs it for you. Your screen, voice and requests go there. You need to sign in."
         case .ownApp: "Your screen, voice and requests go to the app that you have deployed. Its key is in Settings."

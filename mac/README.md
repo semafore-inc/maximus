@@ -194,7 +194,9 @@ has the rules, and the core keeps them. This is what the app adds:
 - **Your choice.** Setup asks on the page "When it looks". In a new installation "all the time" is ticked, but it counts only after you went on from that
   page and finished setup. If you used Maximus before, it asks once, with "only while it works on a request" ticked. Closing that window changes
   nothing. Settings has the same choice under Privacy.
-- **Always visible.** While pictures may be sent, the bar says so, with the name of the server and a Pause button. A minimised bar leaves a small strip with the
+- **Always visible.** While pictures may be sent, the bar says so, with the name of the server and a Pause button. With a server on this Mac it says that
+  Maximus sees your screen, and that its server runs here. If the server says that it uses a hosted service (`hosted` in `maximus.ready`), the bar names it.
+  An older server does not say that, and then the bar does not claim that the pictures stay on this Mac. A minimised bar leaves a small strip with the
   same words. "Hide Others" in another app does not take them away. If they are not on the screen for any other reason, no picture is taken.
 - **Pause** also holds for requests, and stays when Maximus starts again. The menu bar and Command+P have it too. The button with which macOS
   ends screen recording counts as Pause.
@@ -391,7 +393,9 @@ Nothing here happens by itself, and no automated test covers it. Without a serve
      - After clicking in the document, click in Maximus's own field in the bar, still within the three seconds. The words must land in the
        document and none in the bar.
      - Click in the bar's field while it types. The typing must end at once, and the answer must not be "done".
-5. Drag the bar to each top corner. It should settle there when you let go.
+5. Drag the bar to each top corner. It should settle there when you let go. Then, with a server that has a model, put the bar over a browser's address bar
+   and ask for a page. Before the pointer gets there, the bar must move to another corner, and the click must reach the address bar. When the work is over, it
+   must come back. If Maximus says that the step was refused, please report that with your version of macOS.
 6. Hide an app in Settings and put its window over another one. "Name the control under my pointer" and "Press the control under
    my pointer" must say that you hid that app. Click in it and try "Type into a scratch document": nothing may be typed.
 7. Check that you can always stop it: press Stop, press Escape twice, and move the mouse while it types.
@@ -432,7 +436,12 @@ without a mouse.
 - After a lost connection in the middle of a task, a server with the live view cannot see whether the last step worked. It says so and ends the task. It does not
   repeat the step. A server with the live view deletes its pictures when a connection ends, so it has none from before the step to compare with.
 - An answer without any step may not be shown: the server sends it before it names the task, and the core shows only answers for a task it knows.
-- Speaking needs a server that turns sound into words. An older server does not say whether it does.
+- Speaking needs a server that turns sound into words. If it says that it cannot, the bar shows "No voice", and Talk cannot be pressed. An older server
+  does not say whether it can.
+- If the server gives a request up, the bar says "Not finished" and names it. "Ask again" only puts your words back into the field, because some of the
+  request may have been done already. If the server cannot tell whether a step worked, it says so, and the bar goes back to "Ready".
+- The bar moves off the place that Maximus is about to press, and comes back after the work. It does not know where a control is that Maximus only types
+  into, so it can still cover that one from your sight. The keys reach the control all the same.
 - An approval lists the window's selected rows, fields, choices and all its text, as far as the app tells macOS about them. It says that it
   can miss others: a colour or a picture without a name, for example, is not noticed. A text that is too long for the card is cut, and the card says at the top how much is missing. It also gets a code made
   from the whole text, so any change asks again.

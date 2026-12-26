@@ -133,6 +133,22 @@ import SwiftUI
             model.pauseScreen(isPaused)
             return ("bar-\(name)", bar(model, dark))
         }
+        let firstTry = [("bar-not-finished", TextSize.standard), ("bar-not-finished-larger-text", .larger)].map { name, size in
+            let (model, link, _) = Self.pretendServer(size: size)
+            model.session.submit("Open the page about the garden party and put it into my calendar for Saturday at three")
+            Self.fail(link)
+            return (name, bar(model, dark))
+        }
+        let places: [(String, String, JSONValue?)] = [
+            ("this-mac", Destination.thisMac.name, nil), ("this-mac-hosted-model", Destination.thisMac.name, "models.example.com"),
+            ("server-hosted-model", "maximus.example.com", "models.example.com"),
+        ]
+        let onward = places.map { name, place, hosted in
+            let (model, link, _) = Self.pretendServer(isLive: true)
+            model.session.destination = place
+            link.onEvent?(.ready(.object(["v": 1, "epoch": 1, "live": true, "voice": false].merging(hosted.map { ["hosted": $0] } ?? [:]) { $1 })))
+            return ("bar-live-\(name)", bar(model, dark))
+        }
         let strip = [("bar-live-minimised", draw(SendingStrip(model: Self.pretendServer(isLive: true).model), nil, dark))]
         let larger = [("bar-review-larger-text", bar(Self.model(at: .review, in: "email", size: .larger), dark))]
         let settings = [("settings", Self.model()), ("settings-this-computer", Self.pretendLive(core: RustCore())), ("settings-server", Self.pretendServer().model)].map { name, model in
@@ -150,7 +166,7 @@ import SwiftUI
             if chapter == nil { model.demo?.world.press("tab-Sign in") }
             return ("practice-\(name)", draw(PracticeView(model: model), NSSize(width: 980, height: 700), dark))
         }
-        return (bars + extra + connections + unheard + lives + strip + larger + settings + accounts + ownApps + reminder + practice).compactMap { name, image in image.map { (name, $0) } }
+        return (bars + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + reminder + practice).compactMap { name, image in image.map { (name, $0) } }
     }
 
     static var accounts: [(name: String, account: Account, state: LinkState)] {
@@ -247,6 +263,14 @@ import SwiftUI
         link.onEvent?(.connection(up: state == .connected))
         if isLive { link.onEvent?(.ready(["v": 1, "epoch": 1, "live": true])) }
         return (model, link, clock)
+    }
+
+    /// The server gives the first request up, as it does after some steps that did not work.
+    static func fail(_ link: NoLink) {
+        let task: [String: JSONValue] = ["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1]
+        link.onEvent?(.task(.object(task.merging(["state": "working", "title": "Working"]) { $1 })))
+        link.onEvent?(.say(.object(task.merging(["text": "It did not work. Please have a look."]) { $1 })))
+        link.onEvent?(.task(.object(task.merging(["state": "failed"]) { $1 })))
     }
 
     final class NoLink: ServerLink {
