@@ -1,0 +1,66 @@
+name: e2e
+
+on:
+  push:
+    branches: [main]
+    paths: [e2e/**, core/**, server/**, contract/**, .github/workflows/e2e.yml]
+  pull_request:
+    paths: [e2e/**, core/**, server/**, contract/**, .github/workflows/e2e.yml]
+  # The long random run, every night and by hand.
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      scenarios:
+        description: How many random scenarios
+        default: "10000"
+      seed:
+        description: Their seed, to repeat a run. Empty for a new one
+        default: ""
+      server:
+        description: A branch to take the server from, such as origin/some-branch. Empty for this one's
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: "1.100.1"
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 90 || 15 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          rustup default "$RUST_VERSION"
+      - name: Run
+        env:
+          # Not more at the same time, because a late timer looks like a fault.
+          WORKERS: "4"
+          # A shared computer says nothing about delays.
+          DELAYS: "0"
+          SCENARIOS: ${{ inputs.scenarios || (github.event_name == 'schedule' && '10000') || '200' }}
+          SEED: ${{ inputs.seed }}
+          SERVER: ${{ inputs.server }}
+        run: e2e/run.sh
+      - name: Keep the traces of failed runs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: traces
+          path: e2e/results/
+          if-no-files-found: ignore

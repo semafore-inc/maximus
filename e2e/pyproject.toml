@@ -1,0 +1,43 @@
+[project]
+name = "maximus-e2e"
+version = "0.1.0"
+description = "Runs the real Maximus core against the real Maximus server, with a simulated Mac in between."
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = [
+  "semafore>=0.1.1,<0.2",
+  "httpx>=0.28,<1",
+  "pillow>=11,<13",
+  "pytest>=8.3",
+  "pytest-xdist>=3.6",
+  "ruff>=0.11",
+  "mypy>=1.15",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q --strict-markers -rxX --tb=short"
+xfail_strict = true
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = [".build", "results"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC", "PT", "C4", "RET"]
+ignore = ["RUF001", "RUF002", "RUF003", "ASYNC110"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["maximus_e2e"]
+mypy_path = "../server/src:../server:.build/server/src:.build/server"
+explicit_package_bases = true
+follow_imports = "silent"
+
+[[tool.mypy.overrides]]
+module = ["semafore.*"]
+ignore_missing_imports = true
+follow_untyped_imports = true
