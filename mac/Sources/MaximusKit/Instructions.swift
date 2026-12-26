@@ -17,8 +17,9 @@ public enum Instructions {
         guard excess == 0 else {
             return "This is \(excess) \(excess == 1 ? "character" : "characters") too long. Until it is shorter, Maximus uses none of it."
         }
-        return "With a server, Maximus follows them in every request, also after “Forget everything”. They are sent there, so write no "
-            + "passwords here. Maximus still asks you before it does something serious."
+        return "Maximus follows them in every request, also after “Forget everything”. An older server ignores them. They are sent to "
+            + "your server, and it passes them on to the model that it uses, so write no passwords here. Maximus still asks you before "
+            + "it does something serious."
     }
 
     /// Without the blanks at either end, by the core's own rule. Foundation also takes away invisible characters that the core counts.

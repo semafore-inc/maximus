@@ -861,8 +861,9 @@ the latest `check_target`.
 What the person always wants, such as "Use British spelling". They write it in the settings of the app, and only there.
 
 - The app gives it to the core as `instructions` in `settings`. The core sends it as `maximus.instructions` right after each
-  `maximus.hello`, and again once a change has rested for a second. The core sends nothing if there never was any. If the
-  person deletes it, `text` is empty.
+  `maximus.hello`, and again once a change has rested for 5 seconds. A request does not wait for that: a change that is not
+  sent yet goes out right before its `maximus.typed` or `asked`. The core sends nothing if there never was any. If the person
+  deletes it, `text` is empty.
 - At most 2,000 characters, counted as Unicode scalar values without `White_Space` at either end. A longer one counts as none, because
   half of a text can say the opposite of the whole. The app says so next to the field.
 - The newest message replaces the one before. The server puts it behind its own rules in every prompt that decides what to

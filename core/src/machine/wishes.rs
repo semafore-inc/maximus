@@ -8,8 +8,9 @@ use crate::keep;
 
 /// Longer ones count as none. Half of a text can say the opposite of the whole.
 const MAX_CHARS: usize = 2_000;
-/// Nobody has finished writing after one letter, and each change makes the model read everything again.
-const REST_MS: u64 = 1_000;
+/// Nobody has finished writing after one letter or a short pause, and half a sentence can say the opposite of the whole. A
+/// request does not wait for it: it takes the change along.
+const REST_MS: u64 = 5_000;
 
 /// No `Debug`, so that it cannot end up in a log.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -73,6 +74,12 @@ impl Wishes {
         (self.now != self.told).then(|| self.tell())
     }
 
+    /// Whatever is not told yet, however new it is.
+    fn pending(&mut self) -> Option<Told> {
+        self.due.take()?;
+        (self.now != self.told).then(|| self.tell())
+    }
+
     fn tell(&mut self) -> Told {
         self.told.clone_from(&self.now);
         self.ever_told = true;
@@ -94,6 +101,16 @@ impl Core {
             return;
         }
         if let Some(news) = self.wishes.rested(self.now) {
+            self.send_instructions(news);
+        }
+    }
+
+    /// Right before a request, so that the server never answers it with older ones.
+    pub(super) fn send_wishes_first(&mut self) {
+        if !self.online || !self.linked {
+            return;
+        }
+        if let Some(news) = self.wishes.pending() {
             self.send_instructions(news);
         }
     }
