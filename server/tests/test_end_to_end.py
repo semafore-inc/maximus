@@ -32,6 +32,7 @@ class Device:
         self.events, self.pictures = [], 0
         self.epoch, self.sent, self.queued = 1, None, False
         self.ask = 0
+        self.later = None
         self.start = time.monotonic()
         self.reader = asyncio.create_task(self.read())
 
@@ -53,7 +54,14 @@ class Device:
         wait = 0 if self.sent is None else max(0, self.sent + 800 - self.now())
         if not self.queued:
             self.queued = True
-            asyncio.get_running_loop().call_later(wait / 1000, self.show_now)
+            self.later = asyncio.get_running_loop().call_later(wait / 1000, self.show_now)
+
+    def close(self):
+        """Ends the connection. A picture that is still to be sent would fail, and asyncio logs that."""
+        if self.later is not None:
+            self.later.cancel()
+        self.conn.close()
+        self.reader.cancel()
 
     def show_now(self):
         self.queued, self.sent = False, self.now()
@@ -102,8 +110,7 @@ async def device(url, *, greet=True, make=None, needs=(), **options):
     try:
         yield d
     finally:
-        conn.close()
-        d.reader.cancel()
+        d.close()
 
 
 def follow(talk):
@@ -146,7 +153,7 @@ def test_an_action_starts_before_the_sentence_ends_and_a_correction_changes_cour
     second = next(i for i, (_, t, x) in enumerate(d.events) if t == m.ACTION and x["rev"] == 2)
     assert raised < second
     assert d.of(m.TASK)[-1]["state"] == "done"
-    assert d.of(m.SAY)[0]["text"] == "It is a bar chart now."
+    assert d.of(m.SAY)[-1]["text"] == "It is a bar chart now."
 
 
 def test_detail_keeps_the_same_rev_and_work():
@@ -187,7 +194,7 @@ def test_stop_cancels_the_answer_and_later_words_of_the_same_sentence():
 
 
 def test_a_burst_of_results_is_all_counted():
-    server, _model = serve(["\n".join(f'click {i * 100} 5 button "B{i}"' for i in range(1, 9)) + "\ndone"],
+    server, _model = serve(["\n".join(f'click {i * 100} 5 button "{i}"' for i in range(1, 9)) + "\ndone"],
                           checks=["yes goal"])  # fmt: skip
 
     async def scene(url):

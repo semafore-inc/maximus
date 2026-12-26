@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from maximus_server import __main__ as program
 from maximus_server.app import Connections
 from maximus_server.conversation import Conversation, Picture
 from maximus_server.guests import Guests
+from maximus_server.messages import ready_message
 from maximus_server.models import ModelError
 from maximus_server.models.making import HostedInPixels, hosted_from
 from maximus_server.models.openrouter import Offer, Size, cost_in, offers_from, rules_from
@@ -203,6 +205,25 @@ def test_the_program_starts_while_the_service_is_away(started, caplog):
     code, agents = with_service(service, started)
     assert (code, len(agents)) == (0, 1)
     assert "does not answer yet" in caplog.text
+
+
+@pytest.mark.parametrize("empty", [True, False])
+def test_the_program_starts_with_an_empty_account_and_says_so(started, caplog, empty):
+    service = MadeUpService()
+    service.empty = empty
+    code, agents = with_service(service, started)
+    assert (code, len(agents)) == (0, 1)
+    assert ("has no credit left" in caplog.text) is empty
+
+
+def test_a_device_hears_which_service_gets_its_pictures():
+    ours = Settings.from_env({"MAXIMUS_MODEL": "small", "MAXIMUS_MODEL_URL": "http://model:8000/v1"})
+    assert ours.pictures_go_to is None
+    theirs = replace(ours, model_url="https://models.example.com/api/v1", hosted=Hosted("openrouter"))
+    assert theirs.pictures_go_to == "models.example.com"
+    told = {"resume": "x", "resumed": False, "voice": False, "rate": 5}
+    assert ready_message(1, **told, hosted=theirs.pictures_go_to)["hosted"] == "models.example.com"
+    assert "hosted" not in ready_message(1, **told, hosted=ours.pictures_go_to)
 
 
 def test_one_setting_goes_back_to_a_machine_of_our_own(tmp_path):

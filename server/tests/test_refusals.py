@@ -128,7 +128,7 @@ def test_okay_is_a_yes_only_after_a_question():
 
 def labels_after_denial(first, second, *, words=None):
     async def scene(s):
-        await s.say("go through with it")
+        await s.say("send it and confirm it and delete the draft")
         await asyncio.sleep(0.3)
         s.finish(s.actions[0]["id"], status="denied")
         if words:
@@ -222,7 +222,7 @@ def test_an_old_no_does_not_block_return_in_later_work():
     async def scene(s):
         await s.say("write it but don't send it")
         await asyncio.sleep(2)
-        await s.say("search for flights", utterance="u2")
+        await s.say("write hello and press enter", utterance="u2")
 
     bar = 'click 500 300 button "Bar"\ndone'
     s = play(scene, [bar], then="key enter\ndone", seconds=20)
@@ -235,7 +235,7 @@ def test_clear_memory_forgets_every_no():
         await asyncio.sleep(2)
         s.session.control(m.Control(1, "clear_memory", None))
         s.show()
-        await s.say("finish the mail", utterance="u2")
+        await s.say("mail Bob", utterance="u2")
 
     bar = 'click 500 300 button "Bar"\ndone'
     assert play(scene, [bar], then=SEND + "\ndone", seconds=20).labels == ["Bar", "Send"]

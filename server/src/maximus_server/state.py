@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from . import messages as m
 from .announcer import Announcer
 from .briefing import Briefing
+from .changes import has_changed
 from .checker import Checker, Verdict
 from .conversation import Conversation
 from .gate import Gate
@@ -21,6 +22,9 @@ from .runtime import Options, Runtime
 from .seeing import DeviceClock, Frame, Frames, PointerTrail
 from .tasks import Step
 from .traffic import Traffic
+
+#: Pictures of apps that were left, for the last check. Each one makes it slower.
+MAX_LEFT = 2
 
 
 @dataclass
@@ -44,10 +48,21 @@ class Turn:
     held: int = 0  # steps of earlier answers that it wrote again before it could see what they did
     wrote: tuple[m.Action, ...] = ()  # steps sent, or waiting to be
     dropped: int = 0
+    faults: tuple[str, ...] = ()  # why lines were dropped
+    lost: bool = False  # one of them was a step, and what follows may have needed it
+    noted: int = 0  # what it wrote down for itself
     ignored: bool = False
     ended: str | None = None
     reply: str = ""  # the text of the last line
     complete: bool = False
+    at: float = 0.0  # when the model was asked
+    silent: bool = True  # nothing has come yet
+
+    @property
+    def is_empty(self) -> bool:
+        """Nothing in the answer could be used, not even a note, and it did not end either."""
+        used = self.inputs or self.shown or self.blocked or self.dropped or self.noted or self.ignored
+        return self.ended is None and not (used or self.late)
 
 
 class State(Announcer):
@@ -94,6 +109,16 @@ class State(Announcer):
         self._blind = 0  # times that a step was proposed again before a picture showed it
         self._go_on = False
         self._last_words = 0.0
+        self._told_early = False  # whether the person has heard what was done, before its check
+        self._said_unseen: frozenset[str] = frozenset()  # steps that the model knows no picture shows yet
+        self._wanted_again: frozenset[str] = frozenset()  # steps that the model wants to repeat
+        #: The steps of the last check, and its newest picture.
+        self._looked_at: tuple[frozenset[str], Frame | None] = (frozenset(), None)
+        self._awaited: tuple[m.Action, Frame] | None = None  # a step, and the picture without its effect
+        self._rest_until = 0.0  # when to ask again after a step that needs a moment
+        self._worked: frozenset[str] = frozenset()  # steps after which some picture looked different
+        self._asked_at = -1.0  # when the person was asked the last time because nothing worked
+        self._left_apps: tuple[int, ...] = ()  # pictures of apps as they were left for another one
         self._look_after: int | None = None
         self._look_until = 0.0
         self._nudge_at: float | None = None  # when to ask again about a request that is still unclear
@@ -104,8 +129,9 @@ class State(Announcer):
         self._gate = Gate()
         self._finishing: m.Reply | None = None
         self._was_done: m.Reply | None = None  # until it is clear whether newer words were for us
-        self._failure: tuple[str, bool] | None = None  # said once the person has finished speaking
+        self._failure: tuple[str, bool, str] | None = None  # said once the person has finished speaking
         self._alone = 0  # questions to the model since the person last said something
+        self._checks_alone = 0  # the same for checks
         self._errors = 0
         self._check_timer: asyncio.TimerHandle | None = None
         self._silent_checks = 0  # in a row
@@ -183,20 +209,32 @@ class State(Announcer):
         rev = self.task.rev if self.task is not None else 0
         return step.rev != rev and step.status in ("cancelled", "stale")
 
-    def _until_seen(self, now: float, *, typed: bool = False) -> float:
+    def _until_seen(self, now: float, *, words: bool = False) -> float:
         """Seconds until the picture shows what the last steps did.
 
-        ``typed`` asks about typing only, for new words. Those never wait longer than after a first step.
+        Without that picture, the model cannot know whether a step worked. New ``words`` never wait longer
+        than after a first step.
         """
-        patience = self.options.after_step if typed else self.options.proof * self._blind
+        patience = self.options.after_step if words else self.options.proof * self._blind
         patience = patience or self.options.after_step
         waits = [
             s.ended + patience - now
             for s in self._mine()
-            if s.status == "done"
-            and not (s.action.draws or self._shows(s) or (typed and s.action.kind != "type"))
+            if s.status == "done" and not (s.action.draws or self._shows(s))
         ]
-        return max(waits, default=0.0)
+        return max(*waits, self._until_last_apart() - now if words else 0.0, 0.0)
+
+    def _until_last_apart(self) -> float:
+        """When a picture shows the last step, and not only one that ran just before it."""
+        raise NotImplementedError
+
+    def _note_what_is_unseen(self) -> None:
+        """Says once that no picture shows a step yet. A program may take longer than we wait for it."""
+        done = [s for s in self._mine() if s.status == "done" and not (s.action.draws or self._shows(s))]
+        if new := [s for s in done if s.id not in self._said_unseen]:
+            self._said_unseen |= {s.id for s in new}
+            names = ", ".join(s.short for s in new)
+            self._briefing.note(f"no new picture since {names} yet, so nothing shows whether it worked.")
 
     def _has_time(self, step: Step) -> bool:
         """Whether this step has just run, and nobody has seen it work yet.
@@ -261,11 +299,35 @@ class State(Announcer):
         return self.frames.seen > step.arrivals
 
     def _shows_effect(self, step: Step) -> bool:
-        """Whether a newer picture came, and looks different."""
+        """Whether a newer picture came that looks different, even if the newest is as before again."""
+        if step.id in self._worked:
+            return True
         before, latest = self.frames.get(step.frame), self.frames.latest
         if before is None or latest is None or before is latest:
             return self._shows(step)
         return self._shows(step) and before.data != latest.data
+
+    def _note_effects(self) -> None:
+        """With each new picture: which steps show in it."""
+        self._worked = self._worked | {
+            s.id for s in self._mine() if s.status == "done" and self._shows_effect(s)
+        }
+        if self._awaited is not None and self.frames.latest is not None:
+            action, saw = self._awaited
+            if has_changed(saw, self.frames.latest, action):
+                self._rest_until, self._awaited = 0.0, None  # it may be there now
+
+    def _note_left_app(self, step: Step) -> None:
+        """Another app was opened: keeps what the one before it showed last, as proof."""
+        earlier = [s for s in self._mine() if s.status == "done" and not s.action.draws and s.id != step.id]
+        if step.action.kind != "open_app" or step.status != "done" or not earlier:
+            return
+        # Steps of one answer are sent at once, so what the last one did shows only later.
+        at = step.sent if all(s.ended <= step.sent for s in earlier) else step.ended
+        left = self.frames.newest_by(at)
+        if left is not None:
+            self._left_apps = (*self._left_apps, left.number)[-MAX_LEFT:]
+            self._pin()
 
     def _not_shown(self) -> list[Step]:
         """Steps that ran or may have run, and that no picture shows yet."""
@@ -278,7 +340,7 @@ class State(Announcer):
         open_steps = {s.frame for s in mine if s.verdict is None}
         first = (self._that_ran(mine) or mine)[:1]
         began = {self.task.frame} if self.task is not None and self.task.frame is not None else set()
-        self.frames.keep_for_check(open_steps | began | {s.frame for s in first})
+        self.frames.keep_for_check(open_steps | began | {s.frame for s in first} | set(self._left_apps))
 
     @staticmethod
     def _that_ran(steps: list[Step]) -> list[Step]:

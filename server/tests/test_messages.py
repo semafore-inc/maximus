@@ -68,6 +68,9 @@ def test_incoming_messages():
     )  # fmt: skip
     assert words.words[1] == m.Word("this", 200)
     assert not words.final
+    said = {"v": 1, "epoch": 3, "utterance": "u1", "text": "click", "cut": True}
+    assert m.parse_words({**said, "final": True}).cut
+    assert not m.parse_words({**said, "final": False}).cut
 
 
 @pytest.mark.parametrize(
