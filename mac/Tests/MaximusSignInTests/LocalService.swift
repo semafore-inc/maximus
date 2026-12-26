@@ -16,7 +16,8 @@ final class LocalService: @unchecked Sendable {
     /// What the service says itself, such as which package is missing.
     struct Problem: Error, CustomStringConvertible { let description: String }
 
-    private let process = Process()
+    private let process: Process
+    private let end: ProgramEnd
     private let input = Pipe(), output = Pipe()
     private let lock = NSLock()
     private var rest = Data(), told: [JSONValue] = []
@@ -34,6 +35,8 @@ final class LocalService: @unchecked Sendable {
     }
 
     init(_ options: [String: JSONValue] = [:]) async throws {
+        process = Process()
+        end = ProgramEnd(of: process, called: "The sign-in service")
         let source = URL(filePath: try #require(Self.source))
         process.executableURL = URL(filePath: try #require(Self.python))
         process.arguments = [URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Service/serve.py").path, JSONValue.object(options).text]
@@ -51,7 +54,8 @@ final class LocalService: @unchecked Sendable {
         output.fileHandleForReading.readabilityHandler = nil
         // It ends by itself then, and takes the server along that it started.
         try? input.fileHandleForWriting.close()
-        process.waitUntilExit()
+        // It gives each server 8 seconds.
+        end.wait(20)
     }
 
     /// Has it done before it comes back.
