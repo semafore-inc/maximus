@@ -208,7 +208,7 @@ class State(Announcer):
     def _until_seen(self, now: float, *, words: bool = False) -> float:
         """Seconds until the picture shows what the last steps did.
 
-        Without that picture, the model takes a step for failed and undoes it. New ``words`` never wait longer
+        Without that picture, the model cannot know whether a step worked. New ``words`` never wait longer
         than after a first step.
         """
         patience = self.options.after_step if words else self.options.proof * self._blind

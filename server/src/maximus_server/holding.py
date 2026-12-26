@@ -92,7 +92,7 @@ class Holder(Prover):
     def _until_last_shows(self, now: float) -> float:
         """Seconds until a picture shows the last step, or until it had its time and changed nothing.
 
-        Without that picture, the model takes a step that was not sent again for one that failed.
+        Without that picture, the model cannot know what came of a step that was not sent again.
         """
         mine = [s for s in self._mine() if not s.action.draws]
         if not self._waits_for_last or not mine:

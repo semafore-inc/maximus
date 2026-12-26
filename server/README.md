@@ -159,8 +159,8 @@ Messages between the server and the device follow the [contract](../contract/REA
   keys in one answer are on purpose. If a click shows nothing close to it, it goes out again only after 3 seconds or once
   the check has seen its effect. After two without an effect the model has to look, and then the person is asked. A key
   has no place, so any change counts until the check has looked. For a step that sends, the device asks each time.
-- **The model hears that a step is done together with a picture of it.** Without one, it takes the step for failed and
-  undoes it. So also new words wait for that picture, but 0.6 seconds at most; then the model is told that nothing shows
+- **The model hears that a step is done together with a picture of it.** Without one, it cannot know whether the
+  step worked. So also new words wait for that picture, but 0.6 seconds at most; then the model is told that nothing shows
   the step yet. If it wrote steps again that were still under way, it waits up to 3 seconds, and new words do not.
 - **A button that moved is still the same button.** If a banner pushes the page down, the names of the controls in both
   pictures tell it from a second one of that name. It is not pressed again until its effect shows, the check says that it

@@ -153,7 +153,7 @@ class Worker(Tidier):
         due += self._more_due(now)
         if not due:
             return None
-        # Without a picture of the last step, the model undoes it, or adds the rest of a text once more.
+        # Without a picture of the last step, the model may do it again, or add the rest of a text once more.
         delay = max(0.0, min(due), self._asks.wait_for_number(now), self._until_seen(now, words=True))
         if not self._has_current_picture():
             delay = max(delay, self.task.started + self.options.first_picture - now)
