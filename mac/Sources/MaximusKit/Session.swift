@@ -35,6 +35,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public private(set) var approvalChanged = false
     /// False for a moment after a card appears, so a press meant for what was there before is not taken as a yes to it.
     public private(set) var canSayYes = false
+    /// The question that was there long enough to be read. That stays so while the person writes.
+    @ObservationIgnored private var read: Approval?
+    public var isRead: Bool { approval != nil && approval == read }
     /// The question can be answered aloud.
     public var hearsYes: Bool { approval != nil && microphone == .on && isEarReady }
     private var isEarReady = false
@@ -199,6 +202,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// How often it asked since it had nothing to do.
     @ObservationIgnored private var questions = 0
     @ObservationIgnored private var settling = 0
+    /// When the question came, or when the person last wrote something since then.
+    @ObservationIgnored private var waitsSince: UInt64 = 0
     /// Nobody reads a card and answers it sooner. A press that comes earlier was meant for what was there before.
     public static let settleMs: UInt64 = 400
     /// Called with the points that the next step needs, and the display, before anything is read there. Nothing in the way of
@@ -385,8 +390,19 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// Only for the person's own answer: a press on the card, or words that this app itself recognised or read in its field. Never
     /// for anything that the server says or the screen shows.
-    public func answer(_ approval: Approval, yes: Bool) {
-        guard self.approval == approval, canSayYes || !yes else { return }
+    /// - Parameter msAgo: how long ago the key or the button went down. If the Mac was busy, that can be before the question.
+    public func answer(_ approval: Approval, yes: Bool, msAgo: UInt64 = 0) {
+        guard !yes || (canSayYes && clock.nowMs >= waitsSince + Self.settleMs + msAgo) else { return }
+        give(approval, yes: yes)
+    }
+
+    /// For an answer in so many words. Writing it starts the wait again, which is for a press that was meant for something else.
+    public func answerTyped(_ approval: Approval, yes: Bool) {
+        if isRead { give(approval, yes: yes) }
+    }
+
+    private func give(_ approval: Approval, yes: Bool) {
+        guard self.approval == approval else { return }
         // Without the question, because that can hold a message and a name.
         note(yes ? "You said yes" : "You said no")
         saidYes = yes ? asked?.id : nil
@@ -1098,7 +1114,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func noQuestion() {
-        approval = nil
+        (approval, read) = (nil, nil)
         ear?.ask(nil, isSpeaking: voice.isSpeaking)
     }
 
@@ -1117,22 +1133,29 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         // Something else in the window changed. The person reads the same as a moment ago, so nothing has to begin again. If it
         // was gone, a click can be meant for what was behind it.
         let goesOn = isSame && !isLostYes && canSayYes && approval != nil
+        read = goesOn && isRead ? next : nil
         approval = next
         isEarReady = ear?.isReady ?? false
         // An answer that was begun for the one before still does not count, because this one has another digest.
         if goesOn { listen(for: next) } else { waitForYes() }
     }
 
+    /// Someone who writes in the bar while a question is there, or comes, is not answering it.
+    public func personTyped() {
+        if approval != nil { waitForYes() }
+    }
+
     /// A press or a word that comes right now was meant for something else.
     private func waitForYes() {
         canSayYes = false
+        waitsSince = clock.nowMs
         settling += 1
         let (turn, question) = (settling, approval)
         ear?.ask(nil, isSpeaking: voice.isSpeaking)
         if isEarReady { ear?.prepare() }
         clock.at(clock.nowMs + Self.settleMs) { [weak self] in
             guard let self, settling == turn else { return }
-            canSayYes = true
+            (canSayYes, read) = (true, approval)
             if let question, approval == question { listen(for: question) }
         }
     }

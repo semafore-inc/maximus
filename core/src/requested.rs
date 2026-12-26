@@ -20,7 +20,7 @@ pub struct Requested {
 }
 
 const LONGEST_NAME: usize = 80;
-const LONGEST_MESSAGE: usize = 2_000;
+pub(crate) const LONGEST_MESSAGE: usize = 2_000;
 
 /// The same words, however they are spaced.
 fn normal(text: &str) -> String {
@@ -80,8 +80,13 @@ impl Requested {
 
     /// The person's own words name whom it goes to.
     pub(crate) fn is_named_in(&self, said: &[String]) -> bool {
-        let to = text::words(&self.to);
-        said.windows(to.len()).any(|part| part == to)
+        has(said, &text::words(&self.to))
+    }
+
+    /// They name the whole message as well.
+    pub(crate) fn is_all_in(&self, said: &[String]) -> bool {
+        let message = text::words(&self.text);
+        self.is_named_in(said) && !message.is_empty() && has(said, &message)
     }
 
     /// The chat with this person is the open one, going by the names of the message field, the window's title or a line for
@@ -111,6 +116,10 @@ impl Requested {
     }
 }
 
+fn has(said: &[String], words: &[String]) -> bool {
+    said.windows(words.len()).any(|part| part == words)
+}
+
 /// All that was read of the window.
 fn entries(seen: &Observed) -> impl Iterator<Item = &(String, String)> {
     seen.context.iter().chain(&seen.around).flatten()
@@ -138,10 +147,16 @@ pub(crate) fn names_a_file(name: &str) -> bool {
     text::words(name).iter().any(|w| matches!(w.as_str(), "file" | "files" | "attachment" | "attachments" | "attached"))
 }
 
+const SEND: &str = "send senden absenden envoyer enviar invia inviare verzenden versturen skicka wyślij отправить
+    надіслати gönder kirim gửi 送信 发送 發送 보내기 전송";
+
+/// It says that it sends, whatever else it says.
+pub(crate) fn says_it_sends(place: &Place) -> bool {
+    place.any_name(|name| text::words(name).iter().any(|word| SEND.split_whitespace().any(|known| known == word)))
+}
+
 /// A button that sends a message and says nothing else, such as an amount.
 pub(crate) fn only_sends(place: &Place) -> bool {
-    const SEND: &str = "send senden absenden envoyer enviar invia inviare verzenden versturen skicka wyślij отправить
-        надіслати gönder kirim gửi 送信 发送 發送 보내기 전송";
     const WITH_IT: &str = "message now text enter return nachricht";
     let is_in = |list: &str, word: &str| list.split_whitespace().any(|known| known == word);
     let sends = |name: &str| {

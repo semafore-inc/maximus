@@ -61,9 +61,10 @@ public struct BarView: View {
             // The question itself is told below, with its lines.
             if session.approval == nil { announce(state == "Working" ? state : "\(state). \(words.headline)") }
         }
-        .onChange(of: session.approval) { _, new in
+        // Also at the start, because a question opens a bar that was minimised.
+        .onChange(of: session.approval, initial: true) { old, new in
             // Nobody has to hear the same words again because something else in the window changed.
-            if let new, !session.canSayYes { announce("\(session.approvalChanged ? "This changed" : words.state). \(new.spoken)") }
+            if let new, !session.canSayYes || old == new { announce("\(session.approvalChanged ? "This changed" : words.state). \(new.spoken)") }
         }
         .onChange(of: session.problem) { _, problem in announce(problem ?? "") }
         .onChange(of: model.missing) { _, missing in announce(missing?.words(for: model.permissions.appName) ?? "") }
@@ -76,7 +77,7 @@ public struct BarView: View {
     }
 
     private func announce(_ text: String) {
-        if !text.isEmpty { AccessibilityNotification.Announcement(text).post() }
+        if !text.isEmpty { model.announce(text) }
     }
 
     private var mainRow: some View {

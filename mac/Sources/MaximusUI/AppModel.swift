@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import MaximusKit
 import MaximusLink
@@ -46,9 +47,11 @@ public struct LiveWish: Sendable {
     public var isMinimised = false
     public var fieldText = "" {
         didSet {
-            guard oldValue.isEmpty, !fieldText.isEmpty else { return }
-            session.getReady()
-            questionBefore = session.canSayYes ? session.approval : nil
+            if oldValue.isEmpty, !fieldText.isEmpty {
+                session.getReady()
+                questionBefore = session.isRead ? session.approval : nil
+            }
+            if oldValue != fieldText { session.personTyped() }
         }
     }
     /// The question that could be read when the person began to type.
@@ -170,6 +173,8 @@ public struct LiveWish: Sendable {
 
     /// Set by the bar. Called before each picture is used, because nobody may have told that it is not on the screen any more.
     @ObservationIgnored var lookAtBar: () -> Void = {}
+    /// Reads it aloud, for a person who uses VoiceOver.
+    @ObservationIgnored var announce: (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
     /// What the app handles right now. Tests hand in their own.
     @ObservationIgnored var currentEvent: () -> NSEvent? = { NSApp?.currentEvent }
     /// Set by the bar, which moves off the points that the next step needs. Without points it goes back.
@@ -418,7 +423,13 @@ public struct LiveWish: Sendable {
 
     /// Takes a yes from the card, but not from a key that is held down.
     func answer(_ approval: Approval, yes: Bool) {
-        if !yes || !isKeyHeld { session.answer(approval, yes: yes) }
+        if !yes || !isKeyHeld { session.answer(approval, yes: yes, msAgo: eventAgeMs) }
+    }
+
+    /// How long the key or the button waited until the app got to it.
+    private var eventAgeMs: UInt64 {
+        guard let event = currentEvent(), event.timestamp > 0 else { return 0 }
+        return UInt64(max(0, ProcessInfo.processInfo.systemUptime - event.timestamp) * 1000)
     }
 
     public func submitField() {
@@ -426,7 +437,7 @@ public struct LiveWish: Sendable {
         // "Stop" ends everything, not only the question.
         if let question = session.approval, Session.isForServer(text), answers(text, to: question) { return }
         // Return in the empty field.
-        if text.isEmpty, let approval = session.approval { return session.answer(approval, yes: true) }
+        if text.isEmpty, let approval = session.approval { return answer(approval, yes: true) }
         lookAtPermissions()
         // Before anything leaves. The words stay in the field, so that they can be sent once it is put right.
         if Session.isForServer(text), let missing = lack() { return say(missing) }
@@ -439,19 +450,19 @@ public struct LiveWish: Sendable {
     /// Typing "yes" is the same as the button on the card. True if nothing is left to send.
     private func answers(_ text: String, to question: Approval) -> Bool {
         let answer = ShortAnswer(text, to: question.summary)
-        let isMeant = questionBefore == question && session.canSayYes
+        let isMeant = questionBefore == question
         if case .no(goesOn: true) = answer {
-            if isMeant { session.answer(question, yes: false) }
+            if isMeant { session.answerTyped(question, yes: false) }
             return false
         }
         guard answer != .other else { return false }
         // Begun before this question could be read, it stays in the field, and another Return counts.
         guard isMeant else {
-            questionBefore = session.canSayYes ? question : nil
+            questionBefore = session.isRead ? question : nil
             return true
         }
         fieldText = ""
-        session.answer(question, yes: answer == .yes)
+        session.answerTyped(question, yes: answer == .yes)
         return true
     }
 

@@ -3,8 +3,8 @@
 use serde_json::Value;
 
 use super::asks::{Asks, Source};
+use super::{ANEW_LIMIT_MS, MAX_WAITING, Pointer, READY, Stage, Task, TaskState};
 use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DENIED, MAX_DISPLAYS, MAX_PAST_TASKS, MAX_PICTURED};
-use super::{MAX_WAITING, Pointer, READY, Stage, Task, TaskState};
 use crate::action::{self, Action, Kind};
 use crate::effect;
 use crate::observed::Observed;
@@ -61,7 +61,10 @@ impl Core {
             "resume" => self.resume(),
             "approval" => self.answer(event),
             "connection" => self.connection(event),
-            "speech" => self.speech(event.get("state").and_then(Value::as_str).unwrap_or_default()),
+            "speech" => {
+                let is_cut = event.get("cut").is_some_and(|cut| !matches!(cut, Value::Null | Value::Bool(false)));
+                self.speech(event.get("state").and_then(Value::as_str).unwrap_or_default(), is_cut);
+            }
             "task" => self.task_message(message),
             "action" => self.action_message(message),
             "say" => self.say_message(message),
@@ -141,16 +144,16 @@ impl Core {
             return;
         }
         self.before_asking(true);
-        let words = crate::text::words(text);
-        self.said = if self.asks.is_open() {
-            self.said.take().map(|said| said.into_iter().chain(words).collect())
-        } else {
-            Some(words)
-        };
+        if !self.asks.is_open() {
+            self.typed.clear();
+            self.has_unheard = false;
+        }
         // Without a connection, the text waits and is sent on the next one.
         self.asks.typed(self.now);
+        let newest = self.asks.newest();
+        self.typed.extend(crate::text::words(text).into_iter().map(|word| (newest, word)));
         self.send_typed(text);
-        self.take_back_a_yes();
+        self.put_the_question_aside();
     }
 
     fn escape(&mut self) {
@@ -197,6 +200,7 @@ impl Core {
             // A no also counts if the question went away at that moment, to look again.
             Some(Value::Bool(false)) => {
                 self.denied.push_back((self.asks.newest(), approval.shown.clone()));
+                self.sent.answered(self.asks.newest(), item.texts.clone());
                 if self.denied.len() > MAX_DENIED {
                     self.denied.pop_front();
                 }
@@ -279,21 +283,50 @@ impl Core {
         self.looked_again = Some(std::collections::BTreeMap::new());
     }
 
-    fn speech(&mut self, state: &str) {
+    /// `is_cut` says that nobody heard how the sentence ended, so it may have been a "don't".
+    fn speech(&mut self, state: &str, is_cut: bool) {
         match state {
             "started" => {
                 self.before_asking(false);
-                self.said = None;
+                self.has_unheard = true;
                 self.asks.start_speaking(self.now, self.online, !self.unreachable);
                 self.send_asked(self.asks.newest(), Source::Speech);
                 self.take_back_a_yes();
             }
             // `partial` says nothing new: the speech either started before, or it is over.
             "ended" => {
+                if is_cut && self.asks.is_speaking() {
+                    self.cut_off = Some(self.asks.newest());
+                }
                 self.asks.stop_speaking(self.now);
                 self.drop_settled("task_finished");
             }
             _ => {}
+        }
+    }
+
+    /// They were asked about a step, or said yes to it, and then wrote something that may correct it. The question comes back
+    /// as a new one when the server has taken up the words. So an answer that was meant for something else says no yes.
+    fn put_the_question_aside(&mut self) {
+        self.take_back_a_yes();
+        let until = self.now.saturating_add(ANEW_LIMIT_MS);
+        self.anew = Some(until);
+        let Some(item) = self.queue.front_mut() else { return };
+        let Some(approval) = &item.asked else { return };
+        if matches!(item.stage, Stage::Asking) {
+            self.out.push(effect::approval_hide(&approval.name));
+        }
+        (item.held, item.stage) = (true, Stage::Waiting { until, for_silence: false });
+    }
+
+    /// The news that the first step waited for is there, so it goes on.
+    fn release_held(&mut self) {
+        self.anew = None;
+        if let Some(item) = self.queue.front_mut().filter(|item| item.held) {
+            item.held = false;
+            if matches!(item.stage, Stage::Waiting { .. }) {
+                item.stage = READY;
+            }
         }
     }
 
@@ -387,6 +420,9 @@ impl Core {
                     self.report_task(Task { name, rev, ask, state: TaskState::Working, title });
                 }
             }
+        }
+        if state != "listening" && ask == self.asks.newest() {
+            self.release_held();
         }
         self.drop_settled("task_finished");
     }
@@ -590,7 +626,19 @@ impl Core {
             return;
         }
         let pictured = self.pictured.get(&(action.frame, action.display)).cloned();
-        self.queue.push_back(Item { action, arrived: self.now, stage: READY, approved: None, pictured, asked: None });
+        if action.ask == Some(self.asks.newest()) {
+            self.release_held();
+        }
+        self.queue.push_back(Item {
+            action,
+            arrived: self.now,
+            stage: READY,
+            approved: None,
+            pictured,
+            asked: None,
+            texts: Vec::new(),
+            held: false,
+        });
     }
 
     fn target_checked(&mut self, event: &Value) {

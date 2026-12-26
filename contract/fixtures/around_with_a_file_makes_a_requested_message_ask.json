@@ -1,6 +1,13 @@
 {
  "name": "around_with_a_file_makes_a_requested_message_ask",
  "why": "A file next to the field would go out with the message.",
+ "settings": {
+  "tells": [
+   "cut",
+   "front",
+   "around"
+  ]
+ },
  "steps": [
   {
    "at": 0,

@@ -88,6 +88,52 @@ const STEPS: &[(&str, &str, &str, &str, &str)] = &[
     ("App Store", "install an app", "Get|button", "click", "asks"),
 ];
 
+/// The same for steps that went wrong on a real Mac: what the server meant and what was there, each as `label|role`. A step
+/// that is `turned back` does not count as done, and the server looks again.
+const REAL_STEPS: &[(&str, &str, &str, &str, &str)] = &[
+    ("Claude", "open a chat in the side bar", "New idea|button", "New idea|AXRow", "runs"),
+    ("Finder", "choose a file in a list", "Budget.pdf|row", "Budget.pdf|AXCell", "runs"),
+    ("Dock", "open an app", "Claude|button", "Claude|AXDockItem", "runs"),
+    ("Dock", "open an app whose icon tells something", "Claude|button", "Claude, 2 new|AXDockItem", "runs"),
+    ("Dock", "click beside the icons", "Claude|button", "|AXList", "turned back"),
+    ("WhatsApp", "click into the message field, and hit it", "Type a message|text field", "|AXTextArea", "runs"),
+    (
+        "WhatsApp",
+        "click into the message field, but hit an area",
+        "Type a message|text field",
+        "|AXGroup",
+        "turned back",
+    ),
+    ("WhatsApp", "click into the message field, but hit a row", "Type a message|text field", "|AXCell", "turned back"),
+];
+
+fn real_result(app: &str, meant: &str, there: &str) -> String {
+    let (label, role) = meant.split_once('|').unwrap();
+    let (real, real_role) = there.split_once('|').unwrap();
+    // The app often cannot tell whether a row or an icon hides what is typed.
+    let secure = if matches!(real_role, "AXRow" | "AXCell" | "AXDockItem") { Value::Null } else { json!(false) };
+    let bundle = if app == "Dock" { json!("com.apple.dock") } else { Value::Null };
+    let seen = json!({"label":real,"role":real_role,"secure":secure,"app":app,"bundle":bundle,"window":"Window"});
+    let action = json!({"kind":"click","target":{"label":label,"role":role}});
+    match outcome(&action, &seen) {
+        ended if ended.contains("target_changed") => "turned back".into(),
+        other => other,
+    }
+}
+
+#[test]
+fn steps_that_went_wrong_on_a_real_mac() {
+    let mut wrong = Vec::new();
+    for (app, what, meant, there, expected) in REAL_STEPS {
+        let got = real_result(app, meant, there);
+        println!("| {app} | {what} | {there} | {got} |");
+        if got != *expected {
+            wrong.push(format!("{app}: {what}: {got}, not {expected}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 fn result(place: &str, control: &str, step: &str) -> String {
     let (label, role) = control.split_once('|').unwrap();
     let (app, window) = match place {

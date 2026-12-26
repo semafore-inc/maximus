@@ -116,6 +116,82 @@ pub(crate) fn is_secret(label: &str, role: &str) -> bool {
         || (may_be_a_field && words::names_a_password(label))
 }
 
+/// The step presses something that has no name, or none that can be read. Only what is around it can tell what it does.
+pub(crate) fn presses_without_a_name(action: &Action, place: &Place) -> bool {
+    let presses = match &action.kind {
+        Kind::Click { name, .. } => *name != "right_click",
+        Kind::Key { chord } => chord.is(&[], "space") || chord.is(&[], "return"),
+        _ => false,
+    };
+    presses
+        && place.found
+        && matches!(role(place), Role::Press | Role::Link | Role::Unknown)
+        && !place.any_name(words::has_words)
+}
+
+/// What is typed there may wait for a button that sends it. It does not if it only looks for something or opens an address,
+/// or belongs to a document.
+pub(crate) fn may_be_sent_later(seen: &Observed) -> bool {
+    let place = &seen.at;
+    let is_for_searching = role(place) == Role::Search || seen.browser_ui || apps::is_launcher(place);
+    !is_for_searching && !apps::is_document_editor(place) && !apps::is_spreadsheet(place)
+}
+
+/// The step may send what was typed, unlike one that types more or deletes something.
+pub(crate) fn may_send(action: &Action, place: &Place) -> bool {
+    match &action.kind {
+        Kind::Click { .. } => true,
+        Kind::Type { .. } if keeps_line_breaks(place) => false,
+        Kind::Key { chord } if chord.is(&[], "return") => !keeps_line_breaks(place),
+        Kind::Key { chord } => chord.key == "return" || chord.is(&[], "space"),
+        Kind::Type { text, .. } => text.ends_with(text::is_line_break),
+        _ => false,
+    }
+}
+
+/// Whether a key that needs a question sends what is in the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sends {
+    Yes,
+    /// It could also start a new line, or press the button of a dialog.
+    Maybe,
+    No,
+}
+
+/// Goes by what the rules below found, and not by which key it is. A key that presses a button does what that button says,
+/// so it is none of these.
+pub(crate) fn key_sends(action: &Action, seen: &Observed) -> Sends {
+    let Kind::Key { chord } = &action.kind else { return Sends::No };
+    let (place, kind) = (&seen.at, role(&seen.at));
+    let is_elsewhere = apps::runs_commands(place) || apps::is_launcher(place) || apps::always_asks(place);
+    if is_elsewhere || judge_key(chord, seen) != Consequential {
+        return Sends::No;
+    }
+    if chord.key != "return" {
+        return if sends_mail(chord, place) { Sends::Yes } else { Sends::No };
+    }
+    let is_for_searching = seen.browser_ui || kind == Role::Search;
+    let is_text = holds_text(kind) || !place.found;
+    match () {
+        () if is_for_searching => Sends::No,
+        () if sends_with_return(seen) => Sends::Yes,
+        () if is_text && !chord.modifiers.is_empty() => Sends::Yes,
+        () if kind == Role::Area || !place.found => Sends::Maybe,
+        // With Command or Control, a page or a form can send something else than what has the keyboard.
+        () if chord.modifiers.iter().any(|m| matches!(*m, "cmd" | "ctrl")) => Sends::Maybe,
+        () => Sends::No,
+    }
+}
+
+fn sends_mail(chord: &Chord, place: &Place) -> bool {
+    chord.key == "d" && ["cmd", "shift"].iter().all(|m| chord.modifiers.contains(m)) && apps::is_mail(place)
+}
+
+/// The step puts a letter into a text field.
+pub(crate) fn types_a_letter(action: &Action, place: &Place) -> bool {
+    matches!(&action.kind, Kind::Key { chord } if chord.types_a_character()) && is_a_text_field(place)
+}
+
 /// Decides what an action counts as on the control the app found.
 pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     match &action.kind {
@@ -128,6 +204,9 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     }
     if !seen.at.found && !matches!(action.kind, Kind::Key { .. }) {
         return Verdict::Stale("target_not_found");
+    }
+    if is_beside_an_icon(action, &seen.at) {
+        return Verdict::Stale("target_changed");
     }
     let judged = match &action.kind {
         Kind::Click { name: "click", .. } if lands_in_a_bin(seen) => Edit,
@@ -146,8 +225,14 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     };
     // Without the app's name, the rules above may have missed that it is one to stay out of.
     let named = !seen.at.app.trim().is_empty() || seen.at.bundle.is_some();
-    let unread = seen.at.has_unread_names || seen.to.as_ref().is_some_and(|to| to.has_unread_names);
+    let is_unread = |place: &Place| {
+        place.has_unread_names || (place.found && place.secure.is_none() && !place.any_name(words::has_words))
+    };
+    let unread = is_unread(&seen.at) || seen.to.as_ref().is_some_and(is_unread);
     let level = if named && !unread { judged } else { Consequential };
+    if action.target().is_some_and(|hint| misses_the_field(hint, &seen.at)) {
+        return Verdict::Stale("target_changed");
+    }
     let needs_its_name = !runs_under_any_name(action, level, &seen.at);
     if needs_its_name && action.target().is_some_and(|hint| !fits(hint, &seen.at)) {
         return Verdict::Stale("target_changed");
@@ -164,6 +249,34 @@ fn runs_under_any_name(action: &Action, level: Level, place: &Place) -> bool {
     level <= Navigate || (level == Edit && (fills_a_field || is_on_a_surface))
 }
 
+/// A field was meant, and what is there is no field and has no name. A page, a canvas or the space around a text may take
+/// typed text without saying so.
+fn misses_the_field(hint: &Target, place: &Place) -> bool {
+    let said = text::normal_role(&hint.role);
+    let is_field = holds_text(role_named(&said))
+        || text::words(&said).iter().any(|word| matches!(word.as_str(), "field" | "input" | "textbox" | "textarea"));
+    let may_be_one = holds_text(role(place))
+        || matches!(place.role.as_str(), "web area" | "canvas" | "layout area" | "layout item" | "scroll area");
+    is_field && !may_be_one && !place.any_name(words::has_words)
+}
+
+/// Typed text ends up in a text field or in a cell of a table.
+pub(crate) fn takes_text(place: &Place) -> bool {
+    place.found && (is_a_text_field(place) || role(place) == Role::Cell)
+}
+
+/// Rows, cells and icons of the Dock. A slow app may give their name and not say that they are no password field.
+fn never_holds_a_secret(place: &Place) -> bool {
+    matches!(role(place), Role::Cell) || is_a_title(place) || place.role == "dock item"
+}
+
+/// The strip of the Dock between its icons, or all of it. A click there does nothing.
+fn is_beside_an_icon(action: &Action, place: &Place) -> bool {
+    matches!(action.kind, Kind::Click { .. })
+        && apps::is_the_dock(place)
+        && matches!(place.role.as_str(), "list" | "application")
+}
+
 /// Reasons never to touch a control, whatever the action.
 fn forbidden(place: &Place) -> Option<&'static str> {
     if apps::is_own(place) {
@@ -175,8 +288,8 @@ fn forbidden(place: &Place) -> Option<&'static str> {
     if place.any_name(|name| name.len() > LONGEST_LABEL) {
         return Some("label_too_long");
     }
-    // A control that was found but not said to be open counts as secure.
-    if place.secure.unwrap_or(place.found) || place.role.contains("secure") {
+    // A control that was found but not said to be open counts as secure, unless its role cannot hide what is typed.
+    if place.secure.unwrap_or(place.found && !never_holds_a_secret(place)) || place.role.contains("secure") {
         return Some("secure_field");
     }
     if !place.found {
@@ -494,13 +607,12 @@ fn shortcut_level(chord: &Chord, place: &Place) -> Level {
     let holds = |modifier: &str| chord.modifiers.contains(&modifier);
     let deletes_for_good =
         matches!(key, "delete" | "forward_delete") && holds("cmd") && (holds("shift") || holds("alt"));
-    let sends = key == "d" && holds("cmd") && holds("shift") && apps::is_mail(place);
     // Only a row or a cell says which file is selected.
     let is_known_file = matches!(role(place), Role::Content | Role::Cell | Role::Field)
         && place.any_name(words::has_words)
         && !place.any_name(words::names_a_program_file);
     let opens = apps::is_file_manager(place) && chord.modifiers.contains(&"cmd") && matches!(key, "o" | "down");
-    if deletes_for_good || sends || (opens && !is_known_file) {
+    if deletes_for_good || sends_mail(chord, place) || (opens && !is_known_file) {
         return Consequential;
     }
     match chord.modifiers.as_slice() {

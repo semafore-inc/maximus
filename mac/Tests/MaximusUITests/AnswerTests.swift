@@ -79,6 +79,46 @@ import Testing
         #expect(answers == [false] && typed == ["no, make it five"])
     }
 
+    /// A person types letter by letter and presses Return at once. Each letter starts the wait for a press again, and not for words.
+    @Test(arguments: [("yes", true), ("no", false)]) func returnRightAfterTheLastLetterCounts(_ words: String, _ yes: Bool) {
+        show()
+        clock.advance(by: Session.settleMs)
+        for end in words.indices {
+            model.fieldText = String(words[...end])
+            clock.advance(by: 60)
+        }
+        #expect(!model.session.canSayYes, "a press on Yes would still come too early")
+        model.submitField()
+        #expect(answers == [yes] && typed.isEmpty && model.fieldText.isEmpty)
+    }
+
+    @Test func whoeverChangesTheirMindIsTakenAtTheirWord() {
+        show()
+        clock.advance(by: Session.settleMs)
+        model.fieldText = "yes"
+        model.fieldText = ""
+        model.submitField()
+        #expect(answers.isEmpty, "Return in the empty field waits")
+        send("no")
+        #expect(answers == [false])
+    }
+
+    /// It was gone for a moment. The person has to be able to read it again.
+    @Test func wordsForAQuestionThatHasJustComeBackStayInTheField() {
+        show()
+        clock.advance(by: Session.settleMs)
+        core.next = #"[{"effect":"approval_hide","approval":"a"}]"#
+        link.onEvent?(.say([:]))
+        show()
+        send("yes")
+        #expect(answers.isEmpty && typed.isEmpty && model.fieldText == "yes")
+        clock.advance(by: Session.settleMs)
+        model.submitField()
+        #expect(answers.isEmpty)
+        model.submitField()
+        #expect(answers == [true])
+    }
+
     @Test func aCorrectionIsNeverAYes() {
         show()
         clock.advance(by: Session.settleMs)

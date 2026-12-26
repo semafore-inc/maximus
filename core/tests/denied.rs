@@ -85,11 +85,15 @@ fn a_new_request_lifts_it() {
 
 #[test]
 fn typed_text_and_resume_lift_it_at_once() {
-    for event in [json!({"event":"typed","text":"yes, send it"}), json!({"event":"resume"})] {
-        let mut app = denied();
-        app.send(event);
-        assert!(has(&again(&mut app, "b", json!({"ask":1}), &json!({})), "approval_show"));
-    }
+    let mut app = denied();
+    app.event("resume");
+    assert!(has(&again(&mut app, "b", json!({"ask":1}), &json!({})), "approval_show"));
+    // After typed words, the question comes up when the server has taken them up.
+    let mut app = denied();
+    app.typed("yes, send it");
+    assert!(results(&again(&mut app, "b", json!({"ask":1}), &json!({}))).is_empty());
+    assert!(has(&app.task(1, 1, "working"), "check_target"));
+    assert!(has(&app.seen("b", "Send", json!({"app":"Mail"})), "approval_show"));
 }
 
 #[test]

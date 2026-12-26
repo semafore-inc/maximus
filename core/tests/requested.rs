@@ -170,7 +170,7 @@ fn it_goes_out_once_for_a_request() {
     let mut app = wanted("send mom hi");
     assert_eq!(step(&mut app, "a", &action, &field()), "run");
     app.done("a");
-    app.typed("again, to mom");
+    app.typed("again, hi to mom");
     app.task(1, 1, "working");
     assert_eq!(step(&mut app, "b", &action, &field()), "run");
 }
@@ -276,4 +276,172 @@ fn a_caption_asks() {
         |field: &str| clicking(merged(app.clone(), &json!({"context":[],"around":[{"name":field,"value":"Hi"}]})));
     assert_eq!(click("Type a message"), "run");
     assert_eq!(click("Add a caption"), "ask");
+}
+
+#[test]
+fn a_message_asks_after_words_that_broke_off() {
+    let press = json!({"kind":"key","keys":["return"]});
+    let speak = |app: &mut App, end: Value| {
+        app.send(json!({"event":"speech","state":"started"}));
+        app.send(merged(json!({"event":"speech","state":"ended"}), &end));
+    };
+    for (end, expected) in [
+        (json!({}), "run"),
+        (json!({"cut":false}), "run"),
+        (json!({"cut":null}), "run"),
+        (json!({"cut":true}), "ask"),
+        (json!({"cut":"yes"}), "ask"),
+    ] {
+        let mut app = wanted("send mom hi");
+        speak(&mut app, end.clone());
+        let step = merged(merged(requested(), &press), &json!({"ask":1}));
+        app.act("a", step.clone());
+        let effects = app.seen("a", "", field());
+        assert_eq!(outcome(&effects), expected, "{end}");
+        if expected == "ask" {
+            let card = find(&effects, "approval_show").unwrap().clone();
+            assert_eq!(card["not_as_requested"], "unfinished");
+            app.answer(&card, true);
+            assert_eq!(outcome(&app.seen("a", "", field())), "run");
+        }
+    }
+    // A step that waits for the end of the words is held as well.
+    let mut app = wanted("send mom hi");
+    app.act("a", merged(requested(), &press));
+    app.send(json!({"event":"speech","state":"started"}));
+    assert_eq!(outcome(&app.seen("a", "", field())), "other");
+    app.send(json!({"event":"speech","state":"ended","cut":true}));
+    assert_eq!(outcome(&app.seen("a", "", field())), "ask");
+    // What the person asks for afterwards is a request of its own.
+    let mut app = wanted("send mom hi");
+    speak(&mut app, json!({"cut":true}));
+    app.typed("send mom hi");
+    let newest = app.ask;
+    app.task(1, 1, "working");
+    app.act("a", merged(merged(requested(), &press), &json!({"ask":newest})));
+    assert_eq!(outcome(&app.seen("a", "", field())), "run");
+}
+
+fn speaks(app: &mut App) {
+    app.send(json!({"event":"speech","state":"started"}));
+    app.send(json!({"event":"speech","state":"ended"}));
+    app.task(1, 1, "working");
+}
+
+fn press() -> Value {
+    merged(requested(), &json!({"kind":"key","keys":["return"]}))
+}
+
+/// The person said no to this message on a card.
+fn refused(action: Value, seen: &Value) -> App {
+    let mut app = wanted("send mom hi");
+    app.act("no", action);
+    let card = find(&app.seen("no", "", seen.clone()), "approval_show").unwrap().clone();
+    app.answer(&card, false);
+    app
+}
+
+#[test]
+fn a_no_to_a_message_stays_until_it_is_asked_for_again() {
+    let plain = json!({"kind":"key","keys":["return"]});
+    // Any other words, and however the step is made this time.
+    let mut app = refused(plain.clone(), &field());
+    speaks(&mut app);
+    assert_eq!(step(&mut app, "a", &press(), &field()), "ask");
+    let mut app = refused(plain.clone(), &field());
+    speaks(&mut app);
+    assert_eq!(step(&mut app, "a", &requested(), &button()), "ask");
+    let mut app = refused(json!({}), &button());
+    speaks(&mut app);
+    assert_eq!(step(&mut app, "a", &press(), &field()), "ask");
+    let empty = merged(field(), &json!({"value":""}));
+    let mut app = refused(json!({"kind":"type","text":"Hi\n"}), &empty);
+    app.event("resume");
+    app.task(1, 1, "working");
+    assert_eq!(step(&mut app, "a", &press(), &field()), "ask");
+    for (words, then) in [("thanks", "ask"), ("not to mom", "ask"), ("send mom hi", "run"), ("say Hi! to Mom", "run")] {
+        let mut app = refused(plain.clone(), &field());
+        app.typed(words);
+        app.task(1, 1, "working");
+        assert_eq!(step(&mut app, "a", &press(), &field()), then, "{words}");
+    }
+    // Neither Stop nor forgetting undoes it.
+    let mut app = refused(plain, &field());
+    app.event("clear_memory");
+    app.event("stop");
+    app.typed("mom?");
+    app.task(2, 1, "working");
+    assert_eq!(step(&mut app, "a", &merged(press(), &json!({"epoch":2})), &field()), "ask");
+}
+
+#[test]
+fn a_message_goes_out_twice_only_if_it_is_asked_for_twice() {
+    // Without a question the first time.
+    let mut app = wanted("send mom hi");
+    assert_eq!(step(&mut app, "a", &press(), &field()), "run");
+    app.done("a");
+    speaks(&mut app);
+    assert_eq!(step(&mut app, "b", &press(), &field()), "ask");
+    // With a card the first time.
+    let mut app = wanted("send mom hi");
+    app.act("a", json!({"kind":"key","keys":["return"]}));
+    let card = find(&app.seen("a", "", field()), "approval_show").unwrap().clone();
+    app.answer(&card, true);
+    assert_eq!(outcome(&app.seen("a", "", field())), "run");
+    app.done("a");
+    assert_eq!(step(&mut app, "b", &press(), &field()), "ask");
+    // Another message is none of these.
+    let mut app = wanted("send mom hi and dad hi");
+    assert_eq!(step(&mut app, "a", &press(), &field()), "run");
+    app.done("a");
+    let to_dad = merged(press(), &json!({"requested":{"to":"Dad","text":"Hi"}}));
+    assert_eq!(step(&mut app, "b", &to_dad, &merged(field(), &json!({"label":"Type a message to Dad"}))), "run");
+}
+
+#[test]
+fn an_app_that_cannot_protect_a_message_gets_a_question() {
+    let all = ["cut", "front", "around"];
+    let with = |tells: Value| {
+        let mut app = App::new();
+        app.core = maximus_core::Core::new(&json!({ "tells": tells }).to_string());
+        app.typed("send mom hi");
+        app.task(1, 1, "working");
+        step(&mut app, "a", &press(), &field())
+    };
+    assert_eq!(with(json!(all)), "run");
+    assert_eq!(with(json!(["more", "around", "front", "cut"])), "run");
+    for left_out in all {
+        let rest: Vec<&str> = all.into_iter().filter(|name| *name != left_out).collect();
+        assert_eq!(with(json!(rest)), "ask", "{left_out}");
+    }
+    for tells in [Value::Null, json!(true), json!("cut front around"), json!([])] {
+        assert_eq!(with(tells.clone()), "ask", "{tells}");
+    }
+    // Only at the start: nothing that happens later adds one.
+    let mut app = App::new();
+    app.core = maximus_core::Core::new("{}");
+    app.send(json!({"event":"settings","settings":{"tells":all}}));
+    app.typed("send mom hi");
+    app.task(1, 1, "working");
+    app.act("a", press());
+    let card = find(&app.seen("a", "", field()), "approval_show").unwrap().clone();
+    assert_eq!(card["not_as_requested"], "abilities");
+}
+
+#[test]
+fn a_noise_does_not_complete_words_that_broke_off() {
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.send(json!({"event":"speech","state":"ended","cut":true}));
+    let broken = app.ask;
+    speaks(&mut app);
+    assert!(app.ask > broken);
+    assert_eq!(step(&mut app, "a", &press(), &field()), "ask");
+    // Once the server is done with the broken words, new ones are a request of their own.
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.send(json!({"event":"speech","state":"ended","cut":true}));
+    app.task(1, 1, "done");
+    speaks(&mut app);
+    assert_eq!(step(&mut app, "a", &press(), &field()), "run");
 }

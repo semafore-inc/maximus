@@ -1,6 +1,13 @@
 {
  "name": "around_that_is_missing_makes_a_requested_message_ask",
  "why": "Neither the window nor the part around the field was read, so a file could go out as well.",
+ "settings": {
+  "tells": [
+   "cut",
+   "front",
+   "around"
+  ]
+ },
  "steps": [
   {
    "at": 0,
