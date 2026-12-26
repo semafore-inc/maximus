@@ -294,10 +294,14 @@ impl Core {
         let may_repeat = self.uncertain.contains(&approval::likeness(&item.action, seen));
         self.out.push(approval.show(&item.action, seen, may_repeat, not_as_requested));
         let message = sent::Message::on_a_card(&item.action, seen, name.as_deref());
-        let is_the_same = item.cards.last().is_some_and(|(_, last)| last.has_the_names_of(&message));
-        if is_the_same || item.cards.len() >= MAX_CARDS {
+        let replaced = item.cards.pop_if(|(_, last)| last.has_the_names_of(&message));
+        if replaced.is_none() && item.cards.len() >= MAX_CARDS {
             item.cards.pop();
         }
+        let message = match replaced {
+            Some((_, last)) => message.instead_of(last),
+            None => message,
+        };
         item.cards.push((self.asks.newest(), message));
         item.asked = Some(approval);
         item.stage = Stage::Asking;

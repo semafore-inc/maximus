@@ -111,8 +111,8 @@ struct Item {
     pictured: Option<String>,
     /// The last question about it. Once there is one, it runs only with a yes.
     asked: Option<Approval>,
-    /// What its cards are about, until one is answered, each with the newest request when it came. One that only looks a
-    /// little different takes the place of the last.
+    /// What its cards are about, until one is answered, each with the newest request when it came. One for the same
+    /// recipient takes the place of the last, and keeps its texts.
     cards: Vec<(u64, sent::Message)>,
     /// It waits for news from the app or the server, and goes on as soon as that comes.
     held: bool,
