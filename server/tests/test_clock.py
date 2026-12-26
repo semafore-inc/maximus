@@ -123,3 +123,56 @@ def test_the_summary_and_the_slow_end():
     assert text.startswith("2 steps (2 sent), 1 in the answer of the one before; ")
     assert "until the first word 500/500 ms" in text
     assert both(list(range(100))) == "50/95 ms"
+
+
+def test_the_device_tells_where_the_time_went_before_its_answer():
+    """Its clock is another one than ours. A picture that took no time tells how far apart they are."""
+    at = 5_000_000
+
+    async def scene(s):
+        s.obey = False
+        zero = asyncio.get_running_loop().time()
+        shown(s, at, b"before")
+        s.type("save it")
+        await asyncio.sleep(5)
+        s.sent = at + (s.session.beats[0].sent - zero) * 1000
+        times = m.Times(*(round(s.sent + ms) for ms in (20, 2060, 2200, 2050)))
+        name = s.actions[0]["id"]
+        s.session.result(m.Result(s.session.epoch, name, "done", s.shown, times=times))
+
+    spans = play(scene, [SAVE], then="wait").session.beats[0].spans
+    assert spans["step on its way"] == pytest.approx(20, abs=2)
+    assert spans["until the person's yes"] == pytest.approx(2030, abs=2)
+    assert spans["until it begins"] == pytest.approx(10, abs=2)
+    assert spans["the input"] == pytest.approx(140, abs=2)
+    assert spans["its result on its way"] > 1000
+    assert "until its result" not in spans
+
+
+def test_without_a_question_nobody_is_waited_for():
+    spans = beat(arrived=1.82, began=1.9, input_over=2.0, ended=2.05).spans
+    assert spans["until it begins"] == pytest.approx(80)
+    assert "until the person's yes" not in spans
+
+
+def test_a_step_that_never_began_still_tells_when_it_came():
+    spans = beat(arrived=1.82, ended=2.05).spans
+    assert spans["step on its way"] == pytest.approx(20)
+    assert spans["until its result"] == pytest.approx(230)
+    assert "the input" not in spans
+
+
+def test_an_older_app_tells_no_times():
+    assert beat(ended=2.0).spans["until its result"] == pytest.approx(200)
+
+
+def test_waiting_for_the_persons_yes_is_not_our_time():
+    asked = beat(arrived=1.9, approved=6.9, began=6.95, input_over=7.0, ended=7.0, status="done")
+    assert asked.reaction == pytest.approx(1000)
+
+
+def test_a_step_that_the_device_gave_up_says_nothing_about_the_input():
+    """Its end is when the device stopped waiting for the app, not when an input was over."""
+    spans = beat(arrived=1.82, began=1.9, input_over=6.9, ended=6.95, status="unknown").spans
+    assert "the input" not in spans
+    assert spans["until its result"] == pytest.approx(5130)

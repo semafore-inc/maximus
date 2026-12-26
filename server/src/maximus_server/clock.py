@@ -43,6 +43,11 @@ class Beat:
     status: str = "sent"
     shown: float | None = None  #: When the device took the first picture that looks different.
     shown_came: float | None = None
+    # What the device tells, on our clock. A device that does not tell leaves these out.
+    arrived: float | None = None  #: When the step came to it.
+    approved: float | None = None  #: When the person said yes, if they were asked.
+    began: float | None = None  #: When it began with the input.
+    input_over: float | None = None
 
     @property
     def spans(self) -> Mapping[str, float]:
@@ -52,16 +57,36 @@ class Beat:
             ("until the question", self.came, self.asked),
             ("until the first word", self.asked, self.token),
             ("until the step is sent", self.token, self.sent),
-            ("until its result", self.sent, self.ended),
+            *self._at_the_device(),
             ("until it shows", self.ended, self.shown),
             ("that picture on its way", self.shown, self.shown_came),
         )
         return {name: (b - a) * 1000 for name, a, b in marks if a is not None and b is not None}
 
+    def _at_the_device(self) -> tuple[tuple[str, float | None, float | None], ...]:
+        """From the step's sending until the answer, as far as the device tells."""
+        if self.arrived is None:
+            return (("until its result", self.sent, self.ended),)
+        way = ("step on its way", self.sent, self.arrived)
+        gave_up = self.status == "unknown"  # its end is when the device stopped waiting for the app
+        if gave_up or self.began is None or self.input_over is None:
+            return (way, ("until its result", self.arrived, self.ended))
+        ready = self.arrived if self.approved is None else self.approved
+        return (
+            way,
+            ("until the person's yes", self.arrived, self.approved),
+            ("until it begins", ready, self.began),
+            ("the input", self.began, self.input_over),
+            ("its result on its way", self.input_over, self.ended),
+        )
+
     @property
     def reaction(self) -> float | None:
-        """From the picture until the device had made the input, in milliseconds."""
-        return None if self.ended is None or self.status != "done" else (self.ended - self.taken) * 1000
+        """From the picture until the device had made the input, in milliseconds, without a wait for a yes."""
+        if self.ended is None or self.status != "done":
+            return None
+        waited = 0.0 if self.approved is None or self.arrived is None else self.approved - self.arrived
+        return (self.ended - self.taken - waited) * 1000
 
 
 @dataclass(frozen=True)
@@ -110,6 +135,15 @@ class Clocked(Timed):
     def _note_end(self, step: Step) -> None:
         """The device has answered."""
         self._change_beat(step.id, ended=step.ended, status=step.status)
+
+    def _note_times(self, step: str, times: m.Times | None) -> None:
+        """What the device tells about a step, before it is known here how it ended."""
+        if times is None or self._offset is None or self._offset[0] != self.epoch:
+            return
+        away = self._offset[1]
+        told = (times.came, times.yes, times.began, times.ended)
+        ours = [None if t is None else t / 1000 + away for t in told]
+        self._change_beat(step, arrived=ours[0], approved=ours[1], began=ours[2], input_over=ours[3])
 
     def _note_effects(self) -> None:
         super()._note_effects()

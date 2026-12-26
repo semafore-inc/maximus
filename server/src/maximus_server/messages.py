@@ -127,6 +127,16 @@ class Reply:
 
 
 @dataclass(frozen=True)
+class Times:
+    """When a step came to the device, began and was over, in milliseconds on the clock of its pictures."""
+
+    came: int
+    began: int | None = None
+    ended: int | None = None
+    yes: int | None = None  #: When the person said yes, if they were asked. Until then, nobody was slow.
+
+
+@dataclass(frozen=True)
 class Result:
     """How an action ended."""
 
@@ -138,6 +148,7 @@ class Result:
     #: The control that the step really hit, or that was there instead. Without a name, its label is empty.
     target: Target | None = None
     no_field: bool = False  #: A text or a key had no text field to go to.
+    times: Times | None = None  #: An older device does not tell.
 
 
 @dataclass(frozen=True)
@@ -385,7 +396,21 @@ def parse_result(value: Any) -> Result:
     known = reason if isinstance(reason, str) and len(reason) <= MAX_ID_CHARS else None
     target = _real_control(body.get("target"))
     status, no_field = _one_of(body, "status", STATUSES), body.get("no_field") is True
-    return Result(epoch, _name(body, "id"), status, frame, known, target, no_field)
+    times = _times(body.get("times"))
+    return Result(epoch, _name(body, "id"), status, frame, known, target, no_field, times)
+
+
+def _times(value: Any) -> Times | None:
+    """Only a help to see where the time goes. So odd ones are left out, and the result counts."""
+    if not isinstance(value, Mapping):
+        return None
+    names = ("came", "yes", "began", "ended")
+    try:
+        found = {name: _whole(value, name) for name in names if value.get(name) is not None}
+    except BadMessage:
+        return None
+    in_order = list(found.values())
+    return Times(**found) if "came" in found and in_order == sorted(in_order) else None
 
 
 def _real_control(value: Any) -> Target | None:

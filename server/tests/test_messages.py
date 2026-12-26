@@ -106,3 +106,24 @@ def test_ids_are_not_reused_by_another_connection():
 def test_a_number_that_is_far_too_large_is_refused(epoch):
     with pytest.raises(m.BadMessage):
         m.parse_control({"v": 1, "epoch": epoch, "event": "stop"})
+
+
+def test_a_result_may_tell_its_times():
+    plain = {"v": 1, "epoch": 3, "id": "a", "status": "done"}
+
+    def read(times):
+        return m.parse_result({**plain, "times": times}).times
+
+    assert m.parse_result(plain).times is None
+    assert read({"came": 5, "yes": 7, "began": 8, "ended": 9}) == m.Times(5, 8, 9, 7)
+    assert read({"came": 5, "began": 8, "ended": 9, "later": 1}) == m.Times(5, 8, 9)
+    assert read({"came": 5}) == m.Times(5)  # it never began
+
+
+@pytest.mark.parametrize(
+    "odd", [7, [], {}, {"began": 8}, {"came": "5"}, {"came": -1}, {"came": 9, "began": 8}, {"came": 5, "yes": 9, "began": 8}]
+)  # fmt: skip
+def test_odd_times_are_left_out_and_the_result_counts(odd):
+    """They only help to see where the time goes. A clock that ran backwards helps nobody."""
+    found = m.parse_result({"v": 1, "epoch": 3, "id": "a", "status": "done", "times": odd})
+    assert (found.status, found.times) == ("done", None)

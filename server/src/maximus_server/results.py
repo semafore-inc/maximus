@@ -49,6 +49,7 @@ class Results(Stuck):
             self._past = {name: past for name, past in self._past.items() if name != step.id}
             return
         self._last_result = self._now()
+        self._note_times(step.id, result.times)
         self._take_in(ended, result.reason)
         self._expect_results()
 

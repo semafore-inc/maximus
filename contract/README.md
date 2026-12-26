@@ -394,6 +394,18 @@ run: look at the screen before trying again. An optional `reason` says why, such
  "target": {"label": "Search", "role": "button"}}
 ```
 
+`times` is optional and helps only to see where the time goes. It holds whole milliseconds on the clock of the pictures,
+the same one as their `at`: `came` when the step came to the device, `began` when the core told the app to act, `ended` when
+the app had answered, and `yes` when the person said yes, if they were asked. If they were asked again, it is the yes to the
+last question. A step that never began has only `came`. After `unknown`, `ended` is when the core stopped waiting. `came` ≤
+`yes` ≤ `began` ≤ `ended`. The server leaves out odd times and takes the rest of the result as it is. Nothing may be decided
+by them.
+
+```json
+{"v": 1, "epoch": 3, "id": "a17", "status": "done", "frame": 483,
+ "times": {"came": 91250, "yes": 93400, "began": 93412, "ended": 93590}}
+```
+
 **Taking a step back.** The server is not told that a step waits for the person's yes, which can take as long as they are
 away. If it wants to stop waiting, it sends `maximus.task` with a higher `rev`. The core then drops each step that has
 not begun, with its approval, and answers `cancelled`. It interrupts one that is under way, and answers as soon as that
