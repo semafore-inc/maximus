@@ -37,7 +37,9 @@ The key is a secret of the platform with the name `model-key`. It is never in th
 first deployment, `release.py` says how to add it. Leave out `--service` to go back to a GPU. Before you use this shape:
 
 - **Give it a key of its own, with a credit limit at the service that never resets.** That one holds whatever happens.
-  Without it, the server asks the model nothing, and says so in the app. The limit for a day also holds for a new copy,
+  Without it, the server asks the model nothing, and says so in the app. If you want to do without it all the same,
+  give both `release.py` and `check_key.py` the option `--key-without-limit`. Then nothing holds over several days but the
+  credit of the account, and not even that if the account buys more by itself. The limit for a day also holds for a new copy,
   because it asks the service what the key has spent today. The limit for a session begins again with each session. Nothing
   here holds over several days, because no folder of a copy lasts. If you also ask the model elsewhere, the limits of all keys
   add up. So with a budget of 100 USD you could give 70 to this key and 25 to the one for
