@@ -24,14 +24,14 @@ import Testing
         func send(samples: [Float]) { sound += samples.count }
     }
 
-    private let clock = ManualClock(), core = Recorder(), link = Link(), microphone = FakeMicrophone(), ear = MadeUpEar()
+    private let clock = ManualClock(), core = Recorder(), link = Link(), microphone = FakeMicrophone(), ear = MadeUpEar(), speakers = MadeUpSpeakers()
     private let session: Session
 
     init() {
         let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
         session = Session(
             core: core, screen: FakeScreen(), microphone: microphone, targets: computer, input: computer, link: link, clock: clock,
-            destination: "test", hearing: ear)
+            destination: "test", hearing: ear, sound: speakers)
         core.answers["ready"] = #"[{"effect":"bar","state":"working","text":""}]"#
         link.onEvent?(.link(.connected))
         link.onEvent?(.connection(up: true))
@@ -156,24 +156,6 @@ import Testing
         quiet(ms: 500)
         say("yes")
         #expect(answers.map { $0["approval"]?.string } == ["b"])
-    }
-
-    /// The Mac plays a video. Its sound comes back through the microphone, and nothing tells it from a person in the room. What was
-    /// playing when the question came is no answer. A yes that begins after that is one, which the person knows.
-    @Test func theMacsOwnSoundIsHeardLikeAnyVoice() {
-        speak(ms: 600)
-        show(readFor: 0)
-        speak(ms: 3000)
-        ear.says("and then she said yes")
-        quiet(ms: 600)
-        ear.end("yes")
-        #expect(answers.isEmpty && link.requests == ["yes"], "it was playing before the question")
-        quiet(ms: 500)
-        say("and then she said yes")
-        #expect(answers.isEmpty, "a yes in the middle of other words is none")
-        quiet(ms: 500)
-        say("yes")
-        #expect(answers.count == 1)
     }
 
     /// The same question about the same step, after a new look at the window.
@@ -333,6 +315,24 @@ import Testing
         quiet(ms: 520)
         ear.end("yes")
         #expect(answers.isEmpty && link.requests == ["Open the budget.", "yes"])
+    }
+
+    /// Only the person decides how long a yes takes.
+    @Test func aSlowYesCounts() {
+        show()
+        speak(ms: 1500)
+        quiet(ms: 900)
+        ear.end("Yes, please.")
+        #expect(answers.map { $0["yes"]?.bool } == [true] && link.requests.isEmpty)
+    }
+
+    /// The person has pressed Yes meanwhile, and the step may be about to begin.
+    @Test func aNoToAStepThatHasJustBegunLeavesAtOnce() {
+        show()
+        speak(ms: 300)
+        hide()
+        ear.says("no wait")
+        #expect(link.requests == ["no wait"] && answers.isEmpty)
     }
 
     @Test func aRecogniserThatIsNotReadyPromisesNothing() {

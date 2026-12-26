@@ -1,26 +1,46 @@
+import Foundation
+
 @testable import MaximusKit
 
-/// Hears only what a test says it hears.
+/// Hears only what a test says it hears, and as strictly as the real one: nothing without a sentence that was started, and nothing
+/// after its end.
 @MainActor final class MadeUpEar: WordHearing {
     var onWords: ((HeardWords) -> Void)?
-    var isReady = true
+    /// The program ended, or it is there again. A sentence from before that is lost.
+    var isReady = true { didSet { isOpen = false } }
     private(set) var starts = 0, stops = 0, heard = 0
+    private var isOpen = false
     private var reply: ((HeardWords) -> Void)?
     /// All that anybody ever waited for, as from a recogniser that answers late.
     private(set) var late: [(HeardWords) -> Void] = []
     var isAsked: Bool { reply != nil }
-    func start() { (starts, heard, reply) = (starts + 1, 0, nil) }
-    func hear(_ samples: [Float]) { heard += samples.count }
+
+    func start() { (starts, heard, reply, isOpen) = (starts + 1, 0, nil, isReady) }
+    func hear(_ samples: [Float]) { if isOpen, reply == nil { heard += samples.count } }
     func finish(_ reply: @escaping @MainActor (HeardWords) -> Void) {
+        guard isOpen else { return reply(HeardWords("", isCut: true)) }
         self.reply = reply
         late.append(reply)
     }
-    func stop() { (stops, reply) = (stops + 1, nil) }
+    func stop() { (stops, reply, isOpen) = (stops + 1, nil, false) }
+
     func end(_ words: String, isCut: Bool = false) { end(HeardWords(words, isCut: isCut)) }
     func end(_ words: HeardWords) {
         let last = reply
-        reply = nil
+        (reply, isOpen) = (nil, false)
         last?(words)
     }
-    func says(_ words: String) { onWords?(HeardWords(words)) }
+    func says(_ words: String) { if isOpen { onWords?(HeardWords(words)) } }
+}
+
+/// What this Mac plays. A test says so.
+@MainActor final class MadeUpSpeakers: SoundLooking {
+    var isAloud = false
+    /// macOS does not say.
+    var isStuck = false
+    private(set) var looks = 0
+    func look(_ reply: @escaping @MainActor (Bool) -> Void) {
+        looks += 1
+        if !isStuck { reply(isAloud) }
+    }
 }

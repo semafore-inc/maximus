@@ -266,7 +266,14 @@ What you say leaves this Mac in one of two ways, and Settings says under Privacy
 - **Only for the card that you could read.** If it changes, or if you began to type before it was there, press Return again.
 - **By voice**, in English, once [the download for speech](#the-download-for-speech) is there and the microphone is on. Say "yes" or "no" when you
   have read the card, which then says so. The words are recognised on this Mac. Those that the server recognises never count, because it could then agree to its own steps.
-  Any voice counts, also one from a video that this Mac plays, if it begins after you could read the card. A program on this Mac does this while the microphone is on, and takes about 420 MB of memory.
+  A program on this Mac does this while the microphone is on, and takes about 420 MB of memory.
+- **While this Mac plays sound, no spoken yes counts**, unless only headphones play it. Otherwise a web page could say yes to its own step. The card then
+  does not offer it, and the button and Return work as always. A spoken no counts all the same. macOS says which programs play something,
+  not whether it can be heard, so a call or a silent player that keeps its sound open counts too. So do wireless headphones that do not say what they are, and AirPlay as long as it is the Mac's output.
+  Speakers in the socket for headphones look like headphones.
+- **Any voice in the room counts.** Maximus cannot tell yours from that of somebody else who says yes to the card.
+- **"Yes ... but change the time."** If you go on before the step has begun, the yes is taken back, and Maximus asks again. A yes counts after half a
+  second of quiet, and the step often begins less than half a second after that. What you say later is a new request, and the step has happened.
 - **While the screen is paused**, nothing that you say or ask for is sent. The bar says so, and its button ends the pause.
 
 ### The download for speech
@@ -327,8 +334,8 @@ What you say leaves this Mac in one of two ways, and Settings says under Privacy
 - **No holes in a sentence.** If you are cut off while you speak, the rest of the sentence is not sent, or "do not delete it" could arrive as "delete
   it". That holds for Stop, a lost connection, a password field, another microphone, and when you mute and press Talk again within 10 seconds.
   Maximus hears you again after a second of quiet.
-  If the server did not understand a sentence to its end, the app tells the core. That can be a moment after you stopped, and only a message that would go
-  out without a question will wait for it, for a second at most.
+  If the server did not understand a sentence to its end, the app tells the core. That can be a moment after you stopped, and nothing waits for it
+  today, because every message asks. Before messages may go out without a question (`tells` in the contract), the core has to wait for it.
 - **A server cannot keep Stop waiting.** Messages of more than 256 KB end the connection. The rest is read away from the main thread, at most
   200 messages and 1 MB a second. If far more keeps coming, the connection ends. A message with more than 1000 values is left out, and so is a text that no person
   writes and that takes seconds to show, such as a letter with thousands of marks. Only the newest 64 drawings stay, with up to 200 characters each.

@@ -52,6 +52,8 @@ import Foundation
         /// The question went away since the person began, or has to be read again. Even if the same one is back by the end, a yes is none.
         var isTooOld = false
         var saidNo = false
+        /// The Mac played something meanwhile, so it may be nobody's yes.
+        var wasPlayed = false
         var isAnnounced = false
         /// The recogniser gets nothing more of it, and is asked for the end.
         var isEnding = false
@@ -65,6 +67,7 @@ import Foundation
 
     private let hearing: any WordHearing
     private let clock: any SessionClock
+    private let isAloud: () -> Bool
     private let tell: (News) -> Void
     /// The one that can be answered now.
     private var question: Approval?
@@ -75,8 +78,9 @@ import Foundation
     private var recent: [Float] = []
     private var count = 0
 
-    init(_ hearing: any WordHearing, clock: any SessionClock, tell: @escaping (News) -> Void) {
-        (self.hearing, self.clock, self.tell) = (hearing, clock, tell)
+    /// - Parameter isAloud: the microphone may hear what this Mac plays.
+    init(_ hearing: any WordHearing, clock: any SessionClock, isAloud: @escaping () -> Bool, tell: @escaping (News) -> Void) {
+        (self.hearing, self.clock, self.isAloud, self.tell) = (hearing, clock, isAloud, tell)
         hearing.onWords = { [weak self] in self?.heard($0) }
     }
 
@@ -107,17 +111,26 @@ import Foundation
             recent += samples
             if isSpeaking, next == nil { next = new() }
             if next == nil { recent = recent.suffix(Self.before) }
+            listenForTheMac()
             guard sentence == nil else { return }
             begin()
         } else {
             feed(samples)
         }
+        listenForTheMac()
         follow(isSpeaking: isSpeaking, isSure: isSure)
+    }
+
+    private func listenForTheMac() {
+        guard sentence?.question != nil || next?.question != nil, isAloud() else { return }
+        sentence?.wasPlayed = true
+        next?.wasPlayed = true
     }
 
     private func new() -> Sentence {
         count += 1
-        return Sentence(name: "u\(count)", beganAt: clock.nowMs, question: question)
+        // The card does not offer it while the recogniser is away.
+        return Sentence(name: "u\(count)", beganAt: clock.nowMs, question: isReady ? question : nil)
     }
 
     private func begin() {
@@ -174,7 +187,10 @@ import Foundation
             announce()
             return tell(.words(made(of: words, in: now)))
         }
-        if case .no = ShortAnswer(words.text, to: question.summary, isSpoken: true) { return sayNo() }
+        if case .no = ShortAnswer(words.text, to: question.summary, isSpoken: true) {
+            // The step that it is about may have begun. The core takes a yes back once it hears of the words.
+            return now.saidNo || self.question == question ? sayNo() : letGo()
+        }
         if ShortAnswer.isSurelyMore(words.text, than: question.summary) { letGo() }
     }
 
@@ -214,9 +230,9 @@ import Foundation
         switch ShortAnswer(words.text, to: about.summary, isSpoken: true) {
         // "Yes", a pause, "but not that": what is being said now may take it back.
         case .yes where next == nil:
-            let isStillThere = question == about && sentence?.isTooOld == false
+            let counts = question == about && sentence?.isTooOld == false && sentence?.wasPlayed == false && !isAloud()
             goOn()
-            if isStillThere { tell(.answer(about, yes: true)) }
+            if counts { tell(.answer(about, yes: true)) }
         case .yes: close(words)
         case .no(let goesOn):
             sayNo()
