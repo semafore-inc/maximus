@@ -69,10 +69,12 @@ class Run:
                 result = Result(number, False, f"broken off: {str(error) or 'the connection did not come back'}")
             self.results[number] = result
             self.tell(f"  {result.short}")
+            if 1 in self.results and self.results[1].ok is False:
+                return  # there is no server, so the other parts would only wait
         if self.twice and 3 in self.results:
             self.results[3].ok = False
             self.results[3].short += f"; in other parts, twice: {', '.join(self.twice)}"
-        if 6 in wanted:
+        if 6 in self.results:
             self.results[6].lines = speed.lines(self.speed)
 
     async def _enter(self, here: Room, number: int) -> None:

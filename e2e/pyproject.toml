@@ -33,7 +33,7 @@ ignore = ["RUF001", "RUF002", "RUF003", "ASYNC110"]
 python_version = "3.11"
 strict = true
 files = ["maximus_e2e"]
-mypy_path = "../server/src:../server:../server/deploy/src:../server/deploy:.build/server/src:.build/server"
+mypy_path = "../server/src:../server:../server/deploy/src:../server/deploy:.build/server/src:.build/server:.build/server/deploy/src:.build/server/deploy"
 explicit_package_bases = true
 follow_imports = "silent"
 
