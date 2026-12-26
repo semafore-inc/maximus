@@ -37,6 +37,7 @@ def metadata(packages, links):
 
 
 class LicencesTest(unittest.TestCase):
+    # Runs on the Macs of people too. No test here may start a real tool that can reach a keychain, such as security or codesign.
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

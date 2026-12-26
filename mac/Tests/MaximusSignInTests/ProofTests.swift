@@ -44,9 +44,15 @@ struct ProofTests {
         #expect(Known().device.count == 43)
     }
 
+    /// The same rule as in scripts/tests/real.py. A Mac of somebody that works for GitHub is not thrown away.
+    private static let isThrownAway = {
+        let environment = ProcessInfo.processInfo.environment
+        return environment["GITHUB_ACTIONS"] == "true" && environment["RUNNER_ENVIRONMENT"] == "github-hosted"
+    }()
+
     /// Nothing is saved: the chip makes a key and forgets it. But it answers only while the Mac is unlocked, and until then this
     /// waits for ever. So never on a Mac that somebody uses.
-    @Test(.enabled(if: SecureEnclave.isAvailable && ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true")) func theChipOfThisMacSigns() throws {
+    @Test(.enabled(if: SecureEnclave.isAvailable && isThrownAway)) func theChipOfThisMacSigns() throws {
         let key = try KeychainKeys(service: "https://nowhere.example", hasEnclave: true).make()
         let signature = try P256.Signing.ECDSASignature(rawRepresentation: key.sign(Data("words".utf8)))
         #expect(try P256.Signing.PublicKey(rawRepresentation: key.publicKey).isValidSignature(signature, for: Data("words".utf8)))
