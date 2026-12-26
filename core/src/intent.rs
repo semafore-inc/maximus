@@ -322,7 +322,7 @@ impl Intent {
         if let Some(decision) = beyond_judgement(self.effect, action, seen) {
             return decision;
         }
-        let is_permitted = permit.is_some_and(|permit| permit.effect() == self.effect);
+        let is_permitted = permit.is_some_and(|permit| permit.effect() == Some(self.effect));
         let was_asked_for = self.asked && is_permitted && matches!(self.effect, Effect::Send | Effect::Delete);
         if self.effect != Effect::None && !was_asked_for {
             return Decision::Asks;

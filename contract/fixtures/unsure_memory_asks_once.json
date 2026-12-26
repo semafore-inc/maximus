@@ -34,8 +34,7 @@
      "epoch": 1,
      "from": 1,
      "id": "k1",
-     "text": "Mom is Mama in WhatsApp",
-     "sure": false
+     "text": "Mom is Mama in WhatsApp"
     }
    },
    "expect": [

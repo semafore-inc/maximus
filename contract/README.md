@@ -629,8 +629,12 @@ deletions they asked for. Each one is a permit, sent as the app event `maximus.p
 ```json
 {"v": 1, "epoch": 3, "ask": 7, "from": 7, "id": "p1", "effect": "send", "to": "Mom", "text": "Hi"}
 {"v": 1, "epoch": 3, "ask": 7, "from": 7, "id": "p2", "effect": "delete", "what": "Old list"}
+{"v": 1, "epoch": 3, "ask": 7, "from": 7, "id": "p3", "effect": "keep", "text": "Mom is Mama in WhatsApp"}
 {"v": 1, "epoch": 3, "id": "p1", "withdrawn": true}
 ```
+
+The last kind is for a line of the [lasting memory](#lasting-memory) and for no step. A step that names one asks as if it had
+named none.
 
 A step then says what it does and which permit it uses: `{"effect": "send", "permit": "p1"}`, as part of the
 `maximus.action`. The core lets it run without a question only if all of this holds:
@@ -923,22 +927,36 @@ computer, and nowhere else for good.
 without the screen, the page or the plan of the model, and sends the app event `maximus.keep`:
 
 ```json
-{"v": 1, "epoch": 3, "from": 7, "id": "k1", "text": "Mom is Mama in WhatsApp", "sure": true}
+{"v": 1, "epoch": 3, "from": 7, "id": "k1", "text": "Mom is Mama in WhatsApp", "permit": "p3"}
 {"v": 1, "epoch": 3, "from": 8, "id": "k1", "undo": true}
 ```
 
 - `from` is the request whose words asked for it. One without words, such as `resume`, does not count. Newer words
   change nothing, because a fact stays true.
-- With `sure` true, the core answers with the effect `keep` at once. There is no question. The bar shows one line,
-  "Remembered: Mom is Mama in WhatsApp", with Undo.
-- Without it, the core asks once, with `approval_show` and `"about": "memory"`. [Who can say yes](#who-can-say-yes)
-  holds as for a step. The question waits while a step has one, stays while the person speaks, and ends after 60 seconds
-  or with Stop.
+- `permit` names a [permit](#what-the-person-asked-for) with the effect `keep`. Like every permit, the server takes it from
+  the person's words alone, without looking at the screen. It says that they asked to remember this, and its `text` comes
+  from those words.
+- The core has a line saved without a question only if all of this holds:
+  - The permit is there and was not used, taken back or withdrawn. The rules for `ask`, `from` and `id` are those for every
+    permit, and `from` is the same in both messages.
+  - `text` is the same as in the permit. Only white space and invisible characters make no difference.
+  - If the whole request was typed, its words contain those of `text`, in a row. For spoken words, the core cannot check this.
+  - Those words did not break off.
+
+  Then it answers with the effect `keep` at once, and the bar shows one line with the whole text, "Remembered: Mom is Mama
+  in WhatsApp", with Undo. A permit is good for one line.
+- Otherwise the core asks once, whatever the server says, with `approval_show` and `"about": "memory"`.
+  [Who can say yes](#who-can-say-yes) holds as for a step. The card shows the whole line. The question waits while a step has
+  one, stays while the person speaks, and ends after 60 seconds or with Stop. A yes to it says nothing about the steps: if
+  the person has taken over, the work stays paused until they let go.
+- No line ever makes a step ask less. A line is not the person's words: it does not count as a request, no permit and no
+  `asked` in an `intent` may be taken from it, and it allows no step.
 - A line has at most 160 characters and nothing that a person cannot see, and there are at most 50. A row of 13 or more
-  digits stays out, because card and account numbers look like that. A phone number that starts with + may have 15.
-  There is no list of forbidden words. The model is told not to save secrets, the app never takes words from a password
-  field, and the person sees what was saved.
-- Each `id` counts once, and one request brings at most 5 lines.
+  digits, also with spaces, dashes, dots or slashes in it, stays out, because card and account numbers look like that. A
+  phone number that starts with + may have 15. There is no list of forbidden words. The model is told not to save secrets,
+  the app never takes words from a password field, and the person sees what was saved.
+- Each `id` counts once, and one request brings at most 5 lines. If the server sends an `id` again, also with `undo`, because
+  something may have been lost with the connection, the core says again how it ended.
 
 **The app keeps the list.** After `keep` it writes the line to the file, which only the person can read, sends
 `settings` with the new `facts`, and then `kept` with `saved` true. After `keep_undo`, Undo in the bar or Delete in the
@@ -951,7 +969,7 @@ takes no line from the list that breaks the rules above.
 | `status` | `reason` |
 |---|---|
 | `saved`, `failed`, `undone` | |
-| `denied` | Empty after a no, `no_answer` after 60 seconds |
+| `denied` | Empty after a no or if the question was taken back, `no_answer` after 60 seconds |
 | `refused` | `off`, `full`, `known`, `too_long`, `digits`, `unreadable` or `too_many` for one request |
 
 The list goes out as `facts` in `maximus.instructions`, whole each time, at the same moments as the [lasting

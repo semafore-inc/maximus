@@ -1,5 +1,7 @@
 //! What the server took from the person's own words, before any step.
 //!
+//! One can also be for a line of the lasting memory. That one never lets a step run.
+//!
 //! A permit names one message or one deletion. It lets a single step run without a question, and only if the real window
 //! carries exactly the name in it, and exactly its text goes out. Nothing here interprets a name. So it covers only keys and
 //! text for a control that shows what they do: Return in the field with the message, or Delete on what is chosen. What a
@@ -36,6 +38,11 @@ pub enum Wish {
         /// Its whole name.
         what: String,
     },
+    /// This is remembered for good. It is no step.
+    Keep {
+        /// The whole line.
+        text: String,
+    },
 }
 
 const LONGEST_NAME: usize = 200;
@@ -56,6 +63,7 @@ impl Permit {
                 is_readable.then_some(Wish::Send { to: part("to", LONGEST_NAME)?, text })?
             }
             "delete" => Wish::Delete { what: part("what", LONGEST_NAME)? },
+            "keep" => Wish::Keep { text: part("text", LONGEST_NAME)? },
             _ => return None,
         };
         Some(Self { from: given.get("from").and_then(Value::as_u64).unwrap_or_default(), what })
@@ -69,15 +77,22 @@ impl Permit {
 
     /// Whom or what it is for.
     pub(crate) fn name(&self) -> &str {
-        let (Wish::Send { to: name, .. } | Wish::Delete { what: name }) = &self.what;
+        let (Wish::Send { to: name, .. } | Wish::Delete { what: name } | Wish::Keep { text: name }) = &self.what;
         name
     }
 
-    pub(crate) fn effect(&self) -> Effect {
+    /// What a step with it does. Nothing if it is for no step.
+    pub(crate) fn effect(&self) -> Option<Effect> {
         match self.what {
-            Wish::Send { .. } => Effect::Send,
-            Wish::Delete { .. } => Effect::Delete,
+            Wish::Send { .. } => Some(Effect::Send),
+            Wish::Delete { .. } => Some(Effect::Delete),
+            Wish::Keep { .. } => None,
         }
+    }
+
+    /// The person asked to have just this line remembered.
+    pub(crate) fn keeps(&self, line: &str) -> bool {
+        matches!(&self.what, Wish::Keep { text } if *text == normal(line))
     }
 
     /// The step does just this, going by what is really there.
@@ -92,7 +107,7 @@ impl Permit {
                     && there.files.as_ref().is_some_and(Vec::is_empty)
                     && sends(text, action, seen, &there)
             }
-            Wish::Send { text: None, .. } => false,
+            Wish::Send { text: None, .. } | Wish::Keep { .. } => false,
             Wish::Delete { what } => {
                 matches!(&action.kind, Kind::Key { chord } if chord.is(&[], "delete") || chord.is(&["cmd"], "delete"))
                     && there.selected.as_ref().is_some_and(|chosen| chosen == &[what.as_str()])
@@ -128,7 +143,7 @@ pub(crate) fn decide(effect: Effect, permit: Option<&Permit>, action: &Action, s
     if let Some(decision) = beyond_judgement(effect, action, seen) {
         return decision;
     }
-    if permit.is_some_and(|permit| permit.effect() == effect && permit.covers(action, seen))
+    if permit.is_some_and(|permit| permit.effect() == Some(effect) && permit.covers(action, seen))
         && !safety::asks_by_fact(action, seen)
     {
         Decision::WasAskedFor

@@ -231,9 +231,10 @@ impl Core {
         }
     }
 
-    /// The name in the permit of this action.
+    /// The name in the permit of this action. One for the lasting memory has none for a step.
     fn permitted_name(&self, action: &Action) -> Option<&str> {
-        Some(self.permits.get(action.permit.as_ref()?)?.as_ref()?.name())
+        let permit = self.permits.get(action.permit.as_ref()?)?.as_ref()?;
+        permit.effect().map(|_| permit.name())
     }
 
     fn message(&self, action: &Action, seen: &Observed) -> sent::Message {
@@ -278,17 +279,19 @@ impl Core {
     }
 
     /// The words that the person typed after this request.
-    fn typed_after(&self, ask: u64) -> Vec<String> {
+    pub(super) fn typed_after(&self, ask: u64) -> Vec<String> {
         self.typed.iter().filter(|(typed, _)| *typed > ask).map(|(_, word)| word.clone()).collect()
     }
 
     /// `not_as_requested` says why something that was asked for needs a question.
     fn ask(&mut self, seen: &Observed, not_as_requested: Option<&str>) {
         let name = self.queue.front().and_then(|item| self.permitted_name(&item.action)).map(str::to_owned);
-        let Some(item) = self.queue.front_mut() else { return };
+        let Some(item) = self.queue.front() else { return };
         if let Some(reason) = seen.reason_not_to_ask(matches!(item.action.kind, Kind::Drag { .. })) {
             return self.finish_first(Ending::Refused, reason);
         }
+        self.hide_questions();
+        let Some(item) = self.queue.front_mut() else { return };
         self.approvals = self.approvals.saturating_add(1);
         let approval = Approval::new(self.approvals, &item.action, seen);
         let may_repeat = self.uncertain.contains(&approval::likeness(&item.action, seen));

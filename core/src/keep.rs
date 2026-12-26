@@ -45,13 +45,28 @@ fn is_unseen(c: char) -> bool {
     !is_writing && (text::is_line_break(c) || text::plain(c.encode_utf8(&mut [0; 4])).is_empty())
 }
 
-/// Digits of any script count, also with spaces and dashes between them.
+/// Digits of any script count, also with spaces, dashes, dots and slashes between them.
 fn has_long_row(line: &str) -> bool {
-    let is_row = |c: char| c.is_numeric() || c.is_whitespace() || matches!(c, '-' | '\u{2010}'..='\u{2015}');
+    let line = with_dashes(line);
+    let is_row =
+        |c: char| c.is_numeric() || c.is_whitespace() || matches!(c, '-' | '\u{2010}'..='\u{2015}' | '\u{2212}');
     line.split_inclusive(|c| !is_row(c))
         .scan(false, |after_plus, part| {
             let was_after_plus = std::mem::replace(after_plus, part.ends_with('+'));
             Some((was_after_plus, part.chars().filter(|c| c.is_numeric()).count()))
         })
         .any(|(is_phone, digits)| digits > if is_phone { LONGEST_PHONE } else { LONG_ROW.saturating_sub(1) })
+}
+
+/// A dot or a slash between two long groups of digits as a dash. In a date, at least one of the groups is short.
+fn with_dashes(line: &str) -> String {
+    let signs: Vec<char> = line.chars().collect();
+    let is_long = |digits: usize| digits >= 3;
+    let joins = |at: usize| {
+        let (before, after) = signs.split_at(at);
+        is_long(before.iter().rev().take_while(|c| c.is_numeric()).count())
+            && is_long(after.iter().skip(1).take_while(|c| c.is_numeric()).count())
+    };
+    let shown = |(at, c): (usize, &char)| if matches!(c, '.' | '/') && joins(at) { '-' } else { *c };
+    signs.iter().enumerate().map(shown).collect()
 }

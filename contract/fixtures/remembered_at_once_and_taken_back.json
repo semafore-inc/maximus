@@ -43,6 +43,25 @@
   {
    "at": 900,
    "in": {
+    "event": "permit",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "ask": 1,
+     "from": 1,
+     "id": "p1",
+     "effect": "keep",
+     "text": "Mom is Mama in WhatsApp"
+    }
+   },
+   "never": [
+    "keep",
+    "approval_show"
+   ]
+  },
+  {
+   "at": 900,
+   "in": {
     "event": "keep",
     "message": {
      "v": 1,
@@ -50,7 +69,7 @@
      "from": 1,
      "id": "k1",
      "text": "Mom is Mama in WhatsApp",
-     "sure": true
+     "permit": "p1"
     }
    },
    "expect": [

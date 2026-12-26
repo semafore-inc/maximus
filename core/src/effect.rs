@@ -160,8 +160,9 @@ pub(crate) fn keep_undo(id: &str) -> Value {
 }
 
 pub(crate) fn ask_about_a_line(approval: &str, digest: &str, line: &str) -> Value {
-    json!({"effect": "approval_show", "approval": approval, "digest": digest, "about": "memory",
-        "summary": "Remember this?", "details": [{"name": "Remember", "value": crate::text::visible(line)}]})
+    let (question, rows) = ("Remember this?", json!([{"name": "Remember", "value": crate::text::visible(line)}]));
+    json!({"effect": "approval_show", "approval": approval, "digest": digest, "about": "memory", "summary": question,
+        "details": rows, "card": {"sentence": question, "lines": rows, "about": digest}})
 }
 
 /// `may_undo`: the text is about a step that nobody asked for, and it may be possible to undo it.

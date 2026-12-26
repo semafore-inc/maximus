@@ -8,6 +8,7 @@ use std::collections::VecDeque;
 use serde_json::{Value, json};
 
 use super::Core;
+use crate::permit::Permit;
 use crate::{action, approval, effect, keep};
 
 /// Lines of which the core still knows the name, so that they can be taken back.
@@ -37,6 +38,8 @@ struct Line {
     from: u64,
     text: String,
     state: State,
+    /// The status and the reason that the server was told last.
+    told: Option<(&'static str, &'static str)>,
     /// The question while it shows: its name and its digest.
     card: Option<(String, String)>,
 }
@@ -74,27 +77,51 @@ impl Core {
             if let Some(at) = known {
                 self.take_back(at);
             }
-        } else if known.is_none() {
+        } else if let Some(at) = known {
+            self.tell_again(at);
+        } else {
             self.keep_line(id, from, message);
         }
     }
 
     fn keep_line(&mut self, id: String, from: u64, message: &Value) {
         let read = self.fitting_line(from, message.get("text").unwrap_or(&Value::Null));
-        let state = match (&read, message.get("sure")) {
-            (Err(_), _) => State::Over,
-            (Ok(_), Some(Value::Bool(true))) => State::Saving,
-            (Ok(_), _) => State::Asking { until: self.now.saturating_add(QUESTION_LIMIT_MS) },
+        let state = match &read {
+            Err(_) => State::Over,
+            Ok(line) if self.uses_a_permit(from, message, line) => State::Saving,
+            Ok(_) => State::Asking { until: self.now.saturating_add(QUESTION_LIMIT_MS) },
         };
-        match &read {
-            Err(reason) => self.tell_kept(&id, "refused", reason),
-            Ok(text) if state == State::Saving => self.out.push(effect::keep(&id, text)),
-            Ok(_) => {}
+        if let (Ok(text), State::Saving) = (&read, state) {
+            self.out.push(effect::keep(&id, text));
         }
-        self.keeping.lines.push_back(Line { id, from, text: read.unwrap_or_default(), state, card: None });
+        let refused = read.as_ref().err().copied();
+        let line = Line { id, from, text: read.unwrap_or_default(), state, told: None, card: None };
+        self.keeping.lines.push_back(line);
         if self.keeping.lines.len() > MAX_LINES {
             self.keeping.lines.pop_front();
         }
+        if let Some(reason) = refused {
+            self.tell_kept(self.keeping.lines.len().saturating_sub(1), "refused", reason);
+        }
+    }
+
+    /// Whether the person's own words ask for just this line. The permit that says so is good for nothing else then.
+    fn uses_a_permit(&mut self, from: u64, message: &Value, line: &str) -> bool {
+        let Some(id) = action::name(message.get("permit")) else { return false };
+        // The end of the sentence may have changed what it means.
+        let is_unsure = self.unsure_until.is_some_and(|until| until > self.now) && self.last_spoken >= Some(from);
+        if is_unsure || self.cut_off >= Some(from) {
+            return false;
+        }
+        let typed = self.typed_after(0);
+        let is_good = |permit: &Permit| {
+            permit.from == from && permit.keeps(line) && (self.has_unheard || permit.is_named_in(&typed))
+        };
+        let is_asked_for = self.permits.get(&id).and_then(Option::as_ref).is_some_and(is_good);
+        if is_asked_for {
+            self.permits.insert(id, None);
+        }
+        is_asked_for
     }
 
     /// The line, or why it cannot be saved.
@@ -116,14 +143,15 @@ impl Core {
         match line.state {
             State::Asking { .. } => self.end_question(at, "denied", ""),
             State::Saving | State::Saved => self.out.push(effect::keep_undo(&line.id)),
-            State::Over => {}
+            State::Over => self.tell_again(at),
         }
     }
 
     /// The app saved a line, could not, or took it out again, also because the person pressed Undo.
     pub(super) fn kept(&mut self, event: &Value) {
         let id = event.get("id").and_then(Value::as_str).unwrap_or_default();
-        let Some(line) = self.keeping.lines.iter_mut().find(|line| line.id == id) else { return };
+        let Some(at) = self.keeping.position(id) else { return };
+        let Some(line) = self.keeping.lines.get_mut(at) else { return };
         let (state, status) = match (line.state, event.get("saved") == Some(&Value::Bool(true))) {
             (State::Saving, true) => (State::Saved, "saved"),
             (State::Saving, false) => (State::Over, "failed"),
@@ -131,7 +159,7 @@ impl Core {
             _ => return,
         };
         line.state = state;
-        self.tell_kept(id, status, "");
+        self.tell_kept(at, status, "");
     }
 
     /// Whether this was the answer to a question about a line.
@@ -159,8 +187,8 @@ impl Core {
 
     /// After a Stop, the server does not need to hear about it.
     pub(super) fn drop_questions(&mut self) {
+        self.hide_questions();
         for at in 0..self.keeping.lines.len() {
-            self.hide_question(at);
             if let Some(line) = self.keeping.lines.get_mut(at).filter(|line| matches!(line.state, State::Asking { .. }))
             {
                 line.state = State::Over;
@@ -200,12 +228,18 @@ impl Core {
         }
     }
 
-    fn end_question(&mut self, at: usize, status: &str, reason: &str) {
+    fn end_question(&mut self, at: usize, status: &'static str, reason: &'static str) {
         self.hide_question(at);
         let Some(line) = self.keeping.lines.get_mut(at) else { return };
         line.state = State::Over;
-        let id = line.id.clone();
-        self.tell_kept(&id, status, reason);
+        self.tell_kept(at, status, reason);
+    }
+
+    /// Before a step asks, so that there are never two cards.
+    pub(super) fn hide_questions(&mut self) {
+        for at in 0..self.keeping.lines.len() {
+            self.hide_question(at);
+        }
     }
 
     fn hide_question(&mut self, at: usize) {
@@ -214,8 +248,17 @@ impl Core {
         }
     }
 
-    fn tell_kept(&mut self, id: &str, status: &str, reason: &str) {
-        let mut payload = json!({"v": 1, "epoch": self.epoch, "id": id, "status": status});
+    /// The server asks again if its question or the answer may have been lost with a connection.
+    fn tell_again(&mut self, at: usize) {
+        if let Some((status, reason)) = self.keeping.lines.get(at).and_then(|line| line.told) {
+            self.tell_kept(at, status, reason);
+        }
+    }
+
+    fn tell_kept(&mut self, at: usize, status: &'static str, reason: &'static str) {
+        let Some(line) = self.keeping.lines.get_mut(at) else { return };
+        line.told = Some((status, reason));
+        let mut payload = json!({"v": 1, "epoch": self.epoch, "id": line.id, "status": status});
         if let (false, Some(fields)) = (reason.is_empty(), payload.as_object_mut()) {
             fields.insert("reason".to_owned(), json!(reason));
         }
