@@ -9,10 +9,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 
 from .messages import Action
-from .refusals import allows, does, is_refused, may_be_refused, says_again
+from .refusals import allows, does, is_no, is_refused, may_be_refused, says_again
 from .rules import plain
 from .seeing import Frame
-from .tasks import near, same_step
+from .tasks import near, presses_again, same_message, same_step
 
 NO_PICTURE = Frame(0, 0, 1, "", b"")
 #: More than this many are not kept. A person who says no that often has long said it in words.
@@ -30,6 +30,8 @@ class Refusal:
 
     def covers(self, action: Action) -> bool:
         """Whether an action is that step, or another way to do the same."""
+        if self.by_person and same_message(action, self.action):
+            return True
         if self.old:
             return self._covers_later(action)
         if same_step(action, self.action) or _nearly_same(action, self.action):
@@ -99,6 +101,8 @@ class Gate:
 
     queue: list[tuple[Action, Frame]] = field(default_factory=list)
     doubtful: dict[str, Action] = field(default_factory=dict)  # by step id: may have run
+    #: Messages of earlier requests that may have gone out. Nobody knows, so the person has to say "again".
+    maybe_sent: tuple[Action, ...] = ()
     refusals: tuple[Refusal, ...] = ()
     #: The step that was turned down last, or that may have run, if none was sent since. "Again" means it.
     latest: Action | None = None
@@ -115,6 +119,8 @@ class Gate:
         """The work is over. What the person said no to stays refused until they say otherwise."""
         self.in_doubt = self.weighed = self.decided = frozenset()
         self.queue = []
+        unsure = tuple(a for a in self.doubtful.values() if a.message is not None)
+        self.maybe_sent = (*self.maybe_sent, *unsure)[-KEEP:]
         self.doubtful = {}
         self.taken_back = {}
         self.refusals = tuple(replace(r, old=r.old + 1) for r in self.refusals if r.by_person)
@@ -122,7 +128,7 @@ class Gate:
     def forget(self) -> None:
         """Forgets all of it."""
         self.end_work()
-        self.refusals = ()
+        self.refusals = self.maybe_sent = ()
 
     def refuse(self, action: Action, *, during: Iterable[str], by_person: bool, old: int = 0) -> None:
         """The person or the device said no to a step. ``old`` is 1 if the work it was for has just ended."""
@@ -167,6 +173,8 @@ class Gate:
             if (question or says_again(words))
             and allows(a, words, question=question, latest=self._is_latest(a), ran=True)
         }
+        if (question or says_again(words)) and not is_no(words):
+            self.maybe_sent = tuple(a for a in self.maybe_sent if not allows(a, words, question=question))
         if back or ran:
             self.refusals = tuple(r for r in self.refusals if r not in back)
             self.doubtful = {k: a for k, a in self.doubtful.items() if k not in ran}
@@ -195,7 +203,10 @@ class Gate:
             )
         if any(r.covers(action) for r in self.refusals):
             return "refused", "it was refused before. Ask, and name the step"
-        if any(same_step(action, a) for a in self.doubtful.values()):
+        doubtful = (*self.doubtful.values(), *self.maybe_sent)
+        if any(same_message(action, a) for a in doubtful) or any(
+            same_step(action, a) or presses_again(action, a) for a in self.doubtful.values()
+        ):
             return "may_have_run", "it may already have run. Ask the person"
         return None
 

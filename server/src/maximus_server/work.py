@@ -538,6 +538,9 @@ class Worker(Tidier):
         if message is None or self.task is None or not sends(action):
             return action
         turn.message = None
+        action = replace(action, message=message)
+        if not self.options.direct_messages:
+            return action
         said = [text for _, text in self._transcript.texts(self.task.utterances)]
         if not is_asked_for(message, said):
             self.counters["message_not_asked"] += 1

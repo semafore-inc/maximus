@@ -194,13 +194,21 @@ def may_have_sent(action: Action, then: Sequence[Action]) -> bool:
 
     A button such as "Send", or a text with Return after it. A search or a web address may be entered again.
     """
-    if action.requested is not None or action.kind == "click":
-        return action.requested is not None or needs_finished_speech(action)
+    if action.message is not None or action.kind == "click":
+        return action.message is not None or needs_finished_speech(action)
     if action.kind != "type" or not any(one.keys is not None and one.keys[-1] == "enter" for one in then[:1]):
         return False
     text = (action.text or "").strip()
     is_address = " " not in text and "." in text.strip(".")
     return not (is_address or set(_label(action).split()) & _LOOKS_UP)
+
+
+def same_message(a: Action, b: Action) -> bool:
+    """Whether two steps send the same text to the same recipient, by whatever button or key."""
+    one, other = a.message, b.message
+    if one is None or other is None:
+        return False
+    return (plain(one.to), one.text.split()) == (plain(other.to), other.text.split())
 
 
 def moves_on(action: Action) -> bool:

@@ -155,7 +155,10 @@ Messages between the server and the device follow the [contract](../contract/REA
   it. "Next", arrow keys, Tab, page keys and scrolling may come several times.
 - **A message says whose wish it is.** The step that sends it carries the recipient and the text (`requested`), but only
   if both stand in one sentence of the person. The device then need not ask. A name or a text that only the screen or the
-  model knows is never passed on like that.
+  model knows is never passed on like that. **This is off** unless `MAXIMUS_DIRECT_MESSAGES=yes` is set.
+- **A message goes out once.** After a "no", it is not proposed again by any button or key until the person asks for it.
+  If nobody knows whether it went out, a picture without it is no proof, so only "again" or a yes to that question sends it
+  once more. Both hold for later requests too.
 - **A step that did not run is no failed attempt.** If a name or a place did not fit, the model hears why, and the real name
   of the control if the device sends it. The same refusal three times, or eight in a row, leads to a question.
 - **After four steps in a row that did not work, the person is asked once** whether to try something else. If that does

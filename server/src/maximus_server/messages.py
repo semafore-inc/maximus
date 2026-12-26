@@ -7,7 +7,7 @@ import math
 import re
 import secrets
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import count
 from typing import Any, Literal
 
@@ -89,6 +89,8 @@ class Action:
     app: str | None = None
     ids: tuple[str, ...] | None = None
     requested: Requested | None = None  #: Set if this step sends a message that the person asked for.
+    #: The message that this step sends, as the model says. It stays here: it only prevents a second one.
+    message: Requested | None = field(default=None, compare=False)
 
     @property
     def draws(self) -> bool:

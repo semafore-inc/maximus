@@ -294,6 +294,11 @@ class Prover(State):
         if step.status == "unknown":
             if verdict.answer == "unsure":
                 self._briefing.note(f"check: cannot tell whether {step.short} ran. Do not repeat it")
+            elif verdict.answer == "no" and self._may_be_out(step):
+                self._briefing.note(
+                    f"check: {step.short} does not show{because}. It may be out all the same, so do not send "
+                    "it again. Ask the person"
+                )
             else:
                 self._gate.doubtful = {k: v for k, v in self._gate.doubtful.items() if k != step.id}
                 ran = "ran" if verdict.answer == "yes" else "did not run"
@@ -306,6 +311,11 @@ class Prover(State):
             self._count_miss(now)
         elif verdict.answer == "yes" and self.task is not None:
             self.task = replace(self.task, misses=0)
+
+    def _may_be_out(self, step: Step) -> bool:
+        """Whether a step may have sent something. A picture without it is then no proof that it did not."""
+        earlier = [s.action for s in self._mine() if s.sent < step.sent and not s.action.draws][-1:]
+        return may_have_sent(step.action, ()) or any(may_have_sent(a, [step.action]) for a in earlier)
 
     def _count_miss(self, step: Step) -> None:
         """What follows if a step changed nothing. :class:`~maximus_server.stuck.Stuck` does it."""
