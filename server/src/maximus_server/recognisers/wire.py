@@ -183,11 +183,13 @@ class Realtime(ABC):
                 open_timeout=OPEN_SECONDS,
                 close_timeout=CLOSE_SECONDS,
             )
-        except InvalidStatus as refused:
-            raise RecogniserError(f"the recogniser answered {refused.response.status_code}") from None
         except TimeoutError:
             raise Stuck("the recogniser does not answer") from None
         except (OSError, WebSocketException) as error:
+            if door is not None and self._beside is not None:
+                self._beside.give_up(door)  # ours would have let us in, and whoever it was may have the key
+            if isinstance(error, InvalidStatus):
+                raise RecogniserError(f"the recogniser answered {error.response.status_code}") from None
             raise RecogniserError(f"cannot reach the recogniser: {type(error).__name__}") from None
         try:
             # Before any sound goes out and any word counts.

@@ -26,3 +26,7 @@ class MadeUpBeside:
 
     def was_stuck(self):
         self.told.append("stuck")
+
+    def give_up(self, door):
+        assert door == self.door
+        self.told.append("given up")

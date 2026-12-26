@@ -35,6 +35,8 @@ PAUSES_S = (0.5, 1.0, 2.0, 5.0, 15.0, 30.0)
 #: How many sentences in a row may stay without an answer before it is started anew, which takes about 1 s.
 MOST_STUCK = 2
 LOOK_S = 0.05
+#: For a new start to take a connection. One that says it can hear does so at once.
+CHECK_SECONDS = 3.0
 #: All that the program gets of our environment. Keys are none of its business.
 PASSED_ON = ("HOME", "LANG", "PATH", "TMPDIR", "USER", "MAXIMUS_VOICE_FOLDER")
 _LEASH = Path(__file__).with_name("leash.py")
@@ -91,8 +93,7 @@ class Beside:
     def holds(self, door: Door, ours: int) -> bool:
         """Whether it is this program that answers on a connection from our port ``ours``, and no other.
 
-        If not, another one has joined it on its port, and has seen the key. So the program is started anew,
-        with another key and on another port.
+        If not, another one has joined it on its port, and has seen the key. So this start is given up.
         """
         with self._lock:
             process = self._process
@@ -100,7 +101,7 @@ class Beside:
                 return False
         if peer.holds(process.pid, door.port, ours):
             return True
-        self._give_up(door)
+        self.give_up(door)
         return False
 
     def was_heard(self) -> None:
@@ -113,10 +114,10 @@ class Beside:
         if self._stuck >= MOST_STUCK:
             log.warning("the recogniser hangs, so it is ended")
             self._stuck = 0
-            self._give_up(self._door)
+            self.give_up(self._door)
 
-    def _give_up(self, door: Door | None) -> None:
-        """Ends the program behind this door. ``_keep`` starts the next one."""
+    def give_up(self, door: Door | None) -> None:
+        """Ends the program behind this door. The next one gets another key and another port."""
         with self._lock:
             if door == self._door and self._can_hear.is_set():  # or it has ended already
                 self._can_hear.clear()  # so that nobody goes there any more
@@ -174,11 +175,26 @@ class Beside:
                     return "the recogniser on this computer ended at once"
                 try:
                     if client.get(f"http://127.0.0.1:{door.port}/health").status_code == httpx.codes.OK:
-                        return None
+                        return self._check(process, door)
                 except httpx.HTTPError:
                     pass  # it does not listen yet
                 time.sleep(LOOK_S)
         return "the recogniser on this computer took too long to start"
+
+    def _check(self, process: subprocess.Popen[bytes], door: Door) -> str | None:
+        """Whether it is this program that listens there. The answer is why nobody can be heard, if not.
+
+        Without this, only the next sentence would find out, and be lost. Nothing is said on the connection.
+        """
+        until = time.monotonic() + CHECK_SECONDS
+        with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", door.port), 1.0) as probe:
+            while time.monotonic() < until and process.poll() is None:
+                if peer.holds(process.pid, door.port, probe.getsockname()[1]):
+                    return None
+                time.sleep(LOOK_S)
+        if process.poll() is not None:
+            return "the recogniser on this computer ended at once"
+        return "another program answers in the place of the recogniser on this computer"
 
     def _kill(self) -> None:
         """Ends the leash and everything on it, now."""

@@ -219,6 +219,46 @@ def test_the_first_sentence_waits_until_it_can_hear():
     assert came == ["ready"]
 
 
+# ---- one whose port somebody else has
+
+
+def test_people_are_told_while_somebody_else_answers_and_it_recovers_by_itself(start, monkeypatch):
+    monkeypatch.setattr(beside, "PAUSES_S", (0.1,))
+    monkeypatch.setattr(beside, "CHECK_SECONDS", 0.2)
+    running = start()
+    door = running._door
+    with monkeypatch.context() as other:
+        other.setattr(beside.peer, "holds", lambda *_: False)
+        assert not running.holds(door, 1)  # a sentence finds out first
+        assert until(lambda: running.trouble is not None)
+        with pytest.raises(RecogniserError, match="another program"):
+            asyncio.run(running.ready())
+    assert until(lambda: running.trouble is None)  # and nobody has said anything
+    assert asyncio.run(running.ready()).key != door.key
+
+
+@pytest.mark.parametrize("how", ["refuses", "hangs up"])
+def test_whoever_refuses_the_connection_may_have_seen_the_key(how):
+    program = MadeUpBeside()
+
+    async def gone(_reader, writer):
+        writer.close()
+
+    async def main():
+        if how == "hangs up":
+            made = await asyncio.start_server(gone, "127.0.0.1", 0)
+        else:
+            made = serve(None, "127.0.0.1", 0, process_request=lambda ws, _: ws.respond(403, ""))
+        async with made as server:
+            url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
+            async for _ in NemoRecogniser("m", "", beside=program.at(url)).hear(sound()):
+                pass
+
+    with pytest.raises(RecogniserError):
+        asyncio.run(main())
+    assert program.told == ["given up"]
+
+
 # ---- one that hangs
 
 
