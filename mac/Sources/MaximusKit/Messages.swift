@@ -210,6 +210,9 @@ public struct ControlReading: Sendable, Hashable {
     public var around: [Detail]?
     /// The window was not read, because most clicks on such a control need no yes. If this one does, it is read then.
     public var skippedWindow = false
+    /// Where the field is that has the keyboard, on the whole desktop and from the top left. Only for the bar, which must not
+    /// lie over it. Never told to the core.
+    public var field: CGRect?
 
     public init(
         at: Place, to: Place? = nil, window: String? = nil, value: String? = nil, browserUI: Bool? = nil,
@@ -242,7 +245,7 @@ public struct ControlReading: Sendable, Hashable {
     /// The same control, as if nothing around it could be read.
     var withoutWindow: ControlReading {
         var reading = self
-        (reading.window, reading.value, reading.context, reading.around, reading.isIncomplete) = (nil, nil, [], nil, true)
+        (reading.window, reading.value, reading.context, reading.around, reading.isIncomplete, reading.field) = (nil, nil, [], nil, true, nil)
         return reading
     }
 

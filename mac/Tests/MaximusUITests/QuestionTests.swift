@@ -245,7 +245,6 @@ import Testing
             settle()
         }
 
-        /// As macOS does it: first to the buttons, and then to whatever has the keyboard.
         func empty() throws {
             let text = try #require(window.firstResponder as? NSTextView)
             text.selectAll(nil)
@@ -261,6 +260,7 @@ import Testing
             settle()
         }
 
+        /// As macOS does it: first to the buttons, and then to whatever has the keyboard.
         func pressReturn(isHeld: Bool = false, secondsAgo: TimeInterval = 0) {
             if !pressShortcut(isHeld: isHeld, secondsAgo: secondsAgo) { window.firstResponder?.keyDown(with: model.currentEvent()!) }
             settle()

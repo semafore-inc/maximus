@@ -199,6 +199,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// Called with the points that the next step needs, and the display, before anything is read there. Nothing in the way of
     /// Maximus's own may stay. Says whether something had to move. Called without points when the work is over.
     @ObservationIgnored public var onAim: ((_ points: [ScreenPoint], _ display: Int) -> Bool)?
+    /// Called with the field that Maximus is about to type into. See `ControlReading.field`.
+    @ObservationIgnored public var onField: ((CGRect) -> Void)?
     /// The longest time until macOS finds what was below a window that has just moved. Most often it does so at once.
     static let makeWayMs: UInt64 = 150
     static let lookAgainMs: UInt64 = 15
@@ -1139,6 +1141,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
                 }
             }
             checks = [check.id: check]
+            if check.point == nil, !reading.at.own, let field = reading.field { onField?(field) }
             tellRead(check, reading)
         }
     }
