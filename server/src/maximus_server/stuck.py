@@ -121,7 +121,7 @@ class Stuck(Timed):
             s.ended
             for s in self._mine()
             if s.status == "stale"
-            and not (self._is_excused(s) or self._shows(s))
+            and not (self._is_excused(s) or self._was_dropped(s) or self._shows(s))
             and (same_place(action, s.action) or is_something_else(action, s))
         ]
         until = max(ended, default=-NEXT_PICTURE) + NEXT_PICTURE
