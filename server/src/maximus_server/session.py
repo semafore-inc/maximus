@@ -342,11 +342,13 @@ class LiveSession(Rememberer):
         self._delete_pictures()
         self._trail.clear()
         self._briefing.forget()
+        self._knows_before = True  # what comes late about it is forgotten too
         self.conversation = Conversation().add("system", self._prompt)
 
     def reconnected(self, runtime: Runtime, hello: m.Hello) -> None:
         """The device is back on a new connection. Anything not answered may or may not have run."""
         self.runtime, self._back = runtime, self._now()
+        self._knows_before = True
         self._device_clock.forget()
         self._working = self._checking = self._tidying = False
         self._paused = False  # "resume" may have been lost. The device says it again if the person is busy

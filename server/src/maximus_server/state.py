@@ -17,7 +17,7 @@ from .joining import OneSpeech
 from .keeping import Judge
 from .leftovers import Leftovers
 from .models import ActionModel, PerSession
-from .prompt import ACTION_PROMPT, with_memory, with_wishes
+from .prompt import ACTION_PROMPT, before_the_loss, with_memory, with_wishes
 from .runtime import Options, Runtime
 from .seeing import DeviceClock, Frame, Frames, PointerTrail
 from .tasks import Step
@@ -116,6 +116,7 @@ class State(Announcer):
         self._silent_checks = 0  # in a row
         self._looking: asyncio.Future[dict[str, Verdict] | None] | None = None  # the check that is under way
         self._said: tuple[str, ...] = ()  # replies shown for this request
+        self._knows_before = False  # whether it knows by itself what was done before this connection
         self._about_memory: tuple[str, ...] = ()  # what the app told the person about lines of the memory
         self._question = ""  # what the model asked the person last, until they say something
         self._told_no = False  # the last step was blocked because the person had said no to it
@@ -127,6 +128,15 @@ class State(Announcer):
         """What the person always wants, and had remembered. It is no request, and ``forget`` keeps it."""
         self._wishes, self._facts = given.text, given.facts
         self._tell_rules()
+
+    def last(self, given: m.Last) -> None:
+        """What was done before the connection was lost for too long. It is no request, so nothing starts."""
+        if self._knows_before or given.epoch != self.epoch:
+            return
+        self._knows_before = True
+        said = before_the_loss(given)
+        self._briefing.note(said)
+        self.log.add("before", "", 0, text=said)
 
     @property
     def _prompt(self) -> str:
