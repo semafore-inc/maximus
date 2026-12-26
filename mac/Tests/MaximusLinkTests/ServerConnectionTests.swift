@@ -271,6 +271,32 @@ import Testing
         #expect(line.states.last == .connected)
     }
 
+    /// Nobody answered one call for long. That says nothing about a call that is made anew later.
+    @Test(arguments: ["the person stopped", "it was lost", "it was refused"]) func aNewCallMayTakeTwoMinutesAgain(after end: String) {
+        let line = Line(open: false)
+        line.link.connect()
+        line.wire.onEvent?(.starting)
+        line.clock.advance(by: ServerWait.longestHoldMs)
+        line.wire.onEvent?(.waiting(.held(isLong: true), askAgain: 1))
+        #expect(line.states.last == .waiting(.held(isLong: true)))
+        switch end {
+        case "the person stopped":
+            line.link.rest()
+            line.link.connect()
+        case "it was lost":
+            line.clock.advance(by: 1000)
+            line.wire.onEvent?(.lost("The connection was lost"))
+            line.clock.advance(by: 500)
+        default:
+            line.clock.advance(by: 1000)
+            line.wire.onEvent?(.refused("The key was not accepted."))
+            line.link.connect()
+        }
+        line.clock.advance(by: 4000)
+        line.wire.onEvent?(.starting)
+        #expect(line.states.last == .waiting(.held(isLong: false)) && !line.wire.closed)
+    }
+
     @Test func aHeldCallKeepsTheTimeThatTheServerSaid() {
         let line = Line(open: false)
         line.link.connect()
