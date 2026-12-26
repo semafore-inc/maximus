@@ -58,7 +58,6 @@ to the model. Both must change together with this page.
 | `say "TEXT"` | A short reply on the screen | No |
 | `remember "TEXT"` | What the model will need from this screen later. Older pictures are taken away, and this stays | No |
 | `title "TEXT"` | A few words for the bar | No |
-| `message "TO" "TEXT"` | The next step sends a message that the person asked for: who gets it, and all of its text. With it, the same message never goes out twice, or again after a no. The model is told of this line only with `MAXIMUS_DIRECT_MESSAGES=yes`. Then the server also passes it on as `requested`, if both stand in the person's own words | No |
 | `ask "TEXT"` | A question that must be answered first | Yes |
 | `change "TEXT"` | The person changed the request. `TEXT` is the new one. The server raises `rev` | Yes |
 | `done` or `done "TEXT"` | Everything asked for is finished. The server checks this before it says so. `done ""` counts as `done`; every other empty text is dropped | Yes |

@@ -233,6 +233,32 @@ import Testing
         #expect(desk.links[0].asked == ["Open the garden page"] && desk.model.fieldText.isEmpty)
     }
 
+    /// A pause is remembered, and whoever asks for something later may have forgotten it.
+    @Test func aRequestDuringAPauseIsNotSentBlind() {
+        let before = Desk()
+        before.ready()
+        before.model.pauseScreen(true)
+        let desk = Desk(store: before.store)
+        desk.ready()
+        #expect(desk.model.session.isPaused && desk.model.missing == nil, "it stays, and nobody asked for anything")
+        desk.model.fieldText = "Write a list"
+        desk.model.submitField()
+        #expect(desk.model.missing == .paused && desk.links[0].asked.isEmpty && desk.model.fieldText == "Write a list")
+        desk.model.fixMissing()
+        #expect(!desk.model.session.isPaused && !desk.store.load().screenPaused && desk.model.missing == nil)
+        #expect(desk.links[0].asked == ["Write a list"] && desk.model.fieldText.isEmpty, "one press is enough")
+    }
+
+    @Test func theOtherContinueOnlyEndsThePause() {
+        let desk = Desk()
+        desk.ready()
+        desk.model.pauseScreen(true)
+        desk.model.fieldText = "Write a list"
+        desk.model.submitField()
+        desk.model.pauseScreen(false)
+        #expect(desk.model.missing == nil && desk.links[0].asked.isEmpty && desk.model.fieldText == "Write a list")
+    }
+
     @Test func withoutTheScreenTalkSaysItToo() {
         let desk = Desk(refused: [.screen])
         desk.ready()

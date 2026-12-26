@@ -125,7 +125,7 @@
     "secure": false,
     "app": "Google Chrome",
     "element": "el-1",
-    "value": "https://a.example/?d=words",
+    "value": "javascript:send()",
     "bundle": "com.google.Chrome",
     "browser_ui": true
    },

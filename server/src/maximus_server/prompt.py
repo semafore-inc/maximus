@@ -95,18 +95,6 @@ ask "The milk for today or for Friday?"
 Example. heard (finished): "Sam, did you eat yet?"
 ignore"""
 
-#: Added only if the device may send a message without a question, because the person said who gets it and its text.
-DIRECT_RULE = """
-
-One more line belongs to the format, right before the step that sends a message: message "TO" "TEXT". It says who \
-gets it and all of its text, as the person said it.
-Example. heard (finished): "send Lee see you at six"
-click 500 940 field "Message to Lee"
-type field "Message to Lee" "See you at six"
-message "Lee" "See you at six"
-key enter
-done"""
-
 #: Added in the live view. Without the last sentences, models said that they would watch, and then that they were done.
 LIVE_RULE = """
 
