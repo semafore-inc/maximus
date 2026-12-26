@@ -14,6 +14,7 @@ from .models import ModelError
 from .moved import is_one_more
 from .state import Turn
 from .tasks import Step, describe, hits_the_same, is_again, moves_on, near, presses_again, same_place, told
+from .trying import only_fills_in
 
 log = logging.getLogger("maximus.steps")
 
@@ -25,8 +26,11 @@ class Serious(Holder):
     _put: str = ""  #: What the person was asked last.
     _judged: frozenset[tuple[str, str]] = frozenset()  #: What they said after a step, once it was understood.
 
+    _followed: tuple[m.Action, ...] = ()  #: Those in a dialog that a step opened, see :meth:`_came_up`.
+
     def _start_clean(self) -> None:
         super()._start_clean()
+        self._followed = ()
         self._known_at = {}
         self._put = ""
         self._judged = frozenset()
@@ -44,10 +48,21 @@ class Serious(Holder):
             return None
         if last.sent >= turn.at and not near(action, last.action):
             return None
-        shown = self.frames.names(last.frame or 0), self.frames.names(turn.frame.number if turn.frame else 0)
-        if is_one_more(action, last.action, *shown):
-            return None  # such as "Delete" in the dialog that this opened. The core asks about that one
-        return None if self._is_another(action, last) else last
+        return None if self._came_up(action, last, turn) or self._is_another(action, last) else last
+
+    def _came_up(self, action: m.Action, last: Step, turn: Turn) -> bool:
+        """Whether this is, say, "Delete" in the dialog that ``last`` opened. The core judges that one.
+
+        One such control may follow a step, and none may follow that one: a growing list would never end.
+        """
+        if turn.frame is None or any(same_place(last.action, one) for one in self._followed):
+            return False
+        if not is_one_more(
+            action, last.action, self.frames.names(last.frame or 0), self.frames.names(turn.frame.number)
+        ):
+            return False
+        self._followed = (*self._followed, action)
+        return True
 
     @staticmethod
     def _does_the_same(action: m.Action, step: Step) -> bool:
@@ -73,19 +88,17 @@ class Serious(Holder):
     def _is_another(self, action: m.Action, last: Step) -> bool:
         """Whether this is the next of several: another text, or another thing after one that worked.
 
-        If the same texts were typed again, that is the same message, and so are the clicks into its fields.
+        If the same form was only filled in again, that is the same message.
         """
         mine = [s for s in self._mine() if not s.action.draws]
-        earlier = [s.action for s in mine if s.sent < last.sent]
-        texts = {one.text for one in earlier if one.kind == "type"}
-        since = [s.action for s in mine if s.sent > last.sent and s.status in ("sent", "done", "unknown")]
-        if any(one.kind == "type" and one.text not in texts for one in since):
+        texts = {s.action.text for s in mine if s.action.kind == "type" and s.sent < last.sent}
+        since = [s for s in mine if s.sent > last.sent and s.status in ("sent", "done", "unknown")]
+        if any(s.action.kind == "type" and s.action.text not in texts for s in since):
             return True
         if last.serious is None and not near(action, last.action):
             return True  # only its name speaks for it, and "Remove" may be meant many times
-        if any(one.kind == "type" for one in since):
-            since = [one for one in since if not any(same_place(one, old) for old in earlier)]
-        others = not all(same_place(one, last.action) for one in (action, *since))
+        between = (s.action for s in since if not only_fills_in(s))
+        others = not all(same_place(one, last.action) for one in (action, *between))
         return others and (last.verdict == "yes" or not self._may_be_out(last))
 
     def _hold_serious(self, action: m.Action, last: Step, turn: Turn) -> bool:

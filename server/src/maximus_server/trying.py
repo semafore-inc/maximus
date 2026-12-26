@@ -7,7 +7,7 @@ from collections.abc import Collection, Iterable, Sequence
 from .messages import Action, Target
 from .prompt import quoted
 from .rules import plain
-from .tasks import Step, could_not, describe, is_again, near, opens, told
+from .tasks import TABS, Step, could_not, describe, is_again, near, opens, told
 
 #: How often a step may fail at the same place, or run without a sign of it, before another way is needed.
 TRIES = 2
@@ -20,6 +20,11 @@ CLICKS = ("click", "double_click", "right_click")
 MAY_BE_OUT = "If it may have sent, paid, saved or copied something, do not do that again in any way."
 #: A name on the screen can be a whole message.
 MOST_OF_A_NAME = 80
+#: The roles of a control for text. The core has the same ones, and "field" is what the model writes.
+FIELDS = frozenset(
+    {"field", "text field", "textfield", "textbox", "text box", "text input", "combo box", "combobox"}
+    | {"text area", "textarea", "text view", "search field", "searchbox", "search box"}
+)
 #: Keys that only change a text. Without a text field, they do nothing or something else.
 _EDITS = frozenset({"delete", "backspace"}) | {("cmd", key) for key in "avxz"}
 
@@ -74,6 +79,15 @@ def what_ran(action: Action, ran: Action | None = None) -> str:
     if ran is None or is_again(ran, action) or ran.target == action.target:
         return f"not sent again: {describe(action)} is done"
     return f"not sent yet: {describe(action)}. What ran at the same place is {describe(ran)}"
+
+
+def only_fills_in(step: Step) -> bool:
+    """Whether a step only fills in a form: it types, edits, or goes to a field."""
+    action = step.action
+    if action.kind == "click":
+        roles = {one.role.strip().lower() for one in (action.target, step.found) if one is not None}
+        return bool(roles & FIELDS)
+    return action.keys in TABS or needs_a_field(action)
 
 
 def needs_a_field(action: Action) -> bool:

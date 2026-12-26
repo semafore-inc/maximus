@@ -15,11 +15,11 @@ SAME_PLACE = 15
 _MOVES = frozenset({"up", "down", "left", "right", "tab", "pageup", "pagedown", "home", "end"})
 _ARROWS = frozenset({"up", "down", "left", "right"})
 _CARET = _ARROWS | {"home", "end"}
-_TABS = frozenset({("tab",), ("shift", "tab")})
+TABS = frozenset({("tab",), ("shift", "tab")})
 CELL = "cell"  #: The role of a cell in a table, as the device names it.
 #: Shortcuts that work on what is selected, and open nothing.
 _STAYS = frozenset(("cmd", key) for key in "acvxzbiu")
-_SELECTS = frozenset({("cmd", "a"), ("cmd", "c"), *_TABS})
+_SELECTS = frozenset({("cmd", "a"), ("cmd", "c"), *TABS})
 #: Entries that hold what the person said, or what the model made of it.
 FROM_WORDS = frozenset({"request", "changed", "restated", "said", "remembered"})
 
@@ -239,7 +239,7 @@ def leaves(key: Action, text: Action) -> bool:
     """
     keys = key.keys or ("",)
     in_a_cell = text.target is not None and text.target.role == CELL
-    return keys in _TABS or (in_a_cell and len(keys) == 1 and keys[0] in _ARROWS)
+    return keys in TABS or (in_a_cell and len(keys) == 1 and keys[0] in _ARROWS)
 
 
 def only_selects(action: Action) -> bool:

@@ -217,11 +217,12 @@ Messages between the server and the device follow the [contract](../contract/REA
   model looks once more, and then the person is asked. Only their clear yes, or their own new request, lets it out,
   once. It has to come after the question. The yes to the card for the first time is none. A model that reads nothing
   but their words decides on that, in every language, so "um", half a sentence and "no, leave it" are no yes. Return
-  after a serious click counts as the same step. Another text makes it a new one, but not the same texts typed again.
-  So does another control once the check has seen the first one work, or one of the same name that came up after it, as
-  in a dialog that asks once more. For that, the names of the controls have to be known. For an app that does not send
-  `serious`, words such as "Send" on the control have to do. If a result got lost with the connection, the step counts
-  as serious.
+  after a serious click counts as the same step. Another text makes it a new one, but not the same form filled in
+  again. So does another control once the check has seen the first one work, or one of the same name that came up after
+  it, as in a dialog that asks once more. For that, the names of the controls have to be known, and all others have to
+  be where they were. That happens once after a step, so a list that grows does not go on for ever. For an app that
+  does not send `serious`, words such as "Send" on the control have to do. If a result got lost with the connection,
+  the step counts as serious.
 - **Any other step goes out as often as the task needs, if the one before had an effect.** Three buttons "Remove" are three
   steps, because they are in three places. "+" may be clicked ten times, each time as soon as the last one shows, and
   nobody is asked. What counts is the picture that the model saw when it wrote the step again. If the effect came later,

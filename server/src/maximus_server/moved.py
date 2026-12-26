@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
 from .controls import Control
 from .messages import Action
 from .rules import plain
@@ -27,7 +29,9 @@ def is_one_more(
 ) -> bool:
     """Whether a click goes to a control of the same name that came up after the ``earlier`` one.
 
-    The old one is still there, and at this place there was none. Without the names, nobody knows.
+    At this place there was none. All others of that name are where they were, and so is everything that has a
+    name of its own. Otherwise the page may have moved, and this may be the old one. Without the names, nobody
+    knows.
     """
     if not is_again(action, earlier) or not before or not now:
         return False
@@ -35,8 +39,17 @@ def is_one_more(
     if not was or len(there) <= len(was):
         return False
     hit = there[_nearest(action, there)]
-    is_hit = _is_at(hit, action.x or 0, action.y or 0)
-    return is_hit and not any(_is_at(hit, one.x, one.y) for one in was)
+    if not _is_at(hit, action.x or 0, action.y or 0) or any(_is_at(hit, one.x, one.y) for one in was):
+        return False
+    stayed = all(any(_is_at(one, old.x, old.y) for one in there) for old in was)
+    old, new = _single(before), _single(now)
+    return stayed and all(_is_at(new[name], old[name].x, old[name].y) for name in old.keys() & new.keys())
+
+
+def _single(controls: tuple[Control, ...]) -> dict[str, Control]:
+    """The controls whose name no other one has."""
+    often = Counter(plain(one.label) for one in controls)
+    return {plain(one.label): one for one in controls if plain(one.label) and often[plain(one.label)] == 1}
 
 
 def _is_at(control: Control, x: int, y: int) -> bool:

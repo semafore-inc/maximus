@@ -84,6 +84,26 @@ def test_the_same_words_to_somebody_else_are_a_new_message(sure):
     assert filled_in_twice(['type field "To" "Bob"', *FORM[2:]], sure=sure) == 2
 
 
+@pytest.mark.parametrize(
+    "next_one", ['click 900 100 button "Next"', "key down", 'click 100 300 row "Contact"']
+)
+def test_the_same_words_go_to_five_people_one_after_the_other(next_one):
+    """The step to the next person is the same each time, and the check has seen each message go."""
+    one = ['click 500 300 textarea "Message"', 'type textarea "Message" "hi"', SENDEN]
+    s = in_turn([*one, *[next_one, *one] * 4], sure=True, serious=is_senden, seconds=60)
+    assert s.labels.count("Senden") == 5
+    assert not questions(s)
+
+
+@pytest.mark.parametrize("sure", [False, True])
+@pytest.mark.parametrize("key", ["tab", "shift+tab", "cmd+a"])
+@pytest.mark.parametrize("role", ["field", "textarea", "searchbox"])
+def test_a_form_filled_in_again_with_keys_is_no_new_message(role, key, sure):
+    form = [FORM[1], f"key {key}", f'click 700 300 {role} "Text"', f'type {role} "Text" "see you"']
+    s = in_turn([*form, SENDEN, *form, SENDEN, "wait"], sure=sure, serious=is_senden, seconds=60)
+    assert s.labels.count("Senden") == 1
+
+
 def test_the_next_line_of_a_list_is_deleted_with_the_same_button():
     rows = [f'click 300 {y} row "{name}"' for y, name in ((200, "Red"), (240, "Blue"))]
     s = in_turn([rows[0], SENDEN, rows[1], SENDEN], sure=True, serious=is_senden, seconds=20)
@@ -170,9 +190,45 @@ def test_the_same_name_in_a_dialog_that_came_up_is_the_next_step():
         ((FIRST,), (SECOND,)),  # it only moved
         ((FIRST, SECOND), (FIRST, SECOND)),  # it was there before
         ((FIRST,), (FIRST,)),  # there is none
+        ((FIRST,), (Control("Delete", "button", 200, 200), SECOND)),  # that is the old one, further down
+        (
+            (FIRST, Control("Red", "row", 90, 300)),
+            (FIRST, SECOND, Control("Red", "row", 90, 600)),
+        ),  # scrolled
     ],
 )
 def test_without_a_new_control_the_person_is_asked(before, after):
     s = with_names(before, after)
     assert len(s.actions) == 1
+    assert len(questions(s)) == 1
+
+
+def test_one_more_each_time_does_not_go_on_for_ever():
+    """A list grows with each step, so there is always another "Pay" that was not there before."""
+    pays = [Control("Pay", "button", 500, 100 + 120 * n) for n in range(8)]
+    stage = []
+
+    class Kept(Stage):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            stage.append(self)
+
+    async def scene(s):
+        s.obey, done = False, 0
+        s.session.controls(m.Names(1, s.shown + 1, tuple(pays[:1])))
+        s.show(b"0", changed=(0, 0, 1000, 1000))
+        s.type("pay the first one")
+        for _ in range(400):
+            for step in s.actions[done:]:
+                done += 1
+                s.finish(step["id"], picture=False, serious=True)
+                s.session.controls(m.Names(1, s.shown + 1, tuple(pays[: done + 1])))
+                s.show(b"list %d" % done, changed=(300, 0, 400, 1000))
+            await asyncio.sleep(0.02)
+
+    def answer(call):
+        return f'click 500 {100 + 120 * min(len(stage[0].actions), 7)} button "Pay"'
+
+    s = play(scene, then=answer, then_check="unsure", sees=False, stage=Kept)
+    assert len(s.actions) == 2
     assert len(questions(s)) == 1
