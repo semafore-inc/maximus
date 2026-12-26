@@ -502,7 +502,7 @@ class Prover(State):
         self._finishing = self._was_done = None
         self._failure = None
         self._told_early = False
-        self._wanted_again = self._said_unseen = frozenset()
+        self._wanted_again = self._said_unseen = self._too_soon = frozenset()
         self._looked_at, self._awaited = (frozenset(), None), None
         self._saw_too_early = None
         self._left_apps = ()
