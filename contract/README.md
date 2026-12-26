@@ -479,7 +479,8 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
 - The app event `maximus.voice`, `{"v":1,"epoch":3,"voice":false}`, follows if that changes, for example because the
   recogniser of the server failed or works again. It means the same as `voice` in `maximus.ready`, from then on and for
   this connection, whatever its `epoch`. While the recogniser starts for the first time, `voice` is true, because the
-  server keeps what is said until then. An app that does not know this event keeps to what `maximus.ready` said.
+  server keeps what is said until then. It is about `mic` only and changes nothing about `maximus.words`, so an app that
+  recognises the words itself ignores it. An app that does not know this event keeps to what `maximus.ready` said.
 - After resuming, the server treats every `waiting` action as `unknown`, and any other action it has no result for. It
   looks at a new picture before it proposes anything. While a request is open, the app therefore sends a whole picture
   on the new connection, also if nothing has changed. If none comes within 10 s, the server ends the request as `failed`.
