@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from dataclasses import replace
 
 from . import messages as m
@@ -241,7 +242,7 @@ class Prover(State):
         if turn != self._turns or self.task is None or self.task.id != task.id:
             return
         for step in steps:
-            self._judge_step(step, (found or {}).get(step.short, UNSURE), saw)
+            self._judge_step(step, self._verdict_for(step, found or {}), saw)
         if failed is not None:
             await self._not_checked(failed, publish)
             return
@@ -301,6 +302,21 @@ class Prover(State):
         ]
         last = self._finishing.shown if self._finishing is not None else ""
         return (*self._said, *drawn, *((last,) if last else ()))
+
+    def _verdict_for(self, step: Step, found: Mapping[str, Verdict]) -> Verdict:
+        """What the checker said about a step, unless it could not know.
+
+        It sees the screen before the first step and after the last one. A tab that was opened in between
+        shows in neither. If the whole request is confirmed, a "no" about such a step says nothing. The last
+        step still has to show, and so does whatever may have sent something.
+        """
+        verdict = found.get(step.short, UNSURE)
+        finished = found.get(GOAL, UNSURE).answer == "yes"
+        later = any(s.sent > step.sent and s.status == "done" and not s.action.draws for s in self._mine())
+        passed = step.status == "done" and later and self._shows_effect(step)
+        if verdict.answer == "no" and finished and passed and not self._may_be_out(step):
+            return UNSURE
+        return verdict
 
     def _judge_step(self, step: Step, verdict: Verdict, saw: int) -> None:
         now = self.steps.get(step.id)
