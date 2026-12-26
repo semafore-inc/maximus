@@ -233,6 +233,9 @@ that: it is for a model of your own. To go back to one, leave out `MAXIMUS_MODEL
   day also holds after a new start. **The key then needs a credit limit at the service that never resets**, and the
   service has to say so. Else nothing is asked, because nothing here holds over several days. Several servers with one key can go over the limit for a day together.
   The limit of the key at the service is the one that always holds.
+  When it starts, the server compares what the key and the account have left with what it may spend in a day, and its log
+  says so if one of them has less. It starts all the same. When nothing is left, the service refuses each question, and the
+  app says why. Not every key may see what the account has. Then the log says that too.
 - **Nothing is sent while nobody asks for anything.** Pictures are not read ahead, unless you set
   `MAXIMUS_READ_AHEAD=yes` and pay for each. **"Tell me when ..." does ask again and again while the screen changes:** every 10 to 30 seconds, which is
   about 60 paid questions in the half hour after which it stops. `MAXIMUS_WATCH_MINUTES` makes that shorter, or `0` turns it off.

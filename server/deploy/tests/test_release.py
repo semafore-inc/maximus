@@ -73,6 +73,7 @@ def test_a_hosted_model_needs_no_gpu_no_engine_and_no_weights(tmp_path, monkeypa
     said = capsys.readouterr().out
     assert "without a GPU" in said
     assert "credit limit that never resets" in said
+    assert "python3 server/deploy/check_key.py --usd-per-day 3\n" in said
     project = tmp_path / "project"
     app = json.loads((project / "app.json").read_text())
     assert app["gpu"] == {"type": "", "count": 0}
@@ -243,7 +244,7 @@ def test_a_model_is_pinned(tmp_path, monkeypatch):
 
 
 def test_the_scripts_need_nothing_installed():
-    for script in ("release.py", "models/pin.py", "models/fetch.py"):
+    for script in ("release.py", "check_key.py", "models/pin.py", "models/fetch.py"):
         done = subprocess.run([sys.executable, "-I", str(HERE / script), "--help"], capture_output=True, check=False)
         assert done.returncode == 0
 
