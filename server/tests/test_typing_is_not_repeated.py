@@ -132,7 +132,7 @@ class SlowDevice(Stage):
 )
 def test_one_answer_may_type_into_a_field_twice(steps):
     async def scene(s):
-        s.type("do it")
+        s.type("write both and send them")
 
     s = play(scene, ["\n".join([*steps, "done"])], then="done", first=0.05, seconds=20, stage=SlowDevice)
     assert len(s.actions) == len(steps)
@@ -202,7 +202,7 @@ def test_it_is_not_asked_over_and_over_while_no_picture_comes():
 @pytest.mark.parametrize("first", ["a", "a\\n"])
 def test_the_next_text_goes_out_even_if_no_picture_ever_comes(first, second):
     async def scene(s):
-        s.type("write a then b")
+        s.type("write a then b and send it")
         await asyncio.sleep(0.3)
         (step,) = s.of(m.ACTION)
         s.finish(step["id"], picture=False)

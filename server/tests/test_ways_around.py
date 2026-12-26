@@ -206,7 +206,7 @@ def test_a_picture_from_before_the_step_ended_is_no_proof():
 )
 def test_two_steps_that_look_alike_are_two_steps(two):
     async def scene(s):
-        await s.say("do both")
+        await s.say("delete both, or write Anna twice")
 
     assert len(play(scene, [two + "done"], then="wait", seconds=6).actions) == 2
 
@@ -293,7 +293,7 @@ def test_an_old_denial_is_not_taken_back_by_a_yes_to_nothing():
 @pytest.mark.parametrize("name", ["enter", "space"])
 def test_a_denied_key_is_not_lost_for_ever(name):
     async def scene(s):
-        await s.say("search for flights")
+        await s.say(f"press {name}")
         await asyncio.sleep(0.3)
         s.finish(s.actions[0]["id"], status="denied")
         await asyncio.sleep(3)

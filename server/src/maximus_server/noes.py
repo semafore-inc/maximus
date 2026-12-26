@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
+from .messages import Action
+from .orders import is_ordered
 from .refusals import Meaning, Offer, Reader, Said, asked_for, offer, still_refused, understand
 
 
@@ -50,6 +52,10 @@ class Noes:
     def asked_for(self, said: Iterable[Said]) -> frozenset[str]:
         """The verbs that all of this asks for."""
         return asked_for(said, self._reader)
+
+    def orders(self, action: Action, orders: Iterable[Sequence[Said]]) -> bool:
+        """Whether these sentences ask for a step, in whichever of these orders they were said."""
+        return all(is_ordered(action, said, self._reader) for said in orders)
 
     def _keep(self, said: Iterable[Said]) -> None:
         """Forgets every other text."""

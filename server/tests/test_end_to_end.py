@@ -187,7 +187,7 @@ def test_stop_cancels_the_answer_and_later_words_of_the_same_sentence():
 
 
 def test_a_burst_of_results_is_all_counted():
-    server, _model = serve(["\n".join(f'click {i * 100} 5 button "B{i}"' for i in range(1, 9)) + "\ndone"],
+    server, _model = serve(["\n".join(f'click {i * 100} 5 button "{i}"' for i in range(1, 9)) + "\ndone"],
                           checks=["yes goal"])  # fmt: skip
 
     async def scene(url):

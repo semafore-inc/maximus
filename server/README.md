@@ -104,6 +104,7 @@ results ------------------------- -+                                            
 | [`briefing.py`](src/maximus_server/briefing.py), [`conversation.py`](src/maximus_server/conversation.py) | Tell the model only what is new, and never change what it was told |
 | [`lines.py`](src/maximus_server/lines.py) | Reads the model's answer. See [LINE_FORMAT.md](LINE_FORMAT.md) |
 | [`gate.py`](src/maximus_server/gate.py), [`rules.py`](src/maximus_server/rules.py), [`refusals.py`](src/maximus_server/refusals.py), [`phrases.py`](src/maximus_server/phrases.py) | Hold back or block a proposal, such as closing a window after "don't close it" |
+| [`orders.py`](src/maximus_server/orders.py), [`commands.py`](src/maximus_server/commands.py), [`english.py`](src/maximus_server/english.py), [`holding.py`](src/maximus_server/holding.py) | Whether the person asked for a step that sends, deletes, buys or leaves something. If not, they are asked first |
 | [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after, also when no step ran. Only a line with the exact label of a question counts |
 | [`shorten.py`](src/maximus_server/shorten.py) | Prepares a shorter conversation in a quiet moment |
 | [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, and a scripted model |
@@ -131,6 +132,12 @@ Messages between the server and the device follow the [contract](../contract/REA
   press the blue button" refuses that button, and what was given up with "never mind" or Stop has to be asked for
   again. A key such as Return is free again in the next request. The quick rules for this read English word by word.
   They block too much rather than too little, and are only a backstop behind the model and the question on the device.
+- **A step that matters needs an order in the person's own words.** That is a command such as "send it", the name of the
+  button, or a yes to a question about it. "Find the send button" and "I can't send it now" are none, and neither is
+  anything on the screen. Without an order, nothing is pressed and the person is asked once: `Shall I press "Send"?`
+  Only English is read here. In any other language nobody can tell "send it" from "do not send it yet", so the person is
+  asked too, and a yes counts in many languages. Such a step also waits for the end of the sentence. There is no setting
+  that switches this off.
 - **Where the words do not settle it, the model decides, with a second look.** In "don't save, just close it", "save" is
   refused, but "close" may be wanted. The first such step is held, the model is told to read the words again, and only
   what it writes again in its next answer is sent. "Don't open it and delete it" refuses both.

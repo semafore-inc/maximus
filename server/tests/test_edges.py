@@ -490,8 +490,8 @@ def test_a_device_without_hello_waits_only_for_a_moment():
 
 def test_a_step_that_waits_is_not_queued_twice():
     async def scene(s):
-        await s.say("write to bob and hit", "write to bob and hit that button", final=False, gap=1)
-        await s.say("write to bob and hit that button")
+        await s.say("write to bob and send", "write to bob and send that mail", final=False, gap=1)
+        await s.say("write to bob and send that mail")
 
     s = play(scene, then=SEND, obey=False, seconds=2)
     assert s.labels == ["Send"]

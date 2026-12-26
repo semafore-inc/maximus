@@ -281,7 +281,7 @@ def _refused(rest: str, no: str) -> tuple[set[str], str]:
     return result(len(clause.words))
 
 
-def _read(sentence: str, *, question: bool = False) -> tuple[set[str], set[str]]:
+def read_sentence(sentence: str, *, question: bool = False) -> tuple[set[str], set[str]]:
     """What one sentence asks for, and what it refuses."""
     text = " ".join(re.sub(r"[^\w', ]+", " ", sentence.lower().replace("’", "'")).split())
     text = spell_out(" ".join(re.sub(r"\s*,[\s,]*", ", ", text).split()))
@@ -314,7 +314,7 @@ def _read(sentence: str, *, question: bool = False) -> tuple[set[str], set[str]]
     return (set() if question else wanted), refused
 
 
-def _sentences(text: str) -> list[tuple[str, bool]]:
+def split_sentences(text: str) -> list[tuple[str, bool]]:
     """Every sentence, and whether it ends with a question mark."""
     parts = [*_SENTENCE.split(text), ""]
     return [(parts[i], "?" in parts[i + 1]) for i in range(0, len(parts) - 1, 2) if parts[i].strip()]
@@ -333,10 +333,10 @@ def _without(refused: Iterable[str], back: Iterable[str]) -> set[str]:
 
 def negated_verbs(text: str) -> set[str]:
     """The verbs the person said not to do, such as ``close`` in "don't close that"."""
-    return set().union(*(_read(sentence)[1] for sentence, _ in _sentences(text)))
+    return set().union(*(read_sentence(sentence)[1] for sentence, _ in split_sentences(text)))
 
 
-def _taken_back(wanted: Iterable[str]) -> set[str]:
+def together(wanted: Iterable[str]) -> set[str]:
     """Every "no" that is over once the person asks for these."""
     back = set(wanted)
     for alike in _ALIKE:
@@ -346,11 +346,11 @@ def _taken_back(wanted: Iterable[str]) -> set[str]:
 
 def offered(question: str) -> set[str]:
     """The verbs that a yes to this question asks for."""
-    sentences = _sentences(question)
+    sentences = split_sentences(question)
     asked = [sentence for sentence, is_question in sentences if is_question] or [s for s, _ in sentences][-1:]
     found: set[str] = set()
     for sentence in asked:
-        refused = _read(sentence)[1]
+        refused = read_sentence(sentence)[1]
         found |= _without(verbs(_BY_THE_WAY.split(plain(sentence))[0].split()), refused)
     return found
 
@@ -418,8 +418,8 @@ class Reader:
 def understand(text: str) -> Meaning:
     """Reads a text."""
     sentences = []
-    for sentence, question in _sentences(text):
-        wanted, refused = _read(sentence, question=question)
+    for sentence, question in split_sentences(text):
+        wanted, refused = read_sentence(sentence, question=question)
         said = plain(sentence)
         sends = _ASKS_TO_SEND.search(said) is not None
         sentences.append(_Sentence(frozenset(wanted), frozenset(refused), sends, frozenset(said.split())))
@@ -427,7 +427,9 @@ def understand(text: str) -> Meaning:
     taken = (
         None
         if before is None
-        else frozenset().union(*(_read(one, question=question)[0] for one, question in _sentences(before)))
+        else frozenset().union(
+            *(read_sentence(one, question=question)[0] for one, question in split_sentences(before))
+        )
     )
     return Meaning(tuple(sentences), taken)
 
@@ -448,7 +450,7 @@ def _read_all(
     for one in said:
         if one.how is How.YES:
             question = reader.question(one.about)
-            back = _taken_back(question.verbs)
+            back = together(question.verbs)
             refused = _without(refused, back | _named_again(refused, question.words))
             asked |= question.verbs
         if one.refuses:
@@ -461,7 +463,7 @@ def _read_all(
                 continue
             sends = {"send"} if sentence.sends else set[str]()
             again = set[str]() if found else _named_again(refused, sentence.words)
-            refused = _without(_without(refused, sends | again) | found, _taken_back(sentence.wanted))
+            refused = _without(_without(refused, sends | again) | found, together(sentence.wanted))
             asked |= sends | sentence.wanted | {verb[1:] for verb in found if verb.startswith("?")}
         if text.taken_back is not None:
             asked |= text.taken_back
@@ -543,7 +545,7 @@ def forbidden(action: Action, request: str) -> bool:
 
 def is_yes(words: str, *, asked: bool = False) -> bool:
     """Whether some sentence is a yes and nothing else. "Okay" is one only if the person was ``asked``."""
-    for sentence, question in _sentences(words):
+    for sentence, question in split_sentences(words):
         text = plain(sentence)
         agrees = _YES.search(text) or (asked and _AGREES.search(text))
         if agrees and not question and set(text.split()) <= _YES_WORDS:
@@ -585,13 +587,13 @@ def says_again(text: str) -> bool:
 
 def _only_says_again(text: str) -> bool:
     """The same, without saying what: "Should I try again?", not "Should I load the page again?"."""
-    said = (plain(sentence) for sentence, _ in _sentences(text))
+    said = (plain(sentence) for sentence, _ in split_sentences(text))
     return any(_AGAIN.search(one) and set(one.split()) <= _NOTHING_NAMED for one in said)
 
 
 def _is_about(question: str, action: Action, *, latest: bool) -> bool:
     """Whether a yes to this question is a yes to this step."""
-    named = _is_named(action, plain(question)) or does(action) & _taken_back(offered(question))
+    named = _is_named(action, plain(question)) or does(action) & together(offered(question))
     return bool(named) or (latest and _only_says_again(question))
 
 
@@ -612,7 +614,7 @@ def allows(
     """
     if forbidden(action, words):
         return False
-    doubt = any(_DOUBT.search(plain(sentence)) for sentence, _ in _sentences(words))
+    doubt = any(_DOUBT.search(plain(sentence)) for sentence, _ in split_sentences(words))
     latest = latest and not old
     if question:
         meant = _is_about(question, action, latest=latest)
@@ -620,11 +622,11 @@ def allows(
         meant = latest and (not ran or _only_says_again(words))
     if meant and not doubt and (is_yes(words, asked=bool(question)) or _only_says_again(words)):
         return True
-    for sentence, is_question in _sentences(words):
+    for sentence, is_question in split_sentences(words):
         text = plain(sentence)
         if is_question or _QUESTION.search(text) or _DOUBT.search(text):
             continue
-        if does(action) & _taken_back(_wanted(text)) or _is_named(action, text):
+        if does(action) & together(_wanted(text)) or _is_named(action, text):
             return True
         if "send" in does(action) and _ASKS_TO_SEND.search(text):
             return True

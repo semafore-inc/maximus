@@ -77,13 +77,20 @@ class Announcer:
         """
         if self.task is None:
             return frozenset(), self._old_noes
+        return self._noes.refused(self._what_was_said(), self._old_noes)
+
+    def _is_ordered(self, action: m.Action) -> bool:
+        """Whether the person has asked for a step like this one, in this request."""
+        return self.task is not None and self._noes.orders(action, self._what_was_said())
+
+    def _what_was_said(self) -> list[list[Said]]:
+        """The sentences of this request, by when they began and by when they ended."""
+        if self.task is None:
+            return []
         names = {*self.task.utterances, *self.task.noes}
         texts = dict(self._transcript.texts(names))
-        orders = [
-            [self._meant(name, texts[name]) for name in order]
-            for order in (list(texts), self._transcript.newest_last(names))
-        ]
-        return self._noes.refused(orders, self._old_noes)
+        orders = (list(texts), self._transcript.newest_last(names))
+        return [[self._meant(name, texts[name]) for name in order] for order in orders]
 
     def _meant(self, name: str, text: str) -> Said:
         no = self._answered_no.get(name, "")

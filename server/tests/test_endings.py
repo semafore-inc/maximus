@@ -109,7 +109,7 @@ def test_after_a_lost_stop_the_question_stays_on_the_screen():
 
 
 def test_done_is_judged_from_the_first_step_that_ran():
-    steps = [f'click {30 * i + 30} {900 if i % 2 else 100} button "B{i}"\n' for i in range(20)]
+    steps = [f'click {30 * i + 30} {900 if i % 2 else 100} button "{i}"\n' for i in range(20)]
 
     async def scene(s):
         await s.say("open the report")
@@ -117,7 +117,7 @@ def test_done_is_judged_from_the_first_step_that_ran():
         s.finish(s.actions[0]["id"], status="stale")
         s.obey = True
 
-    s = play(scene, ['click 9 9 button "One"', *steps], then="done", obey=False, seconds=60)
+    s = play(scene, ['click 9 9 button "New"', *steps], then="done", obey=False, seconds=60)
     assert states(s)[-1] == "done"
 
 

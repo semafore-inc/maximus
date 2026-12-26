@@ -512,7 +512,7 @@ def test_a_sound_during_work_may_have_been_the_start_of_stop(end):
         await s.say("um", end, utterance="u2", gap=0.05)
         s.sent = len(s.actions)
 
-    clicks = [f'click {n * 90} 5 button "B{n}"' for n in range(1, 11)]
+    clicks = [f'click {n * 90} 5 button "{n}"' for n in range(1, 11)]
     s = play(scene, clicks, first=0.2, seconds=5)
     assert (len(s.actions) > s.sent) == bool(end)
 
