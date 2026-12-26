@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use super::asks::{Asks, Source};
-use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DENIED, MAX_DISPLAYS, MAX_PAST_TASKS};
+use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DENIED, MAX_DISPLAYS, MAX_PAST_TASKS, MAX_PICTURED};
 use super::{MAX_WAITING, Pointer, READY, Stage, Task, TaskState};
 use crate::action::{self, Action, Kind};
 use crate::effect;
@@ -271,6 +271,8 @@ impl Core {
     /// Whatever the server saw before no longer counts, so it needs a new picture before the next step.
     pub(super) fn look_again(&mut self) {
         self.frames.clear();
+        self.pictured.clear();
+        self.opened = None;
         self.names_of_controls.forget_pictures();
         self.looked_again = Some(std::collections::BTreeMap::new());
     }
@@ -313,6 +315,12 @@ impl Core {
         if self.frames.get(&display).is_none_or(|newest| frame > *newest) {
             self.frames.insert(display, frame);
             self.names_of_controls.report(frame, display, self.now);
+        }
+        if let Some(app) = event.get("app").and_then(Value::as_str).filter(|app| !app.is_empty()) {
+            self.pictured.insert((frame, display), shortened(app, MAX_TITLE));
+            while self.pictured.len() > MAX_PICTURED {
+                self.pictured.pop_first();
+            }
         }
         if let Some(first) = &mut self.looked_again {
             first.entry(display).or_insert(frame);
@@ -579,7 +587,8 @@ impl Core {
             self.settle(&action.id, Ending::Done, "");
             return;
         }
-        self.queue.push_back(Item { action, arrived: self.now, stage: READY, approved: None, asked: None });
+        let pictured = self.pictured.get(&(action.frame, action.display)).cloned();
+        self.queue.push_back(Item { action, arrived: self.now, stage: READY, approved: None, pictured, asked: None });
     }
 
     fn target_checked(&mut self, event: &Value) {
@@ -616,6 +625,10 @@ impl Core {
             Some(Value::Bool(false)) if !running.interrupted => Ending::Failed,
             _ => Ending::Unknown,
         };
+        if let (Kind::OpenApp { .. }, Some((_, frame))) = (&running.action.kind, &mut self.opened) {
+            // It may have come forward only now.
+            *frame = self.frames.values().max().copied().unwrap_or(*frame);
+        }
         let reason = shortened(event.get("reason").and_then(Value::as_str).unwrap_or_default(), MAX_TITLE);
         let frame = event.get("frame").and_then(Value::as_u64);
         self.finish_running(running, ending, &reason, frame);

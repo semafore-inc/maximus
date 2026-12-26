@@ -30,6 +30,8 @@ const MAX_WAITING: usize = 64;
 /// Action names remembered for "at most once". When they are used up, new actions are refused.
 const MAX_NAMES: usize = 200_000;
 const MAX_DISPLAYS: usize = 64;
+/// Pictures of which the core still knows the app in front. That is several minutes.
+const MAX_PICTURED: usize = 2_000;
 const MAX_PAST_TASKS: usize = 256;
 const MAX_UNSENT: usize = 1_000;
 const MAX_UNCERTAIN: usize = 64;
@@ -91,6 +93,8 @@ struct Item {
     stage: Stage,
     /// The digest the person said yes to. It is used up by the next check, whatever that finds.
     approved: Option<String>,
+    /// The app that was in front in the picture it is based on, if that is known.
+    pictured: Option<String>,
     /// The last question about it. Once there is one, it runs only with a yes.
     asked: Option<Approval>,
 }
@@ -134,6 +138,10 @@ pub struct Core {
 
     /// The newest picture of each display.
     frames: BTreeMap<u64, u64>,
+    /// The app in front in each of the last pictures, by picture and display.
+    pictured: BTreeMap<(u64, u64), String>,
+    /// The app that a step opened last, and the newest picture at that time. Later steps may have been planned with it.
+    opened: Option<(String, u64)>,
     /// After a lost connection, the first new picture of each display. Older ones no longer count.
     looked_again: Option<BTreeMap<u64, u64>>,
 
@@ -208,6 +216,8 @@ impl Core {
             pointer: None,
             reply: String::new(),
             frames: BTreeMap::new(),
+            pictured: BTreeMap::new(),
+            opened: None,
             looked_again: None,
             names: BTreeMap::new(),
             name_limit: MAX_NAMES,

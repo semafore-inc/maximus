@@ -134,11 +134,19 @@ impl Core {
         if seen.has_bad_element() {
             return self.finish_first(Ending::Refused, "bad_element");
         }
+        let is_opened = |(app, frame): &(String, u64)| {
+            item.action.frame <= *frame && seen.front.as_ref().is_some_and(|front| front.eq_ignore_ascii_case(app))
+        };
+        let is_open_app = matches!(item.action.kind, Kind::OpenApp { .. });
+        let came_forward = !is_open_app && item.pictured.as_ref().is_some_and(|app| seen.is_in_another_app_than(app));
+        let is_expected = self.opened.as_ref().is_some_and(is_opened);
         let level = match judge(&item.action, &seen) {
             Verdict::Refuse(reason) => return self.finish_first(Ending::Refused, reason),
             Verdict::Stale("target_changed") => return self.finish_changed(&seen),
             Verdict::Stale(reason) => return self.finish_first(Ending::Stale, reason),
             Verdict::Fail(reason) => return self.finish_first(Ending::Failed, reason),
+            // It would land in an app that came forward since, and not where the server saw it.
+            Verdict::Level(_) if came_forward && !is_expected => return self.finish_first(Ending::Stale, "other_app"),
             Verdict::Level(level) => level,
         };
         // The person said no to just this. That it needs no question any more does not make it a yes.
@@ -209,6 +217,9 @@ impl Core {
         };
         let limit = PERFORM_LIMIT_MS.saturating_add(characters.saturating_mul(PERFORM_LIMIT_PER_CHAR_MS));
         self.out.push(effect::perform(&item.action, seen));
+        if let (Kind::OpenApp { .. }, Some(bundle)) = (&item.action.kind, &seen.at.bundle) {
+            self.opened = Some((bundle.clone(), self.frames.values().max().copied().unwrap_or_default()));
+        }
         self.running = Some(Running {
             until: self.now.saturating_add(limit),
             interrupted: false,
