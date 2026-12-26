@@ -37,7 +37,7 @@ public struct BarView: View {
             if let problem = session.problem { NoteRow(text: problem, icon: "exclamationmark.triangle", hasKeys: model.fieldText.isEmpty, remove: session.clearProblem) }
             if let missing = model.missing {
                 NoteRow(
-                    text: missing.words, icon: "exclamationmark.triangle", hasKeys: model.fieldText.isEmpty,
+                    text: missing.words(for: model.permissions.appName), icon: "exclamationmark.triangle", hasKeys: model.fieldText.isEmpty,
                     help: missing.button.map { ($0, model.fixMissing) }, remove: model.clearMissing)
             }
             if let notice = model.notice { NoteRow(text: notice, icon: "key", hasKeys: false) { model.ownApp?.clearNotice() } }
@@ -56,7 +56,7 @@ public struct BarView: View {
             if let new, old != nil || session.approvalChanged { announce("This changed. \(new.summary)") }
         }
         .onChange(of: session.problem) { _, problem in announce(problem ?? "") }
-        .onChange(of: model.missing) { _, missing in announce(missing?.words ?? "") }
+        .onChange(of: model.missing) { _, missing in announce(missing?.words(for: model.permissions.appName) ?? "") }
         .onChange(of: model.notice) { _, notice in announce(notice ?? "") }
         .onChange(of: session.isPaused) { announce(session.looking.words) }
         .onChange(of: session.reply) { _, reply in announce(reply) }

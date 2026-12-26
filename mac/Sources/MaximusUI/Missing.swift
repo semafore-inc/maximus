@@ -9,14 +9,14 @@ public enum Missing: Sendable, Equatable {
     /// - Parameter wasAllowed: macOS allowed it before. Its entry then belongs to a copy with another signature, or was turned off.
     case permission(Permission, wasAllowed: Bool)
 
-    public var words: String {
+    /// - Parameter app: the name that macOS shows in its lists.
+    public func words(for app: String) -> String {
         switch self {
         case .server: "Choose where Maximus runs first. Nothing was sent."
         case .connection: "This copy of Maximus was made without the connection to a server. Nothing was sent."
         case .permission(.microphone, _): "Maximus cannot hear you, because macOS does not allow it the microphone."
         case .permission(let permission, wasAllowed: true):
-            "\(Self.can(permission)), and nothing was sent. macOS allowed it before, most likely to an older copy of Maximus. "
-                + permission.renewal
+            "\(Self.can(permission)), and nothing was sent. macOS allowed it before and refuses it now. " + permission.renewal(for: app)
         case .permission(let permission, wasAllowed: false): "\(Self.can(permission)), and nothing was sent. Allow \(permission.systemName) first."
         }
     }

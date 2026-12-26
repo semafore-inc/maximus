@@ -186,7 +186,7 @@ enum ServerChoice: String, CaseIterable, Identifiable {
 
     func ask(_ permission: Permission) {
         remember { $0.asked.insert(permission) }
-        host.permissions.ask(permission)
+        host.permissions.askAndOpenSettings(permission)
     }
 
     func reopen() {

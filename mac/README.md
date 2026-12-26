@@ -55,7 +55,8 @@ protocol `SetupHost`, and the tests put a made-up one in its place.
 
 **A permission of an older copy.** macOS ties each entry under Privacy & Security to the signature of one copy of the app. For a copy with another
 signature, the entry stays in the list with its switch on, but does nothing, and turning it off and on does not help. If macOS allowed something before
-and refuses it now, setup and the bar say so: select Maximus in the list, press the minus button, and allow it again.
+and refuses it now, setup and the bar say so: if the switch is on already, select the app in the list, press the minus button, and allow it again. After
+that the app is in no list until it asks macOS again, so the button in setup always asks first and then opens System Settings.
 
 **What is missing is said at once.** Without a server, or without Screen Recording, a request is not sent. The bar says what is missing, has a button that
 leads there, and keeps your words in the field. "Stop" and "Clear the drawings" always work.

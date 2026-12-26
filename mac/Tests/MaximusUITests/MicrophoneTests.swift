@@ -125,7 +125,7 @@ import Testing
         desk.model.submitField()
         #expect(desk.links[0].asked.isEmpty && !desk.model.session.isBusy)
         #expect(desk.model.missing == .permission(.screen, wasAllowed: wasAllowed))
-        #expect(desk.model.missing?.words.contains("minus button") == wasAllowed)
+        #expect(desk.model.missing?.words(for: "Maximus Try").contains("select “Maximus Try” in the list, press the minus button") == wasAllowed)
         #expect(desk.model.fieldText == "Open the garden page", "it can be sent later")
         var opened: [Permission] = []
         desk.model.onOpenPermission = { opened.append($0) }
