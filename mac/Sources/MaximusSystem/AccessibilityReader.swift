@@ -82,12 +82,23 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
         queue.async { [self] in
             // Where a drag ends is not known to be harmless, so it always counts as needing a yes.
             let reading = readNow(start, end: end, on: display, window: check.needsWindow || end != nil ? .always : .ifLikely)
-            measure.line(check, reading) { FieldMeasure.keyboard((try? finder.focused())?.control) }.map(FieldMeasure.write)
+            measureField(check, reading)
             Task { @MainActor in
                 // The person hid an app in the meantime. What was read may be from it.
                 guard version == hidden.version else { return read(check, reply: reply) }
                 reply(reading)
             }
+        }
+    }
+
+    /// Looks once more a moment after a click, so that nothing has to be typed for this.
+    nonisolated private func measureField(_ check: TargetCheck, _ reading: ControlReading) {
+        let keyboard: @Sendable () -> FieldMeasure.Keyboard = { [finder] in FieldMeasure.keyboard((try? finder.focused())?.control) }
+        measure.line(check, reading, keyboard).map { FieldMeasure.write($0, "for a step") }
+        guard let click = measure.click(check, reading) else { return }
+        queue.asyncAfter(deadline: .now() + FieldMeasure.pause) { [self] in
+            let now = readNow(nil, end: nil, window: .never)
+            measure.line(afterClick: click, now, keyboard).map { FieldMeasure.write($0, "after a click") }
         }
     }
 
