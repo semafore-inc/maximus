@@ -132,7 +132,11 @@ return all.join('\\n') })()
         window.title = "Things"
         window.isReleasedWhenClosed = false
         web.navigationDelegate = self
-        let colours = ["red", "blue", "green"].map { "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='110' height='80'><rect width='110' height='80' fill='\($0)'/></svg>" }
+        let colours = [NSColor.red, .blue, .green].map { colour in
+            let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+            for x in 0..<4 { for y in 0..<4 { bitmap?.setColor(colour, atX: x, y: y) } }
+            return "data:image/png;base64," + (bitmap?.representation(using: .png, properties: [:])?.base64EncodedString() ?? "")
+        }
         web.loadHTMLString(colours.enumerated().reduce(page) { $0.replacingOccurrences(of: "COLOUR\($1.offset + 1)", with: $1.element) }, baseURL: nil)
         show(native)
         NSApp.activate(ignoringOtherApps: true)
@@ -159,7 +163,7 @@ return all.join('\\n') })()
         case "web": show(web)
         case "scroll":
             let row = Int(words[1]) ?? 0
-            if web.window == nil { native.table.scrollRowToVisible(row) } else { _ = try? await web.evaluateJavaScript("scrollTo(0, \(row)); 1") }
+            if web.window == nil { native.table.scrollRowToVisible(row == 0 ? 0 : min(row + 4, native.rows.count - 1)) } else { _ = try? await web.evaluateJavaScript("scrollTo(0, \(row)); 1") }
         case "where":
             let places: [(kind: String, name: String, frame: NSRect)]
             if web.window == nil {

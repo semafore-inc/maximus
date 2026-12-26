@@ -51,10 +51,10 @@ public final class MarkFinder: MarkPlacing, @unchecked Sendable {
         var search = MarkSearch(
             screen: screen, area: area, hidden: hidden.now, own: ProcessInfo.processInfo.processIdentifier,
             deadline: Date().addingTimeInterval(Self.longest))
-        guard let hit = search.find(wish) else { return .spot(moved: ScreenPoint(x: 0, y: 0)) }
-        kept[wish.id] = Kept(hit: hit, area: area)
+        guard var hit = search.find(wish) else { return .spot(moved: ScreenPoint(x: 0, y: 0)) }
         // What lies behind a window that the picture did not show is not marked on top of it.
-        let now = screen.panes().flatMap { try? search.place(of: hit, among: $0) }
+        let now = screen.panes().flatMap { try? search.place(of: &hit, among: $0) }
+        kept[wish.id] = Kept(hit: hit, area: area)
         if let now, now != .gone { return now }
         return hit.isControl && !hit.isAway ? .control(DisplaySpace.frame(hit.shown, in: area), label: hit.label) : .spot(moved: ScreenPoint(x: 0, y: 0))
     }
@@ -68,10 +68,8 @@ public final class MarkFinder: MarkPlacing, @unchecked Sendable {
                 screen: screen, area: one.area, hidden: hidden.now, own: ProcessInfo.processInfo.processIdentifier,
                 deadline: Date().addingTimeInterval(Self.longest))
             do {
-                places[id] = try view.place(of: one.hit, among: panes)
+                places[id] = try view.place(of: &one.hit, among: panes)
                 one.silences = 0
-                // Once it showed, the person knows where it is.
-                if case .control = places[id] { one.hit.isAway = false }
             } catch {
                 one.silences += 1
                 // Without its window, nothing of it is on the screen, whatever the app says.

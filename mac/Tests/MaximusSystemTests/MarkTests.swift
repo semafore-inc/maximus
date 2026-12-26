@@ -193,6 +193,17 @@ import Testing
         #expect(await rig.wait { Self.isAt(rig.mark, 260, 240) })
     }
 
+    /// Found around the estimate, and not right at it.
+    @Test func aMarkFromBesideItsControlMovesAlongToo() async {
+        let save = Self.button("Save", 200, 200), rig = MarkRig(window([save, Self.button("Send", 300, 200)]))
+        rig.point(330, 215, "Save")
+        #expect(await rig.wait { Self.isAt(rig.mark, 200, 200) })
+        rig.change { save.values[kAXPositionAttribute] = CGPoint(x: 260, y: 300) }
+        #expect(await rig.wait { Self.isAt(rig.mark, 260, 300) })
+        rig.change { save.values[kAXTitleAttribute] = "Delete all" }
+        #expect(await rig.wait { rig.session.drawings.isEmpty })
+    }
+
     @Test func theMarkHidesWhenItsControlIsScrolledAwayAndComesBack() async {
         let save = Self.button("Save", 200, 200)
         let list = MadeUpScreen.part("AXScrollArea", CGRect(x: 150, y: 150, width: 400, height: 300), [save])

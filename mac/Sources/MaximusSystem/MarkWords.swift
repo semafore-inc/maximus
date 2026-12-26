@@ -7,6 +7,8 @@ struct MarkWords: Equatable {
     /// Where they are in the whole text, counted as Accessibility counts.
     let range: NSRange
     let text: String
+    /// From their start to the end of the whole text.
+    let after: Int
 
     /// So many places of the same words are looked at. Each one is a question to the app.
     static let mostPlaces = 40
@@ -66,67 +68,90 @@ struct MarkWords: Equatable {
 
     // MARK: Asking the app
 
+    /// A text or the part of it that shows, and where in the whole one it begins.
+    private struct Read {
+        let text: String
+        var start = 0
+        /// The length of the whole one.
+        let count: Int
+        var isWhole: Bool { count == text.utf16.count }
+    }
+
     /// The words in what an element says or holds. Never in a password field, and nothing of it is kept but the words of the mark.
-    static func all(_ terms: [String], in element: Element) -> [MarkWords] {
-        guard !terms.isEmpty, let (text, start) = text(of: element) else { return [] }
-        return places(of: terms, in: text).map { place in
-            MarkWords(range: NSRange(location: start + place.location, length: place.length), text: (text as NSString).substring(with: place))
+    static func all(_ terms: [String], in element: Element) throws -> [MarkWords] {
+        guard !terms.isEmpty, let read = try read(element) else { return [] }
+        return all(terms, in: read)
+    }
+
+    private static func all(_ terms: [String], in read: Read) -> [MarkWords] {
+        places(of: terms, in: read.text).map { place in
+            let start = read.start + place.location
+            return MarkWords(
+                range: NSRange(location: start, length: place.length), text: (read.text as NSString).substring(with: place), after: read.count - start)
         }
     }
 
-    /// - Returns: the text, and where in the whole one it begins.
-    private static func text(of element: Element) -> (String, Int)? {
-        guard element.role == "AXStaticText" else {
-            guard element.isSecret == false else { return nil }
-            if let count = element.value(kAXNumberOfCharactersAttribute) as? Int, count > longest {
-                guard let shown = element.node.shownCharacters(), shown.length <= longest, let part = element.node.characters(in: shown) else { return nil }
-                return (part, shown.location)
-            }
-            return (try? element.readOpenText()).flatMap { $0 }.map { ($0, 0) }
+    private static func read(_ element: Element) throws -> Read? {
+        if element.role == "AXStaticText" {
+            return try element.text(kAXValueAttribute).flatMap { $0.utf16.count <= longest ? Read(text: $0, count: $0.utf16.count) : nil }
         }
-        return element.string(kAXValueAttribute).flatMap { $0.utf16.count <= longest ? ($0, 0) : nil }
+        guard let isSecret = element.isSecret else { throw NoAnswer() }
+        guard !isSecret else { return nil }
+        if let count = try element.read(kAXNumberOfCharactersAttribute) as? Int, count > longest {
+            guard let shown = try element.node.shownCharacters(), shown.length <= longest, let part = try element.node.characters(in: shown) else { return nil }
+            return Read(text: part, start: shown.location, count: count)
+        }
+        return try element.readOpenText().map { Read(text: $0, count: $0.utf16.count) }
     }
 
-    func frame(in element: Element) -> CGRect? {
-        guard let frame = element.node.frame(of: range), frame.width > 0, frame.height > 0 else { return nil }
+    /// Nothing if the app does not say it, as for some words that do not show.
+    func frame(in element: Element) throws -> CGRect? {
+        guard let frame = try element.node.frame(of: range), frame.width > 0, frame.height > 0 else { return nil }
         return frame
     }
 
-    /// The same words after the text around them has changed. Nothing if they are not there any more.
-    func now(in element: Element) -> MarkWords? {
-        if element.isSecret != false, element.role != "AXStaticText" { return nil }
-        if element.node.characters(in: range) == text { return self }
-        return Self.all([text], in: element).min { abs($0.range.location - range.location) < abs($1.range.location - range.location) }
+    enum Now: Equatable {
+        case here(MarkWords)
+        /// They are not in the part that shows, and the rest of the text is too long to be read.
+        case unseen
+        case gone
+    }
+
+    /// The same words after the text around them has changed. An error means that the app did not answer.
+    func now(in element: Element) throws -> Now {
+        guard let read = try Self.read(element) else { return .gone }
+        // What is written before them moves their start, and what is written after them their distance from the end.
+        func miss(_ one: MarkWords) -> Int { min(abs(one.range.location - range.location), abs(one.after - after)) }
+        let found = Self.all([text], in: read).min { (miss($0), abs($0.range.location - range.location)) < (miss($1), abs($1.range.location - range.location)) }
+        return found.map { .here($0) } ?? (read.isWhole ? .gone : .unseen)
     }
 }
 
 extension RealNode {
-    func frame(of range: NSRange) -> CGRect? {
-        guard let value = answer(kAXBoundsForRangeParameterizedAttribute, for: range), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+    func frame(of range: NSRange) throws -> CGRect? {
+        guard let value = try answer(kAXBoundsForRangeParameterizedAttribute, for: range), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         var frame = CGRect.zero
         return AXValueGetValue(value as! AXValue, .cgRect, &frame) ? frame : nil
     }
 
-    func characters(in range: NSRange) -> String? {
-        if let text = answer(kAXStringForRangeParameterizedAttribute, for: range) as? String { return text }
-        // Plain words often tell only all of them.
-        guard let text = (try? read(kAXValueAttribute)) as? NSString, range.location + range.length <= text.length else { return nil }
-        return text.substring(with: range)
-    }
+    func characters(in range: NSRange) throws -> String? { try answer(kAXStringForRangeParameterizedAttribute, for: range) as? String }
 
-    func shownCharacters() -> NSRange? {
+    func shownCharacters() throws -> NSRange? {
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(ax, kAXVisibleCharacterRangeAttribute as CFString, &value) == .success, let value,
-            CFGetTypeID(value) == AXValueGetTypeID()
-        else { return nil }
+        let answer = AXUIElementCopyAttributeValue(ax, kAXVisibleCharacterRangeAttribute as CFString, &value)
+        if answer == .cannotComplete { throw NoAnswer() }
+        guard answer == .success, let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         var range = CFRange()
         return AXValueGetValue(value as! AXValue, .cfRange, &range) ? NSRange(location: range.location, length: range.length) : nil
     }
 
-    private func answer(_ question: String, for range: NSRange) -> CFTypeRef? {
+    /// Nothing if the app does not know the question. An error if it did not answer in time.
+    private func answer(_ question: String, for range: NSRange) throws -> CFTypeRef? {
         var asked = CFRange(location: range.location, length: range.length)
         guard let asked = AXValueCreate(.cfRange, &asked) else { return nil }
         var value: CFTypeRef?
-        return AXUIElementCopyParameterizedAttributeValue(ax, question as CFString, asked, &value) == .success ? value : nil
+        let answer = AXUIElementCopyParameterizedAttributeValue(ax, question as CFString, asked, &value)
+        if answer == .cannotComplete { throw NoAnswer() }
+        return answer == .success ? value : nil
     }
 }

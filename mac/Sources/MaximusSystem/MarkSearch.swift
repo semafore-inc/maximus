@@ -14,7 +14,7 @@ struct MarkHit {
     let frame: CGRect
     let shown: CGRect
     let pane: Int
-    /// What it can be scrolled out of.
+    /// What it can be scrolled out of, the nearest one first.
     let clips: [Element]
     /// Where the mark is, if it takes no frame.
     var point = CGPoint.zero
@@ -32,7 +32,9 @@ struct MarkSearch {
     let area: CGRect
     let hidden: Set<String>
     let own: pid_t
-    let deadline: Date
+    /// For a look around the estimate, and for the whole window if nothing is there.
+    private(set) var deadline: Date
+    static let longestEverywhere: TimeInterval = 1
 
     /// How far from the estimate a control may be, in thousandths of the display. A model can be far off, and still have the
     /// name right. With only a part of the name, a neighbour could be taken for it.
@@ -74,7 +76,8 @@ struct MarkSearch {
     private var best: Candidate?
     /// Everything in the window counts, and not only what is near.
     private var isEverywhere = false
-    private var alike = 0
+    /// Different things there with the name.
+    private var alike: [Candidate] = []
     /// What has the name, and has to be scrolled to first.
     private var away: [Candidate] = []
     private var terms: [String] = []
@@ -103,7 +106,7 @@ struct MarkSearch {
                     guard let root = root(of: pane, at: point) else { continue }
                     walk(root, in: pane, wish, point, panes)
                 }
-                if let found = best ?? here.flatMap({ onlyOne(in: $0, wish, point, panes) }) { return row(of: Self.hit(found), wish, panes) }
+                if let found = nearest(or: here, wish, point, panes) { return row(of: Self.hit(found), wish, panes) }
                 if let hit, let found = direct(hit.element, hit.pane, wish, panes, nameless: true) { return found }
                 if away.count == 1, let found = away.first { return Self.hit(found, isAway: true) }
                 if let hit, let found = picture(hit.element, hit.pane, wish, panes) { return found }
@@ -114,10 +117,20 @@ struct MarkSearch {
         return MarkHit(element: hit.element, isControl: false, label: "", namer: hit.element, frame: frame, shown: frame, pane: hit.pane.number, clips: around, point: point)
     }
 
+    /// What was found around the estimate, or else the only one with that name in the window. A word in some text counts less
+    /// than a control with exactly that name, unless the estimate is right at the word.
+    private mutating func nearest(or pane: Pane?, _ wish: MarkWish, _ point: CGPoint, _ panes: [Pane]) -> Candidate? {
+        let near = best
+        if let near, near.words == nil || near.cost <= Self.wordsCost + Self.reachPartly { return near }
+        best = nil
+        return pane.flatMap { onlyOne(in: $0, wish, point, panes) } ?? near
+    }
+
+    /// It is kept and asked again later, so none of the answers from the look around may stay with it.
     private static func hit(_ found: Candidate, isAway: Bool = false) -> MarkHit {
         MarkHit(
-            element: found.element, isControl: true, label: found.label, namer: found.namer, frame: found.frame, shown: found.shown,
-            pane: found.pane.number, clips: found.clips, words: found.words, typed: found.typed, isAway: isAway)
+            element: found.element.live, isControl: true, label: found.label, namer: found.namer.live, frame: found.frame, shown: found.shown,
+            pane: found.pane.number, clips: found.clips.map(\.live), words: found.words, typed: found.typed.map { ($0.field.live, $0.words) }, isAway: isAway)
     }
 
     /// A cell says the name of its row. The whole row is meant if the mark is about as wide, or says so.
@@ -133,7 +146,7 @@ struct MarkSearch {
 
     /// Few pictures have a name that says what is on them.
     private func picture(_ element: Element, _ pane: Pane, _ wish: MarkWish, _ panes: [Pane]) -> MarkHit? {
-        guard element.role == "AXImage", let hit = whole(element, "", pane) else { return nil }
+        guard element.role == "AXImage", Self.name(element, "AXImage").isEmpty, let hit = whole(element, "", pane) else { return nil }
         guard let size = wish.size else { return hit.frame.area <= area.area * Self.largestPicture ? hit : nil }
         let point = DisplaySpace.point(wish.point, on: area)
         let (width, height) = (size.x / 1000 * area.width, size.y / 1000 * area.height)
@@ -145,15 +158,17 @@ struct MarkSearch {
     /// The estimate is far off sometimes. If only one control in the whole window has exactly this name, it is meant.
     private mutating func onlyOne(in pane: Pane, _ wish: MarkWish, _ point: CGPoint, _ panes: [Pane]) -> Candidate? {
         guard let root = root(of: pane, at: point) else { return nil }
-        (isEverywhere, alike, parts, away) = (true, 0, 0, [])
+        (isEverywhere, alike, parts, away) = (true, [], 0, [])
+        // The estimate shows meanwhile, and it is far from anything with the name.
+        deadline = max(deadline, Date().addingTimeInterval(Self.longestEverywhere))
         walk(root, in: pane, wish, point, panes)
         // Without the whole window, there may be another one.
         guard parts < Self.mostParts, isInTime() else {
             away = []
             return nil
         }
-        if alike > 0 { away = [] }
-        return alike == 1 ? best : nil
+        if !alike.isEmpty { away = [] }
+        return alike.count == 1 ? alike.first : nil
     }
 
     /// What lies at the point itself, if its name fits.
@@ -238,6 +253,15 @@ struct MarkSearch {
         return element.label
     }
 
+    /// Without the words inside, which are looked at on their own. A long table has thousands of cells, and each question counts.
+    private static func ownName(_ element: Element, _ role: String) -> String? {
+        if fields.contains(role) || role == "AXImage" || role == "AXStaticText" {
+            let name = name(element, role)
+            return name.isEmpty ? nil : name
+        }
+        return element.string(kAXTitleAttribute) ?? element.string(kAXDescriptionAttribute) ?? element.element(kAXTitleUIElementAttribute)?.string(kAXValueAttribute)
+    }
+
     private mutating func walk(_ root: Element, in pane: Pane, _ wish: MarkWish, _ point: CGPoint, _ panes: [Pane]) {
         let far = CGSize(width: Self.reachWhole / 1000 * area.width, height: Self.reachWhole / 1000 * area.height)
         let region = CGRect(x: point.x - far.width, y: point.y - far.height, width: far.width * 2, height: far.height * 2)
@@ -264,15 +288,15 @@ struct MarkSearch {
             guard isEverywhere || frame.intersects(region) else { return [] }
             guard frame.intersects(part.clip) || Self.windows.contains(role) || isEverywhere && !part.clips.isEmpty else { return [] }
         }
-        let label = Self.name(element, role)
+        let own = Self.ownName(element, role), label = own ?? element.string(kAXHelpAttribute) ?? ""
         if let frame {
             consider(element, role, label, frame, part, wish, pane, panes)
             considerWords(element, role, label, frame, part, wish, pane, panes)
         }
-        if Self.isControl(role), let frame, isSmall(frame) { next.holder = (element, frame, !label.isEmpty) }
+        if Self.isControl(role), let frame, isSmall(frame) { next.holder = (element, frame, own != nil) }
         if Self.scrolls.contains(role), let frame {
             next.clip = part.clip.intersection(frame)
-            next.clips.append(element)
+            next.clips.insert(element, at: 0)
         }
         guard role != "AXStaticText", !Self.fields.contains(role), !Self.openers.contains(role) else { return [] }
         return element.children.map { Part(element: $0, clip: next.clip, clips: next.clips, holder: next.holder) }
@@ -303,8 +327,9 @@ struct MarkSearch {
     ) {
         // Far away, some word is always the same as the name of something.
         guard !isEverywhere, role == "AXStaticText" || Self.fields.contains(role), NameFit.of(label, in: wish.name) != .whole else { return }
-        for words in MarkWords.all(terms, in: element) {
-            guard let place = words.frame(in: element) else { continue }
+        for words in (try? MarkWords.all(terms, in: element)) ?? [] {
+            guard isInTime() else { return }
+            guard let place = try? words.frame(in: element) else { continue }
             if let holder = part.holder {
                 // A button is meant as a whole, and so is a cell or a row, unless there is a whole text in it.
                 guard Self.texts.contains(holder.element.role) else { return }
@@ -328,7 +353,7 @@ struct MarkSearch {
         let shown = one.frame.intersection(clip)
         guard isSmall(one.frame) else { return }
         guard !shown.isNull, isSmall(shown) else {
-            if isEverywhere, !one.clips.isEmpty { away.append(one) }
+            if isEverywhere, canScroll(one.clips, to: Self.side(of: one.frame, from: clip)) { Self.add(one, to: &away) }
             return
         }
         let distance = distance(from: wish.point, to: DisplaySpace.frame(shown, in: area))
@@ -336,10 +361,16 @@ struct MarkSearch {
         let cost = one.cost + distance
         if !isEverywhere, let best, best.cost <= cost { return }
         guard isInFront(one.element, at: shown.middle, one.pane, panes) else { return }
-        alike += 1
-        best = Candidate(
+        let found = Candidate(
             element: one.element, namer: one.namer, label: one.label, frame: one.frame, shown: shown, pane: one.pane, clips: one.clips, cost: cost, words: one.words,
             typed: one.typed)
+        if isEverywhere { Self.add(found, to: &alike) } else { best = found }
+    }
+
+    /// A heading and the words in it have the same name and are one thing.
+    private static func add(_ one: Candidate, to all: inout [Candidate]) {
+        let around = one.frame.insetBy(dx: -2, dy: -2)
+        if !all.contains(where: { around.contains($0.frame) || $0.frame.insetBy(dx: -2, dy: -2).contains(one.frame) }) { all.append(one) }
     }
 
     /// To the nearest edge, and a little for the middle, so that the nearer of two wins also inside of both.

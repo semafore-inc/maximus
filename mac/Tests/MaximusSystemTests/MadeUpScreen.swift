@@ -90,6 +90,12 @@ final class MadeUpScreen: @unchecked Sendable {
         return node
     }
 
+    func answerAtOnce() { apps.values.flatMap { [$0] }.forEach(answerAtOnce); tops.values.forEach(answerAtOnce) }
+    private func answerAtOnce(_ node: FakeNode) {
+        node.answersAtOnce = true
+        inside(node).forEach(answerAtOnce)
+    }
+
     private func own(_ node: FakeNode, _ owner: Owner) {
         node.owner = owner
         inside(node).forEach { own($0, owner) }

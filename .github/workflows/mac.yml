@@ -35,10 +35,22 @@ jobs:
       # Only here: it needs a Mac that nobody uses, see the test.
       - name: Test how macOS keeps a key
         run: python3 scripts/tests/test_own_key.py
-      # Only here and alone: it shows made-up windows and drawings around what is in them.
+      - name: Make the app, unsigned
+        run: scripts/make-app.sh
+
+  # On a Mac of its own, beside the other tests: it shows made-up windows and drawings around what is in them.
+  marks:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the safety core
+        run: scripts/build-core.sh
+      - name: Build the tests
+        run: swift build --build-tests
       - name: Test marks on a real window
         run: swift test --skip-build --filter RealMarkTests
         env:
           MAXIMUS_REAL_MARKS: "1"
-      - name: Make the app, unsigned
-        run: scripts/make-app.sh

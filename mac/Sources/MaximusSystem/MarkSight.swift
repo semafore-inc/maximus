@@ -71,13 +71,28 @@ extension MarkSearch {
         return view
     }
 
+    static func side(of frame: CGRect, from view: CGRect) -> MarkSide {
+        frame.midY >= view.maxY ? .down : frame.midY <= view.minY ? .up : frame.midX >= view.maxX ? .right : .left
+    }
+
+    /// Closed drawers and links for screen readers lie beside a page, and no scrolling brings them. Without a scroll bar that
+    /// says more, only the way down is certain.
+    func canScroll(_ clips: [Element], to side: MarkSide) -> Bool {
+        guard !clips.isEmpty else { return false }
+        let isUpright = side == .up || side == .down
+        let bars = clips.compactMap { $0.element(isUpright ? kAXVerticalScrollBarAttribute : kAXHorizontalScrollBarAttribute) }
+        let places = bars.compactMap { ($0.value(kAXValueAttribute) as? NSNumber)?.doubleValue }
+        guard !places.isEmpty else { return side == .down }
+        return places.contains { side == .up || side == .left ? $0 > 0.001 : $0 < 0.999 }
+    }
+
     /// Where the way to something begins that has to be scrolled to.
     private func away(_ frame: CGRect, _ hit: MarkHit, _ pane: Pane, _ panes: [Pane]) -> MarkPlace? {
         let view = view(hit.clips, pane), inside = view.insetBy(dx: 12, dy: 12)
         guard let list = hit.clips.first, !view.isNull, !inside.isNull, inside.width > 0, inside.height > 0 else { return nil }
-        let side: MarkSide = frame.midY >= view.maxY ? .down : frame.midY <= view.minY ? .up : frame.midX >= view.maxX ? .right : .left
+        let side = Self.side(of: frame, from: view)
         let near = CGPoint(x: min(max(frame.midX, inside.minX), inside.maxX), y: min(max(frame.midY, inside.minY), inside.maxY))
-        guard isInFront(list, at: near, pane, panes) else { return nil }
+        guard isInFront(list, at: near, pane, panes, depth: 40) else { return nil }
         let edge = switch side {
         case .up: CGPoint(x: near.x, y: view.minY)
         case .down: CGPoint(x: near.x, y: view.maxY)
@@ -88,15 +103,15 @@ extension MarkSearch {
     }
 
     /// Whether this is what somebody sees at that point. Another part of the same window can lie over it.
-    func isInFront(_ element: Element, at point: CGPoint, _ pane: Pane, _ panes: [Pane]) -> Bool {
+    func isInFront(_ element: Element, at point: CGPoint, _ pane: Pane, _ panes: [Pane], depth: Int = 12) -> Bool {
         guard top(at: point, among: panes, countsOwn: true)?.number == pane.number else { return false }
         guard let hit = screen.at(point, process(of: pane)) else { return true }
-        return isInside(hit, element) || isInside(element, hit)
+        return isInside(hit, element, depth) || isInside(element, hit, depth)
     }
 
-    private func isInside(_ one: Element, _ other: Element) -> Bool {
+    private func isInside(_ one: Element, _ other: Element, _ depth: Int) -> Bool {
         var next: Element? = one
-        for _ in 0..<12 {
+        for _ in 0..<depth {
             guard let element = next else { return false }
             if element.node.id == other.node.id { return true }
             next = element.element(kAXParentAttribute)
@@ -104,18 +119,26 @@ extension MarkSearch {
         return false
     }
 
-    /// Where something is now that was found before.
-    func place(of hit: MarkHit, among panes: [Pane]) throws -> MarkPlace {
+    /// Where something is now that was found before. The hit learns where its words are now, and that it was seen.
+    func place(of hit: inout MarkHit, among panes: [Pane]) throws -> MarkPlace {
         // The person can hide an app at any time.
         if isHidden(hit.element) { return .gone }
         guard var frame = try hit.element.frame() else { throw NoAnswer() }
         // Lists and pages use the same part again for something else.
-        if let typed = hit.typed, typed.words.now(in: typed.field) == nil { return .gone }
+        if let typed = hit.typed {
+            guard case .here(let words) = try typed.words.now(in: typed.field) else { return .gone }
+            hit.typed = (typed.field, words)
+        }
         if let words = hit.words {
-            guard let now = words.now(in: hit.element) else { return .gone }
-            // An app that does not say where the words are now has them somewhere else than before.
-            guard let place = now.frame(in: hit.element) else { return .covered }
-            frame = place.intersection(frame)
+            switch try words.now(in: hit.element) {
+            case .gone: return .gone
+            case .unseen: return .covered
+            case .here(let now):
+                hit.words = now
+                // An app that does not say where they are does so for words that do not show.
+                guard let place = try now.frame(in: hit.element) else { return .covered }
+                frame = place.intersection(frame)
+            }
         } else if hit.isControl {
             guard let role = try hit.namer.read(kAXRoleAttribute) as? String else { throw NoAnswer() }
             let label = Self.name(hit.namer, role)
@@ -126,6 +149,8 @@ extension MarkSearch {
         // Something large can be covered in its middle, and not where the mark is.
         let point = CGPoint(x: hit.point.x + frame.minX - hit.frame.minX, y: hit.point.y + frame.minY - hit.frame.minY)
         guard hit.isControl || shown.contains(point), isInFront(hit.element, at: hit.isControl ? shown.middle : point, pane, panes) else { return .covered }
+        // Once most of it showed, the person knows where it is.
+        if shown.area * 2 >= frame.area { hit.isAway = false }
         if hit.isControl { return .control(DisplaySpace.frame(shown, in: area), label: hit.label) }
         let moved = DisplaySpace.frame(frame, in: area), before = DisplaySpace.frame(hit.frame, in: area)
         return .spot(moved: ScreenPoint(x: moved.x - before.x, y: moved.y - before.y))

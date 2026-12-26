@@ -60,6 +60,46 @@ import Testing
         #expect(await rig.wait { rig.session.drawings.isEmpty })
     }
 
+    /// "Friday" is there twice, and a lot is written before both of them at once.
+    @Test func theMarkStaysAtItsOwnWord() async {
+        let field = Self.text("On Friday we meet, and next Friday we sail.", 20, 300, 960, 200, role: "AXTextArea")
+        let rig = rig([field])
+        rig.point(60, 310, "Friday")
+        await expect(rig, Self.frame(44, 300, 48, 20))
+        for _ in 0..<2 {
+            let before = field.values[kAXValueAttribute] as? String ?? ""
+            rig.change { field.values[kAXValueAttribute] = "This is new and long. " + before }
+        }
+        await expect(rig, Self.frame(44 + 8 * 44, 300, 48, 20))
+        rig.change { field.values[kAXValueAttribute] = (field.values[kAXValueAttribute] as? String ?? "") + " And so on, and so on." }
+        try? await Task.sleep(for: .milliseconds(400))
+        rig.change { field.values[kAXValueAttribute] = "Once more, this is new. " + (field.values[kAXValueAttribute] as? String ?? "") }
+        await expect(rig, Self.frame(44 + 8 * 68, 300, 48, 20))
+    }
+
+    @Test func aBusyAppDoesNotLoseTheMark() async throws {
+        let field = Self.text(Self.letter, 100, 300, 800, 200, role: "AXTextArea"), rig = rig([field])
+        rig.point(330, 310, "Friday")
+        await expect(rig, Self.frame(308, 300, 48, 20))
+        rig.change { field.silent = [kAXValueAttribute] }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(rig.mark?.isVisible == true)
+        rig.change { field.silent = ["bounds at all"] }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(rig.mark?.isVisible == true)
+    }
+
+    /// The name of a button is often a word in some text, too.
+    @Test func theOnlyControlWithTheNameCountsMoreThanAWordInAText() async {
+        let button = MadeUpScreen.part("AXButton", CGRect(x: 100, y: 100, width: 80, height: 30), name: "Save")
+        let rig = rig([button, Self.text("You can save your work as often as you like.", 100, 500, 400)])
+        rig.point(180, 560, "Save", id: "a")
+        await expect(rig, Self.frame(100, 100, 80, 30))
+        rig.session.clearDrawings()
+        rig.point(180, 512, "save", id: "b")
+        await expect(rig, Self.frame(164, 500, 32, 20), "right at the word, the word is meant")
+    }
+
     @Test func aPasswordIsNeverSearched() async {
         let field = Self.text("apple pie", 100, 300, 300, role: "AXTextField", [kAXSubroleAttribute: "AXSecureTextField"])
         let rig = rig([field])
@@ -145,6 +185,12 @@ import Testing
         await expect(rig, Self.frame(300, 300, 160, 120))
     }
 
+    @Test func aPictureWithAnotherNameIsNotMeant() async {
+        let rig = rig([MadeUpScreen.part("AXImage", CGRect(x: 300, y: 300, width: 160, height: 120), [], [kAXDescriptionAttribute: "Boat"])])
+        rig.point(330, 330, "the bicycle")
+        await expect(rig, nil)
+    }
+
     /// In a large picture, the mark is for something in it, and so is one with a small frame.
     @Test func somethingInAPictureKeepsItsEstimate() async {
         let rig = rig([MadeUpScreen.part("AXImage", CGRect(x: 100, y: 100, width: 700, height: 500)), MadeUpScreen.part("AXImage", CGRect(x: 100, y: 700, width: 160, height: 120))])
@@ -186,6 +232,34 @@ import Testing
         #expect(rig.session.reply == "Here: Lisbon.")
         rig.change { scroll(by: -120) }
         #expect(await rig.wait { rig.mark?.isVisible == false }, "the person has seen it")
+    }
+
+    @Test func aHeadingAndItsWordsAreOneThing() async {
+        let heading = MadeUpScreen.part("AXHeading", CGRect(x: 120, y: 900, width: 200, height: 30), [Self.text("Refund policy", 122, 902, 104)], name: "Refund policy")
+        let page = MadeUpScreen.part("AXScrollArea", CGRect(x: 100, y: 100, width: 600, height: 400), [heading]), rig = rig([page])
+        rig.point(300, 280, "Refund policy")
+        #expect(await rig.wait { rig.mark?.way == "further down" })
+        rig.change { page.values[kAXSizeAttribute] = CGSize(width: 600, height: 880) }
+        await expect(rig, Self.frame(120, 900, 200, 30))
+        rig.session.clearDrawings()
+        rig.point(600, 200, "Refund policy", id: "b")
+        await expect(rig, Self.frame(120, 900, 200, 30), "far away, and still only one")
+    }
+
+    /// Such as a closed drawer beside a page.
+    @Test(arguments: [(-400.0, 0.0), (0, -300)]) func whatNoScrollingBringsGetsNoArrow(_ x: Double, _ y: Double) async {
+        let drawer = MadeUpScreen.part("AXButton", CGRect(x: 120 + x, y: 150 + y, width: 80, height: 30), name: "Settings")
+        let page = MadeUpScreen.part("AXScrollArea", CGRect(x: 100, y: 100, width: 600, height: 600), [drawer])
+        let rig = rig([page])
+        rig.point(300, 280, "Settings", id: "a")
+        await expect(rig, nil)
+        #expect(rig.mark?.way == "")
+        rig.session.clearDrawings()
+        // The page is scrolled halfway, so there is something on that side.
+        let bar = MadeUpScreen.part("AXScrollBar", nil, [], [kAXValueAttribute: 0.5 as NSNumber])
+        rig.change { page.values[x < 0 ? kAXHorizontalScrollBarAttribute : kAXVerticalScrollBarAttribute] = Element(bar) }
+        rig.point(300, 280, "Settings", id: "b")
+        #expect(await rig.wait { rig.mark?.way == (x < 0 ? "further left" : "further up") })
     }
 
     @Test func ofTwoThingsOutOfSightNoneIsGuessed() async {

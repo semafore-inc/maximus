@@ -288,9 +288,14 @@ protocol AccessibleNode {
     func actions() throws -> [String]
     /// Where some characters of its text are on the screen, which characters those are, and which ones show. Nothing if its
     /// app does not say.
-    func frame(of range: NSRange) -> CGRect?
-    func characters(in range: NSRange) -> String?
-    func shownCharacters() -> NSRange?
+    func frame(of range: NSRange) throws -> CGRect?
+    func characters(in range: NSRange) throws -> String?
+    func shownCharacters() throws -> NSRange?
+}
+
+/// A control that can answer many things at once.
+protocol AskableNode: AccessibleNode {
+    func asked(_ names: [String]) -> any AccessibleNode
 }
 
 struct Owner {
@@ -372,7 +377,7 @@ struct RealNode: AccessibleNode {
     }
 }
 
-extension RealNode {
+extension RealNode: AskableNode {
     /// Many things in one question, because every question to another app takes time.
     func asked(_ names: [String]) -> any AccessibleNode {
         var values: CFArray?
@@ -415,9 +420,9 @@ struct KnownNode: AccessibleNode {
     var isSecureInputOn: Bool { node.isSecureInputOn }
     var id: AnyHashable { node.id }
     func actions() throws -> [String] { try node.actions() }
-    func frame(of range: NSRange) -> CGRect? { node.frame(of: range) }
-    func characters(in range: NSRange) -> String? { node.characters(in: range) }
-    func shownCharacters() -> NSRange? { node.shownCharacters() }
+    func frame(of range: NSRange) throws -> CGRect? { try node.frame(of: range) }
+    func characters(in range: NSRange) throws -> String? { try node.characters(in: range) }
+    func shownCharacters() throws -> NSRange? { try node.shownCharacters() }
 }
 
 struct Element {
@@ -427,7 +432,10 @@ struct Element {
     var asked: Element { (node as? RealNode).map { Element($0.asked(KnownNode.names)) } ?? self }
 
     /// The same control, with these answers from one question.
-    func asked(_ names: [String]) -> Element { (node as? RealNode).map { Element($0.asked(names)) } ?? self }
+    func asked(_ names: [String]) -> Element { (node as? any AskableNode).map { Element($0.asked(names)) } ?? self }
+
+    /// The same control without the answers from before, for whoever keeps it and asks again later.
+    var live: Element { (node as? KnownNode).map { Element($0.node) } ?? self }
 
     init(_ node: any AccessibleNode) { self.node = node }
     init(_ ax: AXUIElement) { node = RealNode(ax: ax) }

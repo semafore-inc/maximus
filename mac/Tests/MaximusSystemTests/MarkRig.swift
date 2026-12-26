@@ -38,6 +38,7 @@ import SwiftUI
     /// - Parameter snaps: without it, a mark stays where the model said.
     init(_ made: MadeUpScreen, area: CGRect = MadeUpScreen.area, snaps: Bool = true, hides: Set<String> = []) {
         self.made = made
+        made.answerAtOnce()
         hidden.replace(hides)
         finder = MarkFinder(hidden: hidden, screen: made.screen) { $0 == 1 ? area : nil }
         let clock = SystemClock(), computer = PracticeComputer(world: PracticeWorld(), clock: clock)
