@@ -78,6 +78,9 @@ def hosted_from(
     # The key may be used for other things too. With a file, this server knows by itself what it has spent.
     forgets = spending if hosted.spent_file is None else None
     rules = rules_from(profile, hosted)
-    service = Service(url, key, rules, times=times, transport=transport, counted_by=forgets)
+    needed = hosted.key_needs_limit
+    service = Service(
+        url, key, rules, times=times, transport=transport, counted_by=forgets, needs_limit=needed
+    )
     model = HostedModel(service, spending, reads_ahead=reads_ahead)
     return HostedInPixels(model) if profile.places == PIXELS else model

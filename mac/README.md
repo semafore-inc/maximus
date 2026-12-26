@@ -241,6 +241,19 @@ has the rules, and the core keeps them. This is what the app adds:
   cut off is not sent.
 - **If the server cannot hear**, the bar says so once. The microphone comes on by itself with the first connection to a server that can.
 
+### The download for speech
+
+- **A press starts it.** Setup offers it at the page about the microphone, once that is allowed, and says how large it is and where it comes from.
+  "Later" loads nothing. The same button is in Settings. Typing works without it.
+- **It belongs to the app**, not to a window: it goes on when setup is closed. After a break, "Go on" loads only what is left.
+- A Mac that cannot use it is offered nothing.
+- **If you quit Maximus while it loads**, it goes on at the next start. After "Pause", or "Later" when it had failed, it does not.
+- **What it is for** depends on what the app hands to `AppModel(heardHere:)`. With `.answers`, the default, the Mac recognises only a yes or no to a
+  question, and requests leave as sound. With `.everything`, no request may leave as sound any more. The offer, the page "What is sent", the server
+  choices and the last page of setup all follow it.
+- **Licences:** the model is under the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/),
+  and NeMo-Speech.cpp under Apache 2.0. Neither is part of the app.
+
 ### What goes where
 
 - **Address.** Every connection is encrypted (`wss://`). Only an address on this Mac (`localhost`, `127.x.x.x`, `::1`) works without it. A
