@@ -1,0 +1,155 @@
+{
+ "name": "moved_screen_gets_no_serious_click",
+ "why": "The step was meant for something harmless, and now it would land on Send. It does not run, and nobody is asked to agree to it.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "please help"
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "A message"
+    }
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Search",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": true,
+    "label": "Send",
+    "role": "AXButton",
+    "secure": false,
+    "app": "Mail",
+    "element": "el-1"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a1",
+      "status": "stale",
+      "reason": "target_changed",
+      "target": {
+       "label": "Send",
+       "role": "button"
+      }
+     }
+    }
+   ],
+   "never": [
+    "perform",
+    "approval_show"
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a2",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Search",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a2"
+    }
+   ]
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "target_checked",
+    "id": "a2",
+    "check": "$check",
+    "found": true,
+    "label": "Next",
+    "role": "AXButton",
+    "secure": false,
+    "app": "Mail",
+    "element": "el-1",
+    "names": [
+     "Send to all"
+    ]
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a2",
+      "status": "stale",
+      "reason": "target_changed",
+      "target": {
+       "label": "Next",
+       "role": "button"
+      }
+     }
+    }
+   ],
+   "never": [
+    "perform",
+    "approval_show"
+   ]
+  }
+ ]
+}

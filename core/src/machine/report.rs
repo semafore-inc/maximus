@@ -17,6 +17,16 @@ const ASK_AGAIN: &str = "That did not get through. Please ask again";
 const UNREACHABLE: &str = "Maximus cannot reach its server";
 const UNREACHABLE_ASK_AGAIN: &str = "Maximus cannot reach its server. Please ask again";
 
+/// What is known about the end of an action, besides how it ended.
+#[derive(Default)]
+pub(super) struct Known {
+    /// The last picture before it ended, if the app said which one. Only a later one can show what the action did. Without
+    /// it, that is one after the newest.
+    pub frame: Option<u64>,
+    /// The real control, if it was another one than the server meant.
+    pub target: Option<Value>,
+}
+
 impl Ending {
     fn status(self) -> &'static str {
         match self {
@@ -34,11 +44,10 @@ impl Ending {
 impl Core {
     /// Records how an accepted action ended, and reports it.
     pub(super) fn settle(&mut self, id: &str, ending: Ending, reason: &str) {
-        self.settle_after(id, ending, reason, None);
+        self.settle_with(id, ending, reason, &Known::default());
     }
 
-    /// `frame` is the last picture before the action ended, if the app said which one.
-    pub(super) fn settle_after(&mut self, id: &str, ending: Ending, reason: &str, frame: Option<u64>) {
+    pub(super) fn settle_with(&mut self, id: &str, ending: Ending, reason: &str, known: &Known) {
         self.names.insert(short_hash(id), Some(ending));
         if !self.online {
             self.ended_offline.push_back(id.to_owned());
@@ -46,23 +55,26 @@ impl Core {
                 self.ended_offline.pop_front();
             }
         }
-        self.send_result_after(id, ending, reason, frame);
+        self.send_result_with(id, ending, reason, known);
     }
 
     pub(super) fn send_result(&mut self, id: &str, ending: Ending, reason: &str) {
-        self.send_result_after(id, ending, reason, None);
+        self.send_result_with(id, ending, reason, &Known::default());
     }
 
-    /// Only a picture after `frame` can show what the action did. Without it, that is one after the newest.
-    fn send_result_after(&mut self, id: &str, ending: Ending, reason: &str, frame: Option<u64>) {
+    fn send_result_with(&mut self, id: &str, ending: Ending, reason: &str, known: &Known) {
         let mut payload = json!({"v": 1, "epoch": self.epoch, "id": id, "status": ending.status()});
         if let Some(fields) = payload.as_object_mut() {
             if let Some(newest) = self.frames.values().max() {
-                let last = frame.map_or(*newest, |frame| frame.min(*newest));
+                let last = known.frame.map_or(*newest, |frame| frame.min(*newest));
                 fields.insert("frame".to_owned(), json!(last));
             }
             if !reason.is_empty() {
                 fields.insert("reason".to_owned(), json!(reason));
+            }
+            // It is of use only now, and nothing from the screen is kept for later.
+            if let Some(target) = known.target.as_ref().filter(|_| self.online) {
+                fields.insert("target".to_owned(), target.clone());
             }
         }
         self.send("maximus.result", payload);

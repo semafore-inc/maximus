@@ -12,8 +12,12 @@ pub struct Place {
     /// Tells it apart from another control that looks the same. Empty when nothing was found that a yes could be for,
     /// and `None` when the app broke the rules for it. Never shown or sent.
     pub element: Option<String>,
-    /// Its words.
+    /// The name that an approval shows.
     pub label: String,
+    /// Its other names, such as a description, a placeholder or a help text. None of them is blank.
+    pub names: Vec<String>,
+    /// The app sent other names that could not be read, so one of them may say something serious.
+    pub has_unread_names: bool,
     /// Its role, in plain lower-case words.
     pub role: String,
     /// It hides what is typed. `None` when the app did not say.
@@ -51,6 +55,7 @@ pub struct Observed {
 }
 
 const MAX_ELEMENT: usize = 64;
+const MAX_NAMES: usize = 50;
 const MAX_CONTEXT_ENTRIES: usize = 200;
 const MAX_CONTEXT_CHARS: usize = 200_000;
 
@@ -74,13 +79,28 @@ fn may_be_true(value: &Value, name: &str) -> bool {
     value.get(name).is_some_and(|v| v != &Value::Bool(false) && !v.is_null())
 }
 
+/// The other names of a control. All of them, or nothing.
+fn other_names(value: &Value) -> Option<Vec<String>> {
+    let Some(names) = value.get("names").filter(|v| !v.is_null()) else { return Some(Vec::new()) };
+    let names = names.as_array().filter(|names| names.len() <= MAX_NAMES)?;
+    names.iter().map(|name| name.as_str().map(str::to_owned)).collect()
+}
+
 impl Place {
     fn parse(value: &Value) -> Self {
         let found = value.get("found") == Some(&Value::Bool(true));
+        let names = other_names(value);
+        let has_unread_names = names.is_none();
+        let label = string(value, "label").unwrap_or_default();
+        let mut names = names.into_iter().flatten().filter(|name| !name.trim().is_empty());
+        // The first of the others stands in for a missing one.
+        let label = if label.trim().is_empty() { names.next().unwrap_or(label) } else { label };
         Self {
             found,
             element: string(value, "element").filter(|e| e.chars().count() <= MAX_ELEMENT && !(found && e.is_empty())),
-            label: string(value, "label").unwrap_or_default(),
+            label,
+            names: names.collect(),
+            has_unread_names,
             role: text::normal_role(&string(value, "role").unwrap_or_default()),
             secure: value.get("secure").and_then(Value::as_bool),
             app: string(value, "app").unwrap_or_default(),
@@ -91,9 +111,15 @@ impl Place {
 
     fn to_json(&self) -> Value {
         json!({
-            "found": self.found, "element": self.element, "label": self.label, "role": self.role, "secure": self.secure,
-            "app": self.app, "bundle": self.bundle, "own": self.own,
+            "found": self.found, "element": self.element, "label": self.label, "names": self.names,
+            "has_unread_names": self.has_unread_names, "role": self.role, "secure": self.secure, "app": self.app,
+            "bundle": self.bundle, "own": self.own,
         })
+    }
+
+    /// Whether this holds for any of its names.
+    pub(crate) fn any_name(&self, is_so: impl Fn(&str) -> bool) -> bool {
+        is_so(&self.label) || self.names.iter().any(|name| is_so(name))
     }
 }
 

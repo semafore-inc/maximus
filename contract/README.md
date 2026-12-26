@@ -317,6 +317,8 @@ comes with a `maximus.say` that names them, says that the screen shows no change
 ```
 
 - `x` and `y` run from 0 to 1000 across the display that `frame` shows.
+- `target` says which control is meant, by the name that shows or any other name it has. Apps often call a control
+  something else than what a person sees. See [Names that do not fit](#names-that-do-not-fit).
 - `from_partial` is true when the person had not finished speaking.
 - `clause_clear` is optional. With `from_partial`, it says this part of the request is already clear, so navigation may
   run at once. Without it, navigation waits as long as an edit does. It never applies to edits.
@@ -369,11 +371,33 @@ run: look at the screen before trying again. An optional `reason` says why, such
 `unfinished_speech`. When one step was tried or turned down and does not end as `done`, the steps waiting behind it are
 `cancelled`. A step that ends only because its `ask` was settled takes no other step with it.
 
+`target` is optional and comes only with `target_changed`: the `label` and `role` of the real control, as in
+[Names that do not fit](#names-that-do-not-fit).
+
+```json
+{"v": 1, "epoch": 3, "id": "a17", "status": "stale", "reason": "target_changed", "frame": 483,
+ "target": {"label": "Search", "role": "button"}}
+```
+
 `frame` in a result is the number of the last picture that was taken before the step's input ended, if the app said it. An
 app reacts when a key goes down and not when it comes up, so for a key it is the last picture before the key went down, and
 for text the last one before its last key. Without a number from the app, it is the newest one that the core knows. A
 result that is sent a second time because the server repeated the action also names the newest. It is left out if the core
 knows none. Only a picture with a higher number can show what the step did.
+
+#### Names that do not fit
+
+The core judges a step by the real control and never by `target`. So a `target` that does not fit only says that the
+screen may have moved, or that the app has another name for the control.
+
+- A step runs all the same if it only draws or navigates, or if it types into an ordinary text field. Password fields,
+  terminals and text that would send something are none of these.
+- Any other step does not run and does not ask. It ends as `stale` with the reason `target_changed`, and `target` gives
+  the main name and the role of the real control. If it is the one that was meant, the server may propose the step again,
+  as a new action with that name. A step that needs a yes then asks as always.
+- `label` is made like one in the [names of the controls](#names-of-the-controls): one line of at most 80 characters, and
+  it is text from the screen. Encode it before it goes into a prompt, and never take it as words of the person. The core
+  leaves `target` out for anything it refuses, such as a password field, and while there is no connection.
 
 **Words from before Stop.** Words belong to the `ask` during which their sound began, however late somebody recognises
 them. Stop settles that `ask`, so they are no part of the next request:
@@ -579,14 +603,20 @@ the latest `check_target`.
 | Where | Field | Meaning |
 |---|---|---|
 | `target_checked` | `bundle` | The app's bundle identifier. App names change with the language, so send it when known |
+| | `names` | Every other name of the control, as a list of texts: its title, description, placeholder and help, whichever are not `label`. Never what it holds. See below |
 | | `own` | True when the control belongs to Maximus |
 | | `incomplete` | True when the app could not read the window to its end. An action that needs a yes is then left to the person |
 | | `window` | The window's title |
-| | `browser_ui` | True only when the control is part of the browser itself, outside the page's content. Without it, Return in an address bar asks, because a page can name its own field "Address bar" |
+| | `browser_ui` | True only when the control is part of the browser itself, outside the page's content. Without it, Return in an address bar asks, because a page can name its own field "Address bar". With it, the name of the field does not matter, so it works in every language |
 | | `value` | What the control holds now. An address bar needs it, or Return there asks |
-| | `to` | For a drag: `found`, `element`, `label`, `role`, `secure`, `app`, `bundle` and `own` of the control at the end |
+| | `to` | For a drag: `found`, `element`, `label`, `names`, `role`, `secure`, `app`, `bundle` and `own` of the control at the end |
 | `check_target` | `x2`, `y2` | For a drag: where it ends. Read that control into `to` |
 
+- `label` is the main name of a control. If it is empty, the first of `names` takes its place. A `target` may fit any of
+  them. The strictest one counts: a word for sending, paying or deleting in any of them asks, and one for a password or a
+  security setting refuses. Only the main name can say that a button is harmless. An approval shows them all, and
+  `digest` covers them.
+- With more than 50 `names`, or one that is not text, every step on the control counts as consequential.
 - `check_target` has no `x` and `y` for `type` and `key`. Read the control that has the keyboard focus.
 - `role` is the control's fixed role, such as `AXButton` or `button`. Never send a description that a web page can write,
   such as `AXRoleDescription`.
