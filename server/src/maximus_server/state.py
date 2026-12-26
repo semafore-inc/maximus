@@ -18,7 +18,7 @@ from .leftovers import Leftovers
 from .models import ActionModel, PerSession
 from .prompt import ACTION_PROMPT
 from .runtime import Options, Runtime
-from .seeing import Frame, Frames, PointerTrail
+from .seeing import DeviceClock, Frame, Frames, PointerTrail
 from .tasks import Step
 from .traffic import Traffic
 
@@ -75,6 +75,7 @@ class State(Announcer):
         #: What happened, as numbers only. Safe to log.
         self.counters: Counter[str] = Counter()
         self._trail = PointerTrail()
+        self._device_clock = DeviceClock()
         self._briefing = Briefing()
         self._displays: dict[int, int] = {}
         self._wake = asyncio.Event()

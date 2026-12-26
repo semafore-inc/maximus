@@ -174,6 +174,28 @@ class PointerTrail:
         self._points.clear()
 
 
+class DeviceClock:
+    """Tells what the device's clock showed at a moment on ours, from messages that have its time in them.
+
+    Each took some time to arrive. The quickest of the last ones comes closest.
+    """
+
+    def __init__(self, keep: int = 200) -> None:
+        self._ahead: deque[float] = deque(maxlen=keep)
+
+    def saw(self, at: int, now: float) -> None:
+        """A message from ``at`` on the device's clock, in milliseconds, came ``now`` on ours, in seconds."""
+        self._ahead.append(now - at / 1000)
+
+    def at(self, moment: float) -> int | None:
+        """That moment in milliseconds on the device's clock. ``None`` if no message has come."""
+        return max(0, round((moment - min(self._ahead)) * 1000)) if self._ahead else None
+
+    def forget(self) -> None:
+        """A new connection may count from another moment."""
+        self._ahead.clear()
+
+
 @dataclass(frozen=True)
 class Reference:
     """A pointing word matched to a place in a picture. ``index`` is the word's place in the speech."""

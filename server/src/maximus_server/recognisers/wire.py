@@ -16,14 +16,14 @@ from typing import Any
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
 
-from . import RecogniserError
+from . import RecogniserError, Spoken
 
 SAMPLE_RATE = 16_000
 OPEN_SECONDS = 3.0
 CLOSE_SECONDS = 2.0
 #: From the end of the speech to its last word, and for each piece of sound to be taken. One that is stuck
-#: can keep its connection open for ever.
-STUCK_SECONDS = 5.0
+#: can keep its connection open for ever. semafore stops waiting after 5 s, and then nobody would hear why.
+STUCK_SECONDS = 4.0
 #: Of one utterance. Nobody says that much in one breath, so the model is repeating itself.
 MOST_CHARACTERS = 20_000
 #: The kinds of errors that vLLM and NeMo-Speech.cpp report. Anything else could hold words of the person.
@@ -60,6 +60,8 @@ class Writing(ABC):
     """The text of one utterance, as it is put together from what the recogniser says."""
 
     text = ""
+    #: The words of the text with their times, as in :class:`Spoken`, if the recogniser tells them.
+    words: tuple[tuple[str, float, float], ...] = ()
     over = False  #: Whether this was the last of it.
 
     @abstractmethod
@@ -96,7 +98,7 @@ class Realtime(ABC):
     async def _end(self, connection: ClientConnection) -> None:
         """Says that this was all the sound."""
 
-    async def hear(self, sound: AsyncIterable[bytes]) -> AsyncGenerator[str, None]:
+    async def hear(self, sound: AsyncIterable[bytes]) -> AsyncGenerator[str | Spoken, None]:
         """See :class:`~maximus_server.recognisers.Recogniser`."""
         pieces = (piece async for piece in sound if piece)  # vLLM refuses an empty one
         first = await anext(pieces, None)
@@ -115,7 +117,8 @@ class Realtime(ABC):
                 if len(writing.text) > MOST_CHARACTERS:
                     raise RecogniserError("the recogniser wrote far too much")
                 if told:
-                    yield writing.text.strip()
+                    text = writing.text.strip()
+                    yield Spoken(text, writing.words) if writing.words else text
                 if writing.over:
                     return
             if sending.done() and not sending.cancelled() and (fault := sending.exception()) is not None:
