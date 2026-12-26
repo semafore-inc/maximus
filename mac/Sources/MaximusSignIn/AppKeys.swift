@@ -51,8 +51,8 @@ public struct KeychainAppKeys: AppKeyKeeping {
     public func remove() throws { try Self.entry.remove() }
 }
 
-/// Keys that this Mac had, and that still work at the platform until they run out or somebody revokes them. This is only what
-/// names them, so that the person can. The keys themselves are gone.
+/// Keys that this Mac has or had, and that work at the platform until they run out or somebody revokes them. This is only what
+/// names them, so that the person can end one that is gone from here. Never the keys themselves.
 public protocol FormerKeeping: AnyObject, Sendable {
     /// When the person last heard that the key runs out.
     var reminded: Date? { get set }

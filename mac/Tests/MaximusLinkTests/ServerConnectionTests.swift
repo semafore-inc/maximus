@@ -130,8 +130,8 @@ import Testing
     var states: [LinkState] { events.compactMap { if case .link(let state) = $0 { state } else { nil } } }
     var ups: [Bool] { events.compactMap { if case .connection(let up) = $0 { up } else { nil } } }
 
-    init(open: Bool = true, perSecond: Int = 1, takesAreas: Bool = false) {
-        link = ServerConnection(encoder: encoder, clock: clock, spread: { 1 }) { [unowned self] in
+    init(open: Bool = true, perSecond: Int = 1, takesAreas: Bool = false, hasLimit: Bool = false) {
+        link = ServerConnection(encoder: encoder, clock: clock, hasLimit: hasLimit, spread: { 1 }) { [unowned self] in
             wires.append(FakeWire())
             return wires.last!
         }
@@ -283,7 +283,7 @@ import Testing
     }
 
     @Test(arguments: [ServerWait.starting(minutes: nil), .full, .busy]) func thePatienceEnds(_ why: ServerWait) {
-        let line = Line(open: false)
+        let line = Line(open: false, hasLimit: true)
         line.link.connect()
         while line.clock.nowMs < 600_000 {
             if !line.wire.closed { line.wire.onEvent?(.waiting(why, askAgain: 5)) }
@@ -303,7 +303,7 @@ import Testing
 
     /// Also if nothing is heard at all any more, or the server asks for an hour.
     @Test(arguments: [false, true]) func thePatienceEndsByItself(isHeld: Bool) {
-        let line = Line(open: false)
+        let line = Line(open: false, hasLimit: true)
         line.link.connect()
         line.wire.onEvent?(isHeld ? .starting : .waiting(.starting(minutes: nil), askAgain: 3600))
         line.clock.advance(by: 239_999)
@@ -316,9 +316,59 @@ import Testing
         #expect(line.wires.count == 2)
     }
 
+    /// The hosted Maximus and a server of one's own can take half an hour, and the bar promised to go on.
+    @Test(arguments: [ServerWait.starting(minutes: nil), .full, .busy]) func otherServersAreWaitedForWithoutAnEnd(_ why: ServerWait) {
+        let line = Line(open: false)
+        line.link.connect()
+        while line.clock.nowMs < 7_200_000 {
+            line.wire.onEvent?(.waiting(why, askAgain: 10))
+            line.clock.advance(by: 10_000)
+        }
+        #expect(line.states.last == .waiting(why))
+        line.wire.onEvent?(.starting)
+        line.clock.advance(by: 600_000)
+        #expect(line.states.last != .refused(why.overWords))
+        line.wire.accept()
+        #expect(line.states.last == .connected)
+    }
+
+    /// Without a network, nobody can know whether the server has started.
+    @Test func timeWithoutANetworkDoesNotCount() {
+        let line = Line(open: false, hasLimit: true)
+        line.link.connect()
+        line.wire.onEvent?(.waiting(.starting(minutes: nil), askAgain: 5))
+        line.clock.advance(by: 5000)
+        while line.clock.nowMs < 1_800_000 {
+            if !line.wire.closed { line.wire.onEvent?(.lost("No network")) }
+            line.clock.advance(by: 1000)
+        }
+        #expect(line.states.last == .tryingAgain("No network"))
+        // It goes on from there with what was left.
+        line.clock.advance(by: 60_000)
+        line.wire.onEvent?(.waiting(.starting(minutes: nil), askAgain: 3600))
+        line.clock.advance(by: 230_000)
+        #expect(line.states.last == .waiting(.starting(minutes: nil)))
+        line.clock.advance(by: 10_000)
+        #expect(line.states.last == .refused(ServerWait.starting(minutes: nil).overWords))
+    }
+
+    /// The clock of the app runs on while the Mac sleeps, and then all that was due comes at once.
+    @Test func sleepDoesNotCount() {
+        let line = Line(open: false, hasLimit: true)
+        line.link.connect()
+        line.wire.onEvent?(.waiting(.starting(minutes: nil), askAgain: 20_000))
+        line.clock.advance(by: 100_000)
+        line.clock.sleep(for: 1_800_000)
+        #expect(line.states.last == .waiting(.starting(minutes: nil)))
+        line.clock.advance(by: 120_000)
+        #expect(line.states.last == .waiting(.starting(minutes: nil)))
+        line.clock.advance(by: 25_000)
+        #expect(line.states.last == .refused(ServerWait.starting(minutes: nil).overWords))
+    }
+
     /// A large model can take ten minutes, and the server said so.
     @Test func thePatienceIsLongerIfTheServerNamesATime() {
-        let line = Line(open: false)
+        let line = Line(open: false, hasLimit: true)
         line.link.connect()
         var last = 0
         while line.clock.nowMs < 3_000_000 {

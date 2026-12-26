@@ -41,8 +41,10 @@ import Observation
 
     /// Reads what is known about the key. Never makes macOS ask the person anything.
     public func look() {
-        do { about = try keys.about() } catch { problem = AppProblem.noKeychain.words }
-        showFormer()
+        do {
+            about = try keys.about()
+            note(about)
+        } catch { problem = AppProblem.noKeychain.words }
     }
 
     /// Where the key that is there belongs, for a new one. Only from what is locked up with the key: another program could
@@ -54,17 +56,14 @@ import Observation
         let old = try? keys.about()
         do {
             let key = try AppKey(pasted: pasted, address: address, organisation: organisation, now: now())
+            note(old)
             try keys.save(key)
-            if let old { remember(old) }
             changed(to: key.about)
             return true
         } catch {
             // The old key may be gone, if only the new one could not be kept.
-            if !(error is AppKey.Unusable) {
-                look()
-                if let old, about == nil { remember(old) }
-            }
-            (problem, isAboutPaste) = ((error as? AppKey.Unusable)?.words ?? Self.words(for: error), true)
+            if !(error is AppKey.Unusable) { look() }
+            (problem, isAboutPaste) = ((error as? AppKey.Unusable)?.words ?? Self.words(for: error, ifItStays: .newKeyStays), true)
             return false
         }
     }
@@ -72,22 +71,23 @@ import Observation
     public func forget() {
         let old = try? keys.about()
         do {
+            note(old)
             try keys.remove()
-            if let old { remember(old) }
             changed(to: nil)
-        } catch { problem = Self.words(for: error) }
+        } catch { problem = Self.words(for: error, ifItStays: .keyStays) }
     }
 
-    private static func words(for error: any Error) -> String {
-        (error is KeychainEntry.Stays ? AppProblem.keyStays : .noKeychain).words
+    private static func words(for error: any Error, ifItStays stays: AppProblem) -> String {
+        (error is KeychainEntry.Stays ? stays : .noKeychain).words
     }
 
-    private func remember(_ old: AppKey.About) {
-        formerKeys.save(formerKeys.load().filter { $0.id != old.id } + [old])
-        showFormer()
+    /// Writes down what names the key as long as it is here. Its entry in the Keychain can go away without Maximus.
+    private func note(_ key: AppKey.About?) {
+        let known = formerKeys.load().filter { $0.ends > now() }
+        let isNew = key.map { key in !known.contains { $0.id == key.id } } ?? false
+        formerKeys.save(known + (isNew ? [key].compactMap(\.self) : []))
+        former = formerKeys.load().filter { $0.id != about?.id }
     }
-    /// Neither the one that is in use nor those that have run out.
-    private func showFormer() { former = formerKeys.load().filter { $0.id != about?.id && $0.ends > now() } }
 
     /// The person has seen how to end it.
     func hasSeen(_ old: AppKey.About) {
@@ -99,8 +99,7 @@ import Observation
         (self.about, problem, notice) = (about, nil, nil)
         formerKeys.reminded = nil
         isAboutPaste = false
-        showFormer()
-        formerKeys.save(former)
+        note(about)
         entry.startAnew()
         onChange()
     }

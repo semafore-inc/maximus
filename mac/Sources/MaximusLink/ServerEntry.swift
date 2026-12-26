@@ -7,9 +7,8 @@ public protocol ServerEntry: Sendable {
     func turnedAway(status: Int) -> WireEvent
     /// The server let nobody in yet, because it is starting or full. That was no failed attempt.
     func hadToWait()
-    /// Waiting does not help: somebody has to do something about the server.
-    /// - Parameter code: why, in a word from the platform, for example `app_paused`.
-    func cannotStart(code: String?) -> WireEvent
+    /// Whether the app stops asking by itself if the server does not start for some minutes.
+    var hasLimit: Bool { get }
     /// Why there is no way in before anybody is asked, such as a missing sign-in. In words for the person.
     var obstacle: String? { get }
     /// The app ended the last session itself, because nothing was running any more.
@@ -17,8 +16,7 @@ public protocol ServerEntry: Sendable {
 }
 
 extension ServerEntry {
-    /// For whoever does not run the server themselves.
-    public func cannotStart(code: String?) -> WireEvent { .waiting(.cannotStart, askAgain: nil) }
+    public var hasLimit: Bool { false }
 }
 
 /// For one connection.
@@ -26,8 +24,17 @@ public struct Entrance: Sendable {
     public let access: ServerAccess
     /// Called once it is open, with the name that the platform gave the session, if it gave one.
     public let opened: @Sendable (String?) async -> Void
-    public init(access: ServerAccess, opened: @escaping @Sendable (String?) async -> Void) {
+    /// Waiting does not help: somebody has to do something about the server. Gets the reason in a word from the platform, for
+    /// example `app_paused`.
+    public let cannotStart: @Sendable (String?) -> WireEvent
+
+    /// - Parameter cannotStart: left out where the person does not run the server themselves.
+    public init(
+        access: ServerAccess, cannotStart: (@Sendable (String?) -> WireEvent)? = nil,
+        opened: @escaping @Sendable (String?) async -> Void
+    ) {
         (self.access, self.opened) = (access, opened)
+        self.cannotStart = cannotStart ?? { _ in .waiting(.cannotStart, askAgain: nil) }
     }
 }
 

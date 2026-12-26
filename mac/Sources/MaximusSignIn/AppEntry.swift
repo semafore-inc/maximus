@@ -42,9 +42,11 @@ public final class AppEntry: ServerEntry {
         do { return try keys.about() == nil ? AppProblem.noKey.words : nil } catch { return nil }
     }
     public func rested() { memory.withLock { $0.pace.rest() } }
+    /// Each minute counts at the platform, and nobody else looks after the app.
+    public var hasLimit: Bool { true }
     public func hadToWait() { memory.withLock { $0.pace.wait() } }
     /// The person runs the app themselves, so only they can put it right.
-    public func cannotStart(code: String?) -> WireEvent {
+    private func cannotStart(code: String?, _ turn: Int) -> WireEvent {
         let problem: AppProblem = switch code {
         case "app_paused": .paused
         case "app_suspended": .suspended
@@ -67,7 +69,7 @@ public final class AppEntry: ServerEntry {
         do {
             let access = try await access(turn)
             tell(turn, nil)
-            return Entrance(access: access) { _ in
+            return Entrance(access: access, cannotStart: { self.cannotStart(code: $0, turn) }) { _ in
                 let now = self.waiting.now()
                 self.note(turn) { $0.pace.open(at: now) }
             }

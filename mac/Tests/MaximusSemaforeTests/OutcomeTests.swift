@@ -81,9 +81,10 @@ import os
         init(_ gateway: Gateway) throws { place = try ServerPlace("ws://127.0.0.1:\(gateway.port)/agent") }
         func rested() {}
         func hadToWait() { waits.withLock { $0 += 1 } }
-        func enter() async throws -> Entrance { Entrance(access: ServerAccess(place: place, token: nil)) { _ in } }
+        func enter() async throws -> Entrance {
+            Entrance(access: ServerAccess(place: place, token: nil), cannotStart: { .refused("look at it: \($0 ?? "")") }) { _ in }
+        }
         func turnedAway(status: Int) -> WireEvent { .lost("turned away with \(status)") }
-        func cannotStart(code: String?) -> WireEvent { .refused("look at it: \(code ?? "")") }
     }
     private static let short = SemaforeWire.Patience(whole: .milliseconds(1500), quiet: .milliseconds(300))
     /// For an answer that comes at once, however busy this Mac is.

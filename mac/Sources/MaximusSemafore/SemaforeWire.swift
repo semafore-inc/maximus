@@ -16,6 +16,7 @@ import os
     private var work: Task<Void, Never>?
     private var line: Open?
     private var isHeld = false
+    private var entrance: Entrance?
     private var last = 0
     private let patience: Patience
     private let log = Logger(subsystem: "inc.semafore.maximus", category: "connection")
@@ -70,6 +71,7 @@ import os
         work = Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 let entrance = try await entry?.enter()
+                await self?.entered(entrance)
                 guard let access = entrance?.access ?? fixed else { return }
                 let quiet = Task { [weak self] in
                     guard let time = patience.quiet else { return }
@@ -113,6 +115,8 @@ import os
         let session = try await AgentSession.connect(options: options) { endpoint }
         return (session, .now)
     }
+
+    private func entered(_ entrance: Entrance?) { self.entrance = entrance }
 
     /// The platform has taken the call, and does not answer it yet.
     private func held() {
@@ -224,7 +228,7 @@ import os
         case let problem as EntryProblem: ended(problem.event)
         case AgentError.admissionRefused(let refusal) where refusal.kind == .cannotStart:
             entry?.hadToWait()
-            ended(entry?.cannotStart(code: refusal.code) ?? Self.outcome(of: error, hadToken: token != nil))
+            ended(entrance?.cannotStart(refusal.code) ?? Self.outcome(of: error, hadToken: token != nil))
         case AgentError.admissionRefused(let refusal) where refusal.kind != .other || [429, 503].contains(refusal.status):
             entry?.hadToWait()
             ended(Self.outcome(of: error, hadToken: token != nil))
@@ -316,6 +320,6 @@ extension ServerConnection {
 
     /// A connection to a server that lets the app in anew each time.
     public static func semafore(through entry: any ServerEntry, clock: any SessionClock) -> ServerConnection {
-        ServerConnection(clock: clock) { SemaforeWire(entry: entry) }
+        ServerConnection(clock: clock, hasLimit: entry.hasLimit) { SemaforeWire(entry: entry) }
     }
 }

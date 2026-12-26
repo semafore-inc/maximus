@@ -81,8 +81,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var waits = 0
     /// The server was starting or full when it was asked last.
     @ObservationIgnored private var hadToWait = false
-    /// When the person asked for the oldest thing that waits for the server.
-    @ObservationIgnored private var askedAt: UInt64?
+    /// When the person last asked for something, if it waits for the server. The bar offers Stop then.
+    private var askedAt: UInt64?
     /// What they said is not kept, because nobody can tell how long it takes.
     @ObservationIgnored private var hasTalked = false
     /// Somebody who asked longer ago may be doing something else by now.
@@ -195,7 +195,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let isAnswer = (bar == .idle || bar == .listening) && (barText == reply || barText == oldAnswer)
         return BarWords(
             state: bar, text: isAnswer ? "" : barText, transcript: transcript, microphone: microphone, approval: approval,
-            atPassword: atPassword, link: linkState)
+            atPassword: atPassword, link: linkState, hasAsked: askedAt != nil)
     }
 
     /// What the core says about itself, such as that the server does not answer. Empty for everything else.
@@ -232,6 +232,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public func stop() {
         letGo()
         stopWaiting()
+        // Nothing that was asked for is left.
+        (askedAt, hasTalked) = (nil, false)
         transcript = ""
         note("You stopped it")
         tell(.stop)
@@ -245,8 +247,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         if linkState == .connecting { return link.stopConnecting() }
         guard case .waiting(let wait) = linkState, wait.isForAll else { return }
         link.rest()
-        // Nothing that was asked for is left.
-        (hadToWait, askedAt, hasTalked) = (false, nil, false)
+        hadToWait = false
         // A link that makes a connection for each use has said so.
         if case .waiting = linkState { show(.refused("You stopped waiting for the server. Press Retry to go on.")) }
     }
@@ -265,8 +266,11 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case "clear", "clear that", "clear the drawings": clearDrawings()
         default:
             clearReply()
+            // What was said during a wait that is over is no reason to ask again for what comes now.
+            if case .refused = linkState { hasTalked = false }
             if !hasFailed { link.need(.task) }
-            if bar == .offline { askedAt = askedAt ?? clock.nowMs }
+            // It takes the place of what was typed before, so only its own age counts.
+            if bar == .offline { askedAt = clock.nowMs }
             tell(.typed(words))
             waitForAnswer()
         }

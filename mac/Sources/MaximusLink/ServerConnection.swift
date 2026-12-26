@@ -69,14 +69,36 @@ import MaximusKit
     private let makeWire: @MainActor () -> any Wire
     private let encoder: any PictureEncoding
     private let clock: any SessionClock
+    /// Whether it stops asking a server that does not start, see ``ServerWait/patienceMs``.
+    private let hasLimit: Bool
     /// Between 0.75 and 1, so that not every app comes back at the same moment.
     private let spread: () -> Double
+
+    /// How long the app has waited for a server that has no place, and for how long it goes on by itself.
+    private struct Patience {
+        var ms: UInt64
+        var spent: UInt64 = 0
+        /// Up to when the time is counted.
+        var seen: UInt64
+        /// What was spent when the last attempt began.
+        var atOpen: UInt64 = 0
+        var isRunning = true
+        /// The server has said how long it needs.
+        var isTold = false
+        var isOver: Bool { spent >= ms }
+
+        init(ms: UInt64, seen: UInt64) { (self.ms, self.seen) = (ms, seen) }
+        static let stepMs: UInt64 = 5000
+    }
 
     private var isWanted = false
     /// The server is starting or full. It stays known when nobody wants the connection for a moment.
     private var pause: (why: ServerWait, until: UInt64)?
-    /// Since when there is no place, and for how long the app goes on by itself.
-    private var patience: (since: UInt64, ms: UInt64, isTold: Bool)?
+    private var patience: Patience?
+    /// Goes up with every look at the time, so that only the newest counts.
+    private var looks = 0
+    /// The server has taken this call, and does not answer it yet.
+    private var isHeld = false
     private var wire: (any Wire)?
     /// Set while the connection is up.
     private var limits: WireLimits?
@@ -130,11 +152,12 @@ import MaximusKit
     private var owed: [Fact] = []
 
     public init(
-        encoder: any PictureEncoding = JPEGEncoder(), clock: any SessionClock,
+        encoder: any PictureEncoding = JPEGEncoder(), clock: any SessionClock, hasLimit: Bool = false,
         spread: @escaping () -> Double = { .random(in: 0.75...1) }, makeWire: @escaping @MainActor () -> any Wire
     ) {
         self.encoder = encoder
         self.clock = clock
+        self.hasLimit = hasLimit
         self.spread = spread
         self.makeWire = makeWire
     }
@@ -177,6 +200,7 @@ import MaximusKit
     /// The server takes its time to answer, because it is starting. The same attempt goes on.
     private func held() {
         guard limits == nil else { return }
+        isHeld = true
         // It may have said how long before.
         var why = ServerWait.starting(minutes: nil)
         if let pause, case .starting = pause.why { why = pause.why }
@@ -186,20 +210,45 @@ import MaximusKit
 
     /// Whether to go on by itself. All waits in a row count as one, whatever they were for.
     private func isPatient(_ why: ServerWait) -> Bool {
-        guard let ms = why.patienceMs else { return true }
-        let now = clock.nowMs, isTold = if case .starting(_?) = why { true } else { false }
-        let known = patience ?? (since: now, ms: ms, isTold: isTold)
+        guard hasLimit, let ms = why.patienceMs else { return true }
+        count()
+        var now = patience ?? Patience(ms: ms, seen: clock.nowMs)
+        if !now.isRunning { (now.isRunning, now.seen) = (true, clock.nowMs) }
         // Only the first time that the server names counts, or it could go on for ever with "one more minute".
-        let isNews = isTold && !known.isTold
-        let next = (since: known.since, ms: isNews ? max(known.ms, now - known.since + ms) : known.ms, isTold: known.isTold || isTold)
-        guard now < next.since + next.ms else { return false }
-        guard patience == nil || isNews else { return true }
-        patience = next
-        clock.at(next.since + next.ms) { [weak self] in
-            guard let self, isWanted, limits == nil, let patience, patience == next else { return }
-            loseHope(why)
-        }
+        if case .starting(_?) = why, !now.isTold { (now.ms, now.isTold) = (max(now.ms, now.spent + ms), true) }
+        patience = now
+        guard !now.isOver else { return false }
+        look(why)
         return true
+    }
+
+    /// The end can come while nothing is heard.
+    private func look(_ why: ServerWait) {
+        guard let patience else { return }
+        looks += 1
+        let mine = looks, left = patience.isOver ? Patience.stepMs : patience.ms - patience.spent
+        clock.at(clock.nowMs + min(left, Patience.stepMs)) { [weak self] in
+            guard let self, looks == mine, isWanted, limits == nil, self.patience?.isRunning == true else { return }
+            count()
+            // An attempt that has not come through to the server yet says itself how it went.
+            if self.patience?.isOver == true, wire == nil || isHeld { loseHope(why) } else { look(why) }
+        }
+    }
+
+    /// Nobody waited while the Mac was asleep, and then a step takes much longer.
+    private func count() {
+        guard var now = patience, now.isRunning else { return }
+        now.spent += min(clock.nowMs - now.seen, 2 * Patience.stepMs)
+        now.seen = clock.nowMs
+        patience = now
+    }
+
+    /// There is no way to the server, so nobody knows whether it has started. This attempt does not count either.
+    private func stopCounting() {
+        count()
+        guard var now = patience, now.isRunning else { return }
+        (now.spent, now.isRunning) = (min(now.spent, now.atOpen), false)
+        patience = now
     }
 
     /// Whoever tries again after all that time may ask at once.
@@ -254,6 +303,8 @@ import MaximusKit
 
     private func open() {
         end()
+        count()
+        if let spent = patience?.spent { patience?.atOpen = spent }
         let mine = turn
         let wire = makeWire()
         self.wire = wire
@@ -276,6 +327,7 @@ import MaximusKit
         if let wire { lastPicture = max(lastPicture, wire.lastPicture, named) }
         wire = nil
         limits = nil
+        isHeld = false
         numbers = PictureNumbers(after: lastPicture)
         (waiting, encoding, note, names) = (nil, nil, nil, nil)
         (basis, shown, pictureLimit) = (nil, nil, nil)
@@ -321,6 +373,7 @@ import MaximusKit
     }
 
     private func lost(_ why: String) {
+        stopCounting()
         let wasUp = limits != nil
         let lasted = wasUp && clock.nowMs >= openedAt + Self.shortLifeMs
         end()

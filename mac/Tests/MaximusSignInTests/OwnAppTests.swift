@@ -211,12 +211,17 @@ struct AppEntryTests {
     }
 
     /// The person runs the app themselves, so they hear what to do.
-    @Test func anAppThatCannotStartIsForThePerson() {
+    @Test func anAppThatCannotStartIsForThePerson() async throws {
         let entry = entry()
+        let entrance = try await entry.enter()
         let codes: [(String?, AppProblem)] = [("app_paused", .paused), ("app_suspended", .suspended), ("start_failed", .startFailed), (nil, .startFailed)]
         for (code, problem) in codes {
-            #expect(entry.cannotStart(code: code) == .refused(problem.words) && heard.withLock { $0.last } == problem)
+            #expect(entrance.cannotStart(code) == .refused(problem.words) && heard.withLock { $0.last } == problem)
         }
+        // The app of another key is another one.
+        entry.startAnew()
+        _ = entrance.cannotStart("app_paused")
+        #expect(heard.withLock { $0.last } == .startFailed)
     }
 
     @Test func shortTasksAreNoFailures() async throws {
@@ -325,7 +330,8 @@ struct AppEntryTests {
         }
         let desk = Desk(keys: Kept())
         #expect(!desk.paste(Self.other))
-        #expect(desk.app.problem == AppProblem.keyStays.words && desk.app.about?.id == "key_1" && desk.changes == 0)
+        #expect(AppProblem.newKeyStays.words.contains("still on the clipboard") && !AppProblem.keyStays.words.contains("clipboard"))
+        #expect(desk.app.problem == AppProblem.newKeyStays.words && desk.app.about?.id == "key_1" && desk.changes == 0)
         #expect(desk.app.former.isEmpty, "it is still here")
         desk.app.forget()
         #expect(desk.app.problem == AppProblem.keyStays.words && desk.app.former.isEmpty)
@@ -348,6 +354,51 @@ struct AppEntryTests {
         #expect(next.former == [old])
         next.hasSeen(old)
         #expect(next.former.isEmpty && desk.former.load().isEmpty)
+    }
+
+    /// As the words say, the person deletes the entry in Keychain Access, before or after they paste.
+    @Test(arguments: [true, false]) func aKeyThatThePersonDeletedCanStillBeRevoked(afterAPaste: Bool) {
+        final class Stubborn: AppKeyKeeping, @unchecked Sendable {
+            var kept: AppKey?
+            func about() -> AppKey.About? { kept?.about }
+            func key() -> AppKey? { kept }
+            func save(_ key: AppKey) throws {
+                guard kept == nil else { throw KeychainEntry.Stays(status: errSecInvalidOwnerEdit) }
+                kept = key
+            }
+            func remove() throws { throw KeychainEntry.Stays(status: errSecInvalidOwnerEdit) }
+        }
+        let keys = Stubborn(), desk = Desk(keys: keys)
+        #expect(desk.paste())
+        if afterAPaste { #expect(!desk.paste(Self.other)) }
+        keys.kept = nil
+        if !afterAPaste {
+            desk.app.look()
+            #expect(desk.app.former.map(\.id) == ["key_1"])
+        }
+        #expect(desk.paste(Self.other))
+        #expect(desk.app.about?.id == "key_2" && desk.app.former.map(\.id) == ["key_1"])
+    }
+
+    /// An entry that cannot be read is not gone.
+    @Test func aLockedKeychainMakesNoFormerKey() {
+        final class Locked: AppKeyKeeping, @unchecked Sendable {
+            var isLocked = false
+            private let keys = MemoryAppKeys()
+            func about() throws -> AppKey.About? {
+                if isLocked { throw KeychainEntry.Refused(status: errSecInteractionNotAllowed) }
+                return keys.about()
+            }
+            func key() -> AppKey? { keys.key() }
+            func save(_ key: AppKey) { keys.save(key) }
+            func remove() { keys.remove() }
+        }
+        let keys = Locked(), desk = Desk(keys: keys)
+        desk.paste()
+        keys.isLocked = true
+        let next = OwnApp(keys: keys, former: desk.former, carrier: FakeService(), now: { AppKeyTests.now })
+        next.look()
+        #expect(next.former.isEmpty && next.problem != nil)
     }
 
     @Test func aReplacedKeyCanStillBeRevoked() {

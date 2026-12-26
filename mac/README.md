@@ -173,10 +173,11 @@ A copy with a `MaximusSignInAddress` therefore does not offer it, unless there i
 - **After another key,** or after "Forget the key", Settings still shows the command that revokes the last one, until you press Done or the key has run out.
   Only its name is kept for that, with the settings, and never the key.
 - **After an update** macOS may not let Maximus replace the key, because another build made that entry. Settings then says so. Open the app Keychain
-  Access, delete "Maximus key for your app at Semafore", and paste the new key again.
+  Access, delete "Maximus key for your app at Semafore", and press Paste again: the new key is still on the clipboard.
 - **Starting.** The first connection can take two minutes or more, because Semafore starts the app only when you use it. The bar says "Maximus is
   starting". If all places are taken it says that it is busy, and if the app is paused, suspended or broken, what you can do. Stop works all the time.
-  After four minutes, or twice the time that the server named, Maximus gives up and says so. Press Retry to go on.
+  After four minutes, or twice the time that the server named, Maximus gives up and says so. Time without a network and sleep do not count. Press Retry
+  to go on. The hosted Maximus and a server of your own have no such limit.
 - **Connected only while it is used,** and waiting after failures, as with the hosted Maximus. Semafore counts the time of each session, and with the live
   view on, there is one all the time.
 

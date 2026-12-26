@@ -1,5 +1,5 @@
-/// The server has no place for a connection yet, and says so. This is no failure: the app asks again by itself, for some
-/// minutes.
+/// The server has no place for a connection yet, and says so. This is no failure: the app asks again by itself, for as long as
+/// somebody wants the connection. Only the person's own app at Semafore has a limit.
 public enum ServerWait: Sendable, Equatable {
     /// It is starting, because somebody asked. Roughly how many minutes are left, if anybody can say.
     case starting(minutes: Int?)
@@ -50,8 +50,8 @@ public enum ServerWait: Sendable, Equatable {
         }
     }
 
-    /// How long to go on by itself. A cold start took more than two minutes, and nobody wants to wait for ever for something that
-    /// will not come.
+    /// How long to go on by itself where there is a limit. A cold start took more than two minutes, and nobody wants to wait for
+    /// ever for something that will not come.
     /// - Returns: nothing if there is no end. Whoever has to look at the server may need hours, and it is asked seldom.
     public var patienceMs: UInt64? {
         switch self {
