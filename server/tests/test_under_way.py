@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from stage import play
+from stage import m, play
 
 TWO = 'click 300 300 row "Budget 2026"\nclick 900 900 button "Open"\n'
 
@@ -105,3 +105,46 @@ def test_new_words_wait_for_it_only_a_moment_and_the_model_hears_that_it_is_miss
     assert pictures(s.model.asked[1]) == []
     assert "no new picture since a1 yet" in texts[1]
     assert sum("no new picture since a1" in text for text in texts) == 1
+
+
+def word_after_two_steps(*pictures, word=0.05):
+    """Seconds from a new word to the question with it. ``pictures`` are times, contents and changed parts."""
+    asked = []
+
+    async def scene(s):
+        s.obey, now = False, asyncio.get_running_loop().time
+        await s.say("open the budget", gap=0.7, final=False)
+        for step in s.actions:
+            s.finish(step["id"], picture=False)
+        for at, data, changed in pictures:
+            asyncio.get_running_loop().call_later(at, lambda d=data, c=changed: s.show(d, changed=c))
+        await asyncio.sleep(word)
+        said, before = now(), len(s.model.asked)
+        s.session.heard(m.WordUpdate("u1", "open the budget please", True))
+        for _ in range(100):
+            if len(s.model.asked) > before:
+                break
+            await asyncio.sleep(0.01)
+        asked.append(now() - said)
+
+    play(scene, [TWO + "wait"], then="wait", first=0.4)
+    return asked[0]
+
+
+BIG, CLOCK = (250, 250, 300, 300), (960, 0, 30, 10)
+
+
+def test_new_words_wait_no_longer_once_a_picture_showed_each_step():
+    assert word_after_two_steps((0.1, b"row", BIG), (0.15, b"open", BIG)) < 0.15
+
+
+@pytest.mark.parametrize(
+    "pictures",
+    [
+        [(0.1, b"row", BIG)],
+        [(0.1, b"row", BIG), (0.15, b"clock", CLOCK)],
+        [(0.1, b"row", BIG), (0.15, b"row", BIG)],
+    ],
+)
+def test_they_wait_if_a_step_may_be_missing_in_it(pictures):
+    assert 0.5 < word_after_two_steps(*pictures) < 0.6

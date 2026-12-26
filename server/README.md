@@ -220,7 +220,8 @@ Messages between the server and the device follow the [contract](../contract/REA
   click twice in a row may be a slip, so the model has to look after the first one.
 - **The model hears that a step is done together with a picture of it.** Without one, it cannot know whether the
   step worked. So also new words wait for that picture, but 0.6 seconds at most; then the model is told that nothing shows
-  the step yet. If it wrote steps again that were still under way, it waits up to 3 seconds, and new words do not.
+  the step yet. After several steps in one answer, an early picture may show only the first ones, so it waits until as
+  many pictures brought a change. If it wrote steps again that were still under way, it waits up to 3 seconds, and new words do not.
 - **A button that moved is still the same button.** If a banner pushes the page down, the names of the controls in both
   pictures tell it from a second one of that name. It is not pressed again until its effect shows, the check says that it
   worked, or 3 seconds have passed. Without the names, it counts as another button.
