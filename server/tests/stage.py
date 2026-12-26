@@ -53,9 +53,11 @@ class Stage:
         if topic == m.ACTION and self.obey and data["kind"] in m.INPUT_KINDS:
             asyncio.get_running_loop().call_later(0.03, self.finish, data["id"])
 
-    def finish(self, action_id, status="done", picture=True):
+    def finish(self, action_id, status="done", picture=True, *, serious=None):
+        """``serious`` is what the core says of the real control. An older one says nothing."""
         self.out.pop(action_id, None)
-        self.session.result(m.Result(self.session.epoch, action_id, status, self.shown or None))
+        frame = self.shown or None
+        self.session.result(m.Result(self.session.epoch, action_id, status, frame, serious=serious))
         if picture:
             self.show()
 

@@ -20,6 +20,8 @@ def seen(call):
 def judge(call):
     """An honest check that never commits itself."""
     labels = [line[4:] for line in call.messages[-1].text.splitlines() if line.startswith("___ ")]
+    if labels == ["again"]:
+        return f"{'yes' if 'one of those more' in call.messages[-1].text else 'no'} again"
     return "\n".join("no goal" if label == "goal" else f"unsure {label}" for label in labels)
 
 

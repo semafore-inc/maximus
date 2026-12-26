@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from dataclasses import replace
+from itertools import takewhile
 from types import MappingProxyType
 
 from . import messages as m
@@ -19,6 +20,7 @@ from .state import Turn
 from .tasks import Step, could_not, describe, is_again, may_not_show, moves_on, same_place, told
 from .trying import (
     MAY_BE_OUT,
+    SCREEN_MOVED,
     TRIES,
     brought_something,
     how_far,
@@ -36,7 +38,7 @@ log = logging.getLogger("maximus.steps")
 REASONS = frozenset(
     """
     already_denied app_not_found bad_element bad_fields element_unknown field_unknown label_too_long
-    not_an_app_name not_fully_read not_ready old_rev own_controls person_said_no secure_field
+    not_an_app_name not_fully_read not_ready old_rev own_controls person_said_no screen_moved secure_field
     security_settings tab_leaves_the_field target_changed target_not_found target_not_read task_finished
     too_much_to_review unfinished_speech unknown_kind unknown_task unknown_version
     """.split()  # noqa: SIM905
@@ -171,7 +173,7 @@ class Stuck(Timed):
             self.task = replace(self.task, setbacks=0, turned_down=0, insisted=insisted)
             return
         self._gate.queue = []
-        if step.put_off and sum(s.put_off and is_again(s.action, step.action) for s in self._mine()) < ALIKE:
+        if step.put_off and self._times_put_off(step, reason) < ALIKE:
             pass  # it only has to wait for a look, but not for ever
         elif step.status == "stale":
             self.task = replace(self.task, turned_down=self.task.turned_down + 1)
@@ -184,6 +186,14 @@ class Stuck(Timed):
         if self._turn is not None and self._turn.inputs:
             self._replace_work("step_failed")
 
+    def _times_put_off(self, step: Step, reason: str | None) -> int:
+        """How often this happened. A spot that moved counts only until a step runs, whichever spot it was."""
+        if reason != SCREEN_MOVED:
+            return sum(s.put_off and is_again(s.action, step.action) for s in self._mine())
+        ended = [s for s in self._mine() if not s.action.draws and s.status not in ("sent", "cancelled")]
+        moved = (self._reasons.get(s.id) == SCREEN_MOVED for s in reversed(ended))
+        return sum(1 for _ in takewhile(bool, moved))
+
     def _turned_down(self, step: Step, reason: str | None) -> None:
         """The device did nothing, because the name or the place did not fit. That is no failed attempt."""
         if self.task is None:
@@ -191,7 +201,9 @@ class Stuck(Timed):
         alike = [
             s
             for s in self._mine()
-            if s.status == "stale" and is_again(s.action, step.action) and s.sent >= self._asked_at
+            if (s.status, s.put_off) == ("stale", step.put_off)
+            and is_again(s.action, step.action)
+            and s.sent >= self._asked_at
         ]
         opened = [s for s in self._mine() if s.action.kind == "open_app" and s.sent > alike[0].sent]
         most = self.options.max_setbacks * (1 if self._in_vain else 2)

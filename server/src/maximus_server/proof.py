@@ -19,7 +19,7 @@ from .prompt import quoted
 from .runtime import Publish
 from .state import State
 from .tasks import Step, describe, may_have_sent, told
-from .trying import but_first, what_it_hit, what_was_there
+from .trying import FIELD_UNKNOWN, but_first, what_it_hit, what_was_there
 
 log = logging.getLogger("maximus.session")
 
@@ -73,7 +73,7 @@ class Prover(State):
             self._gate.refuse(step.action, during=self._open, by_person=step.status == "denied")
             who = "the person said no" if step.status == "denied" else "it is not allowed here"
             note += f": {who}. Do not try it again"
-        elif step.put_off:
+        elif step.put_off and reason == FIELD_UNKNOWN:
             note += (
                 ": nothing was done, because nobody knows yet whether the text before it is in the right "
                 "field. Look in the picture where that text is, and then decide again"
@@ -360,9 +360,15 @@ class Prover(State):
             self.task = replace(self.task, misses=0)
 
     def _may_be_out(self, step: Step) -> bool:
-        """Whether a step may have sent something. A picture without it is then no proof that it did not."""
+        """Whether a step may have sent something. A picture without it is then no proof that it did not.
+
+        The core knows the real control. Without its word, the name has to do.
+        """
+        if step.serious is not None:
+            return step.serious
         earlier = [s.action for s in self._mine() if s.sent < step.sent and not s.action.draws][-1:]
-        return may_have_sent(step.action, ()) or any(may_have_sent(a, [step.action]) for a in earlier)
+        typed = [a for a in earlier if a.kind == "type"]
+        return may_have_sent(step.action, ()) or any(may_have_sent(a, [step.action]) for a in typed)
 
     def _is_overlaid(self, step: Step) -> bool:
         """Whether a later step had an effect. :class:`~maximus_server.holding.Holder` knows."""

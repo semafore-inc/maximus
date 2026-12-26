@@ -112,7 +112,7 @@ def test_a_yes_holds_for_the_rest_of_the_request():
         await s.say("yes go on", utterance="u2", gap=0.1)
         await film(s, 14)
 
-    s = play(scene, then='click 500 300 checkbox "Dark mode"', then_check="")
+    s = play(scene, then='click 500 300 checkbox "Dark mode"', then_check="yes again")
     assert s.before == 2
     assert len(s.actions) > 5
     assert [state for state, _ in s.states].count("asking") == 1
