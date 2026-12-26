@@ -35,8 +35,7 @@ public struct SettingsView: View {
                 }
             }
             Section("How it works for you") {
-                TextField("Custom instructions", text: binding(\.instructions), prompt: Text("Use British spelling."), axis: .vertical)
-                    .lineLimit(2...5)
+                InstructionsField(text: binding(\.instructions))
                 Picker("Action speed", selection: binding(\.actionSpeed)) {
                     ForEach(ActionSpeed.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                 }
@@ -46,7 +45,7 @@ public struct SettingsView: View {
                 Picker("Keep focus on your app", selection: binding(\.keepFocus)) {
                     ForEach(KeepFocus.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                 }
-                Text("Model speed, keep focus and custom instructions are only saved for now. The server does not take them yet.")
+                Text("Model speed and keep focus are only saved for now. The server does not take them yet.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Section("Privacy") {

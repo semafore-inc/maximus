@@ -401,7 +401,8 @@ without a mouse.
   then takes the server for silent, although it got no picture that it could confirm.
 - An older server does not know the live view. Maximus says so, and sends the screen for requests only.
 - Without a server, asking for something in the real mode gets one fixed answer.
-- Model speed, keep focus and custom instructions are saved but do nothing yet. The server does not take them.
+- Model speed and keep focus are saved but do nothing yet. The server does not take them.
+- An older server ignores the custom instructions, and the app cannot tell.
 - If the server itself says that it is not ready, and not the sign-in service, the bar can only say "Maximus is starting", without a time, even if all
   places are taken or it cannot start. The client library hands on the status of that answer, but not its text.
 - After a lost connection in the middle of a task, a server with the live view cannot see whether the last step worked. It says so and ends the task. It does not

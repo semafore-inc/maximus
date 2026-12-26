@@ -112,6 +112,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
             "resume_after_ms": .number(Double(resumeAfterMs)), "edit_wait_ms": .number(Double(editWaitMs)),
             "request_wait_ms": .number(Double(requestWaitMs)), "request_idle_ms": .number(Double(requestIdleMs)),
             "view": .string((isLive ? Sending.View.live : .request).rawValue),
+            "instructions": .string(Instructions.usable(instructions)),
         ]
     }
 

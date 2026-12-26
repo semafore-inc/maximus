@@ -297,6 +297,31 @@ def test_a_numbered_request_is_closed_with_its_number():
         assert asyncio.run(scene(url))[-1]["ask"] == 1
 
 
+def test_lasting_wishes_reach_the_model_and_a_connection_that_is_continued():
+    server, model = serve([BAR + "done", PIE + "done"])
+
+    async def ask(d, text):
+        d.show()
+        d.type(text)
+        await d.until(m.ACTION)
+
+    async def scene(url):
+        async with device(url, greet=False) as d:
+            d.send(m.HELLO_TRACK)
+            d.send(m.INSTRUCTIONS_TRACK, text="Use British spelling.")
+            token = (await d.until(m.READY))[0]["resume"]
+            await ask(d, "make it a bar chart")
+        async with device(url, greet=False) as again:
+            again.send(m.HELLO_TRACK, resume=token)
+            assert (await again.until(m.READY))[0]["resumed"] is True
+            await ask(again, "now a pie chart")
+
+    with server as url:
+        asyncio.run(scene(url))
+    assert len(model.asked) >= 2
+    assert all('"Use British spelling."' in talk.messages[0].text for talk in model.asked)
+
+
 def test_nothing_private_reaches_logs_or_disk(caplog, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("TMPDIR", str(tmp_path))
@@ -309,6 +334,8 @@ def test_nothing_private_reaches_logs_or_disk(caplog, tmp_path, monkeypatch):
             d.type("type hunter2")
             await d.until(m.ACTION)
             d.send(m.TYPED_TRACK, text=["hunter2"])
+            d.send(m.INSTRUCTIONS_TRACK, text="hunter2")
+            d.send(m.INSTRUCTIONS_TRACK, text="hunter2" * 400)
             d.send(m.RESULT_TRACK, id="hunter2", status="hunter2")
             d.send("maximus.hunter", text="hunter2")
             await asyncio.sleep(0.4)
@@ -317,6 +344,7 @@ def test_nothing_private_reaches_logs_or_disk(caplog, tmp_path, monkeypatch):
     with server as url:
         asyncio.run(scene(url))
     assert "refused obs.maximus.typed" in caplog.text
+    assert "refused obs.maximus.instructions" in caplog.text
     assert "session ended" in caplog.text
     assert "hunter2" not in caplog.text
     assert "PNG" not in caplog.text
