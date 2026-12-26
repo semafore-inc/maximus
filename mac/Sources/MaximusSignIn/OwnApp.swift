@@ -21,7 +21,6 @@ import Observation
     @ObservationIgnored private let keys: any AppKeyKeeping
     @ObservationIgnored private let formerKeys: any FormerKeeping
     @ObservationIgnored private let now: () -> Date
-    @ObservationIgnored private var reminded: Date?
     /// Whether `problem` is about a key that was just pasted. A session of the old key does not solve that.
     @ObservationIgnored private var isAboutPaste = false
 
@@ -97,7 +96,8 @@ import Observation
     }
 
     private func changed(to about: AppKey.About?) {
-        (self.about, problem, notice, reminded) = (about, nil, nil, nil)
+        (self.about, problem, notice) = (about, nil, nil)
+        formerKeys.reminded = nil
         isAboutPaste = false
         showFormer()
         formerKeys.save(former)
@@ -121,8 +121,9 @@ import Observation
     public func remind() {
         if about == nil { look() }
         let now = now()
-        guard let warning, reminded.map({ now.timeIntervalSince($0) >= 86400 }) ?? true else { return }
-        (notice, reminded) = (warning, now)
+        guard let warning, formerKeys.reminded.map({ now.timeIntervalSince($0) >= 86400 }) ?? true else { return }
+        notice = warning
+        formerKeys.reminded = now
     }
     public func clearNotice() { notice = nil }
 

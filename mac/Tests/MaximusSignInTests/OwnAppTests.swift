@@ -388,6 +388,22 @@ struct AppEntryTests {
         #expect(desk.app.about == nil && desk.app.former.map(\.id) == ["key_1"])
     }
 
+    @Test func aRestartRemindsNobodyTwiceOnOneDay() {
+        let desk = Desk()
+        desk.paste()
+        desk.now = AppKeyTests.now.addingTimeInterval(26 * 86400)
+        desk.app.remind()
+        #expect(desk.app.notice != nil)
+        func restarted(after hours: Double) -> OwnApp {
+            let now = desk.now.addingTimeInterval(hours * 3600)
+            let next = OwnApp(keys: desk.keys, former: desk.former, carrier: FakeService(), now: { now })
+            next.remind()
+            return next
+        }
+        #expect(restarted(after: 2).notice == nil)
+        #expect(restarted(after: 25).notice != nil)
+    }
+
     @Test func whatNamesFormerKeysIsKeptWithTheSettings() throws {
         let name = "maximus-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -397,6 +413,9 @@ struct AppEntryTests {
         store.save([about])
         #expect(SavedFormerKeys(defaults).load() == [about])
         #expect(!String(decoding: try #require(defaults.data(forKey: SavedFormerKeys.name)), as: UTF8.self).contains("svc_"))
+        #expect(store.reminded == nil)
+        store.reminded = AppKeyTests.now
+        #expect(SavedFormerKeys(defaults).reminded == AppKeyTests.now)
         store.save([])
         #expect(defaults.data(forKey: SavedFormerKeys.name) == nil)
         defaults.set(Data("nonsense".utf8), forKey: SavedFormerKeys.name)

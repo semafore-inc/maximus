@@ -53,7 +53,9 @@ public struct KeychainAppKeys: AppKeyKeeping {
 
 /// Keys that this Mac had, and that still work at the platform until they run out or somebody revokes them. This is only what
 /// names them, so that the person can. The keys themselves are gone.
-public protocol FormerKeeping: Sendable {
+public protocol FormerKeeping: AnyObject, Sendable {
+    /// When the person last heard that the key runs out.
+    var reminded: Date? { get set }
     func load() -> [AppKey.About]
     func save(_ keys: [AppKey.About])
 }
@@ -61,7 +63,12 @@ public protocol FormerKeeping: Sendable {
 public final class MemoryFormerKeys: FormerKeeping, @unchecked Sendable {
     private let lock = NSLock()
     private var kept: [AppKey.About] = []
+    private var last: Date?
     public init() {}
+    public var reminded: Date? {
+        get { lock.withLock { last } }
+        set { lock.withLock { last = newValue } }
+    }
     public func load() -> [AppKey.About] { lock.withLock { kept } }
     public func save(_ keys: [AppKey.About]) { lock.withLock { kept = keys } }
 }
@@ -71,6 +78,10 @@ public final class SavedFormerKeys: FormerKeeping, @unchecked Sendable {
     static let name = "formerAppKeys"
     private let defaults: UserDefaults
     public init(_ defaults: UserDefaults = .standard) { self.defaults = defaults }
+    public var reminded: Date? {
+        get { defaults.object(forKey: "ownAppReminded") as? Date }
+        set { defaults.set(newValue, forKey: "ownAppReminded") }
+    }
     public func load() -> [AppKey.About] {
         defaults.data(forKey: Self.name).flatMap { try? JSONDecoder().decode([AppKey.About].self, from: $0) } ?? []
     }
