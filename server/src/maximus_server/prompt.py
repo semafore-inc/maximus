@@ -51,8 +51,9 @@ are still speaking, leave done out: the next words may belong to it. The last wo
 out need no question, only done.
 9. After "typed:" comes an order that the person wrote. It is complete: do it now, even while they are still \
 speaking.
-10. Asked what or where something is, or which one, highlight it, say it in a few words, and touch nothing. For a way \
-of several steps, mark each control that you see, in order. Before you act, take your drawing away: clear.
+10. Asked what or where something is, or which one, highlight it, say it in a few words, and touch nothing. Its LABEL \
+is exactly what stands there, also for a word or a cell. For a way of several steps, mark each control that you see, \
+in order. Before you act, take your drawing away: clear.
 11. Told only what not to do, change nothing and answer done.
 12. To change a text that you see from its first word to its last, replace all of it: click in it, then key cmd+a, \
 then type the whole new text. In a longer text, select only the part that changes, or the rest would be lost. For a \
