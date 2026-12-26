@@ -84,7 +84,8 @@ def what_it_hit(step: Step) -> str:
 
 
 def _led_nowhere(step: Step) -> bool:
-    return step.status in ("stale", "failed") or step.missed or step.verdict == "no"
+    turned_down = step.status in ("stale", "failed") and not step.put_off
+    return turned_down or step.missed or step.verdict == "no"
 
 
 def is_worn_out(action: Action, steps: Iterable[Step], since: float) -> bool:
