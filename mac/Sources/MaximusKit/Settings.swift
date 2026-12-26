@@ -92,6 +92,9 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var finishedSetup = false
     /// Whether Maximus listens as soon as it runs. Whoever never pressed the button gets this, also after an update.
     public var microphoneOn = true
+    /// This Mac had what it needs to turn speech into text, so the person was told that the sound never leaves it. Only their own choice
+    /// ends that.
+    public var soundStaysHere = false
 
     /// Whether Maximus sees the screen for as long as it is open, and not only during a request. Only `isLive` counts.
     public var liveScreen = false
@@ -142,6 +145,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         requestIdleMs = read(.requestIdleMs, base.requestIdleMs)
         finishedSetup = read(.finishedSetup, base.finishedSetup)
         microphoneOn = read(.microphoneOn, base.microphoneOn)
+        soundStaysHere = read(.soundStaysHere, base.soundStaysHere)
         liveScreen = read(.liveScreen, base.liveScreen)
         askedLiveScreen = read(.askedLiveScreen, base.askedLiveScreen)
         screenPaused = read(.screenPaused, base.screenPaused)

@@ -5,6 +5,8 @@ import Foundation
 struct EarlyWords {
     /// One and a half seconds. The connection gives up at two seconds of sound that wait.
     static let most = 24_000
+    /// Sound that never leaves this Mac waits for no network.
+    static let mostHere = Listener.most
     /// From before the first word, 200 ms.
     static let before = 3_200
 
@@ -12,11 +14,11 @@ struct EarlyWords {
     private(set) var isSpeech = false
 
     /// Says no if there are too many.
-    mutating func keep(_ new: [Float], isSpeech: Bool) -> Bool {
+    mutating func keep(_ new: [Float], isSpeech: Bool, most: Int = Self.most) -> Bool {
         samples += new
         self.isSpeech = self.isSpeech || isSpeech
         if !self.isSpeech { samples = samples.suffix(Self.before) }
-        return samples.count <= Self.most
+        return samples.count <= most
     }
 }
 
@@ -30,6 +32,8 @@ struct VoiceGate {
     private static let quietBlocks = 50
     /// 60 ms, so that a click or a knock is not enough.
     private static let loudBlocks = 3
+    /// 120 ms. Semafore takes sound of that length for speech.
+    private static let sureBlocks = 6
     /// 200 ms from before the first loud moment go along, or the first word would lose its beginning.
     private static let kept = 10
     /// Softer than this is quiet in any room.
@@ -52,8 +56,11 @@ struct VoiceGate {
     /// Half a second of quiet is enough for the end of a yes or no.
     var isSpeaking: Bool { sinceSpeech.map { $0 < Self.quietBlocks / 2 } ?? false }
 
+    /// The same, and it has lasted too long for a knock.
+    private(set) var isSurelySpeaking = false
+
     /// Nothing was heard for so long that whatever was being said is over.
-    mutating func forgetSentence() { (run, sinceSpeech) = (0, nil) }
+    mutating func forgetSentence() { (run, sinceSpeech, isSurelySpeaking) = (0, nil, false) }
 
     mutating func shut() {
         isShut = true
@@ -64,7 +71,7 @@ struct VoiceGate {
     mutating func open() {
         isShut = false
         forget()
-        (run, sinceSpeech) = (0, nil)
+        forgetSentence()
     }
 
     private mutating func forget() {
@@ -94,6 +101,7 @@ struct VoiceGate {
         let isLoud = level > max(Self.softest, room * 3)
         run = isLoud ? run + 1 : 0
         sinceSpeech = run >= Self.loudBlocks ? 0 : sinceSpeech.map { min($0 + 1, Self.quietBlocks) }
+        isSurelySpeaking = run >= Self.sureBlocks || isSurelySpeaking && isSpeaking
         return isLoud
     }
 

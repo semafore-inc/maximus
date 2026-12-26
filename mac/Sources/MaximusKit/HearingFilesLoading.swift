@@ -19,6 +19,8 @@ public enum HearingFilesProblem: Sendable, Equatable {
     case noSpace(needed: Int64)
     /// Not what their makers published, so they are not used.
     case damaged
+    /// They are there, but could not be read just now. `load` tries again and loads nothing.
+    case unreadable
     case other
 }
 
