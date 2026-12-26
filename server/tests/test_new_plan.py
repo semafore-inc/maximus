@@ -211,3 +211,55 @@ def test_a_changed_request_gets_new_plans():
         assert not s.session._in_vain
 
     play(scene, [click("Chart")], then="wait")
+
+
+@pytest.mark.parametrize(
+    "line", ['click 500 500 button "Copy link"', "key cmd+c", 'click 500 500 button "Next"']
+)
+@pytest.mark.parametrize("words", ["copy the link", "yes do that again"])
+def test_once_the_person_has_answered_the_same_step_may_go_out_again(line, words):
+    """Nothing shows on a still screen, so they are asked. Their answer decides, and once more is enough."""
+
+    async def scene(s):
+        s.obey, done = False, 0
+        s.show(b"0")
+        await s.say("copy the link", gap=0)
+        for tick in range(480):
+            for step in s.actions[done:]:
+                done += 1
+                s.finish(step["id"], picture=False)
+            await asyncio.sleep(0.05)
+            if tick == 240:
+                s.before, s.question = len(s.actions), s.said[-1]
+                await s.say(words, utterance="u2", gap=0)
+
+    s = play(scene, then=line, sees=False)
+    assert s.question.endswith("Shall I try something else?")
+    assert (s.before, len(s.actions)) == (1, 2)
+
+
+@pytest.mark.parametrize(
+    "line", ['click 500 500 button "Copy link"', "key enter", 'click 500 500 button "Send"']
+)
+@pytest.mark.parametrize("answered", [True, False])
+@pytest.mark.parametrize("at", [0.5, 2, 6])
+def test_after_stop_the_same_request_is_a_fresh_start(line, answered, at):
+    """The screen stands still all the time, and the device may never have said what became of the step."""
+
+    async def scene(s):
+        s.obey, done, s.before = False, 0, None
+        s.show(b"0")
+        await s.say("copy the link", gap=0)
+        for tick in range(400):
+            for step in s.actions[done:]:
+                done += 1
+                if answered:
+                    s.finish(step["id"], picture=False)
+            await asyncio.sleep(0.05)
+            if tick == int(at / 0.05):
+                s.session.control(m.Control(s.session.epoch + 1, "stop"))
+                s.before = len(s.actions)
+                await s.say("copy the link", utterance="u2", gap=0)
+
+    s = play(scene, then=line, sees=False)
+    assert (s.before, len(s.actions)) == (1, 2)
