@@ -132,6 +132,23 @@ import Testing
         #expect(last.state == .missing(left: plan.left, of: 200_000))
     }
 
+    /// The run before may still hold the file.
+    @Test func pausingAndGoingOnManyTimesHarmsNothing() async throws {
+        let plan = try plan("steady")
+        let download = HearingDownload(plan, settings: settings)
+        for n in 0..<12 {
+            download.load()
+            if n % 3 > 0 { try await Task.sleep(for: .milliseconds(n * 3)) }
+            download.pause()
+        }
+        download.load()
+        #expect(await until { download.state != .checking && !isLoading(download) })
+        #expect(download.state == .ready)
+        #expect(try Data(contentsOf: folder.appending(path: "model.gguf")) == model)
+    }
+
+    private func isLoading(_ download: HearingDownload) -> Bool { if case .loading = download.state { true } else { false } }
+
     @Test func aFileThatIsNotThePublishedOneIsDeleted() async throws {
         let plan = try plan(modelSum: "0")
         let download = HearingDownload(plan, settings: settings)
@@ -156,6 +173,9 @@ import Testing
         download.areNotGenuine()
         #expect(download.state == .failed(.damaged, left: plan.archive.size + 200_000))
         download.load()
+        // They are being removed, so there is nothing to pause yet.
+        download.pause()
+        #expect(download.state == .checking)
         #expect(await until { download.state == .ready })
         #expect(try HearingFiles.digest(ofCodeIn: folder.appending(path: "release")) == plan.code)
     }

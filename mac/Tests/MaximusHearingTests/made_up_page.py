@@ -22,6 +22,11 @@ class Page(http.server.BaseHTTPRequestHandler):
         if HOW == "slow":
             self.wfile.write(data[begin : begin + 1000])
             time.sleep(30)
+        if HOW == "steady":
+            while begin < len(data) - 4000:
+                self.wfile.write(data[begin : begin + 4000])
+                begin += 4000
+                time.sleep(0.005)
         self.wfile.write(data[begin:])
 
     def log_message(self, *_):

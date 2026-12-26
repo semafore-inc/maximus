@@ -80,6 +80,66 @@ import Testing
         #expect(await final(hearing).isCut)
     }
 
+    /// "Yes", a pause, and then "but not that" must not be a yes, whether the first answer is there by then or not.
+    @Test(arguments: [true, false]) func whoeverGoesOnAfterTheEndHasNotSaidAllOfIt(isAnswered: Bool) async {
+        let hearing = hearing()
+        defer { hearing.close() }
+        #expect(await until { hearing.isReady })
+        hearing.start()
+        hearing.hear(sound(0.5))
+        var first: HeardWords?
+        hearing.finish { first = $0 }
+        if isAnswered { #expect(await until { first?.isCut == false }) }
+        hearing.hear(sound(0.5))
+        #expect(await final(hearing).isCut)
+        #expect(first?.isCut == !isAnswered)
+    }
+
+    /// The program says that it has everything, while most of the sound still waits here.
+    @Test func anEndBeforeAllOfTheSoundIsOutIsCut() async {
+        let hearing = hearing("early")
+        defer { hearing.close() }
+        #expect(await until { hearing.isReady })
+        hearing.start()
+        hearing.hear(sound(9.9))
+        #expect(await final(hearing).isCut)
+    }
+
+    /// Both listen on the same port, as macOS allows for this program.
+    @Test func anotherProgramOnTheSamePortGetsNoSoundAndIsNotBelieved() async throws {
+        let mark = FileManager.default.temporaryDirectory.appending(path: "stolen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: mark) }
+        let hearing = hearing(timing: .init(pauses: [.milliseconds(100)]))
+        defer { hearing.close() }
+        #expect(await until { hearing.isReady })
+        let port = try #require(hearing.door).port
+        let environment = ["NEMO_SPEECH_HTTP_API_KEY": "", "PATH": "/usr/bin:/bin"]
+        let thief = try #require(ChildProgram(["/usr/bin/python3", Self.script, String(port), "thief", mark.path], environment: environment))
+        defer { thief.close() }
+        #expect(await until { thief.listens(on: port) })
+        hearing.start()
+        hearing.hear(sound(0.5))
+        #expect(await final(hearing).isCut)
+        #expect(words.isEmpty && !FileManager.default.fileExists(atPath: mark.path))
+        // It goes on elsewhere.
+        #expect(await until { hearing.isReady && hearing.door?.port != port })
+        hearing.start()
+        hearing.hear(sound(0.5))
+        #expect(await final(hearing).text == "Yes. 16383")
+    }
+
+    @Test func oneThatNeverAnswersIsStartedLaterEachTime() async throws {
+        let log = FileManager.default.temporaryDirectory.appending(path: "starts-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: log) }
+        let timing = Helper.Timing(start: .milliseconds(200), lived: .milliseconds(50), pauses: [.milliseconds(50), .seconds(60)])
+        let hearing = LocalHearing(command: { _ in ["/bin/sh", "-c", "echo x >> '\(log.path)'; sleep 30"] }, isGenuine: { true }, timing: timing)
+        defer { hearing.close() }
+        hearing.open()
+        func starts() -> Int { ((try? String(contentsOf: log, encoding: .utf8)) ?? "").count / 2 }
+        #expect(await until { starts() == 2 })
+        #expect(await until(2) { starts() > 2 } == false)
+    }
+
     @Test func itGetsAKeyAndNothingElseOfOurs() async throws {
         setenv("MAXIMUS_MADE_UP_SECRET", "x", 1)
         let hearing = hearing()

@@ -258,9 +258,12 @@ uses the same files. Without them, `LocalHearing.isPossible()` is false, and peo
   have it any more, the program is not started.
 - **Its files are compared with known checksums before each start,** because other programs of the same person can write into that
   folder. One that changes them between this check and the start is not noticed.
-- **The app only talks to its own program.** It makes a new key for each start, and checks that the program that listens is the
-  one that it has started.
-- **It ends with the app,** also if that crashes. If it ends by itself, it is started again, later each time.
+- **The app only believes its own program.** The program shares its port, so another program of the same person could listen there
+  too, take the sound and answer "yes". So for each sentence, the app checks that the program that it has started has the other end
+  of the connection. Before that, no sound goes out and no word counts. If somebody else has it, the app starts its program again on
+  another port.
+- **It ends with the app,** also if that crashes. If it ends by itself, it is started again. If it keeps failing, each start waits
+  longer, up to 10 minutes.
 
 The tests use a made-up program. Only this one starts the real one, which takes about 420 MB of memory. It needs a sound file of
 16 kHz, and prints how long the words take:

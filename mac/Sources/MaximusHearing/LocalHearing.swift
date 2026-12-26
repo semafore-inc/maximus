@@ -10,7 +10,6 @@ import MaximusKit
         set { helper.onNotGenuine = newValue }
     }
     private let helper: Helper
-    private let web: URLSession
     private var sentence: Sentence?
 
     /// Whether this Mac could do it: its chip is the right one, and the files are there. `open` also compares them.
@@ -30,9 +29,8 @@ import MaximusKit
 
     init(command: @escaping @Sendable (UInt16) -> [String], isGenuine: @escaping @Sendable () -> Bool, timing: Helper.Timing = .init()) {
         let settings = URLSessionConfiguration.ephemeral
-        settings.connectionProxyDictionary = [:]  // one that is set for something else must not get the sound or the key
-        web = URLSession(configuration: settings)
-        helper = Helper(command: command, isGenuine: isGenuine, timing: timing, web: web)
+        settings.connectionProxyDictionary = [:]  // one that is set for something else knows nothing of this program
+        helper = Helper(command: command, isGenuine: isGenuine, timing: timing, web: URLSession(configuration: settings))
     }
 
     /// Starts the program, which takes about 420 MB of memory until `close`. Does nothing if it runs already.
@@ -48,11 +46,15 @@ import MaximusKit
 
     public func start() {
         stop()
-        sentence = helper.door.map { door in Sentence(door, web: web) { [weak self] in self?.onWords?($0) } }
+        sentence = helper.door.map { [helper] door in
+            Sentence(door, isOurs: { helper.holds(door, from: $0) }, onWords: { [weak self] in self?.onWords?($0) })
+        }
     }
 
     public func hear(_ samples: [Float]) { sentence?.hear(samples) }
 
+    /// Only the first one of a sentence can get all of it. After that nothing more is heard, so another one gets what is known, as cut.
+    /// `start`, `stop` and `close` let go of a reply that still waits. It never comes then.
     public func finish(_ reply: @escaping @MainActor (HeardWords) -> Void) {
         guard let sentence else { return reply(HeardWords("", isCut: true)) }
         sentence.finish(reply)

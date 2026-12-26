@@ -68,9 +68,16 @@ final class ChildProgram: Sendable {
     /// one ever goes away, nothing is started.
     private static func disclaim(_ attributes: inout posix_spawnattr_t?) -> Bool {
         typealias Disclaim = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
-        guard let found = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_spawnattrs_setdisclaim") else { return false }
+        guard let found = disclaiming else { return false }
         return unsafeBitCast(found, to: Disclaim.self)(&attributes, 1) == 0
     }
+
+    private static var disclaiming: UnsafeMutableRawPointer? {
+        dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_spawnattrs_setdisclaim")
+    }
+
+    /// False if this macOS cannot refuse the permissions, so trying again does not help.
+    static var isPossible: Bool { disclaiming != nil }
 
     // MARK: Its port
 
@@ -88,14 +95,28 @@ final class ChildProgram: Sendable {
         return isBound ? UInt16(bigEndian: address.sin_port) : nil
     }
 
-    /// Whether it is this program that listens there. Another one could have taken the port first, to get the sound and to say yes.
-    func listens(on port: UInt16) -> Bool {
-        var group = [pid_t](repeating: 0, count: 64)
-        proc_listpgrppids(pid, &group, Int32(MemoryLayout<pid_t>.stride * group.count))
-        return group.contains { $0 > 0 && Self.listens($0, on: port) }
+    /// Whether it is this program that listens there. Another one could have taken the port first.
+    func listens(on port: UInt16) -> Bool { hasSocket { $0.tcpsi_state == TSI_S_LISTEN && Self.number($0.tcpsi_ini.insi_lport) == port } }
+
+    /// Whether it is this program that has the other end of a connection from our port `ours`. NeMo-Speech.cpp shares its port
+    /// (SO_REUSEPORT), so another program of the same person can listen there as well, and macOS gives it the new connections.
+    func holds(_ port: UInt16, from ours: UInt16) -> Bool {
+        hasSocket {
+            let ends = $0.tcpsi_ini
+            return $0.tcpsi_state == TSI_S_ESTABLISHED && Self.number(ends.insi_lport) == port && Self.number(ends.insi_fport) == ours
+                && ends.insi_faddr.ina_46.i46a_addr4.s_addr == inet_addr("127.0.0.1")
+        }
     }
 
-    private static func listens(_ pid: pid_t, on port: UInt16) -> Bool {
+    private static func number(_ port: Int32) -> UInt16 { UInt16(bigEndian: UInt16(truncatingIfNeeded: port)) }
+
+    private func hasSocket(_ wanted: (tcp_sockinfo) -> Bool) -> Bool {
+        var group = [pid_t](repeating: 0, count: 64)
+        proc_listpgrppids(pid, &group, Int32(MemoryLayout<pid_t>.stride * group.count))
+        return group.contains { $0 > 0 && Self.hasSocket($0, wanted) }
+    }
+
+    private static func hasSocket(_ pid: pid_t, _ wanted: (tcp_sockinfo) -> Bool) -> Bool {
         var open = [proc_fdinfo](repeating: proc_fdinfo(), count: 1024)
         let bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &open, Int32(MemoryLayout<proc_fdinfo>.stride * open.count))
         guard bytes > 0 else { return false }
@@ -104,8 +125,7 @@ final class ChildProgram: Sendable {
             var info = socket_fdinfo()
             let size = Int32(MemoryLayout<socket_fdinfo>.size)
             guard proc_pidfdinfo(pid, $0.proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size, info.psi.soi_kind == SOCKINFO_TCP else { return false }
-            let tcp = info.psi.soi_proto.pri_tcp
-            return tcp.tcpsi_state == TSI_S_LISTEN && UInt16(bigEndian: UInt16(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport)) == port
+            return wanted(info.psi.soi_proto.pri_tcp)
         }
     }
 }

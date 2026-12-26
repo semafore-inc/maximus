@@ -2,8 +2,18 @@ import Foundation
 import MaximusKit
 
 struct LoadFailure: Error, Equatable {
-    let problem: HearingFilesProblem
-    init(_ problem: HearingFilesProblem) { self.problem = problem }
+    enum Kind { case offline, noSpace, damaged, other }
+    private let kind: Kind
+    init(_ kind: Kind) { self.kind = kind }
+
+    func problem(needed: Int64) -> HearingFilesProblem {
+        switch kind {
+        case .offline: .offline
+        case .noSpace: .noSpace(needed: needed)
+        case .damaged: .damaged
+        case .other: .other
+        }
+    }
 }
 
 /// Loads one file, and goes on where an earlier try stopped.
@@ -15,6 +25,7 @@ final class Fetch: NSObject, URLSessionDataDelegate, @unchecked Sendable {  // e
     private var done: Int64 = 0
     private var failure: LoadFailure?
     private var over: CheckedContinuation<Void, any Error>?
+    private var result: Result<Void, any Error>?
 
     private init(_ part: URL, size: Int64, progress: @escaping @Sendable (Int64) -> Void) { (self.part, self.size, self.progress) = (part, size, progress) }
 
@@ -40,6 +51,7 @@ final class Fetch: NSObject, URLSessionDataDelegate, @unchecked Sendable {  // e
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { over in
                 queue.addOperation {
+                    if let result = fetch.result { return over.resume(with: result) }  // cancelled before it began
                     fetch.over = over
                     task.resume()
                 }
@@ -77,7 +89,7 @@ final class Fetch: NSObject, URLSessionDataDelegate, @unchecked Sendable {  // e
             done += Int64(data.count)
             progress(done)
         } catch {
-            failure = error as? LoadFailure ?? LoadFailure((error as? CocoaError)?.code == .fileWriteOutOfSpace ? .noSpace(needed: size - done) : .other)
+            failure = error as? LoadFailure ?? LoadFailure((error as? CocoaError)?.code == .fileWriteOutOfSpace ? .noSpace : .other)
             task.cancel()
         }
     }
@@ -85,7 +97,9 @@ final class Fetch: NSObject, URLSessionDataDelegate, @unchecked Sendable {  // e
     func urlSession(_: URLSession, task _: URLSessionTask, didCompleteWithError error: (any Error)?) {
         try? file?.close()
         let failure = failure ?? (error == nil && done == size ? nil : LoadFailure(error == nil || error is URLError ? .offline : .other))
-        if let failure { over?.resume(throwing: failure) } else { over?.resume() }
+        let result: Result<Void, any Error> = failure.map { .failure($0) } ?? .success(())
+        self.result = result
+        over?.resume(with: result)
         over = nil
     }
 }

@@ -42,6 +42,8 @@ import Observation
         var begun: Int64 { missing.reduce(0) { $0 + min($1.size, Fetch.size(of: part($1))) } }
         var all: Int64 { missing.reduce(0) { $0 + $1.size } }
         var left: Int64 { all - begun }
+        /// All the free space that this takes from here on. Unpacked, the program takes three times as much.
+        var needed: Int64 { left + (hasProgram ? 0 : 3 * archive.size) }
     }
 
     public private(set) var state: HearingFilesState
@@ -49,7 +51,9 @@ import Observation
     /// Remembers across starts that the person has asked, and has not paused it since.
     @ObservationIgnored private let settings: UserDefaults
     static let wanted = "hearingDownloadIsWanted"
-    @ObservationIgnored private var loading: Task<Void, Never>?
+    /// The newest run. A paused one can still take a moment to let go of its file.
+    @ObservationIgnored private var run: Task<Void, Never>?
+    @ObservationIgnored private var isLoading = false
     @ObservationIgnored private var areDamaged = false
     @ObservationIgnored private var shownAt = ContinuousClock.now
 
@@ -74,33 +78,37 @@ import Observation
     }
 
     public func load() {
-        guard loading == nil, state != .ready, state != .impossible else { return }
+        guard !isLoading, state != .ready, state != .impossible else { return }
+        isLoading = true
         settings.set(true, forKey: Self.wanted)
         let (plan, all) = (plan, plan.all)
         let removes = areDamaged
         state = removes ? .checking : .loading(done: plan.begun, of: all)
-        loading = Task { [weak self] in
+        run = Task { [weak self, before = run] in
+            await before?.value  // never two on the same file
             var outcome: HearingFilesState?
             do {
+                try Task.checkCancellation()
                 if removes { try await Self.away { try Self.removeAll(plan) } }
                 self?.areDamaged = false
                 try await self?.loadAll(plan)
                 outcome = .ready
             } catch where Task.isCancelled { outcome = nil } catch {
-                outcome = .failed((error as? LoadFailure)?.problem ?? .other, left: plan.left)
+                outcome = .failed((error as? LoadFailure)?.problem(needed: plan.needed) ?? .other, left: plan.left)
             }
             guard let self, !Task.isCancelled else { return }
-            loading = nil
+            isLoading = false
             if outcome == .ready { settings.removeObject(forKey: Self.wanted) }
             if let outcome { state = outcome }
         }
     }
 
     public func pause() {
+        guard state != .checking else { return }  // everything is there, and in a few seconds it is ready
         settings.removeObject(forKey: Self.wanted)
-        guard let loading else { return }
-        loading.cancel()
-        self.loading = nil
+        guard isLoading else { return }
+        run?.cancel()
+        isLoading = false
         state = Self.resting(plan)
     }
 
@@ -116,10 +124,9 @@ import Observation
     private func loadAll(_ plan: Plan) async throws {
         try FileManager.default.createDirectory(at: plan.folder, withIntermediateDirectories: true)
         let (missing, all) = (plan.missing, plan.all)
-        // Unpacked, the program takes three times as much, and a full disk is trouble for everybody.
-        let needed = plan.left + 3 * plan.archive.size
+        state = .loading(done: plan.begun, of: all)
         let free = try plan.folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
-        if let free, free < needed { throw LoadFailure(.noSpace(needed: needed)) }
+        if let free, free < plan.needed { throw LoadFailure(.noSpace) }  // a full disk is trouble for everybody
         var before: Int64 = 0
         for item in missing {
             let start = before

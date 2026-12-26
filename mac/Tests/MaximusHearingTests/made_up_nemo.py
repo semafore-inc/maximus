@@ -1,6 +1,6 @@
-"""Speaks the protocol of NeMo-Speech.cpp 0.4.0, as far as Maximus uses it. Usage: made_up_nemo.py PORT HOW"""
+"""Speaks the protocol of NeMo-Speech.cpp 0.4.0, as far as Maximus uses it. Usage: made_up_nemo.py PORT HOW [FILE]"""
 
-import base64, hashlib, json, os, socketserver, struct, sys
+import base64, hashlib, json, os, socket, socketserver, struct, sys, time
 
 HOW = sys.argv[2]
 ABOUT = "conversation.item.input_audio_transcription."
@@ -16,7 +16,7 @@ class Door(socketserver.StreamRequestHandler):
         if path == "/health":
             body = json.dumps({"pid": os.getpid(), "env": dict(os.environ)}).encode()
             self.wfile.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
-        elif headers.get("authorization") != "Bearer " + os.environ["NEMO_SPEECH_HTTP_API_KEY"]:
+        elif HOW != "thief" and headers.get("authorization") != "Bearer " + os.environ["NEMO_SPEECH_HTTP_API_KEY"]:
             self.wfile.write(b"HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
         else:
             both = headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -42,10 +42,17 @@ class Door(socketserver.StreamRequestHandler):
     def listen(self):
         """Says one word for each half second of sound, and what the sound began with."""
         self.heard, words, first = 0, ["yes", " but", " not", " that"], None
+        if HOW == "thief":
+            self.tell(ABOUT + "delta", delta="stolen")
+        if HOW == "early":  # it says that this was all, and takes nothing more
+            self.tell("input_audio_buffer.committed")
+            time.sleep(60)
         while True:
             kind, data = self.message()
             if kind == 8:
                 return
+            if kind == 2 and HOW == "thief":
+                open(sys.argv[3], "w").close()
             if kind == 2:
                 first = first or struct.unpack("<h", data[:2])[0]
                 self.heard += len(data)
@@ -61,6 +68,12 @@ class Door(socketserver.StreamRequestHandler):
 
 class Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = daemon_threads = True
+
+    def server_bind(self):
+        self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)  # as the real one does
+        if HOW == "early":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        super().server_bind()
 
 
 Server(("127.0.0.1", int(sys.argv[1])), Door).serve_forever()
