@@ -40,7 +40,8 @@ impl Card {
     /// - `may_repeat`: the same step may have happened already.
     pub(crate) fn new(action: &Action, seen: &Observed, may_repeat: bool) -> Self {
         let sent = Sent::of(action, seen);
-        let files = files(seen).filter(|_| sent.is_some());
+        let is_reported = seen.files.as_ref().is_some_and(|files| !files.is_empty());
+        let files = files(seen).filter(|_| sent.is_some() || is_reported);
         let totals = totals(action, seen, sent.is_some());
         let command = command(action, seen);
         let item = if sent.is_some() { subject(seen) } else { item(action, seen) };
@@ -289,6 +290,11 @@ fn in_the_name(field: &str) -> Option<String> {
 }
 
 fn files(seen: &Observed) -> Option<(&'static str, Vec<String>)> {
+    // The app said just what goes out.
+    let reported = distinct(seen.files.iter().flatten().map(String::as_str));
+    if !reported.is_empty() {
+        return Some(("With it", reported));
+    }
     let is_file = |(name, _): &(&str, &str)| card_words::names_a_file(name);
     // In a mail, the files do not stand around the text. In a messenger, others can be files of the history.
     let is_told = seen.around.is_some() && apps::is_messenger(&seen.at);
