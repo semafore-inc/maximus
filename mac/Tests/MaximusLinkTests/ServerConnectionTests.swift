@@ -864,6 +864,18 @@ import Testing
         #expect(line.wire.samples == sound)
     }
 
+    /// An answer to a question is held back until its end. If it turns out to be a request, it comes all at once.
+    @Test func aSentenceThatWasHeldBackIsNoSlowConnection() {
+        let line = Line()
+        let sound = FakeMicrophone.hum(64_000)
+        line.wire.isStuck = true
+        line.link.send(samples: sound)
+        line.link.send(samples: FakeMicrophone.hum(1600))
+        #expect(!line.wires[0].closed)
+        for _ in 0..<22 { line.link.send(samples: FakeMicrophone.hum(1600)) }
+        #expect(line.wires[0].closed, "but it does not wait any longer for the rest")
+    }
+
     /// A hole in a sentence could turn "do not delete it" into "delete it", so the server has to notice.
     @Test func soundIsNeverLeftOutWithoutTheServerKnowing() {
         let line = Line()
@@ -1208,7 +1220,7 @@ import Testing
             line.link.drop(.stopped)
         case "slow sound":
             line.wire.isStuck = true
-            line.link.send(samples: FakeMicrophone.hum(40_000))
+            for _ in 0..<25 { line.link.send(samples: FakeMicrophone.hum(1600)) }
         default:
             line.wire.error = .full
             line.link.send(track: "maximus.pointer", payload: ["at": 1])

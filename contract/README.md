@@ -428,6 +428,26 @@ them. Stop settles that `ask`, so they are no part of the next request:
 - Dropped words ask for nothing and change nothing. The server may still take a "do not" in them as a reason to ask
   before a step.
 
+**Words that the device recognises itself.** An app can send `maximus.words` instead of sound, with any recogniser:
+
+- On one connection, the app sends either `mic` or `maximus.words`, never both. It may send words also if the server said
+  `voice` true.
+- Each message has the whole utterance so far. Earlier words may still change, because a recogniser corrects itself.
+- `at` in `words` is when that word began, or the best estimate. Without it, "this one" is matched to the picture only.
+- The last message has `final` true. If the end of the utterance is missing, because the recogniser or the microphone
+  stopped in the middle, it also has `cut` true. The rest could mean the opposite, so the server takes it like sound that
+  breaks off: it does not act on it, and asks for the rest. Without `cut`, the utterance is whole.
+- **The app tells the core of `started` and `ended` itself,** from the same utterances. Meanwhile it passes on none from
+  semafore's transcript, because each `started` opens a request.
+- `started` goes to the core as soon as the utterance is noticed, before its first `maximus.words`, and not only when a
+  word is certain. Steps that wait for the person to finish wait only from then on.
+- `ended` comes after the last words were handed over, exactly once for each `started`, also when the microphone or the
+  recogniser is switched off.
+- If an utterance breaks off, the app sends `ended` with `cut` true, and `cut` true in `maximus.words`. The core then asks
+  before a message goes out for that request or an earlier one. What the person says or types afterwards is a request of
+  its own and is not held.
+- A plain yes or no that answers a question card gives neither `started` nor `maximus.words`. See "Who can say yes".
+
 Pictures and the microphone use semafore-sdk's own media tracks, named `screen` and `mic`. If the server's runtime
 offers `video.areas`, the app may send only the areas of `screen` that changed, as semafore-sdk describes. Such an
 update counts as a picture like any other: it has a number and a capture time of its own, also if nothing changed.
@@ -727,6 +747,14 @@ holds for all three.
   again. The server's recogniser may be slower than the one on the computer, so its `started` for the same words can come late.
 - A plain yes to a card that is gone is dropped: no `approval` and no `speech`. As new words it could take back a yes that the
   person has just given with the button. A no to such a card goes on as normal speech, which does take a yes back.
+- No spoken yes counts while the device plays sound through anything but headphones, because a page could say it. A spoken no
+  does, if the device can tell it from that sound. If not, it leaves as sound or words like all other speech.
+- No yes counts while the card cannot be seen, for example because its window is minimised. When it is back, it has to be there long
+  enough to be read again.
+- If the microphone closes or changes after a spoken yes, before `perform`, nobody hears whether the person goes on. The app then sends
+  `speech` with `started` and `ended` at once, which takes the yes back.
+- If the person goes on after a spoken yes, before `perform`, the app sends `speech` with `started` at once. It does not wait for the
+  server's recogniser, and does not send a second `started` for the same speech. If the server notices none, the app sends `ended`.
 - "No, make it five" is both: first `approval` with `yes` false, then the whole sentence as `speech` or `typed`. "Yes, but
   make it five" is no yes: the app sends only the sentence.
 - If `started` was sent before the answer, nothing is lost: the card stays, and the yes counts while the person speaks and
