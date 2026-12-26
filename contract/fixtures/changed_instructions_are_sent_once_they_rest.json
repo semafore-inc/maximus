@@ -1,0 +1,122 @@
+{
+ "name": "changed_instructions_are_sent_once_they_rest",
+ "why": "Nobody has finished writing after one letter, and each change makes the model read everything again.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.hello"
+    }
+   ],
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions"
+    }
+   ]
+  },
+  {
+   "at": 1000,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "instructions": "Use"
+    }
+   },
+   "expect": [
+    {
+     "effect": "wake",
+     "at_ms": 2000
+    }
+   ],
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions"
+    }
+   ]
+  },
+  {
+   "at": 1500,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "instructions": "Use British spelling."
+    }
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions"
+    }
+   ]
+  },
+  {
+   "at": 2000,
+   "in": {
+    "event": "tick"
+   },
+   "expect": [
+    {
+     "effect": "wake",
+     "at_ms": 2500
+    }
+   ],
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions"
+    }
+   ]
+  },
+  {
+   "at": 2500,
+   "in": {
+    "event": "tick"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions",
+     "payload": {
+      "v": 1,
+      "text": "Use British spelling."
+     }
+    }
+   ]
+  },
+  {
+   "at": 9000,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "instructions": "Use British spelling."
+    }
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions"
+    }
+   ]
+  },
+  {
+   "at": 11000,
+   "in": {
+    "event": "tick"
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions"
+    }
+   ]
+  }
+ ]
+}

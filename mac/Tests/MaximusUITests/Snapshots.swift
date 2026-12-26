@@ -44,16 +44,19 @@ import SwiftUI
             Detail("App", "WhatsApp"), Detail("Control", "Send"), Detail("Type a message to Mom", "Hi"),
             Detail("Text", String(repeating: "The garden party is on Saturday at three.\nPlease bring a chair.\n", count: 60)),
         ]
+        let manyLinks = chat + (1...40).map { Detail("Link", "https://garden.example.com/plants/\($0)") }
         func question(_ sentence: String, _ lines: [Detail], _ details: [Detail]) -> Approval {
             Approval(id: "a", digest: "d", summary: sentence, lines: lines, details: details)
         }
         let cut = Detail.notShown(53_000, of: 173_000, code: String(repeating: "0a1b2c3d", count: 8))
-        let long = "Send “Hello everyone, the garden party is on Saturday at three. Pl…” (1240 characters) to Mom in WhatsApp?"
+        let long = "Send “Hello everyone, the garden party is … and bring a chair.” (1240 characters) to Mom in WhatsApp?"
         let questions = [
             ("short", question("Send “Hi” to Mom in WhatsApp?", [], chat), false),
             ("details", question("Send “Hi” to Mom in WhatsApp?", [], chat), true),
             ("file", question("Send “Hi” to Mom in WhatsApp?", [Detail("With it", "garden.pdf")], chat), false),
             ("long", question(long, [], chat), false),
+            ("chat", question("Send “Dear neighbours, thank you for the … see you all on Sunday!” (640 characters) to Garden club in WhatsApp?", [], manyLinks), false),
+            ("chat-details", question("Send “Dear neighbours, thank you for the … see you all on Sunday!” (640 characters) to Garden club in WhatsApp?", [], manyLinks), true),
             ("pay", question("Click “Place your order” in Safari?", [Detail("Total", "$12.99"), Detail("Window", "Garden shop")], chat), false),
             ("not-read", question("Send in Mail?", [Detail("Not read", "A part of this window. Look at it first"), Detail("Not certain", "Whom it goes to. Look at the window first")], [cut]), false),
         ].map { name, asked, isOpen in

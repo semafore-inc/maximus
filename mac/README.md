@@ -291,7 +291,7 @@ has the rules, and the core keeps them. This is what the app adds:
   200 messages and 1 MB a second. If far more keeps coming, the connection ends. A message with more than 1000 values is left out, and so is a text that no person
   writes and that takes seconds to show, such as a letter with thousands of marks. Only the newest 64 drawings stay, with up to 200 characters each.
 - **A question is one sentence.** For example: Send “Hi” to Mom in WhatsApp? Below it are at most three short lines, such as a file that goes
-  out as well, the total, or what could not be read. Yes works as soon as you can see the card. In the bar, Return is yes and Escape is no.
+  out as well, the total, or what could not be read. Yes works as soon as you can see the card. With the bar's empty field in focus, Return is yes and Escape is no.
   "Details" or Command and I opens everything that Maximus read of the window. You never need it for an answer.
 - **Long texts come in parts.** Laying out a long text at once takes up to several seconds, and Stop would wait for that. So the details of a
   question and long answers show one part at a time. The arrows or Command and `[` or `]` turn to another part, unless you are writing in the
@@ -467,7 +467,8 @@ without a mouse.
   then takes the server for silent, although it got no picture that it could confirm.
 - An older server does not know the live view. Maximus says so, and sends the screen for requests only.
 - Without a server, asking for something in the real mode gets one fixed answer.
-- Model speed, keep focus and custom instructions are saved but do nothing yet. The server does not take them.
+- Model speed and keep focus are saved but do nothing yet. The server does not take them.
+- An older server ignores the custom instructions, and the app cannot tell.
 - After a lost connection in the middle of a task, a server with the live view cannot see whether the last step worked. It says so and ends the task. It does not
   repeat the step. A server with the live view deletes its pictures when a connection ends, so it has none from before the step to compare with.
 - An answer without any step may not be shown: the server sends it before it names the task, and the core shows only answers for a task it knows.

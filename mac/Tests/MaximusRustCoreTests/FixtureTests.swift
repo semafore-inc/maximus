@@ -19,12 +19,8 @@ struct FixtureTests {
 
     @Test(arguments: fixtures) func theCorePasses(_ file: URL) throws { try replay(file) }
 
-    /// Without all of them, every message asks.
-    @Test func theAppTellsTheCoreWhatItDoesForMessages() throws {
-        let file = try #require(Self.fixtures.first { $0.lastPathComponent == "requested_message_goes_out_without_a_question.json" })
-        let wanted = try JSONValue(parsing: String(contentsOf: file, encoding: .utf8))["settings"]?["tells"]
-        #expect(wanted != nil && AppSettings().core["tells"] == wanted)
-    }
+    /// Until the core can compare what a message says and to whom it goes, every message asks.
+    @Test func noMessageGoesOutWithoutAQuestionYet() { #expect(AppSettings().core["tells"] == nil) }
 
     /// A name matches the effect of that name. An object matches when every field it gives is equal, at any depth.
     static func matches(_ wanted: JSONValue, _ effect: JSONValue) -> Bool {
@@ -34,6 +30,15 @@ struct FixtureTests {
     private static func holds(_ wanted: JSONValue, _ real: JSONValue?) -> Bool {
         guard let fields = wanted.object else { return wanted == real }
         return real?.object != nil && fields.allSatisfy { holds($0.value, real?[$0.key]) }
+    }
+
+    @Test func theInstructionsFromTheSettingsAreSentAfterTheHello() throws {
+        var settings = AppSettings()
+        settings.instructions = "Use British spelling."
+        let answer = RustCore(settings: settings.core).handle(CoreEvent.connection(up: true).json.text, nowMs: 0)
+        let sent = try #require(JSONValue(parsing: answer).array).filter { $0["effect"] == "send" }
+        #expect(sent.map { $0["track"]?.string } == ["maximus.hello", "maximus.instructions"])
+        #expect(sent.last?["payload"]?["text"] == "Use British spelling.")
     }
 
     @Test func entriesMatchOnTheFieldsTheyGive() {

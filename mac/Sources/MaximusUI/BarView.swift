@@ -29,7 +29,7 @@ public struct BarView: View {
                     ApprovalCard(
                         approval: approval, changed: session.approvalChanged, canSayYes: session.canSayYes,
                         // Someone writing to Maximus may press Return to send it. That is not a yes.
-                        keysAnswer: model.fieldText.isEmpty, showsDetails: openDetails == words, onDetails: { openDetails = $0 ? words : nil }
+                        keysAnswer: model.fieldText.isEmpty, fieldHasFocus: isTyping, showsDetails: openDetails == words, onDetails: { openDetails = $0 ? words : nil }
                     ) { session.answer(approval, yes: $0) }
                         // Another question starts with its details closed.
                         .id(words)
@@ -322,21 +322,28 @@ public struct ApprovalCard: View {
     let changed: Bool
     let canSayYes: Bool
     let keysAnswer: Bool
+    /// The bar's field has the keyboard, and takes Return as a yes.
+    let fieldHasFocus: Bool
     let onDetails: (Bool) -> Void
     let answer: (Bool) -> Void
     /// Everything that was read of the window. Nobody needs it for an answer.
     @State private var showsDetails: Bool
+    @FocusState private var isOnYes: Bool
     @Environment(\.textScale) private var scale
     @Environment(\.controlActiveState) private var activity
 
+    /// With No, Stop or Details in focus, Return must not say yes.
+    private var returnIsYes: Bool { keysAnswer && (fieldHasFocus || isOnYes) }
+
     public init(
-        approval: Approval, changed: Bool = false, canSayYes: Bool = true, keysAnswer: Bool = true,
+        approval: Approval, changed: Bool = false, canSayYes: Bool = true, keysAnswer: Bool = true, fieldHasFocus: Bool = true,
         showsDetails: Bool = false, onDetails: @escaping (Bool) -> Void = { _ in }, answer: @escaping (Bool) -> Void
     ) {
         self.approval = approval
         self.changed = changed
         self.canSayYes = canSayYes
         self.keysAnswer = keysAnswer
+        self.fieldHasFocus = fieldHasFocus
         _showsDetails = State(initialValue: showsDetails)
         self.onDetails = onDetails
         self.answer = answer
@@ -353,14 +360,14 @@ public struct ApprovalCard: View {
             if !approval.lines.isEmpty { lines }
             HStack(spacing: 8) {
                 Button("Yes") { answer(true) }.buttonStyle(PillButton(kind: .hot))
-                    .keyboardShortcut(keysAnswer ? KeyboardShortcut(.return, modifiers: []) : nil)
+                    .keyboardShortcut(returnIsYes ? KeyboardShortcut(.return, modifiers: []) : nil).focused($isOnYes)
                     .help("Return").accessibilityLabel("Yes, go ahead")
                     .disabled(!canSayYes)
                 // Escape is counted for the whole app in one place, and says no as well.
                 Button("No") { answer(false) }.buttonStyle(PillButton(kind: .dark))
                     .help("Escape").accessibilityLabel("No, don't")
                 // Without the keyboard, Return would go to the app that Maximus works in.
-                if keysAnswer, activity == .key { Text("Return is yes, Escape is no").sized(11).foregroundStyle(Look.quiet) }
+                if returnIsYes, activity == .key { Text("Return is yes, Escape is no").sized(11).foregroundStyle(Look.quiet) }
                 Spacer(minLength: 0)
                 Button {
                     showsDetails.toggle()
@@ -382,8 +389,9 @@ public struct ApprovalCard: View {
 
     private var lines: some View {
         VStack(alignment: .leading, spacing: 3) {
+            // In full. A total or a command must not end up behind something long.
             ForEach(Array(approval.lines.enumerated()), id: \.offset) { _, line in
-                Text("\(Text(line.name).foregroundStyle(Look.quiet))  \(line.value)").lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Text("\(Text(line.name).foregroundStyle(Look.quiet))  \(line.value)").fixedSize(horizontal: false, vertical: true)
             }
         }
         .sized(12)

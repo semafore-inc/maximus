@@ -118,8 +118,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
             "resume_after_ms": .number(Double(Self.resumeAfterMs)), "edit_wait_ms": .number(Double(Self.editWaitMs)),
             "request_wait_ms": .number(Double(requestWaitMs)), "request_idle_ms": .number(Double(requestIdleMs)),
             "view": .string((isLive ? Sending.View.live : .request).rawValue),
-            // What the session does to protect a message that goes out without a question.
-            "tells": ["cut", "front", "around"],
+            "instructions": .string(Instructions.usable(instructions)),
         ]
     }
 
