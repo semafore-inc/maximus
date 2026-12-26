@@ -79,6 +79,9 @@ class Step:
     missed: bool = False  #: It ran, but needs a text field and there was none.
     astray: bool = False  #: Its text was typed, perhaps into another field than was meant.
     put_off: bool = False  #: A key that did not run, because nobody had seen yet where such a text is.
+    serious: bool | None = (
+        None  #: Whether it cannot be taken back. Only the core can tell, by the real control.
+    )
 
     @property
     def waiting(self) -> bool:
@@ -96,6 +99,7 @@ class Step:
         missed: bool = False,
         astray: bool = False,
         put_off: bool = False,
+        serious: bool | None = None,
     ) -> Step:
         """This step with its result."""
         return replace(
@@ -110,6 +114,7 @@ class Step:
             missed=missed,
             astray=astray,
             put_off=put_off,
+            serious=serious,
         )
 
 

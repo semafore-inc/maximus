@@ -360,9 +360,15 @@ class Prover(State):
             self.task = replace(self.task, misses=0)
 
     def _may_be_out(self, step: Step) -> bool:
-        """Whether a step may have sent something. A picture without it is then no proof that it did not."""
+        """Whether a step may have sent something. A picture without it is then no proof that it did not.
+
+        The core knows the real control. Without its word, the name has to do.
+        """
+        if step.serious is not None:
+            return step.serious
         earlier = [s.action for s in self._mine() if s.sent < step.sent and not s.action.draws][-1:]
-        return may_have_sent(step.action, ()) or any(may_have_sent(a, [step.action]) for a in earlier)
+        typed = [a for a in earlier if a.kind == "type"]
+        return may_have_sent(step.action, ()) or any(may_have_sent(a, [step.action]) for a in typed)
 
     def _is_overlaid(self, step: Step) -> bool:
         """Whether a later step had an effect. :class:`~maximus_server.holding.Holder` knows."""

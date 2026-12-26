@@ -79,7 +79,7 @@ def test_not_again_and_again_without_an_effect(line):
         assert s.states[-1][0] == "asking"
         await s.say("yes once more", utterance="u2")
 
-    s = play(scene, then=line, then_check="")
+    s = play(scene, then=line, then_check="yes again")
     assert s.sent == 2
     assert s.said[0].endswith(" 2 times. Shall I do it again?")
     assert s.asked <= 7  # nothing is asked while the person has to decide

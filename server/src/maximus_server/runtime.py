@@ -64,7 +64,6 @@ class Options:
     result_per_char: float = 0.05
     #: How long to wait for a picture on a new connection. Nothing is planned on an older one.
     new_picture: float = 10.0
-    check_again: float = 1.0  #: A step that comes again waits so long for the check of the one before it.
     look: float = 3.0  #: How long to wait for a newer picture when a step may have run.
     #: The device closes a request after 60 s of silence, and expects a sign of life every 20 s.
     repeat: float = 15.0

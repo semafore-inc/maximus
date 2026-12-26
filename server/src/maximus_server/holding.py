@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import replace
 from itertools import pairwise
 
 from . import messages as m
 from .changes import has_changed, moved_by_itself
 from .gate import NO_PICTURE
-from .lines import BadLine, parse_line
 from .moved import has_moved
 from .proof import Prover
 from .rules import may_limit, needs_finished_speech, plain
@@ -43,7 +41,8 @@ class Holder(Prover):
 
     _began: tuple[str, float] = ("", -1.0)  # the newest sentence, and when its first word came
     _waits_for_last: bool = False  #: The model wrote steps again that were under way, so it has to see them.
-    _agreed: tuple[m.Action, ...] = ()  #: Steps that the person was asked about, in this request.
+    _asked_whether: frozenset[str] = frozenset()  #: Steps that the person was asked about.
+    _wants_again: frozenset[str] = frozenset()  #: Those that they want once more.
     _looked: bool = False  #: Whether a step was held for a newer picture since the last one went out.
 
     # ---- what is still being said ------------------------------------------------------------
@@ -267,8 +266,9 @@ class Holder(Prover):
         waits = self._now() < self._had_time(last)
         # The model was asked before the step had its time. Its picture is no proof, however late it answers.
         early = turn.at < self._had_time(last)
-        # A button also changes when it is pressed, so a change alone proves nothing before that time is up.
-        if clear and (last.verdict == "yes" or not (early or self._may_be_out(last))):
+        # A button also changes when it is pressed. That is enough only if the core says that no harm is done.
+        harmless = last.serious is False and not has_changed(saw, latest, action)
+        if clear and (last.verdict == "yes" or harmless or not early):
             return False
         self._wanted_again |= {last.id}  # so somebody looks what it did
         came = early and (last.verdict == "yes" or self._shows_more(saw, latest, last, action))
@@ -276,44 +276,7 @@ class Holder(Prover):
             self._wait_for_effect(action, 0.0 if came else until, turn)
             self._awaited = None if came else (action, saw)
             return True
-        if last.sent >= since and last.verdict != "yes" and self._may_be_out(last):
-            self._wait_for_picture(action, last.action)
-            return True
         return self._leads_to_nothing(action, [s for s in ran if s.sent >= since], turn)
-
-    async def _have_it_checked(self, raw: str, turn: Turn) -> None:
-        """Before a step goes out again: has the one before it checked, if only a change speaks for it.
-
-        The answer waits for that. Else the model would be asked the same once more, with the same picture.
-        """
-        step = self._only_changed(raw, turn)
-        if step is None:
-            return
-        self._wanted_again |= {step.id}
-        self._maybe_check()
-        checks, until = self.counters["checks"], self._now() + self.options.check_again
-        while self._checking and self.counters["checks"] == checks and self._now() < until - 0.002:
-            await asyncio.sleep(0.02)
-            if self._turn is not turn:
-                return
-
-    def _only_changed(self, raw: str, turn: Turn) -> Step | None:
-        """The step that this line repeats, if only a change close to it speaks for it."""
-        try:
-            action = parse_line(raw).action
-        except BadLine:
-            return None
-        if action is None or action.kind not in CLICKS or turn.frame is None:
-            return None
-        mine = [s for s in self._mine() if not s.action.draws]
-        again = [s for s in self._may_repeat(action, mine, turn) if same_place(action, s.action)]
-        same = [s for s in again if s.status == "done"]
-        last = max(same, key=lambda s: s.ended, default=None)
-        if last is None or last.verdict is not None:
-            return None
-        if turn.at >= self._had_time(last) and not self._may_be_out(last):
-            return None
-        return last if self._shows_clearly(last, turn.frame) else None
 
     def _had_time(self, step: Step) -> float:
         """When a program has had the time to show this step."""
@@ -340,7 +303,8 @@ class Holder(Prover):
         idle = [
             s for s in ran if s.verdict != "yes" and (still or s.verdict == "no" or not self._shows_effect(s))
         ]
-        if len(idle) < MOST or any(same_label(action, one) for one in self._agreed) or self.task is None:
+        wanted = any(s.id in self._wants_again and same_label(action, s.action) for s in self._mine())
+        if len(idle) < MOST or wanted or self.task is None:
             return False
         if not self.task.insisted:
             self.task = replace(self.task, insisted=1)
@@ -350,7 +314,7 @@ class Holder(Prover):
             )
             turn.ended, self._go_on = "look", True
         else:
-            self._agreed = (*self._agreed, action)  # if it comes once more after the answer, that was a yes
+            self._asked_whether |= {s.id for s in ran}
             self._pause(f"I have {told(action)} {len(ran)} times. Shall I do it again?", self.runtime.publish)
         return True
 
@@ -369,7 +333,7 @@ class Holder(Prover):
     def _start_clean(self) -> None:
         super()._start_clean()
         self._looked = False
-        self._agreed = ()
+        self._asked_whether = self._wants_again = frozenset()
 
     # ---- a step that changes nothing ----------------------------------------------------------
 
@@ -436,14 +400,6 @@ class Holder(Prover):
         else:
             self._changed_nothing(action, turn, ran_there)
         return True
-
-    def _was_asked_about(self, step: Step) -> bool:
-        """Whether the person has heard that nothing shows of this step, and has answered.
-
-        If the same comes once more after that, it was a yes. Not so for what may be out: they decide on it.
-        """
-        asked = step.status == "done" and step.sent < self._asked_at
-        return asked and not self._shows_effect(step) and not self._may_be_out(step)
 
     def _wait_for_picture(self, action: m.Action, ran: m.Action | None = None) -> None:
         """Asks the model again with a newer picture. :class:`~maximus_server.work.Worker` does it."""

@@ -189,13 +189,15 @@ class Worker(Tidier):
             return True
         if self._older_runs():
             return False  # it is held, and planned again if that one ran
+        if (ran := self._ran_before(action, turn)) is not None:
+            return self._hold_serious(action, ran, turn)
         missed = self._missed_before(action, turn)
         until = max((s.ended + self.options.proof for s in missed), default=0.0)
         if self._now() < until - 0.002:
             self._wait_for_effect(action, until, turn)
             return True
         mine = [s for s in self._mine() if not (s.action.draws or s.missed or self._was_dropped(s))]
-        mine = [s for s in mine if not ((twice and s.sent >= turn.at) or self._was_asked_about(s))]
+        mine = [s for s in mine if not (twice and s.sent >= turn.at)]
         moved = self._moved(action, turn, mine)
         same = [
             s for s in self._may_repeat(action, mine, turn) if same_place(action, s.action) or s.id in moved
@@ -300,7 +302,6 @@ class Worker(Tidier):
             self.frames.latest, self._go_on, [], read, queued, reread, unseen=self._unseen(), at=self._now()
         )
         self._turn = current
-        self._pin()
         self._ready, self._go_on = frozenset(), False
         self._asked_with = self.frames.seen
         self.counters["asked"] += 1
@@ -320,7 +321,7 @@ class Worker(Tidier):
                     for line in whole:
                         if current.ended:
                             break
-                        await self._have_it_checked(line, current)
+                        await self._hear_if_again(line, current)
                         if turn == self._turns:
                             self._read(line, current, publish)
                         if turn != self._turns:
@@ -601,7 +602,7 @@ class Worker(Tidier):
                 self._announce(publish, state="listening")
         elif verb == "ask":
             self._finishing = self._was_done = None  # not finished after all
-            self._question = text
+            self._question = self._put = text
             self._announce(publish, state="asking")
             self._say(m.Reply(text), publish)
         elif verb == "fail":
@@ -789,6 +790,7 @@ class Worker(Tidier):
         )  # fmt: skip
         self._asks.sent(ask)
         self._gate.sent(action)
+        self._remember_words(name)
         if self._is_checked_at_once(action):
             self._wanted_again |= {name}
         self._looked = False
