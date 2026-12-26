@@ -400,15 +400,7 @@ class Worker(Tidier):
         broken = turn.ended == "done" and bool(unsent)
         if turn.ended == "done" and not broken:
             self._take_done(m.Reply(turn.reply))
-        nothing = turn.ended is None and not (
-            turn.inputs
-            or turn.shown
-            or turn.blocked
-            or turn.dropped
-            or turn.noted
-            or turn.ignored
-            or turn.late
-        )
+        nothing = turn.is_empty
         if not turn.ignored:
             if self.task and not self._briefing.has_new_text(self._transcript, self.task.utterances):
                 self._was_done = None  # the newer words were for us

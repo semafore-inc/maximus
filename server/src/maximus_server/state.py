@@ -53,6 +53,12 @@ class Turn:
     message: m.Requested | None = None  # what the next step sends, as the model says
     silent: bool = True  # nothing has come yet
 
+    @property
+    def is_empty(self) -> bool:
+        """Nothing in the answer could be used, not even a note, and it did not end either."""
+        used = self.inputs or self.shown or self.blocked or self.dropped or self.noted or self.ignored
+        return self.ended is None and not (used or self.late)
+
 
 class State(Announcer):
     """Everything that one session remembers."""
