@@ -13,6 +13,7 @@ from typing import Any
 
 from websockets.asyncio.client import ClientConnection
 
+from .beside import Beside
 from .wire import SAMPLE_RATE, Realtime, Writing, tell, text_of, too_soon
 
 #: How far a word began before the place in the sound that comes with it. NeMo-Speech.cpp writes a word down
@@ -79,11 +80,14 @@ def _bare(word: str) -> str:
 
 
 def _joined(part: str, added: str) -> str:
-    """If earlier words change, the whole part comes again, and nothing says so."""
-    if not part.strip() or not added.strip() or added[0].isspace():
-        return part + added
-    first, now = (_bare(text.split(maxsplit=1)[0]) for text in (part, added))
-    return added if first == now else part + added
+    """The text only grows until the part is finished, and only then numbers are written as digits.
+
+    That is so for the models that write as they listen, such as Nemotron: ``CacheStreamRunner`` in the source
+    of 0.4.0. If text did change, the whole part would come again, and nothing would say so. For them, that
+    happens only where a mark for the language is taken out, together with the space before it.
+    """
+    known = part.rstrip()
+    return added if known and known != part and added.startswith(known) else part + added
 
 
 class NemoRecogniser(Realtime):
@@ -94,8 +98,10 @@ class NemoRecogniser(Realtime):
 
     path = "/audio/transcriptions/realtime"
 
-    def __init__(self, model: str, base_url: str, *, key: str | None = None) -> None:
-        super().__init__(f"nemo:{model}", base_url, key=key)
+    def __init__(
+        self, model: str, base_url: str, *, key: str | None = None, beside: Beside | None = None
+    ) -> None:
+        super().__init__(f"nemo:{model}", base_url, key=key, beside=beside)
 
     def _writing(self) -> Writing:
         return _Written()
