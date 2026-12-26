@@ -1,5 +1,6 @@
 import ApplicationServices
 import MaximusKit
+import os
 import Testing
 
 @testable import MaximusSystem
@@ -326,6 +327,28 @@ import Testing
         rig.point(650, 710, "Save", id: "b")
         await expect(rig, Self.frame(620, 700, 80, 30))
         #expect(rig.finder.looks.sync { asked } == 0)
+    }
+
+    @Test func aLookThatStillRunsAtStopDrawsNothing() async throws {
+        let busy = try Busy(), rig = busy.rig
+        await busy.looks(id: "a")
+        rig.session.stop()
+        busy.gate.signal()
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(rig.session.drawings.isEmpty)
+    }
+
+    @Test func aLookWaitsForAStepAndLosesNoTime() async throws {
+        let list = Self.list((1...130).map { "Village \($0)" }), rig = rig([list])
+        let first = try #require((list.values[kAXChildrenAttribute] as? [Element])?.first?.node as? FakeNode)
+        let asked = OSAllocatedUnfairLock(initialState: 0)
+        first.onAsked = { asked.withLock { $0 += 1 } }
+        rig.finder.hold(true)
+        rig.point(200, 280, "Village 120")
+        try await Task.sleep(for: .seconds(MarkFinder.longest + 0.2))
+        #expect(asked.withLock { $0 } == 0 && rig.mark?.place == nil && rig.session.drawings.count == 1, "the estimate shows meanwhile")
+        rig.finder.hold(false)
+        #expect(await rig.wait { rig.mark?.way == "further down" })
     }
 
     /// Such as a closed drawer beside a page.

@@ -40,8 +40,11 @@ Offline    (x) Connection lost. Nothing is running         [Retry]
 - If something has to be scrolled to first, an arrow shows the way, and the mark goes around it as soon as it shows. Maximus does
   not scroll for a mark on its own.
 - A mark moves along when its window moves or is scrolled. It hides while the control is covered, and goes when the control is gone.
+  If no app says what is there, the mark goes when the window moves or changes its size, and after ten seconds at the latest.
 - The bar says what is marked, such as "Here: View, then Appearance.", unless there is a better answer.
-- A drawing has a small X beside it to remove it. "Clear that" works too, and so does the next request.
+- Drawings go with the next request, with "clear that", with Escape, with Stop and when the connection is lost. The bar can remove
+  them one by one. There is no X beside a drawing, because it would lie on the control next to it.
+- Drawings lie above open menus, and a question lies above the drawings. A drawing never moves a question.
 - It moves its own visible cursor, at a speed the person chooses.
 
 ## Taking over and stopping

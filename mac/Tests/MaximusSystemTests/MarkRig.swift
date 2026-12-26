@@ -36,11 +36,11 @@ import SwiftUI
     private var ask = 1
 
     /// - Parameter snaps: without it, a mark stays where the model said.
-    init(_ made: MadeUpScreen, area: CGRect = MadeUpScreen.area, snaps: Bool = true, hides: Set<String> = []) {
+    init(_ made: MadeUpScreen, area: CGRect = MadeUpScreen.area, snaps: Bool = true, hides: Set<String> = [], longestGuess: TimeInterval = MarkFinder.longestGuess) {
         self.made = made
         made.answerAtOnce()
         hidden.replace(hides)
-        finder = MarkFinder(hidden: hidden, screen: made.screen) { $0 == 1 ? area : nil }
+        finder = MarkFinder(hidden: hidden, screen: made.screen, longestGuess: longestGuess) { $0 == 1 ? area : nil }
         let clock = SystemClock(), computer = PracticeComputer(world: PracticeWorld(), clock: clock)
         session = Session(
             core: RustCore(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer, input: computer, link: link,
@@ -89,7 +89,7 @@ import SwiftUI
 
     /// The drawings as they lie over the screen.
     func picture(_ size: CGSize, scale: CGFloat, background: Color = .white) throws -> MarkPicture {
-        let view = NSHostingView(rootView: OverlayView(session: session, hasButtons: false).frame(width: size.width, height: size.height).background(background))
+        let view = NSHostingView(rootView: OverlayView(session: session).frame(width: size.width, height: size.height).background(background))
         view.frame = CGRect(origin: .zero, size: size)
         view.layoutSubtreeIfNeeded()
         guard let bitmap = NSBitmapImageRep(

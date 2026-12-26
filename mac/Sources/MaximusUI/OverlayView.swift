@@ -4,15 +4,11 @@ import SwiftUI
 /// Works out where a drawing goes. Points run from 0 to 1000 across the area.
 struct DrawingShape {
     let path: Path
-    /// The middle of the X.
-    let corner: CGPoint
     let note: CGPoint
     let text: String
 
     /// Between a control and the line around it.
     static let gap: CGFloat = 4
-    /// The X is 19 points wide.
-    static let half: CGFloat = 10
     /// So that the whole line shows, also around something at the edge of the screen, such as a menu.
     static let edge: CGFloat = 2
     /// The smallest ring that can be found at a glance.
@@ -30,7 +26,7 @@ struct DrawingShape {
         let away: (edge: CGPoint, side: MarkSide)? = if case .away(let edge, let side) = drawing.place { (place(edge), side) } else { nil }
         text = away == nil ? drawing.words : [drawing.words, drawing.way].filter { !$0.isEmpty }.joined(separator: ", ")
         var path = Path()
-        /// What the words and the X must leave free.
+        /// What the words must leave free.
         var box = CGRect(origin: centre, size: .zero)
         switch action.kind {
         case _ where away != nil:
@@ -66,8 +62,6 @@ struct DrawingShape {
         let below = box.maxY + 5 + height, above = box.minY - 5 - height
         let y = isNote ? centre.y : below + height <= area.height || above < height ? below : above
         note = CGPoint(x: min(max(box.midX, width), max(area.width - width, width)), y: min(max(y, height), max(area.height - 14 * scale, height)))
-        let words = CGRect(x: note.x - width, y: note.y - height, width: width * 2, height: height * 2)
-        corner = Self.corner(of: isNote ? words : box, clearOf: isNote || text.isEmpty ? nil : words, in: area)
     }
 
     static func around(_ control: CGRect) -> CGRect {
@@ -78,24 +72,6 @@ struct DrawingShape {
     private static func estimate(_ action: Action, at centre: CGPoint, _ place: (ScreenPoint) -> CGPoint) -> CGRect {
         let size = action.size.map(place) ?? (action.kind == .point ? CGPoint(x: 30, y: 30) : CGPoint(x: 44, y: 44))
         return CGRect(x: centre.x - size.x / 2, y: centre.y - size.y / 2, width: size.x, height: size.y)
-    }
-
-    /// The X takes clicks, so it lies beside what is marked and not on it. The whole X stays inside, or it could not be pressed.
-    private static func corner(of box: CGRect, clearOf words: CGRect?, in area: CGSize) -> CGPoint {
-        let out = half + 1
-        let places = [
-            CGPoint(x: box.minX - out, y: box.minY - out), CGPoint(x: box.maxX + out, y: box.minY - out),
-            CGPoint(x: box.minX - out, y: box.maxY + out), CGPoint(x: box.maxX + out, y: box.maxY + out),
-            CGPoint(x: box.minX - out, y: box.midY), CGPoint(x: box.maxX + out, y: box.midY),
-            CGPoint(x: box.midX, y: box.maxY + out), CGPoint(x: box.midX, y: box.minY - out),
-        ]
-        let inside = CGRect(origin: .zero, size: area).insetBy(dx: half, dy: half)
-        func isFree(_ point: CGPoint) -> Bool {
-            let button = CGRect(x: point.x - half, y: point.y - half, width: half * 2, height: half * 2)
-            return inside.insetBy(dx: -0.1, dy: -0.1).contains(point) && !(words?.intersects(button) ?? false)
-        }
-        if let free = places.first(where: isFree) { return free }
-        return CGPoint(x: min(max(places[0].x, half), max(area.width - half, half)), y: min(max(places[0].y, half), max(area.height - half, half)))
     }
 
     /// Where the line from a point to the middle of a box meets its edge. From inside, the middle itself.
@@ -134,29 +110,24 @@ struct DrawingShape {
 /// Maximus's cursor and drawings, on top of the whole screen.
 public struct OverlayView: View {
     let session: Session
-    /// False when this covers the screen: clicks must pass through, so each X is a small window of its own.
-    var hasButtons = true
     @Environment(\.accessibilityReduceMotion) private var calm
     @Environment(\.textScale) private var scale
 
-    public init(session: Session, hasButtons: Bool = true) {
-        self.session = session
-        self.hasButtons = hasButtons
-    }
+    public init(session: Session) { self.session = session }
 
     public var body: some View {
         GeometryReader { area in
             ZStack(alignment: .topLeading) {
                 ForEach(session.drawings.filter(\.isVisible)) { drawing in
-                    drawn(DrawingShape(drawing, in: area.size, scale: scale), drawing)
+                    drawn(DrawingShape(drawing, in: area.size, scale: scale))
                 }
                 if let cursor = session.cursor {
                     own(cursor).offset(place(cursor.point, area.size))
                         .animation(calm ? nil : .easeOut(duration: Self.travel(cursor)), value: cursor.point)
-                        .allowsHitTesting(false)
                 }
             }
         }
+        .allowsHitTesting(false)
     }
 
     /// Without any wait before the click the way is still drawn, so that the eye can follow. Nothing waits for that.
@@ -166,25 +137,18 @@ public struct OverlayView: View {
         CGSize(width: point.x / 1000 * area.width, height: point.y / 1000 * area.height)
     }
 
-    private func drawn(_ shape: DrawingShape, _ drawing: Drawing) -> some View {
+    private func drawn(_ shape: DrawingShape) -> some View {
         ZStack(alignment: .topLeading) {
-            Group {
-                // A light edge under the colour, and a dark one under that, keep the line visible on any background.
-                shape.path.stroke(Look.ink.opacity(0.55), style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
-                shape.path.stroke(.white, style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
-                shape.path.stroke(Look.hot, style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
-                if !shape.text.isEmpty {
-                    Text(shape.text).sized(13, .semibold).foregroundStyle(.white).fixedSize()
-                        .padding(.horizontal, 10).padding(.vertical, 4)
-                        .background(Look.hot, in: .rect(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white, lineWidth: 1.5))
-                        .position(shape.note)
-                }
-            }
-            .allowsHitTesting(false)
-            if hasButtons {
-                RemoveButton(text: shape.text) { session.remove(drawing: drawing.id) }
-                    .position(shape.corner)
+            // A light edge under the colour, and a dark one under that, keep the line visible on any background.
+            shape.path.stroke(Look.ink.opacity(0.55), style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
+            shape.path.stroke(.white, style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
+            shape.path.stroke(Look.hot, style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
+            if !shape.text.isEmpty {
+                Text(shape.text).sized(13, .semibold).foregroundStyle(.white).fixedSize()
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Look.hot, in: .rect(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white, lineWidth: 1.5))
+                    .position(shape.note)
             }
         }
     }
@@ -208,21 +172,6 @@ public struct OverlayView: View {
         }
         .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
         .accessibilityHidden(true)
-    }
-}
-
-struct RemoveButton: View {
-    let text: String
-    let remove: () -> Void
-    var body: some View {
-        Button(action: remove) {
-            Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-                .frame(width: 19, height: 19)
-                .background(Look.ink, in: .circle).overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(text.isEmpty ? "Remove drawing" : "Remove drawing: \(text)")
     }
 }
 

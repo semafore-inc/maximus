@@ -24,6 +24,8 @@ struct MarkHit {
     var typed: (field: Element, words: MarkWords)?
     /// Nobody could see it yet, because it has to be scrolled to first.
     var isAway = false
+    /// Only a page, a list or a window is there, which says nothing about the place in it.
+    var isInNothing: Bool { !isControl && MarkSearch.containers.contains(element.role) }
 }
 
 /// One look for the control that a mark is meant for: first at the point itself, and then around it.
@@ -38,6 +40,8 @@ struct MarkSearch {
     static let longestEverywhere: TimeInterval = 2.5
     /// The mark may be over before it was found.
     private let isWanted: () -> Bool
+    /// Waits while something more important needs the other apps, and says how long that was.
+    private let giveWay: () -> TimeInterval
 
     /// How far from the estimate a control may be, in thousandths of the display. A model can be far off, and still have the
     /// name right. With only a part of the name, a neighbour could be taken for it.
@@ -85,8 +89,12 @@ struct MarkSearch {
     private var away: [Candidate] = []
     private var terms: [String] = []
 
-    init(screen: ControlScreen, area: CGRect, hidden: Set<String>, own: pid_t, deadline: Date, isWanted: @escaping () -> Bool = { true }) {
-        (self.screen, self.area, self.hidden, self.own, self.deadline, self.isWanted) = (screen, area, hidden, own, deadline, isWanted)
+    init(
+        screen: ControlScreen, area: CGRect, hidden: Set<String>, own: pid_t, deadline: Date, isWanted: @escaping () -> Bool = { true },
+        giveWay: @escaping () -> TimeInterval = { 0 }
+    ) {
+        (self.screen, self.area, self.hidden, self.own, self.deadline) = (screen, area, hidden, own, deadline)
+        (self.isWanted, self.giveWay) = (isWanted, giveWay)
     }
 
     private func isInTime() -> Bool { Date() < deadline && isWanted() }
@@ -94,6 +102,7 @@ struct MarkSearch {
     // MARK: Looking for it
 
     mutating func find(_ wish: MarkWish) -> MarkHit? {
+        deadline.addTimeInterval(giveWay())
         guard screen.isAllowed(), let all = screen.panes() else { return nil }
         // The picture did not show hidden apps, so the mark is for what lies behind them.
         let panes = all.filter { !isHidden($0) }
@@ -231,7 +240,7 @@ struct MarkSearch {
     // MARK: Around the point
 
     static let windows: Set<String> = ["AXWindow", "AXSheet", "AXPopover", "AXDrawer", "AXMenu", "AXMenuBar", "AXApplication"]
-    private static let containers: Set<String> = windows.union(["AXWebArea", "AXScrollArea", "AXSplitGroup", "AXTabGroup", "AXToolbar"])
+    static let containers: Set<String> = windows.union(["AXWebArea", "AXScrollArea", "AXSplitGroup", "AXTabGroup", "AXToolbar"])
     private static let scrolls: Set<String> = ["AXScrollArea", "AXWebArea"]
     private static let fields: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox"]
     private static let controls: Set<String> = fields.union(Roles.pressable).union([
@@ -284,6 +293,7 @@ struct MarkSearch {
         while !waiting.isEmpty {
             var inside: [Part] = []
             for part in waiting {
+                deadline.addTimeInterval(giveWay())
                 guard parts < Self.mostParts, isInTime() else { return }
                 parts += 1
                 inside += look(at: part, wish, region, pane, panes)

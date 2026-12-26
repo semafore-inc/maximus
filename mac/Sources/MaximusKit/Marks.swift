@@ -44,6 +44,8 @@ public enum MarkSide: String, Sendable { case up, down, left, right }
     /// Where the marks are that were found before. One that is missing in the answer could not be asked, and stays as it is.
     func follow(_ ids: [String], reply: @escaping @MainActor ([String: MarkPlace]) -> Void)
     func forget(_ ids: [String])
+    /// A step reads its control or happens now, and the other apps should answer nothing else. A look waits until that is over.
+    func hold(_ on: Bool)
 }
 
 /// Keeps what is drawn on the screen: puts marks on the real control, moves them along with it, and takes them away.
@@ -76,6 +78,8 @@ public enum MarkSide: String, Sendable { case up, down, left, right }
     }
 
     var drawings: [Drawing] { waiting.isEmpty ? all : all.filter { !waiting.contains($0.id) } }
+
+    func hold(_ on: Bool) { finder?.hold(on) }
 
     // MARK: Coming and going
 

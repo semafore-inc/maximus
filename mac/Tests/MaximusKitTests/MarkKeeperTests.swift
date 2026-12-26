@@ -1,3 +1,5 @@
+import MaximusDemo
+import MaximusRustCore
 import Testing
 
 @testable import MaximusKit
@@ -11,6 +13,8 @@ import Testing
         func find(_ wish: MarkWish, reply: @escaping @MainActor (MarkPlace) -> Void) { finds.append((wish, reply)) }
         func follow(_ ids: [String], reply: @escaping @MainActor ([String: MarkPlace]) -> Void) { follows.append((ids, reply)) }
         func forget(_ ids: [String]) { forgotten += ids }
+        var holds: [Bool] = []
+        func hold(_ on: Bool) { holds.append(on) }
     }
 
     private let clock = ManualClock()
@@ -87,6 +91,25 @@ import Testing
         try draw("b", ask: 3)
         finder.finds[1].reply(there)
         #expect(keeper.drawings.map(\.id) == ["b"], "a mark of a newer request says it, too")
+    }
+
+    /// The app under a step answers one question after the other, so a look for a mark would slow the step down.
+    @Test func aLookWaitsWhileAStepReadsAndHappens() {
+        let computer = PracticeComputer(world: PracticeWorld(), clock: clock), server = HostileServer()
+        let session = Session(
+            core: RustCore(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer, input: computer, link: server, clock: clock,
+            destination: "test", marks: finder)
+        session.connect()
+        session.submit("Please start")
+        server.task()
+        finder.holds = []
+        server.click("a", on: "Bar")
+        clock.advance(by: 2000)
+        #expect(server.statuses("a") == ["done"])
+        #expect(finder.holds.first == true && finder.holds.last == false && finder.holds.filter { $0 }.count >= 2, "once to read, and once to press")
+        server.click("b", on: "Bar")
+        session.stop()
+        #expect(finder.holds.last == false, "nothing is held after a stop")
     }
 
     @Test func theAnswerNamesWhatIsMarkedInOrder() throws {

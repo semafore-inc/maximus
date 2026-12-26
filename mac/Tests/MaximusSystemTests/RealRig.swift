@@ -66,17 +66,17 @@ import SwiftUI
 
 /// The marks as the app shows them, over the real display.
 @MainActor final class RealRig {
-    let link = MarkLink(), session: Session, panel: OwnPanel, area = CGDisplayBounds(CGMainDisplayID())
+    let link = MarkLink(), session: Session, finder: MarkFinder, panel: OwnPanel, area = CGDisplayBounds(CGMainDisplayID())
     private var count = 0
 
     init() {
         let clock = SystemClock(), computer = PracticeComputer(world: PracticeWorld(), clock: clock), area = area
+        finder = MarkFinder(hidden: HiddenApps([]), screen: .real) { $0 == 1 ? area : nil }
         session = Session(
             core: RustCore(), screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer, input: computer, link: link, clock: clock,
-            destination: "test", marks: MarkFinder(hidden: HiddenApps([]), screen: .real) { $0 == 1 ? area : nil })
+            destination: "test", marks: finder)
         // As the app shows it.
-        panel = OwnPanel(content: OverlayView(session: session, hasButtons: false).ignoresSafeArea(), fitsContent: false)
-        panel.ignoresMouseEvents = true
+        panel = ScreenOverlay.panel(for: OverlayView(session: session))
         if let screen = NSScreen.screens.first { panel.setFrame(screen.frame, display: true) }
         panel.orderFrontRegardless()
         session.connect()
@@ -86,17 +86,24 @@ import SwiftUI
 
     /// - Returns: how long it took until the mark was there.
     func mark(_ name: String, at point: CGPoint, width: Double? = nil) async throws -> Double {
+        let began = ContinuousClock.now
+        draw(name, at: point, width: width)
+        while session.drawings.first?.place == nil, ContinuousClock.now - began < .seconds(4) { try await Task.sleep(for: .milliseconds(1)) }
+        return (ContinuousClock.now - began) / .milliseconds(1)
+    }
+
+    var isLooking: Bool { session.drawings.first.map { $0.place == nil } ?? false }
+
+    func draw(_ name: String, at point: CGPoint, width: Double? = nil) {
         session.clearDrawings()
         count += 1
-        let place = DisplaySpace.point(point, in: area), began = ContinuousClock.now
+        let place = DisplaySpace.point(point, in: area)
         var fields: [String: JSONValue] = [
             "v": 1, "epoch": 1, "task": "t", "rev": 1, "id": .string("m\(count)"), "frame": 1, "display": 1, "ask": 1, "kind": "point",
             "x": .number(place.x), "y": .number(place.y), "text": .string(name),
         ]
         if let width { (fields["kind"], fields["w"], fields["h"]) = ("highlight", .number(width / area.width * 1000), 25) }
         link.onEvent?(.action(.object(fields)))
-        while session.drawings.first?.place == nil, ContinuousClock.now - began < .seconds(4) { try await Task.sleep(for: .milliseconds(1)) }
-        return (ContinuousClock.now - began) / .milliseconds(1)
     }
 
     var frame: CGRect? {

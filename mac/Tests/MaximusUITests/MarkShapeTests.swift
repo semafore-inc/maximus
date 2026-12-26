@@ -5,7 +5,7 @@ import Testing
 
 @testable import MaximusUI
 
-/// Where the line, the words and the X of a drawing go.
+/// Where the line and the words of a drawing go.
 @MainActor struct MarkShapeTests {
     private let area = CGSize(width: 1000, height: 1000)
 
@@ -36,22 +36,11 @@ import Testing
         #expect(!control.insetBy(dx: 1, dy: 1).contains(shape.note), "the words hide nothing")
     }
 
-    /// The X takes clicks. On the control, it would catch the click that the mark asks for.
-    @Test(arguments: controls) func theXIsNeverOnTheControl(_ frame: ScreenFrame) throws {
-        for kind in ["point", "highlight", "circle"] {
-            let shape = DrawingShape(try drawing(kind, on: frame), in: area)
-            let button = CGRect(x: shape.corner.x - 9.5, y: shape.corner.y - 9.5, width: 19, height: 19)
-            #expect(!button.intersects(CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)), "\(kind) \(frame)")
-            #expect(CGRect(origin: .zero, size: area).insetBy(dx: -0.6, dy: -0.6).contains(button))
-        }
-    }
-
     @Test func anArrowEndsAtTheEdgeOfTheControl() throws {
         let shape = DrawingShape(try drawing("arrow", on: Self.controls[0], end: ScreenPoint(x: 330, y: 330)), in: area)
         let bounds = shape.path.boundingRect
         // From the lower right, it stops 4 points below the control and not on it.
         #expect(bounds.minY >= 324 && bounds.minY <= 330 && bounds.maxY >= 499)
-        #expect(!CGRect(x: 300, y: 300, width: 80, height: 24).contains(shape.corner))
     }
 
     @Test(arguments: [MarkSide.up, .down, .left, .right]) func anArrowPointsToWhatIsOutOfSight(_ side: MarkSide) throws {
@@ -77,7 +66,7 @@ import Testing
         drawing.place = .spot(moved: ScreenPoint(x: 20, y: -30))
         let after = DrawingShape(drawing, in: area)
         #expect(after.path.boundingRect == before.path.boundingRect.offsetBy(dx: 20, dy: -30))
-        #expect(after.corner == CGPoint(x: before.corner.x + 20, y: before.corner.y - 30))
+        #expect(after.note == CGPoint(x: before.note.x + 20, y: before.note.y - 30))
     }
 
     /// In a full-screen app on a Mac with a camera in its display, macOS keeps a strip free at the top. The drawings count from

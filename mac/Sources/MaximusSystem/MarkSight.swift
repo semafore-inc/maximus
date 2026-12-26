@@ -12,10 +12,14 @@ extension MarkSearch {
     /// - Parameter countsOwn: also its settings, which can lie over a mark. Its bar and its drawings are never in the way.
     func top(at point: CGPoint, among panes: [Pane], countsOwn: Bool = false) -> Pane? {
         panes.first { pane in
-            guard pane.process != own || pane.isMenuBar || countsOwn && pane.layer == 0, !pane.isBackground, !pane.isSystem || pane.isMenuBar, pane.frame.contains(point) else { return false }
+            guard isReal(pane, countsOwn: countsOwn), pane.frame.contains(point) else { return false }
             // Its window is as large as the display, and only the strip with the icons is really there.
             return !pane.isDock || isOnDock(point, pane)
         }
+    }
+
+    private func isReal(_ pane: Pane, countsOwn: Bool) -> Bool {
+        (pane.process != own || pane.isMenuBar || countsOwn && pane.layer == 0) && !pane.isBackground && (!pane.isSystem || pane.isMenuBar)
     }
 
     private func isOnDock(_ point: CGPoint, _ dock: Pane) -> Bool {
@@ -62,6 +66,22 @@ extension MarkSearch {
         let shown = frame.intersection(view(clips, pane))
         guard !shown.isNull, shown.width >= 3, shown.height >= 3 else { return nil }
         return shown
+    }
+
+    /// The largest part that no other window lies on. Nothing if that is only a small rest.
+    private func uncovered(_ shown: CGRect, _ pane: Pane, _ panes: [Pane]) -> CGRect? {
+        var left = shown
+        for front in panes.prefix(while: { $0.number != pane.number }) where !front.isDock && isReal(front, countsOwn: true) {
+            let both = front.frame.intersection(left)
+            guard !both.isNull, both.area > 0 else { continue }
+            left = [
+                CGRect(x: left.minX, y: left.minY, width: both.minX - left.minX, height: left.height),
+                CGRect(x: both.maxX, y: left.minY, width: left.maxX - both.maxX, height: left.height),
+                CGRect(x: left.minX, y: left.minY, width: left.width, height: both.minY - left.minY),
+                CGRect(x: left.minX, y: both.maxY, width: left.width, height: left.maxY - both.maxY),
+            ].max { $0.area < $1.area } ?? .zero
+        }
+        return left.width >= 3 && left.height >= 3 && left.area * 4 >= shown.area ? left : nil
     }
 
     /// What shows of the place that something is in.
@@ -141,11 +161,14 @@ extension MarkSearch {
             }
         } else if hit.isControl {
             guard let role = try hit.namer.read(kAXRoleAttribute) as? String else { throw NoAnswer() }
-            let label = Self.name(hit.namer, role)
-            if !label.isEmpty, !hit.label.isEmpty, NameFit.of(label, in: hit.label) != .whole { return .gone }
+            let named = Self.name(hit.namer, role), label = named.isEmpty ? hit.namer.string(kAXHelpAttribute) ?? "" : named
+            // A row that a list uses again, or an app that does not answer. The first stays like that.
+            if label.isEmpty, !hit.label.isEmpty { throw NoAnswer() }
+            if !hit.label.isEmpty, NameFit.of(label, in: hit.label) != .whole { return .gone }
         }
         guard let pane = panes.first(where: { $0.number == hit.pane }) else { return .covered }
-        guard let shown = visible(frame, hit.clips, pane) else { return hit.isAway ? away(frame, hit, pane, panes) ?? .covered : .covered }
+        guard let inside = visible(frame, hit.clips, pane) else { return hit.isAway ? away(frame, hit, pane, panes) ?? .covered : .covered }
+        guard let shown = hit.isControl ? uncovered(inside, pane, panes) : inside else { return .covered }
         // Something large can be covered in its middle, and not where the mark is.
         let point = CGPoint(x: hit.point.x + frame.minX - hit.frame.minX, y: hit.point.y + frame.minY - hit.frame.minY)
         guard hit.isControl || shown.contains(point), isInFront(hit.element, at: hit.isControl ? shown.middle : point, pane, panes) else { return .covered }

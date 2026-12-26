@@ -217,20 +217,6 @@ import Testing
         #expect(different.count == files.count, "every state looks different")
     }
 
-    @Test func everyDrawingKeepsItsXInside() throws {
-        let area = CGSize(width: 800, height: 600)
-        for (x, y) in [(0, 0), (1000, 1000), (0, 1000), (500, 500)] {
-            for kind in ["note", "circle", "highlight", "point"] {
-                let action = try Action([
-                    "epoch": 1, "task": "t", "rev": 1, "id": "d", "frame": 1, "kind": .string(kind),
-                    "x": .number(Double(x)), "y": .number(Double(y)), "text": "A longer note near the edge",
-                ])
-                let corner = DrawingShape(Drawing(action: action), in: area).corner
-                #expect(CGRect(x: 10, y: 10, width: 780, height: 580).insetBy(dx: -0.1, dy: -0.1).contains(corner), "\(kind) at \(x), \(y)")
-            }
-        }
-    }
-
     private func key(_ code: CGKeyCode, _ flags: CGEventFlags) throws -> NSEvent {
         let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true))
         event.flags = flags

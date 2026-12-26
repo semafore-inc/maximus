@@ -341,7 +341,8 @@ the server waits for a newer picture that shows it, for up to 3 s after the step
   The same goes for the exact words in a text or a cell, and for the description of a picture. A `highlight` about as wide as a
   whole row marks the row and not only the cell. For something that has to be scrolled to first, the app shows an arrow, and
   marks it once it shows. The app never scrolls on its own for a mark.
-- A drawing ends with `clear`, with its X, with the control that it marks, or with the first `task` of a newer `ask`.
+- A drawing ends with `clear`, when the person removes it, with the control that it marks, with a stop, with the connection, or
+  with the first `task` of a newer `ask`.
 
 | Kind | Extra fields |
 |---|---|

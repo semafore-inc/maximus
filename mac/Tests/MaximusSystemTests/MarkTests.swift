@@ -249,6 +249,21 @@ import Testing
         #expect(await rig.wait { rig.session.drawings.isEmpty })
     }
 
+    @Test func theMarkGoesWhenItsRowHasNoNameAnyMore() async {
+        let save = Self.button("Save", 200, 200)
+        let rig = await marked([save])
+        rig.change { save.values[kAXTitleAttribute] = nil }
+        #expect(await rig.wait { rig.session.drawings.isEmpty })
+    }
+
+    /// A line around the whole of it would lie on the other window.
+    @Test func theLineGoesAroundThePartThatShows() async {
+        let rig = await marked([Self.button("Save", 200, 200)])
+        let old = rig.made.panes
+        rig.change { rig.made.panes = [Pane(number: 90, process: 11, bundle: "com.example.other", frame: CGRect(x: 230, y: 0, width: 600, height: 900), layer: 0)] + old }
+        #expect(await rig.wait { Self.isAt(rig.mark, 200, 200, 30, 30) })
+    }
+
     @Test func aClosedWindowTakesItsMarkAlongAtOnce() async {
         let save = Self.button("Save", 200, 200)
         let rig = await marked([save])
@@ -288,6 +303,53 @@ import Testing
         #expect(rig.session.drawings.count == 1, "the end of a request leaves what it showed")
         rig.task(ask: 2)
         #expect(rig.session.drawings.isEmpty)
+    }
+
+    @Test func stopAndEscapeTakeTheMarksAway() async {
+        for end in [Session.stop, Session.escape] {
+            let rig = await marked([Self.button("Save", 200, 200)])
+            end(rig.session)()
+            #expect(rig.session.drawings.isEmpty)
+        }
+    }
+
+    @Test func marksGoWithTheConnection() async {
+        let rig = await marked([Self.button("Save", 200, 200)])
+        rig.link.onEvent?(.connection(up: false))
+        #expect(rig.session.drawings.isEmpty)
+    }
+
+    // MARK: Where no app says what is there
+
+    private func guessed(longestGuess: TimeInterval = MarkFinder.longestGuess) async -> MarkRig {
+        let made = MadeUpScreen()
+        made.pane(10, CGRect(x: 100, y: 100, width: 600, height: 500))
+        let rig = MarkRig(made, longestGuess: longestGuess)
+        rig.point(300, 300, "The red roof")
+        #expect(await rig.wait { rig.mark?.place != nil })
+        return rig
+    }
+
+    @Test(arguments: ["moved", "larger", "closed", "covered"]) func aGuessGoesWhenItsWindowChanges(_ how: String) async throws {
+        let rig = await guessed()
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(rig.session.drawings.count == 1, "it stays while nothing changes")
+        let old = rig.made.panes[0]
+        rig.change {
+            switch how {
+            case "moved": rig.made.panes = [Pane(number: old.number, process: old.process, bundle: old.bundle, frame: old.frame.offsetBy(dx: 40, dy: 0), layer: 0)]
+            case "larger": rig.made.panes = [Pane(number: old.number, process: old.process, bundle: old.bundle, frame: old.frame.insetBy(dx: -20, dy: 0), layer: 0)]
+            case "closed": rig.made.panes = []
+            default: rig.made.panes = [Pane(number: 90, process: 11, bundle: "com.example.other", frame: old.frame, layer: 0), old]
+            }
+        }
+        #expect(await rig.wait { rig.session.drawings.isEmpty })
+    }
+
+    /// The window can show something else, and nobody says so.
+    @Test func aGuessEndsAfterAWhile() async {
+        let rig = await guessed(longestGuess: 0.2)
+        #expect(await rig.wait { rig.session.drawings.isEmpty })
     }
 
     @Test func anAnswerForARemovedMarkBringsNothingBack() async throws {

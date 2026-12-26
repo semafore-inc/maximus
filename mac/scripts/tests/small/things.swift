@@ -126,6 +126,7 @@ return all.join('\\n') })()
 @MainActor final class Maker: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     let window = NSWindow(contentRect: NSRect(x: 60, y: 60, width: 880, height: 600), styleMask: [.titled, .closable], backing: .buffered, defer: false)
     let native = Native(frame: NSRect(x: 0, y: 0, width: 880, height: 400))
+    let menu = NSMenu()
     let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 880, height: 600))
 
     func applicationDidFinishLaunching(_: Notification) {
@@ -149,6 +150,16 @@ return all.join('\\n') })()
         say("ready")
     }
 
+    /// A menu runs until it closes, so it opens outside of the queue that the next words come from.
+    func openMenu() {
+        for name in ["Rename", "Duplicate", "Archive"] { menu.addItem(withTitle: name, action: #selector(nothing), keyEquivalent: "").target = self }
+        let place = NSPoint(x: 560, y: 350), there = window.convertPoint(toScreen: native.convert(place, to: nil))
+        RunLoop.main.perform { MainActor.assumeIsolated { _ = self.menu.popUp(positioning: nil, at: place, in: self.native) } }
+        say("\(there.x)|\(NSScreen.screens[0].frame.maxY - there.y)")
+        say("end")
+    }
+    @objc func nothing() {}
+
     func show(_ view: NSView) {
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 880, height: 600))
         content.addSubview(view)
@@ -161,6 +172,8 @@ return all.join('\\n') })()
         switch words.first {
         case "native": show(native)
         case "web": show(web)
+        case "menu": openMenu()
+        case "unmenu": menu.cancelTracking()
         case "scroll":
             let row = Int(words[1]) ?? 0
             if web.window == nil { native.table.scrollRowToVisible(row == 0 ? 0 : min(row + 4, native.rows.count - 1)) } else { _ = try? await web.evaluateJavaScript("scrollTo(0, \(row)); 1") }

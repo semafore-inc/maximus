@@ -40,6 +40,16 @@ import Testing
             clock.advance(by: 10)
         }
         func settle() { clock.advance(by: 700) }
+
+        func mark(at point: ScreenPoint) {
+            let action: [String: Any] = ["epoch": 1, "task": "t", "rev": 1, "id": "m", "frame": 1, "kind": "point", "x": point.x, "y": point.y, "text": "Here"]
+            effect(["effect": "draw", "id": "m", "action": action])
+        }
+        func endQuestion(_ digest: String) { effect(["effect": "approval_hide", "approval": digest]) }
+        private func effect(_ effect: [String: Any]) {
+            core.next = [effect]
+            link.onEvent?(.say([:]))
+        }
     }
 
     @Test func theCardSaysWhatTheCoreSays() throws {
@@ -48,6 +58,46 @@ import Testing
         let card = try #require(desk.model.session.approval)
         #expect(card.summary == "Send “Hi” to Mom?" && card.lines.map(\.name) == ["1", "2", "3"], "never more than three")
         #expect(desk.model.session.words.headline == card.summary)
+    }
+
+    // MARK: Marks and the card
+
+    /// The windows are made here, but never put on the screen.
+    @Test func marksLieAboveMenusAndTheCardAboveThem() async throws {
+        let desk = Desk(), bar = BarWindow(model: desk.model, isSeen: { _ in true })
+        var shown: [OwnPanel] = []
+        let overlay = ScreenOverlay(model: desk.model) { shown.append($0) }
+        desk.mark(at: ScreenPoint(x: 500, y: 500))
+        try await Task.sleep(for: .milliseconds(50))
+        let marks = try #require(shown.map(\.level.rawValue).max())
+        #expect(shown.allSatisfy { $0.level > .popUpMenu })
+        #expect(shown.allSatisfy { $0.ignoresMouseEvents && !$0.canBecomeKey }, "the control beside the mark can be pressed, and the keyboard stays where it is")
+        #expect(bar.panel.level < .popUpMenu, "a menu that the person opens is not covered")
+        desk.ask("d1")
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(bar.panel.level.rawValue > marks)
+        desk.endQuestion("d1")
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(bar.panel.level < .popUpMenu && !bar.panel.isVisible)
+        withExtendedLifetime(overlay) {}
+    }
+
+    /// The card would jump just as the person presses.
+    @Test func marksDoNotMoveTheBarDuringAQuestion() throws {
+        let desk = Desk(), bar = BarWindow(model: desk.model, isSeen: { _ in true })
+        bar.fit()
+        bar.settle()
+        let screen = try #require(NSScreen.screens.first).frame
+        desk.ask("d1")
+        bar.settle()
+        let card = bar.panel.frame
+        let below = ScreenPoint(x: (card.midX - screen.minX) / screen.width * 1000, y: (screen.maxY - card.midY) / screen.height * 1000)
+        desk.mark(at: below)
+        #expect(desk.model.session.drawings.count == 1 && bar.panel.frame == card)
+        bar.panel.setContentSize(NSSize(width: card.width, height: card.height + 40))
+        #expect(bar.panel.frame.midX == card.midX, "also when the card grows")
+        desk.endQuestion("d1")
+        #expect(bar.panel.frame.midX != card.midX, "then it makes room")
     }
 
     /// Such as a chat that goes on. The yes is for the newest look all the same.
