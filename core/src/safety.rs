@@ -129,9 +129,27 @@ pub(crate) fn presses_without_a_name(action: &Action, place: &Place) -> bool {
         && !place.any_name(words::has_words)
 }
 
-/// What is typed there only looks for something or opens an address.
-pub(crate) fn is_for_searching(seen: &Observed) -> bool {
-    role(&seen.at) == Role::Search || seen.browser_ui || apps::is_launcher(&seen.at)
+/// What is typed there may wait for a button that sends it. It does not if it only looks for something or opens an address,
+/// or belongs to a document.
+pub(crate) fn may_be_sent_later(seen: &Observed) -> bool {
+    let place = &seen.at;
+    let is_for_searching = role(place) == Role::Search || seen.browser_ui || apps::is_launcher(place);
+    !is_for_searching && !apps::is_document_editor(place) && !apps::is_spreadsheet(place)
+}
+
+/// The step may send what was typed, unlike one that types more or deletes something.
+pub(crate) fn may_send(action: &Action) -> bool {
+    match &action.kind {
+        Kind::Click { .. } => true,
+        Kind::Key { chord } => chord.key == "return" || chord.is(&[], "space"),
+        Kind::Type { text, .. } => text.ends_with(text::is_line_break),
+        _ => false,
+    }
+}
+
+/// The step puts a letter into a text field.
+pub(crate) fn types_a_letter(action: &Action, place: &Place) -> bool {
+    matches!(&action.kind, Kind::Key { chord } if chord.types_a_character()) && is_a_text_field(place)
 }
 
 /// Decides what an action counts as on the control the app found.

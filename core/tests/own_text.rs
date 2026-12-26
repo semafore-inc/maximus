@@ -216,16 +216,13 @@ fn names_in_other_languages_and_return_are_counted() {
 #[test]
 fn a_yes_to_typing_does_not_send_the_text() {
     let mut app = App::working();
-    let there = field(json!({"role":"text area","app":"","window":"Mom"}));
+    let there = field(json!({"app":"Terminal"}));
     app.act("typing", json!({"kind":"type","text":TEXT}));
     let card = find(&app.seen("typing", "", there.clone()), "approval_show").unwrap().clone();
     app.answer(&card, true);
     assert!(has(&app.seen("typing", "", there), "perform"));
     app.done("typing");
-    let chat = window(json!({"app":""}));
-    app.act("a", json!({}));
-    app.seen("a", "", chat);
-    app.done("a");
+    assert_eq!(step(&mut app, json!({}), window(json!({"app":"Terminal"}))), "ask");
     assert_eq!(step(&mut typed_after_a_yes(), json!({}), window(json!({}))), "ask");
 }
 
