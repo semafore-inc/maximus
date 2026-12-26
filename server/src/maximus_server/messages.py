@@ -47,7 +47,9 @@ VIEWS = frozenset({LIVE, REQUEST, OFF})
 
 MAX_TYPED_CHARS = 8000
 MAX_INSTRUCTIONS_CHARS = 2000
+MAX_WORDS = 2000  #: How many times of words one utterance may bring.
 MAX_ID_CHARS = 128
+MAX_REAL_NAME = 200  #: The contract says 80 characters. A longer one is left out.
 MAX_NAMED, MAX_LABEL_CHARS, MAX_NAMES_BYTES = 200, 80, 15_000
 _ROLE = re.compile(r"(?=.{1,40}\Z)[a-z]+(?: [a-z]+)*")
 
@@ -122,6 +124,10 @@ class Result:
     status: str
     frame: int | None
     reason: str | None = None
+    #: The control that the step really hit, or that was there instead. Without a name, its label is empty.
+    target: Target | None = None
+    no_field: bool = False  #: A text or a key had no text field to go to.
+    field_unknown: bool = False  #: A text was typed, and nobody knows whether that is the right field.
 
 
 @dataclass(frozen=True)
@@ -200,6 +206,7 @@ class WordUpdate:
     final: bool
     words: tuple[Word, ...] = ()
     epoch: int | None = None
+    cut: bool = False  #: With ``final``: the end is missing. The rest could mean the opposite.
 
 
 @dataclass(frozen=True)
@@ -290,14 +297,20 @@ def say_message(epoch: int, task: str, reply: Reply) -> dict[str, Any]:
     return message if reply.spoken is None else {**message, "speech": reply.spoken}
 
 
-def ready_message(epoch: int, resume: str, resumed: bool, *, voice: bool, rate: int) -> dict[str, Any]:
+def ready_message(
+    epoch: int, resume: str, resumed: bool, *, voice: bool, rate: int, hosted: str | None = None
+) -> dict[str, Any]:
     """``maximus.ready``. ``voice`` says whether the server turns the microphone into words.
 
     ``live`` promises the rules of the live view, and ``rate`` is the most pictures a second to send there.
-    ``names`` asks for the names of the controls in a picture.
+    ``names`` asks for the names of the controls in a picture. ``words`` says that the device may turn speech
+    into words itself, and that ``cut`` is known. ``field_unknown`` says that the server knows it in a result:
+    the core sends it to no other. ``hosted`` names the service that gets the pictures.
     """
     known = {"v": VERSION, "epoch": epoch, "resume": resume, "resumed": resumed, "voice": voice}
-    return {**known, "live": True, "rate": rate, "names": True}
+    knows = {"words": True, "field_unknown": True}
+    ready = {**known, "live": True, "rate": rate, "names": True, **knows}
+    return ready if hosted is None else {**ready, "hosted": hosted}
 
 
 def voice_message(epoch: int, voice: bool) -> dict[str, Any]:
@@ -367,7 +380,20 @@ def parse_result(value: Any) -> Result:
     frame = None if body.get("frame") is None else _whole(body, "frame")
     reason = body.get("reason")  # only a help, so an odd one is no reason to refuse the result
     known = reason if isinstance(reason, str) and len(reason) <= MAX_ID_CHARS else None
-    return Result(epoch, _name(body, "id"), _one_of(body, "status", STATUSES), frame, known)
+    target = _real_control(body.get("target"))
+    status, no_field = _one_of(body, "status", STATUSES), body.get("no_field") is True
+    unknown = body.get("field_unknown") is True
+    return Result(epoch, _name(body, "id"), status, frame, known, target, no_field, unknown)
+
+
+def _real_control(value: Any) -> Target | None:
+    """The control that the device found instead. Only a help too, so an odd one is left out."""
+    if not isinstance(value, Mapping):
+        return None
+    label, role = value.get("label"), value.get("role")
+    if not isinstance(label, str) or not isinstance(role, str):
+        return None
+    return Target(label, role) if len(label) <= MAX_REAL_NAME and len(role) <= MAX_ID_CHARS else None
 
 
 def parse_control(value: Any) -> Control:
@@ -443,15 +469,18 @@ def _named(item: Any) -> Named:
 
 
 def parse_words(value: Any) -> WordUpdate:
-    """``maximus.words``."""
+    """``maximus.words``. With too many ``words``, the text counts alone. Its end must not get lost."""
     body, epoch = _envelope(value)
-    words = []
-    for item in _list(body, "words", 2000):
+    words, given = [], body.get("words")
+    too_many = isinstance(given, list) and len(given) > MAX_WORDS
+    for item in [] if too_many else _list(body, "words", MAX_WORDS):
         if not isinstance(item, Mapping):
             raise BadMessage("words holds something else")
         at = None if item.get("at") is None else _whole(item, "at")
         words.append(Word(_name(item, "w"), at))
-    return WordUpdate(_name(body, "utterance"), _text(body), body.get("final") is True, tuple(words), epoch)
+    final = body.get("final") is True
+    cut = final and body.get("cut") is True
+    return WordUpdate(_name(body, "utterance"), _text(body), final, tuple(words), epoch, cut)
 
 
 def parse_hello(value: Any) -> Hello:

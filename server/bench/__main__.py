@@ -6,7 +6,6 @@ import argparse
 import asyncio
 import os
 import secrets
-import signal
 import sys
 from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import replace
@@ -25,9 +24,8 @@ from .cases import CASES, Case
 from .fake import FAKES, FakeModel
 from .hosted import KEY as HOSTED_KEY
 from .more_cases import FULL
+from .own import stoppable
 from .run import CaseResult, MakeModel, run_all
-
-KEY = "MAXIMUS_MODEL_KEY"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -57,6 +55,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--second-places", choices=("thousandths", "pixels"), default="")
     run.add_argument("--repeats", type=int, default=5)
     run.add_argument("--case", action="append", choices=[c.name for c in FULL], help="only this case")
+    run.add_argument("--exam", action="store_true", help="with --hosted: the cases nobody may practise on")
     run.add_argument("--full", action="store_true", help="all cases, and not only the first 18")
     run.add_argument("--out", type=Path, required=True, help="a new results file")
     compare = commands.add_parser("compare", help="put results files side by side")
@@ -96,24 +95,17 @@ async def _play_real(
 
 def _until_stopped(play: Coroutine[Any, Any, None]) -> bool:
     """Runs to the end, or until Ctrl+C or a closed terminal. Whether it got to the end."""
-
-    def stop(*_: object) -> None:
-        raise KeyboardInterrupt
-
-    before = {number: signal.signal(number, stop) for number in (signal.SIGTERM, signal.SIGHUP)}
-    try:
-        asyncio.run(play)
-    except KeyboardInterrupt:
-        print("bench: stopped early. What was measured so far is kept", file=sys.stderr)
-        return False
-    finally:
-        for number, handler in before.items():
-            signal.signal(number, handler)
+    with stoppable():
+        try:
+            asyncio.run(play)
+        except KeyboardInterrupt:
+            print("bench: stopped early. What was measured so far is kept", file=sys.stderr)
+            return False
     return True
 
 
 def _run_real(args: argparse.Namespace, cases: Sequence[Case]) -> dict[str, object]:
-    key = os.environ.get(KEY)
+    key = os.environ.get(more.KEY)
     facts = {k: getattr(args, k) or "" for k in ("model", "revision", "precision", "hardware")}
     setup.real({**facts, "server": "not asked yet"}, args.repeats, DEFAULT, cases)  # before anything is sent
     server = setup.ask_server(args.url, args.model, key)
@@ -154,7 +146,9 @@ def _run_hosted(args: argparse.Namespace) -> int:
     if not 0 <= args.names <= 1:
         raise setup.Unfit("--names is a share from 0 to 1")
     help_ = {name: getattr(args, name) for name in ("names", "places", "second", "second_places")}
-    plan = replace(quality.only(args.case or ()), **help_)
+    if args.exam and not args.places:
+        raise setup.Unfit("--exam needs to know how the model gives places. Use --file or --places")
+    plan = replace(quality.exam() if args.exam else quality.only(args.case or ()), **help_)
     return quality.run(
         key, args.model, args.provider, args.limit, args.out, plan, args.looks, args.second_provider
     )

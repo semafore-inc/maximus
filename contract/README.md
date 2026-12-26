@@ -320,6 +320,9 @@ A picture that comes right after a step may be from before the program reacts. W
 the server waits for a newer picture that shows it, for up to 3 s after the step, before it calls the step a failure.
 `ignored` means the speech was not meant for Maximus; nothing is shown.
 
+A question does not stay open for good. If nobody answers `asking` for about two minutes, the server ends the request
+with `ignored` or `failed`, without a reply. Words that come later are a new request.
+
 `maximus.action`: one proposed step.
 
 ```json
@@ -404,6 +407,8 @@ away. If it wants to stop waiting, it sends `maximus.task` with a higher `rev`. 
 not begun, with its approval, and answers `cancelled`. It interrupts one that is under way, and answers as soon as that
 has ended. Until that answer has come, the server sends no other step. If none comes, it ends the request as `failed` and
 asks the person to look. Otherwise the person could say yes to both. The server here waits 5 minutes, and then 10 s.
+If the step did nothing and the person has said nothing since, the server here does not send it again. It ends the request
+as `failed` and says so.
 
 `frame` in a result is the number of the last picture that was taken before the step's input ended, if the app said it. An
 app reacts when a key goes down and not when it comes up, so for a key it is the last picture before the key went down, and
@@ -422,6 +427,26 @@ them. Stop settles that `ask`, so they are no part of the next request:
   first word was known.
 - Dropped words ask for nothing and change nothing. The server may still take a "do not" in them as a reason to ask
   before a step.
+
+**Words that the device recognises itself.** An app can send `maximus.words` instead of sound, with any recogniser:
+
+- On one connection, the app sends either `mic` or `maximus.words`, never both. It may send words also if the server said
+  `voice` true.
+- Each message has the whole utterance so far. Earlier words may still change, because a recogniser corrects itself.
+- `at` in `words` is when that word began, or the best estimate. Without it, "this one" is matched to the picture only.
+- The last message has `final` true. If the end of the utterance is missing, because the recogniser or the microphone
+  stopped in the middle, it also has `cut` true. The rest could mean the opposite, so the server takes it like sound that
+  breaks off: it does not act on it, and asks for the rest. Without `cut`, the utterance is whole.
+- **The app tells the core of `started` and `ended` itself,** from the same utterances. Meanwhile it passes on none from
+  semafore's transcript, because each `started` opens a request.
+- `started` goes to the core as soon as the utterance is noticed, before its first `maximus.words`, and not only when a
+  word is certain. Steps that wait for the person to finish wait only from then on.
+- `ended` comes after the last words were handed over, exactly once for each `started`, also when the microphone or the
+  recogniser is switched off.
+- If an utterance breaks off, the app sends `ended` with `cut` true, and `cut` true in `maximus.words`. The core then asks
+  before a message goes out for that request or an earlier one. What the person says or types afterwards is a request of
+  its own and is not held.
+- A plain yes or no that answers a question card gives neither `started` nor `maximus.words`. See "Who can say yes".
 
 Pictures and the microphone use semafore-sdk's own media tracks, named `screen` and `mic`. If the server's runtime
 offers `video.areas`, the app may send only the areas of `screen` that changed, as semafore-sdk describes. Such an
@@ -465,6 +490,14 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
 
 - `live` and `rate` are optional. `live` true says that the server knows the [live view](#the-live-view) and keeps its
   rules. It does not turn it on. `rate` is the most pictures a second that it wants there.
+- `words` is optional. `words` true says that the server takes `maximus.words` in place of `mic`, also if `voice` is
+  false, and that it knows `cut` there: `{"final": true, "cut": true}` ends an utterance whose end is missing, for example
+  because the microphone was lost. Nothing starts because of such words, and the server asks for the rest. An app that
+  recognises speech itself sends its words only to a server that says so. An older server would take half a sentence for
+  a whole one.
+  - `text` in `maximus.words` has at most 8,000 characters. The server does not take a longer one, so the app ends the
+    utterance before that and begins another.
+  - `words` there has at most 2,000 entries. With more, the server takes `text` and leaves out the times of the words.
 - `names` is optional. `names` true says that the server wants the [names of the controls](#names-of-the-controls) and
   keeps their rules. Anything else means that it does not.
 - `hosted` is optional. A text such as `"models.example.com"` names a service outside the server that gets pictures of the
@@ -721,6 +754,14 @@ holds for all three.
   again. The server's recogniser may be slower than the one on the computer, so its `started` for the same words can come late.
 - A plain yes to a card that is gone is dropped: no `approval` and no `speech`. As new words it could take back a yes that the
   person has just given with the button. A no to such a card goes on as normal speech, which does take a yes back.
+- No spoken yes counts while the device plays sound through anything but headphones, because a page could say it. A spoken no
+  does, if the device can tell it from that sound. If not, it leaves as sound or words like all other speech.
+- No yes counts while the card cannot be seen, for example because its window is minimised. When it is back, it has to be there long
+  enough to be read again.
+- If the microphone closes or changes after a spoken yes, before `perform`, nobody hears whether the person goes on. The app then sends
+  `speech` with `started` and `ended` at once, which takes the yes back.
+- If the person goes on after a spoken yes, before `perform`, the app sends `speech` with `started` at once. It does not wait for the
+  server's recogniser, and does not send a second `started` for the same speech. If the server notices none, the app sends `ended`.
 - "No, make it five" is both: first `approval` with `yes` false, then the whole sentence as `speech` or `typed`. "Yes, but
   make it five" is no yes: the app sends only the sentence.
 - If `started` was sent before the answer, nothing is lost: the card stays, and the yes counts while the person speaks and
