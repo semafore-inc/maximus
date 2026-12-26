@@ -109,6 +109,7 @@ class State(Announcer):
         self._go_on = False
         self._last_words = 0.0
         self._told_early = False  # whether the person has heard what was done, before its check
+        self._said_unseen: frozenset[str] = frozenset()  # steps that the model knows no picture shows yet
         self._wanted_again: frozenset[str] = frozenset()  # steps that the model wants to repeat
         self._rest_until = 0.0  # when to ask again after a step that needs a moment
         self._worked: frozenset[str] = frozenset()  # steps after which some picture looked different
@@ -205,20 +206,32 @@ class State(Announcer):
         rev = self.task.rev if self.task is not None else 0
         return step.rev != rev and step.status in ("cancelled", "stale")
 
-    def _until_seen(self, now: float, *, typed: bool = False) -> float:
+    def _until_seen(self, now: float, *, words: bool = False) -> float:
         """Seconds until the picture shows what the last steps did.
 
-        ``typed`` asks about typing only, for new words. Those never wait longer than after a first step.
+        Without that picture, the model takes a step for failed and undoes it. New ``words`` never wait longer
+        than after a first step.
         """
-        patience = self.options.after_step if typed else self.options.proof * self._blind
+        patience = self.options.after_step if words else self.options.proof * self._blind
         patience = patience or self.options.after_step
         waits = [
             s.ended + patience - now
             for s in self._mine()
-            if s.status == "done"
-            and not (s.action.draws or self._shows(s) or (typed and s.action.kind != "type"))
+            if s.status == "done" and not (s.action.draws or self._shows(s))
         ]
-        return max(waits, default=0.0)
+        return max(*waits, self._until_last_apart() - now if words else 0.0, 0.0)
+
+    def _until_last_apart(self) -> float:
+        """When a picture shows the last step, and not only one that ran just before it."""
+        raise NotImplementedError
+
+    def _note_what_is_unseen(self) -> None:
+        """Says once that no picture shows a step yet. A program may take longer than we wait for it."""
+        done = [s for s in self._mine() if s.status == "done" and not (s.action.draws or self._shows(s))]
+        if new := [s for s in done if s.id not in self._said_unseen]:
+            self._said_unseen |= {s.id for s in new}
+            names = ", ".join(s.short for s in new)
+            self._briefing.note(f"no new picture since {names} yet, so nothing shows whether it worked.")
 
     def _has_time(self, step: Step) -> bool:
         """Whether this step has just run, and nobody has seen it work yet.
