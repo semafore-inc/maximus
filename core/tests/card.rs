@@ -148,6 +148,22 @@ fn files_beside_the_text_of_a_mail_are_named() {
     assert!(card["card"]["lines"].to_string().contains("taxes.pdf"), "{}", card["card"]);
 }
 
+/// The app says which files go out, also if nothing in the window names them.
+#[test]
+fn files_that_the_app_reports_are_named() {
+    let picture = json!({"files": ["IMG_1.jpg"]});
+    for seen in [chat("x"), mail(&[], "x"), button("Share", "Photos", "Library", &rows(&[("Text", "x")]))] {
+        let mut app = App::working();
+        app.act("a", json!({"effect": "send"}));
+        let effects = app.seen("a", "", merged(seen, &picture));
+        let card = &find(&effects, "approval_show").unwrap()["card"];
+        assert!(
+            card["lines"].as_array().unwrap().contains(&json!({"name": "With it", "value": "IMG_1.jpg"})),
+            "{card}"
+        );
+    }
+}
+
 #[test]
 fn a_no_holds_while_the_chat_goes_on() {
     let mut app = App::working();
