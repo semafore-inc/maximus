@@ -407,8 +407,8 @@ knows none. Only a picture with a higher number can show what the step did.
 The core judges a step by the real control and never by `target`. So a `target` that does not fit only says that the
 screen may have moved, or that the app has another name for the control.
 
-- A step runs all the same if it only draws or navigates, or if it types into an ordinary text field. Password fields,
-  terminals and text that would send something are none of these.
+- A step runs all the same if it only draws or navigates, or if it types into an ordinary text field. Typing into a
+  password field or a terminal, or typing a line break that could send something, is none of these.
 - Any other step does not run and does not ask. It ends as `stale` with the reason `target_changed`, and `target` gives
   the main name and the role of the real control. If it is the one that was meant, the server may propose the step again,
   as a new action with that name. A step that needs a yes then asks as always.
@@ -627,7 +627,7 @@ the latest `check_target`.
 | | `own` | True when the control belongs to Maximus |
 | | `incomplete` | True when the app could not read the window to its end. An action that needs a yes is then left to the person |
 | | `window` | The window's title |
-| | `browser_ui` | True only when the control is part of the browser itself, outside the page's content. Without it, Return in an address bar asks, because a page can name its own field "Address bar". With it, the name of the field does not matter, so it works in every language |
+| | `browser_ui` | True only when the control is part of the browser's own bar, outside the page's content and not in a panel or a dialog that opens from it. Without it, Return in an address bar asks, because a page can name its own field "Address bar". With it, the name of the field does not matter, so it works in every language |
 | | `value` | What the control holds now. An address bar needs it, or Return there asks |
 | | `to` | For a drag: `found`, `element`, `label`, `names`, `role`, `secure`, `app`, `bundle` and `own` of the control at the end |
 | `check_target` | `x2`, `y2` | For a drag: where it ends. Read that control into `to` |
@@ -636,7 +636,8 @@ the latest `check_target`.
   them. The strictest one counts: a word for sending, paying or deleting in any of them asks, and one for a password or a
   security setting refuses. Only the main name can say that a button is harmless. An approval shows them all, and
   `digest` covers them.
-- With more than 50 `names`, or one that is not text, every step on the control counts as consequential.
+- With more than 50 `names`, or one that is not text, every step on the control counts as consequential. The first 50 are
+  judged all the same.
 - `check_target` has no `x` and `y` for `type` and `key`. Read the control that has the keyboard focus.
 - `role` is the control's fixed role, such as `AXButton` or `button`. Never send a description that a web page can write,
   such as `AXRoleDescription`.

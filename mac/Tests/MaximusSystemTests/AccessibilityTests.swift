@@ -71,6 +71,39 @@ struct AccessibilityTests {
         #expect(Element(FakeNode("AXButton")).label.isEmpty)
     }
 
+    /// A field can be called "smart search field" and show "Search or enter website name".
+    @Test func everyNameOfAControlIsRead() {
+        let title = Element(FakeNode("AXStaticText", [kAXValueAttribute: "Where to"]))
+        let field = FakeNode(
+            "AXTextField",
+            [
+                kAXTitleAttribute: " ", kAXDescriptionAttribute: "smart search field", kAXTitleUIElementAttribute: title,
+                kAXPlaceholderValueAttribute: "Search or enter website name", kAXHelpAttribute: "Goes to a page", kAXValueAttribute: "my words",
+            ])
+        #expect(Element(field).label == "smart search field")
+        #expect(Element(field).otherNames == ["Where to", "Search or enter website name", "Goes to a page"], "never what it holds")
+
+        let button = FakeNode("AXButton", [kAXTitleAttribute: "Next", kAXDescriptionAttribute: "Next", kAXHelpAttribute: "Send to all"])
+        tree(button, [FakeNode("AXImage"), FakeNode("AXStaticText", [kAXValueAttribute: "Pay"])])
+        #expect(Element(button).otherNames == ["Pay", "Send to all"], "each one once")
+
+        let words = FakeNode("AXStaticText", [kAXDescriptionAttribute: "Next", kAXValueAttribute: String(repeating: "a", count: 9_000)])
+        #expect(Element(words).otherNames.map(\.count) == [2_000], "the core turns down a control with a longer one")
+        #expect(Element(FakeNode("AXButton", [kAXHelpAttribute: "Opens a list"])).otherNames.isEmpty, "that is its main name")
+        #expect(Element(FakeNode("AXButton")).otherNames.isEmpty)
+    }
+
+    /// Some apps never answer for one of them. As before, a control with a name can be used all the same.
+    @Test func anExtraNameThatDoesNotAnswerIsLeftOut() {
+        let button = FakeNode("AXButton", [kAXTitleAttribute: "Bold", kAXHelpAttribute: "Makes words bold"])
+        button.silent = [kAXPlaceholderValueAttribute, kAXTitleUIElementAttribute, kAXDescriptionAttribute, kAXChildrenAttribute]
+        #expect(Element(button).place.label == "Bold" && Element(button).place.secure == false)
+        #expect(Element(button).otherNames == ["Makes words bold"])
+        // The main name is another matter.
+        button.silent = [kAXTitleAttribute]
+        #expect(Element(button).place.secure == nil)
+    }
+
     @Test func passwordsAreNeverRead() {
         let field = FakeNode("AXTextField", [kAXSubroleAttribute: "AXSecureTextField", kAXValueAttribute: "hunter2"])
         let hidden = AccessibilityReader.reading(of: Element(field), isFocus: true)

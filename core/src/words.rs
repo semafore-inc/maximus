@@ -134,8 +134,23 @@ const PASSWORD: [&str; 28] = [
 ];
 const PASSWORD_ANYWHERE: [&str; 6] = ["パスワード", "密码", "密碼", "비밀번호", "暗証番号", "รหัสผ่าน"];
 /// Too common elsewhere, so they count only on a field to type into.
-const PASSWORD_FIELD: [&str; 11] =
-    ["pin", "otp", "cvv", "cvc", "cvv2", "csc", "ssn", "social security number", "2fa code", "iban", "card number"];
+const PASSWORD_FIELD: [&str; 15] = [
+    "pin",
+    "otp",
+    "cvv",
+    "cvc",
+    "cvv2",
+    "csc",
+    "ssn",
+    "social security number",
+    "2fa code",
+    "iban",
+    "card number",
+    "authentication code",
+    "authenticator code",
+    "login code",
+    "sign in code",
+];
 
 const SECURITY: [&str; 12] = [
     "firewall",
