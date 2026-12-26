@@ -107,11 +107,13 @@ def test_somebody_else_gets_no_sound_and_no_say():
     class Asked(MadeUpBeside):
         def __init__(self, is_ours):
             super().__init__()
-            self.holds = is_ours
+            self.holds = lambda door, ours: is_ours(ours)
 
     async def hear(is_ours):
         async with server.running() as url:
-            return [text async for text in NemoRecogniser("m", url, beside=Asked(is_ours)).hear(sound())]
+            return [
+                text async for text in NemoRecogniser("m", "", beside=Asked(is_ours).at(url)).hear(sound())
+            ]
 
     with pytest.raises(RecogniserError, match="another program"):
         asyncio.run(hear(lambda ours: asked.append(ours)))
@@ -125,7 +127,7 @@ def test_a_sentence_that_is_stopped_during_that_question_leaves_no_connection():
     asked = threading.Event()
 
     class Slow(MadeUpBeside):
-        def holds(self, ours):
+        def holds(self, door, ours):
             asked.set()
             time.sleep(0.3)
             return True
@@ -139,7 +141,7 @@ def test_a_sentence_that_is_stopped_during_that_question_leaves_no_connection():
 
         async with serve(talk, "127.0.0.1", 0) as server:
             url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
-            texts = NemoRecogniser("m", url, beside=Slow()).hear(sound())
+            texts = NemoRecogniser("m", "", beside=Slow().at(url)).hear(sound())
             said = asyncio.ensure_future(anext(texts))
             await asyncio.to_thread(asked.wait, 5)
             said.cancel()
@@ -169,13 +171,13 @@ def test_a_program_that_joins_the_port_is_not_believed(tmp_path, monkeypatch):
             return str(error)
 
     async def talk(ws):
-        came.append(ws)
+        came.append(ws.request.headers["Authorization"])
         with contextlib.suppress(Exception):
             await thief._talk(ws)
 
     async def run():
         assert await said() == "Mine."
-        async with serve(talk, "127.0.0.1", made[0]._port, reuse_port=True):
+        async with serve(talk, "127.0.0.1", made[0]._door.port, reuse_port=True):
             answers = set()
             for _ in range(60):  # Linux shares the connections out, and macOS gives them to the newest
                 answers.add(await said())
@@ -185,6 +187,9 @@ def test_a_program_that_joins_the_port_is_not_believed(tmp_path, monkeypatch):
         assert thief.sound == b""
         assert "another program answered in the place of the recogniser" in answers
         assert answers <= {"Mine.", "another program answered in the place of the recogniser"}
+        # It has seen the key. So that is worth nothing any more, and the recogniser is somewhere else.
+        assert await said() == "Mine."
+        assert f"Bearer {made[0]._door.key}" not in came
 
     try:
         asyncio.run(run())

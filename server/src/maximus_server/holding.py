@@ -417,6 +417,14 @@ class Holder(Prover):
             self._changed_nothing(action, turn, ran_there)
         return True
 
+    def _was_asked_about(self, step: Step) -> bool:
+        """Whether the person has heard that nothing shows of this step, and has answered.
+
+        If the same comes once more after that, it was a yes. Not so for what may be out: they decide on it.
+        """
+        asked = step.status == "done" and step.sent < self._asked_at
+        return asked and not self._shows_effect(step) and not self._may_be_out(step)
+
     def _wait_for_picture(self, action: m.Action, ran: m.Action | None = None) -> None:
         """Asks the model again with a newer picture. :class:`~maximus_server.work.Worker` does it."""
         raise NotImplementedError

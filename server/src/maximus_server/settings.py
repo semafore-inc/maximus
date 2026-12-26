@@ -97,6 +97,10 @@ class Hosted:
         """The first choice first. None if the setting is missing."""
         return tuple(name.strip() for name in (self.provider or "").split(",") if name.strip())
 
+    def host_of(self, url: str) -> str:
+        """Where the pictures go, as the person is told: the host name in its address."""
+        return urlsplit(url).hostname or self.service
+
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Hosted | None:
         """Reads ``MAXIMUS_MODEL_SERVICE`` and what belongs to it. ``None`` without a service."""
@@ -204,7 +208,7 @@ class Settings:
     @property
     def pictures_go_to(self) -> str | None:
         """The host name of the service that gets the pictures. ``None`` without a hosted model."""
-        return (urlsplit(self.model_url).hostname or self.hosted.service) if self.hosted is not None else None
+        return self.hosted.host_of(self.model_url) if self.hosted is not None else None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Settings:

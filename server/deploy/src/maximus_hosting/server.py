@@ -81,7 +81,12 @@ async def run(
     options = Options(read_ahead=hosting.service is None or hosting.service.reads_ahead)
     if hosting.service is not None:
         options = sparing(options)
-    agent = build_agent(model, speech=speech_from(hosting.speech, engines), options=options)
+    agent = build_agent(
+        model,
+        speech=speech_from(hosting.speech, engines),
+        options=options,
+        hosted=hosting.service.pictures_go_to if hosting.service is not None else None,
+    )
     try:
         async with _live(agent) as (inside, serving):
             entry = entry_for(hosting)

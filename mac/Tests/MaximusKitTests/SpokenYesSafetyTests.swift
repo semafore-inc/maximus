@@ -27,9 +27,9 @@ import Testing
         let computer = PracticeComputer(world: world, clock: clock)
         session = Session(
             core: core, screen: FakeScreen(), microphone: microphone, targets: computer, input: computer, link: server, clock: clock,
-            destination: "test", answers: ear, sound: speakers)
+            destination: "test", hearing: ear, sound: speakers)
         session.connect()
-        server.onEvent?(.ready(["v": 1, "epoch": 1]))
+        server.onEvent?(.ready(["v": 1, "epoch": 1, "words": true]))
         session.submit("Please start")
         session.setMicrophone(on: true)
         quiet(ms: 1500)
@@ -264,7 +264,7 @@ import Testing
         quiet(ms: 1500)
         #expect(session.approval != nil && session.hearsYes)
         say("yes")
-        #expect(core.answers == [true] && server.samples > 0)
+        #expect(core.answers == [true] && server.samples == 0)
     }
 
     /// The recogniser was still starting when the question came.
@@ -287,14 +287,12 @@ import Testing
         say("yes")
         #expect(core.answers == [true] && world.sentTo.isEmpty)
         speak(ms: 100)
-        #expect(core.speech == ["started"], "not only when the server has noticed it")
+        #expect(core.speech == ["started"], "not only when it is surely more than a knock")
         speak(ms: 600)
+        ear.says("but change the time")
         #expect(world.sentTo.isEmpty)
-        server.onEvent?(.speech(.started, text: ""))
-        #expect(core.speech == ["started"], "it is the same speech")
-        server.onEvent?(.speech(.partial, text: "but change the time"))
-        quiet(ms: 600)
-        server.onEvent?(.speech(.ended, text: "but change the time"))
+        quiet(ms: 520)
+        ear.end("But change the time.")
         quiet(ms: 3000)
         #expect(world.sentTo.isEmpty && session.approval != nil && core.answers == [true])
         #expect(core.speech.last == "ended")
@@ -307,20 +305,10 @@ import Testing
         speakers.isAloud = true
         speak(ms: 100)
         #expect(core.answers == [true] && core.speech == ["started"])
+        quiet(ms: 520)
+        ear.end("")
         quiet(ms: 3000)
         #expect(world.sentTo.isEmpty && session.approval != nil)
-    }
-
-    /// It heard a noise before the yes, and has not said that this is over.
-    @Test func whoeverGoesOnTakesTheYesBackAlsoIfTheServerStillListens() {
-        ask()
-        server.onEvent?(.speech(.started, text: ""))
-        say("yes")
-        speak(ms: 600)
-        #expect(core.answers == [true] && core.speech == ["started", "started"] && world.sentTo.isEmpty)
-        server.onEvent?(.speech(.ended, text: "but change the time"))
-        quiet(ms: 3000)
-        #expect(core.speech == ["started", "started", "ended"] && world.sentTo.isEmpty && session.approval != nil)
     }
 
     enum Closing: CaseIterable { case device, mute, password, failure }
@@ -363,11 +351,13 @@ import Testing
         #expect(core.answers == [false])
     }
 
-    /// The server heard nothing in it, and never will. The question is there again.
+    /// The recogniser heard nothing in it. The question is there again.
     @Test func aNoiseAfterAYesOnlyAsksAgain() {
         ask()
         say("yes")
-        speak(ms: 200)
+        speak(ms: 80)
+        quiet(ms: 520)
+        ear.end("")
         quiet(ms: 4000)
         #expect(core.speech == ["started", "ended"] && world.sentTo.isEmpty && session.approval != nil)
         say("yes")
@@ -375,12 +365,12 @@ import Testing
         #expect(world.sentTo.count == 1)
     }
 
-    @Test func whatIsSaidAfterTheStepIsLeftToTheServer() {
+    @Test func aKnockAfterTheStepIsNoSpeech() {
         ask()
         say("yes")
         quiet(ms: 1500)
         #expect(world.sentTo.count == 1)
-        speak(ms: 600)
+        speak(ms: 80)
         #expect(core.speech.isEmpty)
     }
 }
