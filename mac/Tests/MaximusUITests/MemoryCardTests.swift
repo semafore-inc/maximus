@@ -24,7 +24,11 @@ import Testing
     private let core = Script(), model: AppModel, link: Snapshots.NoLink, clock: ManualClock
     private var session: Session { model.session }
 
-    init() { (model, link, clock) = Snapshots.pretendServer(core: core, memory: Memory(Snapshots.FakeLines())) }
+    init() {
+        (model, link, clock) = Snapshots.pretendServer(core: core, memory: Memory(Snapshots.FakeLines()))
+        // Nobody can say yes to a card that is not there to be seen.
+        model.bar(isShown: true)
+    }
 
     private func askAboutAStep(_ approval: String = "s") {
         core.next = [["effect": "check_target", "id": "s1", "check": 1, "display": 1]]

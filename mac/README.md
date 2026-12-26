@@ -246,17 +246,21 @@ has the rules, and the core keeps them. This is what the app adds:
 
 - **With the card's buttons, or by typing "yes" or "no" in the bar.** Only a sentence that is nothing but a yes counts as one: "yes, but change the
   time" is a new request. "No", "stop", "don't" and "wait" anywhere in a sentence say no, and what else it says goes out as a request.
-- **Only for the card that you could read.** If it changes, or if you began to type before it was there, press Return again.
+- **Only for the card that you could read.** While the bar is minimised or something covers all of it, no yes counts. When the card is back, it takes
+  a moment until a yes counts again. If it changes, or if you began to type before it was there, press Return again.
 - **By voice**, in English, once [the download for speech](#the-download-for-speech) is there and the microphone is on. Say "yes" or "no" when you
   have read the card, which then says so. The words are recognised on this Mac. Those that the server recognises never count, because it could then agree to its own steps.
   A program on this Mac does this while the microphone is on, and takes about 420 MB of memory.
 - **While this Mac plays sound, no spoken yes counts**, unless only headphones play it. Otherwise a web page could say yes to its own step. The card then
-  does not offer it, and the button and Return work as always. A spoken no counts all the same. macOS says which programs play something,
+  does not offer it, and the button and Return work as always. A spoken no still counts if it can be told from the sound. Without a short pause
+  before it, as during a video, it cannot: use the card's button, or Escape in the bar. macOS says which programs play something,
   not whether it can be heard, so a call or a silent player that keeps its sound open counts too. So do wireless headphones that do not say what they are, and AirPlay as long as it is the Mac's output.
   Speakers in the socket for headphones look like headphones.
 - **Any voice in the room counts.** Maximus cannot tell yours from that of somebody else who says yes to the card.
 - **"Yes ... but change the time."** If you go on before the step has begun, the yes is taken back, and Maximus asks again. A yes counts after half a
   second of quiet, and the step often begins less than half a second after that. What you say later is a new request, and the step has happened.
+  If the microphone goes off or changes in that time, for example because headphones connect, nobody hears whether you go on. Maximus then asks again too.
+- **If the recogniser fails in the middle of a sentence**, the card stops offering a spoken yes until the recogniser works again.
 - **While the screen is paused**, nothing that you say or ask for is sent. The bar says so, and its button ends the pause.
 
 ### What it remembers

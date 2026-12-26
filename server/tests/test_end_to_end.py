@@ -328,6 +328,8 @@ def test_what_the_person_wants_remembered_reaches_the_device_and_its_answer_come
     async def scene(url):
         async with device(url) as d:
             d.send(m.INSTRUCTIONS_TRACK, text="", facts=["Uses Apple Mail"])
+            # Together, semafore 0.1.1 may handle the request before the facts.
+            await d.until(m.READY)
             d.show()
             d.type("remember that Mom is Mama in WhatsApp")
             [line] = await d.until(m.KEEP)
