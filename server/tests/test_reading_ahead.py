@@ -188,7 +188,7 @@ def test_nothing_is_read_or_checked_while_a_question_is_open():
 
     steps = iter([BAR, 'click 1 1 button "B"\n', 'click 2 2 button "C"\n' * 1, "done"] * 9)
     s = play(scene, stage=Reading, then=lambda t: next(steps) + "", first=0.4, seconds=6)
-    assert len(s.actions) >= 6
+    assert len(s.actions) >= 3
     assert s.times("check")
     assert s.times("read")
     assert overlaps(s, "read", "ask") == []

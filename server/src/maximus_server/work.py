@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from dataclasses import replace
@@ -16,7 +17,7 @@ from .hearing import must_finish
 from .holding import Holder
 from .lines import BadLine, Line, LineAssembler, parse_line
 from .models import End, ModelError
-from .rules import may_limit, needs_finished_speech
+from .rules import may_limit, needs_finished_speech, plain
 from .runtime import Publish
 from .seeing import Frame
 from .shorten import shorter
@@ -30,6 +31,11 @@ REFUSED = "You said no to that before. Ask for it by its name if you want it now
 DEVICE_GIVES_UP = 75.0
 #: How often the same step goes out if nobody can tell whether it worked, unless the person says more.
 MOST_UNCLEAR = 2
+#: Whoever says one of these may want the same step more than once.
+_SEVERAL = re.compile(
+    r"\b(?:again|twice|times|both|each|every|all|more|another|repeat|until|two|three|four|five|six|\d+)\b"
+)
+_AGAIN_AND_AGAIN = frozenset({"next", "previous", "prev", "back", "forward", "plus", "minus", "add"})
 DECIDE = (
     "The person has finished speaking, so do not wait. If everything is done, answer done. "
     "If not, go on, or answer ask or ignore."
@@ -39,6 +45,7 @@ DECIDE = (
 class Worker(Holder):
     """State and work of one session. :class:`~maximus_server.session.LiveSession` adds the inputs."""
 
+    _again: frozenset[str] = frozenset()  # done steps that the model wrote again too soon
     _look: object | None = None  # a question that is forgotten if nothing comes of it
     _began: tuple[str, float] = ("", -1.0)  # the newest sentence, and when its first word came
 
@@ -174,7 +181,7 @@ class Worker(Holder):
         if self._older_runs():
             return False  # it is held, and planned again if that one ran
         same = [s for s in self._mine() if same_place(action, s.action) and not self._was_dropped(s)]
-        if not often and any(map(self._has_time, same)):
+        if not often and any(self._came_too_soon(s, action, turn) for s in same):
             self._wait_for_newer(self._asked_with)
             self._wait_for_picture(action)
             return True
@@ -186,6 +193,32 @@ class Worker(Holder):
             self._wait_for_picture(action)
             return True
         return any(s.id in turn.unseen or (self._runs(s) and not often) for s in same)
+
+    def _came_too_soon(self, step: Step, action: m.Action, turn: Turn) -> bool:
+        """Whether the model was asked before the program had its time to react to the same step.
+
+        On a screen where something moves, no picture tells whether this one worked. A second click on a
+        switch would undo the first.
+        """
+        if self._has_time(step):
+            return True
+        if step.status != "done" or turn.at >= step.ended + self.options.proof - 0.002:
+            return False
+        if step.action.target != action.target:
+            return False  # such as an entry of the menu that the first one opened
+        name = plain(action.target.label) if action.target is not None else ""
+        if name in _AGAIN_AND_AGAIN or _SEVERAL.search(plain(self._request())):
+            return False
+        self._again = self._again | {step.id}
+        return True
+
+    def _until_newer(self) -> float:
+        """Seconds until it makes sense to look again."""
+        if self._saw_too_early is not None and self.frames.seen <= self._saw_too_early:
+            now = self._now()
+            again = [s.ended + self.options.proof - now for s in self._mine() if s.id in self._again]
+            return max(super()._until_newer(), *again, 0.0)
+        return super()._until_newer()
 
     def _wait_for_picture(self, action: m.Action) -> None:
         """The model cannot see yet that a step is done. It is asked again later, but not for ever."""
@@ -232,7 +265,9 @@ class Worker(Holder):
         self._gate.told()
         queued = tuple(action for action, _ in self._gate.queue)
         read = tuple(u for u in task.utterances if self._briefing.knows(u))
-        current = Turn(self.frames.latest, self._go_on, [], read, queued, reread, unseen=self._unseen())
+        current = Turn(
+            self.frames.latest, self._go_on, [], read, queued, reread, unseen=self._unseen(), at=self._now()
+        )
         self._turn = current
         self._ready, self._go_on = frozenset(), False
         self._asked_with = self.frames.seen
@@ -610,7 +645,7 @@ class Worker(Holder):
             held = not action.draws and self._older_runs()
             if held or self._gate.queue or (self._unfinished and self._must_hear_all(action)):
                 self._gate.queue.append((action, frame))
-            elif self._ask_first(action, publish):
+            elif self._ask_first(action, publish) or self._look_once_more(action, frame):
                 turn.wrote = turn.wrote[:-1]
             else:
                 self._send(action, frame, publish)
@@ -644,6 +679,8 @@ class Worker(Holder):
                 self._not_done()
             elif self._ask_first(action, self.runtime.publish):
                 self._go_on = self._go_on or not self._waits_for_yes
+            elif self._look_once_more(action, frame):
+                self._not_done()
             else:
                 self._send(action, frame, self.runtime.publish)
 
@@ -673,6 +710,7 @@ class Worker(Holder):
         )  # fmt: skip
         self._asks.sent(ask)
         self._gate.sent(action)
+        self._sent_for_this_screen()
         self.steps = {**self.steps, name: step}
         self.counters["actions"] += 1
         self.log.add("step", self.task.id, self.task.rev, step=step.short, what=describe(action))
@@ -718,6 +756,8 @@ class Worker(Holder):
         """
         self._drop_queue()
         self._question, self._said = "", ()
+        if self.task is not None and not self.task.named:
+            self.task = replace(self.task, title="")  # made of those words. The next one is made of the rest
         self.log.take_out(utterance)
         self._briefing.forget_notes()
         self._briefing.forget_utterance(utterance)

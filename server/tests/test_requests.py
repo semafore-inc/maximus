@@ -346,12 +346,12 @@ def test_a_picture_from_before_a_step_does_not_show_what_it_did():
         await asyncio.sleep(0.2)
         s.finish(s.actions[0]["id"], picture=False)
         await asyncio.sleep(0.5)
-        assert len(s.model.asked) == 1
+        assert len(s.model.asked) == 2
         s.show()
 
-    s = play(scene, [BAR, "done"], obey=False)
-    assert len(s.model.asked) == 2
-    assert "picture 3:" in s.heard_by_model(1)
+    s = play(scene, [BAR, BAR, "done"], obey=False)
+    assert len(s.model.asked) == 3
+    assert "picture 3:" in s.heard_by_model(2)
 
 
 def test_steps_that_are_always_refused_are_not_sent_for_ever():

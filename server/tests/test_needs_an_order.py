@@ -112,6 +112,6 @@ def test_a_switch_is_not_pressed_back_before_the_sentence_is_over():
         s.early = list(s.labels)
         await s.say("make it dark and blue")
 
-    s = play(scene, [switch, switch], then=BLUE + "done", seconds=10, options=Options(proof=0.2))
+    s = play(scene, [switch] * 3, then=BLUE + "done", seconds=10, options=Options(proof=0.2))
     assert s.early == ["Dark"]
     assert s.labels == ["Dark", "Blue"]

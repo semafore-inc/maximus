@@ -6,15 +6,22 @@ from collections.abc import Mapping
 from types import MappingProxyType
 
 from . import messages as m
+from .changes import has_changed
+from .gate import NO_PICTURE
 from .orders import asks_whether, matters
 from .proof import Prover
 from .rules import may_limit, needs_finished_speech, plain
 from .runtime import Publish
+from .seeing import Frame
 from .state import Turn
 from .tasks import describe, same_place
 
 #: Pressing one of these twice undoes it.
 _SWITCHES = frozenset({"switch", "toggle", "checkbox", "check box", "radio button"})
+#: How often a step is held for a newer picture before it goes out although the screen still changes.
+LOOKS, LOOKS_CAREFUL = 1, 2
+#: The same for all steps together.
+MOST_LOOKS = 5
 NO_ORDER = "the person has not asked for it, and was asked once. Do without it, or ask what they want instead"
 
 
@@ -25,6 +32,9 @@ class Holder(Prover):
     _asked_whether: frozenset[str] = frozenset()
     #: Our questions that some words took for answered. Those may turn out to be for somebody else.
     _answered_by: Mapping[str, str] = MappingProxyType({})
+
+    _looked_for: tuple[m.Action | None, int] = (None, 0)  # held for a newer picture, and how often
+    _looks_in_row: int = 0
 
     # ---- what the person has asked for -------------------------------------------------------
 
@@ -84,8 +94,50 @@ class Holder(Prover):
             self._say(m.Reply(question), publish)
         return True
 
+    # ---- a screen that changed while the model was answering ----------------------------------
+
+    def _look_once_more(self, action: m.Action, frame: Frame) -> bool:
+        """Whether a step has to wait, because the model planned it for a screen that has changed since.
+
+        The model gets the newest picture. If it writes the same step again, that goes out, even if a video
+        plays on. A step that types, presses a key or matters has to be confirmed twice then.
+        """
+        latest = self.frames.latest
+        if action.draws or action.kind in ("scroll", "open_app") or latest is None or frame is NO_PICTURE:
+            return False
+        if self._is_our_change(frame) or not has_changed(frame, latest, action):
+            return False
+        before, times = self._looked_for
+        times = times + 1 if before is not None and same_place(before, action) else 1
+        self._looks_in_row += 1
+        careful = action.kind in ("type", "key") or self._must_hear_all(action)
+        if times > (LOOKS_CAREFUL if careful else LOOKS) or self._looks_in_row > MOST_LOOKS:
+            return False
+        self._looked_for = (action, times)
+        self.counters["screen_changed"] += 1
+        self._drop_queue("the screen has changed")
+        self._briefing.note(
+            f"not sent: {describe(action)}, because the screen has changed since you were asked. Look at the "
+            "newest picture. Write the step again if it is still right there."
+        )
+        self._finishing = self._was_done = None
+        if self._turn is not None:
+            self._turn.ended = "look"
+        self._go_on = True
+        return True
+
+    def _is_our_change(self, frame: Frame) -> bool:
+        """Whether a step for the same picture has just gone out, so that the screen changes because of it."""
+        since = self._now() - self.options.proof
+        mine = (s for s in self._mine() if s.frame == frame.number and not s.action.draws)
+        return any(s.waiting or s.ended > since for s in mine)
+
+    def _sent_for_this_screen(self) -> None:
+        self._looked_for, self._looks_in_row = (None, 0), 0
+
     def _start_clean(self) -> None:
         super()._start_clean()
+        self._sent_for_this_screen()
         self._asked_whether, self._answered_by = frozenset(), {}
 
     # ---- steps that wait, or are left out ----------------------------------------------------
