@@ -732,14 +732,19 @@ class Worker(Tidier):
                 self._send(action, frame, self.runtime.publish)
 
     def _send_kept(self, step_id: str, saw: int) -> None:
-        """The last one worked, and the model knew that picture. So it does not have to be asked again."""
+        """The last one worked, and the model knew that picture. So it does not have to be asked again.
+
+        New words and newer pictures lead to a question sooner than to this. They are looked at here as well,
+        so that no wrong step goes out if that order ever changes.
+        """
         kept = self._kept
         if kept is None or kept[2] != step_id or self.task is None:
             return
         action, frame, _ = kept
         latest = self.frames.latest
         newer = saw > self._asked_with or latest is None or has_changed(frame, latest, action)
-        busy = self._turn is not None or bool(self._gate.queue) or self._older_runs() or self._way_out.closed
+        busy = self._turn is not None or bool(self._gate.queue) or self._older_runs()
+        busy = busy or not self._way_out.allows(action)
         words = self._unfinished or self._briefing.has_new_text(self._transcript, self.task.utterances)
         if newer or busy or words or self._gate.objection(action, frame, self._refused_verbs()) is not None:
             return  # the next question says that it was not sent

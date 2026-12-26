@@ -9,6 +9,8 @@ import pytest
 from stage import play
 
 from maximus_server import messages as m
+from maximus_server.way_out import WayOut
+from maximus_server.work import Worker
 
 UNDO = "key cmd+z"
 
@@ -89,3 +91,26 @@ def test_a_picture_that_the_model_has_not_seen_comes_first(after):
 def test_a_key_that_may_send_something_is_never_kept():
     s = undone(3, answer="key enter")
     assert any("not sent again: key enter" in s.heard_by_model(n) for n in range(len(s.model.asked)))
+
+
+def test_a_key_that_may_not_go_out_leads_to_a_new_question(monkeypatch):
+    """Otherwise the request would stand still: nothing is under way, and nobody is asked."""
+    allows, send_kept, turned_down, sending = WayOut.allows, Worker._send_kept, [], []
+
+    def send(self, step_id, saw):
+        sending.append(step_id)
+        send_kept(self, step_id, saw)
+        sending.clear()
+
+    def not_at_first(self, action):
+        if sending and set(turned_down) <= set(sending):
+            turned_down.append(sending[0])
+            return False
+        return allows(self, action)
+
+    monkeypatch.setattr(Worker, "_send_kept", send)
+    monkeypatch.setattr(WayOut, "allows", not_at_first)
+    s = undone(3)
+    assert turned_down
+    assert len(s.actions) == 3
+    assert s.states[-1][0] == "done"
