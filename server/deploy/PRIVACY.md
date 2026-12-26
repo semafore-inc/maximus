@@ -22,6 +22,7 @@ be a way around the limits. A blocked person stays blocked.
 
 With `MAXIMUS_MODEL_SERVICE`, **each question goes to the hosted service and from there to one provider**: the words of the
 request, the newest pictures of the screen, and what was said and done before in the session. Sound does not.
+The server tells the app the host name of the service, and the app says it while pictures are sent.
 
 - Nothing goes there while nobody asks for anything, unless reading ahead was turned on.
 - Each question demands one provider and no other, that nothing is kept, and that nothing is used for training. The

@@ -15,7 +15,9 @@ def test_a_session_behind_the_gateway(run):
         async with hosted() as server:
             assert (await server.http("GET", "/health"))[0] == 200
             async with device(server) as d:
-                assert (await d.ready())["resumed"] is False
+                ready = await d.ready()
+                assert ready["resumed"] is False
+                assert "hosted" not in ready  # nobody else gets the pictures
                 d.show()
                 d.type("hello")
                 await d.task("done")
