@@ -52,14 +52,15 @@ pub(crate) fn place(given: &Value) -> Option<u64> {
     format!("{:.0}", exact.abs()).parse().ok()
 }
 
-/// One line with only what can be seen. It is cut between words, so that a step that repeats it still fits the real control.
-fn short(label: &str) -> String {
+/// One line with only what can be seen, cut between words if there are any. A click that repeats it fits the real control.
+pub(crate) fn short(label: &str) -> String {
     let line = plain(label).split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= MAX_LABEL {
         return line;
     }
     let ends_word = |c: char| !c.is_alphanumeric() && !matches!(c, '\'' | '\u{2019}');
     let start: String = line.chars().take(MAX_LABEL).collect();
-    let whole = start.rfind(ends_word).and_then(|end| start.get(..end)).unwrap_or_default();
-    format!("{}…", whole.trim_end())
+    let whole = start.rfind(ends_word).and_then(|end| start.get(..end)).map(str::trim_end).filter(|w| !w.is_empty());
+    let cut: String = line.chars().take(MAX_LABEL.saturating_sub(1)).collect();
+    format!("{}…", whole.unwrap_or(&cut))
 }

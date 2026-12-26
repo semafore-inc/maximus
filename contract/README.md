@@ -479,8 +479,16 @@ screen may have moved, or that the app has another name for the control.
 - A click runs only if one of the real control's names fits, whatever kind of control it is. If the control has no name, or
   `label` is empty, there is nothing to compare, and its own rules decide. A page, a canvas, a list and other surfaces are
   left out, because they are not named after what is drawn on them.
-- Names fit if one has all words of the other, such as "Dark mode" and "Dark mode, on". Case, signs and spaces do not
-  matter, so "WiFi" fits "Wi-Fi".
+- A click for a text field also runs on an ordinary text field with another name, if `role` in `target` says that a field
+  was meant. It only puts the cursor there. `target` in the result gives its real name.
+- For a click, names fit if they have the same words in the same order. Case, signs and spaces do not matter, so "WiFi"
+  fits "Wi-Fi". One may have more only if that is numbers, a shortcut or what the control holds now, such as "Inbox (12)",
+  "Save ⌘S", or "Dark mode, on" while its `value` is "on". So "Clear" does not fit "Clear History".
+- A `label` of signs alone, such as "×", fits only a name of the same signs, or the button of a window that has this sign:
+  `close button`, `minimize button`, `zoom button` or `full screen button`. If the control's names are signs alone and
+  `label` has words, the click is judged by `label`.
+- The `label` that the core gives for a control always fits it, also if it was cut.
+- For any other step, names fit if one has all words of the other.
 - If the control has no name or `label` is empty, a switch, a check box and a radio button still have to be of the kind that
   `target` says, unless it has no `role` either. They change something at once. A check box and a switch are the same kind.
 - A step other than a click or typing runs all the same if it only draws or navigates.

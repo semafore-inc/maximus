@@ -263,8 +263,8 @@ fn a_long_name_is_cut_between_words() {
     // An apostrophe joins, so what stands before it is not a whole word.
     let joined = "a ".repeat(38) + "don’t know it";
     assert_eq!(label(4, &joined), "a ".repeat(38).trim_end().to_owned() + "…");
-    // Without a whole word, nothing is left that could be wrong.
-    assert_eq!(label(5, &"x".repeat(81)), "…");
+    // Some languages have no spaces.
+    assert_eq!(label(5, &"x".repeat(81)), "x".repeat(79) + "…");
     assert_eq!(label(6, "  \n "), "");
 }
 

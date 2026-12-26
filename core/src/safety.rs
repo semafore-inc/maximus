@@ -9,7 +9,7 @@ use crate::action::{Action, Kind, Point, Target};
 use crate::apps::{self, Opening};
 use crate::keys::Chord;
 use crate::observed::{Observed, Place};
-use crate::{text, words};
+use crate::{names, text, words};
 
 /// How much an action matters. Later levels have stricter rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -237,19 +237,21 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
         return Verdict::Stale("target_changed");
     }
     let needs_its_name = !runs_under_any_name(action, level, &seen.at);
-    let has_another_name = || action.target().is_some_and(|hint| !fits(hint, &seen.at));
+    let has_another_name = || action.target().is_some_and(|hint| !fits(action, hint, seen));
     if misses_the_setting(action, &seen.at) || (needs_its_name && has_another_name()) {
         return Verdict::Stale("target_changed");
     }
     Verdict::Level(level)
 }
 
-/// The screen may have moved, so a click needs a name that fits, whatever is there. Only a surface, such as a page or a
-/// canvas, is not named after what is drawn on it. The level of any other step comes from the real control, so one that
+/// The screen may have moved, so a click needs a name that fits. A surface, such as a page or a canvas, is not named after
+/// what is drawn on it. A text field often has another name than the one that shows in it, and a click there only puts the
+/// cursor into it, so it is enough that a text field was meant. The level of any other step comes from the real control, so one that
 /// changes nothing, or only fills an ordinary text field, does no harm.
 fn runs_under_any_name(action: &Action, level: Level, place: &Place) -> bool {
     if matches!(action.kind, Kind::Click { .. }) {
-        return level <= Edit && role(place) == Role::Container;
+        let is_meant = holds_text(role(place)) && action.target().is_some_and(is_said_to_be_a_field);
+        return (level <= Edit && role(place) == Role::Container) || (level <= Navigate && is_meant);
     }
     let fills_a_field = matches!(action.kind, Kind::Type { .. }) && holds_text(role(place));
     level <= Navigate || (level == Edit && fills_a_field)
@@ -263,7 +265,7 @@ fn is_a_setting(place: &Place) -> bool {
 /// Either side has no name, so only the kind can tell that this switch is not what was meant.
 fn misses_the_setting(action: &Action, place: &Place) -> bool {
     let Kind::Click { name, target, .. } = &action.kind else { return false };
-    let is_named = !text::words(&target.label).is_empty() && place.any_name(|name| !text::words(name).is_empty());
+    let is_named = names::can_be_compared(&target.label, place);
     let said = text::normal_role(&target.role);
     let is_another_kind = !said.is_empty() && kind_of_press(&said) != kind_of_press(&place.role);
     *name != "right_click" && is_a_setting(place) && !is_named && is_another_kind
@@ -276,6 +278,13 @@ fn kind_of_press(role: &str) -> Option<&str> {
         "check box" | "checkbox" | "toggle" => Some("switch"),
         "radio" => Some("radio button"),
         _ => Some(role).filter(|role| role_named(role) == Role::Press),
+    }
+}
+
+fn fits(action: &Action, hint: &Target, seen: &Observed) -> bool {
+    match action.kind {
+        Kind::Click { .. } => names::is_called(&hint.label, &seen.at, seen.value.as_deref()),
+        _ => names::agree(hint, &seen.at),
     }
 }
 
@@ -306,7 +315,7 @@ fn says_little(place: &Place) -> bool {
 
 /// The control has a name, and it fits what the server calls it.
 pub(crate) fn is_called_that(action: &Action, place: &Place) -> bool {
-    has_a_name(place) && action.target().is_some_and(|hint| fits(hint, place))
+    has_a_name(place) && action.target().is_some_and(|hint| names::agree(hint, place))
 }
 
 pub(crate) fn has_a_name(place: &Place) -> bool {
@@ -368,39 +377,6 @@ fn forbidden(place: &Place) -> Option<&'static str> {
     }
     let setting = !matches!(kind, Role::Content | Role::Cell) && place.any_name(words::names_a_security_setting);
     setting.then_some("security_settings")
-}
-
-/// One of the control's own names agrees with the description. Either may say more than the other.
-fn fits(hint: &Target, place: &Place) -> bool {
-    let within = |a: &[String], b: &[String]| a.iter().all(|w| b.contains(w));
-    // Signs alone are no name. A control that has nothing else is judged as unknown.
-    let is_named = place.any_name(|name| !text::words(name).is_empty());
-    let agree = |wanted: &str, real: &str| {
-        let (wanted, real) = (text::words(wanted), text::words(real));
-        // An empty description claims nothing.
-        within(&wanted, &real)
-            || (within(&real, &wanted) && !(real.is_empty() && is_named))
-            || is_spelt_in(&wanted, &real)
-            || is_spelt_in(&real, &wanted)
-    };
-    // A list of names leaves out what cannot be seen. A label that has such characters always asks before a click.
-    place.any_name(|name| agree(&hint.label, name) || agree(&text::plain(&hint.label), &text::plain(name)))
-}
-
-/// All words of `a` follow each other in `b`, but may be split in another way, such as "WiFi" and "Wi-Fi, on".
-fn is_spelt_in(a: &[String], b: &[String]) -> bool {
-    let whole = a.concat();
-    let starts_with_it = |rest: &[String]| {
-        rest.iter()
-            .try_fold(whole.as_str(), |left, word| match left.strip_prefix(word.as_str()) {
-                Some("") => Err(true),
-                Some(left) => Ok(left),
-                None => Err(false),
-            })
-            .err()
-            .unwrap_or(false)
-    };
-    !whole.is_empty() && (0..b.len()).any(|start| b.get(start..).is_some_and(starts_with_it))
 }
 
 /// The app that would really open decides. The name the server used can only make it stricter.

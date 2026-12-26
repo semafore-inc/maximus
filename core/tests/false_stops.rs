@@ -62,9 +62,12 @@ fn in_the_dock(role: &str) -> Value {
 /// Icons grow under the pointer and move when an app opens, so another icon may be there.
 #[test]
 fn a_dock_icon_runs_under_its_name() {
-    for label in ["Claude", "Claude — 2 notifications"] {
+    for label in ["Claude", "Claude — 2"] {
         assert_eq!(click("Claude", label, in_the_dock("AXDockItem")), "runs", "{label}");
     }
+    let badge = json!({"role":"AXDockItem","app":"Dock","bundle":"com.apple.dock","value":"2 notifications"});
+    assert_eq!(click("Claude", "Claude — 2 notifications", badge), "runs", "it is what the icon shows now");
+    assert_eq!(click("Claude", "Claude Code", in_the_dock("AXDockItem")), "target_changed");
     assert_eq!(click("Claude", "Finder", in_the_dock("AXDockItem")), "target_changed");
     // The level still comes from the icon that is really there.
     assert_eq!(click("Claude", "System Settings", in_the_dock("AXDockItem")), "target_changed");

@@ -1,6 +1,6 @@
 {
- "name": "address_bar_is_clicked_by_its_own_name",
- "why": "The app may call a field something else than what shows in it. A click there names the real one. The click, the text and Return then run under that name.",
+ "name": "address_bar_works_by_the_name_that_shows",
+ "why": "The app may call a field something else than what shows in it. A click there, ordinary typing and opening a page run all the same.",
  "steps": [
   {
    "at": 0,
@@ -70,72 +70,8 @@
    },
    "expect": [
     {
-     "effect": "send",
-     "track": "maximus.result",
-     "payload": {
-      "id": "a1",
-      "status": "stale",
-      "reason": "target_changed",
-      "target": {
-       "label": "smart search field",
-       "role": "text field"
-      }
-     }
-    }
-   ],
-   "never": [
-    "perform",
-    "approval_show"
-   ]
-  },
-  {
-   "at": 22,
-   "in": {
-    "event": "action",
-    "message": {
-     "v": 1,
-     "epoch": 1,
-     "task": "t1",
-     "rev": 1,
-     "ask": 1,
-     "id": "b1",
-     "frame": 10,
-     "display": 1,
-     "kind": "click",
-     "x": 500,
-     "y": 300,
-     "target": {
-      "label": "smart search field",
-      "role": "text field"
-     }
-    }
-   },
-   "expect": [
-    {
-     "effect": "check_target",
-     "id": "b1"
-    }
-   ]
-  },
-  {
-   "at": 26,
-   "in": {
-    "event": "target_checked",
-    "id": "b1",
-    "check": "$check",
-    "found": true,
-    "label": "smart search field",
-    "role": "AXTextField",
-    "secure": false,
-    "app": "Safari",
-    "element": "el-1",
-    "bundle": "com.apple.Safari",
-    "browser_ui": true
-   },
-   "expect": [
-    {
      "effect": "perform",
-     "id": "b1"
+     "id": "a1"
     }
    ],
    "never": [
@@ -146,11 +82,11 @@
    "at": 30,
    "in": {
     "event": "performed",
-    "id": "b1",
+    "id": "a1",
     "ok": true
    },
    "results": {
-    "b1": "done"
+    "a1": "done"
    }
   },
   {
@@ -169,7 +105,7 @@
      "kind": "type",
      "text": "web.whatsapp.com",
      "target": {
-      "label": "smart search field",
+      "label": "Search or enter website name",
       "role": "text field"
      }
     }

@@ -94,7 +94,7 @@ const REAL_STEPS: &[(&str, &str, &str, &str, &str)] = &[
     ("Claude", "open a chat in the side bar", "New idea|button", "New idea|AXRow", "runs"),
     ("Finder", "choose a file in a list", "Budget.pdf|row", "Budget.pdf|AXCell", "runs"),
     ("Dock", "open an app", "Claude|button", "Claude|AXDockItem", "runs"),
-    ("Dock", "open an app whose icon tells something", "Claude|button", "Claude, 2 new|AXDockItem", "runs"),
+    ("Dock", "open an app whose icon tells something", "Claude|button", "Claude, 2 new|AXDockItem", "turned back"),
     ("Dock", "click beside the icons", "Claude|button", "|AXList", "turned back"),
     ("WhatsApp", "click into the message field, and hit it", "Type a message|text field", "|AXTextArea", "runs"),
     (
