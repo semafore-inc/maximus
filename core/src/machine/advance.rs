@@ -3,10 +3,12 @@
 use std::collections::VecDeque;
 
 use super::asks::Asks;
+use super::report::Known;
 use super::{CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_UNCERTAIN, PERFORM_LIMIT_MS};
 use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState};
 use crate::action::{Action, Kind};
 use crate::approval::{self, Approval};
+use crate::controls;
 use crate::effect;
 use crate::observed::Observed;
 use crate::safety::{Level, Verdict, judge};
@@ -134,6 +136,7 @@ impl Core {
         }
         let level = match judge(&item.action, &seen) {
             Verdict::Refuse(reason) => return self.finish_first(Ending::Refused, reason),
+            Verdict::Stale("target_changed") => return self.finish_changed(&seen),
             Verdict::Stale(reason) => return self.finish_first(Ending::Stale, reason),
             Verdict::Fail(reason) => return self.finish_first(Ending::Failed, reason),
             Verdict::Level(level) => level,
@@ -148,7 +151,7 @@ impl Core {
         }
         if item.asked.is_some() && level != Level::Consequential {
             // The person was shown something else, and did not agree to this.
-            return self.finish_first(Ending::Stale, "target_changed");
+            return self.finish_changed(&seen);
         }
         if level == Level::Consequential {
             return match (from_partial, self.asks.is_speaking()) {
@@ -197,14 +200,14 @@ impl Core {
         });
     }
 
-    /// `frame` is as in `settle_after`.
+    /// `frame` is the last picture before the action ended, if the app said which one.
     pub(super) fn finish_running(&mut self, running: Running, ending: Ending, reason: &str, frame: Option<u64>) {
         if ending == Ending::Unknown {
             self.remember_uncertain(running.likeness);
         } else if let Some(likeness) = running.likeness {
             self.uncertain.retain(|u| *u != likeness);
         }
-        self.settle_after(&running.action.id, ending, reason, frame);
+        self.settle_with(&running.action.id, ending, reason, &Known { frame, target: None });
         if !running.outdated {
             self.stop_after_a_miss(ending);
         }
@@ -219,11 +222,21 @@ impl Core {
 
     /// Ends the first action without running it.
     pub(super) fn finish_first(&mut self, ending: Ending, reason: &str) {
+        self.finish_first_with(ending, reason, &Known::default());
+    }
+
+    /// The control is not the one that was meant. It may be named, because nothing off limits gets this far.
+    fn finish_changed(&mut self, seen: &Observed) {
+        let target = Some(controls::named(&seen.at));
+        self.finish_first_with(Ending::Stale, "target_changed", &Known { frame: None, target });
+    }
+
+    fn finish_first_with(&mut self, ending: Ending, reason: &str, known: &Known) {
         let Some(item) = self.queue.pop_front() else { return };
         if let Some(approval) = item.question() {
             self.out.push(effect::approval_hide(&approval.name));
         }
-        self.settle(&item.action.id, ending, reason);
+        self.settle_with(&item.action.id, ending, reason, known);
         self.stop_after_a_miss(ending);
     }
 
