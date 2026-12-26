@@ -10,6 +10,7 @@ from dataclasses import replace
 
 from . import messages as m
 from .announcer import short_title
+from .changes import has_changed
 from .gate import NO_PICTURE
 from .hearing import must_finish
 from .lines import FAULTS, BadLine, Line, LineAssembler, parse_line, was_step
@@ -269,6 +270,7 @@ class Worker(Tidier):
             self._nudged = True
             self._briefing.note(self._decide)
         self._nudge_at, self._rest_until, self._waits_for_last = None, 0.0, False
+        self._let_go_of_kept()
         self._note_what_is_unseen()
         parts = self._briefing.compose(
             self._transcript, task.utterances, self.frames, self._trail, self._read_already()
@@ -728,6 +730,21 @@ class Worker(Tidier):
                 self._not_done()
             else:
                 self._send(action, frame, self.runtime.publish)
+
+    def _send_kept(self, step_id: str, saw: int) -> None:
+        """The last one worked, and the model knew that picture. So it does not have to be asked again."""
+        kept = self._kept
+        if kept is None or kept[2] != step_id or self.task is None:
+            return
+        action, frame, _ = kept
+        latest = self.frames.latest
+        newer = saw > self._asked_with or latest is None or has_changed(frame, latest, action)
+        busy = self._turn is not None or bool(self._gate.queue) or self._older_runs() or self._way_out.closed
+        words = self._unfinished or self._briefing.has_new_text(self._transcript, self.task.utterances)
+        if newer or busy or words or self._gate.objection(action, frame, self._refused_verbs()) is not None:
+            return  # the next question says that it was not sent
+        self._kept, self._go_on = None, False
+        self._send(action, frame, self.runtime.publish)
 
     def _send(self, action: m.Action, frame: Frame, publish: Publish) -> None:
         if self.task is None:

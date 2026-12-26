@@ -27,6 +27,8 @@ class Holder(Prover):
     _began: tuple[str, float] = ("", -1.0)  # the newest sentence, and when its first word came
     _waits_for_last: bool = False  #: The model wrote steps again that were under way, so it has to see them.
     _agreed: tuple[m.Action, ...] = ()  #: Steps that the person was asked about, in this request.
+    #: A key that is wanted once more, the picture that the model had, and the step to be proved first.
+    _kept: tuple[m.Action, Frame, str] | None = None
     _looked: bool = False  #: Whether a step was held for a newer picture since the last one went out.
 
     # ---- what is still being said ------------------------------------------------------------
@@ -89,6 +91,14 @@ class Holder(Prover):
         )
         turn.ended = "look"
         self._go_on, self._rest_until = True, until
+
+    def _let_go_of_kept(self) -> None:
+        """The proof did not come, or something else came first. So the model decides again."""
+        kept, self._kept = self._kept, None
+        if kept is not None:
+            self._briefing.note(
+                f"not sent again: {describe(kept[0])} is done. The program may need a moment to show it."
+            )
 
     def _until_last_shows(self, now: float) -> float:
         """Seconds until a picture shows the last step, or until it had its time and changed nothing.
@@ -198,7 +208,11 @@ class Holder(Prover):
         self._wanted_again |= {last.id}  # so somebody looks what it did
         if waits:
             came = has_changed(saw, latest, action) or last.verdict == "yes"
-            self._wait_for_effect(action, 0.0 if came else until, turn)
+            if not came and action.keys is not None and not needs_finished_speech(action):
+                self._kept, turn.ended = (action, saw, last.id), "look"
+                self._go_on, self._rest_until = True, until
+            else:
+                self._wait_for_effect(action, 0.0 if came else until, turn)
             self._awaited = None if came else (action, saw)
             return True
         return self._leads_to_nothing(action, ran, turn)
@@ -244,6 +258,7 @@ class Holder(Prover):
         super()._start_clean()
         self._looked = False
         self._agreed = ()
+        self._kept = None
 
     # ---- steps that wait, or are left out ----------------------------------------------------
 

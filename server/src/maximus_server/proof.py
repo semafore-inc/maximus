@@ -369,6 +369,11 @@ class Prover(State):
             if step.id in self._wanted_again and not self._errors:
                 self._rest_until, self._awaited = 0.0, None  # the same step may go out again at once
             self.task = replace(self.task, misses=0)
+            self._send_kept(step.id, saw)
+
+    def _send_kept(self, step_id: str, saw: int) -> None:
+        """Sends the key that waited for this proof. :class:`~maximus_server.work.Worker` does it."""
+        raise NotImplementedError
 
     def _may_be_out(self, step: Step) -> bool:
         """Whether a step may have sent something. A picture without it is then no proof that it did not."""
