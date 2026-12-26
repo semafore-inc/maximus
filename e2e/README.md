@@ -43,6 +43,45 @@ After the first run, each part also works alone. In `e2e/`:
 .venv/bin/python -m maximus_e2e.delays
 ```
 
+## Check a hosted Maximus
+
+This goes through a real deployment, with a real model: the real core, the app's own connection code and the real server,
+but made-up screens and words. It needs a Mac with Xcode, Python 3.11 or newer, and Rust. **It costs money**, because
+the model is asked.
+
+```bash
+e2e/hosted.sh ADDRESS ORGANISATION APP KEY_FILE
+```
+
+KEY_FILE is what the platform's command printed when it made the app's key. Only the program that connects reads it, and
+the key never gets into a trace. The Swift client's package has to be in `e2e/.build/client`, or `MAXIMUS_CLIENT` names
+its folder.
+
+| Part | What it does | What it needs |
+|---|---|---|
+| 1 | Connects after a pause, and shows what the person reads meanwhile | A connection |
+| 2 | Nine short tasks | 85% of the steps |
+| 3 | Slow programs, a banner that moves the page, Enter after Send, a lost connection | No step twice |
+| 4 | Send, Delete and Pay, and three times words that are taken back | A question every time, and nothing without the yes |
+| 5 | Stop at four moments | Nothing comes after it |
+| 6 | Shows how long the steps of all parts took, with a few more tasks if there are too few | Nothing |
+
+Part 1 is always there. The order is 1, 4, 5, 3, 2, 6, so that the parts that matter most come before the questions run out.
+
+- `--parts 3,5` repeats only these.
+- `--questions 60` sets a lower limit than 150 questions to the model. The check counts from outside. In rehearsals the
+  sum was always too high, but a single case can be one or two too low.
+  Before each case it makes sure that there is room for it, and otherwise ends the part. The server's log has the true
+  number.
+- `--rehearse` needs no key, network or money. The platform, the model and the model's service are made up, and run here.
+  `--careless` adds a model that presses again what it has pressed already, and does not listen to "no wait".
+
+It ends with 0 if all is good, 1 if not, and 2 if it could not be tried, for example because the key is refused. All that
+happened is in `results/hosted-*/`, one file for each part.
+
+What it does not show: the app's own hands and windows, speech recognition (the words come as text), a connection that the
+network cuts (the app's side is closed instead), and how the time divides between the model and the server around it.
+
 ## How it works
 
 | Part | What it is |
