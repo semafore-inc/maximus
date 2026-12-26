@@ -221,7 +221,7 @@ import Testing
             settle()
         }
 
-        private func settle() {
+        func settle() {
             for _ in 0..<4 {
                 window.contentView!.setFrameSize(window.contentView!.fittingSize)
                 window.contentView!.layoutSubtreeIfNeeded()
@@ -282,6 +282,22 @@ import Testing
         let approval = Approval(id: "a", digest: "d", summary: "Send “Hi” in Mail?", lines: lines, details: [])
         #expect(approval.spoken == "Send “Hi” in Mail? Not certain: Whom it goes to. Total: $5")
         #expect(Approval(id: "a", digest: "d", summary: "Quit?", details: []).spoken == "Quit?")
+    }
+
+    /// A minimised bar has no view, so nothing in it changes when the question comes.
+    @Test(arguments: [true, false]) func aQuestionIsReadAloud(_ isMinimised: Bool) {
+        let desk = Desk()
+        var heard: [String] = []
+        desk.model.announce = { heard.append($0) }
+        if isMinimised { desk.ask("d1", "Send “Hi” to Mom?", [["name": "With it", "value": "taxes.pdf"]]) }
+        let bar = Bar(desk.model)
+        if !isMinimised { desk.ask("d1", "Send “Hi” to Mom?", [["name": "With it", "value": "taxes.pdf"]]) }
+        bar.settle()
+        #expect(heard.filter { $0.contains("Send “Hi” to Mom? With it: taxes.pdf") }.count == 1)
+        desk.settle()
+        desk.ask("d2", "Send “Hi” to Mom?", [["name": "With it", "value": "taxes.pdf"]])
+        bar.settle()
+        #expect(heard.count { $0.contains("Mom") } == 1, "the same question, although something else changed")
     }
 
     @Test func escapeIsANoOnlyInTheBar() {

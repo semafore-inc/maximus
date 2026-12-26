@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import MaximusKit
 import MaximusLink
@@ -161,6 +162,8 @@ public struct LiveWish: Sendable {
 
     /// Set by the bar. Called before each picture is used, because nobody may have told that it is not on the screen any more.
     @ObservationIgnored var lookAtBar: () -> Void = {}
+    /// Reads it aloud, for a person who uses VoiceOver.
+    @ObservationIgnored var announce: (String) -> Void = { AccessibilityNotification.Announcement($0).post() }
     /// What the app handles right now. Tests hand in their own.
     @ObservationIgnored var currentEvent: () -> NSEvent? = { NSApp?.currentEvent }
     /// Set by the bar, which moves off the points that the next step needs. Without points it goes back.
