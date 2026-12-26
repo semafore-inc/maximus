@@ -40,6 +40,10 @@ class Says:
     cost: float | None = 0.001  #: ``None``: the service does not say.
     known_later: bool = True  #: Whether the service can be asked for the cost afterwards.
     breaks_after: int | None = None  #: After so many pieces, the connection is gone.
+    breaks_at_end: bool = False  #: The connection is gone when all else has been said.
+    counts: bool = True  #: Whether usage comes at all.
+    early: float | None = None  #: A cost that it names with the first piece.
+    read: int = 100  #: Tokens that it says it has read.
     fails_after: int | None = None  #: After so many pieces, it reports an error.
     code: int = 502  #: Of that error.
     provider: str = ""  #: Who says that it answered, if not the one that was asked.
@@ -54,6 +58,7 @@ class Refuses:
     status: int
     headers: Mapping[str, str] = field(default_factory=dict)
     kind: str = "made_up"
+    cost: float | None = None  #: What it names for it later. ``None``: it has no name for the question.
 
 
 Answer = Says | Refuses | str
@@ -89,6 +94,12 @@ class MadeUpService:
         self.unfit: list[str] = []  #: Why it refused a question that the real one would refuse as well.
         self.hung_up = 0  #: How often somebody left before the end of an answer.
         self.limit: float | None = 5  #: Of the key, in USD.
+        self.limit_reset: str | None = None  #: When that begins again, such as ``daily``.
+        self.left = 5.0  #: What the key may still spend. Without a limit, it says nothing about that.
+        #: What the account has bought and used. ``None``: this key may not see that.
+        self.account: tuple[float, float] | None = (100.0, 0.0)
+        self.says_spent = True  #: ``False`` answers for the key without any data.
+        self.counting = True  #: ``False``: for now, it cannot say what a question did cost.
         self.spent_today = 0.0  #: What the service says that the key has spent before.
         self.up = True  #: ``False`` answers every address with 503.
         self._costs: dict[str, float | None] = {}
@@ -126,9 +137,11 @@ class MadeUpService:
             return _error(404 if why == "provider" else 400)
         self.asked.append(question)
         answer = self._next(question)
-        if isinstance(answer, Refuses):
-            return _error(answer.status, answer.headers, answer.kind)
         name = f"gen-{len(self.asked)}"
+        if isinstance(answer, Refuses):
+            self._costs[name] = answer.cost
+            named = {} if answer.cost is None else {"x-generation-id": name}
+            return _error(answer.status, {**answer.headers, **named}, answer.kind)
         self._costs[name] = answer.cost if answer.known_later else None
         kind = {"content-type": "text/event-stream", "x-generation-id": name}
         return _Reply(200, kind, self._write(answer, name, self._named(self.providers[-1])))
@@ -141,8 +154,16 @@ class MadeUpService:
 
     def _look(self, path: str, query: str) -> _Reply:
         if path == "/key":
+            if not self.says_spent:
+                return _json({})
             spent = {"usage_daily": self.spent_today, "byok_usage_daily": 0}
-            return _json({"data": {"limit": self.limit, "limit_reset": "daily", **spent}})
+            left = None if self.limit is None else self.left
+            limit = {"limit": self.limit, "limit_reset": self.limit_reset, "limit_remaining": left}
+            return _json({"data": {**limit, **spent}})
+        if path == "/credits":
+            if self.account is None:
+                return _error(403)
+            return _json({"data": {"total_credits": self.account[0], "total_usage": self.account[1]}})
         if path == f"/models/{self.model}/endpoints":
             all_of = [
                 {"tag": one, "provider_name": self._named(one), "pricing": self.prices}
@@ -150,7 +171,7 @@ class MadeUpService:
             ]
             return _json({"data": {"id": self.model, "endpoints": all_of}})
         if path == "/generation":
-            cost = self._costs.get(query.removeprefix("id="))
+            cost = self._costs.get(query.removeprefix("id=")) if self.counting else None
             return _error(404) if cost is None else _json({"data": {"total_cost": cost, "is_byok": False}})
         return _error(404)
 
@@ -189,19 +210,21 @@ class MadeUpService:
                     yield event({"content": ""}, finish="error", error={"code": answer.code, "message": "x"})
                     whole = True
                     return
-                yield event({"content": answer.text[at : at + answer.pieces]})
+                early = {} if number or answer.early is None else {"usage": {"cost": answer.early}}
+                yield event({"content": answer.text[at : at + answer.pieces]}, **early)
                 await asyncio.sleep(answer.between)
             yield event({}, finish=answer.finish)
             usage = {
-                "prompt_tokens": 100, "completion_tokens": 10,
+                "prompt_tokens": answer.read, "completion_tokens": 10,
                 "prompt_tokens_details": {"cached_tokens": 40},
                 "completion_tokens_details": {"reasoning_tokens": 4 if answer.thinks else 0},
             }  # fmt: skip
-            yield event(
-                {"content": ""},
-                finish=answer.finish,
-                usage=usage if answer.cost is None else {**usage, "cost": answer.cost, "is_byok": False},
-            )
+            if answer.counts:
+                if answer.cost is not None:
+                    usage |= {"cost": answer.cost, "is_byok": False}
+                yield event({"content": ""}, finish=answer.finish, usage=usage)
+            if answer.breaks_at_end:
+                raise httpx.ReadError("made up")
             whole = True  # whoever has read this far leaves
             yield b"data: [DONE]\n\n"
         finally:

@@ -74,26 +74,27 @@ struct WordsTests {
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         let store = SavedSettings(defaults)
-        #expect(!store.load().useThisComputer, "the real computer is off until the person turns it on")
+        #expect(store.load().microphoneOn, "whoever never pressed the button is heard")
         #expect(store.load().destination == .notChosen)
         var settings = AppSettings()
         settings.destination = .server(address: "my-server.local")
         store.save(settings)
         #expect(store.load() == settings)
-        let old = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"instructions":"Be brief","actionSpeed":"warp"}"#.utf8))
+        let old = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"instructions":"Be brief","actionSpeed":"warp","useThisComputer":false}"#.utf8))
+        #expect(old.microphoneOn, "a file of an older version, with a switch that is gone")
         #expect(old.instructions == "Be brief")
         #expect(old.actionSpeed == .balanced)
     }
 
-    @Test @MainActor func aLaunchArgumentTurnsNothingOn() throws {
+    @Test @MainActor func aLaunchArgumentChangesNothing() throws {
         let name = "maximus-tests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
-        var on = AppSettings()
-        on.useThisComputer = true
-        SavedSettings(defaults).save(on)
-        #expect(SavedSettings(defaults).load().useThisComputer)
-        #expect(!SavedSettings(defaults, launchArguments: ["settings": Data()]).load().useThisComputer)
+        var off = AppSettings()
+        off.microphoneOn = false
+        SavedSettings(defaults).save(off)
+        #expect(!SavedSettings(defaults).load().microphoneOn)
+        #expect(SavedSettings(defaults, launchArguments: ["settings": Data()]).load().microphoneOn)
     }
 
     @Test func actionsAreCheckedWhenTheyArrive() throws {

@@ -200,7 +200,7 @@ alone. You choose one with a setting of its own:
 
 Without a GPU, the model can run at a hosted service. [OpenRouter](https://openrouter.ai) is the first. On your own Mac:
 
-1. At the service, make a key **with a limit for a day**, and turn on "ZDR only" in the privacy settings of the account.
+1. At the service, make a key **with a credit limit that never resets**, and turn on "ZDR only" in the privacy settings of the account.
 2. Run `server/try-hosted.sh` and paste the key. Nothing of it is shown or stored.
 3. In the app's Settings, choose "This Mac" at "Maximus runs on", and turn on "Use my real screen, microphone and input".
 4. Type a request in the bar. Speech does not work yet.
@@ -208,7 +208,8 @@ Without a GPU, the model can run at a hosted service. [OpenRouter](https://openr
    and what it did cost.
 
 **All tries together may cost 4.80 USD.** `MAXIMUS_MODEL_USD_IN_ALL` changes that. What was spent stands in
-`~/.local/state/maximus/spent.json`, so the limit also holds after a new start.
+`~/.local/state/maximus/spent.json`, so the limit also holds after a new start. To begin again, stop the server first and
+then delete that file: a server that runs while its file is deleted or changed asks nothing any more.
 
 To run it in another way, set `MAXIMUS_MODEL_SERVICE=openrouter`, `MAXIMUS_MODEL_FILE` and the key. `compose.yaml` cannot do
 that: it is for a model of your own. To go back to one, leave out `MAXIMUS_MODEL_SERVICE` and set `MAXIMUS_MODEL_URL`.
@@ -223,11 +224,23 @@ that: it is for a model of your own. To go back to one, leave out `MAXIMUS_MODEL
   finds, unless the account is set to "ZDR only". And it looks for pictures of child abuse itself, and may keep those.
 - **Costs.** Before each question, the most that it can cost is set aside, and written down if there is a file. If that
   does not fit into the limit for the day, the session or all together, it is not asked, and the app says why. Afterwards,
-  what the service reports counts. If it reports nothing, all that was set aside does. The day begins at midnight UTC.
-  Without a file, the server reads at its start, and about once an hour, what the key has spent today, so a new start does
-  not begin at zero. Several servers with one key can go over the limit together. **The limit of the key at the service is the one that always holds.**
+  what the service reports counts. If that is far less than the tokens cost, those count at their price. If it reports
+  nothing, all that was set aside does, until it says more. If a question took more than was set aside for it, that counts too,
+  and the next ones set aside more. If the service itself says that it failed before it wrote anything, next to
+  nothing counts, because it does not charge for that. If it was only too slow, or nobody waited for the answer, the most does
+  until the service names the cost. If the service never gave the question an id, nobody can ask for its cost, and the most
+  counts for good. The day begins at midnight UTC.
+  Without a file, the server reads at its start, and about once an hour, what the key has spent today, so the limit for a
+  day also holds after a new start. **The key then needs a credit limit at the service that never resets**, and the
+  service has to say so. Else nothing is asked, because nothing here holds over several days.
+  `MAXIMUS_MODEL_KEY_LIMIT=none` asks all the same. Several servers with one key can go over the limit for a day together.
+  The limit of the key at the service is the one that always holds.
+  When it starts, the server compares what the key and the account have left with what it may spend in a day, and its log
+  says so if one of them has less. It starts all the same. When nothing is left, the service refuses each question, and the
+  app says why. Not every key may see what the account has. Then the log says that too.
 - **Nothing is sent while nobody asks for anything.** Pictures are not read ahead, unless you set
-  `MAXIMUS_READ_AHEAD=yes` and pay for each. "Tell me when ..." does ask again and again while the screen changes.
+  `MAXIMUS_READ_AHEAD=yes` and pay for each. **"Tell me when ..." does ask again and again while the screen changes:** every 10 to 30 seconds, which is
+  about 60 paid questions in the half hour after which it stops. `MAXIMUS_WATCH_MINUTES` makes that shorter, or `0` turns it off.
 - **Failures.** A question that failed is asked again a few times, and never the steps that were already sent. After a
   refused key, or when the money is used up, nothing is asked again, and the request ends with the reason.
 
@@ -315,16 +328,17 @@ docker build -t maximus-server .
 | `MAXIMUS_MODEL_URL` | The address of its server, ending in `/v1` |
 | `MAXIMUS_MODEL_KEY` | The key for that server, if it has one |
 | `MAXIMUS_MODEL_KEY_FILE` | A file with that key instead, for platforms that give secrets as files |
-| `MAXIMUS_MODEL_SERVICE` | `openrouter` if the model runs there: [a hosted model](#a-hosted-model). It needs `MAXIMUS_MODEL_FILE` and a key. The next six belong to it |
+| `MAXIMUS_MODEL_SERVICE` | `openrouter` if the model runs there: [a hosted model](#a-hosted-model). It needs `MAXIMUS_MODEL_FILE` and a key. The next seven belong to it |
 | `MAXIMUS_MODEL_PROVIDER`, `MAXIMUS_MODEL_THINKING` | Who runs the model there, such as `deepinfra/fp8`, or several with commas, and how much it thinks: `none`, `minimal`, `low` and so on. Default: `providers` and `tested_with` in the model's file, as well as for `MAXIMUS_MODEL` |
 | `MAXIMUS_MODEL_USD_PER_DAY`, `MAXIMUS_MODEL_USD_PER_SESSION` | The most that may be spent. Default: `5` and `2` |
 | `MAXIMUS_MODEL_USD_IN_ALL` | The most that may ever be spent. It needs the file. Default: no limit |
 | `MAXIMUS_MODEL_SPENT_FILE` | A file that remembers what was spent today and in all |
+| `MAXIMUS_MODEL_KEY_LIMIT` | `none` also asks with a key that has no credit limit that never resets. That limit is needed only without the file |
 | `MAXIMUS_CHECK_MODEL` | Another model for the check after each step. Without it, the action model checks |
 | `MAXIMUS_CHECK_MODEL_FILE` | The same kind of file for that model |
 | `MAXIMUS_CHECK_MODEL_URL`, `MAXIMUS_CHECK_MODEL_KEY` | Where that model is |
 | `MAXIMUS_READ_AHEAD` | `no` does without reading the newest picture before words come. Default: `yes`, and `no` with a hosted model |
-| `MAXIMUS_WATCH_MINUTES` | How long "tell me when ..." watches the screen, in minutes. `0` does not watch. Default: `30`. The model is asked again up to every 2 to 10 seconds while the screen changes |
+| `MAXIMUS_WATCH_MINUTES` | How long "tell me when ..." watches the screen, in minutes. `0` does not watch. Default: `30`. The model is asked again up to every 2 to 10 seconds while the screen changes, and every 10 to 30 with a hosted model |
 | `MAXIMUS_TOKEN` | What each connection must bring. Required on every address but `127.0.0.1`. At least 24 letters, digits, `-`, `.`, `_` or `~` |
 | `MAXIMUS_SPEECH_URL` | The address of your speech recogniser, ending in `/v1`. Without it, people can only type |
 | `MAXIMUS_SPEECH_MODEL` | The speech model's name, as its server knows it |

@@ -314,6 +314,10 @@ struct ReviewTests {
         #expect(BrowserParts.isOwnPart(["AXGroup", "AXTabGroup", "AXSplitGroup", "AXWindow"]) == nil, "Safari keeps the page inside its tabs")
         #expect(BrowserParts.isOwnPart(["AXMenuItem", "AXMenu", "AXToolbar", "AXWindow"]) == nil, "a page's own list")
         #expect(BrowserParts.isOwnPart(["AXTextField", "AXToolbar"]) == nil, "its window was not reached")
+        for panel in ["AXPopover", "AXSheet", "AXDrawer"] {
+            let roles = ["AXTextField", "AXGroup", panel, "AXButton", "AXToolbar", "AXWindow"]
+            #expect(BrowserParts.isOwnPart(roles) == nil, "Return in a panel, as for a bookmark, presses its main button")
+        }
         #expect(BrowserParts.isBrowser("com.apple.Safari") && !BrowserParts.isBrowser("com.apple.mail") && !BrowserParts.isBrowser(nil))
     }
 

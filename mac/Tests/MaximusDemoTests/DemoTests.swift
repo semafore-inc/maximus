@@ -63,18 +63,18 @@ import Testing
         return (asked, demo)
     }
 
-    @Test func onlyTheEmailAsksAndItAsksThreeTimes() throws {
+    @Test func onlyTheEmailAsksAndItAsksTwice() throws {
         for part in Story.chapters {
             let (asked, _) = try questions(part.id)
-            #expect(asked.count == (part.id == "email" ? 3 : 0), "\(part.id): \(asked.map(\.summary))")
+            #expect(asked.count == (part.id == "email" ? 2 : 0), "\(part.id): \(asked.map(\.summary))")
         }
     }
 
     @Test(arguments: [1, 2]) func aNoOnTheWayEndsTheChapter(_ at: Int) throws {
         let (asked, demo) = try questions("email") { $0 != at }
         #expect(asked.count == at)
-        #expect(demo.world.sentTo.isEmpty && !demo.world.isAttached)
-        #expect(demo.session.reply == "I stopped there, as you said no.")
+        #expect(demo.world.sentTo.isEmpty && demo.world.isAttached == (at == 2))
+        #expect(demo.session.reply == (at == 2 ? "Not sent. The draft is still open." : "I stopped there, as you said no."))
         #expect(demo.server.finished == ["email"] && demo.session.bar == .idle)
     }
 
@@ -82,11 +82,11 @@ import Testing
     @Test func everyQuestionWaitsForAsLongAsItTakes() throws {
         let demo = Demo(clock: clock)
         demo.server.play(try chapter("email"))
-        for expected in 1...3 {
+        for expected in 1...2 {
             play(demo, limitMs: 3_600_000)
             #expect(demo.server.isPlaying && demo.world.sentTo.isEmpty)
             let card = try #require(demo.session.approval, "question \(expected)")
-            if expected == 3 {
+            if expected == 2 {
                 #expect(card.details.contains(Detail("To", "priya@example.com")))
                 #expect(card.details.contains(Detail("Subject", "Spring bookings chart")))
             }
@@ -119,7 +119,7 @@ import Testing
                 performedWhilePaused = demo.computer.performed.count - before
             }
         }
-        #expect(pausedAt.count * 20 >= 1500, "it waits for the person's hands to rest")
+        #expect(pausedAt.count * 20 >= AppSettings().core["resume_after_ms"]?.int ?? .max, "it waits for the person's hands to rest")
         #expect(performedWhilePaused == 0)
         #expect((0..<4).allSatisfy { demo.world.text["total-\($0)"] == PracticeWorld.total($0) })
         #expect(demo.world.isBold)
@@ -207,7 +207,7 @@ import Testing
     @Test func pressingInThePracticeWindowTakesOver() throws {
         let demo = Demo(clock: clock)
         demo.server.play(try chapter("takeover"))
-        clock.advance(by: 2600)
+        for _ in 0..<200 where demo.session.bar != .working { clock.advance(by: 20) }
         #expect(demo.session.bar == .working)
         demo.personPressed("Line")
         #expect(demo.session.bar == .paused)
@@ -224,7 +224,7 @@ import Testing
             asked.insert(question.summary)
             if demo.session.canSayYes, !question.summary.contains("Send") { demo.session.answer(question, yes: true) }
         }
-        #expect(asked.count == 3 && asked.contains { $0.contains("Send") })
+        #expect(asked.count == 2 && asked.contains { $0.contains("Send") })
         #expect(demo.session.approval?.summary.contains("Send") == true && demo.world.sentTo.isEmpty)
     }
 

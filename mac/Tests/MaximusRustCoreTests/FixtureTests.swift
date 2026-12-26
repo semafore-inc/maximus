@@ -17,7 +17,10 @@ struct FixtureTests {
 
     @Test func fixturesAreFound() { #expect(Self.fixtures.count >= 43, "Run scripts/build-core.sh again") }
 
-    @Test(arguments: fixtures) func theCorePasses(_ file: URL) throws { try replay(file, with: RustCore()) }
+    @Test(arguments: fixtures) func theCorePasses(_ file: URL) throws { try replay(file) }
+
+    /// Until the core can compare what a message says and to whom it goes, every message asks.
+    @Test func noMessageGoesOutWithoutAQuestionYet() { #expect(AppSettings().core["tells"] == nil) }
 
     /// A name matches the effect of that name. An object matches when every field it gives is equal, at any depth.
     static func matches(_ wanted: JSONValue, _ effect: JSONValue) -> Bool {
@@ -29,6 +32,15 @@ struct FixtureTests {
         return real?.object != nil && fields.allSatisfy { holds($0.value, real?[$0.key]) }
     }
 
+    @Test func theInstructionsFromTheSettingsAreSentAfterTheHello() throws {
+        var settings = AppSettings()
+        settings.instructions = "Use British spelling."
+        let answer = RustCore(settings: settings.core).handle(CoreEvent.connection(up: true).json.text, nowMs: 0)
+        let sent = try #require(JSONValue(parsing: answer).array).filter { $0["effect"] == "send" }
+        #expect(sent.map { $0["track"]?.string } == ["maximus.hello", "maximus.instructions"])
+        #expect(sent.last?["payload"]?["text"] == "Use British spelling.")
+    }
+
     @Test func entriesMatchOnTheFieldsTheyGive() {
         let effect: JSONValue = ["effect": "send", "payload": ["event": "asked", "ask": 2, "list": [1, 2]]]
         #expect(Self.matches("send", effect) && !Self.matches("capture", effect))
@@ -38,9 +50,10 @@ struct FixtureTests {
         #expect(!Self.matches(["effect": "send", "payload": ["missing": [:]]], effect))
     }
 
-    private func replay(_ file: URL, with core: any Core) throws {
+    private func replay(_ file: URL) throws {
         let text = try String(contentsOf: file, encoding: .utf8)
         let fixture = try JSONValue(parsing: text)
+        let core = RustCore(settings: fixture["settings"] ?? [:])
         var shown: (approval: JSONValue, digest: JSONValue)?
         var check: JSONValue?
         for (index, step) in (fixture["steps"]?.array ?? []).enumerated() {

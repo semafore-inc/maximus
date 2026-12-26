@@ -32,7 +32,7 @@ import Testing
             link: @escaping @MainActor (ServerAccess) -> any ServerLink = { _ in SilentLink() }
         ) {
             model = AppModel(
-                store: store, permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: canConnect,
+                store: store, permissions: FakePermissions(), clock: clock, canConnect: canConnect,
                 tokens: other ?? tokens, account: account
             ) { [unowned self] wish in
                 wishes.append(wish)
@@ -42,10 +42,15 @@ import Testing
                     link: wish.server.map(link) ?? SilentLink(), clock: clock, destination: "test")
                 return LiveComputer(session: session, tryOut: nil, start: {}, end: {})
             }
-            let updates = Updates(bundle: Bundle(for: MemorySettings.self), clock: clock) { .nothing }
-            connection = SetupConnection(model: model, updates: updates, showPractice: {}, showSettings: {})
-            setup = SetupModel(host: connection, store: MemoryProgress(), apps: PretendApps(), place: .installed)
+            let updates = Updates(bundle: Bundle(for: MemorySettings.self), clock: clock, giveSignIns: {}) { .nothing }
+            connection = SetupConnection(model: model, updates: updates, showSettings: {})
+            setup = SetupModel(host: connection, store: MemoryProgress(), apps: NoApps(), place: .installed)
             setup.go(to: .server)
+        }
+
+        private struct NoApps: AppFinding {
+            func installed(_ id: String) -> FoundApp? { nil }
+            func open() -> [FoundApp] { [] }
         }
 
         /// As a person does it: choose, type and press Continue.
@@ -66,9 +71,6 @@ import Testing
         desk.setup.goOn()
         #expect(desk.setup.step != .server, "nobody has to sign in to go on")
         #expect(desk.model.settings.destination == .semafore)
-        #expect(desk.connection.connection == nil, "the practice window connects to nothing")
-        desk.model.useThisComputer(true)
-        desk.model.live?.session.connect()
         #expect(desk.connection.connection != nil)
     }
 
@@ -127,7 +129,7 @@ import Testing
         #expect(desk.setup.step == .hiddenApps && desk.setup.token.isEmpty)
         #expect(desk.model.settings.destination == .server(address: "maximus.example.com"))
         #expect(desk.tokens.token(for: try ServerPlace("maximus.example.com")) == (try ServerToken("made-up-token")))
-        #expect(desk.wishes.isEmpty && desk.connection.connection == nil, "nothing connects while practising")
+        #expect(desk.wishes.last?.server?.token != nil && desk.connection.connection != nil)
     }
 
     @Test func anAddressWithoutEncryptionIsOnlyForThisMac() {
@@ -157,7 +159,6 @@ import Testing
 
     @Test func aTokenThatCannotBeReadIsSaidAndHoldsNobodyUp() {
         let desk = Desk(tokens: UnreadableTokens())
-        desk.model.useThisComputer(true)
         desk.enter("maximus.example.com", token: "made-up-token")
         #expect(desk.setup.step == .hiddenApps && desk.wishes.count == 2)
         for _ in 0..<3 {
@@ -187,28 +188,26 @@ import Testing
         let link = SilentLink()
         let desk = Desk(link: { _ in link })
         desk.enter("maximus.example.com")
-        desk.model.useThisComputer(true)
         link.onEvent?(.link(.connected))
         for address in ["wss://maximus.example.com", "Maximus.example.com", "https://maximus.example.com/agent"] {
             desk.enter(address)
-            #expect(desk.setup.step == .hiddenApps && desk.wishes.count == 1, "\(address)")
+            #expect(desk.setup.step == .hiddenApps && desk.wishes.count == 2, "\(address)")
         }
         desk.enter("maximus.example.com", token: "made-up-token")
-        #expect(desk.wishes.count == 2, "a new token needs a new connection")
+        #expect(desk.wishes.count == 3, "a new token needs a new connection")
         link.onEvent?(.link(.refused("The token was not accepted.")))
         desk.enter("wss://maximus.example.com")
-        #expect(desk.wishes.count == 3, "and trying again is wanted here")
+        #expect(desk.wishes.count == 4, "and trying again is wanted here")
     }
 
     @Test func closingSetupChangesNothing() {
         let desk = Desk()
         desk.enter("maximus.example.com")
-        desk.model.useThisComputer(true)
         desk.setup.go(to: .server)
         desk.setup.address = "other.exam"
         desk.setup.token = "made-up-token"
         desk.setup.closed()
-        #expect(desk.wishes.count == 1 && desk.model.settings.destination == .server(address: "maximus.example.com"))
+        #expect(desk.wishes.count == 2 && desk.model.settings.destination == .server(address: "maximus.example.com"))
         #expect((try? ServerPlace("other.exam")).flatMap { desk.tokens.token(for: $0) } == nil)
     }
 
@@ -216,16 +215,15 @@ import Testing
     @Test func anotherServerIsAnotherConnection() {
         let desk = Desk()
         desk.enter("maximus.example.com")
-        desk.model.useThisComputer(true)
         #expect(desk.wishes.last?.server?.place.words == "maximus.example.com")
         desk.setup.go(to: .server)
         desk.setup.choice = .mac
         desk.setup.goOn()
-        #expect(desk.wishes.count == 2 && desk.wishes.last?.server?.place == .thisMac)
+        #expect(desk.wishes.count == 3 && desk.wishes.last?.server?.place == .thisMac)
         desk.setup.go(to: .server)
         desk.setup.choice = .later
         desk.setup.goOn()
-        #expect(desk.wishes.count == 3 && desk.wishes[2].server == nil && desk.connection.connection == nil)
+        #expect(desk.wishes.count == 4 && desk.wishes[3].server == nil && desk.connection.connection == nil)
     }
 
     @Test func withoutTheClientLibraryNothingConnectsAndTheChoiceIsKept() {
@@ -234,7 +232,6 @@ import Testing
         desk.enter("ws://maximus.example.com")
         #expect(desk.setup.serverProblem == ServerPlace.Problem.notEncrypted.words, "it is checked all the same")
         desk.enter("maximus.example.com")
-        desk.model.useThisComputer(true)
         #expect(desk.model.settings.destination == .server(address: "maximus.example.com"))
         #expect(desk.wishes.last?.server == nil && desk.connection.connection == nil)
     }
@@ -249,7 +246,6 @@ import Testing
     @Test func aCoreThatFailedIsSaidAsWhatItIs() {
         let desk = Desk(core: { BrokenCore() })
         desk.enter("maximus.example.com", token: "made-up-token")
-        desk.model.useThisComputer(true)
         desk.model.session.submit("Hello")
         #expect(desk.model.session.hasFailed)
         guard case .refused(let why) = desk.connection.connection else { return #expect(Bool(false), "setup does not say it") }
@@ -260,7 +256,6 @@ import Testing
         let link = SilentLink()
         let desk = Desk(link: { _ in link })
         desk.enter("maximus.example.com", token: "made-up-token")
-        desk.model.useThisComputer(true)
         for state in [LinkState.connecting, .refused("The token was not accepted"), .tryingAgain("The server did not answer"), .resting, .connected] {
             link.onEvent?(.link(state))
             #expect(desk.connection.connection == state)
@@ -272,7 +267,6 @@ import Testing
         let link = SilentLink()
         let desk = Desk(link: { _ in link })
         desk.enter("maximus.example.com", token: "made-up-token")
-        desk.model.useThisComputer(true)
         link.onEvent?(.link(.tryingAgain("The server did not answer")))
         link.onEvent?(.connection(up: false))
         #expect(desk.model.doing == .offline)
@@ -299,10 +293,9 @@ import Testing
             let door = try await ClosedDoor()
             let desk = realDesk()
             desk.enter("127.0.0.1:\(door.port)", token: "made-up-token")
-            desk.model.useThisComputer(true)
             #expect(try await state(of: desk) { if case .refused = $0 { true } else { false } })
             #expect(door.heard.contains("made-up-token"), "it was really asked")
-            desk.model.useThisComputer(false)
+            desk.model.choose(.notChosen)
             #expect(desk.connection.connection == nil)
         }
 
@@ -312,9 +305,8 @@ import Testing
             await door.close()
             let desk = realDesk()
             desk.enter("127.0.0.1:\(port)")
-            desk.model.useThisComputer(true)
             #expect(try await state(of: desk) { if case .tryingAgain = $0 { true } else { false } })
-            desk.model.useThisComputer(false)
+            desk.model.choose(.notChosen)
         }
     #endif
 }

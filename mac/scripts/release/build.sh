@@ -2,6 +2,8 @@
 
 build_app() {
   jobs="${MAXIMUS_JOBS:-3}"
+  look_at_source
+  before="$commit"
   # Without this, the program would name the home folder of whoever built it.
   root="$(cd "$here/.." && pwd)"
   export RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$root=/maximus"
@@ -29,6 +31,7 @@ build_app() {
   rm "$out/program"
   lipo "$app/Contents/MacOS/Maximus" -verify_arch arm64 x86_64 || fail "the app does not run on both kinds of Mac"
   if strings -a "$app/Contents/MacOS/Maximus" | grep -qF "$HOME/"; then fail "the app names your home folder"; fi
+  note_source "$before"
   # For a release, a mistake shows here and not only after somebody approved the next step.
   if [ "${MAXIMUS_REQUIRE_SIGNED:-}" = 1 ]; then has_connection "$app" || fail "$no_connection"; fi
   echo "Built Maximus $version for Apple silicon and Intel."

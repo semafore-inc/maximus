@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import httpx
 
+from ..runtime import Options
 from ..settings import Hosted
 from ..spending import Limits, Spending
 from .hosted import HostedModel, Service, Times
@@ -26,6 +28,14 @@ def model_from(
     """A model that is asked as its profile says, and that gives places in thousandths."""
     model = VllmModel(name, base_url, api_key=api_key, profile=profile, transport=transport)
     return InPixelsHeld(model) if profile.places == PIXELS else model
+
+
+def sparing(options: Options) -> Options:
+    """The same options for a model that is paid for each question.
+
+    While somebody waits for something on a screen that always changes, it is asked again and again.
+    """
+    return replace(options, watch_often=10.0, watch_seldom=30.0)
 
 
 class HostedInPixels(InPixels):
@@ -66,8 +76,11 @@ def hosted_from(
     in_all = math.inf if hosted.usd_in_all is None else hosted.usd_in_all
     spending = Spending(Limits(hosted.usd_per_day, hosted.usd_per_session, in_all), hosted.spent_file)
     # The key may be used for other things too. With a file, this server knows by itself what it has spent.
-    tell = spending.at_least if hosted.spent_file is None else None
+    forgets = spending if hosted.spent_file is None else None
     rules = rules_from(profile, hosted)
-    service = Service(url, key, rules, times=times, transport=transport, spent=tell)
+    needed = hosted.key_needs_limit
+    service = Service(
+        url, key, rules, times=times, transport=transport, counted_by=forgets, needs_limit=needed
+    )
     model = HostedModel(service, spending, reads_ahead=reads_ahead)
     return HostedInPixels(model) if profile.places == PIXELS else model

@@ -50,7 +50,7 @@ Offline    (x) Connection lost. Nothing is running         [Retry]
 3. Allow Accessibility, so it can click and type. Without it, Maximus can still explain and point.
 4. Allow the microphone, or skip it and type.
 5. Choose the shortcut.
-6. Try a practice task in a built-in window.
+6. Give the first request.
 
 ## Settings
 

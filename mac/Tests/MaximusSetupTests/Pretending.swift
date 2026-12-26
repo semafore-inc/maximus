@@ -1,13 +1,13 @@
 import MaximusKit
 import MaximusSignIn
 
+@testable import MaximusSetup
+
 // Stand-ins for the tests and the pictures. None of them reaches the Mac.
 
 @MainActor final class PretendHost: SetupHost {
     var settings = AppSettings()
     let fakes = FakePermissions()
-    let practiceWindow = PretendPractice()
-    var hasPractice = true
     var problem: String?
     private(set) var saved: (address: String, token: String)?
     var permissions: any PermissionAsking { fakes }
@@ -17,7 +17,8 @@ import MaximusSignIn
     var account: Account?
     var connection: LinkState?
     var looksForUpdates: Bool? = true
-    var practice: (any SetupPractice)? { hasPractice ? practiceWindow : nil }
+    var hearing: (any HearingFilesLoading)?
+    var heardHere = HeardHere.answers
 
     func change(_ change: (inout AppSettings) -> Void) { change(&settings) }
     func useServer(_ destination: Destination, token: String) -> String? {
@@ -26,30 +27,11 @@ import MaximusSignIn
         settings.destination = destination
         return nil
     }
-    func openPractice() {}
+    private(set) var changes = 0
+    func permissionsChanged() { changes += 1 }
     func openSettings() {}
     private(set) var finishes = 0
     func finished() { finishes += 1 }
-}
-
-@MainActor final class PretendPractice: SetupPractice {
-    private(set) var plays = 0
-    var isPlaying = false
-    private(set) var stops = 0
-    private(set) var finishedTasks = 0
-    func play() {
-        plays += 1
-        isPlaying = true
-    }
-    func stop() {
-        isPlaying = false
-        stops += 1
-    }
-    func halt() { isPlaying = false }
-    func finish() {
-        isPlaying = false
-        finishedTasks += 1
-    }
 }
 
 struct PretendApps: AppFinding {

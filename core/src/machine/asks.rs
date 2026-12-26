@@ -78,6 +78,11 @@ impl Asks {
         ask.is_some_and(|ask| self.unsettled.contains_key(&ask))
     }
 
+    /// One of the requests up to this one is still open.
+    pub(super) fn has_unsettled_up_to(&self, ask: u64) -> bool {
+        self.unsettled.range(..=ask).next().is_some()
+    }
+
     /// The server finished it, although the person is still saying it.
     pub(super) fn is_finished(&self, ask: Option<u64>) -> bool {
         self.finished.is_some() && ask <= self.finished

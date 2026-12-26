@@ -1,5 +1,5 @@
 """How the release script signs, checks and packs. Apple's tools are replaced by a stand-in that notes how it was called, so
-nothing is signed, sent or put in a keychain here."""
+nothing is signed or put in a keychain here. test_signing.py does the same for real, with throwaway keys."""
 
 import json
 import os
@@ -14,15 +14,13 @@ from pathlib import Path
 
 MAC = Path(__file__).resolve().parents[2]
 VERSION = (MAC / "VERSION").read_text().strip()
+CERTIFICATE = "A" * 40
+COMMIT = "c" * 40
+UPDATE_KEY = "cHVibGljLWtleQ=="
 SECRETS = {
-    "MAXIMUS_CERTIFICATE_P12": "UDEyLVNFQ1JFVC1DRVJUSUZJQ0FURQ==",
-    "MAXIMUS_CERTIFICATE_PASSWORD": 'pass "word" \\ $HOME `id`',
-    "MAXIMUS_NOTARY_KEY": "-----BEGIN PRIVATE KEY-----\nNOTARYSECRET\n-----END PRIVATE KEY-----",
+    "MAXIMUS_SIGNING_P12": "UDEyLVNFQ1JFVC1DRVJUSUZJQ0FURQ==",
+    "MAXIMUS_SIGNING_PASSWORD": 'pass "word" \\ $HOME `id`',
     "MAXIMUS_UPDATE_KEY": "VVBEQVRFLVNFQ1JFVA==",
-}
-NAMES = {
-    "MAXIMUS_NOTARY_KEY_ID": "ABCDE12345", "MAXIMUS_NOTARY_ISSUER": "00000000-0000-0000-0000-000000000000",
-    "MAXIMUS_UPDATE_PUBLIC_KEY": "cHVibGljLWtleQ==",
 }
 FRAMEWORK = "Contents/Frameworks/Sparkle.framework/Versions/B"
 CONNECTION = b"$s14SemaforeClient12AgentSessionC"
@@ -35,19 +33,26 @@ me, args = Path(sys.argv[0]).name, sys.argv[1:]
 folder = Path(sys.argv[0]).parent
 reads = args[:1] == ["-i"] or me == "swift" or "--ed-key-file" in args
 said = sys.stdin.read() if reads else ""
-leaked = [k for k in os.environ if k.startswith("MAXIMUS_") and ("KEY" in k or "CERT" in k)]
+leaked = [k for k in os.environ if k.startswith("MAXIMUS_") and ("KEY" in k or "SIGNING" in k) and k != "MAXIMUS_RELEASE_KEYS_FILE"]
 with open(folder / "calls.jsonl", "a") as log:
-    print(json.dumps({"tool": me, "args": args, "stdin": said, "environment": leaked}), file=log)
+    print(json.dumps({"tool": me, "args": args, "stdin": said, "environment": leaked, "home": os.environ.get("HOME")}), file=log)
 if me in ("cargo", "rustup", "rustc"):
     sys.exit(1)
 if (folder / f"fail-{me}-{args[0] if args else ''}").exists():
     print("made-up failure", file=sys.stderr); sys.exit(1)
-if me == "security" and args[0] == "find-identity":
-    print('  1) ' + 'A' * 40 + ' "Developer ID Application: Example (TEAM123456)"\n     1 valid identities found')
+if me == "git":
+    if "status" in args: print((folder / "changes").read_text(), end="")
+    elif "fetch" in args: sys.exit(1 if (folder / "offline").exists() else 0)
+    elif "rev-parse" in args: print((folder / "commit").read_text())
+    elif "merge-base" in args: sys.exit(0 if (folder / "on-main").exists() else 1)
+elif me == "security" and args[0] == "find-identity":
+    print('  1) ' + (folder / "certificate").read_text() + ' "Made up" (CSSMERR_TP_NOT_TRUSTED)\n     1 identities found')
 elif me == "codesign" and "-r-" in args:
-    print('designated => ' + (folder / "requirement").read_text(), file=sys.stderr)
-elif me == "xcrun" and args[:2] == ["notarytool", "submit"]:
-    print(json.dumps({"id": "11111111-1111-1111-1111-111111111111", "status": (folder / "status").read_text()}))
+    print('designated => ' + (folder / "requirement").read_text())
+elif me == "codesign" and "-dvvv" in args:
+    print("CDHash=" + "ab" * 20, file=sys.stderr)
+elif me == "codesign" and "--library-constraint" in args:
+    shutil.copyfile(args[args.index("--library-constraint") + 1], folder / "libraries.plist")
 elif me == "swift":
     print((folder / "public").read_text())
 elif me == "hdiutil":
@@ -61,6 +66,7 @@ elif me == "generate_appcast":
 
 
 class ReleaseTest(unittest.TestCase):
+    # Runs on the Macs of people too. No test here may start a real tool that can reach a keychain, such as security or codesign.
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -68,13 +74,17 @@ class ReleaseTest(unittest.TestCase):
         self.tools, self.out, self.temporary = (self.folder / n for n in ("tools", "out", "tmp"))
         for folder in (self.tools, self.out, self.temporary):
             folder.mkdir()
-        for name in ("security", "codesign", "xcrun", "swift", "hdiutil", "generate_appcast", "sign_update", "spctl", "cargo", "rustup", "rustc"):
+        for name in ("security", "codesign", "xcrun", "swift", "hdiutil", "generate_appcast", "sign_update", "spctl", "cargo", "rustup", "rustc", "git"):
             (self.tools / name).write_text(STAND_IN)
             (self.tools / name).chmod(0o755)
-        (self.tools / "status").write_text("Accepted")
-        (self.tools / "public").write_text(NAMES["MAXIMUS_UPDATE_PUBLIC_KEY"])
-        (self.tools / "requirement").write_text(
-            'identifier "inc.semafore.maximus" and anchor apple generic and certificate leaf[subject.OU] = TEAM123456')
+        (self.tools / "certificate").write_text(CERTIFICATE)
+        (self.tools / "public").write_text(UPDATE_KEY)
+        (self.tools / "requirement").write_text(f'identifier "inc.semafore.maximus" and certificate leaf = H"{CERTIFICATE.lower()}"')
+        (self.tools / "changes").write_text("")
+        (self.tools / "commit").write_text(COMMIT)
+        (self.tools / "on-main").touch()
+        self.keys = self.folder / "ReleaseKeys.plist"
+        self.keys.write_bytes(plistlib.dumps({"CertificateSHA1": CERTIFICATE, "UpdatePublicKey": UPDATE_KEY}))
         self.app = self.out / "Maximus.app"
         # Small real programs, because the script looks at what kind of file each one is.
         for part in PARTS:
@@ -86,13 +96,14 @@ class ReleaseTest(unittest.TestCase):
         with open(self.app / PARTS[0], "ab") as program:
             program.write(b"\0" + CONNECTION + b"\0")
         info = plistlib.loads((MAC / "App/Info.plist").read_bytes())
-        info.update(CFBundleShortVersionString=VERSION, CFBundleVersion=VERSION)
+        info.update(CFBundleShortVersionString=VERSION, CFBundleVersion=VERSION, MaximusCommit=COMMIT)
         (self.app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
 
     def finish(self, secrets=(), command="finish", **more):
         environment = {
             "PATH": f"{self.tools}:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(self.folder), "TMPDIR": str(self.temporary),
-            "MAXIMUS_RELEASE_FOLDER": str(self.out), "MAXIMUS_SPARKLE_TOOLS": str(self.tools), **dict(secrets), **more,
+            "MAXIMUS_RELEASE_FOLDER": str(self.out), "MAXIMUS_SPARKLE_TOOLS": str(self.tools),
+            "MAXIMUS_RELEASE_KEYS_FILE": str(self.keys), **dict(secrets), **more,
         }
         done = subprocess.run(
             ["sh", str(MAC / "scripts/release.sh"), command], env=environment, stdin=subprocess.DEVNULL,
@@ -111,28 +122,24 @@ class ReleaseTest(unittest.TestCase):
     def info(self):
         return plistlib.loads((self.tools / "image/Maximus.app/Contents/Info.plist").read_bytes())
 
-    @property
-    def everything(self):
-        return {**SECRETS, **NAMES}
-
-    def test_without_keys_it_makes_an_unsigned_image_and_says_so(self):
+    def test_without_keys_it_makes_a_trial_copy_and_says_so(self):
         self.assertEqual(self.finish(), 0, self.said)
-        name = f"Maximus-{VERSION}-unsigned.dmg"
+        name = f"Maximus-{VERSION}-trial.dmg"
         self.assertEqual(self.results(), [name, f"{name}.sha256"])
-        self.assertIn("NOT SIGNED", self.said)
+        self.assertIn("TRIAL COPY", self.said)
         self.assertEqual({c["tool"] for c in self.calls()}, {"codesign", "hdiutil"})
         for call in self.calls("codesign"):
             if "--sign" in call["args"]:
                 self.assertEqual(call["args"][call["args"].index("--sign") + 1], "-")
         info = self.info()
         self.assertEqual(info["CFBundleIdentifier"], "inc.semafore.maximus.dev")
-        self.assertNotIn("SUFeedURL", info, "an unsigned copy never looks for updates")
+        self.assertNotIn("SUFeedURL", info, "a trial copy never looks for updates")
         self.assertTrue(os.path.islink(self.tools / "image/Applications"))
 
     def test_some_keys_are_not_enough(self):
-        for name in self.everything:
+        for name in SECRETS:
             with self.subTest(name):
-                self.assertNotEqual(self.finish({k: v for k, v in self.everything.items() if k != name}), 0)
+                self.assertNotEqual(self.finish({k: v for k, v in SECRETS.items() if k != name}), 0)
                 self.assertIn(name, self.said)
                 self.assertEqual(self.results(), [])
                 self.assertEqual(self.calls(), [])
@@ -141,40 +148,79 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotEqual(self.finish(MAXIMUS_REQUIRE_SIGNED="1"), 0)
         self.assertEqual(self.results(), [])
 
-    def test_signed_notarised_stapled_and_packed(self):
-        self.assertEqual(self.finish(self.everything), 0, self.said)
+    def test_a_release_needs_nothing_from_apple(self):
+        self.assertEqual(self.finish(SECRETS), 0, self.said)
+        self.assertEqual({c["tool"] for c in self.calls()}, {"git", "codesign", "security", "swift", "hdiutil", "generate_appcast"})
+        for file in [MAC / "scripts/release.sh", *(MAC / "scripts/release").iterdir(), MAC.parent / ".github/workflows/release.yml"]:
+            for word in ("notarytool", "stapler", "Developer ID", "MAXIMUS_NOTARY", "MAXIMUS_CERTIFICATE"):
+                self.assertNotIn(word, file.read_text(), file.name)
+
+    def test_signed_and_packed(self):
+        self.assertEqual(self.finish(SECRETS), 0, self.said)
         name = f"Maximus-{VERSION}.dmg"
-        self.assertEqual(self.results(), [name, f"{name}.sha256", "appcast.xml"])
+        self.assertEqual(self.results(), [name, f"{name}.sha256", "appcast.xml", "download.html"])
         subprocess.run(["shasum", "-a", "256", "-c", f"{name}.sha256"], cwd=self.out, check=True, capture_output=True)
         info = self.info()
         self.assertEqual(info["CFBundleIdentifier"], "inc.semafore.maximus")
-        self.assertEqual(info["SUPublicEDKey"], NAMES["MAXIMUS_UPDATE_PUBLIC_KEY"])
+        self.assertEqual(info["SUPublicEDKey"], UPDATE_KEY)
         self.assertTrue(info["SUFeedURL"].startswith("https://"))
         for key in ("SUVerifyUpdateBeforeExtraction", "SURequireSignedFeed", "SURequireFeedBundleIdentifier", "SUEnableAutomaticChecks"):
             self.assertIs(info[key], True, key)
-        for key in ("SUAllowsAutomaticUpdates", "SUAllowsPackageUpdates", "SUEnableSystemProfiling"):
+        for key in ("SUAllowsAutomaticUpdates", "SUAllowsPackageUpdates", "SUEnableSystemProfiling", "SUAllowsKeyRotationBeforeExtraction"):
             self.assertIs(info[key], False, key)
+        self.assertEqual(info["SUSignedFeedFailureExpirationInterval"], 0, "a list without our signature is never good, however often it comes")
+        self.assertEqual(info["MaximusCommit"], COMMIT, "everybody can see what it was made from")
 
-        signed = [c["args"] for c in self.calls("codesign") if "--sign" in c["args"]]
-        self.assertEqual(
-            [Path(a[-1]).name for a in signed], ["Autoupdate", "Updater.app", "Sparkle.framework", "Maximus.app", name],
-            "from the inside out")
-        for args in signed:
-            self.assertIn("--timestamp", args)
-            self.assertNotIn("--deep", args)
-            self.assertEqual("--entitlements" in args, args[-1].endswith("Maximus.app"))
-        for args in signed[:-1]:
-            self.assertEqual(args[args.index("--options") + 1], "runtime")
+    def test_from_the_inside_out_and_hardened(self):
+        """Without the hardened runtime, any program could put its code into Maximus and use its permissions."""
+        for secrets in ((), SECRETS):
+            with self.subTest(secrets=bool(secrets)):
+                (self.tools / "calls.jsonl").unlink(missing_ok=True)
+                self.assertEqual(self.finish(secrets), 0, self.said)
+                signed = [c["args"] for c in self.calls("codesign") if "--sign" in c["args"]]
+                self.assertEqual([Path(a[-1]).name for a in signed], ["Autoupdate", "Updater.app", "Sparkle.framework", "Maximus.app"])
+                for args in signed:
+                    self.assertNotIn("--deep", args)
+                    self.assertEqual(args[args.index("--options") + 1], "runtime")
+                    self.assertEqual("--entitlements" in args, args[-1].endswith("Maximus.app"))
+                    self.assertEqual("--library-constraint" in args, args[-1].endswith("Maximus.app"))
+                rule = plistlib.loads((self.tools / "libraries.plist").read_bytes())
+                self.assertEqual(rule, {"$or": {"validation-category": 1, "cdhash": {"$in": [b"\xab" * 20] * 2}}})
 
-        steps = [" ".join(c["args"][:2]) for c in self.calls("xcrun")]
-        self.assertEqual(steps, [
-            "notarytool store-credentials", "notarytool submit", "stapler staple", "stapler validate", "notarytool submit",
-            "stapler staple", "stapler validate",
-        ])
+    def test_the_keychains_of_this_mac_stay_as_they_are(self):
+        self.assertEqual(self.finish(SECRETS), 0, self.said)
+        for call in self.calls("security"):
+            self.assertTrue(Path(call["home"]).is_relative_to(self.temporary), "the list of keychains is in the home folder")
+
+    def test_instructions_are_in_the_image_and_on_the_page(self):
+        self.assertEqual(self.finish(SECRETS), 0, self.said)
+        name = f"Maximus-{VERSION}.dmg"
+        page = (self.out / "download.html").read_text()
+        sum = (self.out / f"{name}.sha256").read_text().split()[0]
+        self.assertIn(sum, page)
+        self.assertIn(f"/releases/download/v{VERSION}/{name}", page)
+        for text in (page, (self.tools / "image/Read me first.txt").read_text()):
+            for words in ("Open Anyway", "Apple has not checked", "support.apple.com/en-us/102445", "shasum -a 256"):
+                self.assertIn(words, text)
+            for never in ("xattr", "spctl", "master-disable", "quarantine", "sudo"):
+                self.assertNotIn(never, text)
+        self.assertNotRegex(page, r"<script|<link|src=|@import|url\(", "it loads nothing from anywhere")
+
+    def test_another_certificate_is_refused(self):
+        (self.tools / "certificate").write_text("B" * 40)
+        self.assertNotEqual(self.finish(SECRETS), 0)
+        self.assertIn("ReleaseKeys.plist", self.said)
+        self.assertEqual(self.results(), [])
+
+    def test_a_release_before_there_are_keys_says_what_to_do(self):
+        self.keys.write_bytes(plistlib.dumps({"CertificateSHA1": "", "UpdatePublicKey": ""}))
+        self.assertNotEqual(self.finish(SECRETS), 0)
+        self.assertIn("keys.sh make", self.said)
+        self.assertEqual({c["tool"] for c in self.calls()}, {"git"}, "before a key is used")
 
     def test_no_secret_is_ever_visible(self):
-        self.assertEqual(self.finish(self.everything), 0, self.said)
-        needles = [s for s in SECRETS.values()] + ["P12-SECRET-CERTIFICATE", "NOTARYSECRET", 'pass \\"word\\"']
+        self.assertEqual(self.finish(SECRETS), 0, self.said)
+        needles = [s for s in SECRETS.values()] + ["P12-SECRET-CERTIFICATE", 'pass \\"word\\"']
         for call in self.calls():
             words = " ".join(call["args"])
             for needle in needles:
@@ -188,9 +234,34 @@ class ReleaseTest(unittest.TestCase):
         """Building runs code from others. The stand-in for cargo fails at once, so nothing is really built."""
         for command in ("build", "all"):
             with self.subTest(command):
-                self.assertNotEqual(self.finish(self.everything, command=command), 0)
+                self.assertNotEqual(self.finish(SECRETS, command=command), 0)
+                self.assertIn("Put them away", self.said)
+                self.assertEqual(self.calls(), [])
+                self.assertNotEqual(self.finish(command=command), 0)
                 self.assertTrue([c for c in self.calls() if c["tool"] in ("cargo", "rustup", "rustc")], self.said)
-                self.assertEqual([c for c in self.calls() if c["environment"]], [])
+                (self.tools / "calls.jsonl").unlink()
+
+    def test_only_a_clean_commit_of_main_becomes_a_release(self):
+        def dirty(): (self.tools / "changes").write_text(" M mac/App/Info.plist\n")
+        def elsewhere(): (self.tools / "on-main").unlink()
+        def older(): (self.tools / "commit").write_text("d" * 40)
+        def offline(): (self.tools / "offline").touch()
+        for spoil, words in ((dirty, "not in a commit"), (elsewhere, "is not on the branch main"), (older, "built from " + COMMIT), (offline, "GitHub does not say")):
+            with self.subTest(words):
+                self.setUp()
+                spoil()
+                self.assertNotEqual(self.finish(SECRETS), 0)
+                self.assertIn(words, self.said)
+                self.assertEqual(self.results(), [])
+                self.assertEqual({c["tool"] for c in self.calls()}, {"git"}, "before a key is used")
+                self.assertEqual(self.finish(), 0, "a trial copy may have changes: " + self.said)
+
+    def test_a_build_with_changes_says_so_and_never_becomes_a_release(self):
+        info = plistlib.loads((self.app / "Contents/Info.plist").read_bytes())
+        del info["MaximusCommit"]
+        (self.app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+        self.assertNotEqual(self.finish(SECRETS), 0)
+        self.assertIn("built from changes that are in no commit", self.said)
 
     def test_everybody_on_the_mac_can_open_it(self):
         (self.app / "Contents/MacOS/Maximus").chmod(0o700)
@@ -203,7 +274,7 @@ class ReleaseTest(unittest.TestCase):
         info = plistlib.loads((self.app / "Contents/Info.plist").read_bytes())
         info.update(SUDefaultsDomain="com.example", LSEnvironment={"DYLD_INSERT_LIBRARIES": "x"})
         (self.app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
-        self.assertEqual(self.finish(self.everything), 0, self.said)
+        self.assertEqual(self.finish(SECRETS), 0, self.said)
         self.assertNotIn("SUDefaultsDomain", self.info())
         self.assertNotIn("LSEnvironment", self.info())
         self.assertEqual(self.info()["CFBundleVersion"], VERSION)
@@ -224,27 +295,26 @@ class ReleaseTest(unittest.TestCase):
                 self.assertIn("MAXIMUS_SIGN_IN_ADDRESS must be like", self.said)
                 self.assertEqual(self.results(), [])
 
-    def test_a_signed_release_never_signs_in_without_encryption(self):
-        self.assertNotEqual(self.finish(self.everything, MAXIMUS_SIGN_IN_ADDRESS="http://127.0.0.1:8770"), 0)
-        self.assertIn("encrypted", self.said)
-        self.assertEqual(self.results(), [])
+    def test_a_forgotten_sign_in_address_never_gets_into_a_release(self):
+        for left in ("http://127.0.0.1:8770", "https://sign-in.example.com"):
+            with self.subTest(left):
+                self.assertNotEqual(self.finish(SECRETS, MAXIMUS_SIGN_IN_ADDRESS=left), 0)
+                self.assertIn(f"MAXIMUS_SIGN_IN_ADDRESS is set to {left}", self.said)
+                self.assertEqual(self.results(), [])
+                self.assertEqual(self.calls(), [], "before a key is used")
+        self.assertEqual(self.finish(SECRETS), 0, self.said)
+        self.assertIn("offers no hosted Maximus", self.said)
 
     def test_the_temporary_keychain_goes_away_after_a_failure_too(self):
-        (self.tools / "fail-xcrun-stapler").touch()
-        self.assertNotEqual(self.finish(self.everything), 0)
+        (self.tools / "requirement").write_text('cdhash H"0000"')
+        self.assertNotEqual(self.finish(SECRETS), 0)
         self.assertTrue([c for c in self.calls("security") if "delete-keychain" in " ".join(c["args"])])
         self.assertEqual(list(self.temporary.iterdir()), [])
         self.assertEqual(self.results(), [])
 
-    def test_what_apple_turns_down_is_not_packed(self):
-        (self.tools / "status").write_text("Invalid")
-        self.assertNotEqual(self.finish(self.everything), 0)
-        self.assertEqual(self.results(), [])
-        self.assertTrue([c for c in self.calls("xcrun") if c["args"][:2] == ["notarytool", "log"]])
-
     def test_a_signature_that_would_lose_the_permissions_is_refused(self):
         (self.tools / "requirement").write_text('cdhash H"0000"')
-        self.assertNotEqual(self.finish(self.everything), 0)
+        self.assertNotEqual(self.finish(SECRETS), 0)
         self.assertIn("permissions", self.said)
         self.assertEqual(self.results(), [])
 
@@ -253,25 +323,25 @@ class ReleaseTest(unittest.TestCase):
 
     def test_a_release_without_a_connection_is_refused(self):
         self.without_connection()
-        self.assertNotEqual(self.finish(self.everything), 0)
+        self.assertNotEqual(self.finish(SECRETS), 0)
         self.assertIn("built without a connection to a server", self.said)
         self.assertIn("MAXIMUS_CLIENT", self.said, "it says what to do")
         self.assertEqual(self.results(), [])
-        self.assertEqual(self.calls(), [], "before a key is used")
+        self.assertEqual({c["tool"] for c in self.calls()}, {"git"}, "before a key is used")
 
-    def test_an_unsigned_image_without_a_connection_says_so(self):
+    def test_a_trial_copy_without_a_connection_says_so(self):
         self.without_connection()
         self.assertEqual(self.finish(), 0, self.said)
         self.assertIn("cannot connect to a server", self.said)
 
-    def test_an_unsigned_image_with_a_connection_does_not_warn(self):
+    def test_a_trial_copy_with_a_connection_does_not_warn(self):
         self.assertEqual(self.finish(), 0, self.said)
         self.assertNotIn("cannot connect to a server", self.said)
 
     def test_two_update_keys_that_do_not_belong_together_are_refused(self):
         (self.tools / "public").write_text("YW5vdGhlcg==")
-        self.assertNotEqual(self.finish(self.everything), 0)
-        self.assertIn("MAXIMUS_UPDATE_PUBLIC_KEY", self.said)
+        self.assertNotEqual(self.finish(SECRETS), 0)
+        self.assertIn("MAXIMUS_UPDATE_KEY does not belong", self.said)
         self.assertEqual(self.results(), [])
 
     def test_a_library_in_a_file_of_its_own_is_refused(self):
@@ -279,13 +349,13 @@ class ReleaseTest(unittest.TestCase):
         place = self.app / "Contents/Frameworks/SemaforeClient.framework/Versions/A/SemaforeClient"
         place.parent.mkdir(parents=True)
         shutil.copyfile("/usr/bin/true", place)
-        self.assertNotEqual(self.finish(self.everything), 0)
+        self.assertNotEqual(self.finish(SECRETS), 0)
         self.assertIn("SemaforeClient.framework", self.said)
         self.assertEqual(self.results(), [])
 
     def test_a_program_that_does_not_belong_there_is_refused(self):
         shutil.copyfile("/usr/bin/true", self.app / "Contents/Resources-extra")
-        self.assertNotEqual(self.finish(self.everything), 0)
+        self.assertNotEqual(self.finish(SECRETS), 0)
         self.assertIn("Resources-extra", self.said)
         self.assertEqual(self.results(), [])
 
@@ -293,7 +363,7 @@ class ReleaseTest(unittest.TestCase):
         for name in ("Contents/MacOS/Maximus:extra", "Contents/MacOS/a\nb"):
             with self.subTest(name):
                 shutil.copyfile("/usr/bin/true", self.app / name)
-                self.assertNotEqual(self.finish(self.everything), 0)
+                self.assertNotEqual(self.finish(SECRETS), 0)
                 self.assertEqual(self.results(), [])
                 (self.app / name).unlink()
 
@@ -304,13 +374,16 @@ class ReleaseTest(unittest.TestCase):
 
 
 class FilesTest(unittest.TestCase):
+    # Runs on the Macs of people too. No test here may start a real tool that can reach a keychain, such as security or codesign.
     def test_there_is_one_version(self):
         self.assertRegex(VERSION, r"^\d+\.\d+\.\d+$")
         self.assertEqual(plistlib.loads((MAC / "App/Info.plist").read_bytes())["CFBundleVersion"], "0", "filled in by the build")
 
     def test_the_app_asks_for_the_microphone_only(self):
         entitlements = plistlib.loads((MAC / "App/Maximus.entitlements").read_bytes())
-        self.assertEqual(entitlements, {"com.apple.security.device.audio-input": True})
+        # The second one gives the app nothing. A stricter rule takes its place, see sign.sh.
+        self.assertEqual(entitlements, {
+            "com.apple.security.device.audio-input": True, "com.apple.security.cs.disable-library-validation": True})
 
     def test_the_public_key_belongs_to_the_private_one(self):
         # The first example of RFC 8032, so no real key.

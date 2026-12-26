@@ -21,12 +21,12 @@ public enum Destination: Codable, Sendable, Hashable {
 
 public enum ActionSpeed: String, Codable, Sendable, CaseIterable {
     case deliberate, balanced, fast
-    /// How long the cursor takes to reach a control.
+    /// How long the cursor takes to reach a control. Every click waits for it.
     public var travelMs: UInt64 {
         switch self {
-        case .deliberate: 700
-        case .balanced: 280
-        case .fast: 90
+        case .deliberate: 400
+        case .balanced: 90
+        case .fast: 0
         }
     }
 }
@@ -87,13 +87,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var textSize = TextSize.standard
     /// Bundle identifiers whose windows are removed from every picture.
     public var hiddenApps: [String] = []
-    public var resumeAfterMs = 1500
-    public var editWaitMs = 400
     public var requestWaitMs = 10_000
     public var requestIdleMs = 60_000
     public var finishedSetup = false
-    /// The real screen, microphone and input. Off until the person turns it on in Settings.
-    public var useThisComputer = false
+    /// Whether Maximus listens as soon as it runs. Whoever never pressed the button gets this, also after an update.
+    public var microphoneOn = true
 
     /// Whether Maximus sees the screen for as long as it is open, and not only during a request. Only `isLive` counts.
     public var liveScreen = false
@@ -104,6 +102,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// How long the hosted Maximus stays connected after its last use. No view offers it.
     public var stayConnectedMs = 300_000
 
+    /// How long after the person's last move or key in another app work goes on. Not saved, or an old file would bring back an old value.
+    static let resumeAfterMs = 750
+    /// How long typing that came from an unfinished sentence waits for the rest of it. Never felt, because the person still speaks.
+    static let editWaitMs = 400
+
     public init() {}
 
     /// The live view, as the contract allows it: chosen by the person, and not before the end of setup.
@@ -112,9 +115,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
     /// What the core needs to know.
     public var core: JSONValue {
         [
-            "resume_after_ms": .number(Double(resumeAfterMs)), "edit_wait_ms": .number(Double(editWaitMs)),
+            "resume_after_ms": .number(Double(Self.resumeAfterMs)), "edit_wait_ms": .number(Double(Self.editWaitMs)),
             "request_wait_ms": .number(Double(requestWaitMs)), "request_idle_ms": .number(Double(requestIdleMs)),
             "view": .string((isLive ? Sending.View.live : .request).rawValue),
+            "instructions": .string(Instructions.usable(instructions)),
         ]
     }
 
@@ -134,12 +138,10 @@ public struct AppSettings: Codable, Sendable, Equatable {
         corner = read(.corner, base.corner)
         textSize = read(.textSize, base.textSize)
         hiddenApps = read(.hiddenApps, base.hiddenApps)
-        resumeAfterMs = read(.resumeAfterMs, base.resumeAfterMs)
-        editWaitMs = read(.editWaitMs, base.editWaitMs)
         requestWaitMs = read(.requestWaitMs, base.requestWaitMs)
         requestIdleMs = read(.requestIdleMs, base.requestIdleMs)
         finishedSetup = read(.finishedSetup, base.finishedSetup)
-        useThisComputer = read(.useThisComputer, base.useThisComputer)
+        microphoneOn = read(.microphoneOn, base.microphoneOn)
         liveScreen = read(.liveScreen, base.liveScreen)
         askedLiveScreen = read(.askedLiveScreen, base.askedLiveScreen)
         screenPaused = read(.screenPaused, base.screenPaused)

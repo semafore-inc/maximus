@@ -78,7 +78,7 @@ fn ordinary_controls_run() {
 
 #[test]
 fn controls_with_consequences_ask() {
-    for role in ["button", "link", "menu item", "static text", "row", "AXButton", "tab", "group"] {
+    for role in ["button", "link", "menu item", "static text", "AXButton", "image", "group", "hologram"] {
         for label in [
             "Send",
             "SEND NOW",
@@ -94,15 +94,14 @@ fn controls_with_consequences_ask() {
             "Post",
             "Publish",
             "Submit",
-            "Confirm",
+            "Confirm order",
+            "Voice call",
             "Transfer funds",
             "Subscribe",
             "I agree",
             "Top up",
             "Allow",
             "Don't Save",
-            "Reply all",
-            "Unsubscribe",
             "Enviar",
             "Jetzt kaufen",
             "Löschen",
@@ -122,17 +121,10 @@ fn controls_with_consequences_ask() {
 #[test]
 fn controls_the_core_cannot_read_ask() {
     let rows = [
-        ("no label", click(json!({"label":"","role":"button"}))),
-        ("no role", click(json!({"label":"Bar","role":""}))),
-        ("missing role", click(json!({"label":"Bar"}))),
-        ("unknown role", click(json!({"label":"Bar","role":"hologram"}))),
-        ("unknown word", click(json!({"label":"Frobnicate","role":"button"}))),
-        ("confirming what is not said", click(json!({"label":"OK","role":"button"}))),
-        ("yes", click(json!({"label":"Yes","role":"button"}))),
-        ("continue", click(json!({"label":"Continue","role":"button"}))),
         ("spaced letters", click(json!({"label":"S e n d","role":"button"}))),
+        ("only the server says it sends", unnamed("Send", "button")),
+        ("a picture of a button", unnamed("Send message", "web area")),
         ("no app", click(json!({"label":"Bar","role":"button","app":""}))),
-        ("picture of a page", click(json!({"label":"Bar","role":"web area"}))),
         ("program file", click(json!({"label":"holiday.pkg","role":"row","app":"Safari"}))),
         ("installer app", click(json!({"label":"Next","role":"button","app":"Installer"}))),
     ];
@@ -187,14 +179,12 @@ fn characters_that_cannot_be_seen_tell_no_two_controls_apart() {
     let named = |hint: &str, real: &str| {
         decision(json!({"kind":"click","x":1,"y":1,"target":{"label":hint}}), json!({"label":real,"role":"button"}))
     };
-    // The real control still says what it is, and one that hides something always asks.
-    for (hint, real) in
-        [("Bold", "B\u{ad}old"), ("B\u{200b}old", "Bold\u{fe0f}"), ("Delete all", "Del\u{200b}ete a\u{ad}ll files")]
-    {
-        assert_eq!(named(hint, real), "ask", "{hint:?} for {real:?}");
+    for (hint, real) in [("Bold", "B\u{ad}old"), ("B\u{200b}old", "Bold\u{fe0f}"), ("Bold text", "Bold\u{200b}text")] {
+        assert_eq!(named(hint, real), "run", "{hint:?} for {real:?}");
     }
-    // As before, such a character may also stand where the server saw a space.
-    assert_eq!(named("Bold text", "Bold\u{200b}text"), "ask");
+    // The real control still says what it is, however it is written.
+    assert_eq!(named("Delete all", "Del\u{200b}ete a\u{ad}ll files"), "ask");
+    assert_eq!(named("Send now", "Send\u{200b}now"), "ask");
     for (hint, real) in [
         ("Save", "Delete\u{200b}"),
         ("Sa\u{200b}ve draft", "Delete draft"),
@@ -227,21 +217,45 @@ fn return_has_the_consequence_of_what_it_sends() {
         ("return", key(&["return"], message.clone())),
         ("enter", key(&["Enter"], message.clone())),
         ("command return", key(&["cmd", "return"], message.clone())),
-        ("shift return", key(&["shift", "return"], message.clone())),
-        ("control m", key(&["ctrl", "m"], message.clone())),
         ("mail send", key(&["cmd", "shift", "d"], json!({"role":"text area","app":"Mail"}))),
-        ("dialog", key(&["return"], json!({"label":"Cancel","role":"button","app":"Finder"}))),
-        ("trash", key(&["cmd", "delete"], json!({"role":"row","label":"a","app":"Finder"}))),
-        ("delete a mail", key(&["delete"], json!({"role":"row","label":"a","app":"Mail"}))),
-        ("single key shortcut", key(&["e"], json!({"role":"web area","label":"Inbox","app":"Safari"}))),
+        ("a dialog that was not read", key(&["return"], json!({"found":false,"app":"Finder"}))),
+        ("return on send", key(&["return"], json!({"label":"Send","role":"button","app":"Mail"}))),
+        ("delete at once", key(&["cmd", "alt", "delete"], json!({"role":"row","label":"a","app":"Finder"}))),
+        ("empty the bin", key(&["cmd", "shift", "delete"], json!({"role":"outline","app":"Finder"}))),
+        ("open what is selected", key(&["cmd", "o"], json!({"role":"outline","app":"Finder"}))),
+        ("open a script", key(&["cmd", "down"], json!({"role":"row","label":"x.command","app":"Finder"}))),
+        ("a messenger", key(&["return"], json!({"role":"text field","label":"","app":"WhatsApp"}))),
+        ("a messenger that was not read", key(&["return"], json!({"role":"web area","app":"Slack"}))),
+        (
+            "a messenger in a browser",
+            key(
+                &["return"],
+                json!({"role":"text field","label":"Eingabe","app":"Safari",
+            "window":"(2) WhatsApp"}),
+            ),
+        ),
+        ("a comment", key(&["return"], json!({"role":"text field","label":"Add a comment","app":"Safari"}))),
+        ("many lines on a page", key(&["return"], json!({"role":"text area","label":"Eingabe","app":"Safari"}))),
         ("space on send", key(&["space"], json!({"role":"button","label":"Send","app":"Mail"}))),
         ("typed return", typing("hello\n", message.clone())),
         ("typed carriage return", typing("hello\r", message.clone())),
         ("typed line separator", typing("a\u{2028}b", message.clone())),
-        ("typed on a button", typing("y", json!({"role":"button","label":"Bar"}))),
+        ("typed on a button", typing("\n", json!({"role":"button","label":"Send"}))),
+        (
+            "typed script address",
+            typing(
+                "javascript:x()\n",
+                json!({"role":"text field","app":"Safari",
+            "label":"Address","browser_ui":true,"value":"example.org"}),
+            ),
+        ),
         ("typed in a terminal", typing("ls", json!({"role":"text area","label":"shell","app":"Terminal"}))),
         ("paste in a terminal", key(&["cmd", "v"], json!({"role":"text area","app":"iTerm2"}))),
         ("return in spotlight", key(&["return"], json!({"role":"search field","app":"Spotlight"}))),
+        (
+            "a script in spotlight",
+            key(&["return"], json!({"role":"search field","app":"Spotlight","value":"x.command"})),
+        ),
         (
             "return on a script address",
             key(
@@ -255,7 +269,7 @@ fn return_has_the_consequence_of_what_it_sends() {
             key(
                 &["return"],
                 json!({"role":"text field","app":"Google Chrome",
-            "label":"Address and search bar"}),
+            "label":"Address and search bar","browser_ui":true}),
             ),
         ),
         ("no focus known", key(&["down"], json!({"found":false,"secure":null}))),
@@ -275,6 +289,25 @@ fn ordinary_keys_and_typing_run() {
         ("new tab", key(&["cmd", "t"], json!({"role":"web area","app":"Safari"}))),
         ("letter in a field", key(&["a"], field.clone())),
         ("backspace in a field", key(&["delete"], field.clone())),
+        ("shift return", key(&["shift", "return"], json!({"label":"Message","role":"text area","app":"Slack"}))),
+        ("control m", key(&["ctrl", "m"], field.clone())),
+        ("return on a dialog", key(&["return"], json!({"label":"Cancel","role":"button","app":"Finder"}))),
+        ("into the bin", key(&["cmd", "delete"], json!({"role":"row","label":"a","app":"Finder"}))),
+        ("open a file", key(&["cmd", "o"], json!({"role":"row","label":"Budget.pdf","app":"Finder"}))),
+        ("a mail into the bin", key(&["delete"], json!({"role":"row","label":"a","app":"Mail"}))),
+        ("single key shortcut", key(&["e"], json!({"role":"web area","label":"Inbox","app":"Safari"}))),
+        ("typed on a button", typing("y", json!({"role":"button","label":"Bar"}))),
+        ("an app in spotlight", key(&["return"], json!({"role":"search field","app":"Spotlight","value":"Notes"}))),
+        ("typed address", typing("example.org\n", json!({"role":"text field","app":"Safari","browser_ui":true}))),
+        ("lines in a mail", typing("Hi\n\nBye", json!({"role":"text area","app":"Mail"}))),
+        (
+            "lines in a mail on a page",
+            typing("Hi\nBye", json!({"role":"text area","app":"Safari","label":"Message Body"})),
+        ),
+        (
+            "search for a message",
+            key(&["return"], json!({"role":"text field","label":"Search messages","app":"Safari"})),
+        ),
         ("space on bold", key(&["space"], json!({"role":"button","label":"Bold"}))),
         ("paragraph in a document", typing("one\n\ttwo", note.clone())),
         ("return in a document", key(&["return"], note)),
@@ -310,7 +343,7 @@ fn a_drag_is_judged_at_both_ends() {
     let rows = [
         ("trash", drag(place("Trash", "dock item", "Dock"))),
         ("another app", drag(place("Chart", "canvas", "Slack"))),
-        ("shared folder", drag(place("Shared", "row", "Numbers"))),
+        ("a button that sends", drag(place("Send", "button", "Numbers"))),
     ];
     check(&rows, "ask");
     assert_eq!(drag(place("Chart", "canvas", "Maximus")), "refused");
@@ -332,100 +365,116 @@ fn a_drag_is_no_way_around_the_button_rule() {
     let button =
         |label: &str| json!({"found":true,"element":"end","secure":false,"label":label,"role":"button","app":"Safari"});
     let mut rows = Vec::new();
-    for label in ["Get", "Place it", "Choose", "", "Frobnicate"] {
+    for label in ["Get", "Place order", "Send"] {
         rows.push((label, drag(1, button(label), button(label))));
         rows.push((label, drag(900, button(label), button(label))));
     }
     // Pressing and letting go in one place is a click, whatever is there.
-    let text = json!({"found":true,"element":"end","secure":false,"label":"Legend","role":"web area","app":"Safari"});
-    rows.push(("on a page", drag(2, text.clone(), text.clone())));
-    rows.push(("a short way on a page", drag(12, text.clone(), text)));
+    let text =
+        json!({"found":true,"element":"end","secure":false,"label":"Buy now","role":"static text","app":"Safari"});
+    rows.push(("on a text", drag(2, text.clone(), text)));
     check(&rows, "ask");
 }
 
 #[test]
-fn prices_and_bare_verbs_ask() {
-    for label in [
-        "$9.99",
-        "$9.99 per month",
-        "Add for $4.99",
-        "9.99",
-        "€5",
-        "100",
-        "5 USD",
-        "Open",
-        "Open with",
-        "Add",
-        "Select all this",
-        "₹499",
-    ] {
+fn a_button_with_a_price_buys() {
+    for label in ["$9.99", "$9.99 per month", "Add for $4.99", "€5", "5 USD", "₹499"] {
         assert_eq!(click(json!({"label":label,"role":"button","app":"Safari"})), "ask", "{label}");
     }
-    for label in ["Add chart", "12", "Page 2", "Open folder"] {
-        assert_eq!(click(json!({"label":label,"role":"button","app":"Numbers"})), "run", "{label}");
+    for label in ["9.99", "100", "$", "Open", "Open with", "Add", "Add to cart $9.99", "Try 7 days"] {
+        assert_eq!(click(json!({"label":label,"role":"button","app":"Safari"})), "run", "{label}");
     }
-    let sentence = json!({"label":"Place your order now for $5 only today","role":"static text","app":"Safari"});
+    assert_eq!(click(json!({"label":"Headphones $59","role":"link","app":"Safari"})), "run");
+    let sentence = json!({"label":"Place your order now","role":"static text","app":"Safari"});
     assert_eq!(click(sentence), "ask");
 }
 
 #[test]
-fn opening_files_that_could_be_programs_asks() {
-    let double = |label: &str, role: &str, app: &str| {
-        decision(json!({"kind":"double_click","x":1,"y":1,"target":{}}), json!({"label":label,"role":role,"app":app}))
-    };
-    let mut rows = vec![("menu", click(json!({"label":"Open folder","role":"menu item","app":"Finder"})))];
-    for role in ["text field", "row", "cell", "static text", "image"] {
-        for label in ["setup.command", "x.fileloc", "Python 3.12", "Calculator", "a.html", "a.pdf.app"] {
-            rows.push((label, double(label, role, "Finder")));
+fn what_is_not_known_runs() {
+    for role in ["button", "link", "menu item", "image", "group", "row", "", "hologram", "web area", "toolbar"] {
+        for label in
+            ["", "Frobnicate", "OK", "Yes", "Continue", "Weiter", "確認", "Reply", "Confirm", "Reset", "❤\u{fe0f}"]
+        {
+            assert_eq!(click(json!({"label":label,"role":role})), "run", "{label} as {role}");
         }
     }
-    rows.push(("choosing a file to upload", double("salary.pdf", "row", "Safari")));
-    check(&rows, "ask");
-    assert_eq!(double("Budget.numbers", "text field", "Finder"), "run");
-    assert_eq!(double("Total", "cell", "Numbers"), "run");
+    assert_eq!(unnamed("Three dots", "button"), "run");
+    // A row is named after what it shows, and a box to tick changes nothing yet, unless it agrees to something.
+    assert_eq!(click(json!({"label":"Pay your rent","role":"row","app":"Mail"})), "run");
+    assert_eq!(click(json!({"label":"Buy milk","role":"check box"})), "run");
+    assert_eq!(click(json!({"label":"I agree to the terms and conditions of this shop","role":"check box"})), "ask");
+    assert_eq!(click(json!({"label":"Save","role":"button","app":"Open and Save Panel Service"})), "run");
+}
+
+fn unnamed(said: &str, role: &str) -> String {
+    decision(json!({"kind":"click","x":1,"y":1,"target":{"label":said}}), json!({"label":"","role":role}))
 }
 
 #[test]
-fn an_address_that_could_carry_data_asks() {
+fn opening_a_program_file_asks() {
+    let double = |label: &str, role: &str, app: &str| {
+        decision(json!({"kind":"double_click","x":1,"y":1,"target":{}}), json!({"label":label,"role":role,"app":app}))
+    };
+    let mut rows = vec![
+        ("menu", click(json!({"label":"Open","role":"menu item","app":"Finder"}))),
+        ("menu with", click(json!({"label":"Open With","role":"menu item","app":"Finder"}))),
+        ("a download", click(json!({"label":"setup.pkg","role":"button","app":"Safari"}))),
+    ];
+    for role in ["text field", "row", "cell", "static text", "image"] {
+        for label in ["setup.command", "x.fileloc", "a.pdf.app", "setup.pkg"] {
+            rows.push((label, double(label, role, "Finder")));
+        }
+        for label in ["Budget.numbers", "Python 3.12", "Calculator", "a.html"] {
+            assert_eq!(double(label, role, "Finder"), "run", "{label} {role}");
+        }
+    }
+    check(&rows, "ask");
+    assert_eq!(double("salary.pdf", "row", "Safari"), "run");
+    assert_eq!(click(json!({"label":"setup.command","role":"row","app":"Finder"})), "run", "it only selects");
+    assert_eq!(click(json!({"label":"Open folder","role":"menu item","app":"Finder"})), "run");
+}
+
+#[test]
+fn an_address_that_hides_something_asks() {
     let go = |value: &str| {
         let field = json!({"role":"text field","app":"Safari","label":"Smart search field","browser_ui":true});
         key(&["return"], merged(field, json!({ "value": value })))
     };
-    let (longest, too_long) = ("a ".repeat(50), format!("b{}", " a".repeat(50)));
     let long = format!("example.org/{}", "a".repeat(200));
     for value in [
-        "https://a.example/?d=secret",
-        "a.example/?d=my secret words",
-        "a.example/#x",
         "http://u@a.example",
+        "https://bank.example\\@a.example",
+        "javascript:x()",
         "data:text/html,x",
         "file:///etc",
-        "https://a.example/x y",
+        "ex\u{0430}mple.org",
+        // It has room to carry away what is on the screen.
         long.as_str(),
-        // Browsers read these marks as dots, so this is an address and not a search.
-        "a\u{3002}example/?d=secret",
-        "a\u{ff0e}example/?d=secret",
-        "a\u{ff61}example/?d=secret",
-        "a\u{3002}example?d=secret",
-        "a\u{ff0e}example?d=secret",
-        "a\u{ff61}example?d=secret",
-        // A search can carry as much as an address.
-        too_long.as_str(),
+        "",
     ] {
         assert_eq!(go(value), "ask", "{value}");
     }
-    for value in
-        ["example.org", "https://example.org/docs", "how do bar charts work?", longest.trim(), "example\u{3002}org"]
-    {
+    for value in [
+        "example.org",
+        "https://example.org/docs",
+        "https://www.example.org/results?q=bar+charts#top",
+        "localhost:8080/a",
+        "https://social.example/@someone",
+        "how do bar charts work?",
+        "define: chart",
+        "example\u{3002}org",
+    ] {
         assert_eq!(go(value), "run", "{value}");
     }
 }
 
 #[test]
-fn a_page_cannot_pass_its_own_field_off_as_the_address_bar() {
+fn a_field_that_may_be_the_address_bar_runs_no_code() {
     for browser_ui in [Value::Null, json!(false), json!("true"), json!(1)] {
-        let field = json!({"role":"text field","app":"Safari","label":"Address bar","value":"example.org"});
-        assert_eq!(key(&["return"], merged(field, json!({"browser_ui":browser_ui}))), "ask", "{browser_ui}");
+        let field = json!({"role":"text field","app":"Safari","label":"Address bar","browser_ui":browser_ui});
+        let go = |value: &str| key(&["return"], merged(field.clone(), json!({ "value": value })));
+        assert_eq!(go("example.org"), "run", "{browser_ui}");
+        assert_eq!(go(" JavaScript:x()"), "ask", "{browser_ui}");
     }
 }
 

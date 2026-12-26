@@ -4,8 +4,8 @@ import Sparkle
 
 /// Looks for new versions and installs them, with Sparkle. The person presses a button for every update.
 ///
-/// Sparkle checks our own signature on the list of versions and on the download, and Apple's on the app, before it changes
-/// anything. This class only decides when. A copy that was not signed by us has no key for that, so it never looks.
+/// Sparkle checks our own signature on the list of versions and on the download before it changes anything. It needs
+/// nothing from Apple for that. This class only decides when. A copy without our signature never looks.
 @MainActor public final class Updates: NSObject {
     public static let page = URL(string: "https://github.com/semafore-inc/maximus/releases")
 
@@ -13,9 +13,19 @@ import Sparkle
     private var controller: SPUStandardUpdaterController?
     private var hasStarted = false
     private var activation: (any NSObjectProtocol)?
+    private let clock: any SessionClock
+    private let giveSignIns: @MainActor () -> Void
+    /// When Sparkle said that it is about to end this version and start the next one.
+    private var relaunchMs: UInt64?
+    private static let relaunchTakesMs: UInt64 = 30_000
 
-    /// `doing` is asked again whenever it matters.
-    public init(bundle: Bundle = .main, clock: any SessionClock = SystemClock(), doing: @escaping () -> Doing) {
+    /// - Parameters:
+    ///   - giveSignIns: `Updates.giveSignIns` in the app. It has no default, so that no test reaches the Keychain by accident.
+    ///   - doing: asked again whenever it matters.
+    public init(
+        bundle: Bundle = .main, clock: any SessionClock = SystemClock(), giveSignIns: @escaping @MainActor () -> Void, doing: @escaping () -> Doing
+    ) {
+        (self.clock, self.giveSignIns) = (clock, giveSignIns)
         timing = UpdateTiming(clock: clock, doing: doing)
         super.init()
         guard Self.isPossible(bundle.infoDictionary ?? [:]) else { return }
@@ -47,10 +57,25 @@ import Sparkle
         controller.checkForUpdates(nil)
     }
 
+    /// Before anything reads a saved sign-in: takes the ones that the version before this one left.
+    public static func takeSignIns() { Handover.ofApp.take() }
+    /// Moves the saved sign-ins out of the person's Keychain, for the version that starts next.
+    public static func giveSignIns() { Handover.ofApp.give() }
+
+    /// Last of all, when the app quits. The sign-ins move only if the next version starts at once: nobody could open the small
+    /// keychain some minutes later. So if the update stopped, and the person quits long after that, they stay.
+    public func quit() {
+        guard let relaunchMs, clock.nowMs - relaunchMs < Self.relaunchTakesMs else { return }
+        giveSignIns()
+    }
+
+    func willRelaunch() { relaunchMs = clock.nowMs }
+    func updateStopped() { relaunchMs = nil }
+
     private func explain() {
         let alert = NSAlert()
         alert.messageText = "This copy does not update itself"
-        alert.informativeText = "It was built for trying out and has no signature. You find the released versions on the project's page."
+        alert.informativeText = "It was built for trying out. You find the released versions on the project's page."
         alert.addButton(withTitle: "Open the page")
         alert.addButton(withTitle: "Close")
         if alert.runModal() == .alertFirstButtonReturn, let page = Self.page { NSWorkspace.shared.open(page) }
@@ -78,6 +103,9 @@ import Sparkle
 }
 
 extension Updates: SPUUpdaterDelegate {
+    public func updaterWillRelaunchApplication(_ updater: SPUUpdater) { willRelaunch() }
+    public func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) { updateStopped() }
+
     public func updater(
         _ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
         untilInvokingBlock installHandler: @escaping () -> Void

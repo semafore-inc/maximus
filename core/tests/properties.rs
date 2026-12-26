@@ -13,8 +13,8 @@ use proptest::prelude::*;
 use serde_json::{Value, json};
 
 /// Controls that matter, controls that are harmless, and ones that must never be touched.
-const MATTERS: [&str; 6] = ["Send", "Buy now", "Delete", "Löschen", "Frobnicate", ""];
-const HARMLESS: [&str; 3] = ["Bar", "Bold", "Next page"];
+const MATTERS: [&str; 4] = ["Send", "Buy now", "Delete", "Löschen"];
+const HARMLESS: [&str; 5] = ["Bar", "Bold", "Next page", "Frobnicate", ""];
 
 /// Mostly the same task, and now and then another one.
 const NAMES: [&str; 12] = ["t", "t", "t", "t", "t", "t", "t", "t", "t", "t", "u", "w"];
@@ -192,7 +192,7 @@ impl Witness {
                     prop_assert!(self.asks.may_run(&id) && self.asks.speaking.is_none(), "{} was asked about", id);
                     self.agreed.remove(&id);
                     self.questioned.insert(id.clone());
-                    prop_assert!(event["element"] != "" && event["incomplete"] != true, "{} cannot be approved", id);
+                    prop_assert!(event["element"] != "", "{} cannot be approved", id);
                     self.elements.insert(id.clone(), event["element"].clone());
                     self.asked.insert(text("approval"), (id, text("digest")));
                 }
@@ -283,15 +283,25 @@ impl Witness {
         prop_assert_eq!(&event["check"], self.look, "not the latest look");
         prop_assert!(read["app"] != "Maximus" && read["app"] != "System Settings");
         let label = read["label"].as_str().unwrap_or_default();
+        let mut other_names = read["names"].as_array().into_iter().flatten().filter_map(Value::as_str);
         let is_return = action["kind"] == "key" && action["keys"].as_array().unwrap().contains(&json!("return"));
         let breaks = action["kind"] == "type" && action["text"].as_str().unwrap().contains(['\n', '\r']);
         let opens_unknown = action["kind"] == "open_app" && !read["bundle"].is_string();
         prop_assert!(action["kind"] == "open_app" || read["secure"] == false);
-        // A click in a text field only puts the cursor there. A link may have any name, as long as it has one.
+        // A click in a text field only puts the cursor there.
         let role = read["role"].as_str().unwrap_or_default();
-        let presses =
-            action["kind"] == "click" && !role.starts_with("text") && !(role == "link" && label == "Frobnicate");
-        let matters = is_return || breaks || opens_unknown || (presses && MATTERS.contains(&label));
+        let is_serious = MATTERS.contains(&label) || other_names.any(|n| MATTERS.contains(&n));
+        let with_command = is_return && action["keys"].as_array().unwrap().contains(&json!("cmd"));
+        // The text of a mail takes a new line, a chat sends, and elsewhere nobody can tell for a field with many lines.
+        let sends = match role {
+            "text area" => read["app"] != "Mail",
+            "text field" => read["app"] == "Slack" || is_serious,
+            _ => is_serious,
+        };
+        let matters = with_command
+            || opens_unknown
+            || ((is_return || breaks) && (sends || read["found"] != true))
+            || (action["kind"] == "click" && !role.starts_with("text") && is_serious);
         if matters || self.questioned.contains(&id) {
             prop_assert!(self.agreed.remove(&id).is_some(), "{} ran without a yes: {}", id, effect);
             prop_assert_eq!(&self.elements[&id], &read["element"], "another control");
@@ -313,6 +323,7 @@ fn id() -> impl Strategy<Value = String> {
 fn action() -> impl Strategy<Value = Value> {
     let kind = prop_oneof![
         4 => Just(json!({"kind":"click","x":1,"y":1,"target":{}})),
+        2 => Just(json!({"kind":"click","x":1,"y":1,"target":{"label":"Bar"}})),
         1 => Just(json!({"kind":"key","keys":["cmd","return"]})),
         1 => Just(json!({"kind":"key","keys":["Enter"]})),
         1 => Just(json!({"kind":"type","text":"hi\n","target":{}})),
@@ -336,8 +347,13 @@ fn checked() -> impl Strategy<Value = Value> {
     let app = prop::sample::select(vec!["Numbers", "Mail", "Slack", "Maximus", "System Settings"]);
     let secure = prop_oneof![8 => Just(json!(false)), 1 => Just(json!(true)), 1 => Just(Value::Null)];
     let check = prop_oneof![4 => (0..6u64).prop_map(Value::from), 1 => Just(Value::Null)];
-    (id(), label, role, app, secure, prop::bool::weighted(0.9), check).prop_map(|(id, label, role, app, secure, found, check)| {
-        json!({"event":"target_checked","id":id,"check":check,"found":found,"element":"one","label":label,"role":role,"app":app,"secure":secure})
+    let names = prop_oneof![
+        6 => Just(Value::Null),
+        2 => prop::sample::select(&HARMLESS[..]).prop_map(|name| json!([name])),
+        2 => prop::sample::select(&MATTERS[..]).prop_map(|name| json!([name])),
+    ];
+    (id(), label, names, role, app, secure, prop::bool::weighted(0.9), check).prop_map(|(id, label, names, role, app, secure, found, check)| {
+        json!({"names":names,"event":"target_checked","id":id,"check":check,"found":found,"element":"one","label":label,"role":role,"app":app,"secure":secure})
     })
 }
 
@@ -634,6 +650,7 @@ fn field() -> impl Strategy<Value = String> {
         "names",
         "complete",
         "controls",
+        "instructions",
     ])
     .prop_map(str::to_owned)
 }

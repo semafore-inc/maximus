@@ -135,14 +135,20 @@ fn an_app_to_open_has_an_element_as_well() {
 }
 
 #[test]
-fn a_window_that_was_not_read_to_its_end_is_left_to_the_person() {
+fn a_window_that_was_not_read_to_its_end_can_still_be_agreed_to() {
+    let warns = |shown: &Value| shown["details"].to_string().contains("Look at it first.");
+    let context = json!([{"name":"To","value":"Mom"}]);
     for incomplete in [json!(true), json!("yes"), json!(1)] {
-        let mut app = acting(json!({}));
-        let effects = send(&mut app, json!({"incomplete":incomplete}));
-        assert_eq!(results(&effects), [ended("a", "refused", "not_fully_read")], "{incomplete}");
-        assert!(!has(&effects, "approval_show"));
+        for context in [json!([]), context.clone()] {
+            let mut app = acting(json!({}));
+            let seen = json!({"incomplete":incomplete,"context":context});
+            let shown = find(&send(&mut app, seen.clone()), "approval_show").unwrap().clone();
+            assert!(warns(&shown), "{shown}");
+            app.answer(&shown, true);
+            assert!(has(&send(&mut app, seen), "perform"));
+        }
     }
-    // It turns out while the question shows, or after the yes.
+    // It turns out while the question shows, or after the yes. That is a new question, with the warning.
     let mut app = App::working();
     let shown = asking(&mut app);
     assert!(has(&send(&mut app, json!({"incomplete":true})), "approval_hide"));
@@ -151,11 +157,12 @@ fn a_window_that_was_not_read_to_its_end_is_left_to_the_person() {
     let shown = asking(&mut app);
     app.answer(&shown, true);
     let effects = send(&mut app, json!({"incomplete":true}));
-    assert_eq!(results(&effects), [ended("a", "refused", "not_fully_read")]);
-    // What needs no yes still runs, and "false" says nothing.
+    assert!(warns(find(&effects, "approval_show").unwrap()) && !has(&effects, "perform"));
+    // What needs no yes runs, and "false" says nothing.
     assert!(has(&acting(json!({})).seen("a", "Bar", json!({"incomplete":true})), "perform"));
     for complete in [json!(false), Value::Null] {
-        assert!(has(&send(&mut acting(json!({})), json!({"incomplete":complete})), "approval_show"));
+        let seen = json!({"incomplete":complete,"context":context});
+        assert!(!warns(find(&send(&mut acting(json!({})), seen), "approval_show").unwrap()));
     }
 }
 

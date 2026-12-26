@@ -198,7 +198,7 @@ extension ServerLink {
     }
 }
 
-/// Time that moves only when told to. For tests, and for playing the demo at full speed.
+/// Time that moves only when told to. For tests.
 @MainActor public final class ManualClock: SessionClock {
     public private(set) var nowMs: UInt64 = 0
     private var waiting: [(at: UInt64, order: Int, work: @MainActor () -> Void)] = []
