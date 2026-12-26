@@ -1,0 +1,8 @@
+{
+ "about": "Nemotron speech streaming, English, 0.6B, for NeMo-Speech.cpp 0.4.0. voice-on-mac.sh runs it on a Mac.",
+ "repository": "nvidia/nemotron-speech-streaming-en-0.6b",
+ "revision": "ebe59e5a817142986528bbbee5dba8db7b38ed50",
+ "live": {
+  "provider": "nemo"
+ }
+}

@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import ipaddress
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from .recognisers.beside import Beside
 
 
 class BadSettings(ValueError):
@@ -192,9 +197,14 @@ class Settings:
     check_model_key: str | None = field(default=None, repr=False)
     model_file: Path | None = None  #: See :mod:`maximus_server.models.profile`.
     check_model_file: Path | None = None
-    read_ahead: bool = True
+    read_ahead: bool = False
     watch_minutes: int = 30  #: How long a request may wait for something on the screen. 0: not at all.
     hosted: Hosted | None = None  #: Set if the model runs at a service.
+
+    @property
+    def pictures_go_to(self) -> str | None:
+        """The host name of the service that gets the pictures. ``None`` without a hosted model."""
+        return (urlsplit(self.model_url).hostname or self.hosted.service) if self.hosted is not None else None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Settings:
@@ -228,9 +238,7 @@ class Settings:
                 )
         if check_url and not check:
             raise BadSettings("MAXIMUS_CHECK_MODEL_URL needs MAXIMUS_CHECK_MODEL")
-        read_ahead = (get("MAXIMUS_READ_AHEAD") or ("no" if hosted else "yes")).lower()
-        if read_ahead not in ("yes", "no"):
-            raise BadSettings("MAXIMUS_READ_AHEAD can only be yes or no")
+        read_ahead = _yes_or_no(env, "MAXIMUS_READ_AHEAD")
         minutes = get("MAXIMUS_WATCH_MINUTES") or "30"
         if not (minutes.isascii() and minutes.isdigit() and int(minutes[:5]) <= MOST_MINUTES):
             raise BadSettings(f"MAXIMUS_WATCH_MINUTES must be a whole number from 0 to {MOST_MINUTES}")
@@ -243,10 +251,18 @@ class Settings:
             get("MAXIMUS_CHECK_MODEL_KEY") or (key if not check_url else None),
             file,
             check_file,
-            read_ahead == "yes",
+            read_ahead,
             int(minutes),
             hosted,
         )
+
+
+def _yes_or_no(env: Mapping[str, str], name: str) -> bool:
+    """Something that is off unless it is set to yes."""
+    text = env.get(name, "").strip().lower() or "no"
+    if text not in ("yes", "no"):
+        raise BadSettings(f"{name} can only be yes or no")
+    return text == "yes"
 
 
 def _file(text: str | None) -> Path | None:
@@ -267,6 +283,8 @@ class SpeechSettings:
     key: str | None = field(default=None, repr=False)
     provider: str = "vllm"
     file: Path | None = None  #: Of the speech model. It names the provider instead.
+    program: Path | None = None  #: On this computer. The server starts it, and gives it an address and a key.
+    beside: Beside | None = field(default=None, repr=False)  #: That program, once the server has started it.
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> SpeechSettings | None:
@@ -278,6 +296,15 @@ class SpeechSettings:
         file = _file(named)
         if file and provider:
             raise BadSettings("set MAXIMUS_SPEECH_PROVIDER or MAXIMUS_SPEECH_FILE, not both")
+        program = _speech_program(env.get("MAXIMUS_SPEECH_PROGRAM", "").strip())
+        if program is not None:
+            if url or key:
+                raise BadSettings(
+                    "MAXIMUS_SPEECH_PROGRAM needs no MAXIMUS_SPEECH_URL and no MAXIMUS_SPEECH_KEY"
+                )
+            return cls(
+                "", model or (file.stem if file else None), None, provider or cls.provider, file, program
+            )
         if url is None:
             if model or key or provider or file:
                 raise BadSettings("the other MAXIMUS_SPEECH_ settings need MAXIMUS_SPEECH_URL")
@@ -303,6 +330,15 @@ def is_only_here(host: str) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False  # a name can stand for any address
+
+
+def _speech_program(name: str) -> Path | None:
+    if not name:
+        return None
+    path = Path(name)
+    if not (path.is_absolute() and path.is_file() and os.access(path, os.X_OK)):
+        raise BadSettings("MAXIMUS_SPEECH_PROGRAM must be the full path of a program that can be started")
+    return path
 
 
 def _check_speech_address(url: str) -> None:

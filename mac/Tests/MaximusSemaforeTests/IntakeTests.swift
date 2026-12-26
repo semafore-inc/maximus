@@ -60,11 +60,24 @@ struct IntakeTests {
         #expect(Intake.read(.videoRefresh(VideoRefresh(trackID: "camera"))) == .nothing)
     }
 
+    /// "Do not s..." must not count as a whole sentence.
+    @Test(arguments: [("final", nil, false), ("incomplete", "fell_behind", true)] as [(String, String?, Bool)])
+    func theAppHearsHowASentenceEnded(_ state: String, _ reason: String?, _ isCut: Bool) {
+        func words(_ state: String, _ reason: String?, on track: String = "mic") -> AgentEvent {
+            .inputTranscript(InputTranscript(
+                trackID: track, utterance: 7, revision: 3, state: state, reason: reason, settled: "do not", pending: "", words: [],
+                startMicroseconds: 0, endMicroseconds: 90))
+        }
+        #expect(Intake.read(words(state, reason)) == .event(.sentenceOver(7, isCut: isCut)))
+        #expect(Intake.read(words(state, reason, on: "other")) == .nothing)
+        #expect(Intake.read(words("live", nil)) == .event(.speech(.partial, text: "do not", sentence: 7)))
+    }
+
     @Test func aVeryLongTranscriptKeepsItsEnd() {
         let words = InputTranscript(
             trackID: "mic", utterance: 1, revision: 1, state: "live", reason: nil, settled: String(repeating: "a", count: 200_000),
             pending: "the end", words: [], startMicroseconds: 0, endMicroseconds: nil)
-        guard case .event(.speech(.partial, let text)) = Intake.read(.inputTranscript(words)) else { return #expect(Bool(false)) }
+        guard case .event(.speech(.partial, let text, _)) = Intake.read(.inputTranscript(words)) else { return #expect(Bool(false)) }
         #expect(text.count == Intake.mostWords && text.hasSuffix("the end"))
     }
 
@@ -75,7 +88,7 @@ struct IntakeTests {
         let words = InputTranscript(
             trackID: "mic", utterance: 1, revision: 1, state: "live", reason: nil, settled: letter, pending: "", words: [],
             startMicroseconds: 0, endMicroseconds: nil)
-        guard case .event(.speech(.partial, let text)) = Intake.read(.inputTranscript(words)) else { return #expect(Bool(false)) }
+        guard case .event(.speech(.partial, let text, _)) = Intake.read(.inputTranscript(words)) else { return #expect(Bool(false)) }
         #expect(text.unicodeScalars.count == Intake.mostWords)
         #expect(Intake.read(app("maximus.action", ["text": .string(letter)])) == .unreadable)
         #expect(Intake.read(app("maximus.action", ["target": ["label": .string(letter)]])) == .unreadable)

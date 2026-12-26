@@ -242,13 +242,18 @@ that: it is for a model of your own. To go back to one, leave out `MAXIMUS_MODEL
   `MAXIMUS_READ_AHEAD=yes` and pay for each. **"Tell me when ..." does ask again and again while the screen changes:** every 10 to 30 seconds, which is
   about 60 paid questions in the half hour after which it stops. `MAXIMUS_WATCH_MINUTES` makes that shorter, or `0` turns it off.
 - **Failures.** A question that failed is asked again a few times, and never the steps that were already sent. After a
-  refused key, or when the money is used up, nothing is asked again, and the request ends with the reason.
+  refused key, or when the money is used up, nothing is asked again, and the request ends with the reason. If the account
+  is empty, that is "The model account has no credit left. Add credit at your model provider." It works again with the next
+  request after somebody has added some.
 
 The other keys in these files are for [running the model](deploy/README.md).
 
 ## Speech from the microphone
 
-> Not tried with a real speech model yet. The commands here come from the model card and vLLM's documentation, read on 24
+**On a Mac with Apple silicon, one command does all of this:** [README.md](README.md#on-a-mac). The rest of this section is
+about a recogniser that you start yourself.
+
+> Not tried like this yet. The commands here come from the model card and vLLM's documentation, read on 24
 > December 2026.
 
 The server can listen to the microphone if you give it a speech recogniser that writes while a person speaks. It runs as
@@ -337,7 +342,7 @@ docker build -t maximus-server .
 | `MAXIMUS_CHECK_MODEL` | Another model for the check after each step. Without it, the action model checks |
 | `MAXIMUS_CHECK_MODEL_FILE` | The same kind of file for that model |
 | `MAXIMUS_CHECK_MODEL_URL`, `MAXIMUS_CHECK_MODEL_KEY` | Where that model is |
-| `MAXIMUS_READ_AHEAD` | `no` does without reading the newest picture before words come. Default: `yes`, and `no` with a hosted model |
+| `MAXIMUS_READ_AHEAD` | `yes` has the newest picture read before words come. Only for a model server of your own: it reads pictures that nobody has asked about. Default: `no` |
 | `MAXIMUS_WATCH_MINUTES` | How long "tell me when ..." watches the screen, in minutes. `0` does not watch. Default: `30`. The model is asked again up to every 2 to 10 seconds while the screen changes, and every 10 to 30 with a hosted model |
 | `MAXIMUS_TOKEN` | What each connection must bring. Required on every address but `127.0.0.1`. At least 24 letters, digits, `-`, `.`, `_` or `~` |
 | `MAXIMUS_SPEECH_URL` | The address of your speech recogniser, ending in `/v1`. Without it, people can only type |
@@ -345,6 +350,8 @@ docker build -t maximus-server .
 | `MAXIMUS_SPEECH_KEY` | The key for that server, if it has one |
 | `MAXIMUS_SPEECH_PROVIDER` | What kind of server that is: `vllm`, which is the default, or `nemo` |
 | `MAXIMUS_SPEECH_FILE` | A file that says so instead, from [`deploy/speech/`](deploy/speech) |
+| `MAXIMUS_SPEECH_PROGRAM` | The full path of a recogniser on this computer, which the server starts itself. It takes the place of `MAXIMUS_SPEECH_URL` and `MAXIMUS_SPEECH_KEY`: [`beside.py`](src/maximus_server/recognisers/beside.py) says what the program is told |
+| `MAXIMUS_VOICE_FOLDER` | Where `voice-on-mac.sh` keeps the speech model. Default: `~/.local/share/maximus/voice` |
 | `MAXIMUS_ALLOW_EVERYONE` | `yes` lets everybody in without a token. For servers behind another sign-in only |
 | `MAXIMUS_MOST_SESSIONS` | How many sessions may be open at once. 50 unless set |
 | `MAXIMUS_MOST_SESSIONS_PER_ADDRESS` | The same for one address. 10 unless set |

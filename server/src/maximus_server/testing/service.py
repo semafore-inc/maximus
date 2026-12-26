@@ -102,6 +102,7 @@ class MadeUpService:
         self.counting = True  #: ``False``: for now, it cannot say what a question did cost.
         self.spent_today = 0.0  #: What the service says that the key has spent before.
         self.up = True  #: ``False`` answers every address with 503.
+        self.empty = False  #: ``True``: nobody pays for this account any more.
         self._costs: dict[str, float | None] = {}
 
     @property
@@ -126,6 +127,8 @@ class MadeUpService:
             return _error(503)
         if key != f"Bearer {self.key}":
             return _error(401)
+        if self.empty:
+            return _error(402)
         if method == "GET":
             self.looked.append(path)
             return self._look(path, query)

@@ -65,7 +65,7 @@ import SwiftUI
             ("not-read", question("Send in Mail?", [Detail("Not read", "A part of this window. Look at it first"), Detail("Not certain", "Whom it goes to. Look at the window first")], [cut]), false),
         ].map { name, asked, isOpen in
             ("approval-\(name)", draw(ApprovalCard(approval: asked, showsDetails: isOpen) { _ in }.frame(width: 420).background(Look.card), nil, dark))
-        }
+        } + [("approval-spoken", draw(ApprovalCard(approval: question("Send “Hi” to Mom in WhatsApp?", [], chat), hearsYes: true) { _ in }.frame(width: 340).background(Look.card), nil, dark))]
         let (talkative, server, _) = Self.pretendServer()
         talkative.session.submit("Tell me about gardens")
         let task: [String: JSONValue] = ["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1]
