@@ -170,6 +170,8 @@ public struct LiveWish: Sendable {
 
     /// Set by the bar. Called before each picture is used, because nobody may have told that it is not on the screen any more.
     @ObservationIgnored var lookAtBar: () -> Void = {}
+    /// What the app handles right now. Tests hand in their own.
+    @ObservationIgnored var currentEvent: () -> NSEvent? = { NSApp?.currentEvent }
     /// Set by the bar, which moves off the points that the next step needs. Without points it goes back.
     @ObservationIgnored var makeWay: (_ points: [ScreenPoint], _ display: Int) -> Bool = { _, _ in false }
     /// Called before each picture is used, to find out about a lock that nobody told of.
@@ -409,6 +411,14 @@ public struct LiveWish: Sendable {
         case .restart: if session.hasFailed { rebuild() }
         case .stop: session.stop()
         }
+    }
+
+    /// A key that is still held down was meant for whatever was there before.
+    var isKeyHeld: Bool { currentEvent().map { $0.type == .keyDown && $0.isARepeat } ?? false }
+
+    /// Takes a yes from the card, but not from a key that is held down.
+    func answer(_ approval: Approval, yes: Bool) {
+        if !yes || !isKeyHeld { session.answer(approval, yes: yes) }
     }
 
     public func submitField() {

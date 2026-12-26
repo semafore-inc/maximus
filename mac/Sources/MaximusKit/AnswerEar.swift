@@ -17,6 +17,8 @@ import Foundation
         /// Goes up when the person speaks on, so that an earlier end does not count.
         var turn = 0
         var isEnding = false
+        /// The question went away since the person began, or has to be read again. Even if the same one is back by the end, a yes is none.
+        var isTooOld = false
     }
 
     private let hearing: any WordHearing
@@ -46,6 +48,7 @@ import Foundation
     func ask(_ question: Approval?, isSpeaking: Bool) {
         if question != nil, self.question == nil, sentence == nil { isLetThrough = isSpeaking }
         self.question = question
+        if question == nil { sentence?.isTooOld = true }
         if question == nil, sentence == nil { letGo(isSpeaking: false) }
     }
 
@@ -112,7 +115,7 @@ import Foundation
         if words.isCut { return letGo(isSpeaking: false) }
         switch ShortAnswer(words.text, to: about.summary, isSpoken: true) {
         case .yes:
-            let isStillThere = question == about
+            let isStillThere = question == about && sentence?.isTooOld == false
             done()
             if isStillThere { answer(about, true) }
         case .no(let goesOn):

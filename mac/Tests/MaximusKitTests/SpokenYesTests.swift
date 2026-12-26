@@ -206,12 +206,10 @@ import Testing
         quiet(ms: 20)
     }
 
-    /// A chat goes on, for example. The person has read the question, so they can answer at once.
+    /// A chat goes on, for example. The person is reading the question, so they can answer at once.
     @Test func aQuestionThatComesBackUnchangedCanBeAnsweredAtOnce() {
         ask("d")
         quiet(ms: 800)
-        hide()
-        quiet(ms: 200)
         ask("e")
         #expect(session.canSayYes && session.hearsYes)
         say("Yes, send it.")
@@ -229,6 +227,28 @@ import Testing
         quiet(ms: 200)
         say("yes")
         #expect(answers.count == 1 && answers.last?["digest"]?.string == "e")
+    }
+
+    /// It was away, or the person sent a request meanwhile. It is the same one again when the word ends, and all the same too late.
+    @Test(arguments: [true, false]) func aYesFromBeforeAWaitDoesNotCount(_ wasGone: Bool) {
+        show()
+        speak(ms: 300)
+        if wasGone {
+            hide()
+            show(readFor: 0)
+        } else {
+            session.submit("not to Mom")
+        }
+        #expect(!session.canSayYes)
+        speak(ms: 500)
+        #expect(session.canSayYes && session.approval?.digest == "d")
+        ear.says("yes")
+        quiet(ms: 520)
+        ear.end("yes")
+        #expect(answers.isEmpty)
+        quiet(ms: 500)
+        say("yes")
+        #expect(answers.count == 1)
     }
 
     /// It belongs to neither card. As new words it goes to the server, which also takes back whatever was agreed.

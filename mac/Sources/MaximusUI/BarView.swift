@@ -30,7 +30,7 @@ public struct BarView: View {
                         approval: approval, changed: session.approvalChanged, canSayYes: session.canSayYes, hearsYes: session.hearsYes,
                         // Someone writing to Maximus may press Return to send it. That is not a yes.
                         keysAnswer: model.fieldText.isEmpty, fieldHasFocus: isTyping, showsDetails: openDetails == words, onDetails: { openDetails = $0 ? words : nil }
-                    ) { session.answer(approval, yes: $0) }
+                    ) { model.answer(approval, yes: $0) }
                         // Another question starts with its details closed.
                         .id(words)
                 }
@@ -57,9 +57,13 @@ public struct BarView: View {
         .onChange(of: model.fieldRequests) { isTyping = true }
         // Return and Escape in the empty field answer the question.
         .onChange(of: model.reviewRequests) { isTyping = true }
-        .onChange(of: words.state) { _, state in announce(state == "Working" ? state : "\(state). \(words.headline)") }
-        .onChange(of: session.approval) { old, new in
-            if let new, new != old, session.approvalChanged { announce("This changed. \(new.summary)") }
+        .onChange(of: words.state) { _, state in
+            // The question itself is told below, with its lines.
+            if session.approval == nil { announce(state == "Working" ? state : "\(state). \(words.headline)") }
+        }
+        .onChange(of: session.approval) { _, new in
+            // Nobody has to hear the same words again because something else in the window changed.
+            if let new, !session.canSayYes { announce("\(session.approvalChanged ? "This changed" : words.state). \(new.spoken)") }
         }
         .onChange(of: session.problem) { _, problem in announce(problem ?? "") }
         .onChange(of: model.missing) { _, missing in announce(missing?.words(for: model.permissions.appName) ?? "") }
@@ -101,8 +105,7 @@ public struct BarView: View {
             TextField("Ask Maximus", text: $model.fieldText, prompt: Text(showsHeadline ? "" : "Type to Maximus"))
                 .textFieldStyle(.plain)
                 .focused($isTyping)
-                // A key that is still held down was meant for whatever was there before.
-                .onSubmit { if NSApp?.currentEvent.map({ $0.type == .keyDown && $0.isARepeat }) != true { model.submitField() } }
+                .onSubmit { if !model.isKeyHeld { model.submitField() } }
                 .accessibilityLabel("Ask Maximus")
                 .accessibilityHint(words.headline)
             if showsHeadline, model.fieldText.isEmpty {
