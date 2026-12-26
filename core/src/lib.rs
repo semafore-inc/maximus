@@ -13,9 +13,11 @@ mod controls;
 mod effect;
 #[allow(unsafe_code)]
 mod ffi;
+mod intent;
 mod keys;
 mod machine;
 mod observed;
+mod permit;
 mod safety;
 mod settings;
 mod text;

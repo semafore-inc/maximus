@@ -1,6 +1,6 @@
 {
  "name": "address_bar_belongs_to_the_browser",
- "why": "A page can name its own field Address bar. Return there asks, unless the app says the field is the browser's own.",
+ "why": "A field in a browser never runs code without a yes, whether or not it is the address bar.",
  "steps": [
   {
    "at": 0,
@@ -61,7 +61,7 @@
     "role": "text field",
     "secure": false,
     "app": "Safari",
-    "value": "example.org",
+    "value": "javascript:send()",
     "element": "el-a1"
    },
    "expect": [

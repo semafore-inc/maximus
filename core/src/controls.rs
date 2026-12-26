@@ -1,7 +1,9 @@
-//! A list of the controls that a picture shows, as the server gets it. Whole or not at all.
+//! What the server gets to know about real controls: one by itself, or all that a picture shows. That list is whole or not
+//! sent at all.
 
 use serde_json::{Value, json};
 
+use crate::observed::Place;
 use crate::safety;
 use crate::text::{normal_role, plain};
 
@@ -26,8 +28,18 @@ fn control(given: &Value) -> Option<Value> {
     if !is_open || safety::is_secret(label, &role) {
         return None;
     }
-    let role = if safety::is_known_role(&role) { role.as_str() } else { OTHER_ROLE };
-    Some(json!({"label": short(label), "role": role, "x": place(given.get("x")?)?, "y": place(given.get("y")?)?}))
+    Some(
+        json!({"label": short(label), "role": known(&role), "x": place(given.get("x")?)?, "y": place(given.get("y")?)?}),
+    )
+}
+
+/// The real control that a step would have reached, so that the server can name it as its app does.
+pub(crate) fn named(at: &Place) -> Value {
+    json!({"label": short(&at.label), "role": known(&at.role)})
+}
+
+pub(crate) fn known(role: &str) -> &str {
+    if safety::is_known_role(role) { role } else { OTHER_ROLE }
 }
 
 /// A whole number of thousandths.
@@ -37,7 +49,7 @@ fn place(given: &Value) -> Option<u64> {
 }
 
 /// One line with only what can be seen. It is cut between words, so that a step that repeats it still fits the real control.
-fn short(label: &str) -> String {
+pub(crate) fn short(label: &str) -> String {
     let line = plain(label).split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() <= MAX_LABEL {
         return line;

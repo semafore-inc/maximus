@@ -3,13 +3,22 @@
 use std::collections::VecDeque;
 
 use super::asks::Asks;
-use super::{CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_UNCERTAIN, PERFORM_LIMIT_MS};
+use super::own_text;
+use super::report::Known;
+use super::sent;
+use super::{
+    CHECK_LIMIT_MS, Core, Ending, Item, JUDGED_LIMIT_MS, LET_GO_LIMIT_MS, MAX_SENT, MAX_UNCERTAIN, PERFORM_LIMIT_MS,
+};
 use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState};
 use crate::action::{Action, Kind};
 use crate::approval::{self, Approval};
+use crate::controls;
 use crate::effect;
+use crate::intent::{self, Decision, Given};
 use crate::observed::Observed;
-use crate::safety::{Level, Verdict, judge};
+use crate::permit::{self, Permit};
+use crate::safety::{Level, Verdict, is_for_searching, presses_without_a_name};
+use crate::text::is_line_break;
 
 impl Core {
     pub(super) fn advance(&mut self) {
@@ -128,14 +137,45 @@ impl Core {
 
     /// Applies the safety rules to the first action, now that its real control is known.
     pub(super) fn decide(&mut self, seen: Observed) {
+        let typed = self.typed_after(0);
         let Some(item) = self.queue.front_mut() else { return };
         if seen.has_bad_element() {
             return self.finish_first(Ending::Refused, "bad_element");
         }
-        let level = match judge(&item.action, &seen) {
+        let is_opened = |(app, frame): &(String, u64)| {
+            item.action.frame <= *frame && seen.front.as_ref().is_some_and(|front| front.eq_ignore_ascii_case(app))
+        };
+        let is_open_app = matches!(item.action.kind, Kind::OpenApp { .. });
+        let came_forward = !is_open_app && item.pictured.as_ref().is_some_and(|app| seen.is_in_another_app_than(app));
+        let is_expected = self.opened.as_ref().is_some_and(is_opened);
+        let judged = match &item.action.intent {
+            Some(Given::Now(intent)) => Some(intent.as_ref()),
+            Some(Given::Later) => self.judged.iter().find(|(id, _)| *id == item.action.id).map(|(_, intent)| intent),
+            None => None,
+        };
+        let named = |permit: &&Permit| self.has_unheard || permit.is_named_in(&typed);
+        let permit = item.action.permit.as_ref().and_then(|id| self.permits.get(id)?.as_ref()).filter(named);
+        // Only a permit for just this says which words asked for it.
+        let from = permit.filter(|permit| permit.covers(&item.action, &seen)).map(|permit| permit.from);
+        let decision = match (judged, item.action.effect) {
+            (Some(intent), _) => intent.decide(&item.action, &seen),
+            (None, Some(effect)) => permit::decide(effect, permit, &item.action, &seen),
+            (None, None) => Decision::AsBefore,
+        };
+        let is_awaited = item.action.intent == Some(Given::Later) && judged.is_none();
+        let level = match decision.verdict(&item.action, &seen) {
             Verdict::Refuse(reason) => return self.finish_first(Ending::Refused, reason),
-            Verdict::Stale(reason) => return self.finish_first(Ending::Stale, reason),
+            Verdict::Stale("target_changed") => return self.finish_changed(&seen),
+            Verdict::Stale(reason) => {
+                let known = Known::of(&item.action, &seen);
+                return self.finish_first_with(Ending::Stale, reason, &known);
+            }
             Verdict::Fail(reason) => return self.finish_first(Ending::Failed, reason),
+            // It would land in an app that came forward since, and not where the server saw it.
+            Verdict::Level(_) if came_forward && !is_expected => return self.finish_first(Ending::Stale, "other_app"),
+            Verdict::Level(_) if presses_without_a_name(&item.action, &seen.at) && self.own_text.may_wait_in(&seen) => {
+                Level::Consequential
+            }
             Verdict::Level(level) => level,
         };
         // The person said no to just this. That it needs no question any more does not make it a yes.
@@ -143,18 +183,33 @@ impl Core {
             return self.finish_first(Ending::Denied, "already_denied");
         }
         let from_partial = item.action.from_partial;
+        let judged_by = item.arrived.saturating_add(JUDGED_LIMIT_MS);
         if item.approved.take().is_some_and(|approved| approved == approval::digest(&item.action, &seen)) {
             return self.start(&seen, level);
         }
         if item.asked.is_some() && level != Level::Consequential {
             // The person was shown something else, and did not agree to this.
-            return self.finish_first(Ending::Stale, "target_changed");
+            return self.finish_changed(&seen);
         }
         if level == Level::Consequential {
             return match (from_partial, self.asks.is_speaking()) {
                 (true, _) => self.finish_first(Ending::Stale, "unfinished_speech"),
                 (false, true) => self.set_stage(Stage::Waiting { until: 0, for_silence: true }),
-                (false, false) => self.ask(&seen),
+                // Only a step that would ask waits for its judgement. Any other one loses no time.
+                (false, false) if is_awaited && decision != Decision::WasAskedFor && self.now < judged_by => {
+                    self.hold(judged_by)
+                }
+                (false, false) => match self.may_go_out(&seen, decision, from) {
+                    Ok(()) => match self.unsure_until.filter(|until| *until > self.now) {
+                        // Nobody knows yet whether the last words broke off.
+                        Some(until) if self.is_from_before(self.last_spoken) => self.hold(until),
+                        _ => {
+                            self.use_up_permit(&seen);
+                            self.start(&seen, level);
+                        }
+                    },
+                    Err(reason) => self.ask(&seen, reason),
+                },
             };
         }
         let clear = level == Level::Navigate && item.action.clause_clear;
@@ -166,7 +221,70 @@ impl Core {
         }
     }
 
-    fn ask(&mut self, seen: &Observed) {
+    /// The first action runs without a question, so it does not do so again, and its permit is good for nothing else.
+    fn use_up_permit(&mut self, seen: &Observed) {
+        let Some(item) = self.queue.front() else { return };
+        let message = self.message(&item.action, seen);
+        self.sent.goes_out(self.asks.newest(), message);
+        if let Some(permit) = item.action.permit.as_ref().and_then(|id| self.permits.get_mut(id)) {
+            *permit = None;
+        }
+    }
+
+    /// The name in the permit of this action.
+    fn permitted_name(&self, action: &Action) -> Option<&str> {
+        Some(self.permits.get(action.permit.as_ref()?)?.as_ref()?.name())
+    }
+
+    fn message(&self, action: &Action, seen: &Observed) -> sent::Message {
+        sent::Message::of(action, seen, self.permitted_name(action))
+    }
+
+    /// The first action looks again after this time, or as soon as the news that it waits for is there.
+    fn hold(&mut self, until: u64) {
+        if let Some(item) = self.queue.front_mut() {
+            (item.held, item.stage) = (true, Stage::Waiting { until, for_silence: false });
+        }
+    }
+
+    /// The first action belongs to this request or an earlier one.
+    fn is_from_before(&self, ask: Option<u64>) -> bool {
+        ask.is_some() && self.queue.front().is_some_and(|item| item.action.ask <= ask)
+    }
+
+    /// The first action does what the person asked for, and the screen shows just that. The same does not run twice, unless
+    /// newer words ask for it. `from` is the request with the words that asked for just this, if the server said so. A
+    /// newer request alone may be a noise. An error says why it asks.
+    fn may_go_out(&self, seen: &Observed, decision: Decision, from: Option<u64>) -> Result<(), Option<&'static str>> {
+        let Some(Item { action, asked, .. }) = self.queue.front() else { return Err(None) };
+        if decision != Decision::WasAskedFor {
+            return Err(None);
+        }
+        if !self.protects_messages {
+            return Err(Some("abilities"));
+        }
+        let is_newer = |ask: u64| from.is_some_and(|from| from > ask);
+        let is_cut_off = |cut: u64| action.ask <= Some(cut) || (self.asks.has_unsettled_up_to(cut) && !is_newer(cut));
+        if self.cut_off.is_some_and(is_cut_off) {
+            return Err(Some("unfinished"));
+        }
+        let went_out = self.sent.last(&self.message(action, seen)).is_some_and(|ask| !is_newer(ask))
+            || self.sent.count(self.asks.newest()) >= MAX_SENT;
+        if self.has_a_past || went_out || asked.is_some() || self.uncertain.contains(&approval::likeness(action, seen))
+        {
+            return Err(Some("again"));
+        }
+        Ok(())
+    }
+
+    /// The words that the person typed after this request.
+    fn typed_after(&self, ask: u64) -> Vec<String> {
+        self.typed.iter().filter(|(typed, _)| *typed > ask).map(|(_, word)| word.clone()).collect()
+    }
+
+    /// `not_as_requested` says why something that was asked for needs a question.
+    fn ask(&mut self, seen: &Observed, not_as_requested: Option<&str>) {
+        let name = self.queue.front().and_then(|item| self.permitted_name(&item.action)).map(str::to_owned);
         let Some(item) = self.queue.front_mut() else { return };
         if let Some(reason) = seen.reason_not_to_ask(matches!(item.action.kind, Kind::Drag { .. })) {
             return self.finish_first(Ending::Refused, reason);
@@ -174,7 +292,8 @@ impl Core {
         self.approvals = self.approvals.saturating_add(1);
         let approval = Approval::new(self.approvals, &item.action, seen);
         let may_repeat = self.uncertain.contains(&approval::likeness(&item.action, seen));
-        self.out.push(approval.show(&item.action, seen, may_repeat));
+        self.out.push(approval.show(&item.action, seen, may_repeat, not_as_requested));
+        item.card = Some((self.asks.newest(), sent::Message::on_a_card(&item.action, seen, name.as_deref())));
         item.asked = Some(approval);
         item.stage = Stage::Asking;
     }
@@ -188,23 +307,38 @@ impl Core {
         };
         let limit = PERFORM_LIMIT_MS.saturating_add(characters.saturating_mul(PERFORM_LIMIT_PER_CHAR_MS));
         self.out.push(effect::perform(&item.action, seen));
+        let is_serious = level == Level::Consequential;
+        if let Kind::Type { text, .. } = &item.action.kind
+            && !(is_serious && text.ends_with(is_line_break))
+            && !is_for_searching(seen)
+        {
+            self.own_text.add(text, seen);
+        }
+        if let (Kind::OpenApp { .. }, Some(bundle)) = (&item.action.kind, &seen.at.bundle) {
+            self.opened = Some((bundle.clone(), self.frames.values().max().copied().unwrap_or_default()));
+        }
         self.running = Some(Running {
             until: self.now.saturating_add(limit),
             interrupted: false,
             outdated: false,
-            likeness: (level == Level::Consequential).then(|| approval::likeness(&item.action, seen)),
+            settles: is_serious.then(|| own_text::app(&seen.at)),
+            likeness: is_serious.then(|| approval::likeness(&item.action, seen)),
+            known: Known::of(&item.action, seen),
             action: item.action,
         });
     }
 
-    /// `frame` is as in `settle_after`.
+    /// `frame` is the last picture before the action ended, if the app said which one.
     pub(super) fn finish_running(&mut self, running: Running, ending: Ending, reason: &str, frame: Option<u64>) {
+        if let Some(app) = running.settles.as_ref().filter(|_| ending == Ending::Done) {
+            self.own_text.settle(app);
+        }
         if ending == Ending::Unknown {
             self.remember_uncertain(running.likeness);
         } else if let Some(likeness) = running.likeness {
             self.uncertain.retain(|u| *u != likeness);
         }
-        self.settle_after(&running.action.id, ending, reason, frame);
+        self.settle_with(&running.action.id, ending, reason, &Known { frame, ..running.known });
         if !running.outdated {
             self.stop_after_a_miss(ending);
         }
@@ -219,11 +353,24 @@ impl Core {
 
     /// Ends the first action without running it.
     pub(super) fn finish_first(&mut self, ending: Ending, reason: &str) {
+        self.finish_first_with(ending, reason, &Known::default());
+    }
+
+    /// The control is not the one that was meant. It may be named, because nothing off limits gets this far.
+    fn finish_changed(&mut self, seen: &Observed) {
+        let Some(item) = self.queue.front() else { return };
+        let there =
+            (item.action.intent.is_some() || item.action.effect.is_some()).then(|| intent::there(&item.action, seen));
+        let known = Known { target: Some(controls::named(&seen.at)), there, ..Known::of(&item.action, seen) };
+        self.finish_first_with(Ending::Stale, "target_changed", &known);
+    }
+
+    fn finish_first_with(&mut self, ending: Ending, reason: &str, known: &Known) {
         let Some(item) = self.queue.pop_front() else { return };
         if let Some(approval) = item.question() {
             self.out.push(effect::approval_hide(&approval.name));
         }
-        self.settle(&item.action.id, ending, reason);
+        self.settle_with(&item.action.id, ending, reason, known);
         self.stop_after_a_miss(ending);
     }
 
@@ -280,7 +427,11 @@ impl Core {
         let (over, rest) = std::mem::take(&mut self.queue).into_iter().partition(|item| is_over(asks, &item.action));
         self.queue = rest;
         let over: VecDeque<Item> = over;
-        for item in over {
+        for mut item in over {
+            if let Some((ask, message)) = item.card.take() {
+                // Whoever says something else while a card is there did not say yes to it.
+                self.sent.answered(ask, message, false);
+            }
             if let Some(approval) = item.question() {
                 self.out.push(effect::approval_hide(&approval.name));
             }
