@@ -51,7 +51,7 @@ pub struct Observed {
     /// There was more to show than anyone could review.
     pub too_much_context: bool,
     /// The same without the running words of the window.
-    too_much_to_review: bool,
+    pub too_much_to_review: bool,
     /// The app could not read the window to its end.
     pub incomplete: bool,
     /// What is right around the control. `None` if that part was not read to its end. It helps to find text that waits there
