@@ -110,6 +110,20 @@ import Testing
         ScreenPoint(x: (frame.midX - screen.minX) / screen.width * 1000, y: (screen.maxY - frame.midY) / screen.height * 1000)
     }
 
+    /// macOS tells an app with an event that its window is seen or hidden. A test has no app that runs, so it takes the events itself.
+    private static func live(for time: Duration) async throws {
+        let end = ContinuousClock.now + time
+        repeat {
+            takeEvents()
+            try await Task.sleep(for: .milliseconds(10))
+        } while ContinuousClock.now < end
+    }
+
+    private static func takeEvents() {
+        let app = NSApplication.shared
+        while let event = app.nextEvent(matching: .any, until: Date(), inMode: .default, dequeue: true) { app.sendEvent(event) }
+    }
+
     /// With real windows, because macOS decides what counts as seen. The layer of the marks covers the whole screen. This shows
     /// windows, so it runs only on GitHub, whose Macs nobody uses.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" && ProcessInfo.processInfo.environment["MAXIMUS_REAL_MARKS"] == "1"))
@@ -124,21 +138,21 @@ import Testing
         }
         func wait(_ isDone: () -> Bool) async throws -> Bool {
             let end = ContinuousClock.now + .seconds(10)
-            while !isDone(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
+            while !isDone(), ContinuousClock.now < end { try await Self.live(for: .milliseconds(20)) }
             return isDone()
         }
         bar.show(takingKeyboard: false)
-        try #require(await wait { bar.panel.occlusionState.contains(.visible) })
+        try #require(await wait { bar.panel.occlusionState.contains(.visible) }, "on the screen: \(bar.panel.isVisible), at \(bar.panel.frame) of \(screen)")
         desk.ask("d1")
-        try await Task.sleep(for: .seconds(1))
+        try await Self.live(for: .seconds(1))
         desk.settle()
         try #require(session.canSayYes && session.isRead)
         let card = bar.panel.frame
         for _ in 0..<5 {
             desk.mark(at: Self.point(card, on: screen))
-            try await Task.sleep(for: .milliseconds(400))
+            try await Self.live(for: .milliseconds(400))
             session.clearDrawings()
-            try await Task.sleep(for: .milliseconds(100))
+            try await Self.live(for: .milliseconds(100))
         }
         // The clock of the test stands still, so a card that was hidden for a moment would have to be read again.
         print("REAL CARD: moved: \(bar.panel.frame != card), can be answered: \(session.canSayYes && session.isRead)")
