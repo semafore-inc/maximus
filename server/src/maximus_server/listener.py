@@ -242,12 +242,13 @@ class Listener(Results):
             out = [s for s in out if self._now() - s.sent < NOT_BEGUN] if refuses(text, before) else []
         if out:
             self.counters["taken_back_at_once"] += 1
-            names = ", ".join(describe(s.action) for s in out)
-            self._raise_rev(
-                "halted",
-                f"taken back, because of the newest words: {names}. Write it again only if that is still "
-                "wanted.",
-            )
+            waits = [describe(s.action) for s in out if self._now() - s.sent < NOT_BEGUN]
+            began = [describe(s.action) for s in out if self._now() - s.sent >= NOT_BEGUN]
+            # The model knows "not sent": it did not happen, and is written again if it still holds.
+            notes = [f"not sent, because more was said: {', '.join(waits)}."] if waits else []
+            if began:
+                notes.append(f"broken off, because more was said: {', '.join(began)}. Look how far it came.")
+            self._raise_rev("halted", "\n".join(notes))
 
     def _notice_silence(self, utterance: str) -> None:
         """An end may be missing that nobody has noticed yet."""

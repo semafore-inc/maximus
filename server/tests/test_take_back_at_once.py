@@ -95,7 +95,7 @@ def test_a_step_that_is_still_wanted_runs_after_the_model_has_read_the_words():
     ran, s = speak("add one row to the table no rush with it at all", answer)
     assert ran == [("click", True)]
     assert any(
-        "taken back, because of the newest words" in s.heard_by_model(n) for n in range(len(s.model.at))
+        "not sent, because more was said: click" in s.heard_by_model(n) for n in range(len(s.model.at))
     )
 
 
@@ -195,3 +195,33 @@ def test_the_device_is_told_in_a_state_in_which_it_drops_steps(words):
     s = play(scene, then=answer, first=0.1, seconds=1)
     assert s.of(m.TASK)[-1]["rev"] > 1
     assert next(task["state"] for task in s.of(m.TASK) if task["rev"] > 1) == "working"
+
+
+def test_a_no_about_something_else_leaves_the_step_wanted():
+    """The model knows from its rules what "not sent" means. Nothing else tells it to write the step again."""
+    blue = 'click 100 100 button "Blue"'
+
+    def answer(call):
+        sent = ""
+        for one in call.messages[1:]:
+            if one.role == "assistant":
+                sent += one.text
+            elif any(p.startswith("not sent") for p in one.text.splitlines()):
+                sent = ""
+        return blue if "blue" in heard(call) and blue not in sent else "wait"
+
+    ran, _ = speak("make it blue but don't delete the chart", answer)
+    assert ran == [("click", True)]
+
+
+def test_a_text_that_was_broken_off_is_not_called_unsent():
+    """Half of it is there. If the model took it for unsent, it would write all of it again."""
+
+    def answer(call):
+        wrote = any("type field" in one.text for one in call.messages if one.role == "assistant")
+        return "wait" if wrote or "hello" not in heard(call) else 'type field "Message" "a long text"'
+
+    _, s = speak("write hello to her please my dear friend wait", answer, per_word=0.3)
+    told = [s.heard_by_model(n) for n in range(len(s.model.asked))]
+    assert any("broken off, because more was said: type" in text for text in told)
+    assert not any("not sent" in text for text in told)
