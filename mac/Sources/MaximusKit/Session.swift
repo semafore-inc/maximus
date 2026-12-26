@@ -206,7 +206,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         core: any Core, screen: any ScreenCapturing, microphone: any MicrophoneCapturing, targets: any TargetReading,
         input: any InputPerforming, link: any ServerLink, clock: any SessionClock, destination: String,
         speed: ActionSpeed = .balanced, keyboard: OwnKeyboard = OwnKeyboard(), controls: (any ControlListing)? = nil,
-        isTypingPassword: @escaping @MainActor () -> Bool = { false }, marks finder: (any MarkPlacing)? = nil
+        marks finder: (any MarkPlacing)? = nil, isTypingPassword: @escaping @MainActor () -> Bool = { false }
     ) {
         self.keyboard = keyboard
         self.isTypingPassword = isTypingPassword

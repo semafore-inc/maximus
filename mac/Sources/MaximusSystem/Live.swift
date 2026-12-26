@@ -44,7 +44,7 @@ public struct RealInputPermit: Sendable {
             input: RealInput(
                 permit: RealInputPermit(), reader: reader, hidden: hidden, keyboard: keyboard, displays: display),
             link: server?.link ?? stand, clock: clock, destination: server?.name ?? "this Mac only", speed: settings.actionSpeed, keyboard: keyboard, controls: lister,
-            isTypingPassword: { IsSecureEventInputEnabled() }, marks: MarkFinder(hidden: hidden, screen: .real, displays: display))
+            marks: MarkFinder(hidden: hidden, screen: .real, displays: display), isTypingPassword: { IsSecureEventInputEnabled() })
         tryOut?.session = session
         if let tryOut { lister.onEnd = { [weak tryOut] in tryOut?.read($0) } }
         let pointer = PointerGate.real(hidden, clock: clock) { [weak session] point in
