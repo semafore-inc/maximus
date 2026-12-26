@@ -395,9 +395,9 @@ that it hit what was meant, so the server compares `target` with what it wanted.
 name, such as the space between two messages.
 
 `check` is optional and comes only with `target_changed`. It says which check it was: `beside` for a click beside the
-icons of the Dock, `no_text` for text that would go onto a button or a link, and `question` if a question was on the screen and the control needs none by now. Older devices also say
-`name` or `kind`, for a control with another name or role. It is for a log, so that nobody has to guess. Other words may
-be added, and nothing may be decided by it.
+icons of the Dock, `no_text` for text that would go onto a button or a link, and `question` if a question was on the
+screen and the control needs none by now. Older devices also say `name` or `kind`, for a control with another name or
+role. It is for a log, so that nobody has to guess. Other words may be added, and nothing may be decided by it.
 
 `serious` comes with `done`, `failed` and `unknown`, and is then always true or false. It is true if the step, on the real
 control and right before it ran, did or may have done one of the things that [ask](#what-asks). It stays true if the person
@@ -673,16 +673,13 @@ A step runs at once unless the real control says that it does one of these:
    it names the bin, as in "Recently Deleted", Delete is final and asks.
 4. It installs or runs a program, types or presses a key in a terminal, a code editor or a remote screen, grants access,
    or agrees to a contract.
-5. It shuts down or restarts the Mac or logs out: that item of the Apple menu in English, German, French, Spanish,
-   Portuguese, Italian or Dutch, or Command, Shift and Q. The Mac's own dialog may go ahead by itself after a minute, and is
-   off limits. It runs if the newest request was typed and says just that, such as "restart my Mac".
 
 Everything else runs without a question: names and languages the core does not know, most buttons without a name, links, rows,
 tabs, menus, shortcuts, saving, downloading, printing, opening ordinary apps and documents, and drags inside one app.
 
 - Rows and tabs are named after what they show, so a mail about a payment opens without a question.
-- If a control has no name of its own, or is only a page or a canvas, the core uses `target.label` to look for the first
-  four above. The server's words can only make a step stricter.
+- If a control has no name of its own, or is only a page or a canvas, the core uses `target.label` to look for the four
+  above. The server's words can only make a step stricter.
 - A button, a link or a picture without a readable name asks while text that Maximus typed in that app may still wait there,
   because it may send it. That is so if the text stands in `context`, `around` or `value`, or if the window was not read to
   its end and its title is the same but for numbers. For letters that were pressed as keys, it is enough if

@@ -9,8 +9,7 @@ use crate::action::{Action, Kind, Point};
 use crate::apps::{self, Opening};
 use crate::keys::Chord;
 use crate::observed::{Observed, Place};
-use crate::text;
-use crate::words::{self, SessionEnd};
+use crate::{text, words};
 
 /// How much an action matters. Later levels have stricter rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -195,27 +194,6 @@ pub(crate) fn types_a_letter(action: &Action, place: &Place) -> bool {
     matches!(&action.kind, Kind::Key { chord } if chord.types_a_character()) && is_a_text_field(place)
 }
 
-/// The step shuts down the Mac, restarts it or logs out. The Mac's own dialog may then go ahead by itself.
-pub(crate) fn ends_the_session(action: &Action, place: &Place) -> Option<SessionEnd> {
-    match &action.kind {
-        Kind::Key { chord } if logs_out(chord) => Some(SessionEnd::LOG_OUT),
-        Kind::Click { .. } | Kind::Key { .. } => session_end_named(place),
-        _ => None,
-    }
-}
-
-/// macOS takes this one away from every app.
-fn logs_out(chord: &Chord) -> bool {
-    chord.key == "q"
-        && ["cmd", "shift"].iter().all(|m| chord.modifiers.contains(m))
-        && !chord.modifiers.contains(&"ctrl")
-}
-
-fn session_end_named(place: &Place) -> Option<SessionEnd> {
-    let is_an_item = matches!(place.role.as_str(), "menu item" | "menuitem");
-    std::iter::once(&place.label).chain(&place.names).filter(|_| is_an_item).find_map(|name| SessionEnd::named(name))
-}
-
 /// Decides what an action counts as on the control the app found.
 pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     match &action.kind {
@@ -337,7 +315,6 @@ fn judge_click(name: &str, said: &str, place: &Place) -> Level {
         return Consequential;
     }
     let is_serious = match kind {
-        _ if session_end_named(place).is_some() => true,
         Role::Press | Role::Unknown => {
             press_is_serious(&place.role, &place.label, &place.names) || press_is_serious(&place.role, said, &[])
         }
@@ -488,7 +465,7 @@ fn judge_typing(typed: &str, seen: &Observed) -> Verdict {
 
 fn judge_key(chord: &Chord, seen: &Observed) -> Level {
     let place = &seen.at;
-    if (!place.found && place.secure != Some(false)) || apps::always_asks(place) || logs_out(chord) {
+    if (!place.found && place.secure != Some(false)) || apps::always_asks(place) {
         return Consequential;
     }
     if chord.key == "return" {

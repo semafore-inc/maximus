@@ -89,27 +89,6 @@ const SERIOUS_PHRASES: [&str; 40] = [
 /// Serious only as the whole label.
 const SERIOUS_ALONE: [&str; 2] = ["order", "get"];
 
-/// What ends the session on this Mac, as its Apple menu calls it, by what it does. A star stands for the person's name.
-const SESSION_ENDS: [&[&str]; 3] = [
-    &["restart", "neustart", "redémarrer", "reiniciar", "riavvia", "herstart"],
-    &["shut down", "ausschalten", "éteindre", "apagar", "apagar equipo", "desligar", "spegni", "zet uit"],
-    &[
-        "log out *",
-        "* abmelden",
-        "fermer la session *",
-        "se déconnecter",
-        "cerrar sesión *",
-        "finalizar sessão *",
-        "terminar sessão *",
-        "logout",
-        "esegui il logout da *",
-        "log * uit",
-    ],
-];
-const LOG_OUT: usize = 2;
-const THIS_MAC: &str = "mac macbook imac computer";
-const POLITE: &str = "please bitte";
-
 /// With one of these first, a short label takes something back or turns it down: `Undo Send`, `Don't Allow`.
 const TAKES_BACK: &str = "undo cancel dont never stop not nicht";
 
@@ -294,43 +273,6 @@ pub(crate) fn text_is_serious(label: &str) -> bool {
         let says_so = words.len() <= SHORT_LINK || has_a_phrase || begins_with_a_consequence(words);
         words.len() <= LONGEST_LINK && says_so && names_a_consequence(words)
     })
-}
-
-/// Shuts down, restarts or logs out. Which of them, or nothing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SessionEnd(usize);
-
-impl SessionEnd {
-    pub(crate) const LOG_OUT: Self = Self(LOG_OUT);
-
-    /// An item of the Apple menu. All of them end in dots, unlike most items that only turn something off.
-    pub(crate) fn named(label: &str) -> Option<Self> {
-        let label = text::plain(label);
-        let label = label.trim_end();
-        let words = text::words(label);
-        let fits = |name: &&str| {
-            let (before, after) = name.split_once('*').unwrap_or((name, ""));
-            let (before, after) = (text::words(before), text::words(after));
-            let fixed = before.len().saturating_add(after.len());
-            let has_room = if name.contains('*') { words.len() >= fixed } else { words.len() == fixed };
-            has_room && words.starts_with(&before) && words.ends_with(&after)
-        };
-        let has_dots = label.ends_with('…') || label.ends_with("...");
-        SESSION_ENDS.iter().position(|names| has_dots && names.iter().any(fits)).map(Self)
-    }
-
-    /// The person typed just this. Whatever else they wrote about it needs the question.
-    pub(crate) fn is_asked_for_in(self, typed: &[String]) -> bool {
-        let said: Vec<&String> = typed.iter().filter(|word| !listed(POLITE, word)).collect();
-        let is_it = |name: &&str| {
-            let name = text::words(name);
-            let mut rest = said.iter().filter(|word| !name.contains(word)).peekable();
-            let is_all = rest.peek().is_none() || rest.any(|word| listed(THIS_MAC, word));
-            is_all && said.first().copied() == name.first() && name.iter().all(|word| said.contains(&word))
-        };
-        !typed.iter().any(|word| listed(TAKES_BACK, word))
-            && SESSION_ENDS.get(self.0).is_some_and(|names| names.iter().any(is_it))
-    }
 }
 
 /// `Delete` or `Delete Note`, and nothing more.

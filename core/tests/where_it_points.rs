@@ -113,6 +113,11 @@ fn nothing_that_is_off_limits_became_reachable() {
         (json!({"label":"","role":"text field","secure":true}), "refused secure_field"),
         (json!({"label":"Next","role":"button","own":true}), "refused own_controls"),
         (json!({"label":"Firewall","role":"switch"}), "refused security_settings"),
+        // The dialog that shuts down the Mac.
+        (
+            json!({"label":"Cancel","role":"button","app":"loginwindow","bundle":"com.apple.loginwindow"}),
+            "refused security_settings",
+        ),
     ] {
         for more in [json!({}), json!({"moved":true})] {
             assert_eq!(once(meant("Search", "button"), merged(seen.clone(), &more)), reason, "{seen}");

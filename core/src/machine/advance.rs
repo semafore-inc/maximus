@@ -16,9 +16,7 @@ use crate::controls;
 use crate::effect;
 use crate::observed::Observed;
 use crate::requested::Requested;
-use crate::safety::{
-    Level, Verdict, ends_the_session, judge, may_be_sent_later, may_send, presses_without_a_name, types_a_letter,
-};
+use crate::safety::{Level, Verdict, judge, may_be_sent_later, may_send, presses_without_a_name, types_a_letter};
 
 impl Core {
     pub(super) fn advance(&mut self) {
@@ -205,18 +203,10 @@ impl Core {
         }
     }
 
-    /// The first action ends the session as the person asked, or sends a message that they asked for, and the screen shows
-    /// just that. Each one goes out once
+    /// The first action sends a message that the person asked for, and the screen shows just that. Each one goes out once
     /// for a request, so a server that tries again has to ask. An error says why it asks.
     fn may_go_out(&mut self, seen: &Observed) -> Result<(), Option<&'static str>> {
         let Some(Item { action, asked, .. }) = self.queue.front() else { return Err(None) };
-        if let Some(end) = ends_the_session(action, &seen.at) {
-            let is_clear = asked.is_none()
-                && !seen.at.has_unread_names
-                && action.ask == Some(self.asks.newest())
-                && !self.uncertain.contains(&approval::likeness(action, seen));
-            return if is_clear && end.is_asked_for_in(&self.typed_last()) { Ok(()) } else { Err(None) };
-        }
         let requested = action.requested.as_ref().ok_or(None)?;
         if !self.protects_messages {
             return Err(Some("abilities"));
@@ -243,11 +233,6 @@ impl Core {
     /// The words that the person typed after this request.
     fn typed_after(&self, ask: u64) -> Vec<String> {
         self.typed.iter().filter(|(typed, _)| *typed > ask).map(|(_, word)| word.clone()).collect()
-    }
-
-    /// The words of the newest request, if it was typed.
-    fn typed_last(&self) -> Vec<String> {
-        self.typed_after(self.asks.newest().saturating_sub(1))
     }
 
     /// Nobody heard how the request ended, and it may have been a "don't". A newer one does not help while that one is open,
