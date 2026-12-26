@@ -7,7 +7,7 @@ public enum ShortAnswer: Sendable, Equatable {
     case no(goesOn: Bool)
     case other
 
-    /// - Parameter question: the line at the top of the card. "Send it" is a yes only if that says "Send".
+    /// - Parameter question: the line at the top of the card. "Send it" is a yes only if that is what the card asks.
     /// - Parameter isSpoken: a recogniser can mishear, so a yes then needs one of the clearest words. A no does not: at worst,
     ///   nothing happens.
     public init(_ words: String, to question: String, isSpoken: Bool = false) {
@@ -43,9 +43,11 @@ public enum ShortAnswer: Sendable, Equatable {
         text.lowercased().replacing("’", with: "").replacing("'", with: "").split { !$0.isLetter && !$0.isNumber }.map(String.init)
     }
 
-    /// "Send it", for a card that says "Send".
+    /// "Send it", for a card that begins with "Send" or with "Click “Send”". No other word of the card: it can hold a whole message.
     private static func verbs(of question: String) -> [[String]] {
-        Set(split(question)).subtracting(["in", "into", "on", "to", "and"]).flatMap { [[$0, "it"], [$0, "that"]] }
+        let words = split(question)
+        let clicks = words.prefix { ["click", "double", "right", "press"].contains($0) }
+        return words.prefix(clicks.count + 1).flatMap { [[$0, "it"], [$0, "that"]] }
     }
 
     private static func hasNo(_ words: [String]) -> Bool {

@@ -69,7 +69,7 @@ import Testing
     private func quiet(ms: Int) { sound(0.001, ms: ms) }
     private func speak(ms: Int) { sound(0.2, ms: ms) }
 
-    private func show(_ id: String = "a", digest: String = "d", summary: String = "Click \\\"Send\\\"?", readFor ms: Int = 500) {
+    private func show(_ id: String = "a", digest: String = "d", summary: String = "Click \\\"Send\\\"?", readFor ms: Int = 800) {
         core.answers["say"] = """
             [{"effect":"bar","state":"review","text":""},{"effect":"approval_show","approval":"\(id)","digest":"\(digest)","summary":"\(summary)","details":[]}]
             """
@@ -158,6 +158,77 @@ import Testing
         quiet(ms: 500)
         say("yes")
         #expect(answers.last?["digest"]?.string == digest && answers.count == 1)
+    }
+
+    /// The person began to speak while the first one showed. By the end of the word the second one can be read and answered.
+    @Test(arguments: [true, false]) func aYesNeverCountsForALaterQuestion(_ isGoneInBetween: Bool) {
+        show()
+        speak(ms: 300)
+        if isGoneInBetween { hide() }
+        show("b", digest: "e", summary: "Delete it?", readFor: 0)
+        speak(ms: 500)
+        #expect(session.canSayYes && session.approval?.id == "b")
+        ear.says("yes")
+        quiet(ms: 520)
+        ear.end("yes")
+        #expect(answers.isEmpty)
+        quiet(ms: 500)
+        say("yes")
+        #expect(answers.map { $0["approval"]?.string } == ["b"])
+    }
+
+    /// The Mac plays a video. Its sound comes back through the microphone, and nothing tells it from a person in the room. What was
+    /// playing when the question came is no answer. A yes that begins after that is one, which the person knows.
+    @Test func theMacsOwnSoundIsHeardLikeAnyVoice() {
+        speak(ms: 600)
+        show(readFor: 0)
+        speak(ms: 3000)
+        ear.says("and then she said yes")
+        quiet(ms: 600)
+        ear.end("yes")
+        #expect(answers.isEmpty && ear.heard == 0, "it was playing before the question")
+        quiet(ms: 500)
+        say("and then she said yes")
+        #expect(answers.isEmpty, "a yes in the middle of other words is none")
+        quiet(ms: 500)
+        say("yes")
+        #expect(answers.count == 1)
+    }
+
+    /// The same question about the same step, after a new look at the window.
+    private func ask(_ digest: String) {
+        core.answers["say"] = #"[{"effect":"check_target","id":"s1","check":1,"display":1}]"#
+        core.answers["target_checked"] = """
+            [{"effect":"bar","state":"review","text":""},{"effect":"approval_show","approval":"a","digest":"\(digest)","summary":"Click?",
+              "card":{"sentence":"Send “Hi” to Mom?","lines":[],"about":"same"},"details":[]}]
+            """
+        link.onEvent?(.say([:]))
+        quiet(ms: 20)
+    }
+
+    /// A chat goes on, for example. The person has read the question, so they can answer at once.
+    @Test func aQuestionThatComesBackUnchangedCanBeAnsweredAtOnce() {
+        ask("d")
+        quiet(ms: 800)
+        hide()
+        quiet(ms: 200)
+        ask("e")
+        #expect(session.canSayYes && session.hearsYes)
+        say("Yes, send it.")
+        #expect(answers == [["event": "approval", "approval": "a", "digest": "e", "yes": true]] && link.speech == 0)
+    }
+
+    @Test func aYesThatWasBegunBeforeItCameBackDoesNotCount() {
+        ask("d")
+        quiet(ms: 800)
+        speak(ms: 300)
+        ask("e")
+        quiet(ms: 520)
+        ear.end("yes")
+        #expect(answers.isEmpty && session.canSayYes, "it was for another digest")
+        quiet(ms: 200)
+        say("yes")
+        #expect(answers.count == 1 && answers.last?["digest"]?.string == "e")
     }
 
     /// It belongs to neither card. As new words it goes to the server, which also takes back whatever was agreed.

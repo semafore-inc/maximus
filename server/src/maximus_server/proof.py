@@ -172,12 +172,15 @@ class Prover(State):
                         after,
                         self._request(),
                         self._told_person(),
+                        wishes=self._wishes,
                         seconds=self.options.check,
                     )
                 if before is None:
                     return {}
                 goal_text = self._request() if proof else None
-                return await self._checker.check(before, after, what, goal_text, seconds=self.options.check)
+                return await self._checker.check(
+                    before, after, what, goal_text, wishes=self._wishes, seconds=self.options.check
+                )
         except TimeoutError:
             return None
         except ModelError as error:

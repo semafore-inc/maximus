@@ -155,7 +155,7 @@ impl Observed {
     }
 
     /// Everything an approval depends on. If any of it changes, the approval no longer fits. The app in front is left out,
-    /// because a click on the approval may change it, and so is what is around the control, because it is not shown.
+    /// because a click on the approval may change it. What is around the control counts by what the card says of it.
     pub(crate) fn to_json(&self) -> Value {
         json!({
             "at": self.at.to_json(),

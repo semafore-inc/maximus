@@ -1224,6 +1224,8 @@ private let extremes: [Double] = [
         default: rig.server.onEvent?(.speech(.ended, text: "Make it"))
         }
         #expect(spoken(core) == ["started", "partial", "ended"])
+        let end = core.events.last { $0["state"] == "ended" }
+        #expect(end?["cut"] == (how == "end" ? nil : true), "only the server knows that the person was done")
         rig.server.onEvent?(.speech(.partial, text: "Make it blue"))
         rig.server.onEvent?(.speech(.ended, text: "Make it blue"))
         #expect(spoken(core) == ["started", "partial", "ended"], "the rest of that sentence opens nothing")

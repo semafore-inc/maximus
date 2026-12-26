@@ -415,6 +415,8 @@ public struct LiveWish: Sendable {
         let text = fieldText
         // "Stop" ends everything, not only the question.
         if let question = session.approval, Session.isForServer(text), answers(text, to: question) { return }
+        // Return in the empty field.
+        if text.isEmpty, let approval = session.approval { return session.answer(approval, yes: true) }
         lookAtPermissions()
         // Before anything leaves. The words stay in the field, so that they can be sent once it is put right.
         if Session.isForServer(text), let missing = lack() { return say(missing) }
@@ -477,7 +479,10 @@ public struct LiveWish: Sendable {
         session.getReady()
     }
 
-    public func escape() {
+    /// - Parameter isInBar: the bar has the keyboard, and Escape there also says no to its question.
+    public func escape(isInBar: Bool = false) {
+        let question = isInBar && fieldText.isEmpty ? session.approval : nil
+        defer { if let question { session.answer(question, yes: false) } }
         if session.bar != .idle, session.bar != .offline, session.bar != .failed {
             stopHint = true
             clock.at(clock.nowMs + 1000) { [weak self] in self?.stopHint = false }

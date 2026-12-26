@@ -141,6 +141,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var waiting: [CoreEvent] = []
     @ObservationIgnored private var isHandling = false
     @ObservationIgnored private var isSpeaking = false
+    @ObservationIgnored private var ends = SentenceEnds()
     /// An answer that the person had and has moved on from. The core keeps it for a while after the next request, but it
     /// is not shown again unless the server says it again.
     @ObservationIgnored private var oldAnswer = ""
@@ -192,10 +193,18 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// Called when the pictures ended by themselves. Says whether the person ended them.
     @ObservationIgnored public var onEnded: ((_ byPerson: Bool) -> Void)?
     /// The step the last question was about, and what it said. A core may give every card a new name.
-    @ObservationIgnored private var lastQuestion: (step: String?, digest: String)?
+    @ObservationIgnored private var lastQuestion: (step: String?, approval: Approval)?
+    /// When the last question went away.
+    @ObservationIgnored private var hiddenAt: UInt64?
+    /// The step that the person said yes to. If it asks again, something changed in between.
+    @ObservationIgnored private var saidYes: String?
+    /// How often it asked since it had nothing to do.
+    @ObservationIgnored private var questions = 0
     @ObservationIgnored private var settling = 0
     /// Nobody reads a card and answers it sooner. A press that comes earlier was meant for what was there before.
     public static let settleMs: UInt64 = 400
+    /// A question that comes back within this time is still the one that the person was reading.
+    static let sameQuestionMs: UInt64 = 3000
     /// Called with the points that the next step needs, and the display, before anything is read there. Nothing in the way of
     /// Maximus's own may stay. Says whether something had to move. Called without points when the work is over.
     @ObservationIgnored public var onAim: ((_ points: [ScreenPoint], _ display: Int) -> Bool)?
@@ -380,7 +389,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// for anything that the server says or the screen shows.
     public func answer(_ approval: Approval, yes: Bool) {
         guard self.approval == approval, canSayYes || !yes else { return }
-        note(yes ? "You said yes: \(approval.summary)" : "You said no: \(approval.summary)")
+        // Without the question, because that can hold a message and a name.
+        note(yes ? "You said yes" : "You said no")
+        saidYes = yes ? asked?.id : nil
         if yes { agreed = (asked?.id, approval.digest, asked.flatMap { readings[$0.id] }) }
         tell(.approval(id: approval.id, digest: approval.digest, yes: yes))
     }
@@ -605,12 +616,14 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         (hasHeard, early) = (false, nil)
         mic.stop()
         endSpeech()
+        ends.forget()
     }
 
     /// Whatever was being said belongs to the request that ended here. The rest of it opens nothing and is not sent. The
     /// microphone stays on, so that the person can speak again, and the bar shows that.
     private func hush() {
         endSpeech()
+        ends.forget()
         voice.shut()
         ear?.forget()
         early = nil
@@ -618,12 +631,14 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         lookAfresh()
     }
 
-    private func endSpeech() {
+    /// - Parameter isCut: the server did not say that the person was done, so "don't" may have been the next word.
+    private func endSpeech(isCut: Bool = true) {
         guard isSpeaking else { return }
         isSpeaking = false
         if !transcript.isEmpty { request.add(transcript, goesOn: speechGoesOn) }
         transcript = ""
-        tell(.speech(.ended))
+        let end = ends.end(isCut: isCut)
+        tell(.speech(.ended, isCut: end.isCut, isUnsure: end.isUnsure))
     }
 
     /// For words that were not sent and are not kept.
@@ -743,7 +758,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .seen(let message): tell(.seen(message))
         case .link(let state): if !hasFailed { show(state) }
         case .problem(let words): problem = words
-        case .speech(let state, let text):
+        case .sentenceOver(let sentence, let isCut):
+            if let isCut = ends.over(sentence, isCut: isCut, isSpeaking: isSpeaking) { tell(.speechComplete(isCut: isCut)) }
+        case .speech(let state, let text, let sentence):
             // Since the stop no sound was sent, so words can only be from before it.
             guard microphone == .on, !voice.isShut else { return }
             if state == .started {
@@ -751,10 +768,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
                 unfinished = nil
                 speechGoesOn = isBusy
                 isSpeaking = true
+                ends.begin()
             }
             // The rest of a sentence that Stop or mute cut off opens nothing and shows nothing.
             guard isSpeaking else { return }
-            if state == .ended { return endSpeech() }
+            if state == .ended { return endSpeech(isCut: false) }
+            if state == .partial { ends.words(of: sentence) }
             transcript = text
             tell(.speech(state))
         }
@@ -1055,7 +1074,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if let why = approval.notAsRequested { logger.notice("a message that was asked for needs a yes: \(why, privacy: .public)") }
             show(approval)
             watchQuestion()
-        case .approvalHide(let id): if approval?.id == id { noQuestion() }
+        case .approvalHide(let id):
+            guard approval?.id == id else { return }
+            noQuestion()
+            hiddenAt = clock.nowMs
         case .bar(let state, let text):
             isWaiting = false
             show(state, text)
@@ -1087,24 +1109,44 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     private func show(_ next: Approval) {
         guard next != approval else { return }
-        if lastQuestion?.step != asked?.id { changesInARow = 0 }
-        approvalChanged = lastQuestion.map { $0.step == asked?.id && $0.digest != next.digest } ?? false
-        lastQuestion = (asked?.id, next.digest)
+        let isSameStep = lastQuestion?.step == asked?.id && asked != nil
+        if !isSameStep { changesInARow = 0 }
+        let isSame = isSameStep && lastQuestion.map { next.asksTheSame(as: $0.approval) } == true
+        let isLostYes = isSameStep && saidYes == asked?.id
+        approvalChanged = isSameStep && (!isSame || isLostYes)
+        saidYes = nil
+        lastQuestion = (asked?.id, next)
+        questions += 1
+        let kind = !isSameStep ? "new" : isLostYes ? "again after a yes" : isSame ? "same words" : "changed"
+        logger.notice("question \(self.questions): \(kind, privacy: .public), with \(next.lines.map(\.name).joined(separator: ", "), privacy: .public)")
+        // Something else in the window changed. The person reads the same as a moment ago, so nothing has to begin again.
+        let isStillThere = approval != nil || hiddenAt.map { clock.nowMs < $0 + Self.sameQuestionMs } ?? false
+        let goesOn = isSame && !isLostYes && canSayYes && isStillThere
         approval = next
+        isEarReady = ear?.isReady ?? false
+        // An answer that was begun for the one before still does not count, because this one has another digest.
+        guard !goesOn else { return listen(for: next) }
         canSayYes = false
         settling += 1
         let turn = settling
         ear?.ask(nil, isSpeaking: voice.isSpeaking)
-        isEarReady = ear?.isReady ?? false
         if isEarReady { ear?.prepare() }
         clock.at(clock.nowMs + Self.settleMs) { [weak self] in
             guard let self, settling == turn else { return }
             canSayYes = true
-            if approval == next, isEarReady { ear?.ask(next, isSpeaking: voice.isSpeaking) }
+            if approval == next { listen(for: next) }
         }
     }
 
+    /// From now on, what the person says can be the answer.
+    private func listen(for question: Approval) {
+        guard isEarReady else { return }
+        ear?.prepare()
+        ear?.ask(question, isSpeaking: voice.isSpeaking)
+    }
+
     private func show(_ state: BarState, _ text: String) {
+        if state == .idle { questions = 0 }
         // The end of a connection that nobody used is no loss, and the log has it already.
         let isResting = state == .offline && linkState == .resting
         if state != bar || text != barText, state != .idle, !isResting { note(text.isEmpty ? state.rawValue.capitalized : text) }

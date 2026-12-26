@@ -18,7 +18,7 @@ public enum MicrophoneState: Sendable, Equatable {
         case .blocked: "Mic not allowed"
         }
     }
-    public var icon: String { self == .on ? "mic.fill" : "mic.slash" }
+    public var icon: String { self == .on ? "mic.fill" : self == .waiting ? "mic" : "mic.slash" }
 }
 
 public enum BarButton: Sendable, Equatable, CaseIterable {

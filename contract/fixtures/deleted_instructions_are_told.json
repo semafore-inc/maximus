@@ -1,0 +1,88 @@
+{
+ "name": "deleted_instructions_are_told",
+ "why": "A server that continues the task still knows the old ones, so an empty text is sent too.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "instructions": "Use British spelling."
+    }
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions"
+    }
+   ]
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions",
+     "payload": {
+      "v": 1,
+      "text": "Use British spelling."
+     }
+    }
+   ]
+  },
+  {
+   "at": 100,
+   "in": {
+    "event": "connection",
+    "up": false
+   }
+  },
+  {
+   "at": 200,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "instructions": ""
+    }
+   }
+  },
+  {
+   "at": 1300,
+   "in": {
+    "event": "tick"
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions"
+    }
+   ]
+  },
+  {
+   "at": 2000,
+   "in": {
+    "event": "connection",
+    "up": true,
+    "resume": "r"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.hello"
+    },
+    {
+     "effect": "send",
+     "track": "maximus.instructions",
+     "payload": {
+      "v": 1,
+      "text": ""
+     }
+    }
+   ]
+  }
+ ]
+}

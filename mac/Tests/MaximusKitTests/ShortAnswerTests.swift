@@ -30,6 +30,14 @@ struct ShortAnswerTests {
     ])
     func anythingElseIsNeverAYes(_ words: String) { #expect(ShortAnswer(words, to: card) == .other) }
 
+    /// The card says what goes out, and those words are no answers.
+    @Test func onlyTheActionOfTheCardIsAnAnswer() {
+        let card = "Send “Call it off, buy that and delete it” to Mom in WhatsApp?"
+        #expect(ShortAnswer("send it", to: card) == .yes && ShortAnswer("Yes, send that", to: card, isSpoken: true) == .yes)
+        for words in ["call it", "buy that", "delete it", "yes, delete it"] { #expect(ShortAnswer(words, to: card) == .other) }
+        #expect(ShortAnswer("buy it", to: "Click “Buy now” in Safari?") == .yes)
+    }
+
     /// The recogniser changes its mind about the first word or two, so those decide nothing yet.
     @Test func itIsKnownEarlyThatALongerSentenceIsNoAnswer() {
         #expect(!ShortAnswer.isSurelyMore("yet", than: card) && !ShortAnswer.isSurelyMore("yes but", than: card))

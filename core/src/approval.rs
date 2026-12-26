@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::action::{Action, Kind};
+use crate::card::Card;
 use crate::observed::Observed;
 use crate::text::{shortened, visible};
 
@@ -18,7 +19,10 @@ pub(crate) struct Approval {
 
 /// Object keys are sorted, so the same content always gives the same digest.
 pub(crate) fn digest(action: &Action, seen: &Observed) -> String {
-    hashed(&json!({"purpose": "maximus.approval.v1", "action": action.to_json(), "seen": seen.to_json()}))
+    hashed(&json!({
+        "purpose": "maximus.approval.v1", "action": action.to_json(), "seen": seen.to_json(),
+        "card": Card::new(action, seen, false).to_json(),
+    }))
 }
 
 fn hashed(content: &Value) -> String {
@@ -55,7 +59,7 @@ fn real_name<'a>(asked_for: &'a str, seen: &'a Observed) -> &'a str {
     if seen.at.app.trim().is_empty() { asked_for } else { &seen.at.app }
 }
 
-fn summary(action: &Action, seen: &Observed) -> String {
+pub(crate) fn summary(action: &Action, seen: &Observed) -> String {
     let place = &seen.at;
     let control = named(&place.label);
     let what = match &action.kind {
@@ -130,7 +134,7 @@ impl Approval {
     pub(crate) fn show(&self, action: &Action, seen: &Observed, may_repeat: bool, why: Option<&str>) -> Value {
         let mut effect = json!({
             "effect": "approval_show", "approval": self.name, "digest": self.digest, "summary": self.summary,
-            "details": details(action, seen, may_repeat),
+            "details": details(action, seen, may_repeat), "card": Card::new(action, seen, may_repeat).to_json(),
         });
         if let (Some(why), Some(fields)) = (why, effect.as_object_mut()) {
             fields.insert("not_as_requested".to_owned(), json!(why));
