@@ -2,87 +2,83 @@ import Foundation
 import MaximusDemo
 import MaximusKit
 import MaximusSetup
-import MaximusUI
 import MaximusUpdate
 import Testing
 
 @testable import MaximusApp
+@testable import MaximusUI
 
-/// How setup and the updates see the real practice window. Everything in it is made up, and no window is shown.
+/// How setup and the updates see the app. Everything in it is made up, and no window is shown.
 @MainActor @Suite struct SetupConnectionTests {
     let clock = ManualClock()
+    let demo: Demo
     let model: AppModel
     let connection: SetupConnection
 
     init() {
-        let model = AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, liveObstacle: "Practice only") { _ in
-            throw CocoaError(.featureUnsupported)
-        }
-        self.model = model
-        let updates = Updates(bundle: Bundle(for: ManualClock.self), clock: clock) { model.doing }
-        connection = SetupConnection(model: model, updates: updates, showPractice: {}, showSettings: {})
+        let demo = Demo(clock: clock)
+        var settings = AppSettings()
+        settings.destination = .server(address: "maximus.example.com")
+        let model = AppModel(
+            store: MemorySettings(settings), permissions: FakePermissions(.all()), clock: clock, canConnect: true, waitsForBar: false
+        ) { _ in LiveComputer(session: demo.session, tryOut: nil, start: {}, end: {}) }
+        (self.demo, self.model) = (demo, model)
+        connection = SetupConnection(
+            model: model, updates: Updates(bundle: Bundle(for: ManualClock.self), clock: clock, giveSignIns: {}) { model.doing }, showSettings: {})
     }
 
-    private func start() throws -> (practice: any SetupPractice, stops: Int) {
-        let practice = try #require(connection.practice)
-        practice.play()
+    /// It is on all day. An update would otherwise never come.
+    @Test func updatesWaitForWorkButNotForTheMicrophone() throws {
+        #expect(model.doing == .nothing)
+        model.toggleMicrophone()
+        #expect(model.session.microphone == .on && model.doing == .nothing)
+        demo.server.play(try #require(Story.chapters.first))
         clock.advance(by: 2000)
-        #expect(practice.isPlaying)
-        return (practice, practice.stops)
-    }
-
-    @Test func stopInTheBarCounts() throws {
-        let (practice, before) = try start()
+        #expect(demo.server.isPlaying && model.doing == .working)
         model.press(.stop)
-        #expect(practice.stops > before && !practice.isPlaying)
+        #expect(model.doing == .nothing)
     }
 
-    @Test func escapeTwiceCounts() throws {
-        let (practice, before) = try start()
-        model.escape()
-        clock.advance(by: 100)
-        model.escape()
-        #expect(practice.stops > before && !practice.isPlaying)
-    }
-
-    @Test func aTaskThatEndsByItselfCountsAsFinished() throws {
-        let (practice, before) = try start()
-        let finished = practice.finishedTasks
-        for _ in 0..<3000 where practice.isPlaying { clock.advance(by: 20) }
-        #expect(!practice.isPlaying && practice.finishedTasks == finished + 1 && practice.stops == before)
-    }
-
-    /// Its buttons stop what runs first, and one of the stories plays a stop.
-    @Test func anotherStoryIsNoStop() throws {
-        for story in Story.chapters.dropFirst() {
-            let (practice, before) = try start()
-            model.session.stop()
-            model.demo?.server.play(story)
-            #expect(practice.isPlaying || practice.stops <= before)
-            for _ in 0..<6000 where practice.isPlaying { clock.advance(by: 20) }
-            #expect(practice.stops <= before, "\(story.id)")
+    /// One download for setup and Settings, or it would load twice.
+    @Test func setupAndSettingsShareTheDownload() {
+        #expect(connection.hearing == nil)
+        let files = FakeHearingFiles(.ready)
+        let model = AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, hearing: files) { [demo] _ in
+            LiveComputer(session: demo.session, tryOut: nil, start: {}, end: {})
         }
+        let connection = SetupConnection(
+            model: model, updates: Updates(bundle: Bundle(for: ManualClock.self), clock: clock, giveSignIns: {}) { model.doing }, showSettings: {})
+        #expect(connection.hearing === files && model.hearing === files)
     }
 
-    @Test func leavingEndsTheTask() throws {
-        let (practice, _) = try start()
-        practice.halt()
-        #expect(!practice.isPlaying)
-    }
-
-    @Test func updatesWaitForWorkAndForTheMicrophone() throws {
-        #expect(model.doing == .nothing)
-        model.session.toggleMicrophone()
-        #expect(model.session.microphone == .on && model.doing == .working, "it listens, also before the first word")
-        model.session.toggleMicrophone()
-        #expect(model.doing == .nothing)
-        let (practice, _) = try start()
-        #expect(model.doing == .working)
-        practice.halt()
+    /// The download alone is not enough: only the app knows what it sends.
+    @Test func onlyAnswersAreHeardHereUntilTheAppSaysOtherwise() {
+        func connection(_ heard: (() -> HeardHere)?) -> SetupConnection {
+            let make: (LiveWish) -> LiveComputer = { [demo] _ in LiveComputer(session: demo.session, tryOut: nil, start: {}, end: {}) }
+            let files = FakeHearingFiles(.ready)
+            let model = heard.map {
+                AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, hearing: files, heardHere: $0, makeLive: make)
+            } ?? AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, hearing: files, makeLive: make)
+            return SetupConnection(
+                model: model, updates: Updates(bundle: Bundle(for: ManualClock.self), clock: clock, giveSignIns: {}) { model.doing }, showSettings: {})
+        }
+        #expect(connection(nil).heardHere == .answers)
+        var heard = HeardHere.answers
+        let changing = connection { heard }
+        heard = .everything
+        #expect(changing.heardHere == .everything, "it is asked each time")
     }
 
     @Test func aHiddenAppReachesTheSettings() {
         connection.change { $0.hiddenApps = ["com.example.bank"] }
         #expect(model.settings.hiddenApps == ["com.example.bank"])
+    }
+
+    /// The person finishes setup, and nothing else has to be pressed.
+    @Test func afterSetupItListensWithoutAPress() {
+        demo.server.onEvent?(.ready(["v": 1, "epoch": 1]))
+        #expect(model.session.microphone == .off, "not while setup explains it")
+        connection.change { $0.finishedSetup = true }
+        #expect(model.session.microphone == .on)
     }
 }

@@ -11,13 +11,8 @@ import Testing
 @MainActor @Suite(.serialized) struct UITests {
     let clock = ManualClock()
 
-    private func model(
-        _ settings: AppSettings = AppSettings(), store: MemorySettings? = nil, obstacle: String? = "Practice only"
-    ) -> AppModel {
-        AppModel(
-            store: store ?? MemorySettings(settings), permissions: FakePermissions(), clock: clock, liveObstacle: obstacle
-        ) { _ in throw CocoaError(.featureUnsupported) }
-    }
+    private func story(_ settings: AppSettings = AppSettings()) -> (model: AppModel, demo: Demo) { Snapshots.withStory(settings, clock: clock) }
+    private func model(_ settings: AppSettings = AppSettings()) -> AppModel { story(settings).model }
 
     private func commandD(own: Bool) throws -> NSEvent {
         let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 2, keyDown: true))
@@ -94,13 +89,13 @@ import Testing
         }
     }
 
-    /// The "computer" in here is the practice one, so nothing real is reached.
+    /// The "computer" in here is a made-up one, so nothing real is reached.
     @Test func restartMakesANewCoreAndConnectionAndPassesNothingOn() throws {
         var cores: [FailingCore] = []
         var links: [SilentLink] = []
         var ended = 0
         let model = AppModel(
-            store: MemorySettings(), permissions: FakePermissions(), clock: clock, liveObstacle: nil
+            store: MemorySettings(), permissions: FakePermissions(), clock: clock
         ) { [clock] _ in
             cores.append(FailingCore())
             links.append(SilentLink())
@@ -110,7 +105,6 @@ import Testing
                 link: links.last!, clock: clock, destination: "test")
             return LiveComputer(session: session, tryOut: NothingToTry(), start: {}, end: { ended += 1 })
         }
-        model.useThisComputer(true)
         links[0].onEvent?(.ready(["v": 1, "epoch": 0, "resume": "old-token"]))
         model.press(.restart)
         #expect(cores.count == 1, "a working core is never replaced")
@@ -125,17 +119,9 @@ import Testing
         #expect(!links[1].sent.contains { $0.payload.text.contains("old-token") })
     }
 
-    @Test func aDemoRunNeverTakesTheKeyboard() {
-        let panel = OwnPanel(content: Text("Demo"))
-        panel.neverTakesKeyboard = true
-        #expect(!panel.canBecomeKey)
-        let window = WatchOnlyWindow(contentViewController: NSHostingController(rootView: Text("Practice")))
-        #expect(!window.canBecomeKey && !window.canBecomeMain)
-    }
-
     @Test func minimisingKeepsTheTaskGoing() throws {
-        let model = model()
-        model.demo?.server.play(try #require(Story.chapters.first))
+        let (model, demo) = story()
+        demo.server.play(try #require(Story.chapters.first))
         for _ in 0..<3000 where model.session.bar != .working { clock.advance(by: 20) }
         #expect(model.session.bar == .working)
         model.toggleBar()
@@ -147,8 +133,8 @@ import Testing
     }
 
     @Test func escapeTwiceWithinASecondStops() throws {
-        let model = model()
-        model.demo?.server.play(try #require(Story.chapters.first))
+        let (model, demo) = story()
+        demo.server.play(try #require(Story.chapters.first))
         for _ in 0..<3000 where model.session.bar != .working { clock.advance(by: 20) }
         model.escape()
         #expect(model.stopHint && model.session.bar == .working)
@@ -163,23 +149,6 @@ import Testing
         #expect(model.session.microphone == .on)
         model.switchVoiceAndTyping()
         #expect(model.session.microphone == .off && model.fieldRequests == 1)
-    }
-
-    @Test func theRealComputerIsRefusedWhereItIsNotOffered() {
-        var settings = AppSettings()
-        settings.useThisComputer = true
-        let store = MemorySettings(settings)
-        let model = model(store: store, obstacle: "Practice only")
-        #expect(model.live == nil && model.demo != nil)
-        #expect(model.problem == "Practice only")
-        #expect(!store.load().useThisComputer)
-    }
-
-    @Test func aFailedStartFallsBackToPractice() {
-        let model = model(obstacle: nil)
-        model.useThisComputer(true)
-        #expect(model.live == nil && model.demo != nil && model.problem != nil)
-        #expect(!model.settings.useThisComputer)
     }
 
     @Test func aTakenShortcutIsSaid() {
@@ -237,11 +206,13 @@ import Testing
     }
 
     @Test func everyWindowDrawsInLightAndDark() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("maximus-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
+        // For people who want to look at them.
+        let wanted = ProcessInfo.processInfo.environment["MAXIMUS_PICTURES"].map { URL(fileURLWithPath: $0).appendingPathComponent("app") }
+        let folder = wanted ?? FileManager.default.temporaryDirectory.appendingPathComponent("maximus-\(UUID().uuidString)")
+        defer { if wanted == nil { try? FileManager.default.removeItem(at: folder) } }
         Snapshots(folder: folder).renderAll()
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        #expect(files.count == 2 * (Snapshots.moments.count + 20 + 3 + Snapshots.accounts.count + Snapshots.practiceMoments.count))
+        #expect(files.count == 2 * (Snapshots.moments.count + 25 + 13 + Snapshots.accounts.count + Snapshots.ownApps.count + Snapshots.hearing.count + 1 + 1 + 7 + 2 + 1))
         let different = try Set(files.map { try Data(contentsOf: $0) })
         #expect(different.count == files.count, "every state looks different")
     }
@@ -289,42 +260,34 @@ import Testing
     }
 
     @Test func aRequestTypedInTheBarIsSentOnceAndTheFieldEmptied() {
-        let model = model()
+        let (model, demo) = story()
         model.fieldText = "turn this into a bar chart please"
         model.submitField()
-        #expect(model.fieldText.isEmpty && model.demo?.server.chapter?.id == "chart")
+        #expect(model.fieldText.isEmpty && demo.server.chapter?.id == "chart")
         model.submitField()
         for _ in 0..<1500 { clock.advance(by: 20) }
-        #expect(model.demo?.world.chart == .bar)
+        #expect(demo.world.chart == .bar)
     }
 
-    @Test func turningTheRealComputerOnAndOffEndsWhatWasRunning() throws {
+    @Test func theComputerIsStartedOnceAndToldOfHiddenApps() {
         let clock = clock
         var (started, ended) = (0, 0)
         var hidden: [Set<String>] = []
-        let model = AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, liveObstacle: nil) { wish in
-            #expect(wish.settings.useThisComputer, "the person's yes comes along")
-            return LiveComputer(
+        let model = AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock) { _ in
+            LiveComputer(
                 session: Demo(clock: clock).session, tryOut: NothingToTry(), start: { started += 1 }, end: { ended += 1 },
                 hide: { hidden.append($0) })
         }
-        let practice = model.session
-        model.demo?.server.play(try #require(Story.chapters.first))
-        model.useThisComputer(true)
-        #expect(started == 1 && model.demo == nil && model.live != nil && model.settings.useThisComputer)
-        #expect(practice.bar == .idle && practice.microphone == .off, "the story ended")
+        #expect(started == 1 && ended == 0, "nobody has to turn it on")
         model.change { $0.hiddenApps = ["com.example.bank"] }
         model.change { $0.corner = .left }
         #expect(hidden == [["com.example.bank"]], "told at once, and only when it changed")
-        model.useThisComputer(false)
-        #expect(ended == 1 && model.demo != nil && model.live == nil && !model.settings.useThisComputer)
-        model.useThisComputer(true)
         model.quit()
-        #expect(ended == 2)
+        #expect(ended == 1)
     }
 
     @Test func everyBarButtonDoesItsPart() throws {
-        let model = model()
+        let (model, demo) = story()
         var opened = 0
         model.onOpenSettings = { opened += 1 }
         model.press(.settings)
@@ -335,14 +298,25 @@ import Testing
         model.isMinimised = true
         model.press(.review)
         #expect(!model.isMinimised && model.reviewRequests == 1)
-        model.demo?.server.play(try #require(Story.chapters.first { $0.id == "takeover" }))
+        demo.server.play(try #require(Story.chapters.first { $0.id == "takeover" }))
         for _ in 0..<3000 where model.session.bar != .paused { clock.advance(by: 20) }
         model.press(.resume)
         #expect(model.session.bar == .working)
-        model.demo?.server.onEvent?(.connection(up: false))
+        demo.server.onEvent?(.connection(up: false))
         #expect(model.session.bar == .offline)
         model.press(.retry)
         #expect(model.session.bar != .offline)
+    }
+
+    /// The offer has a place of its own there, and a Mac that cannot do it shows nothing.
+    @Test func settingsOfferTheDownloadOnlyWhereItWorks() {
+        func height(_ state: HearingFilesState?) -> CGFloat {
+            let host = NSHostingView(rootView: HearingSection(files: state.map(FakeHearingFiles.init), here: .answers).frame(width: 500))
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+        #expect(height(nil) == 0 && height(.impossible) == 0)
+        for state in Snapshots.hearing.map(\.state) { #expect(height(state) > 0) }
     }
 
     /// Every size of text, a chosen server, hidden apps and a problem, drawn without a window on the screen.
@@ -362,7 +336,7 @@ import Testing
         chosen.destination = .server(address: "my-server.local")
         chosen.hiddenApps = ["com.example.bank"]
         #expect(size(chosen, problem: true).height > size(AppSettings()).height, "the address has a field of its own")
-        for destination in [Destination.semafore, .thisMac] {
+        for destination in [Destination.semafore, .ownApp, .thisMac] {
             chosen.destination = destination
             #expect(size(chosen).height > 0)
         }

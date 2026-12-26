@@ -280,22 +280,89 @@ private let extremes: [Double] = [
         #expect(rig.server.samples > before, "a new sentence is heard after a second of quiet")
     }
 
-    /// Nobody can see that it is on, and whoever comes back does not expect it. Also while it rests at a password field.
-    @Test(arguments: [false, true]) func aLockTurnsTheMicrophoneOff(_ isAtPassword: Bool) {
+    /// Nobody can see that it is on. Whoever comes back finds it as they left it, also if a password field had the focus.
+    @Test(arguments: [false, true]) func aLockPausesTheMicrophone(_ isAtPassword: Bool) {
         let rig = Rig()
         rig.server.task(state: "done")
         rig.session.setMicrophone(on: true)
         rig.session.passwordField(focused: isAtPassword)
         rig.session.screen(isAway: true)
-        #expect(rig.session.microphone == .off && !rig.microphone.isOn)
-        #expect(rig.session.problem == "The screen was locked or went to sleep, so the microphone is off. Press Talk to go on.")
-        rig.session.screen(isAway: false)
-        rig.session.passwordField(focused: false)
+        #expect(rig.session.microphone == .resting && !rig.microphone.isOn && rig.session.problem == nil)
         let before = rig.server.samples
         rig.microphone.hear()
-        #expect(rig.session.microphone == .off && !rig.microphone.isOn && rig.server.samples == before)
+        #expect(rig.server.samples == before)
+        rig.session.screen(isAway: false)
+        #expect(rig.microphone.isOn == !isAtPassword, "only once nothing is in the way")
+        rig.session.passwordField(focused: false)
+        #expect(rig.session.microphone == .on && rig.microphone.isOn && rig.session.problem == nil)
+    }
+
+    @Test func whoTurnsItOffDuringALockFindsItOff() {
+        let rig = Rig()
         rig.session.setMicrophone(on: true)
-        #expect(rig.microphone.isOn && rig.session.problem == nil)
+        rig.session.screen(isAway: true)
+        rig.session.setMicrophone(on: false)
+        rig.session.screen(isAway: false)
+        #expect(rig.session.microphone == .off && !rig.microphone.isOn)
+        rig.session.screen(isAway: true)
+        rig.session.setMicrophone(on: true)
+        #expect(!rig.microphone.isOn, "nor does a press open it behind a lock")
+    }
+
+    // MARK: Without a press on Talk
+
+    @Test func itComesOnAsSoonAsTheServerCanHear() {
+        let rig = Rig()
+        rig.server.onEvent?(.connection(up: false))
+        rig.session.listen()
+        #expect(rig.session.microphone == .off && !rig.microphone.isOn, "nobody hears it yet")
+        rig.server.onEvent?(.connection(up: true))
+        rig.server.onEvent?(ready(nil))
+        #expect(rig.session.microphone == .on && rig.microphone.isOn && rig.session.problem == nil)
+        rig.microphone.hear(FakeMicrophone.hum(16_000))
+        #expect(rig.server.samples == 0, "somebody may be in the middle of a sentence")
+        rig.microphone.hear()
+        #expect(rig.server.samples > 0)
+    }
+
+    @Test func thePersonsOffStays() {
+        let rig = Rig()
+        rig.session.listen()
+        rig.server.onEvent?(ready(nil))
+        rig.session.setMicrophone(on: false)
+        for _ in 0..<2 {
+            rig.server.onEvent?(.connection(up: false))
+            rig.server.onEvent?(.connection(up: true))
+            rig.server.onEvent?(ready(nil))
+            rig.session.screen(isAway: true)
+            rig.session.screen(isAway: false)
+        }
+        #expect(rig.session.microphone == .off && !rig.microphone.isOn)
+    }
+
+    /// Speech is added to a server while the app runs, or a server without it comes back again and again.
+    @Test func aServerWithoutSpeechIsSaidOnceAndHearsLater() {
+        let rig = Rig()
+        rig.session.listen()
+        rig.server.onEvent?(ready(false))
+        #expect(rig.session.microphone == .off && rig.session.problem == Session.cannotHear)
+        rig.session.clearProblem()
+        for _ in 0..<3 {
+            rig.server.onEvent?(.connection(up: false))
+            rig.server.onEvent?(.connection(up: true))
+            rig.server.onEvent?(ready(false))
+            #expect(rig.session.microphone == .off && rig.session.problem == nil, "once is enough")
+        }
+        rig.server.onEvent?(.connection(up: false))
+        rig.server.onEvent?(.connection(up: true))
+        rig.server.onEvent?(ready(true))
+        #expect(rig.session.microphone == .on && rig.microphone.isOn && rig.session.problem == nil)
+        rig.server.onEvent?(.connection(up: false))
+        rig.server.onEvent?(.connection(up: true))
+        rig.server.onEvent?(ready(false))
+        #expect(rig.session.problem == Session.cannotHear, "it could hear in between, so this is news")
+        rig.server.onEvent?(ready(true))
+        #expect(rig.session.problem == nil && rig.session.microphone == .on, "what was said is over")
     }
 
     @Test func afterAFailureUnlockingDoesNotConnect() {
@@ -430,7 +497,7 @@ private let extremes: [Double] = [
         #expect(rig.session.problem == nil)
     }
 
-    /// The microphone rests at a password field, and would come back by itself.
+    /// The microphone rests at a password field, and would come back with the end of it.
     @Test func aRestingMicrophoneDoesNotComeBackForNobody() {
         let rig = Rig()
         rig.session.setMicrophone(on: true)
@@ -665,7 +732,7 @@ private let extremes: [Double] = [
         broken.server.onEvent?(.link(.connected))
         broken.session.escape()
         #expect(broken.session.bar == .failed && broken.session.linkState == .none)
-        #expect(LinkState.connected.badge(isPractice: false, bar: .failed) == nil)
+        #expect(LinkState.connected.badge(bar: .failed) == nil)
     }
 
     @Test func quittingMakesNoNewConnection() {
@@ -1157,6 +1224,8 @@ private let extremes: [Double] = [
         default: rig.server.onEvent?(.speech(.ended, text: "Make it"))
         }
         #expect(spoken(core) == ["started", "partial", "ended"])
+        let end = core.events.last { $0["state"] == "ended" }
+        #expect(end?["cut"] == (how == "end" ? nil : true), "only the server knows that the person was done")
         rig.server.onEvent?(.speech(.partial, text: "Make it blue"))
         rig.server.onEvent?(.speech(.ended, text: "Make it blue"))
         #expect(spoken(core) == ["started", "partial", "ended"], "the rest of that sentence opens nothing")
@@ -1250,8 +1319,8 @@ private let extremes: [Double] = [
         }
     }
 
-    /// A changed recipient would look the same, so a yes could be for something else than what the person saw.
-    @Test(arguments: ["click", "key"]) func aWindowThatCouldNotBeReadIsNeverAskedAbout(_ kind: String) {
+    /// Some windows can never be read to their end. The person sees that window, so they can still say yes.
+    @Test(arguments: ["click", "key"]) func aWindowThatCouldNotBeReadIsAskedAboutWithAWarning(_ kind: String) throws {
         let reader = PartReader([])
         reader.isIncomplete = true
         let (server, clock) = (HostileServer(), ManualClock())
@@ -1264,20 +1333,15 @@ private let extremes: [Double] = [
         server.task()
         let target: JSONValue = ["label": "Send", "role": "button"]
         server.act("a", kind == "click" ? ["kind": "click", "x": 1, "y": 1, "target": target] : ["kind": "key", "keys": ["return"], "target": target])
-        for _ in 0..<100 {
-            clock.advance(by: 100)
-            #expect(session.approval == nil)
-        }
-        #expect(session.problem?.contains("could not read all of this window") == true)
-        #expect(server.statuses("a").count == 1 && server.statuses("a") != ["done"] && computer.performed.isEmpty)
-
-        reader.isIncomplete = false
-        server.act("b", kind == "click" ? ["kind": "click", "x": 1, "y": 1, "target": target] : ["kind": "key", "keys": ["return"], "target": target])
+        clock.advance(by: 2700)
+        let card = try #require(session.approval)
+        #expect(card.parts.first?.first?.name == "Not read" && computer.performed.isEmpty)
+        clock.advance(by: 20_000)
+        #expect(session.approval == card, "it stands still")
+        session.answer(card, yes: true)
         clock.advance(by: 3000)
-        #expect(session.approval != nil)
-        reader.isIncomplete = true
-        clock.advance(by: 5000)
-        #expect(session.approval == nil, "a card goes away when its window cannot be read any more")
+        // The yes counted. The practice computer then found no such control in its own window.
+        #expect(server.statuses("a") == ["failed"], "\(session.problem ?? "")")
     }
 
     /// Most clicks on a group need no yes, so its window is only read when one does.
@@ -1372,8 +1436,8 @@ private let extremes: [Double] = [
         #expect(told.count >= 2 && Set(told).count == 2 && !told.contains(nil))
     }
 
-    /// Its card would be replaced every second, so nobody could read it and answer.
-    @Test(arguments: [("click", true), ("key", true), ("click", false)]) func aWindowThatNeverStandsStillIsLeftToThePerson(_ kind: String, hasClock: Bool) throws {
+    /// Its card would be replaced every second, so nobody could read it and answer. So the card leaves out what moves.
+    @Test(arguments: [("click", true), ("key", true), ("click", false)]) func aWindowThatNeverStandsStillCanStillBeAnswered(_ kind: String, hasClock: Bool) throws {
         let reader = PartReader([Detail("Subject", "Spring")])
         let (server, clock) = (HostileServer(), ManualClock())
         let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
@@ -1391,11 +1455,24 @@ private let extremes: [Double] = [
         #expect(session.approval != nil && session.problem == nil)
         (reader.hasClock, reader.isRebuilt) = (false, false)
         clock.advance(by: 20_000)
-        #expect(session.approval != nil && session.problem == nil, "it stands still again")
+        #expect(session.approval?.parts.first?.first?.name != "Not read" && session.problem == nil, "it stands still again")
         (reader.hasClock, reader.isRebuilt) = (hasClock, !hasClock)
+        // A server that is there reports at least every 20 seconds.
+        server.task()
         clock.advance(by: 30_000)
-        #expect(session.approval == nil && session.problem?.contains("left to you") == true, "nobody can tell which control it is")
-        #expect(server.statuses("a").count == 1 && server.statuses("a") != ["done"] && computer.performed.isEmpty)
+        guard hasClock else {
+            #expect(session.approval == nil && session.problem?.contains("left to you") == true, "nobody can tell which control it is")
+            #expect(server.statuses("a").count == 1 && server.statuses("a") != ["done"] && computer.performed.isEmpty)
+            return
+        }
+        let card = try #require(session.approval)
+        #expect(card.parts.first?.first?.name == "Not read" && !card.details.contains { $0.value.contains("seconds ago") })
+        clock.advance(by: 5000)
+        #expect(session.approval == card && computer.performed.isEmpty)
+        session.answer(card, yes: true)
+        clock.advance(by: 3000)
+        // The yes counted. The practice computer then found no such control in its own window.
+        #expect(server.statuses("a") == ["failed"], "\(session.problem ?? "")")
     }
 
     @Test func aNoHoldsUntilTheNextRequest() throws {
@@ -1666,6 +1743,38 @@ private let extremes: [Double] = [
         #expect(places { _ in } == [512])
         #expect(places { $0.session.pointer(at: nil, display: 1) } == [], "it moved over an app that the person hid")
         #expect(places { $0.session.passwordField(focused: true) } == [], "a password is being typed")
+    }
+
+    /// Another app came forward after the picture, and has the keyboard now.
+    @Test(arguments: [true, false]) func aStepNeverLandsInAnAppThatCameForward(isOther: Bool) {
+        final class OtherReader: TargetReading {
+            func read(_ check: TargetCheck, reply: @escaping @MainActor (ControlReading) -> Void) {
+                let place = Place(found: true, label: "Message", role: "text field", app: "Other", bundle: "com.example.other")
+                reply(ControlReading(at: place, identity: ControlIdentity(process: 1, element: 1)))
+            }
+        }
+        let (server, clock, screen) = (HostileServer(), ManualClock(), FakeScreen())
+        let session = Session(
+            core: RustCore(), screen: screen, microphone: FakeMicrophone(), targets: OtherReader(),
+            input: PracticeComputer(world: PracticeWorld(), clock: clock), link: server, clock: clock, destination: "test")
+        session.frontApp = { time in time == nil || !isOther ? "com.example.other" : "com.example.chat" }
+        session.connect()
+        session.submit("Please start")
+        screen.give(takenAt: clock.nowMs)
+        server.task()
+        server.act("a", ["frame": 2, "kind": "type", "text": "Hi", "target": ["label": "Message", "role": "text field"]])
+        clock.advance(by: 3000)
+        #expect((server.statuses("a") == ["stale"]) == isOther, "\(server.statuses("a"))")
+    }
+
+    @Test func whatIsMissingIsNotSaidToBeEmpty() {
+        var reading = ControlReading(at: Place(found: true, label: "Message", app: "Chat"))
+        #expect(CoreEvent.targetChecked(id: "a", reading).json["around"] == nil)
+        reading.around = []
+        let event = CoreEvent.targetChecked(id: "a", reading, front: "com.example.chat").json
+        #expect(event["around"] == .array([]) && event["front"] == "com.example.chat")
+        #expect(CoreEvent.frame(1, display: 1).json["app"] == nil)
+        #expect(CoreEvent.frame(1, display: 1, app: "com.example.chat").json["app"] == "com.example.chat")
     }
 
     @Test func bothControlsOfADragHaveAName() throws {

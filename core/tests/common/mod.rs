@@ -56,8 +56,10 @@ pub fn merged(base: Value, extra: &Value) -> Value {
 }
 
 impl App {
+    /// With an app that does all that the contract asks for.
     pub fn new() -> Self {
-        Self { core: Core::new("{}"), now: 0, ask: 0, check: 0 }
+        let core = Core::new(&json!({"tells":["cut","front","around"]}).to_string());
+        Self { core, now: 0, ask: 0, check: 0 }
     }
 
     /// A core that is working on task `t`, version 1.

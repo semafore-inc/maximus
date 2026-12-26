@@ -84,8 +84,8 @@ class HandoverTest(RealTest):
     def test_without_it_the_new_version_cannot_read_what_the_old_one_saved(self):
         """The reason for all of this. Outside of a test, macOS asks for the password of the Mac here."""
         self.assertEqual(self.ask(self.old, "save", "one"), ["0"])
-        self.assertEqual(self.ask(self.old, "read", "one"), ["0 secret of one Label of one"])
-        self.assertEqual(self.ask(self.new, "read", "one"), ["-25293 - -"])
+        self.assertEqual(self.ask(self.old, "read", "one"), ["0 secret of one Label of one about one"])
+        self.assertEqual(self.ask(self.new, "read", "one"), ["-25293 - - -"])
 
     def test_the_new_version_gets_everything_without_a_question(self):
         before = self.keychains()
@@ -97,9 +97,9 @@ class HandoverTest(RealTest):
         self.assertNotIn(b"secret of", file.read_bytes())
         self.assertEqual(self.ask(self.new, "take"), ["2"])
         self.assertEqual(
-            self.ask(self.new, "read", "one", "two"), ["0 secret of one Label of one", "0 secret of two Label of two"])
+            self.ask(self.new, "read", "one", "two"), ["0 secret of one Label of one about one", "0 secret of two Label of two about two"])
         self.assertEqual(self.small(), [], "nothing is left")
-        self.assertEqual(self.ask(self.old, "read", "one"), ["-25293 - -"], "it belongs to the new version now")
+        self.assertEqual(self.ask(self.old, "read", "one"), ["-25293 - - -"], "it belongs to the new version now")
         self.assertEqual(self.keychains(), before)
         # And so on, with the version after that.
         self.assertEqual(self.ask(self.new, "give"), ["2"])
@@ -108,7 +108,7 @@ class HandoverTest(RealTest):
         self.ask(self.old, "save", "one")
         self.ask(self.old, "give")
         self.assertEqual(self.ask(self.stranger, "take"), ["0"])
-        self.assertEqual(self.ask(self.stranger, "read", "one"), ["-25300 - -"])
+        self.assertEqual(self.ask(self.stranger, "read", "one"), ["-25300 - - -"])
         self.assertEqual(self.ask(self.new, "take"), ["1"], "and it takes nothing away from the real one")
 
     def test_nothing_saved_leaves_no_file(self):
@@ -123,7 +123,7 @@ class HandoverTest(RealTest):
         self.assertEqual(self.ask(self.stranger, "save", "one"), ["0"])
         self.assertEqual(self.ask(self.new, "take"), ["1"])
         self.assertEqual(len(self.small()), 1)
-        self.assertEqual(self.ask(self.new, "read", "one", "two"), ["-25293 - -", "0 secret of two Label of two"])
+        self.assertEqual(self.ask(self.new, "read", "one", "two"), ["-25293 - - -", "0 secret of two Label of two about two"])
         self.assertEqual(self.ask(self.new, "take"), ["0"])
         self.assertEqual(len(self.small()), 1)
         self.assertEqual(self.ask(self.new, "give"), ["1"], "another update passes on the rest")
@@ -131,7 +131,7 @@ class HandoverTest(RealTest):
         self.assertEqual(self.ask(self.stranger, "delete", "one"), ["0"])
         self.assertEqual(self.ask(self.new, "take"), ["2"])
         self.assertEqual(self.small(), [])
-        self.assertEqual(self.ask(self.new, "read", "one", "two"), ["0 secret of one Label of one", "0 secret of two Label of two"])
+        self.assertEqual(self.ask(self.new, "read", "one", "two"), ["0 secret of one Label of one about one", "0 secret of two Label of two about two"])
 
     def test_what_the_person_removed_never_comes_back(self):
         self.ask(self.old, "save", "one", "two")
@@ -140,13 +140,13 @@ class HandoverTest(RealTest):
         self.assertEqual(self.ask(self.new, "take"), ["1"])
         self.assertEqual(self.ask(self.new, "delete", "two"), ["0"], "the person signs out")
         self.assertEqual(self.ask(self.new, "take"), ["0"])
-        self.assertEqual(self.ask(self.new, "read", "two"), ["-25300 - -"])
+        self.assertEqual(self.ask(self.new, "read", "two"), ["-25300 - - -"])
 
     def test_if_the_new_version_never_comes_the_old_one_takes_everything_back(self):
         self.ask(self.old, "save", "one")
         self.ask(self.old, "give")
         self.assertEqual(self.ask(self.old, "take"), ["1"])
-        self.assertEqual(self.ask(self.old, "read", "one"), ["0 secret of one Label of one"])
+        self.assertEqual(self.ask(self.old, "read", "one"), ["0 secret of one Label of one about one"])
 
     def test_once_the_small_keychain_is_locked_the_person_signs_in_again(self):
         self.ask(self.old, "save", "one")
@@ -154,7 +154,7 @@ class HandoverTest(RealTest):
         self.at_home("security", "lock-keychain", *self.small())
         self.assertEqual(self.ask(self.new, "take"), ["0"])
         self.assertEqual(self.small(), [])
-        self.assertEqual(self.ask(self.new, "read", "one"), ["-25300 - -"], "nothing is in the way of a new entry")
+        self.assertEqual(self.ask(self.new, "read", "one"), ["-25300 - - -"], "nothing is in the way of a new entry")
 
     def test_the_keychains_of_this_mac_stay_as_they_are(self):
         self.assertEqual(run("security", "list-keychains").stdout, self.real_list)

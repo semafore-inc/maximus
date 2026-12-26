@@ -1,0 +1,334 @@
+import AppKit
+import MaximusDemo
+import MaximusKit
+import MaximusRustCore
+import MaximusSignIn
+import SwiftUI
+
+@testable import MaximusUI
+
+/// Pictures of Maximus's own windows. Each window draws itself into a bitmap, so the screen is never read.
+@MainActor final class Snapshots {
+    private let folder: URL
+    private var count = 0
+
+    init(folder: URL) {
+        self.folder = folder
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    private static func picture(_ view: NSView) -> NSImage? {
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let image = NSImage(size: view.bounds.size)
+        image.addRepresentation(bitmap)
+        return image
+    }
+
+    private func save(_ image: NSImage, as name: String) {
+        count += 1
+        let file = folder.appendingPathComponent(String(format: "%02d-%@.png", count, name))
+        try? image.representations.compactMap { $0 as? NSBitmapImageRep }.first?.representation(using: .png, properties: [:])?.write(to: file)
+    }
+
+    // MARK: Without showing anything
+
+    /// Draws every window's states, in light and dark.
+    func renderAll() {
+        for dark in [false, true] { drawings(dark).forEach { name, image in save(image, as: name + (dark ? "-dark" : "")) } }
+    }
+
+    private func drawings(_ dark: Bool) -> [(name: String, image: NSImage)] {
+        let bars = Self.moments.map { ("bar-\($0.state)", bar(Self.model(at: $0.state, in: $0.chapter), dark)) }
+        let chat = [
+            Detail("App", "WhatsApp"), Detail("Control", "Send"), Detail("Type a message to Mom", "Hi"),
+            Detail("Text", String(repeating: "The garden party is on Saturday at three.\nPlease bring a chair.\n", count: 60)),
+        ]
+        let manyLinks = chat + (1...40).map { Detail("Link", "https://garden.example.com/plants/\($0)") }
+        func question(_ sentence: String, _ lines: [Detail], _ details: [Detail]) -> Approval {
+            Approval(id: "a", digest: "d", summary: sentence, lines: lines, details: details)
+        }
+        let cut = Detail.notShown(53_000, of: 173_000, code: String(repeating: "0a1b2c3d", count: 8))
+        let long = "Send “Hello everyone, the garden party is … and bring a chair.” (1240 characters) to Mom in WhatsApp?"
+        let questions = [
+            ("short", question("Send “Hi” to Mom in WhatsApp?", [], chat), false),
+            ("details", question("Send “Hi” to Mom in WhatsApp?", [], chat), true),
+            ("file", question("Send “Hi” to Mom in WhatsApp?", [Detail("With it", "garden.pdf")], chat), false),
+            ("long", question(long, [], chat), false),
+            ("chat", question("Send “Dear neighbours, thank you for the … see you all on Sunday!” (640 characters) to Garden club in WhatsApp?", [], manyLinks), false),
+            ("chat-details", question("Send “Dear neighbours, thank you for the … see you all on Sunday!” (640 characters) to Garden club in WhatsApp?", [], manyLinks), true),
+            ("mail-key", question("Send “See you on Sunday” to mom@example.com in Safari?", [Detail("Files in the window", "garden.pdf"), Detail("Subject", "Garden")], manyLinks), false),
+            ("terminal", question("Run “/” in Terminal, together with “$ rm -rf”?", [Detail("Not certain", "The whole command. Look at the window first"), Detail("Runs", "At once, because it ends the line")], chat), false),
+            ("lines", question("Run “cd garden && ⏎ rm -rf build” in Terminal?", [Detail("Runs", "Each of its 2 lines by itself")], chat), false),
+            ("middle", question("Type “tmp/” into “shell” in Terminal, together with “$ rm -rf build”?", [Detail("Not certain", "The whole command. Look at the window first")], chat), false),
+            ("pay", question("Click “Place your order” in Safari?", [Detail("Total", "$12.99"), Detail("Window", "Garden shop")], chat), false),
+            ("not-read", question("Send in Mail?", [Detail("Not read", "A part of this window. Look at it first"), Detail("Not certain", "Whom it goes to. Look at the window first")], [cut]), false),
+        ].map { name, asked, isOpen in
+            ("approval-\(name)", draw(ApprovalCard(approval: asked, showsDetails: isOpen) { _ in }.frame(width: 420).background(Look.card), nil, dark))
+        }
+        let (talkative, server, _) = Self.pretendServer()
+        talkative.session.submit("Tell me about gardens")
+        let task: [String: JSONValue] = ["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1]
+        let words = String(repeating: "Roses like the sun, and ferns like the shade. ", count: 40)
+        server.onEvent?(.task(.object(task.merging(["state": "working", "title": "Gardens"]) { $1 })))
+        server.onEvent?(.say(.object(task.merging(["text": .string(words)]) { $1 })))
+        server.onEvent?(.task(.object(task.merging(["state": "done"]) { $1 })))
+        let stopped = Self.model()
+        stopped.session.setMicrophone(on: true)
+        stopped.session.stop()
+        let extra = [
+            ("bar-stopped-microphone-on", bar(stopped, dark)),
+            ("bar-long-answer", bar(talkative, dark)),
+        ]
+        let links: [(String, LinkState, Bool)] = [
+            ("connected", .connected, true), ("resting", .resting, false), ("connecting", .connecting, false),
+            ("trying-again", .tryingAgain("The server does not answer"), false),
+            ("refused", .refused("The token was not accepted."), false),
+            ("starting", .waiting(.starting(minutes: 12)), false), ("full", .waiting(.full), false), ("cannot-start", .waiting(.cannotStart), false),
+            ("made-room", .waiting(.madeRoom), false),
+        ]
+        let connections = links.map { name, state, isUp in
+            let (model, link, _) = Self.pretendServer()
+            link.onEvent?(.link(state))
+            link.onEvent?(.connection(up: isUp))
+            return ("bar-server-\(name)", bar(model, dark))
+        }
+        // The longest thing that the core says about itself.
+        let unheard = [("bar-server-silent", TextSize.standard), ("bar-server-silent-larger-text", .larger)].map { name, size in
+            let (model, link, clock) = Self.pretendServer(size: size)
+            model.session.submit("Make it a bar chart")
+            link.onEvent?(.task(["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1, "state": "working", "title": "Charting"]))
+            clock.advance(by: 80_000)
+            model.session.submit("Make it a bar chart")
+            clock.advance(by: 80_000)
+            return (name, bar(model, dark))
+        }
+        let lives = [("live", TextSize.standard, false), ("live-larger-text", .larger, false), ("live-paused", .standard, true)].map { name, size, isPaused in
+            let model = Self.pretendServer(size: size, isLive: true).model
+            model.pauseScreen(isPaused)
+            return ("bar-\(name)", bar(model, dark))
+        }
+        let firstTry = [("bar-not-finished", TextSize.standard), ("bar-not-finished-larger-text", .larger)].map { name, size in
+            let (model, link, _) = Self.pretendServer(size: size)
+            model.session.submit("Open the page about the garden party and put it into my calendar for Saturday at three")
+            Self.fail(link)
+            return (name, bar(model, dark))
+        }
+        let places: [(String, String, JSONValue?)] = [
+            ("this-mac", Destination.thisMac.name, nil), ("this-mac-hosted-model", Destination.thisMac.name, "models.example.com"),
+            ("server-hosted-model", "maximus.example.com", "models.example.com"),
+        ]
+        let onward = places.map { name, place, hosted in
+            let (model, link, _) = Self.pretendServer(isLive: true)
+            model.session.destination = place
+            link.onEvent?(.ready(.object(["v": 1, "epoch": 1, "live": true, "voice": false].merging(hosted.map { ["hosted": $0] } ?? [:]) { $1 })))
+            return ("bar-live-\(name)", bar(model, dark))
+        }
+        let strip = [("bar-live-minimised", draw(SendingStrip(model: Self.pretendServer(isLive: true).model), nil, dark))]
+        let larger = [("bar-review-larger-text", bar(Self.model(at: .review, in: "email", size: .larger), dark))]
+        let settings = [("settings", Self.model()), ("settings-this-computer", Self.pretendTryOut(core: RustCore())), ("settings-server", Self.pretendServer().model)].map { name, model in
+            (name, draw(SettingsView(model: model), NSSize(width: 560, height: 1500), dark))
+        }
+        let accounts = Self.accounts.map { name, account, state in
+            (name, draw(SettingsView(model: Self.pretendServer(account: account, state: state).model), NSSize(width: 560, height: 1750), dark))
+        }
+        let ownApps = Self.ownApps.map { name, app in
+            (name, draw(SettingsView(model: Self.pretendServer(ownApp: app, state: .resting).model), NSSize(width: 560, height: 1750), dark))
+        }
+        let hearing = Self.hearing.map { name, state in
+            (name, draw(SettingsView(model: Self.pretendServer(hearing: FakeHearingFiles(state)).model), NSSize(width: 560, height: 1650), dark))
+        }
+        let hearsAll = [("settings-hears-everything", draw(
+            SettingsView(model: Self.pretendServer(hearing: FakeHearingFiles(Self.hearing[0].state), heardHere: .everything).model), NSSize(width: 560, height: 1650), dark))]
+        let reminder = [("bar-key-runs-out", bar(Self.pretendServer(ownApp: .pretend(endsIn: 4)).model, dark))]
+        let gaps: [(String, Missing)] = [
+            ("paused", .paused),
+            ("server", .server), ("connection", .connection), ("screen", .permission(.screen, wasAllowed: false)),
+            ("screen-older-copy", .permission(.screen, wasAllowed: true)), ("microphone", .permission(.microphone, wasAllowed: false)),
+            ("clicking", .permission(.accessibility, wasAllowed: false)),
+        ]
+        let missing = gaps.map { name, missing in ("bar-missing-\(name)", bar(Self.lacking(missing), dark)) }
+        let listening = [
+            ("bar-listening-by-itself", bar(Self.listening(), dark)),
+            ("bar-listening-minimised", draw(SendingStrip(model: Self.listening()), nil, dark)),
+        ]
+        let overlay = [("drawings", draw(
+            OverlayView(session: Self.model(in: "drawings") { $0.drawings.count == 4 }.session).background(Color(nsColor: .windowBackgroundColor)), NSSize(width: 980, height: 600), dark))]
+        return (bars + questions + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + hearing + hearsAll + reminder + missing + listening + overlay).compactMap { name, image in image.map { (name, $0) } }
+    }
+
+    static var accounts: [(name: String, account: Account, state: LinkState)] {
+        let start = Date(timeIntervalSince1970: 1_790_000_000)
+        let devices = [
+            SignedInDevice(id: "a", isThis: true, since: start, used: start.addingTimeInterval(90_000)),
+            SignedInDevice(id: "b", isThis: false, since: start.addingTimeInterval(-900_000), used: start.addingTimeInterval(-200_000)),
+        ]
+        let signIn = LinkState.refused(ServiceProblem.signInAgain.words)
+        return [
+            ("settings-hosted-signed-out", .pretend(), signIn), ("settings-hosted-signing-in", .pretend(.signingIn), signIn),
+            ("settings-hosted-signed-in", .pretend(.signedIn, devices: devices), .resting),
+            ("settings-hosted-daily-limit", .pretend(.signedIn, devices: devices), .refused(ServiceProblem.dailyLimit.words)),
+        ]
+    }
+
+    static let hearing: [(name: String, state: HearingFilesState)] = [
+        ("settings-speech-missing", .missing(left: 707_000_000, of: 707_000_000)), ("settings-speech-loading", .loading(done: 210_000_000, of: 707_000_000)),
+        ("settings-speech-ready", .ready), ("settings-speech-offline", .failed(.offline, left: 300_000_000)),
+    ]
+
+    static var ownApps: [(name: String, app: OwnApp)] {
+        let forgotten = OwnApp.pretend(endsIn: 20)
+        forgotten.forget()
+        return [
+            ("settings-own-app-last-key", forgotten),
+            ("settings-own-app-without-a-key", .pretend()), ("settings-own-app", .pretend(endsIn: 29)),
+            ("settings-own-app-runs-out", .pretend(endsIn: 4)),
+            ("settings-own-app-refused", .pretend(endsIn: 20, problem: "Semafore does not take the key for your app any more.")),
+        ]
+    }
+
+    /// Each state, and a chapter that reaches it.
+    static let moments: [(state: BarState, chapter: String?)] = [
+        (.idle, nil), (.listening, "chart"), (.working, "chart"), (.paused, "takeover"), (.offline, "offline"),
+        (.review, "email"), (.failed, nil),
+    ]
+
+    static func model(at state: BarState, in chapter: String?, size: TextSize = .standard) -> AppModel {
+        guard state != .failed else { return pretendTryOut(core: FailedCore()) }
+        // A little later while it works, so that there is something to read.
+        return model(size: size, in: chapter, laterMs: state == .listening || state == .working ? 500 : 0) { $0.bar == state }
+    }
+
+    static func model(
+        size: TextSize = .standard, in chapter: String? = nil, laterMs: UInt64 = 0, until isReached: (Session) -> Bool = { _ in true }
+    ) -> AppModel {
+        var settings = AppSettings()
+        settings.textSize = size
+        let clock = ManualClock()
+        let (model, demo) = withStory(settings, clock: clock)
+        if let chapter = Story.chapters.first(where: { $0.id == chapter }) { demo.server.play(chapter) }
+        for _ in 0..<6000 where !isReached(model.session) {
+            clock.advance(by: 20)
+            // Questions on the way to the one that is wanted.
+            if let card = model.session.approval, model.session.canSayYes, !isReached(model.session) { model.session.answer(card, yes: true) }
+        }
+        clock.advance(by: laterMs)
+        return model
+    }
+
+    /// The app with the made-up computer and its scripted server, and everything that a request needs.
+    static func withStory(_ settings: AppSettings = AppSettings(), store: MemorySettings? = nil, clock: ManualClock) -> (model: AppModel, demo: Demo) {
+        var settings = settings
+        if settings.destination == .notChosen { settings.destination = .server(address: "maximus.example.com") }
+        let store = store ?? MemorySettings(settings), demo = Demo(clock: clock, settings: settings)
+        let model = AppModel(store: store, permissions: FakePermissions(.all()), clock: clock, canConnect: true, waitsForBar: false) { _ in
+            LiveComputer(session: demo.session, tryOut: nil, start: {}, end: {})
+        }
+        return (model, demo)
+    }
+
+    /// The app without a server, where each part can be tried by hand. Behind it is the made-up computer.
+    static func pretendTryOut(core: any Core) -> AppModel {
+        let clock = ManualClock()
+        return AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock) { _ in
+            LiveComputer(session: Demo(clock: clock, core: core).session, tryOut: NothingTried(), start: {}, end: {})
+        }
+    }
+
+    static func lacking(_ missing: Missing) -> AppModel {
+        let (model, _, _) = switch missing {
+        case .server: pretendServer(destination: .notChosen)
+        case .connection: pretendServer(canConnect: false)
+        case .permission(let permission, _): pretendServer(refused: [permission])
+        case .paused: pretendServer(isLive: true)
+        }
+        if missing == .paused { model.pauseScreen(true) }
+        if case .permission(_, let wasAllowed) = missing { model.wasAllowed = { _ in wasAllowed } }
+        if missing == .permission(.microphone, wasAllowed: false) { model.toggleMicrophone() } else {
+            model.fieldText = "Open the garden page"
+            model.submitField()
+        }
+        return model
+    }
+
+    /// Nobody pressed anything.
+    static func listening() -> AppModel {
+        let (model, link, _) = pretendServer()
+        link.onEvent?(.ready(["v": 1, "epoch": 1]))
+        return model
+    }
+
+    /// Looks as if it was connected to a server. The link in it reaches nothing.
+    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, ownApp: OwnApp? = nil, hearing: (any HearingFilesLoading)? = nil, heardHere: HeardHere = .answers, state: LinkState = .connected, isLive: Bool = false,
+        destination: Destination = .server(address: "maximus.example.com"), canConnect: Bool = true, refused: [Permission] = []
+    ) -> (model: AppModel, link: NoLink, clock: ManualClock) {
+        let clock = ManualClock(), link = NoLink()
+        var settings = AppSettings()
+        settings.destination = account != nil ? .semafore : ownApp != nil ? .ownApp : destination
+        settings.textSize = size
+        (settings.finishedSetup, settings.askedLiveScreen, settings.liveScreen) = (true, true, isLive)
+        let model = AppModel(
+            store: MemorySettings(settings), permissions: FakePermissions(.all(but: refused)), clock: clock, canConnect: canConnect, account: account, ownApp: ownApp, hearing: hearing, heardHere: { heardHere }
+        ) { wish in
+            let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+            return LiveComputer(
+                session: Session(
+                    core: core ?? RustCore(settings: wish.settings.core), screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer,
+                    input: computer, link: link, clock: clock, destination: wish.hosted == nil ? wish.server?.place.words ?? "nowhere" : wish.settings.destination.name),
+                tryOut: nil, start: {}, end: {})
+        }
+        link.onEvent?(.link(state))
+        link.onEvent?(.connection(up: state == .connected))
+        if isLive { link.onEvent?(.ready(["v": 1, "epoch": 1, "live": true])) }
+        return (model, link, clock)
+    }
+
+    /// The server gives the first request up, as it does after some steps that did not work.
+    static func fail(_ link: NoLink) {
+        let task: [String: JSONValue] = ["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1]
+        link.onEvent?(.task(.object(task.merging(["state": "working", "title": "Working"]) { $1 })))
+        link.onEvent?(.say(.object(task.merging(["text": "It did not work. Please have a look."]) { $1 })))
+        link.onEvent?(.task(.object(task.merging(["state": "failed"]) { $1 })))
+    }
+
+    final class NoLink: ServerLink {
+        var onEvent: ((ServerEvent) -> Void)?
+        func connect() {}
+        func disconnect() {}
+        func send(track: String, payload: JSONValue) {}
+        private(set) var pictures = 0
+        func send(_ frame: CapturedFrame) { pictures += 1 }
+        func send(samples: [Float]) {}
+        func drop(_ why: Dropping) {}
+    }
+
+    /// Answers as the Rust core does after a fault inside it.
+    private final class FailedCore: Core {
+        func handle(_ eventJSON: String, nowMs: UInt64) -> String {
+            #"[{"effect":"release_all"},{"effect":"capture","on":false},{"effect":"bar","state":"failed","text":"Maximus must be restarted"}]"#
+        }
+    }
+
+    private final class NothingTried: TryingOut {
+        let outcome = "Nothing tried yet."
+        let picture = FakeScreen.picture(shade: 0.5, size: 160)
+        let isBusy = false
+    }
+
+    private func bar(_ model: AppModel, _ dark: Bool) -> NSImage? { draw(BarRoot(model: model), nil, dark) }
+
+    private func draw(_ view: some View, _ size: NSSize?, _ dark: Bool) -> NSImage? {
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        // A window that is never shown gives the view what it needs to lay itself out.
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        // A given size wins over what the view asks for, so that a long page is drawn to its end.
+        if size != nil { host.sizingOptions = [] }
+        window.setContentSize(size ?? host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        return Self.picture(host)
+    }
+}

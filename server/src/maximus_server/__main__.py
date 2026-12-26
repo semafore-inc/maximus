@@ -24,7 +24,7 @@ from .models.vllm import VllmModel
 from .newer import NeedsNewerSemafore
 from .recognisers import RecogniserError, recogniser_from
 from .recognisers.beside import Beside
-from .runtime import Options
+from .runtime import QUICK_LOOKS, Options
 from .settings import BadSettings, Door, Hosted, Settings, SpeechSettings, is_only_here
 from .speech import LiveSpeech, SpeechSource, transcriber_of
 
@@ -113,7 +113,9 @@ def agent_from(settings: Settings, speech: SpeechSource | None = None) -> Maximu
         check = model_from(
             special, settings.check_model, settings.check_model_url, api_key=settings.check_model_key
         )
-    options = Options(read_ahead=settings.read_ahead, watch=settings.watch_minutes * 60.0)
+    options = Options(
+        read_ahead=settings.read_ahead, watch=settings.watch_minutes * 60.0, watch_quick=QUICK_LOOKS
+    )
     if settings.hosted is not None:
         options = sparing(options)
     return build_agent(model, check_model=check, speech=speech, options=options)

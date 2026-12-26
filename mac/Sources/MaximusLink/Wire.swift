@@ -36,6 +36,8 @@ public enum WirePicture: Sendable, Equatable {
 }
 
 public enum WireEvent: Sendable, Equatable {
+    /// Nobody has answered yet, because the server is starting. The same attempt goes on.
+    case starting
     case opened(WireLimits)
     /// An app event of the server.
     case message(topic: String, JSONValue)

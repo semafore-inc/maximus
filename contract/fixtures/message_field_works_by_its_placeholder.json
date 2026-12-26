@@ -1,6 +1,6 @@
 {
- "name": "window_not_read_to_its_end_is_left_to_the_person",
- "why": "Nobody could see all of what a yes would mean. What needs no yes still runs.",
+ "name": "message_field_works_by_its_placeholder",
+ "why": "Typing a message is an edit under any name of the field. Return sends it, so that still asks.",
  "steps": [
   {
    "at": 0,
@@ -20,7 +20,7 @@
      "rev": 1,
      "ask": 1,
      "state": "working",
-     "title": "Reply"
+     "title": "A message"
     }
    }
   },
@@ -38,11 +38,11 @@
      "frame": 10,
      "display": 1,
      "kind": "click",
-     "x": 900,
-     "y": 80,
+     "x": 500,
+     "y": 300,
      "target": {
-      "label": "",
-      "role": "button"
+      "label": "Type a message",
+      "role": "text field"
      }
     }
    },
@@ -60,31 +60,38 @@
     "id": "a1",
     "check": "$check",
     "found": true,
-    "element": "el-1",
-    "label": "Send",
-    "role": "button",
+    "label": "Compose",
+    "role": "AXTextArea",
     "secure": false,
-    "app": "Mail",
-    "incomplete": true
+    "app": "Safari",
+    "element": "el-1",
+    "names": [
+     "Type a message"
+    ]
    },
    "expect": [
     {
-     "effect": "send",
-     "track": "maximus.result",
-     "payload": {
-      "id": "a1",
-      "status": "refused",
-      "reason": "not_fully_read"
-     }
+     "effect": "perform",
+     "id": "a1"
     }
    ],
    "never": [
-    "approval_show",
-    "perform"
+    "approval_show"
    ]
   },
   {
    "at": 30,
+   "in": {
+    "event": "performed",
+    "id": "a1",
+    "ok": true
+   },
+   "results": {
+    "a1": "done"
+   }
+  },
+  {
+   "at": 40,
    "in": {
     "event": "action",
     "message": {
@@ -96,12 +103,11 @@
      "id": "a2",
      "frame": 10,
      "display": 1,
-     "kind": "click",
-     "x": 900,
-     "y": 80,
+     "kind": "type",
+     "text": "Hi Mom",
      "target": {
-      "label": "",
-      "role": "button"
+      "label": "Type a message",
+      "role": "text field"
      }
     }
    },
@@ -113,36 +119,44 @@
    ]
   },
   {
-   "at": 40,
+   "at": 50,
    "in": {
     "event": "target_checked",
     "id": "a2",
     "check": "$check",
     "found": true,
-    "element": "el-1",
-    "label": "Bar",
-    "role": "button",
+    "label": "Compose",
+    "role": "AXTextArea",
     "secure": false,
-    "app": "Mail",
-    "incomplete": true
+    "app": "Safari",
+    "element": "el-1",
+    "names": [
+     "Type a message"
+    ]
    },
    "expect": [
     {
      "effect": "perform",
      "id": "a2"
     }
+   ],
+   "never": [
+    "approval_show"
    ]
   },
   {
-   "at": 50,
+   "at": 60,
    "in": {
     "event": "performed",
     "id": "a2",
     "ok": true
+   },
+   "results": {
+    "a2": "done"
    }
   },
   {
-   "at": 60,
+   "at": 70,
    "in": {
     "event": "action",
     "message": {
@@ -154,13 +168,10 @@
      "id": "a3",
      "frame": 10,
      "display": 1,
-     "kind": "click",
-     "x": 900,
-     "y": 80,
-     "target": {
-      "label": "",
-      "role": "button"
-     }
+     "kind": "key",
+     "keys": [
+      "return"
+     ]
     }
    },
    "expect": [
@@ -168,23 +179,6 @@
      "effect": "check_target",
      "id": "a3"
     }
-   ]
-  },
-  {
-   "at": 70,
-   "in": {
-    "event": "target_checked",
-    "id": "a3",
-    "check": "$check",
-    "found": true,
-    "element": "el-1",
-    "label": "Send",
-    "role": "button",
-    "secure": false,
-    "app": "Mail"
-   },
-   "expect": [
-    "approval_show"
    ]
   },
   {
@@ -194,48 +188,20 @@
     "id": "a3",
     "check": "$check",
     "found": true,
-    "element": "el-1",
-    "label": "Send",
-    "role": "button",
+    "label": "Compose",
+    "role": "AXTextArea",
     "secure": false,
-    "app": "Mail",
-    "incomplete": true
+    "app": "Safari",
+    "element": "el-1",
+    "value": "Hi Mom",
+    "names": [
+     "Type a message"
+    ]
    },
    "expect": [
-    "approval_hide",
-    {
-     "effect": "check_target",
-     "id": "a3"
-    }
-   ]
-  },
-  {
-   "at": 90,
-   "in": {
-    "event": "target_checked",
-    "id": "a3",
-    "check": "$check",
-    "found": true,
-    "element": "el-1",
-    "label": "Send",
-    "role": "button",
-    "secure": false,
-    "app": "Mail",
-    "incomplete": true
-   },
-   "expect": [
-    {
-     "effect": "send",
-     "track": "maximus.result",
-     "payload": {
-      "id": "a3",
-      "status": "refused",
-      "reason": "not_fully_read"
-     }
-    }
+    "approval_show"
    ],
    "never": [
-    "approval_show",
     "perform"
    ]
   }

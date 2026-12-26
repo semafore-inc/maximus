@@ -93,6 +93,7 @@ struct PillButton: ButtonStyle {
     enum Kind { case plain, dark, hot }
     var kind = Kind.plain
     var iconOnly = false
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.textScale) private var scale
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -109,6 +110,7 @@ struct PillButton: ButtonStyle {
                 }
             }
             .contentShape(.rect(cornerRadius: 7))
+            .opacity(isEnabled ? 1 : 0.35)
     }
 
     private var background: Color {

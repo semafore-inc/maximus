@@ -1,5 +1,6 @@
 import Foundation
 import MaximusKit
+import MaximusLink
 import Testing
 
 @testable import MaximusSignIn
@@ -15,16 +16,27 @@ final class LocalService: @unchecked Sendable {
     /// What the service says itself, such as which package is missing.
     struct Problem: Error, CustomStringConvertible { let description: String }
 
-    private let process = Process()
+    private let process: Process
+    private let end: ProgramEnd
     private let input = Pipe(), output = Pipe()
     private let lock = NSLock()
     private var rest = Data(), told: [JSONValue] = []
     private var orders = 0
     private var lines: [JSONValue] { lock.withLock { told } }
     var ended: [String] { lines.compactMap { $0["ended"]?.string } }
-    var service: HostedService { HostedService(lines.first?["address"]?.string ?? "")! }
+    var service: HostedService { HostedService(lines.lazy.compactMap { $0["address"]?.string }.first ?? "")! }
+    /// For an app that asks the made-up platform itself.
+    func key(_ secret: String? = nil) throws -> AppKey {
+        let told = try #require(lines.first { $0["gateway"] != nil })
+        let about = AppKey.About(
+            address: try #require(told["gateway"]?.string), organisation: try #require(told["organisation"]?.string),
+            app: try #require(told["app"]?.string), id: "key_1", ends: .now + 86400)
+        return try AppKey(about: about, token: ServerToken(secret ?? #require(told["key"]?.string)))
+    }
 
     init(_ options: [String: JSONValue] = [:]) async throws {
+        process = Process()
+        end = ProgramEnd(of: process, called: "The sign-in service")
         let source = URL(filePath: try #require(Self.source))
         process.executableURL = URL(filePath: try #require(Self.python))
         process.arguments = [URL(filePath: #filePath).deletingLastPathComponent().appending(path: "Service/serve.py").path, JSONValue.object(options).text]
@@ -42,7 +54,8 @@ final class LocalService: @unchecked Sendable {
         output.fileHandleForReading.readabilityHandler = nil
         // It ends by itself then, and takes the server along that it started.
         try? input.fileHandleForWriting.close()
-        process.waitUntilExit()
+        // It gives each server 8 seconds.
+        end.wait(20)
     }
 
     /// Has it done before it comes back.

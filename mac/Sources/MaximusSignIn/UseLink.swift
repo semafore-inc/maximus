@@ -2,7 +2,7 @@ import MaximusKit
 import MaximusLink
 
 /// Connects when the person begins to use Maximus, and ends the connection a while after they stopped. `Staying` has the
-/// rule. Only for the hosted Maximus.
+/// rule. Only for the hosted Maximus and for the person's own app at Semafore, where each minute of a session counts.
 ///
 /// Meanwhile the core knows that there is no connection. It keeps words that were typed, and sends them once there is one.
 @MainActor public final class UseLink: ServerLink {
@@ -119,6 +119,9 @@ import MaximusLink
         if wasUp { entry.rested() }
         tell(.resting)
     }
+
+    /// It can take minutes until it is known that the server is only starting.
+    public func stopConnecting() { if isJoined, !isUp { rest() } }
 
     private func sayWhy() { tell(entry.obstacle.map { .refused($0) } ?? .resting) }
 

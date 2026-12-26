@@ -9,6 +9,10 @@ enum BrowserParts {
         "org.mozilla.nightly", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
     ]
 
+    /// The choices of a list on a page open in a menu of the browser's. In a panel, as for a bookmark, Return presses the main
+    /// button and opens no page.
+    private static let panels: Set<String> = ["AXMenu", "AXPopover", "AXSheet", "AXDrawer"]
+
     static func isBrowser(_ bundle: String?) -> Bool { bundle.map(browsers.contains) ?? false }
 
     /// `roles` are the control's own role and those of everything above it, up to its window. Never a label, because a
@@ -20,7 +24,6 @@ enum BrowserParts {
     static func isOwnPart(_ roles: [String]) -> Bool? {
         if roles.contains("AXWebArea") { return false }
         guard roles.last == "AXWindow", roles.contains("AXToolbar") else { return nil }
-        // The choices of a list on a page open in a menu of the browser's.
-        return roles.contains("AXMenu") ? nil : true
+        return panels.isDisjoint(with: roles) ? true : nil
     }
 }

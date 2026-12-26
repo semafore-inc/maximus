@@ -5,18 +5,18 @@ import Testing
 
 @testable import MaximusUI
 
-/// Long texts in the bar. No window is shown, and keys are handed to the window directly.
+/// The question, and long texts in the bar. No window is shown, and keys are handed to the window directly.
 @MainActor @Suite(.serialized) struct LongTextTests {
     @MainActor private final class Card {
         let window: NSWindow
-        private(set) var seen = 0
+        private(set) var answers: [Bool] = []
         var host: NSView { window.contentView! }
 
-        init(_ details: [Detail], keysAnswer: Bool = true) {
+        init(_ details: [Detail], canSayYes: Bool = true, keysAnswer: Bool = true, fieldHasFocus: Bool = true, lines: [Detail] = [Detail("With it", "taxes.pdf")]) {
             window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
             window.isReleasedWhenClosed = false
-            var card = ApprovalCard(approval: Approval(id: "a", digest: "d", summary: "Send?", details: details), keysAnswer: keysAnswer) { _ in }
-            card.onEnd = { [unowned self] in seen += 1 }
+            let approval = Approval(id: "a", digest: "d", summary: "Send “Hi” to Mom?", lines: lines, details: details)
+            let card = ApprovalCard(approval: approval, canSayYes: canSayYes, keysAnswer: keysAnswer, fieldHasFocus: fieldHasFocus) { [unowned self] in answers.append($0) }
             window.contentView = NSHostingView(rootView: card.frame(width: 400))
             settle()
         }
@@ -30,9 +30,9 @@ import Testing
         }
 
         /// Returns whether a button took it.
-        @discardableResult func press(_ key: String, code: UInt16) -> Bool {
+        @discardableResult func press(_ key: String, code: UInt16, _ held: NSEvent.ModifierFlags = .command) -> Bool {
             let event = NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                with: .keyDown, location: .zero, modifierFlags: held, timestamp: 0, windowNumber: window.windowNumber, context: nil,
                 characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
             let isTaken = host.performKeyEquivalent(with: event)
             settle()
@@ -40,72 +40,56 @@ import Testing
         }
         func next() -> Bool { press("]", code: 30) }
         func previous() -> Bool { press("[", code: 33) }
-        func end() -> Bool { press(String(UnicodeScalar(NSDownArrowFunctionKey)!), code: 125) }
+        func details() -> Bool { press("i", code: 34) }
+        func yes() -> Bool { press("\r", code: 36, []) }
 
-        var scroll: NSScrollView? { Self.scroller(in: host) }
-        private static func scroller(in view: NSView) -> NSScrollView? {
-            (view as? NSScrollView) ?? view.subviews.lazy.compactMap { scroller(in: $0) }.first
-        }
-        func scrollToEnd() throws {
-            let scroll = try #require(scroll), page = try #require(scroll.documentView)
-            scroll.contentView.scroll(to: NSPoint(x: 0, y: page.frame.height - scroll.contentView.bounds.height))
-            scroll.reflectScrolledClipView(scroll.contentView)
-            settle()
-        }
+        var isScrolling: Bool { Self.hasScroller(host) }
+        private static func hasScroller(_ view: NSView) -> Bool { view is NSScrollView || view.subviews.contains(where: hasScroller) }
     }
 
     private func lines(_ count: Int) -> [Detail] { [Detail("Message", (1...count).map { "Line \($0)" }.joined(separator: "\n"))] }
 
-    @Test func aShortMessageCanBeApprovedAtOnce() { #expect(Card(lines(3)).seen == 1) }
-
-    @Test func aLongMessageHasToBeSeenToItsEnd() throws {
-        let card = Card(lines(60))
-        #expect(card.seen == 0, "most of it is still out of sight")
-        #expect(!card.next(), "it has only one part")
-        try card.scrollToEnd()
-        #expect(card.seen == 1)
-    }
-
-    /// The end of a part is not the end.
-    @Test func aMessageInPartsHasToBeSeenToTheEndOfTheLastOne() throws {
-        let details = lines(200)
-        let count = Approval(id: "a", digest: "d", summary: "", details: details).parts.count
-        try #require(count == 3)
-        let card = Card(details)
-        for part in 1...count {
-            #expect(card.seen == 0, "part \(part) has only begun")
-            try card.scrollToEnd()
-            #expect(card.seen == (part == count ? 1 : 0), "the end of part \(part)")
-            #expect(card.next() == (part < count))
-        }
-        #expect(card.previous() && card.previous() && !card.previous())
-        #expect(card.seen == 1, "going back takes nothing away")
-    }
-
-    /// Short parts are in view as a whole, also right after a change of part.
-    @Test func theEndOfAnEarlierPartNeverCounts() throws {
-        let rows = (0..<56).map { Detail("\($0)", "") } + [Detail("Message", String(repeating: "a\n", count: 120))]
-        let card = Card(rows)
-        let count = Approval(id: "a", digest: "d", summary: "", details: rows).parts.count
-        try #require(count >= 3)
-        for part in 2...count {
-            #expect(card.next())
-            #expect(card.seen == 0, "part \(part)")
-        }
-        try card.scrollToEnd()
-        #expect(card.seen == 1)
-    }
-
-    /// Someone who writes in the field above moves the cursor with the same keys. That must not count as reading.
-    @Test func theKeysBelongToWhoeverIsWriting() throws {
-        let card = Card(lines(200), keysAnswer: false)
-        #expect(!card.end() && !card.next() && card.seen == 0)
-    }
-
-    @Test(arguments: [60, 200, 5000]) func thereIsAWayStraightToTheEnd(_ count: Int) {
+    /// However much there is to read in the window.
+    @Test(arguments: [3, 60, 200, 5000]) func yesWorksAtOnce(_ count: Int) {
         let card = Card(lines(count))
-        #expect(card.seen == 0 && card.end() && card.seen == 1)
-        #expect(!card.end(), "the button is gone")
+        #expect(!card.isScrolling && !card.next(), "no pages")
+        #expect(card.yes() && card.answers == [true])
+    }
+
+    @Test func aLongWindowMakesNoLongerCard() {
+        #expect(Card(lines(5000)).host.fittingSize.height == Card(lines(1)).host.fittingSize.height)
+        #expect(Card(lines(1)).host.fittingSize.height < 130)
+    }
+
+    @Test func aPressThatWasMeantForSomethingElseIsNoYes() {
+        let card = Card(lines(3), canSayYes: false)
+        #expect(!card.yes() && card.answers.isEmpty)
+    }
+
+    /// Such as No, Stop or Details.
+    @Test func returnOnAnotherButtonIsNoYes() {
+        let card = Card(lines(3), fieldHasFocus: false)
+        #expect(!card.yes() && card.answers.isEmpty)
+    }
+
+    @Test func aLineOfTheQuestionIsNeverCut() {
+        let words = String(repeating: "garden-chairs-and-tables.pdf, ", count: 12)
+        let height = { (count: Int) in Card([], lines: [Detail("With it", String(words.prefix(count * 30)))]).host.fittingSize.height }
+        #expect(height(4) > height(1) && height(8) > height(4) && height(12) > height(8))
+    }
+
+    @Test func theDetailsOpenAndCloseAgain() {
+        let card = Card(lines(200)), closed = card.host.fittingSize.height
+        #expect(card.details() && card.isScrolling)
+        #expect(card.next() && card.next() && !card.next() && card.previous())
+        #expect(card.details() && !card.isScrolling && card.host.fittingSize.height == closed)
+        #expect(card.answers.isEmpty)
+    }
+
+    /// Someone who writes in the field above uses the same keys.
+    @Test func theKeysBelongToWhoeverIsWriting() {
+        let card = Card(lines(200), keysAnswer: false)
+        #expect(!card.yes() && !card.details() && !card.next() && card.answers.isEmpty)
     }
 
     // MARK: Stop
@@ -186,8 +170,8 @@ import Testing
                 ])
             }
             try #require(model.session.approval == question)
+            measure("details") { press("i", 34) }
             measure("next") { press("]", 30) }
-            measure("end") { press(String(UnicodeScalar(NSDownArrowFunctionKey)!), 125) }
             measure("answer") { say([["effect": "approval_hide", "approval": "a"], ["effect": "bar", "state": "idle", "text": answer]]) }
             try #require(model.session.reply == answer)
         }
