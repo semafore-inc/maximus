@@ -20,7 +20,7 @@ import httpx
 from ..conversation import Conversation
 from ..spending import Account, Hold, Spending
 from . import End, ModelError
-from .openrouter import FREE, Fault, Offer, Rules, cost_in, offers_from, refusal, spent_today
+from .openrouter import FREE, Fault, Offer, Rules, most_read, offers_from, refusal, spent_today
 from .posting import posted
 
 log = logging.getLogger("maximus.hosted")
@@ -153,7 +153,7 @@ class Service:
                 "the prices could not be read: %s", error if isinstance(error, ModelError) else "a fault"
             )
 
-    async def cost_of(self, name: str) -> float | None:
+    async def cost_of(self, name: str, offer: Offer) -> float | None:
         """What a question did cost whose answer broke off. The service knows it a little later."""
         for wait in self.times.ask_cost:
             await asyncio.sleep(wait)
@@ -161,9 +161,15 @@ class Service:
                 about = await self.look(f"/generation?id={name}")
             except ModelError:
                 continue
-            if _is_about(about) and (cost := cost_in(about["data"], name="total_cost")) is not None:
+            if _is_about(about) and (cost := offer.cost_in(about["data"], name="total_cost")) is not None:
                 return cost
         return None
+
+    def stop(self, why: str, tell: str) -> ModelError:
+        """Nothing more is asked until the server starts again."""
+        log.error("%s. Nothing more is asked", why)
+        self.stopped = ModelError(why, tell=tell, again=False)
+        return self.stopped
 
     async def close(self) -> None:
         """Ends what is still open. Costs that are not known by then count in full."""
@@ -307,6 +313,8 @@ class _Question:
         self._left = self._done = False
         self._name = ""
         self._cost: float | None = None
+        self._most_read = most_read(conversation)
+        self._ending: End | None = None  #: From when the service has said that the answer is whole.
         self._asked = time.monotonic()
         self._began: float | None = None
         self._think_until = asyncio.get_running_loop().time() + service.times.think
@@ -340,20 +348,23 @@ class _Question:
         except ModelError as error:
             self._found.put_nowait(error)
         except TimeoutError:
-            self._found.put_nowait(Fault("the model service was too slow"))
+            self._found.put_nowait(self._ending or Fault("the model service was too slow"))
         except (httpx.ConnectError, httpx.ConnectTimeout) as error:
             self._cost = 0.0
             self._found.put_nowait(ModelError(f"the model service failed: {type(error).__name__}"))
         except httpx.HTTPError as error:
-            self._found.put_nowait(Fault(f"the model service failed: {type(error).__name__}"))
+            fault = Fault(f"the model service failed: {type(error).__name__}")
+            self._found.put_nowait(self._ending or fault)
         except Exception as error:  # its text could hold what the person said
             log.error("the client of the model service broke: %s", type(error).__name__)
             self._found.put_nowait(ModelError("the client of the model service broke"))
         self._done = True
         if self._cost is None and self._name:
-            self._cost = await self._service.cost_of(self._name)
+            self._cost = await self._service.cost_of(self._name, self._offer)
         if self._cost is None:
             log.warning("what a question did cost is unknown, so the most that it can cost counts")
+        elif self._cost > self._hold.most:
+            self._took_too_much()
         self._hold.settle(self._hold.most if self._cost is None else self._cost)
 
     async def _ask(self) -> End:
@@ -374,20 +385,33 @@ class _Question:
         thought = False
         async for event in _events(response):
             self._check(event)
-            if isinstance(event.get("usage"), dict):
-                usage = event["usage"]
-                self._cost = cost_in(usage)
             for choice in event.get("choices") or ():
                 delta = choice.get("delta") or {}
                 reason = choice.get("finish_reason") or reason
                 thinks = bool(delta.get("reasoning") or delta.get("reasoning_details"))
                 thought |= thinks
                 self._pass_on(delta.get("content"), thinks=thinks)
+            if reason is None:
+                continue  # until then, usage is only what it has come to so far
+            if isinstance(event.get("usage"), dict):
+                usage = event["usage"]
+                self._cost = self._offer.cost_in(usage)
+            if not self._empty:
+                self._ending = _end(reason, usage, thought=thought)
         end = _end(reason, usage, thought=thought)
         self._tell(end)
+        if (end.prompt_tokens or 0) > self._most_read:
+            self._took_too_much()
         if self._empty:  # some providers do that with 200, or put all of it into the thoughts
             raise Fault("the model service sent an empty answer")
         return end
+
+    def _took_too_much(self) -> None:
+        """How much a model counts for a picture is only assumed. If that is too low, no limit holds."""
+        self._service.stop(
+            "a question took more than was set aside for it",
+            "A question to the model took more than I had set aside for it, so I stopped.",
+        )
 
     def _check(self, event: Mapping[str, Any]) -> None:
         """Errors that come after the answer has begun, and answers of somebody else."""
@@ -399,13 +423,10 @@ class _Question:
             raise refusal(code if isinstance(code, int) else 502, {}, {"error": failed})
         by, named = event.get("provider"), self._offer.named
         if isinstance(by, str) and named and by.casefold() != named.casefold():
-            log.error("another provider answered than the one that is set. Nothing more is asked")
-            self._service.stopped = ModelError(
-                "another provider answered",
-                tell="Another provider answered than the one that was chosen, so I stopped.",
-                again=False,
+            raise self._service.stop(
+                "another provider answered than the one that is set",
+                "Another provider answered than the one that was chosen, so I stopped.",
             )
-            raise self._service.stopped
 
     def _pass_on(self, text: object, *, thinks: bool) -> None:
         if not (text or thinks) or self._left:
@@ -424,9 +445,11 @@ class _Question:
         first = "none" if self._began is None else f"{(self._began - self._asked) * 1000:.0f} ms"
         cost = "unknown" if self._cost is None else f"{self._cost:.6f} USD"
         log.info(
-            "an answer of %s: first token %s, whole %.0f ms, cost %s, %s tokens read (%s known), %s more%s",
+            "an answer of %s: first token %s, whole %.0f ms, cost %s, "
+            "%s tokens read (%s known, %d at most), %s more%s",
             self._offer.provider, first, (time.monotonic() - self._asked) * 1000, cost,
-            end.prompt_tokens, end.cached_tokens, end.output_tokens, " with thinking" if end.thought else "",
+            end.prompt_tokens, end.cached_tokens, self._most_read, end.output_tokens,
+            " with thinking" if end.thought else "",
         )  # fmt: skip
 
 

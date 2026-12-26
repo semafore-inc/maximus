@@ -70,7 +70,9 @@ def test_a_hosted_model_needs_no_gpu_no_engine_and_no_weights(tmp_path, monkeypa
     monkeypatch.setattr(release.assemble, "__defaults__", (tmp_path / "project",))
     monkeypatch.setenv("SEMA_APP", tool(tmp_path, 0))
     assert release.main(["--service", "openrouter", "--usd-per-day", "3", "--usd-per-session", "0.5"]) == 0
-    assert "without a GPU" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "without a GPU" in said
+    assert "never begins again" in said
     project = tmp_path / "project"
     app = json.loads((project / "app.json").read_text())
     assert app["gpu"] == {"type": "", "count": 0}
@@ -79,6 +81,8 @@ def test_a_hosted_model_needs_no_gpu_no_engine_and_no_weights(tmp_path, monkeypa
     assert app["resources"]["memory_bytes"] <= 1536 << 20
     assert (app["network"], app["observe"], app["process"]) == ("internet", {"capture": "off"}, {"strict": True})
     assert "artifacts" not in app
+    assert app["scaling"] == {"min_warm": 1, "max_replicas": 1, "idle_after_s": 900}
+    assert app["recycle"] == "reuse"
     assert not (project / "artifact-source.json").exists()
     env = dict(line.split("=", 1) for line in app["env"])
     assert len(env) == len(app["env"])
@@ -108,7 +112,9 @@ def test_the_first_deployment_with_a_key_says_what_is_left_to_do(tmp_path, monke
     assert "--secret-versions" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("wrong", [["--usd-per-day", "0"], ["--usd-per-session", "9"], ["--usd-per-day", "nan"]])
+@pytest.mark.parametrize(
+    "wrong", [["--usd-per-day", "0"], ["--usd-per-session", "9"], ["--usd-per-day", "nan"], ["--most", "2"]]
+)
 def test_limits_that_make_no_sense_are_refused(wrong):
     with pytest.raises(SystemExit) as stopped:
         release.main(["--service", "openrouter", *wrong])

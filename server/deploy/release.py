@@ -42,6 +42,8 @@ WITHOUT_GPU: Mapping[str, Any] = {
     "network": "internet",  # the platform knows no smaller door than this one
     "startup": {"phases": "stdout", "image_timeout_s": 900},
 }
+#: How long an empty copy stays. A small machine is cheap, and a new one takes more than a minute to come.
+STAYS = 900
 #: GPUs that one copy can have. All of them are in one machine.
 SIZES = (1, 2, 4, 8)
 #: What a file of ``models/`` says. ``gpus`` is 1 if it is left out. ``live`` is for the live server alone.
@@ -104,6 +106,7 @@ def without_gpu(whole: dict[str, Any], service: str, day: float, session: float)
     return {
         **{name: value for name, value in whole.items() if name != "artifacts"},
         **WITHOUT_GPU,
+        "scaling": {**whole["scaling"], "idle_after_s": STAYS},
         "health": {**whole["health"], "startup_timeout_s": 90},
         "env": [f"{name}={value}" for name, value in env.items()],
     }
@@ -144,6 +147,11 @@ def assemble(whole: dict[str, Any], source: dict[str, Any], model: str, project:
     return project
 
 
+#: Printed each time, because nothing else limits the money whatever happens to the copies.
+OWN_KEY = """
+The limits of a copy begin again with each new copy, and each copy counts for itself. What always holds is the limit
+of the key at the service. So make a key for this app alone, with a limit that never begins again (no "reset")."""
+
 #: ``sema-app deploy`` cannot give an app its first secret. Later deployments keep the one that is in use.
 FIRST = f"""
 The first deployment has no key yet, so its copy could not start. Once, in {{project}}:
@@ -173,6 +181,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not 1 <= args.places <= 256 or not 1 <= args.most <= 64:
         parser.error("--places goes from 1 to 256, and --most from 1 to 64")
+    if args.service and args.most > 1:
+        parser.error("--service goes with one copy, because each one counts for itself what the model costs")
     if not 0 < args.usd_per_session <= args.usd_per_day <= 1000:
         parser.error("--usd-per-session is above 0 and at most --usd-per-day, which is at most 1000")
     model = args.model or (SERVED if args.service else MODEL)
@@ -190,6 +200,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.service:
             rents = "rents a small machine without a GPU. The service is paid for each request"
         print(f"Checked, and nothing was sent. With --deploy-and-pay it is deployed. While it runs, it {rents}.")
+        if args.service:
+            print(OWN_KEY)
         return 0
     if args.service:
         return _deploy_with_key(tool, project)
@@ -202,6 +214,7 @@ def _deploy_with_key(tool: str, project: Path) -> int:
     """This image is small, so it is built here. That leaves its proof here, which the first step with a key needs."""
     code = subprocess.run([tool, "deploy", "--timeout", "15m"], cwd=project, check=False).returncode
     if code:
+        print(OWN_KEY)
         print(FIRST.format(project=project))
     return code
 

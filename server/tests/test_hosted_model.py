@@ -139,10 +139,10 @@ def test_nothing_is_asked_without_room_for_the_most_it_can_cost():
 
 
 def test_each_session_has_its_own_limit_and_all_share_the_day():
-    service = MadeUpService(then=Says("done", cost=0.03))
+    service = MadeUpService(then=Says("done", cost=0.02))
 
     async def main():
-        model = hosted(service, session=0.05)
+        model = hosted(service, session=0.04)
         assert isinstance(model, PerSession)
         first, second = model.for_session(), model.for_session()
         await whole(first)
@@ -154,7 +154,7 @@ def test_each_session_has_its_own_limit_and_all_share_the_day():
 
     refused, today = run_virtual(main())
     assert "session" in refused.tell
-    assert today == pytest.approx(0.06)
+    assert today == pytest.approx(0.04)
 
 
 @pytest.mark.parametrize(
@@ -444,3 +444,90 @@ def test_a_model_that_only_thinks_is_given_up_before_the_session_does():
     failed, took = run_virtual(main())
     assert "too slow" in str(failed)
     assert 34 < took < 40
+
+
+async def settled(service, talk=TALK, **limits):
+    """What one question costs in the books, once everything about it is known, and what was set aside."""
+    model = hosted(service, **limits)
+    pieces = model.stream(talk, max_tokens=100)
+    await anext(pieces)
+    held = model.account.spent
+    async for _ in pieces:
+        pass
+    await asyncio.sleep(300)
+    return held, model.account.spent
+
+
+def test_a_cost_of_nothing_is_not_believed_when_there_is_a_price():
+    """Else no limit would ever be reached."""
+    held, spent = run_virtual(settled(MadeUpService([Says("done", cost=0.0)])))
+    assert spent == held > 0
+
+
+def test_a_model_that_is_free_costs_nothing():
+    service = MadeUpService([Says("done", cost=0.0)], prices={"prompt": "0", "completion": "0"})
+    assert run_virtual(settled(service)) == (0, 0)
+
+
+def test_a_cost_that_is_named_before_the_end_is_not_the_whole_one():
+    """The session leaves early, and the service is asked later."""
+    service = MadeUpService([Says("x" * 40_000, early=0.0001, cost=0.004)])
+
+    async def main():
+        model = hosted(service)
+        pieces = model.stream(TALK, max_tokens=100)
+        await anext(pieces)
+        await pieces.aclose()
+        await asyncio.sleep(100)
+        return model.account.spent
+
+    assert run_virtual(main()) == pytest.approx(0.004)
+    assert "/generation" in service.looked
+
+
+def test_and_if_nobody_can_say_it_later_the_most_counts():
+    service = MadeUpService([Says("click it now", early=0.0001, breaks_after=2, known_later=False)])
+
+    async def main():
+        model = hosted(service)
+        await failure(model)
+        held = model.account.spent
+        await asyncio.sleep(300)
+        return held, model.account.spent
+
+    held, spent = run_virtual(main())
+    assert spent == held > 0.001
+
+
+@pytest.mark.parametrize("counts", [True, False], ids=["after the usage", "before the usage"])
+def test_a_whole_answer_is_kept_if_the_connection_breaks_at_its_end(counts):
+    service = MadeUpService([Says("click 1 2", cost=0.002, breaks_at_end=True, counts=counts)])
+
+    async def main():
+        model = hosted(service)
+        answer = await whole(model)
+        await asyncio.sleep(100)
+        return answer, model.account.spent
+
+    (text, end), spent = run_virtual(main())
+    assert text == "click 1 2"
+    assert end.complete
+    assert spent == pytest.approx(0.002)
+
+
+@pytest.mark.parametrize("wrong", [{"read": 50_000}, {"cost": 0.5}], ids=["tokens", "cost"])
+def test_nothing_more_is_asked_once_a_question_took_more_than_was_set_aside(wrong):
+    """How many tokens a model counts for a picture is only assumed. If that is too low, no limit holds."""
+    service = MadeUpService([Says("done", **wrong)])
+
+    async def main():
+        model = hosted(service)
+        text, _ = await whole(model)
+        await asyncio.sleep(0)
+        return text, await failure(model.for_session())
+
+    text, refused = run_virtual(main())
+    assert text == "done"  # it is paid for
+    assert not refused.again
+    assert "more than" in refused.tell
+    assert len(service.asked) == 1

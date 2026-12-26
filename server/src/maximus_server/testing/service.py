@@ -40,6 +40,10 @@ class Says:
     cost: float | None = 0.001  #: ``None``: the service does not say.
     known_later: bool = True  #: Whether the service can be asked for the cost afterwards.
     breaks_after: int | None = None  #: After so many pieces, the connection is gone.
+    breaks_at_end: bool = False  #: The connection is gone when all else has been said.
+    counts: bool = True  #: Whether usage comes at all.
+    early: float | None = None  #: A cost that it names with the first piece.
+    read: int = 100  #: Tokens that it says it has read.
     fails_after: int | None = None  #: After so many pieces, it reports an error.
     code: int = 502  #: Of that error.
     provider: str = ""  #: Who says that it answered, if not the one that was asked.
@@ -189,19 +193,21 @@ class MadeUpService:
                     yield event({"content": ""}, finish="error", error={"code": answer.code, "message": "x"})
                     whole = True
                     return
-                yield event({"content": answer.text[at : at + answer.pieces]})
+                early = {} if number or answer.early is None else {"usage": {"cost": answer.early}}
+                yield event({"content": answer.text[at : at + answer.pieces]}, **early)
                 await asyncio.sleep(answer.between)
             yield event({}, finish=answer.finish)
             usage = {
-                "prompt_tokens": 100, "completion_tokens": 10,
+                "prompt_tokens": answer.read, "completion_tokens": 10,
                 "prompt_tokens_details": {"cached_tokens": 40},
                 "completion_tokens_details": {"reasoning_tokens": 4 if answer.thinks else 0},
             }  # fmt: skip
-            yield event(
-                {"content": ""},
-                finish=answer.finish,
-                usage=usage if answer.cost is None else {**usage, "cost": answer.cost, "is_byok": False},
-            )
+            if answer.counts:
+                if answer.cost is not None:
+                    usage |= {"cost": answer.cost, "is_byok": False}
+                yield event({"content": ""}, finish=answer.finish, usage=usage)
+            if answer.breaks_at_end:
+                raise httpx.ReadError("made up")
             whole = True  # whoever has read this far leaves
             yield b"data: [DONE]\n\n"
         finally:

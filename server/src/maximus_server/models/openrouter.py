@@ -23,6 +23,8 @@ from .profile import Profile
 THINK_TOKENS = 4000
 #: Tokens. No model should count more for a picture of ours. Only for the limits.
 PICTURE_MOST = 6000
+#: The same for what the service puts around the messages, for each question and for each message.
+AROUND, AROUND_EACH = 500, 20
 #: Longer than this, nobody waits for a next try.
 MOST_REST_S = 20.0
 #: These say no before a model has done anything. After any other fault, the question may have been charged.
@@ -109,24 +111,40 @@ class Offer:
     named: str | None  #: How answers name this provider.
     prices: Mapping[str, float]  #: USD for one token, one picture or one question.
 
+    @property
+    def is_free(self) -> bool:
+        """Whether the service asks for nothing at all."""
+        return not any(self.prices.values())
+
     def most(self, conversation: Conversation, max_tokens: int) -> float:
         """The most that a question can cost."""
-        letters = pictures = 0
-        for message in conversation.messages:
-            for part in message.parts:
-                if isinstance(part, Picture):
-                    pictures += 1
-                else:  # a token has at least one byte
-                    letters += len(
-                        (part.text if isinstance(part, Controls) else part).encode("utf-8", "replace")
-                    )
         price = self.prices
+        pictures = sum(isinstance(part, Picture) for m in conversation.messages for part in m.parts)
         return (
-            (letters + pictures * PICTURE_MOST) * max(price["prompt"], price.get("input_cache_write", 0))
+            most_read(conversation) * max(price["prompt"], price.get("input_cache_write", 0))
             + max_tokens * max(price["completion"], price.get("internal_reasoning", 0))
             + price.get("request", 0)
             + pictures * price.get("image", 0)
         )
+
+    def cost_in(self, usage: Mapping[str, Any], *, name: str = "cost") -> float | None:
+        """What a question did cost. Nothing at all is no answer to that, if there is a price."""
+        cost = cost_in(usage, name=name)
+        return None if cost == 0 and not self.is_free else cost
+
+
+def most_read(conversation: Conversation) -> int:
+    """The most tokens that a model can count for a question."""
+    tokens = AROUND
+    for message in conversation.messages:
+        tokens += AROUND_EACH
+        for part in message.parts:
+            if isinstance(part, Picture):
+                tokens += PICTURE_MOST
+            else:  # a token has at least one byte
+                text = part.text if isinstance(part, Controls) else part
+                tokens += len(text.encode("utf-8", "replace"))
+    return tokens
 
 
 def offers_from(content: object, rules: Rules) -> dict[str, Offer]:

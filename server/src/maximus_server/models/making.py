@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import httpx
 
+from ..runtime import Options
 from ..settings import Hosted
 from ..spending import Limits, Spending
 from .hosted import HostedModel, Service, Times
@@ -26,6 +28,14 @@ def model_from(
     """A model that is asked as its profile says, and that gives places in thousandths."""
     model = VllmModel(name, base_url, api_key=api_key, profile=profile, transport=transport)
     return InPixelsHeld(model) if profile.places == PIXELS else model
+
+
+def sparing(options: Options) -> Options:
+    """The same options for a model that is paid for each question.
+
+    While somebody waits for something on a screen that always changes, it is asked again and again.
+    """
+    return replace(options, watch_often=10.0, watch_seldom=30.0)
 
 
 class HostedInPixels(InPixels):

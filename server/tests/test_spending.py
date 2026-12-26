@@ -213,3 +213,49 @@ def test_a_question_that_is_still_open_counts_beside_what_the_service_has_counte
     assert money.today == pytest.approx(4.0)
     hold.settle(0.8)
     assert money.today == pytest.approx(3.8)
+
+
+def test_deleting_the_file_while_the_server_runs_gives_nobody_the_money_again(tmp_path):
+    file = tmp_path / "spent.json"
+    account = spending(file=file, session=9).session()
+    account.set_aside(0.9).settle(0.9)
+    file.unlink()
+    with pytest.raises(ModelError) as refused:
+        account.set_aside(0.9)
+    assert not refused.value.again
+    assert not file.exists()
+
+
+@pytest.mark.parametrize("before", ["", "older", "less"], ids=["empty", "an older one", "a smaller amount"])
+def test_neither_does_changing_it(tmp_path, before):
+    file = tmp_path / "spent.json"
+    account = spending(file=file, session=9).session()
+    old = file.read_text()
+    account.set_aside(0.9).settle(0.9)
+    less = json.dumps({**json.loads(file.read_text()), "usd": 0, "all": 0})
+    file.write_text({"": "", "older": old, "less": less}[before])
+    for _ in range(2):
+        with pytest.raises(ModelError):
+            account.set_aside(0.9)
+
+
+def test_nor_does_a_new_file_of_another_server(tmp_path):
+    file = tmp_path / "spent.json"
+    account = spending(file=file, session=9).session()
+    account.set_aside(0.9).settle(0.9)
+    file.unlink()
+    other = spending(file=file, session=9).session()
+    for _ in range(5):
+        other.set_aside(0.1).settle(0.01)
+    with pytest.raises(ModelError):
+        account.set_aside(0.5)
+    other.set_aside(0.1)
+
+
+def test_a_file_from_an_older_version_goes_on(tmp_path):
+    file = tmp_path / "spent.json"
+    file.write_text('{"day": "2026-12-25", "usd": 0.5, "all": 0.7}')
+    money = spending(file=file)
+    assert (money.today, money.in_all) == (0.5, 0.7)
+    money.session().set_aside(0.4).settle(0.1)
+    assert money.in_all == pytest.approx(0.8)

@@ -12,6 +12,7 @@ import json
 import logging
 import math
 import os
+import secrets
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -24,7 +25,7 @@ from .settings import BadSettings
 log = logging.getLogger("maximus.spending")
 
 #: The file is always this long, so that one write replaces all of it.
-_LENGTH = 120
+_LENGTH = 160
 
 DAY = "The limit for today is used up, so I cannot ask the model. I can go on tomorrow."
 IN_ALL = "All the money that I may spend on the model is used up, so I do not ask it any more."
@@ -57,16 +58,25 @@ class _Count:
     day: str
     usd: float = 0.0  #: On that day.
     in_all: float = 0.0
+    name: str = ""  #: Of the file, from when it was made.
+    writes: int = 0  #: Goes up each time. The amounts can go down, because less is spent than was set aside.
 
     def on(self, day: str) -> _Count:
         """The same on another day, which begins at zero."""
-        return self if day == self.day else _Count(day, 0.0, self.in_all)
+        return self if day == self.day else replace(self, day=day, usd=0.0)
+
+    def follows(self, before: _Count) -> bool:
+        """Whether this can have come from what was there before, only by counting."""
+        if self.name != before.name or self.writes < before.writes:
+            return False
+        return self.writes > before.writes or self == before
 
 
 class Spending:
     """What the whole server spends. With a ``file``, the day and the whole go on after a new start.
 
-    Several servers of one computer can share the file.
+    Several servers of one computer can share the file. Whoever deletes it or puts back an older one while a
+    server runs does not get the money again: from then on, that server asks nothing.
     """
 
     def __init__(
@@ -75,6 +85,7 @@ class Spending:
         self.limits = limits
         self._file, self.day = file, today
         self._known = _Count(today())
+        self._written: _Count | None = None  #: What the file held when this server saw it last.
         self._held = 0.0  #: Set aside by this server and still open.
         try:
             if file is not None:
@@ -141,10 +152,10 @@ class Spending:
         """Counts something for that day. Returns which limit does not allow it, and then counts nothing."""
         today = self.day()
         with self._book(today) as (known, write):
-            new = _Count(
-                today,
-                max(0.0, known.usd + usd) if day == today else known.usd,
-                max(0.0, known.in_all + usd),
+            new = replace(
+                known,
+                usd=max(0.0, known.usd + usd) if day == today else known.usd,
+                in_all=max(0.0, known.in_all + usd),
             )
             if limits is not None and new.in_all > limits.in_all:
                 return IN_ALL
@@ -163,15 +174,23 @@ class Spending:
         if self._file is None:
             yield self._known.on(today), remember
             return
-        file = os.open(self._file, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        make = os.O_CREAT if self._written is None else 0
+        file = os.open(self._file, os.O_RDWR | make | os.O_CLOEXEC, 0o600)
         try:
             fcntl.flock(file, fcntl.LOCK_EX)
             known = _read(os.pread(file, 1000, 0))
+            if self._written is not None and not known.follows(self._written):
+                log.error("%s was changed by hand. Start the server again to go on", self._file)
+                raise _Unreadable
+            self._written = known
 
             def write(new: _Count) -> None:
-                said = {"day": new.day, "usd": round(new.usd, 8), "all": round(new.in_all, 8)}
+                usd, in_all = round(new.usd, 8), round(new.in_all, 8)
+                new = _Count(new.day, usd, in_all, new.name or secrets.token_hex(4), new.writes + 1)
+                said = {"day": new.day, "usd": usd, "all": in_all, "name": new.name, "writes": new.writes}
                 os.pwrite(file, (json.dumps(said).ljust(_LENGTH - 1) + "\n").encode(), 0)
                 os.fsync(file)  # it counts even if the computer stops right after the question
+                self._written = new
                 remember(new)
 
             yield known.on(today), write
@@ -186,12 +205,15 @@ def _read(text: bytes) -> _Count:
         found = json.loads(text)
         day, usd = found["day"], found["usd"]
         in_all = found["all"]
+        name, writes = found.get("name", ""), found.get("writes", 0)  # older files have none
     except (ValueError, KeyError, TypeError):
         raise _Unreadable from None
     amounts = (usd, in_all)
+    if not isinstance(name, str) or type(writes) is not int:
+        raise _Unreadable
     if not isinstance(day, str) or any(type(a) not in (int, float) or not 0 <= a < math.inf for a in amounts):
         raise _Unreadable
-    return _Count(day, float(usd), float(in_all))
+    return _Count(day, float(usd), float(in_all), name, writes)
 
 
 class Account:
