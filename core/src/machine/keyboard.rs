@@ -8,6 +8,10 @@ use crate::action::{Action, Kind};
 use crate::observed::Observed;
 use crate::{safety, text};
 
+/// The app has a new picture only if something has changed. If none came for so long, the text shows nowhere, and the
+/// server goes on with the picture it has.
+const PICTURE_WAIT_MS: u64 = 3_000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Aim {
     Meant,
@@ -29,11 +33,21 @@ struct Clicked {
     then: Option<String>,
 }
 
+/// Only a later picture can show where that text is.
+#[derive(Clone, Copy, Debug)]
+struct Doubt {
+    /// The last picture before the text was there, if one is known.
+    frame: Option<u64>,
+    ended: u64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Keyboard {
     /// The field that was clicked or written into last, and what the server called it.
     field: Option<(String, Vec<String>)>,
     clicked: Option<Clicked>,
+    /// Text went to a place that may not be the field that was meant.
+    doubt: Option<Doubt>,
     /// The last step was a shortcut: the request it was for, and the control that had the keyboard before it.
     before_shortcut: Option<(Option<u64>, Option<String>)>,
 }
@@ -78,6 +92,20 @@ impl Keyboard {
     /// Only the core's own steps count, and the person may have put the keyboard somewhere else.
     pub(super) fn person_acted(&mut self) {
         (self.clicked, self.before_shortcut) = (None, None);
+    }
+
+    /// Text for a field that nobody can tell has been typed.
+    pub(super) fn has_doubt(&mut self, frame: Option<u64>, ended: u64) {
+        self.doubt = Some(Doubt { frame, ended });
+    }
+
+    /// A key that was planned before anybody could see where that text went. Return could send it to the wrong place.
+    pub(super) fn is_too_early(&self, action: &Action, came: u64) -> bool {
+        let is_before = |doubt: Doubt| match doubt.frame {
+            Some(frame) => action.frame <= frame && came < doubt.ended.saturating_add(PICTURE_WAIT_MS),
+            None => came <= doubt.ended,
+        };
+        matches!(action.kind, Kind::Key { .. }) && self.doubt.is_some_and(is_before)
     }
 
     /// Of text, whose control takes it. Anything else does not depend on this.

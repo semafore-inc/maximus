@@ -162,6 +162,9 @@ impl Core {
         if self.keyboard.aim(&item.action, &seen) == Aim::Another {
             return self.finish_elsewhere("target_changed", &seen);
         }
+        if self.keyboard.is_too_early(&item.action, item.times.came) {
+            return self.finish_elsewhere("field_unknown", &seen);
+        }
         // The person said no to just this. That it needs no question any more does not make it a yes.
         if is_denied(&self.denied, &item.action, &seen) {
             return self.finish_first(Ending::Denied, "already_denied");
@@ -305,6 +308,10 @@ impl Core {
             self.remember_uncertain(running.likeness);
         } else if let Some(likeness) = running.likeness {
             self.uncertain.retain(|u| *u != likeness);
+        }
+        if running.known.field_unknown {
+            let newest = self.frames.values().max().copied();
+            self.keyboard.has_doubt(newest.map(|newest| frame.map_or(newest, |frame| frame.min(newest))), self.now);
         }
         self.settle_with(&running.action.id, ending, reason, &Known { frame, ..running.known });
         if !running.outdated {

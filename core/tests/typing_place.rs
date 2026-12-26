@@ -200,3 +200,51 @@ fn a_step_for_another_app_says_what_is_in_front() {
         ("other_app".into(), json!({"label":"Title","role":"text field"}))
     );
 }
+
+/// Return in the same answer as the text: nobody has seen yet where the text went.
+#[test]
+fn a_key_waits_for_a_picture_of_text_in_an_unknown_field() {
+    let picture = |app: &mut App, frame: u64| {
+        app.send(json!({"event":"frame","frame":frame,"display":1}));
+    };
+    let on = |frame: u64, action: Value| merged(action, &json!({ "frame": frame }));
+    let (nameless, named) = (field("one", ""), field("one", "Search"));
+    for chord in [&["return"][..], &["tab"], &["cmd", "s"]] {
+        let mut app = App::working();
+        picture(&mut app, 10);
+        app.act("a", on(10, type_into("Search")));
+        app.act("b", on(10, keys(chord)));
+        app.act("c", on(10, json!({"kind":"scroll","dy":3})));
+        assert!(has(&app.seen("a", "", nameless.clone()), "perform"));
+        app.done("a");
+        let effects = app.seen("b", "", merged(nameless.clone(), &json!({"value":"Hi there"})));
+        let ends = common::results(&effects);
+        assert_eq!(ends[0], common::ended("b", "stale", "field_unknown"), "{chord:?}");
+        assert_eq!(ends[1].1, "cancelled", "what comes after it was planned with it");
+        // Still the same picture, and then a later one.
+        assert_eq!(step(&mut app, "d", &on(10, keys(&["cmd", "s"])), &nameless).0, "field_unknown");
+        picture(&mut app, 11);
+        assert_eq!(step(&mut app, "e", &on(11, keys(&["cmd", "s"])), &nameless).0, "run");
+    }
+    // The screen has not changed, so there is no later picture.
+    for (wait, ends) in [(2_900, "field_unknown"), (3_000, "run")] {
+        let mut app = App::working();
+        picture(&mut app, 10);
+        ran(&mut app, "a", &on(10, type_into("Search")), &nameless);
+        app.now += wait;
+        assert_eq!(step(&mut app, "b", &on(10, keys(&["cmd", "s"])), &nameless).0, ends, "{wait}");
+    }
+    // Nothing waits if the field is known.
+    let mut app = App::working();
+    picture(&mut app, 10);
+    assert_eq!(step(&mut app, "a", &on(10, type_into("Search")), &named).0, "run");
+    assert_eq!(step(&mut app, "b", &on(10, keys(&["cmd", "s"])), &named).0, "run");
+    // Without a picture, what came before the text had ended is too early.
+    let mut app = App::working();
+    app.act("a", type_into("Search"));
+    app.act("b", keys(&["cmd", "s"]));
+    app.seen("a", "", nameless.clone());
+    app.done("a");
+    assert_eq!(common::results(&app.seen("b", "", nameless.clone())), [common::ended("b", "stale", "field_unknown")]);
+    assert_eq!(step(&mut app, "c", &keys(&["cmd", "s"]), &nameless).0, "run");
+}

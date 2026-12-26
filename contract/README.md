@@ -395,7 +395,10 @@ name, such as the space between two messages.
 calculator or a shortcut. Otherwise the text went nowhere, and the server clicks the field first.
 
 `field_unknown` is optional and true if text was typed into a place that does not say whether it is the field that was
-meant. The server then looks at the next picture to see where the text is, also if `no_field` is true.
+meant. The server then looks at the next picture to see where the text is, also if `no_field` is true. A key that was
+planned before that, such as Return in the same answer, does not run: it ends as `stale` with the reason `field_unknown`.
+It runs if its `frame` is higher than the one in the result of the text, or if it comes 3 s or more after the text
+ended. There is no later picture if nothing on the screen has changed.
 
 ```json
 {"v": 1, "epoch": 3, "id": "a17", "status": "stale", "reason": "target_changed", "frame": 483,
