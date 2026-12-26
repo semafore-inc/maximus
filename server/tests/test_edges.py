@@ -85,7 +85,7 @@ def test_without_any_newer_picture_it_admits_that_it_does_not_know():
 
     s = play(scene, [BAR + "done"], then="done", obey=False, seconds=30)
     assert closed(s) == [("done", 1)]
-    assert "The screen shows no change" in s.said[-1]
+    assert "I could not see whether that worked" in s.said[-1]
     assert s.check_model.asked == []
 
 
@@ -503,7 +503,10 @@ def test_giving_up_waits_for_the_end_of_the_sentence():
         assert closed(s) == []
         await s.say("make it a bar chart and then make it blue")
 
-    s = play(scene, ["wait", BAR + 'fail "I see no chart."', BLUE + "done"], seconds=8)
+    def then(talk):
+        return BLUE + "done" if "make it blue" in talk.messages[-1].text else 'fail "I see no chart."'
+
+    s = play(scene, ["wait", BAR + 'fail "I see no chart."'], then=then, seconds=8)
     assert s.labels == ["Bar", "Blue"]
     assert closed(s) == [("done", 1)]
 

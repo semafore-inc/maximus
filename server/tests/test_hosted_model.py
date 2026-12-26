@@ -1,0 +1,446 @@
+"""One question to a hosted model: what is sent, what comes back, what it costs, and what goes wrong."""
+
+import asyncio
+import json
+import logging
+
+import httpx
+import pytest
+from hosted_stage import RULES, TALK, URL, hosted, whole
+
+from maximus_server.models import End, ModelError, PerSession, TakesPattern
+from maximus_server.models.hosted import HostedModel, Service, _Question
+from maximus_server.models.openrouter import cost_in
+from maximus_server.spending import Limits, Spending
+from maximus_server.testing.service import KEY, MODEL, PROVIDER, MadeUpService, Refuses, Says
+from maximus_server.testing.virtual import run_virtual
+
+
+async def failure(model):
+    with pytest.raises(ModelError) as failed:
+        await whole(model)
+    return failed.value
+
+
+def test_a_question_goes_to_one_provider_that_keeps_nothing():
+    service = MadeUpService([Says("done", thinks="hm")])
+
+    async def main():
+        return await whole(hosted(service))
+
+    text, end = run_virtual(main())
+    assert (text, end) == ("done", End(True, 100, 40, 10, True))
+    [body] = service.asked
+    assert body["provider"] == {
+        "only": [PROVIDER], "allow_fallbacks": False, "require_parameters": True,
+        "data_collection": "deny", "zdr": True,
+    }  # fmt: skip
+    assert (body["model"], body["reasoning"], body["temperature"]) == (MODEL, {"effort": "minimal"}, 0)
+    assert (body["max_tokens"], body["stream"]) == (4100, True)
+    assert body.keys() == {
+        "model",
+        "messages",
+        "max_tokens",
+        "temperature",
+        "stream",
+        "reasoning",
+        "provider",
+    }
+
+
+def test_only_what_it_did_cost_counts():
+    service = MadeUpService([Says("done", cost=0.003)])
+
+    async def main():
+        model = hosted(service)
+        await whole(model)
+        await asyncio.sleep(0)
+        return model
+
+    model = run_virtual(main())
+    assert model.account.spent == pytest.approx(0.003)
+    assert model.spending.today == pytest.approx(0.003)
+
+
+def test_an_answer_that_nobody_reads_to_its_end_is_still_paid_for():
+    """The session stops reading after ``done``, and the service names the cost after that."""
+    service = MadeUpService([Says("done\n", cost=0.003)])
+
+    async def main():
+        model = hosted(service)
+        pieces = model.stream(TALK, max_tokens=100)
+        assert await anext(pieces) == "done"
+        await pieces.aclose()
+        held = model.account.spent
+        await asyncio.sleep(1)
+        return held, model.account.spent
+
+    held, spent = run_virtual(main())
+    assert held > spent == pytest.approx(0.003)
+    assert (service.hung_up, "/generation" in service.looked) == (0, False)
+
+
+def test_a_long_answer_that_nobody_wants_is_cut_off_and_its_cost_asked_for():
+    service = MadeUpService([Says("x" * 40_000, cost=0.002)])
+
+    async def main():
+        model = hosted(service)
+        pieces = model.stream(TALK, max_tokens=100)
+        await anext(pieces)
+        await pieces.aclose()
+        await asyncio.sleep(2)
+        cut = service.hung_up
+        await asyncio.sleep(60)
+        return cut, model.account.spent
+
+    assert run_virtual(main()) == (1, pytest.approx(0.002))
+    assert "/generation" in service.looked
+
+
+def test_a_cost_that_never_becomes_known_counts_in_full():
+    service = MadeUpService([Says("done", breaks_after=0, known_later=False)])
+
+    async def main():
+        model = hosted(service)
+        await failure(model)
+        held = model.account.spent
+        await asyncio.sleep(300)
+        return held, model.account.spent
+
+    held, spent = run_virtual(main())
+    assert held == spent > 0
+
+
+def test_a_question_that_was_never_sent_costs_nothing():
+    service = MadeUpService()
+
+    async def main():
+        model = hosted(service)
+        offer, hold = await model.service.offer(), model.account.set_aside(0.5)
+        _Question(model.service, offer, hold, TALK, 9).leave()
+        await asyncio.sleep(100)
+        return model.account.spent
+
+    assert run_virtual(main()) == 0
+    assert service.asked == []
+
+
+def test_nothing_is_asked_without_room_for_the_most_it_can_cost():
+    service = MadeUpService()
+
+    async def main():
+        model = hosted(service, day=0.001)
+        return await failure(model)
+
+    refused = run_virtual(main())
+    assert not refused.again
+    assert "today" in refused.tell
+    assert service.asked == []
+
+
+def test_each_session_has_its_own_limit_and_all_share_the_day():
+    service = MadeUpService(then=Says("done", cost=0.03))
+
+    async def main():
+        model = hosted(service, session=0.05)
+        assert isinstance(model, PerSession)
+        first, second = model.for_session(), model.for_session()
+        await whole(first)
+        await asyncio.sleep(0)
+        refused = await failure(first)
+        await whole(second)
+        await asyncio.sleep(0)
+        return refused, model.spending.today
+
+    refused, today = run_virtual(main())
+    assert "session" in refused.tell
+    assert today == pytest.approx(0.06)
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "again", "about"),
+    [
+        (401, {}, False, "key"),
+        (402, {}, False, "money"),
+        (402, {"retry-after": "3"}, True, "too much"),
+        (403, {}, False, "allow"),
+        (404, {}, False, "keep nothing"),
+        (429, {}, True, "too much"),
+        (429, {"retry-after": "7"}, True, "too much"),
+        (429, {"retry-after": "3600"}, False, "in a minute"),
+        (400, {}, True, ""),
+        (500, {}, True, ""),
+        (502, {}, True, ""),
+        (503, {}, True, "too much"),
+        (529, {}, True, "too much"),
+        (302, {"location": "https://elsewhere.example/"}, True, ""),
+    ],
+)
+def test_what_a_refusal_means(status, headers, again, about):
+    service = MadeUpService([Refuses(status, headers, "some_kind")])
+
+    async def main():
+        model = hosted(service)
+        failed = await failure(model)
+        await asyncio.sleep(0)
+        return failed, model.account.spent
+
+    failed, spent = run_virtual(main())
+    assert failed.again is again
+    assert about in failed.tell
+    assert bool(failed.tell) is bool(about)
+    assert str(status) in str(failed)
+    assert "some_kind" in str(failed)
+    if wanted := headers.get("retry-after"):
+        assert not again or failed.after == float(wanted)
+    elif again:
+        assert 1 <= failed.after <= 2.5
+    assert (spent == 0) is (status in (400, 401, 402, 403, 404, 429, 503, 529))
+
+
+def test_an_error_within_an_answer_is_one_too():
+    service = MadeUpService([Says("click it now", fails_after=1, code=429, cost=0.001)])
+
+    async def main():
+        model = hosted(service)
+        failed = await failure(model)
+        await asyncio.sleep(60)
+        return failed, model.account.spent
+
+    failed, spent = run_virtual(main())
+    assert failed.again
+    assert "429" in str(failed)
+    assert spent == pytest.approx(0.001)
+
+
+@pytest.mark.parametrize(
+    ("answer", "after"),
+    [(Says("done", first=500), 20), (Says("abcdefgh", between=500), 10)],
+)
+def test_a_service_that_only_says_that_it_is_still_there_is_too_slow(answer, after):
+    service = MadeUpService([answer])
+
+    async def main():
+        failed = await failure(hosted(service))
+        return failed, asyncio.get_running_loop().time()
+
+    failed, took = run_virtual(main())
+    assert failed.again
+    assert after <= took < after + 1
+
+
+def test_a_model_that_thinks_for_long_is_not_too_slow():
+    service = MadeUpService([Says("done", first=15, thinks="hm", between=9)])
+    assert run_virtual(whole(hosted(service)))[0] == "done"
+
+
+def test_an_answer_of_somebody_else_ends_everything():
+    service = MadeUpService([Says("done", provider="Else")])
+
+    async def main():
+        model = hosted(service)
+        return await failure(model), await failure(model.for_session())
+
+    first, second = run_virtual(main())
+    assert not first.again
+    assert "provider" in first.tell
+    assert second.tell == first.tell
+    assert len(service.asked) == 1
+
+
+def test_a_cut_answer_is_not_complete():
+    service = MadeUpService([Says("click", finish="length")])
+    assert not run_virtual(whole(hosted(service)))[1].complete
+
+
+def test_warming_up_costs_nothing_unless_somebody_chose_it():
+    service = MadeUpService()
+
+    async def main():
+        await hosted(service).warm(TALK)
+        assert (service.asked, service.looked) == ([], [])
+        await hosted(service, reads_ahead=True).warm(TALK)
+
+    run_virtual(main())
+    [body] = service.asked
+    assert body["max_tokens"] == 1
+
+
+def test_it_is_not_held_to_patterns_that_the_service_may_not_know():
+    assert not isinstance(hosted(MadeUpService()), TakesPattern)
+
+
+def test_the_check_finds_a_wrong_key_and_asks_nothing():
+    service = MadeUpService()
+
+    async def main():
+        with pytest.raises(ModelError) as refused:
+            await hosted(service, key="wrong").check()
+        await hosted(service).check()
+        return refused.value
+
+    refused = run_virtual(main())
+    assert "key" in refused.tell
+    assert not refused.again
+    assert service.asked == []
+
+
+@pytest.mark.parametrize(
+    ("change", "again"),
+    [
+        ({"provider": "else/fp4"}, False),
+        ({"prices": {"prompt": "0.1"}}, False),
+        ({"prices": {"prompt": "x", "completion": "-1"}}, False),
+    ],
+)
+def test_without_a_price_nothing_is_asked(change, again):
+    service = MadeUpService(**change)
+
+    async def main():
+        return await failure(hosted(service))
+
+    assert run_virtual(main()).again is again
+    assert service.asked == []
+
+
+def test_a_service_that_was_away_is_looked_at_again():
+    service = MadeUpService(["done"])
+    service.up = False
+
+    async def main():
+        model = hosted(service)
+        assert (await failure(model)).again
+        service.up = True
+        return await whole(model)
+
+    assert run_virtual(main())[0] == "done"
+
+
+def test_the_price_is_asked_for_once_by_all(monkeypatch):
+    service = MadeUpService()
+
+    async def main():
+        model = hosted(service)
+        await asyncio.gather(*(whole(model.for_session()) for _ in range(5)))
+
+    run_virtual(main())
+    assert len(service.asked) == 5
+    assert service.looked == ["/key", f"/models/{MODEL}/endpoints"]
+
+
+def test_a_new_copy_of_the_server_knows_what_was_spent_before():
+    """A platform starts and ends copies as people come and go, and their disks go with them."""
+    service = MadeUpService()
+    service.spent_today = 4.999
+
+    async def main():
+        model = hosted(service, day=5.0)
+        return await failure(model), model.spending.today
+
+    error, spent = run_virtual(main())
+    assert not error.again
+    assert "today" in error.tell
+    assert (service.asked, spent) == ([], 4.999)
+
+
+@pytest.mark.parametrize(("limit", "told"), [(None, True), (5, False)])
+def test_a_key_without_a_limit_is_told_to_the_operator(limit, told, caplog):
+    service = MadeUpService()
+    service.limit = limit
+    run_virtual(hosted(service).check())
+    assert ("the key has no limit" in caplog.text) is told
+
+
+def test_no_word_no_picture_and_no_key_gets_into_the_log(caplog):
+    caplog.set_level(logging.DEBUG)
+    service = MadeUpService([Says("secret answer", cost=0.002), Refuses(500), Says("secret", fails_after=0)])
+
+    async def main():
+        model = hosted(service)
+        await whole(model)
+        said = [str(await failure(model)), str(await failure(model)), repr(model.service), repr(model)]
+        await asyncio.sleep(100)
+        return said
+
+    text = " ".join([caplog.text, *run_virtual(main())])
+    assert "first token" in caplog.text
+    assert "0.002" in caplog.text
+    for private in ("secret", "words", KEY):
+        assert private not in text
+
+
+def test_a_broken_line_is_an_error_that_repeats_nothing():
+    def handler(request):
+        if request.url.path.endswith("/endpoints"):
+            one = {"tag": PROVIDER, "pricing": {"prompt": "0", "completion": "0"}}
+            return httpx.Response(200, json={"data": {"endpoints": [one]}})
+        return httpx.Response(200, content=b"data: {secret\n\n")
+
+    async def main():
+        service = Service(URL, KEY, RULES, transport=httpx.MockTransport(handler))
+        return await failure(HostedModel(service, Spending(Limits(1, 1))))
+
+    assert "secret" not in str(run_virtual(main()))
+
+
+def test_the_same_over_a_real_connection():
+    async def main():
+        service = MadeUpService([Says("done", cost=0.002), Says("x" * 4000)])
+        async with service.running() as url:
+            model = HostedModel(Service(url, KEY, RULES), Spending(Limits(1, 1)))
+            await model.check()
+            text, end = await whole(model)
+            pieces = model.stream(TALK, max_tokens=9)
+            await anext(pieces)
+            await pieces.aclose()
+            await model.close()
+        return text, end, json.dumps(service.asked[0]["messages"])
+
+    text, end, sent = asyncio.run(main())
+    assert (text, end.complete) == ("done", True)
+    assert "secret words" in sent
+
+
+def test_text_in_place_of_a_number_never_gets_into_the_log(caplog):
+    caplog.set_level("INFO")
+    odd = {"prompt_tokens": "SECRET\nERROR forged", "completion_tokens": -1, "cost": 0.001}
+
+    class Odd(MadeUpService):
+        async def _write(self, answer, name, named):
+            yield b'data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}\n\n'
+            yield f"data: {json.dumps({'choices': [], 'usage': odd})}\n\n".encode()
+
+    text, end = run_virtual(whole(hosted(Odd())))
+    assert text == "done"
+    assert (end.prompt_tokens, end.output_tokens) == (None, None)
+    assert "SECRET" not in caplog.text
+
+
+@pytest.mark.parametrize("cost", [1e308, 10**400, 1001])
+def test_a_cost_that_makes_no_sense_counts_as_unknown(cost):
+    assert cost_in({"cost": cost}) is None
+
+
+def test_a_line_without_an_end_does_not_fill_the_memory():
+    class Endless(MadeUpService):
+        async def _write(self, answer, name, named):
+            while True:
+                yield b"x" * 1_000_000
+
+    assert "too much" in str(run_virtual(failure(hosted(Endless()))))
+
+
+def test_a_model_that_only_thinks_is_given_up_before_the_session_does():
+    class Thinks(MadeUpService):
+        async def _write(self, answer, name, named):
+            while True:
+                yield b'data: {"choices":[{"delta":{"reasoning":"hm"}}]}\n\n'
+                await asyncio.sleep(5)
+
+    async def main():
+        failed = await failure(hosted(Thinks()))
+        return failed, asyncio.get_running_loop().time()
+
+    failed, took = run_virtual(main())
+    assert "too slow" in str(failed)
+    assert 34 < took < 40

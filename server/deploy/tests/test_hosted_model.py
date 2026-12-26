@@ -1,0 +1,103 @@
+"""The whole server with its model at a made-up service."""
+
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+from hosted import device, hosted
+
+from maximus_hosting.config import ModelService
+from maximus_hosting.engines import EngineGone
+from maximus_server.models.profile import read_profile
+from maximus_server.settings import Hosted
+from maximus_server.testing.service import KEY, MadeUpService, Refuses, points_once
+
+MODEL = "inkling-2-small"
+PROFILE = read_profile(Path(__file__).parents[1] / f"models/{MODEL}.json")
+
+
+def made_up(**options):
+    asked = PROFILE.tested_with
+    return MadeUpService(then=points_once, model=asked["model"], provider=PROFILE.providers[0], **options)
+
+
+@asynccontextmanager
+async def server(service, *, day=5.0, session=2.0):
+    async with service.running() as url:
+        paid = ModelService(Hosted("openrouter", usd_per_day=day, usd_per_session=session), url, KEY)
+        async with hosted(model=MODEL, profile=PROFILE, service=paid, ready=5) as running:
+            yield running
+
+
+def test_a_request_with_a_hosted_model(run, caplog):
+    caplog.set_level(logging.INFO)
+    service = made_up()
+
+    async def scene():
+        async with server(service) as s, device(s) as d:
+            d.show()
+            await d.ready()
+            assert service.asked == []  # neither the start nor a picture is paid for
+            d.type("please show private-words")
+            await d.task("done")
+
+    run(scene())
+    assert service.unfit == []
+    assert service.asked
+    assert "first token" in caplog.text
+    assert "private-words" not in caplog.text
+    assert KEY not in caplog.text
+
+
+def test_each_session_has_its_own_limit_and_the_person_is_told(run):
+    service = made_up()
+
+    async def scene():
+        async with server(service, session=0.00001) as s, device(s) as d:
+            d.show()
+            await d.ready()
+            d.type("please show it")
+            await d.task("failed")
+            assert "limit for this session" in str(d.events)
+
+    run(scene())
+    assert service.asked == []
+
+
+def test_a_stop_ends_a_request_that_waits_for_the_service(run):
+    service = made_up()
+    service.answers = [Refuses(503, {"retry-after": "15"})] * 9
+
+    async def scene():
+        async with server(service) as s, device(s) as d:
+            d.show()
+            await d.ready()
+            d.type("please show it")
+            await d.task("working")
+            s.stop()
+            await d.task("failed")
+            await s.task
+
+    run(scene())
+
+
+def test_a_refused_key_stops_the_start_and_a_service_that_is_away_does_not(run):
+    async def refused():
+        async with server(made_up(key="another")):
+            pass
+
+    with pytest.raises(EngineGone, match="does not accept the key"):
+        run(refused())
+
+    async def away():
+        service = made_up()
+        service.up = False
+        async with server(service) as s, device(s) as d:
+            await d.ready()
+            service.up = True
+            d.show()
+            d.type("please show it")
+            await d.task("done")
+
+    run(away())

@@ -3,6 +3,8 @@ import Foundation
 public enum Destination: Codable, Sendable, Hashable {
     case notChosen
     case semafore
+    /// The person's own app on Semafore's platform, for them alone.
+    case ownApp
     case server(address: String)
     case thisMac
 
@@ -10,6 +12,7 @@ public enum Destination: Codable, Sendable, Hashable {
         switch self {
         case .notChosen: "nowhere yet"
         case .semafore: "Semafore"
+        case .ownApp: "your app at Semafore"
         case .server(let address): address.isEmpty ? "your server" : address
         case .thisMac: "this Mac"
         }
@@ -89,8 +92,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var requestWaitMs = 10_000
     public var requestIdleMs = 60_000
     public var finishedSetup = false
-    /// The real screen, microphone and input. Off until the person turns it on in Settings.
-    public var useThisComputer = false
+    /// Whether Maximus listens as soon as it runs. Whoever never pressed the button gets this, also after an update.
+    public var microphoneOn = true
 
     /// Whether Maximus sees the screen for as long as it is open, and not only during a request. Only `isLive` counts.
     public var liveScreen = false
@@ -136,7 +139,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
         requestWaitMs = read(.requestWaitMs, base.requestWaitMs)
         requestIdleMs = read(.requestIdleMs, base.requestIdleMs)
         finishedSetup = read(.finishedSetup, base.finishedSetup)
-        useThisComputer = read(.useThisComputer, base.useThisComputer)
+        microphoneOn = read(.microphoneOn, base.microphoneOn)
         liveScreen = read(.liveScreen, base.liveScreen)
         askedLiveScreen = read(.askedLiveScreen, base.askedLiveScreen)
         screenPaused = read(.screenPaused, base.screenPaused)

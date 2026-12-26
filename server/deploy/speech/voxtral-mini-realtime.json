@@ -1,0 +1,7 @@
+{
+ "about": "Voxtral Mini 4B Realtime, for vLLM. Set MAXIMUS_SPEECH_MODEL to the name that vLLM serves it by.",
+ "repository": "mistralai/Voxtral-Mini-4B-Realtime-2602",
+ "live": {
+  "provider": "vllm"
+ }
+}

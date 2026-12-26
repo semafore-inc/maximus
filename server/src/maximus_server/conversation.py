@@ -8,15 +8,19 @@ from __future__ import annotations
 
 import base64
 import json
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Literal
+
+from .controls import Controls
 
 Role = Literal["system", "user", "assistant"]
 
 #: Rough sizes for deciding when to shorten. A 1280 by 800 picture is about 1,000 tokens for these models.
 PICTURE_TOKENS = 1000
 CHARS_PER_TOKEN = 3.5
+#: Stands where a picture was that had to be deleted.
+NOT_KEPT = "(not kept)"
 
 
 @dataclass(frozen=True)
@@ -34,7 +38,7 @@ class Picture:
         return b'{"type":"image_url","image_url":{"url":%b%b"}}' % (url, base64.b64encode(self.data))
 
 
-Part = str | Picture
+Part = str | Picture | Controls
 
 
 @dataclass(frozen=True)
@@ -46,7 +50,7 @@ class Message:
 
     @property
     def text(self) -> str:
-        """Its text without pictures."""
+        """Its text without pictures, and without the names that these show."""
         return "\n".join(p for p in self.parts if isinstance(p, str))
 
 
@@ -60,13 +64,24 @@ class Conversation:
         """This conversation with one more message."""
         return Conversation((*self.messages, Message(role, parts)))
 
+    def with_system(self, text: str) -> Conversation:
+        """The same with another first message, which holds the rules."""
+        rest = self.messages[1:] if self.messages and self.messages[0].role == "system" else self.messages
+        return Conversation((Message("system", (text,)), *rest))
+
     def without_pictures(self) -> Conversation:
-        """The same words, for a time when nobody may need the pictures any more."""
-        gone = (
-            replace(m, parts=tuple(p if isinstance(p, str) else "(not kept)" for p in m.parts))
-            for m in self.messages
+        """The same words, and always a new conversation. The lists of controls go with their pictures."""
+        return Conversation(
+            tuple(
+                Message(
+                    m.role,
+                    tuple(
+                        p if isinstance(p, str) else NOT_KEPT for p in m.parts if not isinstance(p, Controls)
+                    ),
+                )
+                for m in self.messages
+            )
         )
-        return Conversation(tuple(gone))
 
     @property
     def pictures(self) -> int:
@@ -76,5 +91,6 @@ class Conversation:
     @property
     def tokens(self) -> int:
         """A rough size, only for deciding when to shorten."""
-        chars = sum(len(p) for m in self.messages for p in m.parts if isinstance(p, str))
+        texts = (p.text if isinstance(p, Controls) else p for m in self.messages for p in m.parts)
+        chars = sum(len(text) for text in texts if isinstance(text, str))
         return int(chars / CHARS_PER_TOKEN) + self.pictures * PICTURE_TOKENS

@@ -1,0 +1,233 @@
+"""What a hosted model may cost: in a day, in a session, and in all.
+
+Before each question, the most that it can cost is set aside. Without room for that, it is not asked.
+After it, only what it did cost counts. If that never becomes known, or the server ends before, all that was
+set aside does.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import logging
+import math
+import os
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from pathlib import Path
+
+from .models import ModelError
+from .settings import BadSettings
+
+log = logging.getLogger("maximus.spending")
+
+#: The file is always this long, so that one write replaces all of it.
+_LENGTH = 120
+
+DAY = "The limit for today is used up, so I cannot ask the model. I can go on tomorrow."
+IN_ALL = "All the money that I may spend on the model is used up, so I do not ask it any more."
+SESSION = "The limit for this session is used up. Quit Maximus and open it again to go on."
+NO_COUNT = "I cannot count what the model costs right now, so I do not ask it."
+
+
+def utc_day() -> str:
+    """Today, where the services begin their days as well."""
+    return datetime.now(UTC).date().isoformat()
+
+
+@dataclass(frozen=True)
+class Limits:
+    """In USD."""
+
+    day: float
+    session: float
+    in_all: float = math.inf  #: Since the file was made. It never begins again.
+
+
+class _Unreadable(ValueError):
+    """Nobody knows what was spent."""
+
+
+@dataclass(frozen=True)
+class _Count:
+    """What was spent and is set aside."""
+
+    day: str
+    usd: float = 0.0  #: On that day.
+    in_all: float = 0.0
+
+    def on(self, day: str) -> _Count:
+        """The same on another day, which begins at zero."""
+        return self if day == self.day else _Count(day, 0.0, self.in_all)
+
+
+class Spending:
+    """What the whole server spends. With a ``file``, the day and the whole go on after a new start.
+
+    Several servers of one computer can share the file.
+    """
+
+    def __init__(
+        self, limits: Limits, file: Path | None = None, *, today: Callable[[], str] = utc_day
+    ) -> None:
+        self.limits = limits
+        self._file, self.day = file, today
+        self._known = _Count(today())
+        self._held = 0.0  #: Set aside by this server and still open.
+        try:
+            if file is not None:
+                file.parent.mkdir(parents=True, exist_ok=True)
+            self._add(0.0, today())
+        except (OSError, _Unreadable):
+            raise BadSettings(f"{file} cannot be used to count what the model costs") from None
+
+    @property
+    def today(self) -> float:
+        """What was spent today and is set aside, as far as this server knows."""
+        return self._known.on(self.day()).usd
+
+    @property
+    def in_all(self) -> float:
+        """The same since the file was made."""
+        return self._known.in_all
+
+    def session(self) -> Account:
+        """The account of one more session."""
+        return Account(self)
+
+    def take(self, most: float) -> str:
+        """Sets something aside, and returns the day that it counts for."""
+        day = self.day()
+        try:
+            full = self._add(most, day, self.limits)
+        except (OSError, _Unreadable) as error:
+            log.error("what the model costs cannot be counted: %s", type(error).__name__)
+            raise ModelError("the cost cannot be counted", tell=NO_COUNT, again=False) from None
+        if full == IN_ALL:
+            log.warning("the limit in all is reached. MAXIMUS_MODEL_USD_IN_ALL changes it")
+            raise ModelError("the limit in all is reached", tell=IN_ALL, again=False)
+        if full:
+            log.warning("the limit for a day is reached. MAXIMUS_MODEL_USD_PER_DAY changes it")
+            raise ModelError("the limit for a day is reached", tell=DAY, again=False)
+        self._held += most
+        return day
+
+    def at_least(self, usd: float) -> None:
+        """What the service has counted today. A new copy of the server has not seen all of it.
+
+        It does not know the questions that are still open, so what is set aside for them comes on top.
+        """
+        usd += self._held
+        try:
+            with self._book(self.day()) as (known, write):
+                if usd > known.usd:
+                    write(replace(known, usd=usd, in_all=known.in_all + usd - known.usd))
+        except (OSError, _Unreadable) as error:  # the next question fails for the same reason, and says so
+            log.error("what the model costs cannot be counted: %s", type(error).__name__)
+
+    def settle(self, most: float, cost: float, day: str) -> bool:
+        """Of what was set aside on that day, only the cost counts. ``False`` if nobody can write that."""
+        self._held = max(0.0, self._held - most)
+        try:
+            self._add(cost - most, day)
+            return True
+        except (OSError, _Unreadable) as error:
+            log.error("what the model costs cannot be counted: %s", type(error).__name__)
+            return False
+
+    def _add(self, usd: float, day: str, limits: Limits | None = None) -> str:
+        """Counts something for that day. Returns which limit does not allow it, and then counts nothing."""
+        today = self.day()
+        with self._book(today) as (known, write):
+            new = _Count(
+                today,
+                max(0.0, known.usd + usd) if day == today else known.usd,
+                max(0.0, known.in_all + usd),
+            )
+            if limits is not None and new.in_all > limits.in_all:
+                return IN_ALL
+            if limits is not None and new.usd > limits.day:
+                return DAY
+            write(new)
+            return ""
+
+    @contextmanager
+    def _book(self, today: str) -> Iterator[tuple[_Count, Callable[[_Count], None]]]:
+        """What was spent, and how to write down something else. Meanwhile, nobody else can."""
+
+        def remember(new: _Count) -> None:
+            self._known = new
+
+        if self._file is None:
+            yield self._known.on(today), remember
+            return
+        file = os.open(self._file, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX)
+            known = _read(os.pread(file, 1000, 0))
+
+            def write(new: _Count) -> None:
+                said = {"day": new.day, "usd": round(new.usd, 8), "all": round(new.in_all, 8)}
+                os.pwrite(file, (json.dumps(said).ljust(_LENGTH - 1) + "\n").encode(), 0)
+                os.fsync(file)  # it counts even if the computer stops right after the question
+                remember(new)
+
+            yield known.on(today), write
+        finally:
+            os.close(file)
+
+
+def _read(text: bytes) -> _Count:
+    if not text:
+        return _Count("")
+    try:
+        found = json.loads(text)
+        day, usd = found["day"], found["usd"]
+        in_all = found["all"]
+    except (ValueError, KeyError, TypeError):
+        raise _Unreadable from None
+    amounts = (usd, in_all)
+    if not isinstance(day, str) or any(type(a) not in (int, float) or not 0 <= a < math.inf for a in amounts):
+        raise _Unreadable
+    return _Count(day, float(usd), float(in_all))
+
+
+class Account:
+    """What one session spends. It counts for the day as well."""
+
+    def __init__(self, spending: Spending) -> None:
+        self.spending = spending
+        self.spent = 0.0  #: And what is set aside.
+
+    def set_aside(self, most: float) -> Hold:
+        """Before a question. Raises :class:`ModelError` if there is no room for it."""
+        if not 0 <= most < math.inf:
+            raise ModelError("the most that a question can cost is unknown", tell=NO_COUNT, again=False)
+        if self.spent + most > self.spending.limits.session:
+            log.warning("the limit for a session is reached. MAXIMUS_MODEL_USD_PER_SESSION changes it")
+            raise ModelError("the limit for a session is reached", tell=SESSION, again=False)
+        day = self.spending.take(most)
+        self.spent += most
+        return Hold(self, most, day)
+
+
+class Hold:
+    """What is set aside for one question."""
+
+    def __init__(self, account: Account, most: float, day: str) -> None:
+        self.most = most
+        self._account, self._day = account, day
+        self._open = True
+
+    def settle(self, cost: float) -> None:
+        """After the question. More than was set aside counts too."""
+        if not self._open:
+            return
+        self._open = False
+        if self._account.spending.settle(self.most, cost, self._day):
+            self._account.spent = max(0.0, self._account.spent - self.most + cost)
+
+
+__all__ = ["Account", "Hold", "Limits", "Spending", "utc_day"]

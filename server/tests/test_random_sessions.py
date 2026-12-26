@@ -80,6 +80,9 @@ class Erratic(Stage):
             and data["state"] == "done"
             and is_new
             and len(self.steps_sent()) not in self.yes_at
+            and not (
+                self.said and self.said[-1].endswith("I cannot tell whether that worked, so please check.")
+            )
         ):
             self.wrong.append("done, but no check said so since the last step")
         self.events.append((asyncio.get_running_loop().time(), topic, data))
@@ -449,7 +452,7 @@ def test_nothing_but_a_question_follows_a_gap():
 
 def test_sessions_that_broke_the_rules_once():
     """Found among many more: "um" and then a lost connection, or a missing piece in talk with somebody else."""
-    for seed in (25, 6793, 13583, 14066):
+    for seed in (25, 6793, 7948, 13583, 14066):
         assert run_virtual(broken_session(seed, overlapping=False)) == []
     for seed in (4378, 7730):
         assert run_virtual(broken_session(seed, overlapping=True)) == []

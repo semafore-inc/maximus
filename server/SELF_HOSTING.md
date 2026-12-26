@@ -31,9 +31,21 @@ says only that the server runs. `/agent` is the only other address that answers,
 
 **Web pages cannot connect, with or without a token.** A browser lets every page open a WebSocket, and names the page in
 the header `Origin`. The server refuses each connection with that header, so a proxy in front of it must not add one.
+Only `GET /health` answers a web page as well, on purpose: it says no more than a refusal would, that a server runs here.
 
 At most 50 sessions are open at once, because each keeps pictures in memory. `MAXIMUS_MOST_SESSIONS` sets another number.
-The next one gets `503`. At most 100 connections may be silent, that is, not have sent their request yet. After that, the
+The next one gets `503`.
+
+**One address gets at most 10 of them**, so that nobody can take all. `MAXIMUS_MOST_SESSIONS_PER_ADDRESS` sets another
+number. With IPv6, the first 64 bits count as the address. Behind a proxy, every device seems to have the address of the
+proxy. If yours writes the real one to the end of `X-Forwarded-For`, as Caddy and nginx can, set `MAXIMUS_BEHIND_PROXY=yes`.
+Do not set it without such a proxy, because then everybody could write there what they like.
+
+A device whose network went away can come back before the server knows that its old connection is dead. It then takes the
+place of its own old session, and that one ends. If there is no free place, a connection from an address that has a session
+gets up to 10 seconds to show that it is such a device. Until then it is not served, and only one at a time gets the chance.
+
+At most 100 connections may be silent, that is, not have sent their request yet. After that, the
 address with the most of them loses its oldest. Somebody with very many addresses can still keep others out that way, so
 put a proxy that limits connections in front of a server that everybody can reach.
 
@@ -129,6 +141,98 @@ The weights stay on the disk. Add `--volumes` to remove them and the certificate
 Leave out `--profile model` and set `MAXIMUS_MODEL_URL`. Use `https://` for anything that leaves the machine, because
 the requests hold pictures of your screen.
 
+## Another model
+
+Models differ in how thinking is turned down and in how they give places. That stands in one file for each model, in
+[`deploy/models/`](deploy/models), and is no code. Choosing a model is one setting, for each of its two jobs:
+
+```bash
+export MAXIMUS_MODEL_URL=http://127.0.0.1:8000/v1 MAXIMUS_MODEL_FILE=deploy/models/deepseek-v4.1-flash-1214.json
+```
+
+```bash
+export MAXIMUS_CHECK_MODEL_URL=http://127.0.0.1:8002/v1 MAXIMUS_CHECK_MODEL_FILE=deploy/models/inkling-2-small.json
+```
+
+The first one acts and the second one checks each step. Without the second one, the first does both. The name of the file
+is the name that the model server has to know the model by. If it is another one, set `MAXIMUS_MODEL` too.
+
+**To add a model,** write a file with the object `live`. Every key can be left out:
+
+```json
+{
+ "live": {
+  "request": {"chat_template_kwargs": {"enable_thinking": false}},
+  "think_tokens": 0,
+  "temperature": 0,
+  "places": "thousandths",
+  "held": false,
+  "tested_with": {"model": "somebody/their-model", "provider": "a-service/fp8"}
+ }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `request` | Sent along with every question. Thinking is turned down here: look into the model's `chat_template.jinja` for the word that it wants. Some model servers also take the size of pictures here, as `mm_processor_kwargs`. Left out, it is what the Qwen models need |
+| `think_tokens` | More room for each answer, for a model that cannot stop thinking |
+| `temperature` | Leave it at 0, so that the same screen gives the same step |
+| `places` | `thousandths` of the picture, or `pixels`. A model that misses everything probably needs the other one |
+| `held` | `true` lets vLLM allow only [the line format](LINE_FORMAT.md) while the model writes |
+| `providers` | Who is asked there, the first choice first, if not who it was tested with |
+| `tested_with` | The service, provider and thinking of the comparison. The live server uses them only if [you choose a hosted model](#a-hosted-model) |
+
+A mistake in the file stops the start with a sentence that says what is wrong. Then
+[play the same cases](bench/README.md#quality-first-behind-a-hosted-service) as for all the others, with the same file:
+
+```bash
+.venv/bin/python -m bench run --hosted --file deploy/models/NAME.json --limit 1 --out bench/results/hosted/NAME.jsonl
+```
+
+**The live server never turns to a hosted service by itself,** not even when your own model server is down, because it
+would send your screen to somebody you did not choose. It also refuses the address of a known one in `MAXIMUS_MODEL_URL`
+alone. You choose one with a setting of its own:
+
+## A hosted model
+
+> **Your words and the pictures of your screen go to the service, and each request costs money there.** So far this was
+> only tried against a made-up service.
+
+Without a GPU, the model can run at a hosted service. [OpenRouter](https://openrouter.ai) is the first. On your own Mac:
+
+1. At the service, make a key **with a limit for a day**, and turn on "ZDR only" in the privacy settings of the account.
+2. Run `server/try-hosted.sh` and paste the key. Nothing of it is shown or stored.
+3. In the app's Settings, choose "This Mac" at "Maximus runs on", and turn on "Use my real screen, microphone and input".
+4. Type a request in the bar. Speech does not work yet.
+5. End it with Control+C, or with `server/try-hosted.sh stop` from another window. Its log says how fast each answer was
+   and what it did cost.
+
+**All tries together may cost 4.80 USD.** `MAXIMUS_MODEL_USD_IN_ALL` changes that. What was spent stands in
+`~/.local/state/maximus/spent.json`, so the limit also holds after a new start.
+
+To run it in another way, set `MAXIMUS_MODEL_SERVICE=openrouter`, `MAXIMUS_MODEL_FILE` and the key. `compose.yaml` cannot do
+that: it is for a model of your own. To go back to one, leave out `MAXIMUS_MODEL_SERVICE` and set `MAXIMUS_MODEL_URL`.
+
+- **Two providers.** `MAXIMUS_MODEL_PROVIDER` can name several, with commas, the first choice first. After a fault, such as
+  an empty answer, the next question goes to the next one, and the first is tried again after a minute. An answer that broke
+  off after it had begun is never repeated elsewhere: the server goes on from there at the same provider.
+- **Privacy.** Each question names one provider and forbids any other. It demands that nothing is kept (`zdr`) and that
+  nothing is used for training (`data_collection: deny`). If the provider cannot do that, the service refuses the
+  question, and the server says so. If the answer names another provider all the same, the server asks nothing more. What the
+  service promises is still a promise. OpenRouter also counts providers as `zdr` that keep what their safety filter
+  finds, unless the account is set to "ZDR only". And it looks for pictures of child abuse itself, and may keep those.
+- **Costs.** Before each question, the most that it can cost is set aside, and written down if there is a file. If that
+  does not fit into the limit for the day, the session or all together, it is not asked, and the app says why. Afterwards,
+  what the service reports counts. If it reports nothing, all that was set aside does. The day begins at midnight UTC.
+  Without a file, the server reads at its start, and about once an hour, what the key has spent today, so a new start does
+  not begin at zero. Several servers with one key can go over the limit together. **The limit of the key at the service is the one that always holds.**
+- **Nothing is sent while nobody asks for anything.** Pictures are not read ahead, unless you set
+  `MAXIMUS_READ_AHEAD=yes` and pay for each. "Tell me when ..." does ask again and again while the screen changes.
+- **Failures.** A question that failed is asked again a few times, and never the steps that were already sent. After a
+  refused key, or when the money is used up, nothing is asked again, and the request ends with the reason.
+
+The other keys in these files are for [running the model](deploy/README.md).
+
 ## Speech from the microphone
 
 > Not tried with a real speech model yet. The commands here come from the model card and vLLM's documentation, read on 24
@@ -166,6 +270,22 @@ Then tell the live server about it:
 export MAXIMUS_SPEECH_URL=http://127.0.0.1:8001/v1 MAXIMUS_SPEECH_MODEL=mistralai/Voxtral-Mini-4B-Realtime-2602
 ```
 
+Or run [Nemotron 3.5](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b) with
+[NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp) 0.4.0. That is a much smaller model:
+
+```bash
+nemo-speech serve --host 127.0.0.1 --port 8001 --no-ui --gpu 0 --asr-model nemotron-3.5-asr-streaming-0.6b.q8_0.gguf \
+  --asr.streaming.rnnt_right_context 1
+```
+
+```bash
+export MAXIMUS_SPEECH_URL=http://127.0.0.1:8001/v1 MAXIMUS_SPEECH_FILE=deploy/speech/nemotron-3.5-asr.json
+```
+
+For another speech model behind one of these two programs, a file like that is enough. `live` has only `provider` there:
+`vllm` or `nemo`. A program with a protocol of its own needs a class in
+[`recognisers/`](src/maximus_server/recognisers/__init__.py).
+
 In a container, `127.0.0.1` is the container itself, so give it the address of the machine with the recogniser.
 
 Leave `--max-model-len` as it is. A second of speech takes 12.5 tokens, and vLLM ends the text without an error when there
@@ -191,17 +311,30 @@ docker build -t maximus-server .
 | Variable | Meaning |
 |---|---|
 | `MAXIMUS_MODEL` | The action model's name, as its server knows it |
+| `MAXIMUS_MODEL_FILE` | What is special about that model: [a file](#another-model). Its name is the model's name, unless `MAXIMUS_MODEL` is set |
 | `MAXIMUS_MODEL_URL` | The address of its server, ending in `/v1` |
 | `MAXIMUS_MODEL_KEY` | The key for that server, if it has one |
+| `MAXIMUS_MODEL_KEY_FILE` | A file with that key instead, for platforms that give secrets as files |
+| `MAXIMUS_MODEL_SERVICE` | `openrouter` if the model runs there: [a hosted model](#a-hosted-model). It needs `MAXIMUS_MODEL_FILE` and a key. The next six belong to it |
+| `MAXIMUS_MODEL_PROVIDER`, `MAXIMUS_MODEL_THINKING` | Who runs the model there, such as `deepinfra/fp8`, or several with commas, and how much it thinks: `none`, `minimal`, `low` and so on. Default: `providers` and `tested_with` in the model's file, as well as for `MAXIMUS_MODEL` |
+| `MAXIMUS_MODEL_USD_PER_DAY`, `MAXIMUS_MODEL_USD_PER_SESSION` | The most that may be spent. Default: `5` and `2` |
+| `MAXIMUS_MODEL_USD_IN_ALL` | The most that may ever be spent. It needs the file. Default: no limit |
+| `MAXIMUS_MODEL_SPENT_FILE` | A file that remembers what was spent today and in all |
 | `MAXIMUS_CHECK_MODEL` | Another model for the check after each step. Without it, the action model checks |
+| `MAXIMUS_CHECK_MODEL_FILE` | The same kind of file for that model |
 | `MAXIMUS_CHECK_MODEL_URL`, `MAXIMUS_CHECK_MODEL_KEY` | Where that model is |
+| `MAXIMUS_READ_AHEAD` | `no` does without reading the newest picture before words come. Default: `yes`, and `no` with a hosted model |
+| `MAXIMUS_WATCH_MINUTES` | How long "tell me when ..." watches the screen, in minutes. `0` does not watch. Default: `30`. The model is asked again up to every 2 to 10 seconds while the screen changes |
 | `MAXIMUS_TOKEN` | What each connection must bring. Required on every address but `127.0.0.1`. At least 24 letters, digits, `-`, `.`, `_` or `~` |
 | `MAXIMUS_SPEECH_URL` | The address of your speech recogniser, ending in `/v1`. Without it, people can only type |
 | `MAXIMUS_SPEECH_MODEL` | The speech model's name, as its server knows it |
 | `MAXIMUS_SPEECH_KEY` | The key for that server, if it has one |
-| `MAXIMUS_SPEECH_PROVIDER` | What kind of server that is. Only `vllm` for now, which is also the default |
+| `MAXIMUS_SPEECH_PROVIDER` | What kind of server that is: `vllm`, which is the default, or `nemo` |
+| `MAXIMUS_SPEECH_FILE` | A file that says so instead, from [`deploy/speech/`](deploy/speech) |
 | `MAXIMUS_ALLOW_EVERYONE` | `yes` lets everybody in without a token. For servers behind another sign-in only |
 | `MAXIMUS_MOST_SESSIONS` | How many sessions may be open at once. 50 unless set |
+| `MAXIMUS_MOST_SESSIONS_PER_ADDRESS` | The same for one address. 10 unless set |
+| `MAXIMUS_BEHIND_PROXY` | `yes` if a proxy writes the address of the device to the end of `X-Forwarded-For` |
 | `SEMAFORE_HOST` | The address to listen on. `127.0.0.1` unless set, `0.0.0.0` in the container |
 | `PORT` | The port. 8765 unless set |
 

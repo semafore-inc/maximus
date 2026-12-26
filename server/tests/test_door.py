@@ -217,14 +217,25 @@ def test_a_web_page_cannot_connect(entry, origin):
     assert asyncio.run(scene()) == "403 Forbidden"
 
 
+def test_health_answers_a_web_page_too():
+    """On purpose: it says no more than a refusal would."""
+
+    async def scene():
+        async with open_door(Door(TOKEN)) as port:
+            return await ask(port, "GET /health HTTP/1.1\r\nHost: x\r\nOrigin: https://example.com\r\n\r\n")
+
+    assert asyncio.run(scene()) == "200 OK"
+
+
 def test_only_so_many_sessions_are_open_at_once(caplog):
     async def join(port):
         return await connect_agent(f"ws://127.0.0.1:{port}/agent", required=("text.control",))
 
     async def scene():
-        async with open_door(Door(most_sessions=2)) as port:
+        async with open_door(Door(most_sessions=2, behind_proxy=True)) as port:
             first, second = await join(port), await join(port)
-            request = f"GET /agent HTTP/1.1\r\nHost: x\r\n{SOCKET}\r\n\r\n"
+            others = "X-Forwarded-For: 192.0.2.1"
+            request = f"GET /agent HTTP/1.1\r\nHost: x\r\n{SOCKET}\r\n{others}\r\n\r\n"
             full = await ask(port, request)
             health = await ask(port, "GET /health HTTP/1.1\r\n\r\n")
             first.close()
