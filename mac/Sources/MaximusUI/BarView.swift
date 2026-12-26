@@ -35,6 +35,11 @@ public struct BarView: View {
             .compositingGroup()
             .shadow(color: .black.opacity(0.22), radius: 7, y: 3)
             if let problem = session.problem { NoteRow(text: problem, icon: "exclamationmark.triangle", hasKeys: model.fieldText.isEmpty, remove: session.clearProblem) }
+            if let missing = model.missing {
+                NoteRow(
+                    text: missing.words, icon: "exclamationmark.triangle", hasKeys: model.fieldText.isEmpty,
+                    help: missing.button.map { ($0, model.fixMissing) }, remove: model.clearMissing)
+            }
             if let notice = model.notice { NoteRow(text: notice, icon: "key", hasKeys: false) { model.ownApp?.clearNotice() } }
             if let words = session.unfinished {
                 NoteRow(
@@ -51,6 +56,7 @@ public struct BarView: View {
             if let new, old != nil || session.approvalChanged { announce("This changed. \(new.summary)") }
         }
         .onChange(of: session.problem) { _, problem in announce(problem ?? "") }
+        .onChange(of: model.missing) { _, missing in announce(missing?.words ?? "") }
         .onChange(of: model.notice) { _, notice in announce(notice ?? "") }
         .onChange(of: session.isPaused) { announce(session.looking.words) }
         .onChange(of: session.reply) { _, reply in announce(reply) }
@@ -151,9 +157,9 @@ public struct BarView: View {
                 Label(words.state, systemImage: words.icon).fontWeight(.semibold)
                     .symbolEffect(.pulse, isActive: session.bar == .working && !calm)
             }
-            if let badge = session.linkState.badge(isPractice: model.demo != nil, bar: session.bar) {
+            if let badge = session.linkState.badge(bar: session.bar) {
                 Label(badge.words, systemImage: badge.icon).foregroundStyle(Look.quiet).fixedSize()
-                    .help(model.demo != nil ? "This is the practice window. Nothing is sent" : session.linkState.words)
+                    .help(session.linkState.words)
             }
             Spacer(minLength: 0)
             if !session.looking.isSentence {
@@ -161,7 +167,7 @@ public struct BarView: View {
                     .foregroundStyle(session.looking.isOn ? Look.hotText : Look.quiet).truncationMode(.middle)
             }
             // In every state, also the ones whose buttons leave no room for a mute button above.
-            Button { session.toggleMicrophone() } label: {
+            Button { model.toggleMicrophone() } label: {
                 Label(session.voiceWords, systemImage: session.microphone.icon)
                     .foregroundStyle(session.microphone == .on ? Look.hotText : Look.quiet).fixedSize()
                     .contentShape(.rect)
@@ -215,7 +221,7 @@ struct SendingRow: View {
     }
 }
 
-/// What stays of the bar while it is minimised and the screen is sent.
+/// What stays of the bar while it is minimised, as long as the screen is sent or the microphone is on.
 struct SendingStrip: View {
     let model: AppModel
     @Environment(\.textScale) private var scale
@@ -229,6 +235,13 @@ struct SendingStrip: View {
             } else {
                 Label(model.session.looking.words, systemImage: model.session.looking.icon).labelStyle(TightLabel()).sized(11)
                 Spacer(minLength: 0)
+            }
+            if model.session.microphone == .on {
+                Button { model.toggleMicrophone() } label: {
+                    Label(model.session.voiceWords, systemImage: model.session.microphone.icon).labelStyle(TightLabel())
+                        .sized(11).fontWeight(.semibold).foregroundStyle(Look.hotText).fixedSize().contentShape(.rect)
+                }
+                .buttonStyle(.plain).help("Mute the microphone").accessibilityLabel("Mute the microphone")
             }
         }
         .padding(.horizontal, 9).padding(.vertical, 5)
@@ -248,6 +261,8 @@ private struct NoteRow: View {
     /// What the person had asked for, if this says that it was not finished.
     var unfinished: String?
     var askAgain: () -> Void = {}
+    /// Leads to what puts it right.
+    var help: (words: String, open: () -> Void)?
     let remove: () -> Void
     @Environment(\.textScale) private var scale
 
@@ -262,6 +277,7 @@ private struct NoteRow: View {
                 PartsView(count: parts.count, height: 330 * scale, name: "the message", hasKeys: hasKeys) { part in
                     Text(parts[part]).sized(13).foregroundStyle(.white).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
+                if let help { Button(help.words, action: help.open).buttonStyle(PillButton(kind: .hot)).padding(.top, 2) }
                 if unfinished != nil {
                     Button("Ask again", action: askAgain).buttonStyle(PillButton()).padding(.top, 2)
                         .disabled(!hasKeys)

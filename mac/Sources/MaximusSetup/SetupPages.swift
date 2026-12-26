@@ -37,7 +37,7 @@ struct SetupPage: View {
     @ViewBuilder private var data: some View {
         Text("Maximus needs a server, which is the computer that does the thinking. You choose which one in a moment. This goes there, and nowhere else:").words()
         Point("rectangle.on.rectangle", "Pictures of your screen", "While it works on something you asked for, or all the time while it is open. You choose that in a moment.")
-        Point("mic", "What you say", "Only while the bar says “Mic on”. You turn the microphone on and off.")
+        Point("mic", "What you say", "While the bar says “Mic on”. It is on from the start, and one press on the bar turns it off.")
         Point("keyboard", "What you type to Maximus", "Your requests and your answers.")
         Point("cursorarrow.rays", "What happens meanwhile", "Where your pointer is, whether a step worked, and when you stop it or step in.")
         Text("This is never sent").words(15, .semibold).accessibilityAddTraits(.isHeader)
@@ -149,13 +149,13 @@ private struct PermissionPage: View {
         switch permission {
         case .screen: "To help, Maximus has to see the buttons and text in your apps. You choose later when it may look. macOS calls this “Screen Recording”, but Maximus does not save a recording."
         case .accessibility: "This lets Maximus press buttons and type for you, and read the name of a button before it presses it. macOS calls this “Accessibility”."
-        case .microphone: "This lets you speak instead of typing. Maximus listens only while the bar says “Mic on”."
+        case .microphone: "This lets you speak instead of typing. Maximus listens while it is open and the bar says “Mic on”. One press there turns it off, and it stays off until you turn it on again. It pauses at password fields and while the Mac is locked or asleep."
         }
     }
 
     private var without: String {
         switch permission {
-        case .screen: "Maximus cannot help in your apps. The practice window still works."
+        case .screen: "Maximus cannot help you. It does nothing before it can see the screen."
         case .accessibility: "Maximus can still explain and point at things. You do the clicking."
         case .microphone: "You type what you want. Everything else is the same."
         }
@@ -184,13 +184,15 @@ private struct PermissionPage: View {
         case .refused:
             Notice(.care, "You said no, and macOS does not ask twice. That is fine. If you change your mind, turn on Maximus in System Settings, under \(list).") { openSettings }
         case .takenBack:
-            Notice(.care, "This was on and is off now. If that was not on purpose, turn on Maximus in System Settings, under \(list).") {
+            Notice(.care, permission == .microphone
+                ? "This was on and is off now. If that was not on purpose: \(permission.renewal)"
+                : "macOS allowed this before and refuses it now. Most likely the entry in System Settings belongs to an older copy of Maximus. \(permission.renewal)") {
                 HStack {
                     openSettings
+                    if permission != .microphone { SetupButton("Allow again...") { model.ask(permission) } }
                     if permission == .screen { SetupButton("Reopen Maximus", icon: "arrow.clockwise") { model.reopen() } }
                 }
             }
-            stuck
         }
     }
 
@@ -213,7 +215,6 @@ private struct StopPage: View {
         Point("stop.circle", "Press Stop in the bar", "This ends the task. The bar is at the top of your screen.")
         Point("escape", "Press Escape twice, quickly", host.permissions.state(.accessibility) == .allowed ? "This ends the task too, in any app." : "This ends the task too. In other apps, it works once Clicking is allowed.")
         Point("cursorarrow.motionlines", "Just use your mouse or keyboard", "Maximus pauses and lets you go first. The task is not ended.")
-        exercise
         Text("How to show and hide the bar").words(15, .semibold).accessibilityAddTraits(.isHeader)
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Shortcut.choices) { choice in
@@ -224,24 +225,6 @@ private struct StopPage: View {
         if let problem = host.shortcutProblem { Notice(.care, problem) }
     }
 
-    @ViewBuilder private var exercise: some View {
-        if !model.canPractise {
-            Notice(.plain, "The practice window is off while Maximus uses your real screen. Turn that off in Settings to practise.")
-        } else {
-            switch model.stopTry {
-            case .ready:
-                Notice(.plain, "Try it once. A made-up task starts in a practice window. Stop it before it is finished.") {
-                    SetupButton("Start the practice task", icon: "play.fill", kind: .hot) { model.tryStop() }
-                }
-            case .running: Notice(.plain, "It is working. Now press Stop in the bar at the top of the screen, or press Escape twice.")
-            case .missed:
-                Notice(.plain, "It was finished before you stopped it. Try again, you have about ten seconds.") {
-                    SetupButton("Start again", icon: "play.fill", kind: .hot) { model.tryStop() }
-                }
-            case .done: Notice(.good, "You stopped it. That is all there is to it.")
-            }
-        }
-    }
 }
 
 private struct ServerPage: View {
@@ -272,7 +255,7 @@ private struct ServerPage: View {
             Notice(state.look, state.words)
         }
         if !model.host.canConnect {
-            Notice(.plain, "This version of Maximus cannot connect to a server yet. Your choice is saved for later. The practice window works without one.")
+            Notice(.plain, "This version of Maximus cannot connect to a server yet. Your choice is saved for later.")
         }
     }
 
@@ -294,7 +277,7 @@ private struct ServerPage: View {
     }
     private func text(_ choice: ServerChoice) -> String {
         switch choice {
-        case .later: "You can use the practice window. Nothing is sent anywhere."
+        case .later: "Maximus does nothing until you have chosen. You can do that in Settings."
         case .mac: "For people who run the Maximus server on this Mac. Your screen, voice and requests go to that server. If it uses a hosted model, they go on to that service."
         case .mine: "Your screen, voice and requests go to an address that you enter."
         case .semafore: "Semafore, the company behind Maximus, runs it for you. Your screen, voice and requests go there. You need to sign in."
@@ -340,7 +323,7 @@ private struct FirstTaskPage: View {
     private var host: any SetupHost { model.host }
 
     var body: some View {
-        exercise
+        start
         Text("How it is set up").words(15, .semibold).accessibilityAddTraits(.isHeader)
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Permission.allCases) { line(name($0), model.states[$0] == .allowed ? "Allowed" : "Not allowed", model.states[$0] == .allowed) }
@@ -348,12 +331,6 @@ private struct FirstTaskPage: View {
             line("Hidden apps", host.settings.hiddenApps.isEmpty ? "None" : "\(host.settings.hiddenApps.count)", !host.settings.hiddenApps.isEmpty)
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Tone.box, in: .rect(cornerRadius: 10))
-        if model.canPractise {
-            Text(host.canConnect
-                ? "For now, Maximus stays in its practice window. To use it in your own apps, open Settings and turn on “Use my real screen, microphone and input”."
-                : "This version works in the practice window only, because it cannot connect to a server yet. If you are curious, Settings has a page to try your real screen, microphone and input one by one.")
-                .words(13.5)
-        }
         if model.hasServerEdits {
             Notice(.care, "You changed where Maximus runs, but did not press Continue there. It does not count yet.") {
                 SetupButton("Go back to it") { model.go(to: .server) }
@@ -362,21 +339,21 @@ private struct FirstTaskPage: View {
         SetupButton("Open Settings", icon: "gearshape") { host.openSettings() }
     }
 
-    @ViewBuilder private var exercise: some View {
-        if !model.canPractise {
-            Notice(.plain, "Maximus is already using your real screen, so there is nothing to practise.")
-        } else {
-            switch model.firstTry {
-            case .ready, .missed:
-                Text("Open the practice window. Then click in the bar at the top of the screen, type “Turn this into a bar chart” and press Return.").words()
-                HStack {
-                    SetupButton("Open the practice window", kind: .hot) { host.openPractice() }
-                    SetupButton("Play it for me") { model.playFirstTask() }
-                }
-                Text("Everything in that window is made up. No real app is touched, and nothing is sent.").words(13).foregroundStyle(Tone.quiet)
-            case .running: Notice(.plain, "Watch the practice window. Maximus is working.")
-            case .done: Notice(.good, "Done. That was your first task.")
+    /// The last page before the first request, so it says what one would lack.
+    @ViewBuilder private var start: some View {
+        if host.settings.destination == .notChosen || !host.canConnect {
+            Notice(.care, host.canConnect
+                ? "Nobody is chosen yet to do the thinking. Maximus can do nothing before that." : "This copy of Maximus was made without the connection to a server, so it cannot do anything for you yet.") {
+                if host.canConnect { SetupButton("Choose where it runs", kind: .hot) { model.go(to: .server) } }
             }
+        } else if model.states[.screen] != .allowed {
+            Notice(.care, "Maximus cannot see your screen yet, and without that it can do nothing for you.") {
+                SetupButton("Go to that page", kind: .hot) { model.go(to: .screen) }
+            }
+        } else {
+            Text(model.states[.microphone] == .allowed && host.settings.microphoneOn
+                ? "Just say what you need, or click in the bar at the top of your screen and type it. For example: “What is on my screen?”"
+                : "Click in the bar at the top of your screen, type what you need and press Return. For example: “What is on my screen?”").words()
         }
     }
 

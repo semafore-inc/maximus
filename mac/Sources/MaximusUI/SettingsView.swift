@@ -8,7 +8,6 @@ public struct SettingsView: View {
     let model: AppModel
     @State private var hiddenApp = ""
     @State private var copied = false
-    @State private var isConfirming = false
 
     public init(model: AppModel) { self.model = model }
 
@@ -50,6 +49,9 @@ public struct SettingsView: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             Section("Privacy") {
+                Toggle("Listen while Maximus is open", isOn: Binding(get: { model.settings.microphoneOn }, set: { model.chooseMicrophone($0) }))
+                Text("The bar shows that the microphone is on, and one press there turns it off. It pauses at password fields and while the Mac is locked or asleep.")
+                    .font(.callout).foregroundStyle(.secondary)
                 Picker("Maximus sees your screen", selection: Binding(get: { model.settings.isLive }, set: { model.chooseLive($0) })) {
                     Text("All the time while it is open").tag(true)
                     Text("Only while it works on a request").tag(false)
@@ -100,32 +102,15 @@ public struct SettingsView: View {
     }
 
     @ViewBuilder private var thisComputer: some View {
-        if let obstacle = model.liveObstacle {
-            Text(obstacle)
-        } else {
-            Toggle(
-                "Use my real screen, microphone and input",
-                isOn: Binding(
-                    get: { model.live != nil }, set: { on in if on { isConfirming = true } else { model.useThisComputer(false) } })
-            )
-            .confirmationDialog("Let Maximus use this computer?", isPresented: $isConfirming) {
-                Button("Turn it on") { model.useThisComputer(true) }
-                Button("Not now", role: .cancel) {}
-            } message: {
-                Text("It can then see your screen and click in your apps, within the permissions macOS gives it. \(whereItGoes) You can turn it off here at any time.")
+        ForEach(Permission.allCases) { permission in
+            LabeledContent(permission.systemName) {
+                if model.allowed.contains(permission) { Text("Allowed") } else {
+                    Button("Allow…") { model.onOpenPermission(permission) }.accessibilityLabel("Allow \(permission.systemName)")
+                }
             }
-            Text("Off means that Maximus only uses its practice window.").font(.callout).foregroundStyle(.secondary)
         }
         if let problem = model.problem { Label(problem, systemImage: "exclamationmark.triangle") }
-        if let live = model.live, let tryOut = live.tryOut { TryOutView(tryOut: tryOut) { live.session.submit($0.words) } }
-    }
-
-    private var whereItGoes: String {
-        guard let server = model.serverName else { return "Nothing is sent anywhere, because no server is connected." }
-        if model.settings.isLive {
-            return "Your screen goes to \(server) all the time while Maximus is open, and your requests too. What you say goes there while the microphone is on."
-        }
-        return "While it works on a request, your screen and your requests go to \(server). What you say goes there while the microphone is on."
+        if let tryOut = model.live.tryOut { TryOutView(tryOut: tryOut) { model.session.submit($0.words) } }
     }
 }
 
@@ -196,7 +181,7 @@ struct DestinationPicker: View {
             if let problem = model.serverProblem {
                 Label(problem, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
             }
-            if model.live != nil, model.usesServer { status }
+            if model.usesServer { status }
             if choice.wrappedValue == .semafore, let account = model.account {
                 Divider()
                 AccountPanel(account: account)
@@ -216,7 +201,7 @@ struct DestinationPicker: View {
         TextField("Server address", text: $address, prompt: Text("maximus.example.com")).onSubmit(save)
         SecureField("Token", text: $token, prompt: Text("Leave empty to keep the saved one")).onSubmit(save)
         HStack {
-            Button(model.live != nil && model.canConnect ? "Save and connect" : "Save", action: save)
+            Button(model.canConnect ? "Save and connect" : "Save", action: save)
                 .disabled(address.isEmpty)
             Button("Forget the token") { model.forgetToken() }
                 .disabled(model.settings.destination != .server(address: address))
@@ -248,7 +233,6 @@ struct DestinationPicker: View {
             case .mac: "The server runs here, at \(ServerPlace.thisMac.host). Your screen, voice and requests go no further than that server."
             }
         guard choice.wrappedValue != .none else { return what }
-        if !model.canConnect { return what + " This copy of Maximus was made without the connection to a server, so this is only saved." }
-        return model.live == nil ? what + " Maximus connects once you let it use this computer in Settings." : what
+        return model.canConnect ? what : what + " This copy of Maximus was made without the connection to a server, so this is only saved."
     }
 }

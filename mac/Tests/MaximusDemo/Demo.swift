@@ -2,7 +2,7 @@ import Foundation
 import MaximusKit
 import MaximusRustCore
 
-/// The practice window's whole computer: a made-up world, a scripted server and the real safety core.
+/// A whole computer for the tests: a made-up world, a scripted server and the real safety core.
 @MainActor public final class Demo {
     public let world = PracticeWorld()
     public let computer: PracticeComputer
@@ -38,16 +38,16 @@ import MaximusRustCore
         }
     }
 
-    /// A real press in the practice window. It is the person's input, so it also takes over.
+    /// A press of the person in the made-up window. It is the person's input, so it also takes over.
     public func personPressed(_ id: String) {
         session.personUsed(.mouse)
         world.press(id)
     }
+}
 
-    /// The person's own typing in the practice window.
-    public func personTyped(_ text: String, into id: String) {
-        guard world.text[id] ?? "" != text else { return }
-        session.personUsed(.key)
-        world.set(text, for: id)
+extension [Permission: PermissionState] {
+    /// What a person has who went through setup.
+    public static func all(but refused: [Permission] = []) -> Self {
+        .init(uniqueKeysWithValues: Permission.allCases.map { ($0, refused.contains($0) ? .notYet : .allowed) })
     }
 }

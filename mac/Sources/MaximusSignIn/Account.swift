@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// The person's sign-in at the hosted Maximus. Nothing here is needed for the practice window or for their own server, and
+/// The person's sign-in at the hosted Maximus. Nothing here is needed for their own server, and
 /// until somebody looks at it, it does nothing at all.
 @MainActor @Observable public final class Account {
     public enum State: Sendable, Equatable { case signedOut, signingIn, signedIn }
