@@ -108,7 +108,8 @@ extension RealMarkTests {
         for thing in away {
             other.tell("scroll 0")
             try await Task.sleep(for: .milliseconds(500))
-            _ = try await rig.mark(thing.name, at: CGPoint(x: rig.area.midX - 200, y: rig.area.midY + 100))
+            let time = try await rig.mark(thing.name, at: CGPoint(x: rig.area.midX - 200, y: rig.area.midY + 100))
+            print(String(format: "REAL THINGS: %@, the way to %@ after %.0f ms", way, thing.name, time))
             if case .away(_, .down) = rig.session.drawings.first?.place { arrows += 1 } else { print("REAL THINGS: \(way), no arrow: \(thing.name) \(String(describing: rig.session.drawings.first?.place))") }
             let row = Int(thing.name.split(separator: " ").last ?? "").map { $0 - 1 }
             other.tell("scroll \(row ?? Int(thing.frame.midY - rig.area.midY))")

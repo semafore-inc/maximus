@@ -177,6 +177,18 @@ import Testing
         await expect(rig, Self.frame(300, 300, 160, 120))
     }
 
+    /// macOS has no kind for a picture that nobody described. Something with parts inside is none.
+    @Test func whatMacOSDoesNotKnowCanBeAPicture() async {
+        let picture = MadeUpScreen.part("AXUnknown", CGRect(x: 300, y: 300, width: 160, height: 120))
+        let box = MadeUpScreen.part("AXUnknown", CGRect(x: 600, y: 300, width: 160, height: 120), [MadeUpScreen.part("AXGroup", CGRect(x: 610, y: 310, width: 20, height: 20))])
+        let rig = rig([picture, box])
+        rig.point(330, 330, "the bicycle")
+        await expect(rig, Self.frame(300, 300, 160, 120))
+        rig.session.clearDrawings()
+        rig.point(700, 380, "the bicycle", id: "b")
+        await expect(rig, nil)
+    }
+
     @Test func aPictureIsFoundByItsDescription() async {
         let bicycle = MadeUpScreen.part("AXImage", CGRect(x: 300, y: 300, width: 160, height: 120), [], [kAXDescriptionAttribute: "Red bicycle"])
         let boat = MadeUpScreen.part("AXImage", CGRect(x: 500, y: 300, width: 160, height: 120), [], [kAXDescriptionAttribute: "Boat"])
@@ -240,10 +252,26 @@ import Testing
         rig.point(300, 280, "Refund policy")
         #expect(await rig.wait { rig.mark?.way == "further down" })
         rig.change { page.values[kAXSizeAttribute] = CGSize(width: 600, height: 880) }
-        await expect(rig, Self.frame(120, 900, 200, 30))
+        await expect(rig, Self.frame(122, 902, 104, 20), "its words, because a heading is as wide as the page")
         rig.session.clearDrawings()
         rig.point(600, 200, "Refund policy", id: "b")
-        await expect(rig, Self.frame(120, 900, 200, 30), "far away, and still only one")
+        await expect(rig, Self.frame(122, 902, 104, 20), "far away, and still only one")
+        rig.session.clearDrawings()
+        rig.point(300, 915, "Refund policy", id: "c")
+        await expect(rig, Self.frame(122, 902, 104, 20), "beside its words")
+    }
+
+    /// A table gives the same cells by rows and by columns. In a long one, the time is not enough for both.
+    @Test func theCellsOfATableAreLookedAtOnce() async {
+        let names = (1...280).map { "Village \($0)" }
+        let rows = names.enumerated().map { index, name in
+            MadeUpScreen.part("AXRow", CGRect(x: 100, y: 100 + 30 * Double(index), width: 300, height: 30), [Self.cell(name, 100, 100 + 30 * Double(index))])
+        }
+        let columns = (0..<3).map { _ in MadeUpScreen.part("AXColumn", CGRect(x: 100, y: 100, width: 150, height: 8400), names.enumerated().map { Self.cell($1, 100, 100 + 30 * Double($0)) }) }
+        let table = MadeUpScreen.part("AXTable", CGRect(x: 100, y: 100, width: 300, height: 8400), rows + columns)
+        let rig = rig([MadeUpScreen.part("AXScrollArea", CGRect(x: 100, y: 100, width: 300, height: 200), [table])])
+        rig.point(200, 280, "Village 270")
+        #expect(await rig.wait { rig.mark?.way == "further down" })
     }
 
     /// Such as a closed drawer beside a page.

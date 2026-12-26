@@ -146,13 +146,18 @@ struct MarkSearch {
 
     /// Few pictures have a name that says what is on them.
     private func picture(_ element: Element, _ pane: Pane, _ wish: MarkWish, _ panes: [Pane]) -> MarkHit? {
-        guard element.role == "AXImage", Self.name(element, "AXImage").isEmpty, let hit = whole(element, "", pane) else { return nil }
+        guard Self.isPicture(element), Self.name(element, element.role).isEmpty, let hit = whole(element, "", pane) else { return nil }
         guard let size = wish.size else { return hit.frame.area <= area.area * Self.largestPicture ? hit : nil }
         let point = DisplaySpace.point(wish.point, on: area)
         let (width, height) = (size.x / 1000 * area.width, size.y / 1000 * area.height)
         let drawn = CGRect(x: point.x - width / 2, y: point.y - height / 2, width: width, height: height)
         let both = drawn.intersection(hit.frame).area
         return both * 2 >= drawn.area + hit.frame.area - both ? hit : nil
+    }
+
+    /// macOS does not know what a picture is that nobody described.
+    private static func isPicture(_ element: Element) -> Bool {
+        element.role == "AXImage" || element.role == "AXUnknown" && element.children.isEmpty
     }
 
     /// The estimate is far off sometimes. If only one control in the whole window has exactly this name, it is meant.
@@ -184,7 +189,7 @@ struct MarkSearch {
             let isNameless = isControl && nameless && (wish.name.isEmpty || label.isEmpty)
             // The words in a button are not the button.
             let isPart = Roles.parts.contains(role) && one.control.node.id != one.node.id
-            if !isPart, fits == .whole || isNameless, let hit = whole(one, label, pane) { return row(of: hit, wish, panes) }
+            if !isPart, fits == .whole || isNameless, let hit = whole(Self.words(of: one, role, label), label, pane) { return row(of: hit, wish, panes) }
             if isControl, !isNameless { return nil }
             next = one.element(kAXParentAttribute)
         }
@@ -242,6 +247,12 @@ struct MarkSearch {
 
     private static func isControl(_ role: String) -> Bool { controls.contains(role) }
 
+    /// A heading is as wide as its page, and its words are not.
+    private static func words(of element: Element, _ role: String, _ label: String) -> Element {
+        guard role == "AXHeading" else { return element }
+        return element.children.first { $0.role == "AXStaticText" && $0.string(kAXValueAttribute) == label } ?? element
+    }
+
     /// Never what a field holds.
     static func name(_ element: Element, _ role: String) -> String {
         if fields.contains(role) {
@@ -298,7 +309,8 @@ struct MarkSearch {
             next.clip = part.clip.intersection(frame)
             next.clips.insert(element, at: 0)
         }
-        guard role != "AXStaticText", !Self.fields.contains(role), !Self.openers.contains(role) else { return [] }
+        // The rows of a table have the same cells as its columns.
+        guard role != "AXStaticText", role != "AXColumn", !Self.fields.contains(role), !Self.openers.contains(role) else { return [] }
         return element.children.map { Part(element: $0, clip: next.clip, clips: next.clips, holder: next.holder) }
     }
 
@@ -309,8 +321,9 @@ struct MarkSearch {
         guard isWords || Self.isControl(role) else { return }
         let fit = NameFit.of(label, in: wish.name)
         guard fit != .no, fit == .whole || !isEverywhere && (!isWords || part.holder != nil) else { return }
-        let namer = element
-        var (element, frame, cost) = (element, frame, isWords ? Self.wordsCost : 0)
+        let inside = Self.words(of: element, role, label), tight = inside.node.id == element.node.id ? nil : try? inside.frame()
+        let namer = tight == nil ? element : inside
+        var (element, frame, cost) = (namer, tight ?? frame, isWords ? Self.wordsCost : 0)
         // Words in a control without a name are its name.
         if isWords, let holder = part.holder {
             guard !holder.isNamed else { return }
