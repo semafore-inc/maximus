@@ -170,6 +170,12 @@ Messages between the server and the device follow the [contract](../contract/REA
   field to go to. As long as the screen is unchanged there, no other name for that place goes out, except the real one.
 - **A step that led nowhere twice at the same place is not sent a third time.** The model has to choose another way, unless
   another step opened something in between or the person has spoken since.
+- **The model hears if the screen looks the same 3 seconds after a step**, since "done" only says that the step ran. The
+  same step, or a click at the same place, then does not go out again, and the model has to take another way. Sooner it
+  hears nothing, because a slow program would then do the same thing twice. Only for a step that may have sent something
+  it hears at once not to send it again, and that never counts as a step that failed. All this needs a picture
+  that is exactly as before, so a clock or a blinking caret hides it. A shortcut, a click into a field and an app that is
+  opened may work without showing it, so nothing is said about them.
 - **A click that changed nothing may aim anew.** If no picture shows a change 3 seconds after it, the same control may
   be clicked at another place, four times in all. Never a button that may send something.
 - **If nothing works, the model looks at the request afresh, once.** That happens after four failed steps in a row, eight

@@ -172,6 +172,11 @@ def is_again(a: Action, b: Action) -> bool:
     return _label(a) == _label(b) and ends if _label(a) or _label(b) else near(a, b)
 
 
+def hits_the_same(a: Action, b: Action) -> bool:
+    """Whether two clicks go to the same place, whatever the control is called."""
+    return a.kind == b.kind != "drag" and None not in (a.x, b.x) and a.kind != "scroll" and near(a, b)
+
+
 def presses_again(a: Action, b: Action) -> bool:
     """Whether one of two steps in a row is Return and the other a button such as "Send". Both may send."""
     keys = [one for one in (a, b) if one.keys is not None and one.keys[-1] == "enter"]
@@ -248,6 +253,18 @@ def opens(action: Action) -> bool:
     if action.keys is not None:
         return action.keys[-1] == "enter" or (len(action.keys) > 1 and action.keys not in _STAYS)
     return action.kind in ("open_app", "click", "double_click", "right_click")
+
+
+def may_not_show(action: Action) -> bool:
+    """Whether a step may well have worked although the screen is as before.
+
+    So it is with a shortcut that saves or copies, a field that had the keyboard already, and an app that was
+    in front already.
+    """
+    if action.keys is not None:
+        return len(action.keys) > 1
+    into_field = action.kind == "click" and action.target is not None and "field" in action.target.role
+    return into_field or action.kind == "open_app"
 
 
 def is_named(action: Action) -> bool:

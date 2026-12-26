@@ -362,7 +362,7 @@ def test_it_waits_first_whether_the_click_shows_after_all():
 def test_nobody_aims_for_ever():
     s = aim(*[y for y in range(100, 900, 40) for _ in range(2)])
     assert len(s.actions) <= 4
-    assert "The screen shows no change" in s.said[-1]
+    assert s.said[-1] == 'I clicked "Hello", but I see no change. Shall I try something else?'
 
 
 @pytest.mark.parametrize(

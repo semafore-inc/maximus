@@ -9,13 +9,15 @@ from .proof import Prover
 from .rules import needs_finished_speech, plain
 from .seeing import Frame
 from .state import Turn
-from .tasks import Step, describe, is_again, is_named, opens
+from .tasks import Step, describe, is_again, is_named, may_not_show, opens
 from .trying import AIMS, aims_anew
 
 
 class Holder(Prover):
     """The part of a session that keeps steps back."""
 
+    #: Steps of which the model has heard that the screen looks as before.
+    _told_still: frozenset[str] = frozenset()
     _looked: bool = False  #: Whether a step was held for a newer picture since the last one went out.
 
     # ---- what is still being said ------------------------------------------------------------
@@ -87,7 +89,57 @@ class Holder(Prover):
 
     def _start_clean(self) -> None:
         super()._start_clean()
-        self._looked = False
+        self._looked, self._told_still = False, frozenset()
+
+    # ---- a step that changes nothing ----------------------------------------------------------
+
+    def _tell_no_effect(self) -> None:
+        """Tells the model which of its steps left the screen as it was. "Done" only says that they ran."""
+        for step in self._mine():
+            if step.id in self._told_still or not self._left_all_as_it_was(step):
+                continue
+            self._told_still |= {step.id}
+            if self._may_be_out(step):
+                then = "It may be out all the same, so do not send it again"
+            else:
+                then = (
+                    "That was no use, and the same again is none either. "
+                    "Take another way: a key, the menu, scrolling or another control"
+                )
+            self._briefing.note(f"{step.short} ran, but the screen looks the same as before it. {then}")
+
+    def _left_all_as_it_was(self, step: Step) -> bool:
+        """Whether a step ran and no picture since then differs from the one before it.
+
+        A program may need a moment, so this is not said too early: the model would do the same in another
+        way, and it would happen twice. Not to send something again cannot be said too early.
+        """
+        if step.status != "done" or step.action.draws or step.missed or may_not_show(step.action):
+            return False
+        patience = self.options.after_step if self._may_be_out(step) else self.options.proof
+        return self._now() >= step.ended + patience - 0.002 and not self._shows_effect(step)
+
+    def _hold_unseen(self, action: m.Action, still: list[Step], turn: Turn) -> None:
+        """The model writes a step again that ran and has changed nothing that anybody could see."""
+        ended = max(s.ended for s in still)
+        if action.kind == "type" or any(map(self._may_be_out, still)):
+            self._wait_for_picture(action)  # another way might write or send it a second time
+        elif self._now() < ended + self.options.proof - 0.002:
+            self._wait_for_effect(action, ended, turn)
+        else:
+            self._changed_nothing(action, turn)
+
+    def _changed_nothing(self, action: m.Action, turn: Turn) -> None:
+        """Has the model take another way. :class:`~maximus_server.stuck.Stuck` does it."""
+        raise NotImplementedError
+
+    def _wait_for_picture(self, action: m.Action) -> None:
+        """The model cannot see yet that a step is done. It is asked again later, but not for ever."""
+        self._blind += 1
+        self._briefing.note(f"not sent again: {describe(action)} is done, but no picture shows it yet.")
+        if self._blind > self.options.max_model_errors:
+            text = "I cannot see whether it worked. Please have a look."
+            self._give_up(text, self.runtime.publish, rule="unseen")
 
     # ---- steps that wait, or are left out ----------------------------------------------------
 

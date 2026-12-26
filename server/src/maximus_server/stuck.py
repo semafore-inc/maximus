@@ -16,7 +16,7 @@ from .changes import has_changed
 from .runtime import Publish
 from .speed import Timed
 from .state import Turn
-from .tasks import Step, could_not, describe, is_again, moves_on, told
+from .tasks import Step, could_not, describe, is_again, may_not_show, moves_on, told
 from .trying import TRIES, how_far, is_something_else, is_still_there, is_worn_out, what_failed
 
 log = logging.getLogger("maximus.steps")
@@ -34,6 +34,7 @@ REASONS = frozenset(
 ALIKE = 3
 #: The same if its control was gone, and the app had to be opened again in between: somebody uses another one.
 AWAY = 2
+WAYS = "another control or name, a key, the menu, scrolling or open."
 #: What the model is told when it looks at the request afresh.
 AFRESH = (
     "What you tried did not work, so look at the request afresh. This led nowhere: {failed}. "
@@ -93,19 +94,33 @@ class Stuck(Timed):
             return False
         other = self._what_is_there(action, since)
         if other is not None:
-            why = f", because {is_still_there(other)} another way: the right place, "
+            why = f", because {is_still_there(other)} another way: the right place, {WAYS}"
         elif not moves_on(action) and is_worn_out(action, self._mine(), since):
-            why = f" led nowhere {TRIES} times, so it is not tried again. Choose another way: "
+            why = f" led nowhere {TRIES} times, so it is not tried again. Choose another way: {WAYS}"
         else:
             return False
+        self._insists(action, turn, f"not sent: {describe(action)}{why}")
+        return True
+
+    def _changed_nothing(self, action: m.Action, turn: Turn) -> None:
+        did = f"I {told(action)}{self._where(action)}, but "
+        if may_not_show(action):
+            why = "it need not show on the screen. Go on, or take another way if something is missing"
+            what = "I cannot see whether it worked."
+        else:
+            why = f"it changed nothing on the screen, so it is not tried again. Choose another way: {WAYS}"
+            what = "I see no change."
+        self._insists(action, turn, f"not sent again: {describe(action)} is done, but {why}", did + what)
+
+    def _insists(self, action: m.Action, turn: Turn, note: str, what: str = "") -> None:
+        """The model wants a step that is no use. After the second time, it looks at the request afresh."""
+        if self.task is None:
+            return
         turn.ended, self._go_on = "look", True  # what follows counts on this step
-        self._briefing.note(
-            f"not sent: {describe(action)}{why}another control or name, a key, the menu or open."
-        )
+        self._briefing.note(note)
         self.task = replace(self.task, insisted=self.task.insisted + 1)
         if self.task.insisted > (0 if self.task.afresh else 1):
-            self._is_stuck("insisted", action, turn=turn)
-        return True
+            self._is_stuck("insisted", action, what, turn=turn)
 
     def _what_is_there(self, action: m.Action, since: float) -> m.Target | None:
         """The control at the place of this step, if it is another one and the screen is still as it was."""
