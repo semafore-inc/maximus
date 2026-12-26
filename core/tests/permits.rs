@@ -216,6 +216,35 @@ fn a_permit_that_does_not_fit_waits_for_the_judgement() {
     assert_eq!(outcome(&app.seen("a", "", elsewhere)), "run");
 }
 
+/// The server alone cannot say that something was asked for.
+#[test]
+fn a_judgement_needs_an_open_permit_for_the_same_effect() {
+    let button = json!({"label":"Senden","role":"button","value":null,"window":"Anna"});
+    let on = json!({"label":"Senden","role":"button","window":"Anna","files":[],"fields":[{"name":"Nachricht","value":"Hi"}]});
+    let judged = json!({"kind":"click","effect":null,"intent":{"effect":"send","asked":true,"on":on}});
+    // The names differ, so only the judgement can say that this is the one.
+    let sister = json!({"to":"my sister","text":null});
+    assert_eq!(once(sister.clone(), judged.clone(), button.clone()), "run");
+    for (given, action) in [
+        (json!({"effect":"delete","what":"my sister"}), json!({})),
+        (json!({"effect":"pay"}), json!({})),
+        (json!({"id":"p2"}), json!({})),
+        (sister.clone(), json!({"permit":null})),
+        (sister.clone(), json!({"permit":"p2"})),
+    ] {
+        assert_eq!(once(given.clone(), merged(judged.clone(), &action), button.clone()), "ask", "{given} {action}");
+    }
+    // One is good for one step.
+    let mut app = spoken();
+    permit(&mut app, "p1", sister);
+    let (first, seen) = (merged(sends(), &judged), merged(chat(), &button));
+    assert_eq!(step(&mut app, "a", first.clone(), seen.clone()), "run");
+    app.done("a");
+    let elsewhere = json!({"window":"Eve"});
+    let second = merged(first, &json!({"intent":{"effect":"send","asked":true,"on":merged(on, &elsewhere)}}));
+    assert_eq!(step(&mut app, "b", second, merged(seen, &elsewhere)), "ask");
+}
+
 /// Asks for a step until the person answers it, and returns the app after that.
 fn answered(yes: bool) -> App {
     let mut app = spoken();
@@ -274,11 +303,12 @@ fn what_went_out_or_was_answered_needs_newer_words() {
 #[test]
 fn a_judgement_does_not_send_it_again() {
     let on = json!({"label":"Senden","role":"button","window":"Mom","files":[],"fields":[{"name":"Nachricht","value":"Hi"}]});
-    let judged = json!({"intent":{"effect":"send","asked":true,"on":on}});
+    let judged = json!({"permit":"p2","intent":{"effect":"send","asked":true,"on":on}});
     let button = merged(chat(), &json!({"label":"Senden","role":"button","value":null}));
     for permit_first in [true, false] {
         let mut app = spoken();
         permit(&mut app, "p1", json!({}));
+        permit(&mut app, "p2", json!({}));
         let steps = [(sends(), chat()), (judged.clone(), button.clone())];
         let (first, second) = if permit_first { (&steps[0], &steps[1]) } else { (&steps[1], &steps[0]) };
         assert_eq!(step(&mut app, "a", first.0.clone(), first.1.clone()), "run");

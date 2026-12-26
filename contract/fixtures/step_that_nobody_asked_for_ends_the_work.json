@@ -1,0 +1,151 @@
+{
+ "name": "step_that_nobody_asked_for_ends_the_work",
+ "why": "The server looked at a step once more after it ran. The person did not ask for it, so nothing follows, and they read what happened.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "close this message"
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Closing"
+    }
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 500,
+     "target": {
+      "label": "Got it",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": true,
+    "label": "Got it",
+    "role": "AXButton",
+    "secure": false,
+    "app": "Settings",
+    "window": "What’s new",
+    "element": "e1"
+   },
+   "expect": [
+    {
+     "effect": "perform",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "performed",
+    "id": "a1",
+    "ok": true
+   }
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a2",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 600,
+     "target": {
+      "label": "Next",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a2"
+    }
+   ]
+  },
+  {
+   "at": 50,
+   "in": {
+    "event": "unasked",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "id": "a1",
+     "effect": "access"
+    }
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a2",
+      "status": "cancelled",
+      "reason": "not_asked_for"
+     }
+    },
+    {
+     "effect": "bar",
+     "state": "idle",
+     "text": "You did not ask for this: Click “Got it” in Settings",
+     "undo": true
+    }
+   ],
+   "never": [
+    "perform"
+   ]
+  }
+ ],
+ "results": {
+  "a1": "done",
+  "a2": "cancelled"
+ }
+}

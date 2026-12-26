@@ -29,8 +29,17 @@ fn outcome(effects: &[Value]) -> String {
     }
 }
 
+/// A judgement that the person asked for something counts only with an open permit for the same effect.
+fn permitted(app: &mut App, id: &str, action: &Value) -> Value {
+    let effect = if action["intent"]["effect"] == "delete" { "delete" } else { "send" };
+    let permit = json!({"v":1,"epoch":1,"ask":app.ask,"id":id,"effect":effect,"to":"please","what":"please"});
+    app.send(json!({"event":"permit","message":permit}));
+    merged(action.clone(), &json!({ "permit": id }))
+}
+
 fn step(app: &mut App, id: &str, action: &Value, seen: &Value) -> String {
-    app.act(id, action.clone());
+    let action = permitted(app, id, action);
+    app.act(id, action);
     outcome(&app.seen(id, "", seen.clone()))
 }
 
@@ -115,7 +124,8 @@ fn a_deletion_needs_what_is_chosen() {
 #[test]
 fn the_result_says_what_is_there() {
     let mut app = App::working();
-    app.act("a", intent("send", true, &on_chat()));
+    let action = permitted(&mut app, "a", &intent("send", true, &on_chat()));
+    app.act("a", action);
     let effects = app.seen("a", "", merged(chat(), &json!({"window":"Eve"})));
     let result = effects.iter().find(|e| e["track"] == "maximus.result").unwrap();
     assert_eq!(result["payload"]["reason"], "target_changed");
