@@ -92,6 +92,12 @@ class Frames:
         self._early = {**kept, number: controls}
         return False
 
+    def after(self, number: int) -> tuple[Frame, ...]:
+        """The kept pictures from this one on, in their order. Empty if it is not kept."""
+        if number not in self._frames:
+            return ()
+        return tuple(self._frames[n] for n in sorted(self._frames) if n >= number)
+
     @property
     def oldest(self) -> int | None:
         """The lowest number that is kept."""
