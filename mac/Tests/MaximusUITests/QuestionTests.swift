@@ -1,6 +1,8 @@
+import AppKit
 import Foundation
 import MaximusDemo
 import MaximusKit
+import SwiftUI
 import Testing
 
 @testable import MaximusUI
@@ -74,8 +76,9 @@ import Testing
         #expect(!session.canSayYes && session.approvalChanged)
     }
 
-    /// The core takes a question back when the window changes, and asks again after a new look.
-    @Test(arguments: [(500, true), (5000, false)]) func aQuestionThatWasGoneForLongBeginsAgain(_ gone: UInt64, _ goesOn: Bool) {
+    /// The core takes a question back when the window changes, and asks again after a new look. In between, a click could have
+    /// been meant for what was behind it.
+    @Test(arguments: [10, 500, 5000]) func aQuestionThatWasGoneWaitsAgain(_ gone: UInt64) {
         let desk = Desk(), session = desk.model.session
         desk.ask("d1")
         desk.settle()
@@ -84,7 +87,9 @@ import Testing
         #expect(session.approval == nil)
         desk.clock.advance(by: gone)
         desk.ask("d2")
-        #expect(session.canSayYes == goesOn && !session.approvalChanged)
+        #expect(!session.canSayYes && !session.approvalChanged)
+        desk.settle()
+        #expect(session.canSayYes)
     }
 
     /// The person has to see that the yes did not count.
@@ -106,9 +111,118 @@ import Testing
         desk.model.fieldText = "Wait"
         desk.model.submitField()
         #expect(desk.core.answers.isEmpty, "words are for Maximus")
+        desk.settle()
         desk.model.submitField()
         #expect(desk.core.answers == [true])
         #expect(!desk.model.session.log.joined().contains("Mom"), "a person may copy the list into a report")
+    }
+
+    /// Someone writes to Maximus and presses Return twice. Words that nobody gets empty the field as well.
+    @Test(arguments: ["not to Mom", "clear", "  "]) func aSecondReturnIsNoYes(_ words: String) {
+        let desk = Desk()
+        desk.ask("d1")
+        desk.settle()
+        desk.model.fieldText = words
+        desk.model.submitField()
+        desk.clock.advance(by: Session.settleMs - 50)
+        desk.model.submitField()
+        #expect(desk.model.fieldText.isEmpty && desk.core.answers.isEmpty)
+    }
+
+    /// The same in the bar itself, with the keyboard in its field.
+    @Test func aSecondReturnInTheBarIsNoYes() throws {
+        let desk = Desk()
+        desk.ask("d1")
+        desk.settle()
+        let bar = Bar(desk.model)
+        try bar.type("not to Mom")
+        #expect(desk.model.fieldText == "not to Mom")
+        bar.pressReturn()
+        #expect(desk.model.fieldText.isEmpty && desk.core.events.contains { $0.contains("not to Mom") }, "the first one sends it")
+        bar.pressReturn()
+        #expect(desk.core.answers.isEmpty)
+        desk.settle()
+        bar.pressReturn(isHeld: true)
+        #expect(desk.core.answers.isEmpty, "a key that is still down says nothing")
+        bar.pressReturn()
+        #expect(desk.core.answers == [true])
+    }
+
+    /// The shortcut of the Yes button takes Return before the field does.
+    @Test func aHeldReturnOnTheShortcutOfYesIsNoYes() throws {
+        let desk = Desk()
+        desk.ask("d1")
+        desk.settle()
+        let bar = Bar(desk.model)
+        try bar.focus()
+        #expect(bar.pressShortcut(isHeld: true), "the button takes it, so nothing else does")
+        #expect(desk.core.answers.isEmpty)
+        #expect(bar.pressShortcut(isHeld: false) && desk.core.answers == [true])
+    }
+
+    /// The bar in a window that nobody sees, and that believes to have the keyboard.
+    @MainActor private final class Bar {
+        private final class Panel: NSWindow {
+            override var canBecomeKey: Bool { true }
+            override var isKeyWindow: Bool { true }
+        }
+        private let window = Panel(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+
+        private let model: AppModel
+
+        init(_ model: AppModel) {
+            self.model = model
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: BarView(model: model))
+            settle()
+        }
+
+        private func settle() {
+            for _ in 0..<4 {
+                window.contentView!.setFrameSize(window.contentView!.fittingSize)
+                window.contentView!.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+            }
+        }
+
+        private static func field(in view: NSView) -> NSTextField? {
+            (view as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? view.subviews.lazy.compactMap(field).first
+        }
+
+        func focus() throws {
+            let field: NSTextField = try #require(Self.field(in: window.contentView!))
+            window.makeFirstResponder(field)
+            settle()
+        }
+
+        func type(_ words: String) throws {
+            try focus()
+            try #require(window.firstResponder as? NSTextView).insertText(words, replacementRange: NSRange(location: NSNotFound, length: 0))
+            settle()
+        }
+
+        /// As macOS does it: first to the buttons, and then to whatever has the keyboard.
+        func pressReturn(isHeld: Bool = false) {
+            if !pressShortcut(isHeld: isHeld) { window.firstResponder?.keyDown(with: model.currentEvent()!) }
+            settle()
+        }
+
+        /// Whether a button took it.
+        func pressShortcut(isHeld: Bool) -> Bool {
+            let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: isHeld, keyCode: 36)!
+            model.currentEvent = { event }
+            defer { settle() }
+            return window.performKeyEquivalent(with: event)
+        }
+    }
+
+    @Test func theWholeQuestionIsReadAloud() {
+        let lines = [Detail("Not certain", "Whom it goes to"), Detail("Total", "$5")]
+        let approval = Approval(id: "a", digest: "d", summary: "Send “Hi” in Mail?", lines: lines, details: [])
+        #expect(approval.spoken == "Send “Hi” in Mail? Not certain: Whom it goes to. Total: $5")
+        #expect(Approval(id: "a", digest: "d", summary: "Quit?", details: []).spoken == "Quit?")
     }
 
     @Test func escapeIsANoOnlyInTheBar() {

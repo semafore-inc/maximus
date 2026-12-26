@@ -187,8 +187,6 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored public var onEnded: ((_ byPerson: Bool) -> Void)?
     /// The step the last question was about, and what it said. A core may give every card a new name.
     @ObservationIgnored private var lastQuestion: (step: String?, approval: Approval)?
-    /// When the last question went away.
-    @ObservationIgnored private var hiddenAt: UInt64?
     /// The step that the person said yes to. If it asks again, something changed in between.
     @ObservationIgnored private var saidYes: String?
     /// How often it asked since it had nothing to do.
@@ -196,8 +194,6 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var settling = 0
     /// Nobody reads a card and answers it sooner. A press that comes earlier was meant for what was there before.
     public static let settleMs: UInt64 = 400
-    /// A question that comes back within this time is still the one that the person was reading.
-    static let sameQuestionMs: UInt64 = 3000
     /// Called with the points that the next step needs, and the display, before anything is read there. Nothing in the way of
     /// Maximus's own may stay. Says whether something had to move. Called without points when the work is over.
     @ObservationIgnored public var onAim: ((_ points: [ScreenPoint], _ display: Int) -> Bool)?
@@ -327,6 +323,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private static let here: Set<String> = ["stop", "cancel", "clear", "clear that", "clear the drawings"]
 
     public func submit(_ text: String) {
+        // Whoever presses Return twice sends their words, and says no yes with the second one.
+        if approval != nil { waitForYes() }
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }
         switch words.lowercased().trimmingCharacters(in: .punctuationCharacters) {
@@ -1018,7 +1016,6 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .approvalHide(let id):
             guard approval?.id == id else { return }
             approval = nil
-            hiddenAt = clock.nowMs
         case .bar(let state, let text):
             isWaiting = false
             show(state, text)
@@ -1055,11 +1052,15 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         questions += 1
         let kind = !isSameStep ? "new" : isLostYes ? "again after a yes" : isSame ? "same words" : "changed"
         logger.notice("question \(self.questions): \(kind, privacy: .public), with \(next.lines.map(\.name).joined(separator: ", "), privacy: .public)")
-        // Something else in the window changed. The person reads the same as a moment ago, so nothing has to begin again.
-        let isStillThere = approval != nil || hiddenAt.map { clock.nowMs < $0 + Self.sameQuestionMs } ?? false
-        let goesOn = isSame && !isLostYes && canSayYes && isStillThere
+        // Something else in the window changed. The person reads the same as a moment ago, so nothing has to begin again. If it
+        // was gone, a click can be meant for what was behind it.
+        let goesOn = isSame && !isLostYes && canSayYes && approval != nil
         approval = next
-        guard !goesOn else { return }
+        if !goesOn { waitForYes() }
+    }
+
+    /// A press that comes right now was meant for something else.
+    private func waitForYes() {
         canSayYes = false
         settling += 1
         let turn = settling
