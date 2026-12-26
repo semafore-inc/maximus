@@ -50,13 +50,20 @@ jobs:
         run: scripts/build-core.sh
       - name: Build the tests
         run: swift build --build-tests
+      # The last line of each step, because a program that ends in the middle of a test also ends without an error.
       - name: Test marks on a real window
-        run: swift test --skip-build --filter RealMarkTests
+        run: |
+          set -o pipefail
+          swift test --skip-build --filter RealMarkTests | tee result.txt
+          grep -qE "Test run with [1-9][0-9]* tests? .*passed" result.txt
         env:
           MAXIMUS_REAL_MARKS: "1"
       # By itself, because the tests above measure times.
       - name: Test a mark over a real card
         if: ${{ !cancelled() }}
-        run: swift test --skip-build --filter aMarkOverARealCard
+        run: |
+          set -o pipefail
+          swift test --skip-build --filter aMarkOverARealCard | tee result.txt
+          grep -qE "Test run with [1-9][0-9]* tests? .*passed" result.txt
         env:
           MAXIMUS_REAL_MARKS: "1"

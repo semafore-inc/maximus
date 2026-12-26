@@ -110,49 +110,47 @@ import Testing
         ScreenPoint(x: (frame.midX - screen.minX) / screen.width * 1000, y: (screen.maxY - frame.midY) / screen.height * 1000)
     }
 
-    /// macOS tells an app with an event that its window is seen or hidden. A test has no app that runs, so it takes the events itself.
-    private static func live(for time: Duration) async throws {
-        let end = ContinuousClock.now + time
-        repeat {
-            takeEvents()
-            try await Task.sleep(for: .milliseconds(10))
-        } while ContinuousClock.now < end
-    }
-
-    private static func takeEvents() {
+    /// macOS tells an app with an event that its window is seen or hidden, so the app has to run, as the real one does. A test that
+    /// takes the events itself can end the loop that all tests run in. Then the program ends without an error, and without a result.
+    private static func runApp() async throws {
         let app = NSApplication.shared
-        while let event = app.nextEvent(matching: .any, until: Date(), inMode: .default, dequeue: true) { app.sendEvent(event) }
+        guard !app.isRunning else { return }
+        app.setActivationPolicy(.accessory)
+        // Not from a task: the main queue would then wait for the app to end.
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated { NSApplication.shared.run() } }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+        while !app.isRunning { try await Task.sleep(for: .milliseconds(5)) }
     }
 
     /// With real windows, because macOS decides what counts as seen. The layer of the marks covers the whole screen. This shows
-    /// windows, so it runs only on GitHub, whose Macs nobody uses.
+    /// windows, so it runs only on GitHub, whose Macs nobody uses, and by itself, because the app runs until the program ends.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" && ProcessInfo.processInfo.environment["MAXIMUS_REAL_MARKS"] == "1"))
     func aMarkOverARealCardLeavesItSeen() async throws {
-        NSApplication.shared.setActivationPolicy(.accessory)
+        try await Self.runApp()
         let desk = Desk(), session = desk.model.session, bar = BarWindow(model: desk.model), overlay = ScreenOverlay(model: desk.model)
         let screen = try #require(NSScreen.screens.first).frame
-        let cover = NSPanel(contentRect: screen, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let cover = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         cover.isReleasedWhenClosed = false
         defer {
             for window in NSApplication.shared.windows { window.orderOut(nil) }
         }
         func wait(_ isDone: () -> Bool) async throws -> Bool {
             let end = ContinuousClock.now + .seconds(10)
-            while !isDone(), ContinuousClock.now < end { try await Self.live(for: .milliseconds(20)) }
+            while !isDone(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
             return isDone()
         }
         bar.show(takingKeyboard: false)
         try #require(await wait { bar.panel.occlusionState.contains(.visible) }, "on the screen: \(bar.panel.isVisible), at \(bar.panel.frame) of \(screen)")
         desk.ask("d1")
-        try await Self.live(for: .seconds(1))
+        try await Task.sleep(for: .seconds(1))
         desk.settle()
         try #require(session.canSayYes && session.isRead)
         let card = bar.panel.frame
         for _ in 0..<5 {
             desk.mark(at: Self.point(card, on: screen))
-            try await Self.live(for: .milliseconds(400))
+            try await Task.sleep(for: .milliseconds(400))
             session.clearDrawings()
-            try await Self.live(for: .milliseconds(100))
+            try await Task.sleep(for: .milliseconds(100))
         }
         // The clock of the test stands still, so a card that was hidden for a moment would have to be read again.
         print("REAL CARD: moved: \(bar.panel.frame != card), can be answered: \(session.canSayYes && session.isRead)")
@@ -160,6 +158,7 @@ import Testing
         // Or this proves nothing.
         cover.level = NSWindow.Level(NSWindow.Level.question.rawValue + 1)
         cover.backgroundColor = .black
+        cover.setFrame(card.insetBy(dx: -20, dy: -20), display: true)
         cover.orderFrontRegardless()
         #expect(try await wait { !session.canSayYes && !session.isRead }, "a card below another window cannot be answered")
         withExtendedLifetime(overlay) {}
