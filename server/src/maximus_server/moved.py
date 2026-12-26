@@ -5,7 +5,7 @@ from __future__ import annotations
 from .controls import Control
 from .messages import Action
 from .rules import plain
-from .tasks import is_again
+from .tasks import SAME_PLACE, is_again
 
 
 def has_moved(
@@ -20,6 +20,27 @@ def has_moved(
         return False
     was, there = _named_like(earlier, before), _named_like(earlier, now)
     return bool(was) and len(was) == len(there) and _nearest(earlier, was) == _nearest(action, there)
+
+
+def is_one_more(
+    action: Action, earlier: Action, before: tuple[Control, ...] | None, now: tuple[Control, ...] | None
+) -> bool:
+    """Whether a click goes to a control of the same name that came up after the ``earlier`` one.
+
+    The old one is still there, and at this place there was none. Without the names, nobody knows.
+    """
+    if not is_again(action, earlier) or not before or not now:
+        return False
+    was, there = _named_like(earlier, before), _named_like(earlier, now)
+    if not was or len(there) <= len(was):
+        return False
+    hit = there[_nearest(action, there)]
+    is_hit = _is_at(hit, action.x or 0, action.y or 0)
+    return is_hit and not any(_is_at(hit, one.x, one.y) for one in was)
+
+
+def _is_at(control: Control, x: int, y: int) -> bool:
+    return max(abs(control.x - x), abs(control.y - y)) <= SAME_PLACE
 
 
 def _named_like(action: Action, controls: tuple[Control, ...]) -> list[Control]:

@@ -71,14 +71,11 @@ def test_a_step_does_not_go_out_again(line, first, shows, changed, areas, check)
 @pytest.mark.parametrize("shows", [0.3, 0.5, 0.9])
 @pytest.mark.parametrize("changed", [CLOSE, FAR])
 def test_nor_if_it_shows_where_the_one_before_it_did(line, first, shows, changed):
-    """An older app: "Send" goes out again only if the check has seen the one before it.
-
-    For a very slow model, the picture from before it may be gone by then. The person is asked instead.
-    """
+    """An older app: "Send" goes out once, whatever the check has seen, and then the person is asked."""
     yes = "yes a1\nyes a2\nyes a3"
     s = with_a_clock(line, first=first, shows=shows, count=3, changed=changed, check=yes)
-    asked = line == SEND and first > 4 and s.states[-1][0] == "asking"
-    assert len(s.actions) == 3 or asked
+    assert len(s.actions) == (1 if line == SEND else 3)
+    assert (s.states[-1][0] == "asking") == (line == SEND)
 
 
 @pytest.mark.parametrize("line", ['click 500 900 button "Add row"', "key cmd+z"])

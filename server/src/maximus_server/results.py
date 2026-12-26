@@ -56,6 +56,7 @@ class Results(Stuck):
         self._last_result = self._now()
         if ended.astray or ended.serious:
             self._wanted_again |= {ended.id}  # the check looks where the text is, or whether it is out
+        self._remember_words(ended.id)
         self._take_in(ended, result.reason)
         self._expect_results()
 

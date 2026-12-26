@@ -28,12 +28,15 @@ def shows(call):
 
 
 def run(
-    lines, scene, *, serious=True, change=None, effect=None, wants=None, sure=False, clock=False, seconds=40.0
-):
+    lines, scene, *, serious=True, change=None, effect=None, wants=None, sure=False, clock=False, seconds=40.0,
+    spy=lambda words: None,
+):  # fmt: skip
     """``wants`` is what the check says to: does the person want it once more?"""
 
     def check(call):
         asked = [one[4:] for one in call.messages[-1].text.splitlines() if one.startswith("___ ")]
+        if asked == ["again"]:
+            spy(call.messages[-1].text)
         if asked == ["again"] and wants is None:
             raise ModelError("gone")
         if asked == ["again"]:
@@ -51,7 +54,8 @@ def run(
                 s.show(b"tick %d" % tick, changed=(960, 0, 30, 10))
             for step in s.actions[done:]:
                 done += 1
-                s.finish(step["id"], picture=False, serious=serious)
+                is_serious = serious(step) if callable(serious) else serious
+                s.finish(step["id"], picture=False, serious=is_serious)
                 if change is not None:
                     loop.call_later(0.1, lambda n=done: s.show(b"early %d" % n, changed=change))
                 if effect is not None:

@@ -11,8 +11,9 @@ from . import messages as m
 from .holding import Holder
 from .lines import BadLine, parse_line
 from .models import ModelError
+from .moved import is_one_more
 from .state import Turn
-from .tasks import Step, describe, hits_the_same, is_again, near, presses_again, same_place, told
+from .tasks import Step, describe, hits_the_same, is_again, moves_on, near, presses_again, same_place, told
 
 log = logging.getLogger("maximus.steps")
 
@@ -31,7 +32,7 @@ class Serious(Holder):
         self._judged = frozenset()
 
     def _remember_words(self, step: str) -> None:
-        """Only what is said after a step can ask for it again."""
+        """Only what is said from now on can ask for this step again, so no yes to its card."""
         known = frozenset(self.task.utterances if self.task is not None else ()) | frozenset(self._open)
         self._known_at = {**self._known_at, step: known}
 
@@ -43,6 +44,9 @@ class Serious(Holder):
             return None
         if last.sent >= turn.at and not near(action, last.action):
             return None
+        shown = self.frames.names(last.frame or 0), self.frames.names(turn.frame.number if turn.frame else 0)
+        if is_one_more(action, last.action, *shown):
+            return None  # such as "Delete" in the dialog that this opened. The core asks about that one
         return None if self._is_another(action, last) else last
 
     @staticmethod
@@ -62,17 +66,25 @@ class Serious(Holder):
         """Whether a step is serious, or the person was asked about it, so that they decide."""
         if self._may_be_out(step) or step.id in self._asked_whether:
             return True
+        if step.assumed and not moves_on(step.action):
+            return True  # its result got lost, and with it what the core knows about it
         return step.sent < self._asked_at and not self._shows_effect(step)
 
     def _is_another(self, action: m.Action, last: Step) -> bool:
-        """Whether this is the next of several: another text, or another thing after one that worked."""
+        """Whether this is the next of several: another text, or another thing after one that worked.
+
+        If the same texts were typed again, that is the same message, and so are the clicks into its fields.
+        """
         mine = [s for s in self._mine() if not s.action.draws]
-        texts = [s.action.text for s in mine if s.action.kind == "type" and s.sent < last.sent][-1:]
+        earlier = [s.action for s in mine if s.sent < last.sent]
+        texts = {one.text for one in earlier if one.kind == "type"}
         since = [s.action for s in mine if s.sent > last.sent and s.status in ("sent", "done", "unknown")]
         if any(one.kind == "type" and one.text not in texts for one in since):
             return True
-        if last.serious is None and (last.verdict == "yes" or not near(action, last.action)):
+        if last.serious is None and not near(action, last.action):
             return True  # only its name speaks for it, and "Remove" may be meant many times
+        if any(one.kind == "type" for one in since):
+            since = [one for one in since if not any(same_place(one, old) for old in earlier)]
         others = not all(same_place(one, last.action) for one in (action, *since))
         return others and (last.verdict == "yes" or not self._may_be_out(last))
 
@@ -93,6 +105,7 @@ class Serious(Holder):
             self._wait_for_picture(action, last.action)
         else:
             self._asked_whether |= {last.id}
+            self._remember_words(last.id)  # what was said before is no answer to this question
             seen = "" if last.verdict == "yes" else ", but I can't see that it worked"
             self._pause(f"I {told(last.action)}{seen}. Shall I do it again?", self.runtime.publish)
         return True
