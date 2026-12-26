@@ -10,11 +10,9 @@ from .runtime import Publish
 from .seeing import Frame
 from .stuck import Stuck
 from .tasks import Step, describe, told
-from .trying import needs_a_field
+from .trying import FIELD_UNKNOWN, SCREEN_MOVED, needs_a_field
 
 #: The device says so only of a step that did nothing.
-#: Why the device did not press a key: the text before it may be in a wrong field, and nobody has looked yet.
-FIELD_UNKNOWN = "field_unknown"
 DID_NOTHING = frozenset({"cancelled", "stale", "refused", "denied"})
 
 
@@ -46,7 +44,7 @@ class Results(Stuck):
             found=result.target,
             missed=result.no_field and not result.field_unknown and ran and needs_a_field(step.action),
             astray=result.field_unknown and ran and step.action.kind == "type",
-            put_off=result.status == "stale" and result.reason == FIELD_UNKNOWN,
+            put_off=result.status == "stale" and result.reason in (FIELD_UNKNOWN, SCREEN_MOVED),
             serious=result.serious,
         )
         if step.id in self._past:

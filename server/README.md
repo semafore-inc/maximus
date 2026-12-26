@@ -241,6 +241,9 @@ Messages between the server and the device follow the [contract](../contract/REA
   where it is, and Return and other steps for the keyboard that are not out yet wait for a picture of it. If the
   device holds such a key back itself, that is no failed try.
   As long as the screen is unchanged at a place, no other name for it goes out, except the real one.
+- **A spot that changed is no failed try.** If the device turns a click back with `screen_moved`, the model looks at the new
+  picture and decides again. It counts only from the third in a row on, with no step done in between, so that a film
+  cannot keep it going for ever.
 - **A step that led nowhere twice at the same place is not sent a third time.** The model has to choose another way, unless
   another step opened something in between or the person has spoken since.
 - **The model hears if the screen looks the same 3 seconds after a step**, since "done" only says that the step ran. The

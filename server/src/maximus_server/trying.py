@@ -118,6 +118,12 @@ def what_it_hit(step: Step) -> str:
     return f". What it hit is called {_control(hit)}. Look whether that is what you wanted"
 
 
+#: Why the device did not press a key: the text before it may be in a wrong field, and nobody has looked yet.
+FIELD_UNKNOWN = "field_unknown"
+#: Why it did not click: the spot looks different from the picture that the click was meant for.
+SCREEN_MOVED = "screen_moved"
+
+
 def _led_nowhere(step: Step) -> bool:
     turned_down = step.status in ("stale", "failed") and not step.put_off
     return turned_down or step.missed or step.idle or step.verdict == "no"

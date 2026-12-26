@@ -19,7 +19,7 @@ from .prompt import quoted
 from .runtime import Publish
 from .state import State
 from .tasks import Step, describe, may_have_sent, told
-from .trying import but_first, what_it_hit, what_was_there
+from .trying import FIELD_UNKNOWN, but_first, what_it_hit, what_was_there
 
 log = logging.getLogger("maximus.session")
 
@@ -73,7 +73,7 @@ class Prover(State):
             self._gate.refuse(step.action, during=self._open, by_person=step.status == "denied")
             who = "the person said no" if step.status == "denied" else "it is not allowed here"
             note += f": {who}. Do not try it again"
-        elif step.put_off:
+        elif step.put_off and reason == FIELD_UNKNOWN:
             note += (
                 ": nothing was done, because nobody knows yet whether the text before it is in the right "
                 "field. Look in the picture where that text is, and then decide again"

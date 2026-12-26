@@ -78,10 +78,8 @@ class Step:
     unsure: bool = False  #: The same, but it may have sent something. So nobody knows whether it worked.
     missed: bool = False  #: It ran, but needs a text field and there was none.
     astray: bool = False  #: Its text was typed, perhaps into another field than was meant.
-    put_off: bool = False  #: A key that did not run, because nobody had seen yet where such a text is.
-    serious: bool | None = (
-        None  #: Whether it cannot be taken back. Only the core can tell, by the real control.
-    )
+    put_off: bool = False  #: It did not run, because somebody has to look first. That is no failed try.
+    serious: bool | None = None  #: Whether it cannot be taken back. Only the core can tell.
 
     @property
     def waiting(self) -> bool:
