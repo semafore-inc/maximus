@@ -322,6 +322,7 @@ impl Core {
         let is_serious = level == Level::Consequential;
         let settles = is_serious && may_send(&item.action, &seen.at);
         self.unasked.runs(&item, seen, settles);
+        self.last.runs(&item.action, seen, self.now);
         if may_be_sent_later(seen) && !settles {
             match &item.action.kind {
                 Kind::Type { text, .. } => self.own_text.add_text(text, seen),

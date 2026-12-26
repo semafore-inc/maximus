@@ -34,6 +34,7 @@ WORDS_TRACK = "maximus.words"
 HELLO_TRACK = "maximus.hello"
 INSTRUCTIONS_TRACK = "maximus.instructions"
 KEPT_TRACK = "maximus.kept"
+LAST_TRACK = "maximus.last"
 SCREEN_TRACK = "screen"
 
 TaskState = Literal["listening", "working", "asking", "done", "failed", "ignored"]
@@ -41,6 +42,8 @@ TaskState = Literal["listening", "working", "asking", "done", "failed", "ignored
 DRAW_KINDS = frozenset({"point", "highlight", "circle", "arrow", "note", "clear"})
 INPUT_KINDS = frozenset({"click", "double_click", "right_click", "drag", "scroll", "type", "key", "open_app"})
 STATUSES = frozenset({"done", "denied", "refused", "stale", "cancelled", "failed", "unknown"})
+#: How far the last request got. ``open``: nobody said that it was over.
+LAST_STATES = frozenset({"open", "done", "failed"})
 KEPT = frozenset({"saved", "failed", "undone", "denied", "refused"})
 CONTROLS = frozenset({"stop", "takeover", "resume", "clear_memory", "asked"})
 
@@ -53,6 +56,7 @@ MAX_INSTRUCTIONS_CHARS = 2000
 MAX_FACTS = 50
 MAX_FACT_CHARS = 160
 MAX_ID_CHARS = 128
+MAX_LAST_CHARS, MAX_LAST_STEPS = 200, 8
 MAX_REAL_NAME = 200  #: The contract says 80 characters. A longer one is left out.
 MAX_NAMED, MAX_LABEL_CHARS, MAX_NAMES_BYTES = 200, 80, 15_000
 _ROLE = re.compile(r"(?=.{1,40}\Z)[a-z]+(?: [a-z]+)*")
@@ -252,6 +256,25 @@ class Kept:
     id: str
     status: str
     reason: str = ""
+
+
+@dataclass(frozen=True)
+class LastStep:
+    """A step from before. ``what`` holds names from the screen."""
+
+    what: str
+    status: str
+
+
+@dataclass(frozen=True)
+class Last:
+    """What was done last, as the device still knows it. ``ago`` is in seconds."""
+
+    epoch: int
+    title: str
+    state: str
+    ago: int
+    steps: tuple[LastStep, ...] = ()
 
 
 class Ids:
@@ -484,6 +507,23 @@ def parse_kept(value: Any) -> Kept:
     reason = body.get("reason")
     known = reason if isinstance(reason, str) and len(reason) <= MAX_ID_CHARS else ""
     return Kept(epoch, _name(body, "id"), _one_of(body, "status", KEPT), known)
+
+
+def parse_last(value: Any) -> Last:
+    """``maximus.last``."""
+    body, epoch = _envelope(value)
+    title = body.get("title")
+    if not isinstance(title, str) or len(title) > MAX_LAST_CHARS:
+        raise BadMessage("title is not a short text")
+    steps = tuple(map(_last_step, _list(body, "steps", MAX_LAST_STEPS)))
+    return Last(epoch, title, _one_of(body, "state", LAST_STATES), _whole(body, "ago"), steps)
+
+
+def _last_step(value: Any) -> LastStep:
+    what = value.get("what") if isinstance(value, dict) else None
+    if not isinstance(what, str) or not what.strip() or len(what) > MAX_LAST_CHARS:
+        raise BadMessage("one of steps does not say what it was")
+    return LastStep(what, _one_of(value, "status", STATUSES))
 
 
 def parse_pointer(value: Any) -> Pointer:

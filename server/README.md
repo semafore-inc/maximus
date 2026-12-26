@@ -314,7 +314,8 @@ keep them longer in a cache in its memory.
 settings after every hello: they stand behind the rules in each prompt that decides what to do, are never logged or
 written to disk, and only the app can change them. The same holds for the lines of the lasting memory, whose file is
 on the person's computer. Sessions that lost their connection are kept for two minutes, 50 at
-most. The model server is a separate program: [SELF_HOSTING.md](SELF_HOSTING.md) says how to keep it from logging what
+most. After that, the app says in a few lines what was done last (`maximus.last`), so that "go on" still means something.
+The model hears it once, as something to know and not as a request. The model server is a separate program: [SELF_HOSTING.md](SELF_HOSTING.md) says how to keep it from logging what
 it is sent.
 
 ## Work on it

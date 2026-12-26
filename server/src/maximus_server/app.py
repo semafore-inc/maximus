@@ -282,6 +282,7 @@ def _handlers(connection: _Connection) -> dict[str, Callable[[Any], None]]:
         m.NAMES_TRACK: lambda v: live().controls(m.parse_names(v)),
         m.INSTRUCTIONS_TRACK: lambda v: live().instructions(m.parse_instructions(v)),
         m.KEPT_TRACK: lambda v: live().kept(m.parse_kept(v)),
+        m.LAST_TRACK: lambda v: live().last(m.parse_last(v)),
         m.SCREEN_INFO_TRACK: lambda v: live().screen_info(m.parse_screen(v)),
     }
 
