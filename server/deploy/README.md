@@ -50,6 +50,9 @@ first deployment, `release.py` says how to add it. Leave out `--service` to go b
   together they can pass the limit for a day. During a deployment, there are two for a while.
 - **An empty copy stays for 15 minutes** (`idle_after_s`), and then its machine goes. With `--warm 0`, the default here, whoever comes after that
   waits a minute or two for a new one. The app says that the server is starting.
+- **Do not add `resources` to `app.json`,** the field for processor, memory and disk. `sema-app validate` and the deployment
+  accept it, but workers that cannot set such limits never start a copy. People then wait for about two minutes and get a 503.
+  Without it, the platform decides what a copy gets.
 - **Sessions do not need a restart in between** (`recycle` is `reuse`). What a session holds is only in memory. After a
   lost connection it stays there for two minutes, so that the same device can go on with its task, and then it goes. A restart
   in between would lose that task and make the next session wait.
