@@ -198,7 +198,9 @@ class Worker(Tidier):
         moved = self._moved(action, turn, mine)
         same = [s for s in self._may_repeat(action, mine) if same_place(action, s.action) or s.id in moved]
         same = [s for s in same if s not in missed]
-        same += [s for s in mine if ends_with(s.action, action) and s not in same and not self._shows(s)]
+        # A picture from the middle of the typing shows a part of it, so it does not count as one of the step.
+        new = [s for s in mine if s.id in turn.unseen or not self._shows(s)]
+        same += [s for s in new if ends_with(s.action, action) and s not in same]
         blind = any(s.status == "done" and s.id in turn.unseen and not self._shows_effect(s) for s in same)
         if blind or len(missed) >= AIMS:
             self._wait_for_picture(action)
