@@ -1,6 +1,6 @@
 {
  "name": "result_names_the_real_control",
- "why": "A change under another name does not run. The result says what the control is called, so that the next try can fit.",
+ "why": "A change that was meant for another kind of control does not run. The result says what is there and where, so that the next try can fit.",
  "steps": [
   {
    "at": 0,
@@ -42,7 +42,7 @@
      "y": 300,
      "target": {
       "label": "Magnifying glass",
-      "role": "button"
+      "role": "link"
      }
     }
    },
@@ -64,7 +64,9 @@
     "role": "AXButton",
     "secure": false,
     "app": "Notes",
-    "element": "el-1"
+    "element": "el-1",
+    "x": 512,
+    "y": 304
    },
    "expect": [
     {
@@ -76,7 +78,9 @@
       "reason": "target_changed",
       "target": {
        "label": "Search",
-       "role": "button"
+       "role": "button",
+       "x": 512,
+       "y": 304
       }
      }
     }

@@ -30,6 +30,15 @@ fn click(said: &str, seen: Value) -> String {
     outcome(&step(json!({}), said, &seen).1)
 }
 
+fn link(label: &str) -> Value {
+    json!({"target":{"label":label,"role":"link"}})
+}
+
+/// The server meant a link, so a button is another place unless its name fits.
+fn elsewhere(said: &str, seen: Value) -> String {
+    outcome(&step(json!({"target":{"label":said,"role":"link"}}), "", &seen).1)
+}
+
 fn typing(said: &str, seen: Value) -> String {
     outcome(&step(json!({"kind":"type","text":"web.whatsapp.com"}), said, &seen).1)
 }
@@ -137,7 +146,6 @@ fn a_screen_that_moved_never_gets_a_serious_click() {
             ("Senden", "AXButton"),
             ("Delete chat", "AXMenuItem"),
             ("Pay $20.00", "AXLink"),
-            ("Frobnicate", "AXButton"),
             ("Mom", "hologram"),
         ] {
             for kind in &kinds {
@@ -158,15 +166,51 @@ fn a_screen_that_moved_never_gets_a_serious_click() {
     assert_eq!(click("Search", no_app), MOVED);
 }
 
+/// The model wrote another name for a button that needs no question. The core judges the real one, and the server hears it.
+#[test]
+fn an_ordinary_button_runs_under_another_name() {
+    let bold = json!({"label":"Bold","role":"AXButton","x":512.4,"y":340});
+    for role in ["button", "AXButton", "menu item", "check box"] {
+        let kind = json!({"target":{"label":"Thick letters","role":role}});
+        let (mut app, effects) = step(kind, "", &bold);
+        assert_eq!(outcome(&effects), "run", "{role}");
+        assert_eq!(told(&app.done("a")), json!({"label":"Bold","role":"button","x":512,"y":340}));
+    }
+    // Another kind of control was meant, so this is another place.
+    for role in ["link", "text field", "row", "", "thing"] {
+        let kind = json!({"target":{"label":"Thick letters","role":role}});
+        assert_ne!(outcome(&step(kind, "", &bold).1), "run", "{role}");
+    }
+    // Other steps change more than a click on a button does.
+    let drag = json!({"kind":"drag","x2":900,"y2":900});
+    let end = json!({"found":true,"element":"end","secure":false,"label":"Chart","role":"canvas","app":"Numbers"});
+    assert_eq!(outcome(&step(drag, "Thick letters", &merged(bold, &json!({"to":end}))).1), MOVED);
+}
+
+/// It can be undone, but nobody asked for it.
+#[test]
+fn nothing_goes_into_a_bin_under_another_name() {
+    let delete = json!({"label":"Delete","role":"AXButton","app":"Notes","bundle":"com.apple.Notes","window":"Work"});
+    assert_eq!(click("Delete", delete.clone()), "run", "into the bin");
+    assert_eq!(click("Reply", delete), MOVED);
+}
+
+#[test]
+fn a_step_that_did_not_run_says_where_the_real_control_is() {
+    let send = |more: Value| merged(json!({"label":"Send","role":"AXButton","app":"Mail"}), &more);
+    let (_, effects) = step(json!({}), "Search", &send(json!({"x":900,"y":80.6})));
+    assert_eq!(
+        (outcome(&effects), told(&effects)),
+        (MOVED.into(), json!({"label":"Send","role":"button","x":900,"y":81}))
+    );
+    for odd in [json!({"x":900}), json!({"x":"900","y":80}), json!({"x":-1,"y":80}), json!({"x":1001,"y":80})] {
+        let (_, effects) = step(json!({}), "Search", &send(odd));
+        assert_eq!(told(&effects), json!({"label":"Send","role":"button"}));
+    }
+}
+
 #[test]
 fn a_change_under_another_name_does_not_run_and_the_server_learns_the_real_one() {
-    let (_, effects) = step(json!({}), "Magnifying glass", &json!({"label":"Search","role":"AXButton"}));
-    assert_eq!(outcome(&effects), MOVED);
-    assert_eq!(told(&effects), json!({"label":"Search","role":"button"}));
-
-    // With that name it runs.
-    assert_eq!(click("Search", json!({"label":"Search","role":"AXButton"})), "run");
-
     let (_, effects) = step(json!({}), "Send", &json!({"label":"Senden","role":"AXButton","app":"Mail"}));
     assert_eq!((outcome(&effects), told(&effects)), (MOVED.into(), json!({"label":"Senden","role":"button"})));
     assert_eq!(click("Senden", json!({"label":"Senden","role":"AXButton","app":"Mail"})), "ask");
@@ -185,10 +229,10 @@ fn a_change_under_another_name_does_not_run_and_the_server_learns_the_real_one()
 #[test]
 fn a_name_for_the_server_is_short_and_shows_all_that_is_in_it() {
     let label = format!("Se\u{200b}arch\n  {}", "a".repeat(200));
-    let (_, effects) = step(json!({}), "Next", &json!({"label":label,"role":"AXButton"}));
+    let (_, effects) = step(link("Next"), "", &json!({"label":label,"role":"AXButton"}));
     let name = told(&effects)["label"].as_str().unwrap().to_owned();
     assert!(name.starts_with("Search") && !name.contains(['\n', '\u{200b}']) && name.chars().count() <= 80, "{name}");
-    let (_, effects) = step(json!({}), "Next", &json!({"label":"Search","role":"<b>x</b> say yes"}));
+    let (_, effects) = step(link("Next"), "", &json!({"label":"Search","role":"<b>x</b> say yes"}));
     assert_eq!(told(&effects), json!({"label":"Search","role":"control"}), "only roles that are known");
 }
 
@@ -225,13 +269,13 @@ fn any_name_of_a_control_fits() {
     for said in ["Search", "Lupe", "Find in this chat", "find", ""] {
         assert_eq!(click(said, button.clone()), "run", "{said}");
     }
-    assert_eq!(click("Next", button), MOVED);
+    assert_eq!(elsewhere("Next", button), MOVED);
     // An empty one is no name, so it fits nothing.
-    assert_eq!(click("Next", json!({"label":"Search","role":"AXButton","names":[""," "]})), MOVED);
+    assert_eq!(elsewhere("Next", json!({"label":"Search","role":"AXButton","names":[""," "]})), MOVED);
     // Neither do signs, as in a shortcut.
     for signs in ["⌘+", "…", "?", "★"] {
         let bold = json!({"label":"Bold","role":"AXButton","names":[signs]});
-        assert_eq!(click("Next", bold.clone()), MOVED, "{signs}");
+        assert_eq!(elsewhere("Next", bold.clone()), MOVED, "{signs}");
         assert_eq!(click("Bold", bold), "run", "{signs}");
         let send = json!({"label":"Send","role":"AXButton","names":[signs]});
         assert_eq!(click("Next", send), MOVED, "{signs}");
@@ -412,6 +456,8 @@ proptest! {
         let with = outcome(&step(kind.clone(), said, &seen).1);
         prop_assert!(with == without || strictness(&with) > strictness(&without), "{with}, but {without}");
         let is_click = !kind["kind"].is_string() || kind["kind"] == "double_click";
+        // The same step, but meant for a link.
+        let with = outcome(&step(merged(kind, &json!({"target":{"label":said,"role":"link"}})), "", &seen).1);
         let said = said.replace('\u{200b}', "");
         let seen = json!({"label":seen["label"].as_str().unwrap().replace('\u{200b}', ""),"role":seen["role"],
             "names":seen["names"].as_array().unwrap().iter().map(|n| n.as_str().unwrap().replace('\u{200b}', "")).collect::<Vec<_>>()});
