@@ -23,8 +23,11 @@ THOUSANDTHS, PIXELS = "thousandths", "pixels"
 _OURS = frozenset(
     {"model", "messages", "max_tokens", "stream", "stream_options", "temperature", "structured_outputs"}
 )
-#: For the comparison only. It names a hosted service, and a person's screen must never go there by itself.
+#: The hosted service that the model was tested at. A person's screen never goes there by itself: this server
+#: reads it only if ``MAXIMUS_MODEL_SERVICE`` is set.
 TESTED_WITH = "tested_with"
+#: Who is asked there, the first choice first, if that is not who it was tested with.
+PROVIDERS = "providers"
 MOST_THINKING = 32_000
 
 
@@ -39,6 +42,8 @@ class Profile:
     temperature: float = 0
     places: str = THOUSANDTHS  #: Or :data:`PIXELS`. How the model gives places.
     held: bool = False  #: Whether the model server holds it to the line format while it writes.
+    tested_with: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))  #: See above.
+    providers: tuple[str, ...] = ()
 
 
 DEFAULT = Profile()
@@ -48,7 +53,7 @@ def profile_from(live: object) -> Profile:
     """Reads the object ``live`` of a model's file. Anything it does not know is a :class:`BadSettings`."""
     if not isinstance(live, Mapping):
         raise BadSettings("`live` must be an object")
-    known = {name: value for name, value in live.items() if name != TESTED_WITH}
+    known = {name: value for name, value in live.items() if name not in (TESTED_WITH, PROVIDERS)}
     if unknown := sorted(known.keys() - _CHECKS.keys()):
         raise BadSettings(f"`live` has unknown keys: {', '.join(map(str, unknown))}")
     for name, value in known.items():
@@ -57,7 +62,11 @@ def profile_from(live: object) -> Profile:
             raise BadSettings(f"`live.{name}` must be {wanted}")
     if not _is_names(live.get(TESTED_WITH, {})):
         raise BadSettings(f"`live.{TESTED_WITH}` must be an object with texts")
-    return Profile(**known)
+    providers = live.get(PROVIDERS, [])
+    if not isinstance(providers, list) or not all(isinstance(name, str) and name for name in providers):
+        raise BadSettings(f"`live.{PROVIDERS}` must be a list of names")
+    tested = MappingProxyType(dict(live.get(TESTED_WITH, {})))
+    return Profile(**known, tested_with=tested, providers=tuple(providers))
 
 
 def _is_number(value: object, low: float, high: float, kinds: type | tuple[type, ...]) -> bool:

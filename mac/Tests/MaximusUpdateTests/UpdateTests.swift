@@ -1,5 +1,6 @@
 import Foundation
 import MaximusKit
+import Security
 import Testing
 
 @testable import MaximusUpdate
@@ -110,5 +111,93 @@ import Testing
         #expect(!Updates.isPossible(["SUFeedURL": "https://example.com/a.xml", "SUPublicEDKey": ""]))
         #expect(!Updates.isPossible(["SUFeedURL": "http://example.com/a.xml", "SUPublicEDKey": "a2V5"]), "never without encryption")
         #expect(Updates.isPossible(["SUFeedURL": "https://example.com/a.xml", "SUPublicEDKey": "a2V5"]))
+    }
+}
+
+@MainActor @Suite struct QuitTests {
+    private final class Count { var given = 0 }
+    private let clock = ManualClock()
+    private let count = Count()
+    private var updates: Updates {
+        let updates = Updates(clock: clock) { .nothing }
+        updates.giveSignIns = { [count] in count.given += 1 }
+        return updates
+    }
+
+    @Test func theSignInsMoveOnlyWhenTheNextVersionStartsAtOnce() {
+        let updates = updates
+        updates.quit()
+        #expect(count.given == 0, "an ordinary quit")
+        updates.willRelaunch()
+        clock.advance(by: 2000)
+        updates.quit()
+        #expect(count.given == 1)
+    }
+
+    /// The small keychain would be locked for good by the time the app opens again.
+    @Test func anUpdateThatStoppedNeverCostsTheSignIns() {
+        let stopped = updates
+        stopped.willRelaunch()
+        stopped.updateStopped()
+        stopped.quit()
+        let forgotten = updates
+        forgotten.willRelaunch()
+        clock.advance(by: 3_600_000)
+        forgotten.quit()
+        #expect(count.given == 0)
+    }
+}
+
+/// With a keychain that is not there. scripts/tests/test_handover.py moves entries for real, in a home folder of its own.
+@Suite struct HandoverTests {
+    private struct NoKeychains: Keychains {
+        func quietly<Result>(_ work: () -> Result) -> Result { work() }
+        func make(_ file: URL) -> SecKeychain? { nil }
+        func openUnlocked(_ file: URL) -> SecKeychain? { nil }
+        func delete(_ file: URL) { try? FileManager.default.removeItem(at: file) }
+    }
+    private let folder = FileManager.default.temporaryDirectory.appending(path: "handover-\(UUID().uuidString)")
+
+    @Test func aSmallKeychainThatCannotBeOpenedIsRemoved() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "Handover.keychain-db")
+        try Data("nonsense".utf8).write(to: file)
+        #expect(Handover(folder: folder, services: ["example.nobody"]).take(with: NoKeychains()) == 0)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func withNothingSavedNothingIsMade() {
+        #expect(Handover(folder: folder, services: []).give(with: NoKeychains()) == 0)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    @Test func aTrialCopyNeverTouchesTheFilesOfTheReleasedApp() {
+        let folders = ["inc.semafore.maximus", "inc.semafore.maximus.dev"].map { Handover(ofApp: $0).folder.path }
+        #expect(!folders[0].hasPrefix(folders[1] + "/") && !folders[1].hasPrefix(folders[0] + "/") && folders[0] != folders[1])
+        for folder in folders { #expect(folder.contains("/Application Support/Maximus/")) }
+    }
+
+    /// A name that is missing here would cost the person a sign-in or a key with every update.
+    @Test func theAppPassesOnEverythingThatItSaves() throws {
+        let sources = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Sources").standardizedFileURL
+        let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+            .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" && $0.lastPathComponent != "Handover.swift" }
+        let ours = #/"(inc\.semafore\.maximus\.[A-Za-z0-9._-]+)"/#
+        let places = #/(?:kSecAttrService as String:|KeychainEntry\(\s*service:)\s*"([^"]*)"/#
+        var used: Set<String> = []
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            let names = text.matches(of: ours).map { String($0.1) }
+            used.formUnion(names + text.matches(of: places).map { String($0.1) })
+            // The file that only knows how to save an entry gets the name from another one.
+            if text.contains("kSecAttrService") && file.lastPathComponent != "KeychainEntry.swift" {
+                #expect(!names.isEmpty, "\(file.lastPathComponent) saves something under a name that does not begin like the others")
+            }
+        }
+        #expect(used.isSuperset(of: ["inc.semafore.maximus.server", "inc.semafore.maximus.sign-in"]))
+        #expect(used.subtracting(Handover.ofApp.services) == [])
+        // The key for the person's own app at Semafore. The code that saves it may come later than this line.
+        #expect(Handover.ofApp.services.contains("inc.semafore.maximus.app-key"))
     }
 }

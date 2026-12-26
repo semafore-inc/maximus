@@ -1,0 +1,47 @@
+OPENING MAXIMUS FOR THE FIRST TIME
+
+Apple has not checked Maximus. We do not take part in Apple's program for
+developers, so macOS stops the app the first time and warns you. It is right to
+do so: macOS cannot tell you who made this app. Open it only if you got it from
+our own page and you trust us.
+
+
+1. Drag Maximus onto the Applications folder in this window.
+
+2. Open Maximus from your Applications folder. macOS warns you and does not open
+   it. Close the warning. The button for that is "Done", "OK" or "Cancel",
+   depending on your version of macOS. Do not click "Move to Trash".
+
+3. Open System Settings and click "Privacy & Security". Scroll down to
+   "Security". Next to the line about Maximus, click "Open Anyway". The button is
+   there for about an hour after step 2.
+
+4. macOS warns you once more. Click "Open Anyway" or "Open", and enter your
+   password if macOS asks for it.
+
+After that, Maximus opens like any other app, and updates do not need this again.
+
+Apple describes the same steps: https://support.apple.com/en-us/102445
+
+
+CHECK WHAT YOU DOWNLOADED (recommended, before step 1)
+
+Open the app Terminal. Type this, with a space at the end:
+
+    shasum -a 256
+
+Drag the downloaded file onto the Terminal window and press Return. Compare the
+long number with the one on our download page and with the one at
+https://github.com/semafore-inc/maximus/releases
+If they differ in a single letter, throw the file away and tell us.
+The same number shows that you have the file that we published. It does not show
+that anybody else has checked the app.
+
+
+PLEASE NOTE
+
+- Nothing else is needed. Never switch off the protection of your Mac for
+  Maximus, and never type a command that somebody gives you to get it open.
+- If macOS says that Maximus is damaged or contains malware, do not open it.
+- If there is no "Open Anyway", your Mac may belong to a company or a school that
+  does not allow such apps. Ask the people who look after it.

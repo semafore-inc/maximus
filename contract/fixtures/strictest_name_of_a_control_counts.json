@@ -1,0 +1,165 @@
+{
+ "name": "strictest_name_of_a_control_counts",
+ "why": "One of its names says that the button sends, so it asks. New words in any name after a yes ask again.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "please help"
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "A message"
+    }
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "click",
+     "x": 500,
+     "y": 300,
+     "target": {
+      "label": "Next",
+      "role": "button"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": true,
+    "label": "Next",
+    "role": "AXButton",
+    "secure": false,
+    "app": "Mail",
+    "element": "el-1",
+    "names": [
+     "Send to Mom"
+    ]
+   },
+   "expect": [
+    "approval_show"
+   ],
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "approval",
+    "approval": "$approval",
+    "digest": "$digest",
+    "yes": true
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ],
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": true,
+    "label": "Next",
+    "role": "AXButton",
+    "secure": false,
+    "app": "Mail",
+    "element": "el-1",
+    "names": [
+     "Send to everyone"
+    ]
+   },
+   "expect": [
+    "approval_show"
+   ],
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 50,
+   "in": {
+    "event": "approval",
+    "approval": "$approval",
+    "digest": "$digest",
+    "yes": true
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ],
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 60,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": true,
+    "label": "Next",
+    "role": "AXButton",
+    "secure": false,
+    "app": "Mail",
+    "element": "el-1",
+    "names": [
+     "Send to everyone"
+    ]
+   },
+   "expect": [
+    {
+     "effect": "perform",
+     "id": "a1"
+    }
+   ],
+   "never": [
+    "approval_show"
+   ]
+  }
+ ]
+}

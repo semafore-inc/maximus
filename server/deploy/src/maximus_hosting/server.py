@@ -17,6 +17,9 @@ from maximus_server.app import MaximusAgent, build_agent
 from maximus_server.conversation import Conversation
 from maximus_server.demo import demo_model
 from maximus_server.models import ActionModel, ModelError
+from maximus_server.models.hosted import HostedModel
+from maximus_server.models.making import HostedInPixels, hosted_from
+from maximus_server.runtime import Options
 from maximus_server.settings import BadSettings
 from maximus_server.speech import SpeechSource
 
@@ -25,7 +28,7 @@ from .engines import Engine, EngineGone
 from .entry import Entry, GrantEntry, SemaforeEntry, TokenEntry
 from .front import HEAD_BYTES, Front
 from .meter import Meter
-from .shared import Places, SaltedVllm, SharedModel
+from .shared import Places, SharedModel, salted
 from .stopping import Grace, stop
 
 log = logging.getLogger("maximus.hosting")
@@ -71,9 +74,12 @@ async def run(
 ) -> None:
     """Serves until ``stopped`` is set or a part fails. ``ready`` is told the port once sessions can begin."""
     engines = {command.name: Engine(command, env) for command in hosting.engines}
-    model = SharedModel(_model(hosting, engines))
+    made = _model(hosting, engines)
+    model = SharedModel(made)
     places = Places(hosting.places, slow=hosting.slow, model=model)
-    agent = build_agent(model, speech=speech_from(hosting.speech, engines))
+    # At a service, every picture that is read ahead would be paid for.
+    options = Options(read_ahead=hosting.service is None or hosting.service.reads_ahead)
+    agent = build_agent(model, speech=speech_from(hosting.speech, engines), options=options)
     try:
         async with _live(agent) as (inside, serving):
             entry = entry_for(hosting)
@@ -84,7 +90,7 @@ async def run(
             metering = asyncio.create_task(meter.run(front.make_room, tell=entry.behind_gateway))
             grace = Grace(1.0)  # when a part has failed, there is nothing to wait for
             try:
-                if await _until(stopped, serving, _start(engines, model, hosting.ready)):
+                if await _until(stopped, serving, _start(engines, made, hosting.ready)):
                     front.serving = True
                     log.info("ready for %d sessions", hosting.places)
                     if ready is not None:
@@ -98,6 +104,8 @@ async def run(
                     meter.tell()
                 outside.close()
     finally:
+        if isinstance(made, HostedModel | HostedInPixels):
+            await made.close()
         await asyncio.gather(*(engine.stop(0.4) for engine in engines.values()))
 
 
@@ -121,8 +129,11 @@ async def _until(stopped: asyncio.Event, serving: asyncio.Task[None], job: Corou
 def _model(hosting: Hosting, engines: Mapping[str, Engine]) -> ActionModel:
     if hosting.model == DEMO:
         return demo_model()
+    if (service := hosting.service) is not None:
+        log.info("pictures of the screen go to a hosted service: %s", service.hosted.service)
+        return hosted_from(hosting.profile, service.hosted, service.url, service.key, reads_ahead=service.reads_ahead)
     vision = engines["vision"]
-    return SaltedVllm(hosting.model, f"{vision.url}/v1", api_key=vision.key)
+    return salted(hosting.profile, hosting.model, f"{vision.url}/v1", api_key=vision.key)
 
 
 async def _start(engines: Mapping[str, Engine], model: ActionModel, seconds: float) -> None:
@@ -131,11 +142,25 @@ async def _start(engines: Mapping[str, Engine], model: ActionModel, seconds: flo
         async with asyncio.TaskGroup() as together:
             for engine in engines.values():
                 together.create_task(engine.start(seconds))
+    if isinstance(model, HostedModel | HostedInPixels):
+        with phase("service"):
+            await _look_at_service(model)
+        return
     with phase("first_answer"):
         try:
             await model.warm(Conversation().add("user", "hello"))
         except ModelError as error:
             raise EngineGone(f"the model does not answer: {error}") from None
+
+
+async def _look_at_service(model: HostedModel | HostedInPixels) -> None:
+    """Whether the key and the prices are good. Nothing is asked before a person asks something."""
+    try:
+        await model.check()
+    except ModelError as error:
+        if not error.again:
+            raise EngineGone(error.tell or str(error)) from None
+        log.warning("the model service does not answer yet: %s", error)
 
 
 async def _watch(engines: Mapping[str, Engine], metering: asyncio.Task[None]) -> None:

@@ -99,6 +99,32 @@ import Testing
     }
 
     #if HAS_CLIENT
+        /// No sign-in service has a part in this: the app asks the platform itself.
+        @Test func oneOwnAppIsReachedWithItsKeyAlone() async throws {
+            let local = try await LocalService(["server": "semafore"])
+            let keys = MemoryAppKeys()
+            keys.save(try local.key())
+            let entry = AppEntry(keys: keys, carrier: WebCarrier())
+            let link = ServerConnection.semafore(through: entry, clock: SystemClock())
+            var states: [LinkState] = [], ready = 0
+            link.onEvent = { event in
+                switch event {
+                case .link(let state):
+                    states.append(state)
+                    if state == .connected { link.send(track: "maximus.hello", payload: ["v": 1, "epoch": 1]) }
+                case .ready: ready += 1
+                default: break
+                }
+            }
+            link.connect()
+            try await until(10) { ready == 1 }
+            #expect(states == [.connecting, .connected])
+            link.disconnect()
+            // A key that the platform does not take, such as one that somebody revoked.
+            keys.save(try local.key("svc_another"))
+            await #expect(throws: EntryProblem(AppProblem.notAllowed.event)) { _ = try await entry.enter() }
+        }
+
         /// Semafore does not say which grant opened which session, so the app has to, or the service ends the session.
         @Test func aSessionBehindTheGatewayIsMadeKnownInTime() async throws {
             let local = try await LocalService(["server": "semafore"])

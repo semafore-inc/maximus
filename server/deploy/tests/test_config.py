@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -77,6 +78,48 @@ def test_the_model_is_one_setting(tmp_path):
 
     helper = {"MAXIMUS_SPEECH_ENGINE": '{"command": ["listen", "{port}"], "health": "/ok"}'}
     assert [e.name for e in Hosting.from_env({**env, **helper}).engines] == ["vision", "speech"]
+
+
+SERVED = {
+    **BASE,
+    "MAXIMUS_HOSTED_MODEL": "inkling-2-small",
+    "MAXIMUS_MODELS": str(Path(__file__).parents[1] / "models"),
+    "MAXIMUS_MODEL_SERVICE": "openrouter",
+}
+
+
+def test_a_hosted_model_needs_no_engine_and_reads_nothing_ahead(tmp_path):
+    (tmp_path / "model-key").write_text("a-secret-key\n")
+    env = {**SERVED, "MAXIMUS_MODEL_KEY_FILE": str(tmp_path / "model-key")}
+    hosting = Hosting.from_env(env)
+    service = hosting.service
+    assert hosting.engines == ()
+    assert (service.url, service.key) == ("https://openrouter.ai/api/v1", "a-secret-key")
+    assert (service.reads_ahead, hosting.slow) == (False, 60)
+    assert "a-secret" not in repr(hosting)
+    assert Hosting.from_env({**env, "MAXIMUS_READ_AHEAD": "yes"}).service.reads_ahead
+    # The same file of the model runs on our own GPU as soon as the service is not set.
+    own = {k: v for k, v in env.items() if not k.startswith("MAXIMUS_MODEL_")}
+    assert [engine.name for engine in Hosting.from_env(own).engines] == ["vision"]
+    assert Hosting.from_env(own).profile.places == "pixels"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {},
+        {"MAXIMUS_MODEL_KEY_FILE": "/no/such/file"},
+        {"MAXIMUS_MODEL_KEY": "k", "MAXIMUS_HOSTED_MODEL": "demo"},
+        {"MAXIMUS_MODEL_KEY": "k", "MAXIMUS_HOSTED_MODEL": "holo4-35b-fp8"},
+        {"MAXIMUS_MODEL_KEY": "k", "MAXIMUS_READ_AHEAD": "often"},
+        {"MAXIMUS_MODEL_KEY": "k", "MAXIMUS_MODEL_URL": "http://elsewhere.example/v1"},
+        {"MAXIMUS_MODEL_SERVICE": "", "MAXIMUS_MODEL_URL": "https://openrouter.ai/api/v1"},
+        {"MAXIMUS_MODEL_SERVICE": "", "MAXIMUS_MODEL_USD_PER_DAY": "5"},
+    ],
+)
+def test_wrong_settings_of_a_hosted_model_stop_the_start(changes):
+    with pytest.raises(BadSettings):
+        Hosting.from_env({**SERVED, **changes})
 
 
 @pytest.mark.parametrize("text", ["{", "[]", '{"serve": "x"}', '{"serve": [1]}', '{"serve": [], "gpus": 0}'])

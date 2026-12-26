@@ -27,6 +27,10 @@
   "think_tokens": 4000,
   "places": "pixels",
   "held": false,
+  "providers": [
+   "digitalocean",
+   "primeintellect/fast"
+  ],
   "tested_with": {
    "model": "thinkingmachines/inkling-2-small",
    "provider": "primeintellect/fp4",

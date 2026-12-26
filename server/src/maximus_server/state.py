@@ -15,7 +15,7 @@ from .conversation import Conversation
 from .gate import Gate
 from .joining import OneSpeech
 from .leftovers import Leftovers
-from .models import ActionModel
+from .models import ActionModel, PerSession
 from .prompt import ACTION_PROMPT
 from .runtime import Options, Runtime
 from .seeing import Frame, Frames, PointerTrail
@@ -70,7 +70,7 @@ class State(Announcer):
         self._traffic = traffic or Traffic()
         self._prompt = ACTION_PROMPT
         self._leftovers = Leftovers()
-        self._checker = checker or Checker(model)
+        self._checker = checker or Checker(model.for_checks() if isinstance(model, PerSession) else model)
         self.steps: dict[str, Step] = {}
         self.frames = Frames()
         self.conversation = Conversation().add("system", self._prompt)

@@ -13,6 +13,7 @@ import fetch  # noqa: E402
 import pin  # noqa: E402
 
 import release  # noqa: E402
+from maximus_hosting.config import Hosting  # noqa: E402
 
 MODELS = sorted(p.stem for p in (HERE / "models").glob("*.json"))
 
@@ -63,6 +64,55 @@ def test_it_says_how_many_gpus_it_rents(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("SEMA_APP", tool(tmp_path, 0))
     assert release.main(["--model", "deepseek-v4.1-flash-1214", "--most", "2"]) == 0
     assert "rents 4 B300 for each copy" in capsys.readouterr().out
+
+
+def test_a_hosted_model_needs_no_gpu_no_engine_and_no_weights(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(release.assemble, "__defaults__", (tmp_path / "project",))
+    monkeypatch.setenv("SEMA_APP", tool(tmp_path, 0))
+    assert release.main(["--service", "openrouter", "--usd-per-day", "3", "--usd-per-session", "0.5"]) == 0
+    assert "without a GPU" in capsys.readouterr().out
+    project = tmp_path / "project"
+    app = json.loads((project / "app.json").read_text())
+    assert app["gpu"] == {"type": "", "count": 0}
+    # The smallest worker has 2 CPUs and 2 GiB, and a part of that is for the platform.
+    assert app["resources"]["cpu_milli"] <= 1500
+    assert app["resources"]["memory_bytes"] <= 1536 << 20
+    assert (app["network"], app["observe"], app["process"]) == ("internet", {"capture": "off"}, {"strict": True})
+    assert "artifacts" not in app
+    assert not (project / "artifact-source.json").exists()
+    env = dict(line.split("=", 1) for line in app["env"])
+    assert len(env) == len(app["env"])
+    assert float(env["MAXIMUS_READY_SECONDS"]) < app["health"]["startup_timeout_s"]
+    assert (env["MAXIMUS_MODEL_USD_PER_DAY"], env["MAXIMUS_MODEL_USD_PER_SESSION"]) == ("3", "0.5")
+    assert env["MAXIMUS_MODEL_KEY_FILE"].endswith("/model-key")
+    assert "MAXIMUS_MODEL_KEY" not in env
+    recipe = (project / "Dockerfile").read_text()
+    assert recipe.endswith("FROM light\n")
+    assert "ENGINE" not in recipe
+    assert "FROM vllm" not in recipe
+    # What it says is what the server takes.
+    key = tmp_path / "model-key"
+    key.write_text("k")
+    given = {**env, "MAXIMUS_MODEL_KEY_FILE": str(key), "MAXIMUS_MODELS": str(project / "deploy/models")}
+    assert Hosting.from_env(given).service.hosted.usd_per_day == 3
+
+
+def test_the_first_deployment_with_a_key_says_what_is_left_to_do(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(release.assemble, "__defaults__", (tmp_path / "project",))
+    made_up = tmp_path / "sema-app"
+    made_up.write_text(f'#!/bin/sh\necho "$@" >> {tmp_path}/calls\n[ "$1" = validate ]\n')
+    made_up.chmod(0o755)
+    monkeypatch.setenv("SEMA_APP", str(made_up))
+    assert release.main(["--service", "openrouter", "--deploy-and-pay"]) == 1
+    assert (tmp_path / "calls").read_text().splitlines()[1:] == ["deploy --timeout 15m"]
+    assert "--secret-versions" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("wrong", [["--usd-per-day", "0"], ["--usd-per-session", "9"], ["--usd-per-day", "nan"]])
+def test_limits_that_make_no_sense_are_refused(wrong):
+    with pytest.raises(SystemExit) as stopped:
+        release.main(["--service", "openrouter", *wrong])
+    assert stopped.value.code == 2
 
 
 def test_only_what_the_image_needs_is_put_together(tmp_path):
@@ -195,6 +245,6 @@ def test_the_recipe_of_the_image_is_whole():
     assert {step.split()[0] for step in steps} == known | {"ENTRYPOINT"}
     assert not [step for step in steps if set(step.split()[1:]) & known - {"CMD"} and not step.startswith("COPY")]
     scripts = [step.removeprefix("RUN ") for step in steps if step.startswith("RUN ")]
-    assert len(scripts) == 5
+    assert len(scripts) == 6
     for script in scripts:
         assert subprocess.run(["sh", "-n", "-c", script], check=False).returncode == 0, script

@@ -7,6 +7,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from urllib.parse import urlsplit
 
 
@@ -65,6 +66,111 @@ def _count(env: Mapping[str, str], name: str, usual: int) -> int:
     return int(text)
 
 
+#: Each hosted service that this server knows how to ask, and its address.
+SERVICES: Mapping[str, str] = MappingProxyType({"openrouter": "https://openrouter.ai/api/v1"})
+#: How much a model may think, as these services call it. The least first.
+THINKING = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+MOST_USD = 1000.0
+
+
+@dataclass(frozen=True)
+class Hosted:
+    """The model runs at a service that is paid for each question. The pictures of the screen go there."""
+
+    service: str
+    model: str | None = None  #: Its name there. This and the next two stand in the model's file otherwise.
+    provider: str | None = None
+    thinking: str | None = None
+    usd_per_day: float = 5.0  #: For everybody who uses this server.
+    usd_per_session: float = 2.0
+    spent_file: Path | None = None  #: Without it, a new start of the server begins the day at zero.
+    usd_in_all: float | None = None  #: For ever. It needs the file.
+
+    @property
+    def providers(self) -> tuple[str, ...]:
+        """The first choice first. None if the setting is missing."""
+        return tuple(name.strip() for name in (self.provider or "").split(",") if name.strip())
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str]) -> Hosted | None:
+        """Reads ``MAXIMUS_MODEL_SERVICE`` and what belongs to it. ``None`` without a service."""
+        service = env.get("MAXIMUS_MODEL_SERVICE", "").strip().lower()
+        names = ("PROVIDER", "THINKING", "USD_PER_DAY", "USD_PER_SESSION", "USD_IN_ALL", "SPENT_FILE")
+        given = {name: env.get(f"MAXIMUS_MODEL_{name}", "").strip() for name in names}
+        if not service:
+            if lonely := [f"MAXIMUS_MODEL_{name}" for name, text in given.items() if text]:
+                raise BadSettings(f"{lonely[0]} needs MAXIMUS_MODEL_SERVICE")
+            return None
+        if service not in SERVICES:
+            raise BadSettings(f"MAXIMUS_MODEL_SERVICE can only be {' or '.join(SERVICES)}, or not set")
+        if given["THINKING"] and given["THINKING"] not in THINKING:
+            raise BadSettings(f"MAXIMUS_MODEL_THINKING must be one of: {', '.join(THINKING)}")
+        if given["USD_IN_ALL"] and not given["SPENT_FILE"]:
+            raise BadSettings("MAXIMUS_MODEL_USD_IN_ALL needs MAXIMUS_MODEL_SPENT_FILE to remember it")
+        return cls(
+            service,
+            env.get("MAXIMUS_MODEL", "").strip() or None,
+            given["PROVIDER"] or None,
+            given["THINKING"] or None,
+            _usd(given["USD_PER_DAY"], cls.usd_per_day, "MAXIMUS_MODEL_USD_PER_DAY"),
+            _usd(given["USD_PER_SESSION"], cls.usd_per_session, "MAXIMUS_MODEL_USD_PER_SESSION"),
+            Path(given["SPENT_FILE"]).expanduser() if given["SPENT_FILE"] else None,
+            _usd(given["USD_IN_ALL"], 0, "MAXIMUS_MODEL_USD_IN_ALL") if given["USD_IN_ALL"] else None,
+        )
+
+
+def _usd(text: str, usual: float, name: str) -> float:
+    try:
+        amount = float(text) if text else usual
+    except ValueError:
+        amount = 0.0
+    if not 0 < amount <= MOST_USD:
+        raise BadSettings(f"{name} must be a number of USD above 0 and up to {MOST_USD:g}")
+    return amount
+
+
+def model_key(env: Mapping[str, str]) -> str | None:
+    """``MAXIMUS_MODEL_KEY``, or what is in ``MAXIMUS_MODEL_KEY_FILE``. Platforms give secrets as files."""
+    key, file = (env.get(f"MAXIMUS_MODEL_KEY{end}", "").strip() for end in ("", "_FILE"))
+    if not file:
+        return key or None
+    if key:
+        raise BadSettings("set MAXIMUS_MODEL_KEY or MAXIMUS_MODEL_KEY_FILE, not both")
+    try:
+        found = Path(file).read_text("utf-8").strip()
+    except (OSError, ValueError):
+        found = ""
+    if not found:
+        raise BadSettings("MAXIMUS_MODEL_KEY_FILE names no file with a key")
+    return found
+
+
+def hosted_address(env: Mapping[str, str], hosted: Hosted, key: str | None) -> str:
+    """Where the service is. The key and the pictures go there, so nobody else may read them on the way."""
+    if key is None or not re.fullmatch(r"[!-~]+", key):
+        raise BadSettings("a hosted model needs its key, in MAXIMUS_MODEL_KEY or MAXIMUS_MODEL_KEY_FILE")
+    url = env.get("MAXIMUS_MODEL_URL", "").strip() or SERVICES[hosted.service]
+    try:
+        parts = urlsplit(url)
+        host, _ = parts.hostname or "", parts.port
+    except ValueError:  # such as a port that is no number
+        host = ""
+    if not host or re.search(r"[?#@\s]", url):
+        raise BadSettings("MAXIMUS_MODEL_URL is only an address, without a name, a password or a key")
+    if parts.scheme != "https" and not (parts.scheme == "http" and is_only_here(host)):
+        raise BadSettings("the address of a hosted model must start with https://")
+    return url
+
+
+def _is_service(url: str) -> bool:
+    try:
+        host = (urlsplit(url).hostname or "").rstrip(".")
+    except ValueError:
+        return False
+    known = [urlsplit(address).hostname or "" for address in SERVICES.values()]
+    return any(host == name or host.endswith(f".{name}") for name in known)
+
+
 #: The longest watch that can be set, in minutes. Each one keeps a request open.
 MOST_MINUTES = 24 * 60
 
@@ -83,6 +189,7 @@ class Settings:
     check_model_file: Path | None = None
     read_ahead: bool = False
     watch_minutes: int = 30  #: How long a request may wait for something on the screen. 0: not at all.
+    hosted: Hosted | None = None  #: Set if the model runs at a service.
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Settings:
@@ -92,7 +199,14 @@ class Settings:
             return env.get(name, "").strip() or None
 
         file, check_file = _file(get("MAXIMUS_MODEL_FILE")), _file(get("MAXIMUS_CHECK_MODEL_FILE"))
-        model, url = get("MAXIMUS_MODEL") or (file.stem if file else None), get("MAXIMUS_MODEL_URL")
+        hosted, key = Hosted.from_env(env), model_key(env)
+        if hosted is not None:
+            if file is None:
+                raise BadSettings("a hosted model needs MAXIMUS_MODEL_FILE, which says how to ask it")
+            if any(name.startswith("MAXIMUS_CHECK_MODEL") and env[name].strip() for name in env):
+                raise BadSettings("a hosted model checks its steps itself, so set no MAXIMUS_CHECK_MODEL")
+        model = get("MAXIMUS_MODEL") or (file.stem if file else None)
+        url = hosted_address(env, hosted, key) if hosted else get("MAXIMUS_MODEL_URL")
         if model is None or url is None:
             raise BadSettings(
                 "set MAXIMUS_MODEL_URL and MAXIMUS_MODEL or MAXIMUS_MODEL_FILE, or start with --demo"
@@ -102,6 +216,11 @@ class Settings:
         for found in filter(None, (url, check_url)):
             if not found.startswith(("http://", "https://")):
                 raise BadSettings("a model address must start with http:// or https://")
+            if hosted is None and _is_service(found):
+                raise BadSettings(
+                    "this address is a hosted service. Set MAXIMUS_MODEL_SERVICE, so that it is asked with "
+                    "the rules for privacy and within the limits for money"
+                )
         if check_url and not check:
             raise BadSettings("MAXIMUS_CHECK_MODEL_URL needs MAXIMUS_CHECK_MODEL")
         read_ahead = (get("MAXIMUS_READ_AHEAD") or "no").lower()
@@ -113,14 +232,15 @@ class Settings:
         return cls(
             model,
             url,
-            get("MAXIMUS_MODEL_KEY"),
+            key,
             check,
             check_url or (url if check else None),
-            get("MAXIMUS_CHECK_MODEL_KEY") or (get("MAXIMUS_MODEL_KEY") if not check_url else None),
+            get("MAXIMUS_CHECK_MODEL_KEY") or (key if not check_url else None),
             file,
             check_file,
             read_ahead == "yes",
             int(minutes),
+            hosted,
         )
 
 

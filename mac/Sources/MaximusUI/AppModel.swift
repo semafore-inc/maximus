@@ -1,11 +1,10 @@
 import AppKit
-import MaximusDemo
 import MaximusKit
 import MaximusLink
 import MaximusSignIn
 import Observation
 
-/// The real screen, microphone and input, joined to the Rust core. Made only after the person turns it on.
+/// The real screen, microphone and input, joined to the Rust core. Tests hand in a made-up one.
 @MainActor public struct LiveComputer {
     public let session: Session
     /// Only without a server.
@@ -30,20 +29,19 @@ import Observation
     }
 }
 
-/// What the person chose, when the real computer is turned on.
+/// What the person chose, for a new start.
 public struct LiveWish: Sendable {
     public let settings: AppSettings
     /// Nothing if no server is chosen, or if this build has no connection to one.
     public let server: ServerAccess?
-    /// In place of `server` for the hosted Maximus, which wants a new grant for each connection.
+    /// In place of `server` where each connection wants a new grant: at the hosted Maximus, and at the person's own app.
     public var hosted: (any ServerEntry)? = nil
 }
 
 /// What the bar, the windows and the menu share.
 @MainActor @Observable public final class AppModel {
     public private(set) var settings: AppSettings
-    public private(set) var demo: Demo?
-    public private(set) var live: LiveComputer?
+    public private(set) var live: LiveComputer
     public private(set) var session: Session
     public var isMinimised = false
     public var fieldText = "" { didSet { if oldValue.isEmpty, !fieldText.isEmpty { session.getReady() } } }
@@ -52,59 +50,69 @@ public struct LiveWish: Sendable {
     /// Goes up when the approval card should take the keyboard.
     public private(set) var reviewRequests = 0
     public private(set) var problem: String?
+    /// Why the last request was not sent, until that is put right.
+    public private(set) var missing: Missing?
     public private(set) var stopHint = false
 
     @ObservationIgnored public let permissions: any PermissionAsking
-    /// Why the real computer cannot be used in this build, if it cannot.
-    @ObservationIgnored public let liveObstacle: String?
+    /// Whether macOS allowed it at some time. Setup remembers that.
+    @ObservationIgnored public var wasAllowed: (Permission) -> Bool = { _ in false }
+    /// Opens the page of setup that explains it and leads to the switch.
+    @ObservationIgnored public var onOpenPermission: (Permission) -> Void = { _ in }
     @ObservationIgnored public var onOpenSettings: () -> Void = {}
-    @ObservationIgnored public var onOpenPractice: () -> Void = {}
     /// Registers a new shortcut, and says whether macOS gave it to Maximus.
     @ObservationIgnored public var onShortcut: (Shortcut) -> Bool = { _ in true }
     @ObservationIgnored private let store: any SettingsStoring
     @ObservationIgnored private let clock: any SessionClock
-    @ObservationIgnored private let answersForPerson: Bool
-    @ObservationIgnored private let makeLive: (LiveWish) throws -> LiveComputer
+    @ObservationIgnored private let makeLive: (LiveWish) -> LiveComputer
     /// Whether this build can connect to a server at all.
     @ObservationIgnored public let canConnect: Bool
     @ObservationIgnored private let tokens: any TokenStoring
     /// The sign-in at the hosted Maximus. Nothing if this build has none to offer.
     @ObservationIgnored public let account: Account?
+    /// The person's own app at Semafore, for them alone. Nothing if this build cannot connect to it.
+    @ObservationIgnored public let ownApp: OwnApp?
     /// What is wrong with the address or the token.
     public private(set) var serverProblem: String?
     /// Every new session has to know these three before it connects.
     @ObservationIgnored private var isAway: Bool
     @ObservationIgnored private var awayWhy: String?
     @ObservationIgnored private var isBarShown: Bool
+    /// What macOS allowed at the last look.
+    public private(set) var allowed: Set<Permission> = []
 
     /// - Parameters:
     ///   - isAway: nobody can see the screen at the start, because it is locked or asleep.
     ///   - waitsForBar: no picture is sent before a bar is there to say so. Only without one does a test turn this off.
     public init(
-        store: any SettingsStoring, permissions: any PermissionAsking, clock: any SessionClock,
-        answersForPerson: Bool = false, liveObstacle: String?, canConnect: Bool = false,
-        tokens: any TokenStoring = MemoryTokens(), account: Account? = nil, isAway: Bool = false, waitsForBar: Bool = true,
-        makeLive: @escaping (LiveWish) throws -> LiveComputer
+        store: any SettingsStoring, permissions: any PermissionAsking, clock: any SessionClock, canConnect: Bool = false,
+        tokens: any TokenStoring = MemoryTokens(), account: Account? = nil, ownApp: OwnApp? = nil, isAway: Bool = false, waitsForBar: Bool = true,
+        makeLive: @escaping (LiveWish) -> LiveComputer
     ) {
         let settings = store.load()
-        let demo = Demo(clock: clock, answersForPerson: answersForPerson, settings: settings)
+        // Without a connection there is nothing to sign in for.
+        let (account, ownApp) = canConnect ? (account, ownApp) : (nil, nil)
+        let choice = ChosenServer(settings.destination, canConnect: canConnect, account: account, ownApp: ownApp)
+        let (wish, problem) = choice.wish(settings, canSee: permissions.state(.screen) == .allowed, tokens)
         self.store = store
         self.permissions = permissions
         self.clock = clock
-        self.answersForPerson = answersForPerson
-        self.liveObstacle = liveObstacle
         self.canConnect = canConnect
         self.tokens = tokens
-        // Without a connection there is nothing to sign in for.
-        self.account = canConnect ? account : nil
+        self.account = account
+        self.ownApp = ownApp
         self.makeLive = makeLive
         self.settings = settings
-        self.demo = demo
         self.isAway = isAway
         isBarShown = !waitsForBar
-        session = demo.session
-        account?.onChange = { [weak self] in if self?.isHosted == true { self?.rebuild() } }
-        if settings.useThisComputer { useThisComputer(true) }
+        serverProblem = problem
+        let live = makeLive(wish)
+        (self.live, session) = (live, live.session)
+        self.account?.onChange = { [weak self] in if self?.isHosted == true { self?.rebuild() } }
+        self.ownApp?.onChange = { [weak self] in if self?.isOwnApp == true { self?.rebuild() } }
+        begin()
+        // Whoever used only the made-up window of an older version has none yet.
+        if settings.finishedSetup, !usesServer { missing = canConnect ? .server : .connection }
     }
 
     // MARK: Settings
@@ -116,30 +124,23 @@ public struct LiveWish: Sendable {
         let old = settings
         settings = next
         // First of all, so that nothing more is read from it.
-        if old.hiddenApps != next.hiddenApps { live?.hide(Set(next.hiddenApps)) }
+        if old.hiddenApps != next.hiddenApps { live.hide(Set(next.hiddenApps)) }
         store.save(next)
-        // The practice window keeps its own slow pace, so that the story can be followed.
-        if live != nil {
-            session.apply(given)
-            stay()
-        }
+        session.apply(given)
+        stay()
+        if old.microphoneOn != next.microphoneOn || old.finishedSetup != next.finishedSetup { listen() }
         if old.shortcut != next.shortcut { useShortcut() }
     }
 
     /// What counts now. Without a server nobody could see anything, so there is no live view.
-    private var given: AppSettings {
-        guard !usesServer else { return settings }
-        var given = settings
-        given.liveScreen = false
-        return given
-    }
+    private var given: AppSettings { choice.given(settings, canSee: canSee) }
+    private var canSee: Bool { permissions.state(.screen) == .allowed }
 
     // MARK: The screen
 
     /// The person's own pause, which stays when the app starts again. Also ends one that Maximus made because the screen could
     /// not be read.
     public func pauseScreen(_ on: Bool) {
-        guard live != nil else { return }
         change { $0.screenPaused = on }
         session.pauseScreen(on)
         stay()
@@ -148,10 +149,12 @@ public struct LiveWish: Sendable {
     /// In Settings, where the choice has the same plain words as in setup.
     public func chooseLive(_ on: Bool) { change { ($0.liveScreen, $0.askedLiveScreen) = (on, true) } }
 
-    private func stay() { live?.stay(given.isLive && !session.isPaused && !session.hasFailed) }
+    private func stay() { live.stay(given.isLive && !session.isPaused && !session.hasFailed) }
 
     /// Set by the bar. Called before each picture is used, because nobody may have told that it is not on the screen any more.
     @ObservationIgnored var lookAtBar: () -> Void = {}
+    /// Set by the bar, which moves off the points that the next step needs. Without points it goes back.
+    @ObservationIgnored var makeWay: (_ points: [ScreenPoint], _ display: Int) -> Bool = { _, _ in false }
     /// Called before each picture is used, to find out about a lock that nobody told of.
     @ObservationIgnored public var onPicture: () -> Void = {}
 
@@ -165,11 +168,73 @@ public struct LiveWish: Sendable {
     /// Whether the bar, or its strip while it is minimised, is on the screen now.
     public func bar(isShown: Bool) {
         isBarShown = isShown
-        if live != nil { session.sendingIsShown(isShown) }
+        session.sendingIsShown(isShown)
     }
 
-    /// Even a minimised bar has to say that the screen is sent.
-    public var needsStrip: Bool { live != nil && session.isCapturing && session.linkState != .none }
+    /// Even a minimised bar has to say that the screen is sent, or that the microphone is on.
+    public var needsStrip: Bool { session.isCapturing && session.linkState != .none || session.microphone == .on }
+
+    // MARK: The microphone
+
+    /// The person's own press, which counts from now on, also when the app starts again.
+    public func toggleMicrophone() {
+        let on = session.microphone != .on && session.microphone != .resting
+        lookAtPermissions()
+        if on, let missing = lack(forVoice: true) { return say(missing) }
+        missing = nil
+        change { $0.microphoneOn = on }
+        session.setMicrophone(on: on)
+    }
+
+    /// In Settings. It does not connect by itself, as a press on Talk does.
+    public func chooseMicrophone(_ on: Bool) { change { $0.microphoneOn = on } }
+
+    private func listen() {
+        guard settings.microphoneOn else { return session.setMicrophone(on: false) }
+        // Without a server nobody would hear it, and one that sees nothing could not help.
+        if settings.finishedSetup, lack(forVoice: true) == nil { session.listen() }
+    }
+
+    // MARK: What is missing
+
+    private func lack(forVoice: Bool = false) -> Missing? {
+        guard usesServer else { return canConnect ? .server : .connection }
+        let needed: [Permission] = forVoice ? [.screen, .microphone] : [.screen]
+        return needed.first { permissions.state($0) != .allowed }.map { .permission($0, wasAllowed: wasAllowed($0)) }
+    }
+
+    private func say(_ missing: Missing) {
+        session.clearProblem()
+        self.missing = missing
+    }
+    public func clearMissing() { missing = nil }
+
+    /// The button next to what is missing.
+    public func fixMissing() {
+        switch missing {
+        case .permission(let permission, _): onOpenPermission(permission)
+        case .server, .connection: onOpenSettings()
+        case nil: break
+        }
+    }
+
+    /// macOS tells nobody when the person allows something or takes it back, so this is called when they come back to
+    /// Maximus, and all the time while setup is open. It only looks.
+    public func lookAtPermissions() {
+        let before = allowed
+        allowed = Set(Permission.allCases.filter { permissions.state($0) == .allowed })
+        guard allowed != before else { return }
+        // What watches the person's own mouse and keyboard hears nothing if it began without the permission.
+        if allowed.contains(.accessibility), !before.contains(.accessibility) {
+            live.end()
+            live.start()
+        }
+        session.apply(given)
+        stay()
+        if allowed.contains(.screen), !before.contains(.screen), session.isPaused, !settings.screenPaused { session.pauseScreen(false) }
+        if case .permission(.microphone, _) = missing { missing = lack(forVoice: true) } else if missing != nil { missing = lack() }
+        if allowed.isSuperset(of: [.screen, .microphone]) { listen() } else { session.setMicrophone(on: false) }
+    }
 
     public func useShortcut() {
         problem = onShortcut(settings.shortcut) ? nil : "Another app already uses \(settings.shortcut.words). Choose another shortcut."
@@ -177,14 +242,22 @@ public struct LiveWish: Sendable {
 
     // MARK: The server
 
-    /// Where requests go while the real computer is used. Nothing if they go nowhere.
-    public var server: ServerPlace? { canConnect ? (try? settings.destination.place()) ?? nil : nil }
+    private var choice: ChosenServer { ChosenServer(settings.destination, canConnect: canConnect, account: account, ownApp: ownApp) }
+    /// Where requests go. Nothing if they go nowhere.
+    public var server: ServerPlace? { choice.server }
 
     /// Whether requests go to the hosted Maximus.
     public var isHosted: Bool { account != nil && settings.destination == .semafore }
-    public var usesServer: Bool { isHosted || server != nil }
+    /// Whether requests go to the person's own app at Semafore.
+    public var isOwnApp: Bool { ownApp != nil && settings.destination == .ownApp }
+    /// The sign-in service takes its place, so it is not offered beside it. Who has a key can go on, or remove it.
+    public var offersOwnApp: Bool { ownApp != nil && (account == nil || settings.destination == .ownApp || ownApp?.about != nil || ownApp?.former.isEmpty == false) }
+    private var entry: (any ServerEntry)? { choice.entry }
+    public var usesServer: Bool { choice.isOne }
     /// How the bar and Settings call the place that the screen goes to.
-    public var serverName: String? { isHosted ? Destination.semafore.name : server?.words }
+    public var serverName: String? { entry != nil ? settings.destination.name : server?.words }
+    /// Something that the person should know in time, although all goes well.
+    public var notice: String? { isOwnApp ? ownApp?.notice : nil }
 
     /// Chooses anything that needs no address.
     public func choose(_ destination: Destination) {
@@ -194,7 +267,7 @@ public struct LiveWish: Sendable {
         rebuild()
     }
 
-    /// Checks and saves the address and the token, and connects if the real computer is in use. Without a new token, the
+    /// Checks and saves the address and the token, and connects. Without a new token, the
     /// one that was saved for the same server stays.
     @discardableResult public func useServer(address: String, token: String) -> Bool {
         do {
@@ -219,18 +292,7 @@ public struct LiveWish: Sendable {
         } catch { serverProblem = Self.words(for: error) }
     }
 
-    private func access() -> ServerAccess? {
-        guard canConnect else { return nil }
-        do {
-            return try settings.destination.place().map { ServerAccess(place: $0, token: try tokens.token(for: $0)) }
-        } catch {
-            // Without its token it would only be turned away.
-            serverProblem = Self.words(for: error)
-            return nil
-        }
-    }
-
-    private static func words(for error: any Error) -> String {
+    static func words(for error: any Error) -> String {
         switch error {
         case let problem as ServerPlace.Problem: problem.words
         case let problem as ServerToken.Unusable: problem.words
@@ -239,101 +301,83 @@ public struct LiveWish: Sendable {
         }
     }
 
-    /// Switches between the practice window and the real computer. Only a press in Settings calls this with true.
-    public func useThisComputer(_ on: Bool) {
-        problem = nil
-        if on {
-            guard liveObstacle == nil else {
-                change { $0.useThisComputer = false }
-                problem = liveObstacle
-                return
-            }
-            do {
-                var asked = given
-                asked.useThisComputer = true
-                let next = try makeLive(LiveWish(settings: asked, server: access(), hosted: isHosted ? account?.entry : nil))
-                session.shutDown()
-                demo?.server.halt()
-                demo = nil
-                live = next
-                session = next.session
-                session.onPicture = { [weak self] in
-                    self?.onPicture()
-                    self?.lookAtBar()
-                }
-                // Whoever ends the pictures with the button of macOS wants the same as with Pause.
-                session.onEnded = { [weak self] byPerson in byPerson ? self?.pauseScreen(true) : self?.stay() }
-                session.pauseScreen(settings.screenPaused)
-                session.screen(isAway: isAway, why: awayWhy)
-                session.sendingIsShown(isBarShown)
-                next.start()
-                session.connect()
-            } catch {
-                problem = "Maximus could not start on this computer: \(error)"
-                change { $0.useThisComputer = false }
-                return
-            }
-        } else if live != nil || demo == nil {
-            endLive()
-            practise()
+    /// Joins the session to the windows, tells it how things stand, and connects.
+    private func begin() {
+        session.onPicture = { [weak self] in
+            self?.onPicture()
+            self?.lookAtBar()
         }
-        change { $0.useThisComputer = on }
+        session.onAim = { [weak self] in self?.makeWay($0, $1) ?? false }
+        session.onEnded = { [weak self] in self?.picturesEnded(byPerson: $0) }
+        session.pauseScreen(settings.screenPaused)
+        session.screen(isAway: isAway, why: awayWhy)
+        session.sendingIsShown(isBarShown)
+        allowed = Set(Permission.allCases.filter { permissions.state($0) == .allowed })
+        live.start()
+        listen()
+        session.connect()
+        if isOwnApp { ownApp?.remind() }
     }
 
-    private func endLive() {
+    private func picturesEnded(byPerson: Bool) {
+        // Whoever ends the pictures with the button of macOS wants the same as with Pause.
+        if byPerson { return pauseScreen(true) }
+        stay()
+        if let missing = lack(), case .permission = missing { say(missing) }
+    }
+
+    /// Another server, and a core that failed, mean another start. Nothing of the old session goes to the new one: its core
+    /// remembers no action names, so not even the token that carries on a task may reach it.
+    private func rebuild() {
         session.shutDown()
-        live?.end()
-        live = nil
-    }
-
-    private func practise() {
-        let demo = Demo(clock: clock, answersForPerson: answersForPerson, settings: settings)
-        self.demo = demo
-        session = demo.session
+        live.end()
+        _ = makeWay([], 1)
+        let (wish, problem) = choice.wish(settings, canSee: canSee, tokens)
+        if let problem { serverProblem = problem }
+        live = makeLive(wish)
+        session = live.session
+        begin()
+        if missing != nil { missing = lack() }
     }
 
     public func quit() {
         session.shutDown()
-        live?.end()
+        live.end()
     }
 
     // MARK: The bar
 
     public func press(_ button: BarButton) {
         switch button {
-        case .talk, .mute: session.toggleMicrophone()
+        case .talk, .mute: toggleMicrophone()
         case .settings: onOpenSettings()
         case .review:
             isMinimised = false
             reviewRequests += 1
         case .resume: session.resume()
         case .retry: session.connect()
-        case .restart: restart()
+        case .restart: if session.hasFailed { rebuild() }
         case .stop: session.stop()
         }
     }
 
-    /// A new core and a new connection. The new core remembers no action names, so nothing from the old session may
-    /// reach it, not even the token that carries on a task.
-    private func restart() {
-        guard session.hasFailed else { return }
-        guard live == nil else { return rebuild() }
-        endLive()
-        practise()
-    }
-
-    /// Another server is another start. Nothing of the old session goes to it.
-    private func rebuild() {
-        guard live != nil else { return }
-        endLive()
-        practise()
-        useThisComputer(true)
-    }
-
     public func submitField() {
         let text = fieldText
+        lookAtPermissions()
+        // Before anything leaves. The words stay in the field, so that they can be sent once it is put right.
+        if Session.isForServer(text), let missing = lack() { return say(missing) }
+        missing = nil
         fieldText = ""
         session.submit(text)
+    }
+
+    /// Puts the words of a request that was not finished back into the field. The person sends them, because some of it may
+    /// have been done already.
+    public func askAgain() {
+        guard fieldText.isEmpty, let words = session.unfinished else { return }
+        session.clearUnfinished()
+        fieldText = words
+        fieldRequests += 1
     }
 
     /// The shortcut: opens the bar ready to type, or minimises it. A task keeps going either way.
@@ -346,7 +390,7 @@ public struct LiveWish: Sendable {
 
     /// Command and D.
     public func switchVoiceAndTyping() {
-        session.toggleMicrophone()
+        toggleMicrophone()
         guard session.microphone != .on else { return }
         isMinimised = false
         fieldRequests += 1

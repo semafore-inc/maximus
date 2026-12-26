@@ -1,6 +1,7 @@
 # The hosted server. Build it from the folder above this one:
 #
-#   docker build -f deploy/Dockerfile --target rehearsal -t maximus:rehearsal .     no GPU, a made-up model
+#   docker build -f deploy/Dockerfile --target light     -t maximus:light .         no GPU, asks a hosted model
+#   docker build -f deploy/Dockerfile --target rehearsal -t maximus:rehearsal .     the same, and a made-up model
 #   docker build -f deploy/Dockerfile --target signin    -t maximus:signin .        the sign-in service
 #   docker build -f deploy/Dockerfile --platform linux/amd64 -t maximus:hosted .    with vLLM, for a GPU
 
@@ -15,17 +16,24 @@ COPY src/maximus_server /opt/maximus/src/maximus_server
 COPY deploy/src/maximus_hosting /opt/maximus/src/maximus_hosting
 COPY deploy/models/*.json /opt/maximus/models/
 
-# For rehearsals: the same server beside a made-up engine.
-FROM python AS rehearsal
+# Without an engine: the model runs at a hosted service. Its key is not in here, and comes as a file at the start.
+FROM python AS light
 COPY deploy/requirements.lock /tmp/
 RUN pip install --no-cache-dir --no-deps --only-binary :all: --require-hashes -r /tmp/requirements.lock
 COPY --from=server / /
-COPY deploy/rehearsal/bin/vllm /usr/local/bin/vllm
-COPY deploy/rehearsal/models/*.json /opt/maximus/models/
 ENV PYTHONPATH=/opt/maximus/src HOME=/tmp PORT=8765
+RUN python3 -c "import maximus_hosting.server, maximus_server.app"
+WORKDIR /tmp
 USER 65532:65532
 EXPOSE 8765
+HEALTHCHECK --interval=30s --timeout=3s --start-period=1m CMD ["python3", "-c", \
+    "import os, urllib.request as r; r.urlopen('http://127.0.0.1:' + os.environ['PORT'] + '/health', timeout=2)"]
 CMD ["python3", "-m", "maximus_hosting"]
+
+# For rehearsals: the same beside a made-up engine.
+FROM light AS rehearsal
+COPY deploy/rehearsal/bin/vllm /usr/local/bin/vllm
+COPY deploy/rehearsal/models/*.json /opt/maximus/models/
 
 FROM python AS signin
 COPY deploy/requirements-signin.lock /tmp/

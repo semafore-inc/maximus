@@ -31,6 +31,9 @@ agent = build_agent(steps, check_model=ScriptedModel(then="yes a1\nyes goal"))
 sf.run(agent, port=8765)
 ```
 
+With a real model at a hosted service, still without a GPU: [`try-hosted.sh`](try-hosted.sh), which
+[SELF_HOSTING.md](SELF_HOSTING.md#a-hosted-model) explains. Your screen then goes to that service.
+
 To use a real model and to run it for yourself, read [SELF_HOSTING.md](SELF_HOSTING.md).
 
 ## Speech from the microphone
@@ -108,7 +111,9 @@ results ------------------------- -+                                            
 | [`changes.py`](src/maximus_server/changes.py) | Whether the screen has changed since the model saw it, near a step or as a whole |
 | [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after, also when no step ran. Only a line with the exact label of a question counts |
 | [`shorten.py`](src/maximus_server/shorten.py) | Prepares a shorter conversation in a quiet moment |
-| [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, and a scripted model |
+| [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, one for a hosted model, and a scripted model |
+| [`spending.py`](src/maximus_server/spending.py) | What a hosted model may cost, in a day and in a session |
+| [`speed.py`](src/maximus_server/speed.py) | How long each request waits for its first token and its first step. Numbers only |
 | [`recognisers/`](src/maximus_server/recognisers) | The interface for a speech recogniser that you run, and a client for vLLM |
 | [`speech.py`](src/maximus_server/speech.py), [`joining.py`](src/maximus_server/joining.py) | The interface for speech to text, and one sentence made from its pieces |
 | [`newer.py`](src/maximus_server/newer.py) | What only a newer semafore than 0.1.1 can do |

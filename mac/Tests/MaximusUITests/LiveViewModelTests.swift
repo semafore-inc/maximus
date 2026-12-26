@@ -33,7 +33,6 @@ import Testing
     init() {
         var settings = AppSettings()
         settings.destination = .server(address: "maximus.example.com")
-        settings.useThisComputer = true
         (settings.finishedSetup, settings.askedLiveScreen, settings.liveScreen) = (true, true, true)
         self.init(settings)
     }
@@ -41,9 +40,9 @@ import Testing
 
     private func start(isAway: Bool = false, waitsForBar: Bool = false) -> AppModel {
         AppModel(
-            store: store, permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: true, isAway: isAway, waitsForBar: waitsForBar, makeLive: make)
+            store: store, permissions: FakePermissions(.all()), clock: clock, canConnect: true, isAway: isAway, waitsForBar: waitsForBar, makeLive: make)
     }
-    private var make: (LiveWish) throws -> LiveComputer {
+    private var make: (LiveWish) -> LiveComputer {
         { [made, clock] wish in
             let computer = PracticeComputer(world: PracticeWorld(), clock: clock), screen = FakeScreen(), link = Snapshots.NoLink()
             let core = FailingCore(wish.settings.core)
@@ -199,7 +198,7 @@ import Testing
 
     /// The bar brings its own look. Nobody has to remember to join the two, and without a bar there is no picture.
     @Test func theBarIsLookedAtWithoutAnybodyJoiningTheTwo() {
-        let model = AppModel(store: store, permissions: FakePermissions(), clock: clock, liveObstacle: nil, canConnect: true, makeLive: make)
+        let model = AppModel(store: store, permissions: FakePermissions(.all()), clock: clock, canConnect: true, makeLive: make)
         ready()
         #expect(!isOn)
         var isSeen = true
@@ -262,13 +261,6 @@ import Testing
         model.change { $0.corner = .left }
         ready()
         #expect(!isOn && store.load().isLive, "the choice is kept for the next server")
-    }
-
-    @Test func thePracticeWindowKnowsNoPause() {
-        let model = start()
-        model.useThisComputer(false)
-        model.pauseScreen(true)
-        #expect(!store.load().screenPaused && !model.needsStrip)
     }
 
     /// Whoever pauses wants nothing from the server, so a start that costs somebody money must not go on for it.

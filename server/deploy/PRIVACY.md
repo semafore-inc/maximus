@@ -1,6 +1,7 @@
 # What happens to pictures, sound and words
 
-**They are in memory while a session needs them, and nowhere else.** They are not stored, logged or sent on.
+**They are in memory while a session needs them, and nowhere else.** They are not stored, logged or sent on. The one
+exception is [a hosted model](#with-a-hosted-model), which whoever runs the server has to choose.
 
 | | Pictures | Sound | Words, spoken or typed | Who it is |
 |---|---|---|---|---|
@@ -16,6 +17,21 @@ of each device; when it was added and last used; open sessions; and seconds used
 name, an address, or a token of the identity provider. `DELETE /v1/me` removes the person and
 the devices at once. The digest stays with the seconds used and the latest grants for up to two days, or else this would
 be a way around the limits. A blocked person stays blocked.
+
+## With a hosted model
+
+With `MAXIMUS_MODEL_SERVICE`, **each question goes to the hosted service and from there to one provider**: the words of the
+request, the newest pictures of the screen, and what was said and done before in the session. Sound does not.
+
+- Nothing goes there while nobody asks for anything, unless reading ahead was turned on.
+- Each question demands one provider and no other, that nothing is kept, and that nothing is used for training. The
+  service refuses it otherwise. That is a promise of the service, and cannot be checked from here.
+  [What it still may keep](../SELF_HOSTING.md#a-hosted-model) stands with the settings.
+- The service sees the address of the server and its key, and not who the person is. All people share the one key.
+- The container has a way out to the internet, because the platform cannot allow the service alone. So the line about
+  the network below does not hold here. The server itself follows no redirects and uses no proxy.
+- The log gets times, counts of tokens and costs. An error of the service is written down as its number and kind, never in
+  its own words, which can repeat the question.
 
 ## How it is kept that way
 

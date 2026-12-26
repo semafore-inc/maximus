@@ -13,6 +13,7 @@ from maximus_hosting.config import Hosting
 from maximus_hosting.engines import Command
 from maximus_hosting.server import run
 from maximus_server import messages as m
+from rehearsal.device import PICTURE
 
 NAME = "session-0123456789abcdef"
 TOKEN = "t" * 32
@@ -108,7 +109,7 @@ class Device:
         self.asks += 1
         self.send(m.TYPED_TRACK, text=text, ask=self.asks)
 
-    def show(self, data=b"\x89PNG\r\n\x1a\n picture"):
+    def show(self, data=PICTURE):
         self.camera.send_image(data, captured_at_ms=0)
 
     def of(self, topic):

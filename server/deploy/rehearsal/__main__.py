@@ -21,14 +21,15 @@ import httpx
 import uvicorn
 from starlette.applications import Starlette
 
+from maximus_server.testing.service import KEY, MODEL, PROVIDER, MadeUpService, points_once
 from maximus_signin.keeper import Limits
 from maximus_signin.platforms import Semafore
 from maximus_signin.provider import Provider
 from maximus_signin.service import Service
 from maximus_signin.store import Store
 
-from . import overhead
-from .copies import Copies, Running
+from . import needs, overhead
+from .copies import BESIDE, HERE, Copies, Running
 from .device import PICTURE, Device, device
 from .gateway import APP, KEYS, ORG, Copy, Gateway
 from .identity import CLIENT, Identity
@@ -226,6 +227,39 @@ async def deployment(day: Day, old: Running) -> None:
         expect(True, "and goes on working")
 
 
+async def without_a_gpu(day: Day) -> None:
+    print("\nWith the model at a hosted service, which is made up as well")
+    async with contextlib.AsyncExitStack() as around:
+        url = f"http://127.0.0.1:{BESIDE}/api/v1"  # in a container beside the server's
+        if not day.copies.in_containers:
+            url = await around.enter_async_context(MadeUpService(then=points_once).running())
+        copy = await day.copies.start(
+            key=KEY,
+            MAXIMUS_HOSTED_MODEL="inkling-2-small",
+            MAXIMUS_MODELS="/opt/maximus/models" if day.copies.in_containers else str(HERE.parent / "models"),
+            MAXIMUS_MODEL_SERVICE="openrouter",
+            MAXIMUS_MODEL_URL=url,
+            MAXIMUS_MODEL=MODEL,
+            MAXIMUS_MODEL_PROVIDER=PROVIDER,
+        )
+        await copy.ready()
+        expect(True, "a copy without an engine is ready, with its key from a file")
+        async with device(f"ws://127.0.0.1:{copy.port}/agent", X_Semafore_Session="session-without-a-gpu-01") as d:
+            d.show(day.picture)
+            await d.ready()
+            await asyncio.sleep(2)  # an answer of this service would be there by then
+            expect(b"an answer of" not in copy.said, "nothing is sent while nobody asks for anything")
+            await day.work(d)
+            expect(b"an answer of " in copy.said, "a request goes through, and its speed is written down")
+        if day.copies.in_containers:
+            lines, used = await needs.report(copy, day.word)
+            print("\n".join(f"         {line}" for line in lines))
+            expect(used.most < needs.ROOM, f"one person with a live view needs less than {needs.ROOM} MiB")
+        copy.ask_to_stop()
+        expect(await copy.stopped(GRACE) == 0, "it stops in order")
+        expect(KEY.encode() not in copy.said, "and has not printed its key")
+
+
 async def how_much_slower(copies: Copies, gateway: Gateway, day: Day, rounds: int) -> None:
     print(f"\nWhat hosting adds, in milliseconds ({rounds} rounds, on this computer, without a real network)")
     # All with the same stand-in for the model, so that only what is in front of the live server differs.
@@ -261,9 +295,10 @@ async def rehearse(image: str | None, rounds: int) -> None:
                 await take_away(day)
                 await full_machine(day)
                 await deployment(day, first)
+                await without_a_gpu(day)
                 if rounds:
                     await how_much_slower(copies, gateway, day, rounds)
-                inside = [await copy.left_in_container() for copy in copies.all[1:]]  # the first has stopped
+                inside = [await copy.left_in_container() for copy in copies.all if copy.runs]
                 privacy(day, inside)
         finally:
             await day.http.aclose()
@@ -276,7 +311,7 @@ def privacy(day: Day, inside: list[bytes]) -> None:
     said = b"".join(copy.said for copy in day.copies.all)
     expect(b"vision: ValueError" in said, "the made-up engine prints everything that it is asked, to make this hard")
     for number, data in enumerate(inside):
-        (day.copies.all[number + 1].folder / "from-container").write_bytes(data)
+        (day.copies.all[number].folder / "from-container").write_bytes(data)
     secret = (day.word.encode(), day.picture[-48:])
     expect(not day.copies.traces(secret), "no word and no picture in any output or file of the servers")
     kept = b"".join(file.read_bytes() for file in (day.folder / "data").iterdir())

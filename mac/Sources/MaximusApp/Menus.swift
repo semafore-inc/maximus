@@ -50,7 +50,6 @@ import MaximusUI
             menu(
                 "Window",
                 [
-                    item("Practice window", #selector(AppDelegate.openPractice), "1", target),
                     item("Close", #selector(NSWindow.performClose(_:)), "w"),
                 ]),
         ].forEach(main.addItem)
@@ -69,7 +68,7 @@ import MaximusUI
         for (title, action) in [
             ("Show or minimise the bar", #selector(AppDelegate.toggleBar)), ("Stop", #selector(AppDelegate.stopTask)),
             ("Pause or continue sending the screen", #selector(AppDelegate.pauseScreen)),
-            ("Practice window", #selector(AppDelegate.openPractice)), ("Settings...", #selector(AppDelegate.openSettings)),
+            ("Settings...", #selector(AppDelegate.openSettings)),
             ("Set up again...", #selector(AppDelegate.openSetup)),
         ] {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -85,7 +84,7 @@ import MaximusUI
     private func follow() {
         withObservationTracking {
             let session = model.session
-            let words = "\(session.words.state), \(session.microphone.words.lowercased()), \(session.looking.short)"
+            let words = "\(session.words.state), \(session.voiceWords.lowercased()), \(session.looking.short)"
             item.button?.image = NSImage(systemSymbolName: session.words.icon, accessibilityDescription: nil)
             item.button?.imagePosition = .imageLeading
             item.button?.title = model.isMinimised ? words : ""

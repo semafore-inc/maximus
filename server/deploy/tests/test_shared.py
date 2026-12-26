@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 
 import httpx
 import pytest
@@ -41,6 +42,40 @@ def test_a_stop_breaks_off_a_silent_model_at_once(run):
             await read(model)
         with pytest.raises(ModelError, match="stopping"):
             await model.warm(Conversation())
+
+    run(scene(), 2)
+
+
+class Busy:
+    name = "busy"
+
+    async def stream(self, _talk, *, max_tokens):
+        raise ModelError("busy", tell="Try later.", after=0.3)
+        yield "never"
+
+
+def test_a_service_that_is_busy_is_waited_for_here(run):
+    async def scene():
+        model = SharedModel(Busy())
+        began = time.monotonic()
+        with pytest.raises(ModelError) as caught:
+            await read(model)
+        assert time.monotonic() - began >= 0.3
+        assert (caught.value.tell, caught.value.after, caught.value.again) == ("Try later.", 0, True)
+
+    run(scene(), 2)
+
+
+def test_a_stop_ends_that_wait(run):
+    async def scene():
+        busy = Busy()
+        model = SharedModel(busy)
+        reading = asyncio.create_task(read(model))
+        await asyncio.sleep(0.05)
+        assert model.quiet_for() == 0  # somebody is in the middle of something
+        model.stop()
+        with pytest.raises(ModelError, match="stopping"):
+            await asyncio.wait_for(reading, 0.1)
 
     run(scene(), 2)
 

@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from contextlib import aclosing
 from typing import Any
 
 import httpx
 
 from ..conversation import Conversation
-from . import End, ModelError, as_openai
+from . import End, ModelError
 from .held import IN_PIXELS, IN_THOUSANDTHS
+from .posting import posted
 from .profile import DEFAULT, PIXELS, Profile
 
 log = logging.getLogger("maximus.model")
@@ -65,10 +65,7 @@ class VllmModel:
         settings = {**self._fixed, "max_tokens": max_tokens, "stream": stream, **more}
         if stream:
             settings = {**settings, "stream_options": {"include_usage": True}}
-        pieces = (json.dumps(settings).encode()[:-1], b',"messages":', *as_openai(conversation), b"}")
-        length = sum(map(len, pieces))
-        headers = {"Content-Type": "application/json", "Content-Length": str(length)}
-        return {"content": _one_by_one(pieces), "headers": headers}
+        return posted(settings, conversation)
 
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """See :class:`~maximus_server.models.ActionModel`. Held to the line format if the profile says so."""
@@ -144,12 +141,6 @@ class VllmModel:
         if self._http is not None:
             await self._http.aclose()
             self._http = None
-
-
-async def _one_by_one(pieces: Iterable[bytes]) -> AsyncIterator[bytes]:
-    for piece in pieces:
-        yield piece
-        await asyncio.sleep(0)
 
 
 async def _events(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:

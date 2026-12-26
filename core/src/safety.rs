@@ -124,20 +124,36 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     if !seen.at.found && !matches!(action.kind, Kind::Key { .. }) {
         return Verdict::Stale("target_not_found");
     }
-    if action.target().is_some_and(|hint| !fits(hint, &seen.at)) {
-        return Verdict::Stale("target_changed");
-    }
     let judged = match &action.kind {
         Kind::Click { name, .. } => judge_click(name, &seen.at),
-        Kind::Drag { from, to, .. } => return judge_drag(*from, *to, seen),
+        Kind::Drag { from, to, .. } => match judge_drag(*from, *to, seen) {
+            Verdict::Level(level) => level,
+            other => return other,
+        },
         Kind::Scroll { .. } => judge_scroll(&seen.at),
-        Kind::Type { text, .. } => return judge_typing(text, seen),
+        Kind::Type { text, .. } => match judge_typing(text, seen) {
+            Verdict::Level(level) => level,
+            other => return other,
+        },
         Kind::Key { chord } => judge_key(chord, seen),
         Kind::Draw { .. } | Kind::Clear { .. } | Kind::OpenApp { .. } => Consequential,
     };
     // Without the app's name, the rules above may have missed that it is one to stay out of.
     let named = !seen.at.app.trim().is_empty() || seen.at.bundle.is_some();
-    Verdict::Level(if named { judged } else { Consequential })
+    let unread = seen.at.has_unread_names || seen.to.as_ref().is_some_and(|to| to.has_unread_names);
+    let level = if named && !unread { judged } else { Consequential };
+    let needs_its_name = !runs_under_any_name(action, level, &seen.at);
+    if needs_its_name && action.target().is_some_and(|hint| !fits(hint, &seen.at)) {
+        return Verdict::Stale("target_changed");
+    }
+    Verdict::Level(level)
+}
+
+/// What an app calls a control is often not what a person sees on it. The level comes from the real control, so a step that
+/// changes nothing, or only fills an ordinary text field, does no harm if the screen moved.
+fn runs_under_any_name(action: &Action, level: Level, place: &Place) -> bool {
+    let fills_a_field = matches!(action.kind, Kind::Type { .. }) && holds_text(role(place));
+    level <= Navigate || (level == Edit && fills_a_field)
 }
 
 /// Reasons never to touch a control, whatever the action.
@@ -148,7 +164,7 @@ fn forbidden(place: &Place) -> Option<&'static str> {
     if apps::is_off_limits(place) {
         return Some("security_settings");
     }
-    if place.label.len() > LONGEST_LABEL {
+    if place.any_name(|name| name.len() > LONGEST_LABEL) {
         return Some("label_too_long");
     }
     // A control that was found but not said to be open counts as secure.
@@ -159,26 +175,28 @@ fn forbidden(place: &Place) -> Option<&'static str> {
         return None;
     }
     let kind = role(place);
-    let secret = (holds_text(kind) && words::names_a_secret_field(&place.label))
+    let secret = (holds_text(kind) && place.any_name(words::names_a_secret_field))
         || (matches!(kind, Role::Press | Role::Link | Role::Opener | Role::Unknown)
-            && words::names_a_password(&place.label));
+            && place.any_name(words::names_a_password));
     if secret {
         return Some("secure_field");
     }
-    let setting = !matches!(kind, Role::Content | Role::Cell) && words::names_a_security_setting(&place.label);
+    let setting = !matches!(kind, Role::Content | Role::Cell) && place.any_name(words::names_a_security_setting);
     setting.then_some("security_settings")
 }
 
-/// The control's own words agree with the description. Either may say more than the other.
+/// One of the control's own names agrees with the description. Either may say more than the other.
 fn fits(hint: &Target, place: &Place) -> bool {
     let within = |a: &[String], b: &[String]| a.iter().all(|w| b.contains(w));
+    // Signs alone are no name. A control that has nothing else is judged as unknown.
+    let is_named = place.any_name(|name| !text::words(name).is_empty());
     let agree = |wanted: &str, real: &str| {
         let (wanted, real) = (text::words(wanted), text::words(real));
-        // An empty description claims nothing. An unlabelled control is judged as unknown later on.
-        within(&wanted, &real) || within(&real, &wanted)
+        // An empty description claims nothing.
+        within(&wanted, &real) || (within(&real, &wanted) && !(real.is_empty() && is_named))
     };
     // A list of names leaves out what cannot be seen. A label that has such characters always asks before a click.
-    agree(&hint.label, &place.label) || agree(&text::plain(&hint.label), &text::plain(&place.label))
+    place.any_name(|name| agree(&hint.label, name) || agree(&text::plain(&hint.label), &text::plain(name)))
 }
 
 /// The app that would really open decides. The name the server used can only make it stricter.
@@ -206,36 +224,34 @@ fn judge_click(name: &str, place: &Place) -> Level {
         // It opens a menu, except in a terminal, where it may paste.
         return if apps::runs_commands(place) { Consequential } else { Navigate };
     }
-    let label = &place.label;
+    let warns = place.any_name(words::warns);
+    let is_serious = place.label.trim().is_empty() || warns;
     if name == "double_click" && opens_something_unclear(kind, place) {
         return Consequential;
     }
     match kind {
-        Role::Press if apps::is_file_manager(place) && opens_a_selection(label) => Consequential,
+        Role::Press if apps::is_file_manager(place) && place.any_name(opens_a_selection) => Consequential,
         Role::Field | Role::Area | Role::Search => Navigate,
         Role::WindowPart => Edit,
-        Role::Press => press_level(label),
-        Role::Opener if label.trim().is_empty() || words::warns(label) => Consequential,
+        // Only its main name can say that it is harmless. The others may be whole sentences of help.
+        Role::Press if warns || !words::is_harmless(&place.label) => Consequential,
+        Role::Press => Edit,
+        Role::Opener | Role::Value if is_serious => Consequential,
         Role::Opener => Navigate,
-        Role::Value if label.trim().is_empty() || words::warns(label) => Consequential,
         Role::Value => Edit,
         Role::Content | Role::Cell | Role::Link => content_level(kind, place),
         Role::Container | Role::Unknown => Consequential,
     }
 }
 
-fn press_level(label: &str) -> Level {
-    if words::is_harmless(label) { Edit } else { Consequential }
-}
-
 /// In a file manager only a known sort of document may be opened, since a program can have any name. Elsewhere a double
 /// click on a file may choose it for sending.
 fn opens_something_unclear(kind: Role, place: &Place) -> bool {
-    let label = &place.label;
+    let is_program = place.any_name(words::names_a_program_file);
     if apps::is_file_manager(place) {
-        return kind != Role::WindowPart && !words::names_a_document(label);
+        return kind != Role::WindowPart && (is_program || !words::names_a_document(&place.label));
     }
-    words::names_a_program_file(label) || (matches!(kind, Role::Content | Role::Cell) && words::names_a_file(label))
+    is_program || (matches!(kind, Role::Content | Role::Cell) && place.any_name(words::names_a_file))
 }
 
 /// `Open` in a file manager starts whatever is selected, which was not read.
@@ -262,13 +278,13 @@ fn is_a_title(place: &Place) -> bool {
 }
 
 fn content_level(kind: Role, place: &Place) -> Level {
-    let label = &place.label;
-    let short = text::words(label).len() <= LONGEST_CONTROL_NAME;
     // An empty spreadsheet cell is only an empty cell.
-    let blank = label.trim().is_empty() && !(kind == Role::Cell && apps::is_spreadsheet(place));
-    let warns = (!is_a_title(place) || short || text::is_disguised(label)) && words::warns(label);
-    let starts_a_program = words::names_a_program_file(label);
-    let off_limits_app = place.role == "dock item" && apps::opening(label) != Opening::Plain;
+    let blank = place.label.trim().is_empty() && !(kind == Role::Cell && apps::is_spreadsheet(place));
+    let is_short = |name: &str| text::words(name).len() <= LONGEST_CONTROL_NAME;
+    let warns =
+        place.any_name(|name| (!is_a_title(place) || is_short(name) || text::is_disguised(name)) && words::warns(name));
+    let starts_a_program = place.any_name(words::names_a_program_file);
+    let off_limits_app = place.role == "dock item" && place.any_name(|name| apps::opening(name) != Opening::Plain);
     if blank || warns || starts_a_program || off_limits_app { Consequential } else { Navigate }
 }
 
@@ -297,9 +313,9 @@ fn judge_drag(start: Point, end: Point, seen: &Observed) -> Verdict {
     }
     let from = &seen.at;
     let same_app = !from.app.trim().is_empty() && from.app == to.app && from.bundle == to.bundle;
-    let unclear = [from, to]
-        .iter()
-        .any(|p| role(p) == Role::Unknown || words::warns(&p.label) || apps::always_asks(p) || apps::runs_commands(p));
+    let unclear = [from, to].iter().any(|p| {
+        role(p) == Role::Unknown || p.any_name(words::warns) || apps::always_asks(p) || apps::runs_commands(p)
+    });
     if !same_app || unclear {
         return Verdict::Level(Consequential);
     }
@@ -370,24 +386,16 @@ fn judge_return(chord: &Chord, seen: &Observed) -> Level {
     if !chord.modifiers.is_empty() || apps::is_launcher(place) || apps::runs_commands(place) {
         return Consequential;
     }
-    let searches = role(place) == Role::Search && !words::warns(&place.label);
+    if place.any_name(words::warns) {
+        return Consequential;
+    }
+    let searches = role(place) == Role::Search;
+    // The app says that the field is the browser's own, which no page can. Its name differs with the language.
     let goes_to_page = role(place) == Role::Field
         && apps::is_browser(place)
         && seen.browser_ui
-        && is_address_bar(&place.label)
         && seen.value.as_deref().is_some_and(is_plain_address);
     if searches || goes_to_page { Navigate } else { Consequential }
-}
-
-fn is_address_bar(label: &str) -> bool {
-    const LABELS: [&str; 5] = [
-        "address and search bar",
-        "smart search field",
-        "search with google or enter address",
-        "search or enter address",
-        "address bar",
-    ];
-    LABELS.contains(&text::words(label).join(" ").as_str())
 }
 
 /// Longer addresses have room to carry away what is on the screen.

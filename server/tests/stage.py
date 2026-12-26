@@ -145,12 +145,13 @@ def rule_breaks(events):
     return breaks
 
 
-def play(scene, *args, seconds=5.0, breaks=0, stage=None, faults=False, **kwargs):
+def play(scene, *args, seconds=5.0, breaks=0, stage=None, faults=False, sees=True, **kwargs):
     """Runs ``scene(stage)`` and lets things settle; fails if any background work raised, but for ``faults``."""
 
     async def main():
         s = (stage or Stage)(*args, **kwargs)
-        s.show()
+        if sees:
+            s.show()
         await scene(s)
         await asyncio.sleep(seconds)
         s.runtime.close()

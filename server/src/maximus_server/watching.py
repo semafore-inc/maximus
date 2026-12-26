@@ -22,12 +22,13 @@ from .announcer import short_title
 from .briefing import Mark
 from .conversation import Conversation
 from .lines import Line
-from .models import End
+from .models import End, ModelError
 from .prompt import ACTION_PROMPT, LIVE_RULE, quoted
 from .reading import Reader
 from .runtime import Publish
 from .seeing import Frame
 from .state import Turn
+from .work import NO_MODEL
 
 log = logging.getLogger("maximus.watching")
 
@@ -305,19 +306,21 @@ class Watcher(Reader):
             self.conversation = Conversation((*look.talk.messages, *said.messages))
             self._look_later(self._watch)
 
-    async def _model_failed(self, why: str, publish: Publish) -> None:
+    async def _model_failed(self, error: ModelError, publish: Publish) -> None:
         watch = self._watch
         if self._look is None or watch is None:
-            await super()._model_failed(why, publish)
+            await super()._model_failed(error, publish)
             return
         self._close_turn()
         self._errors += 1
         self.counters["model_errors"] += 1
-        log.warning("%s", why)
-        if self._errors >= self.options.watch_errors:
-            self._fail("I cannot reach the model right now.", publish)
+        log.warning("%s", error)
+        if not error.again or self._errors >= self.options.watch_errors:
+            self._fail(error.tell or NO_MODEL, publish)
             return
-        self._watch = replace(watch, seen=None, next=self._now() + self.options.watch_seldom)
+        self._watch = replace(
+            watch, seen=None, next=self._now() + max(error.after, self.options.watch_seldom)
+        )
 
     # ---- the view ------------------------------------------------------------------------------
 

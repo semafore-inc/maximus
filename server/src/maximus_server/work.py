@@ -26,6 +26,9 @@ from .tasks import Step, describe, is_again, is_among, moves_on, presses_again, 
 log = logging.getLogger("maximus.session")
 
 REFUSED = "You said no to that before. Ask for it by its name if you want it now."
+NO_MODEL = "I cannot reach the model right now."
+#: The words were clear. Without a picture no step can be sent, so asking for other words would mislead.
+NO_SCREEN = "I cannot see your screen. Press Continue in the bar, or allow Screen Recording."
 #: After this long without news of a request, the device closes it by itself.
 DEVICE_GIVES_UP = 75.0
 #: How often the same step goes out, unless the person says more.
@@ -294,7 +297,7 @@ class Worker(Holder):
                 raise ModelError("the model answered with nothing")  # which is not the same as "wait"
         except ModelError as error:
             if turn == self._turns:
-                await self._model_failed(str(error), publish)
+                await self._model_failed(error, publish)
             return
         self._drop(current, "too_long", lines.too_long)
         self._drop(current, "cut_off", lines.cut_off)
@@ -485,22 +488,24 @@ class Worker(Holder):
             self._go_on = True
         else:
             unclear = REFUSED if self._told_no else "I did not understand that. Please say it another way."
+            if self.frames.latest is None:
+                unclear = NO_SCREEN
             self._give_up(
                 "I could not work out the next step." if self._mine() and not self._told_no else unclear,
                 self.runtime.publish,
                 about_step=about_step and not self._told_no,
             )
 
-    async def _model_failed(self, why: str, publish: Publish) -> None:
+    async def _model_failed(self, error: ModelError, publish: Publish) -> None:
         self._close_turn()
         self._errors += 1
         self.counters["model_errors"] += 1
-        log.warning("%s", why)
-        if self._errors >= self.options.max_model_errors:
-            self._fail("I cannot reach the model right now.", publish)
+        log.warning("%s", error)
+        if not error.again or self._errors >= self.options.max_model_errors:
+            self._fail(error.tell or NO_MODEL, publish)
             return
         self._go_on = True
-        await asyncio.sleep(0.2 * 2**self._errors)
+        await asyncio.sleep(max(error.after, 0.2 * 2**self._errors))
 
     # ---- what the model answers --------------------------------------------------------------
 

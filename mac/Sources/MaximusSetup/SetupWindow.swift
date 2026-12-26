@@ -34,6 +34,15 @@ import SwiftUI
         show()
     }
 
+    /// The page that explains one permission and leads to its switch.
+    public func open(for permission: Permission) {
+        makeModel().go(to: SetupStep(permission))
+        show()
+    }
+
+    /// Whether macOS allowed it at some time, as far as setup saw it.
+    public func wasAllowed(_ permission: Permission) -> Bool { store.load().allowed.contains(permission) }
+
     private func openForLoss() -> Bool {
         guard window == nil, let lost = makeModel().lost() else { return false }
         makeModel().go(to: SetupStep(lost))
@@ -52,14 +61,13 @@ import SwiftUI
         if let model { return model }
         let model = SetupModel(host: host, store: store, apps: InstalledAppFinder(), place: .now)
         model.onAllowed = { [weak self] in self?.say("\($0.systemName) is allowed") }
-        model.onExercise = { [weak self] step in self?.say(step == .stop ? "Practice task ended" : "Your first task is done") }
         model.onFinish = { [weak self] in self?.window?.close() }
         model.onReopen = { Reopening.reopen() }
         self.model = model
         return model
     }
 
-    /// Comes back to the front, because the person was in System Settings or in the practice window.
+    /// Comes back to the front, because the person was in System Settings.
     private func say(_ words: String) {
         guard window != nil else { return }
         show()
@@ -72,24 +80,6 @@ import SwiftUI
         NSApp.activate()
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
-    }
-
-    /// During an exercise the person reads here and looks there, so neither window may lie on top of the other.
-    public func sit(beside other: NSWindow) {
-        guard let window, window.isVisible, let area = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
-        let (mine, theirs) = Self.beside(window.frame.size, other.frame.size, in: area)
-        window.setFrame(mine, display: true)
-        other.setFrameOrigin(theirs.origin)
-        window.makeKeyAndOrderFront(nil)
-    }
-
-    /// Setup at the left, as narrow as it has to be. On a small screen they overlap by the rest.
-    static func beside(_ setup: NSSize, _ other: NSSize, in area: NSRect) -> (NSRect, NSRect) {
-        let width = min(setup.width, max(720, area.width - other.width)), height = min(setup.height, area.height)
-        let mine = NSRect(x: area.minX, y: area.midY - height / 2, width: width, height: height)
-        let theirs = NSRect(
-            x: max(area.minX, area.maxX - other.width), y: max(area.minY, area.midY - other.height / 2), width: other.width, height: other.height)
-        return (mine, theirs)
     }
 
     private func makeWindow() -> NSWindow {

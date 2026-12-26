@@ -23,7 +23,7 @@ from . import newer
 from .checker import Checker
 from .guests import Guests
 from .joining import Part
-from .models import ActionModel
+from .models import ActionModel, PerSession
 from .ordering import AfterHello, InOrder, Newest
 from .pictures import Assembler
 from .runtime import Options, Runtime
@@ -149,8 +149,9 @@ class Connections:
         return found is not None and found.live.is_open
 
     def _session(self, runtime: Runtime) -> LiveSession:
+        model = self._model.for_session() if isinstance(self._model, PerSession) else self._model
         return LiveSession(
-            self._model, runtime, checker=self._checker, options=self._options, traffic=self._traffic
+            model, runtime, checker=self._checker, options=self._options, traffic=self._traffic
         )
 
     def find(self, session_id: str) -> _Connection | None:
@@ -240,7 +241,7 @@ class Connections:
             return
         connection.assembler.close()
         connection.live.disconnected()
-        log.info("session ended: %s", dict(connection.live.counters))
+        log.info("session ended: %s. %s", connection.live.speeds(), dict(connection.live.counters))
         if connection.token is None:
             return
         while len(self._lost) >= KEEP_SESSIONS:

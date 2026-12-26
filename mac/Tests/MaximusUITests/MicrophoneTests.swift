@@ -1,0 +1,196 @@
+import MaximusDemo
+import MaximusKit
+import MaximusRustCore
+import Testing
+
+@testable import MaximusUI
+
+/// The microphone that is on without a press, and what a request cannot do without. Everything in it is made up.
+@MainActor struct MicrophoneTests {
+    @MainActor private final class Desk {
+        let store: MemorySettings
+        let permissions: FakePermissions
+        let clock = ManualClock()
+        var microphones: [FakeMicrophone] = []
+        var links: [Link] = []
+        var screens: [FakeScreen] = []
+        var starts = 0
+        private(set) var model: AppModel!
+
+        final class Link: ServerLink {
+            var onEvent: ((ServerEvent) -> Void)?
+            var asked: [String] = []
+            func connect() {}
+            func disconnect() {}
+            func send(track: String, payload: JSONValue) { if let text = payload["text"]?.string { asked.append(text) } }
+            func send(_ frame: CapturedFrame) {}
+            func send(samples: [Float]) {}
+            func drop(_ why: Dropping) {}
+        }
+
+        init(
+            refused: [Permission] = [], destination: Destination = .server(address: "maximus.example.com"), store: MemorySettings? = nil,
+            finished: Bool = true
+        ) {
+            var settings = AppSettings()
+            (settings.destination, settings.finishedSetup) = (destination, finished)
+            self.store = store ?? MemorySettings(settings)
+            permissions = FakePermissions(.all(but: refused))
+            model = AppModel(store: self.store, permissions: permissions, clock: clock, canConnect: true, waitsForBar: false) { [unowned self] wish in
+                links.append(Link())
+                microphones.append(FakeMicrophone())
+                screens.append(FakeScreen())
+                let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+                let session = Session(
+                    core: RustCore(settings: wish.settings.core), screen: screens.last!, microphone: microphones.last!, targets: computer, input: computer,
+                    link: links.last!, clock: clock, destination: "test")
+                return LiveComputer(session: session, tryOut: nil, start: { [unowned self] in starts += 1 }, end: {})
+            }
+        }
+        func ready(voice: Bool = true) {
+            links.last?.onEvent?(.link(.connected))
+            links.last?.onEvent?(.connection(up: true))
+            links.last?.onEvent?(.ready(["v": 1, "epoch": 1, "voice": .bool(voice)]))
+        }
+        var isOn: Bool { model.session.microphone == .on && microphones.last?.isOn == true }
+    }
+
+    // MARK: On by default
+
+    @Test func itIsOnWithoutAPress() {
+        let desk = Desk()
+        #expect(!desk.isOn, "nobody hears it before there is a server")
+        desk.ready()
+        #expect(desk.isOn && desk.model.session.words.state == "Listening" && desk.model.needsStrip, "and the bar says so")
+    }
+
+    @Test func thePersonsOffIsRemembered() {
+        let desk = Desk()
+        desk.ready()
+        desk.model.press(.mute)
+        #expect(!desk.isOn && !desk.store.load().microphoneOn)
+        let next = Desk(store: desk.store)
+        next.ready()
+        #expect(!next.isOn, "also when the app starts again")
+        next.model.press(.talk)
+        #expect(next.isOn && next.store.load().microphoneOn)
+        let last = Desk(store: desk.store)
+        last.ready()
+        #expect(last.isOn)
+    }
+
+    @Test func anotherServerListensToo() {
+        let desk = Desk()
+        desk.ready()
+        desk.model.useServer(address: "other.example.com", token: "")
+        #expect(desk.microphones.count == 2 && !desk.microphones[0].isOn)
+        desk.ready()
+        #expect(desk.isOn)
+    }
+
+    @Test func theSwitchInSettingsCountsAtOnce() {
+        let desk = Desk()
+        desk.ready()
+        desk.model.chooseMicrophone(false)
+        #expect(!desk.isOn && !desk.store.load().microphoneOn)
+        desk.model.chooseMicrophone(true)
+        #expect(desk.isOn)
+    }
+
+    @Test(arguments: [[Permission.microphone], [.screen]]) func withoutItsPermissionItStaysOffUntilItIsAllowed(_ refused: [Permission]) {
+        let desk = Desk(refused: refused)
+        desk.ready()
+        #expect(!desk.isOn && desk.model.missing == nil && desk.model.session.problem == nil, "nobody asked for anything")
+        desk.permissions.states = .all()
+        desk.model.lookAtPermissions()
+        #expect(desk.isOn)
+        desk.permissions.states = .all(but: refused)
+        desk.model.lookAtPermissions()
+        #expect(!desk.isOn && desk.store.load().microphoneOn, "macOS took it back, not the person")
+    }
+
+    @Test func notBeforeSetupIsDone() {
+        let desk = Desk(finished: false)
+        desk.ready()
+        #expect(!desk.isOn)
+    }
+
+    // MARK: What is missing
+
+    @Test(arguments: [false, true]) func withoutTheScreenNothingIsSent(_ wasAllowed: Bool) {
+        let desk = Desk(refused: [.screen])
+        desk.model.wasAllowed = { _ in wasAllowed }
+        desk.ready()
+        desk.model.fieldText = "Open the garden page"
+        desk.model.submitField()
+        #expect(desk.links[0].asked.isEmpty && !desk.model.session.isBusy)
+        #expect(desk.model.missing == .permission(.screen, wasAllowed: wasAllowed))
+        #expect(desk.model.missing?.words.contains("minus button") == wasAllowed)
+        #expect(desk.model.fieldText == "Open the garden page", "it can be sent later")
+        var opened: [Permission] = []
+        desk.model.onOpenPermission = { opened.append($0) }
+        desk.model.fixMissing()
+        #expect(opened == [.screen])
+        desk.permissions.states = .all()
+        desk.model.lookAtPermissions()
+        #expect(desk.model.missing == nil)
+        desk.model.submitField()
+        #expect(desk.links[0].asked == ["Open the garden page"] && desk.model.fieldText.isEmpty)
+    }
+
+    @Test func withoutTheScreenTalkSaysItToo() {
+        let desk = Desk(refused: [.screen])
+        desk.ready()
+        desk.model.press(.talk)
+        #expect(!desk.isOn && desk.model.missing == .permission(.screen, wasAllowed: false))
+    }
+
+    /// Whoever used only the made-up window of an older version has no server.
+    @Test func withoutAServerItIsSaidFromTheStart() {
+        let desk = Desk(destination: .notChosen)
+        #expect(desk.model.missing == .server)
+        desk.model.clearMissing()
+        desk.model.fieldText = "Open the garden page"
+        desk.model.submitField()
+        #expect(desk.model.missing == .server && desk.links[0].asked.isEmpty)
+        var opened = 0
+        desk.model.onOpenSettings = { opened += 1 }
+        desk.model.fixMissing()
+        #expect(opened == 1)
+        desk.model.useServer(address: "maximus.example.com", token: "")
+        #expect(desk.model.missing == nil)
+    }
+
+    @Test(arguments: ["stop", "Clear that", "Cancel."]) func whatIsDoneHereNeedsNothing(_ words: String) {
+        let desk = Desk(refused: [.screen])
+        desk.model.fieldText = words
+        desk.model.submitField()
+        #expect(desk.model.missing == nil && desk.model.fieldText.isEmpty)
+    }
+
+    /// Each try would make macOS ask again.
+    @Test func theLiveViewWaitsForThePermission() {
+        var settings = AppSettings()
+        settings.destination = .server(address: "maximus.example.com")
+        (settings.finishedSetup, settings.askedLiveScreen, settings.liveScreen) = (true, true, true)
+        let desk = Desk(refused: [.screen], store: MemorySettings(settings))
+        func ready() { desk.links[0].onEvent?(.ready(["v": 1, "epoch": 1, "live": true])) }
+        desk.ready()
+        ready()
+        #expect(!desk.screens[0].isOn)
+        desk.permissions.states = .all()
+        desk.model.lookAtPermissions()
+        #expect(desk.screens[0].isOn && desk.store.load().isLive)
+    }
+
+    /// What watches the person's own mouse hears nothing if it began without the permission.
+    @Test func accessibilityThatIsAllowedLaterStartsTheWatcherAnew() {
+        let desk = Desk(refused: [.accessibility])
+        #expect(desk.starts == 1)
+        desk.model.lookAtPermissions()
+        #expect(desk.starts == 1)
+        desk.permissions.states = .all()
+        desk.model.lookAtPermissions()
+        #expect(desk.starts == 2)
+    }
+}
