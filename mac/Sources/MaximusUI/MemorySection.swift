@@ -10,7 +10,7 @@ struct MemorySection: View {
 
     var body: some View {
         Section("Memory") {
-            Toggle("Remember what you ask it to", isOn: Binding(get: { memory.isOn }, set: turn))
+            Toggle("Remember what you ask it to", isOn: Binding(get: { memory.isOn }, set: { turn(on: $0) }))
             Text(Self.note).font(.callout).foregroundStyle(.secondary)
             if let problem = memory.problem {
                 Text(problem).font(.callout).foregroundStyle(.red)
