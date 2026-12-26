@@ -298,6 +298,11 @@ protocol AskableNode: AccessibleNode {
     func asked(_ names: [String]) -> any AccessibleNode
 }
 
+/// A control that can answer many things at once.
+protocol AskableNode: AccessibleNode {
+    func asked(_ names: [String]) -> any AccessibleNode
+}
+
 struct Owner {
     let name: String, bundle: String?, isMaximus: Bool
     var process: pid_t = 0
@@ -355,12 +360,17 @@ struct RealNode: AccessibleNode {
         return value
     }
 
-    var owner: Owner? {
+    var owner: Owner? { process.map(Self.owner(of:)) }
+
+    /// Nothing when the control is gone.
+    var process: pid_t? {
         var pid: pid_t = 0
-        guard AXUIElementGetPid(ax, &pid) == .success else { return nil }
-        let app = NSRunningApplication(processIdentifier: pid)
-        return app.map(Owner.init)
-            ?? Owner(name: "", bundle: nil, isMaximus: pid == ProcessInfo.processInfo.processIdentifier, process: pid)
+        return AXUIElementGetPid(ax, &pid) == .success ? pid : nil
+    }
+
+    static func owner(of process: pid_t) -> Owner {
+        NSRunningApplication(processIdentifier: process).map(Owner.init)
+            ?? Owner(name: "", bundle: nil, isMaximus: process == ProcessInfo.processInfo.processIdentifier, process: process)
     }
 
     var id: AnyHashable { AnyHashable(ax) }
@@ -429,7 +439,7 @@ struct Element {
     let node: any AccessibleNode
 
     /// The same control, with what is needed of every part of a window.
-    var asked: Element { (node as? RealNode).map { Element($0.asked(KnownNode.names)) } ?? self }
+    var asked: Element { asked(KnownNode.names) }
 
     /// The same control, with these answers from one question.
     func asked(_ names: [String]) -> Element { (node as? any AskableNode).map { Element($0.asked(names)) } ?? self }
@@ -551,7 +561,7 @@ struct Element {
     }
 
     private func wordsInside() throws -> String? {
-        try (read(kAXChildrenAttribute) as? [Element])?.first { $0.role == "AXStaticText" }?.text(kAXValueAttribute)
+        try (read(kAXChildrenAttribute) as? [Element])?.first { $0.early.role == "AXStaticText" }?.text(kAXValueAttribute)
     }
 
     /// The core turns down a control with a much longer name.

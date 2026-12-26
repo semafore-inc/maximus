@@ -41,6 +41,7 @@ enum ItemWords {
     /// button. Without that it is only a frame around the control, and says nothing about what goes out with it.
     static func around(_ control: Element, until deadline: Date, isHidden: @escaping (Owner?) -> Bool) throws -> Around {
         var around = Around()
+        let control = Answers().keeping(control)
         let isField = try fields.contains(control.read(kAXRoleAttribute) as? String ?? "")
         let wanted = isField ? Roles.pressable : fields
         var (inner, largest, parts, isWhole) = (control, Element?.none, 0, false)
