@@ -6,6 +6,7 @@ person would use.
 
 - [CANDIDATES.md](CANDIDATES.md): which models are compared, and why these.
 - [GPU_RUN.md](GPU_RUN.md): how to measure them on a rented machine.
+- [mac/README.md](mac/README.md): everyday tasks with the app on a real Mac, and the reaction page.
 
 > **No model has been measured yet.** Everything here was tried with made-up models.
 
