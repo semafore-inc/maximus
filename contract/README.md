@@ -373,8 +373,14 @@ run: look at the screen before trying again. An optional `reason` says why, such
 `unfinished_speech`. When one step was tried or turned down and does not end as `done`, the steps waiting behind it are
 `cancelled`. A step that ends only because its `ask` was settled takes no other step with it.
 
-`target` is optional and comes only with `target_changed`: the `label` and `role` of the real control, as in
-[Names that do not fit](#names-that-do-not-fit).
+`target` is optional: the `label` and `role` of the real control, as in [Names that do not fit](#names-that-do-not-fit). It
+comes with `target_changed`, and with every click, drag, text or key that was carried out, also when it ends as `done`,
+`failed` or `unknown`. For a text or a key it is the control that had the keyboard. `done` says that the input was sent, not
+that it hit what was meant, so the server compares `target` with what it wanted. An empty `label` is a control without a
+name, such as the space between two messages.
+
+`no_field` is optional and true if a text or a key had no text field and no cell to go to. That can be right, as for a
+calculator or a shortcut. Otherwise the text went nowhere, and the server clicks the field first.
 
 ```json
 {"v": 1, "epoch": 3, "id": "a17", "status": "stale", "reason": "target_changed", "frame": 483,
@@ -413,6 +419,9 @@ screen may have moved, or that the app has another name for the control.
 - Any other step does not run and does not ask. It ends as `stale` with the reason `target_changed`, and `target` gives
   the main name and the role of the real control. If it is the one that was meant, the server may propose the step again,
   as a new action with that name. A step that needs a yes then asks as always.
+- If `target` says that it is a field, and the real control is no field and has no name, the step ends the same way, also a
+  click. The server then looks for the field in the [names of the controls](#names-of-the-controls) and clicks there. A page,
+  a canvas and a scroll area are left out of this rule, because they may take text without saying so.
 - `label` is made like one in the [names of the controls](#names-of-the-controls): one line of at most 80 characters, and
   it is text from the screen. Encode it before it goes into a prompt, and never take it as words of the person. The core
   leaves `target` out for anything it refuses, such as a password field.
@@ -488,12 +497,12 @@ void maximus_core_free(maximus_core *core);
 | `names` | Only while `capture` has `names` true. `frame`: the picture. `complete`: true if no control is missing. `controls`: a list of `label`, `role`, `x`, `y` and `secure`, with `role` and `secure` as in `target_checked`. If one entry cannot be read, the core sends no list. Other fields are not passed on. See [Names of the controls](#names-of-the-controls) |
 | `screen` | Optional `paused`: whether the person paused the pictures. Optional `available`: false while the screen is locked or asleep. Send both before the first `connection` of every core, also of one that replaces a failed core, and keep a pause when the app starts again. Send `available` false before the computer sleeps. One that is left out stays as it was. `paused` counts as true unless it is false, and `available` as false unless it is true |
 | `user_input` | `source`: `mouse` or `key`. Never sent for the app's own input |
-| `speech` | `state`: `started`, `partial` or `ended`. Always send `started` first. A `partial` alone changes nothing, so one that arrives late does no harm. After `stop`, speech counts as new only after a full second of quiet, so the app sends no `started` before that |
+| `speech` | `state`: `started`, `partial` or `ended`. Always send `started` first. A `partial` alone changes nothing, so one that arrives late does no harm. After `stop`, speech counts as new only after a full second of quiet, so the app sends no `started` before that. Optional `cut` with `ended`: true if the speech broke off and nobody heard its end, which may have been "don't". A message that was asked for before that, or in it, then asks before it goes out |
 | `typed` | `text`: what the person typed to Maximus. Starts or steers a request, as speech does. It is not a takeover |
 | `pointer` | Optional. `display`, `x`, `y`: where the person's own pointer is, also while `capture` is off. Send it when the pointer moves, at most 20 times a second, and when it comes to rest. Leave out `x` and `y` when the place must not be known, such as over a hidden app. The core then forgets the last one. Send that too when a hidden app comes to be under a pointer that does not move |
 | `clear_memory` | none. The person asked Maximus to forget. The core also forgets where the pointer was |
 | `stop`, `resume`, `escape` | none |
-| `approval` | `approval`, `digest`, `yes`. Only from the app's own button |
+| `approval` | `approval`, `digest`, `yes`. Only from the app: its button, a typed answer, or a spoken one that the recogniser on the computer itself heard. Never from the server. See [Who can say yes](#who-can-say-yes) |
 | `connection` | `up`. Optional `resume`: the value from the last `maximus.ready`. Optional `to`: the name of the place that this connection leads to, for `capture` |
 | `ready` | `message`: the `maximus.ready` message, without `resume` |
 | `settings` | `settings` |
@@ -605,8 +614,8 @@ it, which is Return, the text with a line break at its end, or a click on Send:
 - The same message goes out once like this for the newest `ask`, and at most five do. After that the core asks.
 - If such a step asks, `not_as_requested` in `approval_show` is one word for the first thing that did not fit: `app` (no
   known messenger), `step` (no plain sending step), `not_read`, `file`, `text`, `recipient`, `request` (the typed words do
-  not name the recipient) or `again`. It says nothing about the screen, so the app may write it to its log. It is not for
-  the person.
+  not name the recipient), `unfinished` (the person's last words broke off) or `again`. It says nothing about the screen, so
+  the app may write it to its log. It is not for the person.
 - It covers nothing but messages. Mail, posts, files, payments and calls still ask.
 
 ### Approvals
@@ -646,6 +655,27 @@ it, which is Return, the text with a line break at its end, or a click on Send:
    again. The core remembers the last 64 of these, and none after the request closes. `typed` and `resume` forget them
    at once. Spoken words forget the ones from before them when the server answers that `ask`, as in the table above. A
    noise that is `ignored`, or that nobody answers, lifts nothing.
+
+### Who can say yes
+
+An answer comes only from the app: from its button, from what the person typed to Maximus, or from a recogniser that runs on
+the computer itself and hears the microphone. Everything above about `digest`, about what is refused and about looking again
+holds for all three.
+
+- **Never from the server.** Words that the server recognised, and anything else it sends, are no answer.
+- A spoken or typed answer counts only for the card, with its `approval` and `digest`, that showed and could be read when
+  the person began it. If that card is gone or another took its place, the app sends no `approval`.
+- A plain yes or no that was taken as the answer is no new request. The app does not send it as `typed`, and sends no
+  `speech` with `started` for it after the `approval` event. By point 6, that would take a yes back, and the core would ask
+  again. The server's recogniser may be slower than the one on the computer, so its `started` for the same words can come late.
+- A plain yes to a card that is gone is dropped: no `approval` and no `speech`. As new words it could take back a yes that the
+  person has just given with the button. A no to such a card goes on as normal speech, which does take a yes back.
+- "No, make it five" is both: first `approval` with `yes` false, then the whole sentence as `speech` or `typed`. "Yes, but
+  make it five" is no yes: the app sends only the sentence.
+- If `started` was sent before the answer, nothing is lost: the card stays, and the yes counts while the person speaks and
+  after. Those words then have an `ask` of their own. The server answers it with `ignored`, and not with a higher `rev`,
+  which would end the step.
+- Any other words start or steer a request as always.
 
 ### Fixtures
 
@@ -690,7 +720,9 @@ the latest `check_target`.
 - `check_target` has no `x` and `y` for `type` and `key`. Read the control that has the keyboard focus.
 - `role` is the control's fixed role, such as `AXButton` or `button`. Never send a description that a web page can write,
   such as `AXRoleDescription`.
-- A control that was found without `secure` counts as secure.
+- A control that was found without `secure` counts as secure, except a row, a tab, a cell or an icon of the Dock. Such a one
+  cannot hide what is typed. If it has no name either, every step on it asks.
+- A click on the Dock beside its icons does nothing, so it ends as `stale` with `target_changed`.
 - Show every entry of `details` in an approval. If anything it was based on changes while it is showing, send
   `target_checked` again, with the number of the latest look, and the core replaces it.
 - `context` may hold 200 entries, and together with `value` 200,000 characters. With more, a consequential action is
@@ -714,7 +746,7 @@ These are starting points to adjust in testing. Named ones are sent to the core 
 | Wait before an edit that came from unfinished speech | `edit_wait_ms` | 400 |
 | Close a request that gets no answer | `request_wait_ms` | 10000 |
 | Close a request when the server goes silent | `request_idle_ms` | 60000 |
-| Approval | | The button only, not voice |
+| Approval | | Only from the app: its button, a typed yes, or a yes that the recogniser on the computer itself heard from the microphone after the card could be read. Never from the server |
 | Send the screen: `request`, or `live` for the live view | `view` | `request` in the core. The app gives `live` after the setup of a new installation |
 | The most pictures a second in the live view, 1 to 30 | `live_rate` | 10 |
 | Stop the live view when the server confirms no picture, at least 10000 | `live_wait_ms` | 15000 |

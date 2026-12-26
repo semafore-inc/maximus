@@ -5,7 +5,10 @@ use serde_json::{Value, json};
 use super::asks::Source;
 use super::events::short_hash;
 use super::{Core, Ending, MAX_UNSENT, Pointer, Stage, TaskState};
+use crate::action::{Action, Kind};
 use crate::effect::{self, BarState};
+use crate::observed::Observed;
+use crate::{controls, safety};
 
 /// Shown when no more actions can be accepted. Names are never forgotten, so only a new core helps.
 const RESTART: &str = "Restart Maximus to carry on";
@@ -18,13 +21,28 @@ const UNREACHABLE: &str = "Maximus cannot reach its server";
 const UNREACHABLE_ASK_AGAIN: &str = "Maximus cannot reach its server. Please ask again";
 
 /// What is known about the end of an action, besides how it ended.
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Known {
     /// The last picture before it ended, if the app said which one. Only a later one can show what the action did. Without
     /// it, that is one after the newest.
     pub frame: Option<u64>,
-    /// The real control, if it was another one than the server meant.
+    /// The control that was really there.
     pub target: Option<Value>,
+    /// It types or presses a key, and no text field had the keyboard.
+    pub no_field: bool,
+}
+
+impl Known {
+    /// For a step whose control was read and is not off limits.
+    pub(super) fn of(action: &Action, seen: &Observed) -> Self {
+        let types = matches!(action.kind, Kind::Type { .. } | Kind::Key { .. });
+        let is_on_a_control = types || matches!(action.kind, Kind::Click { .. } | Kind::Drag { .. });
+        Self {
+            frame: None,
+            target: (is_on_a_control && seen.at.found).then(|| controls::named(&seen.at)),
+            no_field: types && !safety::takes_text(&seen.at),
+        }
+    }
 }
 
 impl Ending {
@@ -74,6 +92,9 @@ impl Core {
             }
             if let Some(target) = &known.target {
                 fields.insert("target".to_owned(), target.clone());
+            }
+            if known.no_field {
+                fields.insert("no_field".to_owned(), json!(true));
             }
         }
         self.send("maximus.result", payload);

@@ -61,7 +61,10 @@ impl Core {
             "resume" => self.resume(),
             "approval" => self.answer(event),
             "connection" => self.connection(event),
-            "speech" => self.speech(event.get("state").and_then(Value::as_str).unwrap_or_default()),
+            "speech" => {
+                let is_cut = event.get("cut").is_some_and(|cut| !matches!(cut, Value::Null | Value::Bool(false)));
+                self.speech(event.get("state").and_then(Value::as_str).unwrap_or_default(), is_cut);
+            }
             "task" => self.task_message(message),
             "action" => self.action_message(message),
             "say" => self.say_message(message),
@@ -277,7 +280,8 @@ impl Core {
         self.looked_again = Some(std::collections::BTreeMap::new());
     }
 
-    fn speech(&mut self, state: &str) {
+    /// `is_cut` says that nobody heard how the sentence ended, so it may have been a "don't".
+    fn speech(&mut self, state: &str, is_cut: bool) {
         match state {
             "started" => {
                 self.before_asking(false);
@@ -288,6 +292,9 @@ impl Core {
             }
             // `partial` says nothing new: the speech either started before, or it is over.
             "ended" => {
+                if is_cut && self.asks.is_speaking() {
+                    self.cut_off = Some(self.asks.newest());
+                }
                 self.asks.stop_speaking(self.now);
                 self.drop_settled("task_finished");
             }

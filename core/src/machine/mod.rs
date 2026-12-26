@@ -19,6 +19,7 @@ use serde_json::Value;
 use self::asks::Asks;
 use self::live::Live;
 use self::names::Names;
+use self::report::Known;
 use crate::action::Action;
 use crate::approval::Approval;
 use crate::effect::{self, BarState, Pictures, View};
@@ -116,6 +117,8 @@ struct Running {
     outdated: bool,
     /// Set for a consequential action, to warn before it is tried a second time.
     likeness: Option<String>,
+    /// What it was really carried out on.
+    known: Known,
 }
 
 /// The whole state. It lives for as long as the app runs. It has no `Debug`, so nothing in it can end up in a log.
@@ -157,6 +160,8 @@ pub struct Core {
     uncertain: VecDeque<String>,
     /// What the approvals showed that got a no, and the newest request at that time. The same is not asked about again.
     denied: VecDeque<(u64, String)>,
+    /// The newest request when speech broke off. No message goes out without a question for it or an earlier one.
+    cut_off: Option<u64>,
 
     /// The request was lost with the connection, and the person has to repeat it.
     ask_again: bool,
@@ -227,6 +232,7 @@ impl Core {
             checks: 0,
             uncertain: VecDeque::new(),
             denied: VecDeque::new(),
+            cut_off: None,
             ask_again: false,
             said: None,
             went_out: Vec::new(),

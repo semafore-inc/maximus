@@ -277,3 +277,47 @@ fn a_caption_asks() {
     assert_eq!(click("Type a message"), "run");
     assert_eq!(click("Add a caption"), "ask");
 }
+
+#[test]
+fn a_message_asks_after_words_that_broke_off() {
+    let press = json!({"kind":"key","keys":["return"]});
+    let speak = |app: &mut App, end: Value| {
+        app.send(json!({"event":"speech","state":"started"}));
+        app.send(merged(json!({"event":"speech","state":"ended"}), &end));
+    };
+    for (end, expected) in [
+        (json!({}), "run"),
+        (json!({"cut":false}), "run"),
+        (json!({"cut":null}), "run"),
+        (json!({"cut":true}), "ask"),
+        (json!({"cut":"yes"}), "ask"),
+    ] {
+        let mut app = wanted("send mom hi");
+        speak(&mut app, end.clone());
+        let step = merged(merged(requested(), &press), &json!({"ask":1}));
+        app.act("a", step.clone());
+        let effects = app.seen("a", "", field());
+        assert_eq!(outcome(&effects), expected, "{end}");
+        if expected == "ask" {
+            let card = find(&effects, "approval_show").unwrap().clone();
+            assert_eq!(card["not_as_requested"], "unfinished");
+            app.answer(&card, true);
+            assert_eq!(outcome(&app.seen("a", "", field())), "run");
+        }
+    }
+    // A step that waits for the end of the words is held as well.
+    let mut app = wanted("send mom hi");
+    app.act("a", merged(requested(), &press));
+    app.send(json!({"event":"speech","state":"started"}));
+    assert_eq!(outcome(&app.seen("a", "", field())), "other");
+    app.send(json!({"event":"speech","state":"ended","cut":true}));
+    assert_eq!(outcome(&app.seen("a", "", field())), "ask");
+    // What the person asks for afterwards is a request of its own.
+    let mut app = wanted("send mom hi");
+    speak(&mut app, json!({"cut":true}));
+    app.typed("send mom hi");
+    let newest = app.ask;
+    app.task(1, 1, "working");
+    app.act("a", merged(merged(requested(), &press), &json!({"ask":newest})));
+    assert_eq!(outcome(&app.seen("a", "", field())), "run");
+}
