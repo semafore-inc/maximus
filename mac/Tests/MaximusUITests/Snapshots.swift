@@ -123,6 +123,9 @@ import SwiftUI
         let ownApps = Self.ownApps.map { name, app in
             (name, draw(SettingsView(model: Self.pretendServer(ownApp: app, state: .resting).model), NSSize(width: 560, height: 1750), dark))
         }
+        let hearing = Self.hearing.map { name, state in
+            (name, draw(SettingsView(model: Self.pretendServer(hearing: FakeHearingFiles(state)).model), NSSize(width: 560, height: 1650), dark))
+        }
         let reminder = [("bar-key-runs-out", bar(Self.pretendServer(ownApp: .pretend(endsIn: 4)).model, dark))]
         let gaps: [(String, Missing)] = [
             ("paused", .paused),
@@ -137,7 +140,7 @@ import SwiftUI
         ]
         let overlay = [("drawings", draw(
             OverlayView(session: Self.model(in: "drawings") { $0.drawings.count == 4 }.session).background(Color(nsColor: .windowBackgroundColor)), NSSize(width: 980, height: 600), dark))]
-        return (bars + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + reminder + missing + listening + overlay).compactMap { name, image in image.map { (name, $0) } }
+        return (bars + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + hearing + reminder + missing + listening + overlay).compactMap { name, image in image.map { (name, $0) } }
     }
 
     static var accounts: [(name: String, account: Account, state: LinkState)] {
@@ -153,6 +156,11 @@ import SwiftUI
             ("settings-hosted-daily-limit", .pretend(.signedIn, devices: devices), .refused(ServiceProblem.dailyLimit.words)),
         ]
     }
+
+    static let hearing: [(name: String, state: HearingFilesState)] = [
+        ("settings-speech-missing", .missing(left: 707_000_000, of: 707_000_000)), ("settings-speech-loading", .loading(done: 210_000_000, of: 707_000_000)),
+        ("settings-speech-ready", .ready), ("settings-speech-offline", .failed(.offline, left: 300_000_000)),
+    ]
 
     static var ownApps: [(name: String, app: OwnApp)] {
         let forgotten = OwnApp.pretend(endsIn: 20)
@@ -237,7 +245,7 @@ import SwiftUI
     }
 
     /// Looks as if it was connected to a server. The link in it reaches nothing.
-    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, ownApp: OwnApp? = nil, state: LinkState = .connected, isLive: Bool = false,
+    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, ownApp: OwnApp? = nil, hearing: (any HearingFilesLoading)? = nil, state: LinkState = .connected, isLive: Bool = false,
         destination: Destination = .server(address: "maximus.example.com"), canConnect: Bool = true, refused: [Permission] = []
     ) -> (model: AppModel, link: NoLink, clock: ManualClock) {
         let clock = ManualClock(), link = NoLink()
@@ -246,7 +254,7 @@ import SwiftUI
         settings.textSize = size
         (settings.finishedSetup, settings.askedLiveScreen, settings.liveScreen) = (true, true, isLive)
         let model = AppModel(
-            store: MemorySettings(settings), permissions: FakePermissions(.all(but: refused)), clock: clock, canConnect: canConnect, account: account, ownApp: ownApp
+            store: MemorySettings(settings), permissions: FakePermissions(.all(but: refused)), clock: clock, canConnect: canConnect, account: account, ownApp: ownApp, hearing: hearing
         ) { wish in
             let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
             return LiveComputer(

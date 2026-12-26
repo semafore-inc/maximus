@@ -247,9 +247,17 @@ has the rules, and the core keeps them. This is what the app adds:
 - **With the card's buttons, or by typing "yes" or "no" in the bar.** Only a sentence that is nothing but a yes counts as one: "yes, but change the
   time" is a new request. "No", "stop", "don't" and "wait" anywhere in a sentence say no, and what else it says goes out as a request.
 - **Only for the card that you could read.** If it changes, or if you began to type before it was there, press Return again.
-- **By voice, not yet.** Everything for it is there, except the program on this Mac that recognises the words. The words that the server recognises never
-  count, because it could then agree to its own steps.
+- **By voice**, in English, once [the download for speech](#the-download-for-speech) is there and the microphone is on. Say "yes" or "no" when you
+  have read the card. The words are recognised on this Mac. Those that the server recognises never count, because it could then agree to its own steps.
+  Any voice counts, also one from a video. A program on this Mac does this while the microphone is on, and takes about 420 MB of memory.
 - **While the screen is paused**, nothing that you say or ask for is sent. The bar says so, and its button ends the pause.
+
+### The download for speech
+
+- **A press starts it.** Setup offers it at the page about the microphone, once that is allowed, and says how large it is and where it comes from.
+  "Later" loads nothing. The same button is in Settings, under Speech on this Mac. Typing works without it.
+- **It belongs to the app**, not to a window: it goes on when setup is closed. After a break, "Go on" loads only what is left.
+- A Mac that cannot use it is offered nothing.
 
 ### What goes where
 

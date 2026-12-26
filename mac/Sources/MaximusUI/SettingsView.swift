@@ -48,6 +48,7 @@ public struct SettingsView: View {
                 Text("Model speed, keep focus and custom instructions are only saved for now. The server does not take them yet.")
                     .font(.callout).foregroundStyle(.secondary)
             }
+            HearingSection(files: model.hearing)
             Section("Privacy") {
                 Toggle("Listen while Maximus is open", isOn: Binding(get: { model.settings.microphoneOn }, set: { model.chooseMicrophone($0) }))
                 Text("The bar shows that the microphone is on, and one press there turns it off. It pauses at password fields and while the Mac is locked or asleep.")

@@ -204,6 +204,30 @@ enum ServerChoice: String, CaseIterable, Identifiable {
         return gone
     }
 
+    // MARK: Speech
+
+    /// What to say about the download that speech needs. First comes the microphone: whoever does not allow it has no use for
+    /// this. But what already loads can always be paused.
+    var hearing: HearingWords? {
+        guard let state = host.hearing?.state else { return nil }
+        switch state {
+        case .loading, .checking: return HearingWords(state)
+        case .impossible, .missing, .ready, .failed: return states[.microphone] == .allowed ? HearingWords(state) : nil
+        }
+    }
+
+    /// Later. It loads nothing, and the offer stays here and in Settings.
+    func leaveHearing() { goOn() }
+
+    /// Whether the first request can be spoken. Without a download to offer, the server listens, if it can.
+    var canSpeak: Bool {
+        guard states[.microphone] == .allowed, host.settings.microphoneOn else { return false }
+        switch host.hearing?.state {
+        case nil, .impossible, .ready: return true
+        case .missing, .loading, .checking, .failed: return false
+        }
+    }
+
     // MARK: The server
 
     private func readServer() {

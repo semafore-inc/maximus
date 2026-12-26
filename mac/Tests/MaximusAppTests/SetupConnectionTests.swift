@@ -24,7 +24,7 @@ import Testing
         ) { _ in LiveComputer(session: demo.session, tryOut: nil, start: {}, end: {}) }
         (self.demo, self.model) = (demo, model)
         connection = SetupConnection(
-            model: model, updates: Updates(bundle: Bundle(for: ManualClock.self), clock: clock) { model.doing }, showSettings: {})
+            model: model, updates: Updates(bundle: Bundle(for: ManualClock.self), clock: clock, giveSignIns: {}) { model.doing }, showSettings: {})
     }
 
     /// It is on all day. An update would otherwise never come.
@@ -37,6 +37,18 @@ import Testing
         #expect(demo.server.isPlaying && model.doing == .working)
         model.press(.stop)
         #expect(model.doing == .nothing)
+    }
+
+    /// One download for setup and Settings, or it would load twice.
+    @Test func setupAndSettingsShareTheDownload() {
+        #expect(connection.hearing == nil)
+        let files = FakeHearingFiles(.ready)
+        let model = AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, hearing: files) { [demo] _ in
+            LiveComputer(session: demo.session, tryOut: nil, start: {}, end: {})
+        }
+        let connection = SetupConnection(
+            model: model, updates: Updates(bundle: Bundle(for: ManualClock.self), clock: clock, giveSignIns: {}) { model.doing }, showSettings: {})
+        #expect(connection.hearing === files && model.hearing === files)
     }
 
     @Test func aHiddenAppReachesTheSettings() {

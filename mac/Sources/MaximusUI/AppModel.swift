@@ -83,6 +83,8 @@ public struct LiveWish: Sendable {
     @ObservationIgnored public let account: Account?
     /// The person's own app at Semafore, for them alone. Nothing if this build cannot connect to it.
     @ObservationIgnored public let ownApp: OwnApp?
+    /// What speech needs on this Mac, for setup and Settings together. Nothing if this build cannot load it.
+    @ObservationIgnored public let hearing: (any HearingFilesLoading)?
     /// What is wrong with the address or the token.
     public private(set) var serverProblem: String?
     /// Every new session has to know these three before it connects.
@@ -97,7 +99,8 @@ public struct LiveWish: Sendable {
     ///   - waitsForBar: no picture is sent before a bar is there to say so. Only without one does a test turn this off.
     public init(
         store: any SettingsStoring, permissions: any PermissionAsking, clock: any SessionClock, canConnect: Bool = false,
-        tokens: any TokenStoring = MemoryTokens(), account: Account? = nil, ownApp: OwnApp? = nil, isAway: Bool = false, waitsForBar: Bool = true,
+        tokens: any TokenStoring = MemoryTokens(), account: Account? = nil, ownApp: OwnApp? = nil,
+        hearing: (any HearingFilesLoading)? = nil, isAway: Bool = false, waitsForBar: Bool = true,
         makeLive: @escaping (LiveWish) -> LiveComputer
     ) {
         let settings = store.load()
@@ -112,6 +115,7 @@ public struct LiveWish: Sendable {
         self.tokens = tokens
         self.account = account
         self.ownApp = ownApp
+        self.hearing = hearing
         self.makeLive = makeLive
         self.settings = settings
         self.isAway = isAway
