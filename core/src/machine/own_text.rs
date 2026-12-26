@@ -23,8 +23,9 @@ enum Trace {
     Runs { runs: BTreeSet<Hash>, starts: [Hash; 2] },
     /// One of a word or two, or of signs only. So many words or characters at an end of what is shown have to be it.
     Short { words: usize, characters: usize, all: Hash },
-    /// It was typed letter by letter, so there is no whole text to look for.
-    Letters,
+    /// It was typed letter by letter, so there is no whole text to look for, but its field holds something then. Nothing
+    /// for a field without a name, because that is not told from other text.
+    Letters { field: Option<Hash> },
 }
 
 struct Typed {
@@ -86,7 +87,7 @@ impl Trace {
         Some(Self::Runs { runs: own.windows(RUN).map(hash).collect(), starts: [first(1), first(2)] })
     }
 
-    fn is_in(&self, shown: &str) -> bool {
+    fn is_in(&self, name: &str, shown: &str) -> bool {
         let there = words(&plain(shown));
         match self {
             Self::Runs { runs, starts } => {
@@ -97,7 +98,9 @@ impl Trace {
                 ends(&signs(shown), *characters).any(|end| hash_of_signs(end) == *all)
             }
             Self::Short { words, all, .. } => ends(&there, *words).any(|end| hash(end) == *all),
-            Self::Letters => false,
+            Self::Letters { field } => {
+                !shown.trim().is_empty() && field.is_none_or(|field| short_hash(&plain(name)) == field)
+            }
         }
     }
 }
@@ -118,11 +121,16 @@ impl OwnText {
 
     /// A key put a letter into a field.
     pub(super) fn add_letter(&mut self, seen: &Observed) {
-        let (here, title) = (app(&seen.at), window(seen));
-        let is_known =
-            |typed: &Typed| matches!(typed.trace, Trace::Letters) && typed.app == here && typed.window == title;
+        let (here, title, label) = (app(&seen.at), window(seen), seen.at.label.trim());
+        // A field that is called like what it holds has no name of its own.
+        let has_a_name = !label.is_empty() && seen.value.as_deref().is_none_or(|value| value.trim() != label);
+        let field = has_a_name.then(|| short_hash(&plain(&seen.at.label)));
+        let is_known = |typed: &Typed| {
+            let is_same_field = matches!(typed.trace, Trace::Letters { field: known } if known == field);
+            is_same_field && typed.app == here && typed.window == title
+        };
         if !self.typed.iter().any(is_known) {
-            self.add(Trace::Letters, seen);
+            self.add(Trace::Letters { field }, seen);
         }
     }
 
@@ -134,12 +142,17 @@ impl OwnText {
     /// Some of it stands in this window, or may do so, because the window was not read.
     pub(super) fn may_wait_in(&self, seen: &Observed) -> bool {
         let (here, title) = (app(&seen.at), window(seen));
-        let listed = || seen.context.iter().chain(&seen.around).flatten().map(|(_, value)| value).chain(&seen.value);
+        let own = seen.value.iter().map(|value| (seen.at.label.as_str(), value.as_str()));
+        let rows =
+            seen.context.iter().chain(&seen.around).flatten().map(|(name, value)| (name.as_str(), value.as_str()));
+        let listed: Vec<(&str, &str)> = rows.chain(own).collect();
         let was_read = !seen.incomplete && seen.context.as_ref().is_some_and(|context| !context.is_empty());
         self.typed.iter().filter(|typed| typed.app == here).any(|typed| {
             let may_be_here = typed.window.is_none() || title.is_none() || typed.window == title;
-            let is_unknown = !was_read || matches!(typed.trace, Trace::Letters);
-            (may_be_here && is_unknown) || listed().any(|shown| typed.trace.is_in(shown))
+            // Letters can be anything, so only those of this window count.
+            let may_be_it = may_be_here || !matches!(typed.trace, Trace::Letters { .. });
+            (may_be_here && !was_read)
+                || (may_be_it && listed.iter().any(|(name, shown)| typed.trace.is_in(name, shown)))
         })
     }
 }

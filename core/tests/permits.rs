@@ -581,3 +581,15 @@ fn a_card_that_was_only_refreshed_is_no_no() {
     let there = merged(merged(chat(), &json!({"value":"Hello"})), &hello);
     assert_eq!(step(&mut app, "a", judged("", hello), there), "run");
 }
+
+/// The text in the field changed while the card was there. The person never said yes to the first one.
+#[test]
+fn a_card_for_another_text_in_the_same_chat_counts_as_a_no() {
+    let (mut app, _) = shows_a_card(chat());
+    let bye = json!({"value":"Bye","fields":[{"name":"Nachricht","value":"Bye"}]});
+    let card = common::find(&looks_again(&mut app, &merged(chat(), &bye)), "approval_show").unwrap().clone();
+    app.answer(&card, true);
+    assert_eq!(outcome(&app.seen("card", "", merged(chat(), &bye))), "run");
+    app.done("card");
+    assert_eq!(step(&mut app, "a", judged("", json!({})), chat()), "ask");
+}

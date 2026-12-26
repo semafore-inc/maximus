@@ -40,18 +40,25 @@ import SwiftUI
 
     private func drawings(_ dark: Bool) -> [(name: String, image: NSImage)] {
         let bars = Self.moments.map { ("bar-\($0.state)", bar(Self.model(at: $0.state, in: $0.chapter), dark)) }
-        let partly = Approval(
-            id: "a", digest: "d", summary: "Click “Send” in Mail?",
-            details: [
-                Detail("App", "Mail"), Detail("Control", "Send"),
-                .notShown(53_000, of: 173_000, code: String(repeating: "0a1b2c3d", count: 8)), Detail("Subject", "Spring"),
-            ])
-        let long = Approval(
-            id: "a", digest: "d", summary: "Type into “Message” in Mail?",
-            details: [
-                Detail("App", "Mail"), Detail("Control", "Message"),
-                Detail("Text", String(repeating: "Hello everyone,\nthe garden party is on Saturday at three. Please bring a chair.\n", count: 60)),
-            ])
+        let chat = [
+            Detail("App", "WhatsApp"), Detail("Control", "Send"), Detail("Type a message to Mom", "Hi"),
+            Detail("Text", String(repeating: "The garden party is on Saturday at three.\nPlease bring a chair.\n", count: 60)),
+        ]
+        func question(_ sentence: String, _ lines: [Detail], _ details: [Detail]) -> Approval {
+            Approval(id: "a", digest: "d", summary: sentence, lines: lines, details: details)
+        }
+        let cut = Detail.notShown(53_000, of: 173_000, code: String(repeating: "0a1b2c3d", count: 8))
+        let long = "Send “Hello everyone, the garden party is on Saturday at three. Pl…” (1240 characters) to Mom in WhatsApp?"
+        let questions = [
+            ("short", question("Send “Hi” to Mom in WhatsApp?", [], chat), false),
+            ("details", question("Send “Hi” to Mom in WhatsApp?", [], chat), true),
+            ("file", question("Send “Hi” to Mom in WhatsApp?", [Detail("With it", "garden.pdf")], chat), false),
+            ("long", question(long, [], chat), false),
+            ("pay", question("Click “Place your order” in Safari?", [Detail("Total", "$12.99"), Detail("Window", "Garden shop")], chat), false),
+            ("not-read", question("Send in Mail?", [Detail("Not read", "A part of this window. Look at it first"), Detail("Not certain", "Whom it goes to. Look at the window first")], [cut]), false),
+        ].map { name, asked, isOpen in
+            ("approval-\(name)", draw(ApprovalCard(approval: asked, showsDetails: isOpen) { _ in }.frame(width: 420).background(Look.card), nil, dark))
+        }
         let (talkative, server, _) = Self.pretendServer()
         talkative.session.submit("Tell me about gardens")
         let task: [String: JSONValue] = ["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1]
@@ -63,8 +70,6 @@ import SwiftUI
         stopped.session.setMicrophone(on: true)
         stopped.session.stop()
         let extra = [
-            ("approval-cut-short", draw(ApprovalCard(approval: partly) { _ in }.frame(width: 420).background(Look.card), nil, dark)),
-            ("approval-in-parts", draw(ApprovalCard(approval: long) { _ in }.frame(width: 420).background(Look.card), nil, dark)),
             ("bar-stopped-microphone-on", bar(stopped, dark)),
             ("bar-long-answer", bar(talkative, dark)),
         ]
@@ -137,7 +142,7 @@ import SwiftUI
         ]
         let overlay = [("drawings", draw(
             OverlayView(session: Self.model(in: "drawings") { $0.drawings.count == 4 }.session).background(Color(nsColor: .windowBackgroundColor)), NSSize(width: 980, height: 600), dark))]
-        return (bars + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + reminder + missing + listening + overlay).compactMap { name, image in image.map { (name, $0) } }
+        return (bars + questions + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + reminder + missing + listening + overlay).compactMap { name, image in image.map { (name, $0) } }
     }
 
     static var accounts: [(name: String, account: Account, state: LinkState)] {

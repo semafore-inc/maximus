@@ -138,9 +138,11 @@ pub(crate) fn may_be_sent_later(seen: &Observed) -> bool {
 }
 
 /// The step may send what was typed, unlike one that types more or deletes something.
-pub(crate) fn may_send(action: &Action) -> bool {
+pub(crate) fn may_send(action: &Action, place: &Place) -> bool {
     match &action.kind {
         Kind::Click { .. } => true,
+        Kind::Type { .. } if keeps_line_breaks(place) => false,
+        Kind::Key { chord } if chord.is(&[], "return") => !keeps_line_breaks(place),
         Kind::Key { chord } => chord.key == "return" || chord.is(&[], "space"),
         Kind::Type { text, .. } => text.ends_with(text::is_line_break),
         _ => false,

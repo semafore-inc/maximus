@@ -50,6 +50,8 @@ pub struct Observed {
     pub raw_context: Value,
     /// There was more to show than anyone could review.
     pub too_much_context: bool,
+    /// The same without the running words of the window.
+    too_much_to_review: bool,
     /// The app could not read the window to its end.
     pub incomplete: bool,
     /// What is right around the control. `None` if that part was not read to its end. It helps to find text that waits there
@@ -70,7 +72,7 @@ pub struct Observed {
 const MAX_ELEMENT: usize = 64;
 const MAX_NAMES: usize = 50;
 const MAX_CONTEXT_ENTRIES: usize = 200;
-const MAX_CONTEXT_CHARS: usize = 200_000;
+pub(crate) const MAX_CONTEXT_CHARS: usize = 200_000;
 
 /// All of the context, or nothing. A list that is only partly readable must not look complete.
 fn details(event: &Value, name: &str) -> Option<Vec<(String, String)>> {
@@ -81,6 +83,12 @@ fn details(event: &Value, name: &str) -> Option<Vec<(String, String)>> {
 /// All of the names, or nothing.
 fn names(event: &Value, list: &str) -> Option<Vec<String>> {
     event.get(list)?.as_array()?.iter().map(|name| name.as_str().map(str::to_owned)).collect()
+}
+
+/// Where all words of the window that are in no field stand, such as the history of a chat. The app sends them as one entry
+/// after the fields. A field without a name is called the same, but comes before it.
+pub(crate) fn running_words(context: &[(String, String)]) -> Option<usize> {
+    context.iter().rposition(|(name, _)| name == "Text")
 }
 
 fn is_too_much(context: &[(String, String)], value: &str) -> bool {
@@ -146,12 +154,18 @@ impl Observed {
     /// Reads a `target_checked` event. Whatever is missing stays unknown, and unknown is never treated as safe.
     pub(crate) fn parse(event: &Value) -> Self {
         let (context, value) = (details(event, "context"), string(event, "value"));
+        let (listed, held) = (context.as_deref().unwrap_or_default(), value.as_deref().unwrap_or_default());
+        let mut fields = listed.to_vec();
+        if let Some(at) = running_words(listed) {
+            fields.remove(at);
+        }
         Self {
             at: Place::parse(event),
             to: event.get("to").filter(|v| v.is_object()).map(Place::parse),
             window: string(event, "window"),
             browser_ui: event.get("browser_ui") == Some(&Value::Bool(true)),
-            too_much_context: is_too_much(context.as_deref().unwrap_or_default(), value.as_deref().unwrap_or_default()),
+            too_much_context: is_too_much(listed, held),
+            too_much_to_review: is_too_much(&fields, held),
             value,
             context,
             raw_context: event.get("context").cloned().unwrap_or_default(),
@@ -171,8 +185,13 @@ impl Observed {
         self.front.is_some() && !is_front(pictured) && self.at.bundle.as_deref().is_some_and(is_front)
     }
 
-    /// Everything an approval depends on. If any of it changes, the approval no longer fits. The app in front is left out,
-    /// because a click on the approval may change it, and so is what is around the control, because it is not shown.
+    /// The control itself, and where a drag ends.
+    pub(crate) fn controls(&self) -> Value {
+        json!([self.at.to_json(), self.to.as_ref().map(Place::to_json), self.browser_ui])
+    }
+
+    /// All that was read, for a step of which nobody knows what it is about. The app in front is left out,
+    /// because a click on the approval may change it. What is around the control counts by what the card says of it.
     pub(crate) fn to_json(&self) -> Value {
         json!({
             "at": self.at.to_json(),
@@ -200,6 +219,6 @@ impl Observed {
         if !is_known(&self.at) || (is_drag && !self.to.as_ref().is_some_and(|to| to.found && is_known(to))) {
             return Some("element_unknown");
         }
-        self.too_much_context.then_some("too_much_to_review")
+        self.too_much_to_review.then_some("too_much_to_review")
     }
 }

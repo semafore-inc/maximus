@@ -290,9 +290,12 @@ has the rules, and the core keeps them. This is what the app adds:
 - **A server cannot keep Stop waiting.** Messages of more than 256 KB end the connection. The rest is read away from the main thread, at most
   200 messages and 1 MB a second. If far more keeps coming, the connection ends. A message with more than 1000 values is left out, and so is a text that no person
   writes and that takes seconds to show, such as a letter with thousands of marks. Only the newest 64 drawings stay, with up to 200 characters each.
-- **Long texts come in parts.** Laying out a long text at once takes up to several seconds, and Stop would wait for that. So the card that asks
-  for your yes and long answers show one part at a time. The arrows or Command and `[` or `]` turn to another part, and Command and Down
-  goes to the end, unless you are writing in the field. You can read all of it, and "Yes" only works once the end of the last part was in view. Each step takes the main
+- **A question is one sentence.** For example: Send “Hi” to Mom in WhatsApp? Below it are at most three short lines, such as a file that goes
+  out as well, the total, or what could not be read. Yes works as soon as you can see the card. In the bar, Return is yes and Escape is no.
+  "Details" or Command and I opens everything that Maximus read of the window. You never need it for an answer.
+- **Long texts come in parts.** Laying out a long text at once takes up to several seconds, and Stop would wait for that. So the details of a
+  question and long answers show one part at a time. The arrows or Command and `[` or `]` turn to another part, unless you are writing in the
+  field. Each step takes the main
   thread less than 50 ms, also with 20,000 characters of the worst kinds, such as mixed directions or nothing but line breaks. One case can
   take a little longer, once after each start: a text of hundreds of rare signs from many scripts, whose fonts macOS has to load first.
 
@@ -474,16 +477,16 @@ without a mouse.
   request may have been done already. If the server cannot tell whether a step worked, it says so, and the bar goes back to "Ready".
 - The bar moves off the place that Maximus is about to press, and comes back after the work. It does not know where a control is that Maximus only types
   into, so it can still cover that one from your sight. The keys reach the control all the same.
-- An approval lists the window's selected rows, fields, choices and all its text, as far as the app tells macOS about them. It says that it
-  can miss others: a colour or a picture without a name, for example, is not noticed. A text that is too long for the card is cut, and the card says at the top how much is missing. It also gets a code made
+- The details of a question list the window's selected rows, fields, choices and all its text, as far as the app tells macOS about them. It says that it
+  can miss others: a colour or a picture without a name, for example, is not noticed. A text that is too long is cut. The card then says that a part was not read, and the details say how much. They also get a code made
   from the whole text, so any change asks again.
-- If a window cannot be read to its end, Maximus asks nothing: a step that needs a yes is left to you, and the bar says why. That happens when
+- If a window cannot be read to its end, the card says "Not read", and you can still say yes or no. That happens when
   an app does not answer, when reading takes longer than two seconds, as on a very large page, and while a password is being typed.
-- For a drag, only the window where it starts is read. Of the place where it ends, the card shows the control and the app.
+- For a drag, only the window where it starts is read. Of the place where it ends, the details show the control and the app.
 - A control without a window, such as an icon in the Dock or on the desktop, still asks. The card then says that what it would affect could
-  not be read. For a menu, the card shows the window that the app has in front, and says that the menu may be about something else.
-- An app can use the same button again for another item. The card therefore begins with the words of the row that a button is in, or of the
-  nearest group that has words. If neither is there, find the name further down on the card. A change of any word in the window asks again.
+  not be read. For a menu, the details show the window that the app has in front, and say that the menu may be about something else.
+- An app can use the same button again for another item. The card therefore says the words of the row that a button is in, or of the
+  nearest group that has words. If neither is there, it says the title of the window. A change of any word in the window asks again.
 - A tick box or radio button that does not tell its state is listed as "State not told". Look at it in the window yourself.
 - If a step changes after each of three yeses, it is left to you as well.
 - If a window changes at every look for ten looks in a row, such as a page with a running clock or an app that builds its controls anew all
