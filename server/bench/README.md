@@ -181,6 +181,47 @@ made-up model is always right, so every step that is missing or too many is the 
 does not say which part of a picture is new. With a clock and slow programs together, two of the tasks get a step too many:
 an effect that shows only after more than 3 seconds counts as none.
 
+### How long a person waits
+
+```bash
+.venv/bin/python -m bench.moments
+```
+
+It plays eight made-up requests through the real session, with short and long speech, corrections and one step or many, and
+stops a ninth one. Speech, programs, the connection and the model take times from a spread, not always the same one. The
+model is always right about the words and the picture it was given, so every detour is the server's. The clock jumps ahead:
+all of it takes about ten seconds, costs nothing, and gives the same numbers every time. It measures:
+
+| Name | From | To |
+|---|---|---|
+| Word to first step | the end of the last word that the first step needs | that step is done |
+| End of speech to first step | the end of the last word of all. Below 0, the step came before that | the same |
+| Screen to next step | the screen shows all of the step before, and the words were said | the next step is done |
+| End of speech to finished | the end of the last word of all | the server says that it is finished |
+| “Stop” to stopped | the end of the word “stop” | the device drops the steps that are left |
+
+All of these are on one clock, the one of the simulated computer, so nothing has to be aligned. Next to them stand the tries
+that went as asked, the steps that nobody wanted, the steps after “stop”, and the questions for each step. The last table
+says how sure each time is. The slow end (p95) cannot be bounded at all with fewer than 72 times, and 200 bound it only
+roughly. The middle needs far fewer.
+
+To compare two servers, keep the tries of the first one. The second one then meets the same speech, programs and connection:
+
+```bash
+.venv/bin/python -m bench.moments --out before.json
+.venv/bin/python -m bench.moments --against before.json
+```
+
+**What it cannot say.** The times of the recogniser and of a hosted model were measured, and those of the programs are
+assumed; [`conditions.py`](moments/conditions.py) says which is which. So it compares servers and conditions, and is no
+promise for a real computer. A real model is also wrong at times, and a real screen turns steps down because their place has
+changed. Neither happens here. How soon a word shows is an input here, not a result. With a recogniser that runs already, this
+measures it, from the first sound to the first text and from the last sound to the final text:
+
+```bash
+.venv/bin/python -m bench.speech ws://127.0.0.1:PORT --voices FOLDER
+```
+
 ## Quality first, behind a hosted service
 
 A GPU is only rented for a model that is good enough. That can be found out without one, through
