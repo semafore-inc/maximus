@@ -12,7 +12,14 @@ KEEP_NOTES = 20
 MAX_TEXT = 300
 
 
-def shorter(log: TaskLog, request: str, latest: Frame | None, prompt: str = ACTION_PROMPT) -> Conversation:
+def shorter(
+    log: TaskLog,
+    request: str,
+    latest: Frame | None,
+    prompt: str = ACTION_PROMPT,
+    *,
+    speaking: bool = False,
+) -> Conversation:
     """What happened, the request now, and the newest picture."""
     lines = ["What happened earlier, in short:"]
     entries = log.since(log.version - KEEP_ENTRIES)
@@ -20,7 +27,7 @@ def shorter(log: TaskLog, request: str, latest: Frame | None, prompt: str = ACTI
     kept = [e for e in log.since(0) if e.kind == "remembered" and e.version <= log.version - KEEP_ENTRIES]
     lines += [_line(entry) for entry in (*kept[-KEEP_NOTES:], *entries)]
     if request:
-        lines.append(f"The request now: {quoted(request)}")
+        lines.append(f"The request now ({'still speaking' if speaking else 'finished'}): {quoted(request)}")
     talk = Conversation().add("system", prompt)
     if latest is None:
         return talk.add("user", "\n".join(lines))

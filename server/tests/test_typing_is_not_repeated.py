@@ -246,3 +246,15 @@ def test_after_the_same_text_once_more_the_rest_of_the_answer_goes_out():
     answers = ['type field "M" "a"', 'type field "M" "a"\nclick 700 700 button "Picture"\ndone']
     s = play(scene, answers, then="done", first=0.05, seconds=6, obey=False)
     assert s.early == ["M", "Picture"]
+
+
+def test_the_end_of_a_text_is_not_typed_again_if_its_picture_got_lost():
+    """The newest picture shows half of the text for ever, although all of it was typed."""
+
+    async def scene(s):
+        await typing(s, words_after=0.0, words="I can't wait to see her", next_picture=None)
+
+    s = play(scene, [], then=by_the_picture, first=0.05, seconds=60, obey=False)
+    assert typed_by(s) == [TEXT]
+    assert s.states[-1][0] in ("done", "failed")
+    assert "please" in s.said[-1].lower()

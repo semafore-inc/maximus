@@ -163,6 +163,16 @@ def presses_again(a: Action, b: Action) -> bool:
     return len(keys) == len(buttons) == 1
 
 
+def ends_with(earlier: Action, action: Action) -> bool:
+    """Whether a text is the end of one that was typed into the same field.
+
+    A picture from the middle of the typing invites the model to complete it. If the last picture gets lost,
+    nothing newer ever comes.
+    """
+    both = earlier.kind == action.kind == "type" and earlier.target == action.target
+    return both and bool(action.text) and (earlier.text or "").endswith(action.text or "")
+
+
 def before_this(action: Action, earlier: Sequence[Action]) -> list[int]:
     """Where in ``earlier`` this step was done before, or where the last one of them pressed the same.
 

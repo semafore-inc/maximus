@@ -127,6 +127,7 @@ import SwiftUI
         let gaps: [(String, Missing)] = [
             ("server", .server), ("connection", .connection), ("screen", .permission(.screen, wasAllowed: false)),
             ("screen-older-copy", .permission(.screen, wasAllowed: true)), ("microphone", .permission(.microphone, wasAllowed: false)),
+            ("clicking", .permission(.accessibility, wasAllowed: false)),
         ]
         let missing = gaps.map { name, missing in ("bar-missing-\(name)", bar(Self.lacking(missing), dark)) }
         let listening = [

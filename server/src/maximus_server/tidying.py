@@ -79,7 +79,9 @@ class Tidier(Holder):
             self._briefing.note(f"{step.short} may have run. Do not repeat it before you have looked")
 
     def _shorter(self) -> Conversation:
-        return shorter(self.log, self._request(), self._picture_to_keep(), self._prompt)
+        return shorter(
+            self.log, self._request(), self._picture_to_keep(), self._prompt, speaking=self._speaking
+        )
 
     def _picture_to_keep(self) -> Frame | None:
         """The picture that a shorter conversation holds."""
