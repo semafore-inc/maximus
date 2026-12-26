@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 from stage import m, play
+from test_end_to_end import device, serve
 
 TYPE = 'type field "Message" "see you at six"\n'
 ENTER = "key enter\n"
@@ -131,3 +132,20 @@ def test_a_device_that_puts_it_off_again_and_again_does_not_keep_the_request_ope
     s = play(scene, [TYPE + ENTER], then=ENTER, obey=False, seconds=1)
     assert s.states[-1][0] in ("asking", "failed")
     assert len(s.model.asked) < 15
+
+
+def test_every_connection_is_told_that_the_server_knows_it():
+    """The core sends it only then. An older server could type the text once more."""
+    server, _ = serve()
+
+    async def scene(url):
+        async with device(url) as d:
+            first = (await d.until(m.READY))[0]
+        async with device(url, greet=False) as again:
+            again.send(m.HELLO_TRACK, resume=first["resume"])
+            return first, (await again.until(m.READY))[0]
+
+    with server as url:
+        first, second = asyncio.run(scene(url))
+    assert second["resumed"] is True
+    assert first["field_unknown"] is second["field_unknown"] is True

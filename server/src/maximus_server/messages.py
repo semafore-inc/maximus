@@ -301,11 +301,11 @@ def ready_message(
     """``maximus.ready``. ``voice`` says whether the server turns the microphone into words.
 
     ``live`` promises the rules of the live view, and ``rate`` is the most pictures a second to send there.
-    ``names`` asks for the names of the controls in a picture. ``hosted`` names the
-    service that gets the pictures.
+    ``names`` asks for the names of the controls in a picture. ``field_unknown`` says that the server knows it
+    in a result: the core sends it to no other. ``hosted`` names the service that gets the pictures.
     """
     known = {"v": VERSION, "epoch": epoch, "resume": resume, "resumed": resumed, "voice": voice}
-    ready = {**known, "live": True, "rate": rate, "names": True}
+    ready = {**known, "live": True, "rate": rate, "names": True, "field_unknown": True}
     return ready if hosted is None else {**ready, "hosted": hosted}
 
 
