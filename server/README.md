@@ -167,7 +167,7 @@ Messages between the server and the device follow the [contract](../contract/REA
   requests too.
 - **The model hears what is really there.** If a name or a place did not fit, it hears the real name of the control, as
   quoted text and at most 80 characters of it. It also hears if a step ran but hit something else, or if a text had no
-  field to go to.
+  field to go to. As long as the screen is unchanged there, no other name for that place goes out, except the real one.
 - **A step that led nowhere twice at the same place is not sent a third time.** The model has to choose another way, unless
   another step opened something in between or the person has spoken since.
 - **A click that changed nothing may aim anew.** If no picture shows a change 3 seconds after it, the same control may

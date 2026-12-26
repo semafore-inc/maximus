@@ -12,11 +12,12 @@ from dataclasses import replace
 from types import MappingProxyType
 
 from . import messages as m
+from .changes import has_changed
 from .runtime import Publish
 from .speed import Timed
 from .state import Turn
 from .tasks import Step, could_not, describe, is_again, moves_on, told
-from .trying import TRIES, how_far, is_worn_out, what_failed
+from .trying import TRIES, how_far, is_something_else, is_still_there, is_worn_out, what_failed
 
 log = logging.getLogger("maximus.steps")
 
@@ -86,21 +87,36 @@ class Stuck(Timed):
             self._is_stuck("turned_down", step.action)
 
     def _leads_nowhere(self, action: m.Action, turn: Turn) -> bool:
-        """Has the model choose another way instead of a step that led nowhere twice at the same place."""
+        """Has the model choose another way instead of a step that is known to lead nowhere."""
         since = max(self._asked_at, self._began[1])
-        if self.task is None or action.draws or moves_on(action):
+        if self.task is None or action.draws:
             return False
-        if not is_worn_out(action, self._mine(), since):
+        other = self._what_is_there(action, since)
+        if other is not None:
+            why = f", because {is_still_there(other)} another way: the right place, "
+        elif not moves_on(action) and is_worn_out(action, self._mine(), since):
+            why = f" led nowhere {TRIES} times, so it is not tried again. Choose another way: "
+        else:
             return False
         turn.ended, self._go_on = "look", True  # what follows counts on this step
         self._briefing.note(
-            f"not sent: {describe(action)} led nowhere {TRIES} times, so it is not tried again. Choose "
-            "another way: another control or name, a key, the menu or open."
+            f"not sent: {describe(action)}{why}another control or name, a key, the menu or open."
         )
         self.task = replace(self.task, insisted=self.task.insisted + 1)
         if self.task.insisted > (0 if self.task.afresh else 1):
             self._is_stuck("insisted", action, turn=turn)
         return True
+
+    def _what_is_there(self, action: m.Action, since: float) -> m.Target | None:
+        """The control at the place of this step, if it is another one and the screen is still as it was."""
+        latest = self.frames.latest
+        for step in reversed(self._mine()):
+            if step.sent < since or not is_something_else(action, step):
+                continue
+            then = self.frames.newest_by(step.ended)
+            if then is not None and latest is not None and not has_changed(then, latest, action):
+                return step.found
+        return None
 
     def _count_miss(self, step: Step) -> None:
         """A step ran, and the check says that it changed nothing."""

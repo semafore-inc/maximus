@@ -41,6 +41,32 @@ def aims_anew(action: Action, step: Step) -> bool:
     return step.status == "done" and away > JITTER and not may_have_sent(before, ())
 
 
+def is_something_else(action: Action, step: Step) -> bool:
+    """Whether the device has said of this place that another control is there, or one without a name.
+
+    A name that is part of the real one, or holds it, may fit. The device decides about that, but only once.
+    """
+    named, there = action.target, step.found
+    if step.status != "stale" or there is None or named is None:
+        return False
+    if action.x is None or step.action.x is None or not near(step.action, action):
+        return False
+    if named == step.action.target:
+        return True
+    ours, real = plain(named.label), plain(there.label)
+    return not (ours and real and (ours in real or real in ours))
+
+
+def is_still_there(found: Target) -> str:
+    """For the model, about a step that did not go out because something else is at its place."""
+    if not found.label.strip():
+        return "the control at that place has no name, and the screen has not changed there. Choose"
+    return (
+        f"the control at that place is still called {_control(found)}. Use that name only if you mean that "
+        "control. Otherwise choose"
+    )
+
+
 def needs_a_field(action: Action) -> bool:
     """Whether a step does nothing without a text field, as far as its kind can tell."""
     if action.keys is not None:
