@@ -14,14 +14,14 @@ from maximus_server.models import ModelError, as_openai
 from maximus_server.runtime import Options
 from maximus_server.settings import BadSettings, Settings
 
-OFF = Options(read_ahead=False)
+ON, OFF = Options(read_ahead=True), Options(read_ahead=False)
 
 
 class Reading(Stage):
     """Notes when the model server reads, is asked and checks. Reading takes ``slow`` seconds."""
 
-    def __init__(self, *args, slow=0.3, fails=False, **kwargs):
-        super().__init__(*args, **kwargs)
+    def __init__(self, *args, slow=0.3, fails=False, options=ON, **kwargs):
+        super().__init__(*args, options=options, **kwargs)
         self.slow, self.fails, self.spans, self.open = slow, fails, [], {}
         warm, ask, check = self.model.warm, self.model.stream, self.check_model.stream
 
@@ -319,9 +319,9 @@ def test_how_long_to_watch_can_be_set_from_outside():
             Settings.from_env({**env, "MAXIMUS_WATCH_MINUTES": wrong})
 
 
-def test_it_can_be_switched_off_from_outside():
+def test_it_has_to_be_switched_on_from_outside():
     env = {"MAXIMUS_MODEL": "x", "MAXIMUS_MODEL_URL": "http://127.0.0.1:1/v1"}
-    assert Settings.from_env(env).read_ahead is True
+    assert Settings.from_env(env).read_ahead is False
     assert Settings.from_env({**env, "MAXIMUS_READ_AHEAD": "yes"}).read_ahead is True
     assert Settings.from_env({**env, "MAXIMUS_READ_AHEAD": " No "}).read_ahead is False
     with pytest.raises(BadSettings):

@@ -277,7 +277,7 @@ docker build -t maximus-server .
 | `MAXIMUS_CHECK_MODEL` | Another model for the check after each step. Without it, the action model checks |
 | `MAXIMUS_CHECK_MODEL_FILE` | The same kind of file for that model |
 | `MAXIMUS_CHECK_MODEL_URL`, `MAXIMUS_CHECK_MODEL_KEY` | Where that model is |
-| `MAXIMUS_READ_AHEAD` | `no` does without reading the newest picture before words come. Default: `yes` |
+| `MAXIMUS_READ_AHEAD` | `yes` has the newest picture read before words come. Only for a model server of your own: it reads pictures that nobody has asked about. Default: `no` |
 | `MAXIMUS_WATCH_MINUTES` | How long "tell me when ..." watches the screen, in minutes. `0` does not watch. Default: `30`. The model is asked again up to every 2 to 10 seconds while the screen changes |
 | `MAXIMUS_TOKEN` | What each connection must bring. Required on every address but `127.0.0.1`. At least 24 letters, digits, `-`, `.`, `_` or `~` |
 | `MAXIMUS_SPEECH_URL` | The address of your speech recogniser, ending in `/v1`. Without it, people can only type |

@@ -199,11 +199,17 @@ Messages between the server and the device follow the [contract](../contract/REA
 - **A pause ends the work.** The device closes the request when the person pauses or the screen is locked. So does the
   server. What is asked meanwhile begins with a new picture.
 
-- **The newest picture is read before the words come.** In the live view, the model server gets it as soon as somebody
+- **The newest picture can be read before the words come.** This is off, because it sends pictures to the model that
+  nobody has asked about, and a hosted model takes money for each. With a model server of your own,
+  `MAXIMUS_READ_AHEAD=yes` switches it on. In the live view, the model server then gets the picture as soon as somebody
   begins to speak, and for two minutes after that at most once a second, if it changed. A question about it then has only
   the words to read. Nothing is read while a question is open, and no check runs beside one: steps are checked when the
   model is not asked anything, at the latest before `done`. So a step that did not work can be noticed later than without
-  it. `MAXIMUS_READ_AHEAD=no` switches both off. The gain has not been measured on a GPU yet.
+  it. The gain has not been measured on a GPU yet.
+- **A question never holds more than 12 pictures.** Before that, a shorter conversation begins, with what was done so far
+  and the newest picture.
+- **A model that hangs does not hold up the person.** If it has not answered at all for 2 seconds, new words end the wait,
+  and it is asked again with them.
 
 - **"Tell me when the download is finished" stays open.** This works in the live view only. The model says what it waits
   for, and the bar shows it. The model is asked again only when the screen has changed: at once after a quiet time, then
@@ -242,8 +248,8 @@ In the live view, a picture is deleted after ten seconds, except for these. They
 
 Every picture is deleted at once at `clear_memory`, when the device says that the screen is off, and when the connection
 ends. The names of the controls in it go with it. semafore itself keeps the last picture of an open connection, and the last
-list of names. The model server gets pictures of the live view also between requests, unless `MAXIMUS_READ_AHEAD=no` is
-set, and may keep them longer in a cache in its memory.
+list of names. The model gets pictures only for a request, unless `MAXIMUS_READ_AHEAD=yes` is set. A model server
+may keep them longer in a cache in its memory.
 `clear_memory` forgets the conversation at once. Sessions that lost their connection are kept for two minutes, 50 at
 most. The model server is a separate program: [SELF_HOSTING.md](SELF_HOSTING.md) says how to keep it from logging what
 it is sent.

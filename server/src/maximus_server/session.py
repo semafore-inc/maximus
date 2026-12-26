@@ -643,6 +643,7 @@ class LiveSession(Watcher):
             self._answer_asks()
         self._notice()
         self._poke()
+        self._do_not_wait()
 
     def _notice_cut(self, utterance: str) -> None:
         """The end can go missing in an update that has no new words."""

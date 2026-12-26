@@ -123,7 +123,7 @@ def test_a_picture_that_comes_while_the_conversation_is_shortened_is_still_shown
         assert s.session.counters["shortened"] == 1
         typed(s, "and make it blue", 2)
 
-    s = play(scene, [BAR + "done", BLUE], options=Options(shorten_at=1))
+    s = play(scene, [BAR + "done", BLUE], options=Options(shorten_at=1, read_ahead=True))
     latest = s.actions[-1]["frame"]
     assert f"picture {latest}:" in s.heard_by_model(1)
 

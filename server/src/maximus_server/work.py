@@ -36,6 +36,8 @@ _SEVERAL = re.compile(
     r"\b(?:again|twice|times|both|each|every|all|more|another|repeat|until|two|three|four|five|six|\d+)\b"
 )
 _AGAIN_AND_AGAIN = frozenset({"next", "previous", "prev", "back", "forward", "plus", "minus", "add"})
+#: How many pictures one question may add.
+ROOM = 4
 DECIDE = (
     "The person has finished speaking, so do not wait. If everything is done, answer done. "
     "If not, go on, or answer ask or ignore."
@@ -236,7 +238,7 @@ class Worker(Holder):
         if not task.announced and self._asks.is_hopeless(task.utterances):
             self._refuse_unnumbered()
             return
-        if self.conversation.tokens > self.options.shorten_now:
+        if self._is_too_long():
             self.conversation = self._shorter()
             self._briefing.restart(self._picture_to_keep())
         if not self._starts():
@@ -278,6 +280,7 @@ class Worker(Holder):
                 async for piece in pieces:
                     if turn != self._turns:
                         return
+                    current.silent = False
                     whole = (
                         lines.finish(complete=piece.complete) if isinstance(piece, End) else lines.feed(piece)
                     )
@@ -299,6 +302,29 @@ class Worker(Holder):
         self._drop(current, "cut_off", lines.cut_off)
         self._after(current)
         self._maybe_check()  # one may have waited for this answer
+
+    def _is_too_long(self) -> bool:
+        """Whether the next question needs a shorter conversation, although the model has to read it anew."""
+        talk, options = self.conversation, self.options
+        # One that is prepared in a quiet moment is read for nothing if something changes meanwhile.
+        most = options.shorten_now if options.read_ahead else options.shorten_at
+        return talk.tokens > most or talk.pictures > options.max_pictures - ROOM
+
+    def _do_not_wait(self) -> None:
+        """New words came. If the model has not answered at all for a while, it is asked again with them."""
+        turn = self._turn
+        if turn is not None and turn.silent:
+            wait = max(0.0, turn.at + self.options.silent - self._now())
+            asyncio.get_running_loop().call_later(wait, self._stop_waiting, turn)
+
+    def _stop_waiting(self, turn: Turn) -> None:
+        if self._turn is not turn or not turn.silent or self.task is None:
+            return
+        if not self._briefing.has_new_text(self._transcript, self.task.utterances):
+            return
+        self.counters["silent"] += 1
+        self._replace_work("silent")
+        self._poke()
 
     @property
     def _decide(self) -> str:
@@ -722,7 +748,10 @@ class Worker(Holder):
     # ---- shorter conversation ----------------------------------------------------------------
 
     def _maybe_tidy(self) -> None:
-        if not self._tidying and self.conversation.tokens > self.options.shorten_at:
+        options = self.options
+        if not options.read_ahead or self._tidying:
+            return  # the next question begins a shorter one, if that is needed
+        if self.conversation.tokens > options.shorten_at:
             self._tidying = True
             self.runtime.start_tidy()
 

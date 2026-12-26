@@ -49,6 +49,7 @@ class Turn:
     reply: str = ""  # the text of the last line
     complete: bool = False
     at: float = 0.0  # when the model was asked
+    silent: bool = True  # nothing has come yet
 
 
 class State(Announcer):
