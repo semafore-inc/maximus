@@ -11,6 +11,7 @@ from .seeing import Frame
 from .stuck import Stuck
 from .tasks import Step, describe, told
 from .trying import needs_a_field
+from .turned_back import note_turned_back
 
 #: The device says so only of a step that did nothing.
 #: Why the device did not press a key: the text before it may be in a wrong field, and nobody has looked yet.
@@ -52,6 +53,7 @@ class Results(Stuck):
             self._past = {name: past for name, past in self._past.items() if name != step.id}
             return
         self._last_result = self._now()
+        note_turned_back(step, result)
         if ended.astray:
             self._wanted_again |= {ended.id}  # the check looks where the text is
         self._take_in(ended, result.reason)

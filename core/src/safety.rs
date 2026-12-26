@@ -31,8 +31,10 @@ pub enum Verdict {
     Level(Level),
     /// It never runs. The person does it.
     Refuse(&'static str),
-    /// The control is not the one that was meant.
+    /// There is nothing to do it on.
     Stale(&'static str),
+    /// The control is not the one that was meant. It says which check found that out.
+    Changed(&'static str),
     /// What was meant does not exist.
     Fail(&'static str),
 }
@@ -206,7 +208,7 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
         return Verdict::Stale("target_not_found");
     }
     if is_beside_an_icon(action, &seen.at) {
-        return Verdict::Stale("target_changed");
+        return Verdict::Changed("beside");
     }
     let judged = match &action.kind {
         Kind::Click { name: "click", .. } if lands_in_a_bin(seen) => Edit,
@@ -231,11 +233,11 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     let unread = is_unread(&seen.at) || seen.to.as_ref().is_some_and(is_unread);
     let level = if named && !unread { judged } else { Consequential };
     if action.target().is_some_and(|hint| misses_the_field(hint, &seen.at)) {
-        return Verdict::Stale("target_changed");
+        return Verdict::Changed("kind");
     }
     let needs_its_name = !runs_under_any_name(action, level, &seen.at);
     if needs_its_name && action.target().is_some_and(|hint| !fits(hint, &seen.at)) {
-        return Verdict::Stale("target_changed");
+        return Verdict::Changed("name");
     }
     Verdict::Level(level)
 }

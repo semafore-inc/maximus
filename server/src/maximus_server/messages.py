@@ -39,6 +39,8 @@ TaskState = Literal["listening", "working", "asking", "done", "failed", "ignored
 DRAW_KINDS = frozenset({"point", "highlight", "circle", "arrow", "note", "clear"})
 INPUT_KINDS = frozenset({"click", "double_click", "right_click", "drag", "scroll", "type", "key", "open_app"})
 STATUSES = frozenset({"done", "denied", "refused", "stale", "cancelled", "failed", "unknown"})
+#: How the device finds out that another control is there. Any other word is left out, for the log.
+CHECKS = frozenset({"kind", "name", "beside", "question"})
 CONTROLS = frozenset({"stop", "takeover", "resume", "clear_memory", "asked"})
 
 #: What the device sends pictures for.
@@ -128,6 +130,7 @@ class Result:
     target: Target | None = None
     no_field: bool = False  #: A text or a key had no text field to go to.
     field_unknown: bool = False  #: A text was typed, and nobody knows whether that is the right field.
+    check: str | None = None  #: With ``target_changed``: which check found that out. For the log.
 
 
 @dataclass(frozen=True)
@@ -383,7 +386,9 @@ def parse_result(value: Any) -> Result:
     target = _real_control(body.get("target"))
     status, no_field = _one_of(body, "status", STATUSES), body.get("no_field") is True
     unknown = body.get("field_unknown") is True
-    return Result(epoch, _name(body, "id"), status, frame, known, target, no_field, unknown)
+    check = body.get("check")
+    check = check if isinstance(check, str) and check in CHECKS else None
+    return Result(epoch, _name(body, "id"), status, frame, known, target, no_field, unknown, check)
 
 
 def _real_control(value: Any) -> Target | None:

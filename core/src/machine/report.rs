@@ -30,6 +30,8 @@ pub(super) struct Known {
     pub target: Option<Value>,
     /// It types or presses a key, and no text field had the keyboard.
     pub no_field: bool,
+    /// Which check found another control than the one that was meant.
+    pub check: Option<&'static str>,
 }
 
 impl Known {
@@ -41,6 +43,7 @@ impl Known {
             frame: None,
             target: (is_on_a_control && seen.at.found).then(|| controls::named(&seen.at)),
             no_field: types && !safety::takes_text(&seen.at),
+            check: None,
         }
     }
 }
@@ -92,6 +95,9 @@ impl Core {
             }
             if let Some(target) = &known.target {
                 fields.insert("target".to_owned(), target.clone());
+            }
+            if let Some(check) = known.check {
+                fields.insert("check".to_owned(), json!(check));
             }
             if known.no_field {
                 fields.insert("no_field".to_owned(), json!(true));

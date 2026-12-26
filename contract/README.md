@@ -394,12 +394,17 @@ comes with `target_changed`, and with every click, drag, text or key that was ca
 that it hit what was meant, so the server compares `target` with what it wanted. An empty `label` is a control without a
 name, such as the space between two messages.
 
+`check` is optional and comes only with `target_changed`. It says which check found another control: `kind` if a field was
+meant and what is there is no field and has no name, `name` if the names do not fit, `beside` for a click beside the icons of
+the Dock, and `question` if a question was on the screen and the control needs none by now. It is for a log, so that nobody
+has to guess. Other words may be added, and nothing may be decided by it.
+
 `no_field` is optional and true if a text or a key had no text field and no cell to go to. That can be right, as for a
 calculator or a shortcut. Otherwise the text went nowhere, and the server clicks the field first.
 
 ```json
 {"v": 1, "epoch": 3, "id": "a17", "status": "stale", "reason": "target_changed", "frame": 483,
- "target": {"label": "Search", "role": "button"}}
+ "target": {"label": "Search", "role": "button"}, "check": "name"}
 ```
 
 `times` is optional and helps only to see where the time goes. It holds whole milliseconds on the clock of the pictures,

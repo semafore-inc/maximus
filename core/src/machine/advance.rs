@@ -145,7 +145,7 @@ impl Core {
         let is_expected = self.opened.as_ref().is_some_and(is_opened);
         let level = match judge(&item.action, &seen) {
             Verdict::Refuse(reason) => return self.finish_first(Ending::Refused, reason),
-            Verdict::Stale("target_changed") => return self.finish_changed(&seen),
+            Verdict::Changed(check) => return self.finish_changed(&seen, check),
             Verdict::Stale(reason) => {
                 let known = Known::of(&item.action, &seen);
                 return self.finish_first_with(Ending::Stale, reason, &known);
@@ -170,7 +170,7 @@ impl Core {
         }
         if item.asked.is_some() && level != Level::Consequential {
             // The person was shown something else, and did not agree to this.
-            return self.finish_changed(&seen);
+            return self.finish_changed(&seen, "question");
         }
         if level == Level::Consequential {
             return match (from_partial, self.asks.is_speaking()) {
@@ -314,9 +314,11 @@ impl Core {
     }
 
     /// The control is not the one that was meant. It may be named, because nothing off limits gets this far.
-    fn finish_changed(&mut self, seen: &Observed) {
+    /// `check` says how that was found out.
+    fn finish_changed(&mut self, seen: &Observed, check: &'static str) {
         let Some(item) = self.queue.front() else { return };
-        let known = Known { target: Some(controls::named(&seen.at)), ..Known::of(&item.action, seen) };
+        let known =
+            Known { target: Some(controls::named(&seen.at)), check: Some(check), ..Known::of(&item.action, seen) };
         self.finish_first_with(Ending::Stale, "target_changed", &known);
     }
 
