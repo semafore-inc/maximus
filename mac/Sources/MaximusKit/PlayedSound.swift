@@ -10,8 +10,9 @@
     static let everyMs: UInt64 = 100
     /// From the end of a sound in a program until it is in no microphone any more. Wireless speakers are late.
     static let tailMs: UInt64 = 500
-    /// An answer that is older says nothing about now.
-    static let lateMs: UInt64 = 1000
+    /// An answer that is older says nothing about now, and nobody knows what was played between two that are further apart. If the
+    /// app hangs, the sound of that time comes all at once after it. A shorter time has no room for a word.
+    static let lateMs: UInt64 = 300
 
     private let looker: (any SoundLooking)?
     private let clock: any SessionClock
@@ -36,7 +37,9 @@
         guard on != isOn else { return }
         isOn = on
         turn += 1
-        if on { look(turn) }
+        guard on else { return }
+        knownAt = nil
+        look(turn)
     }
 
     private func look(_ turn: Int) {
@@ -51,9 +54,10 @@
     }
 
     private func answered(_ isAloud: Bool, asked: UInt64) {
+        let isGap = knownAt.map { asked > $0 + Self.lateMs } ?? false
         (isWaiting, knownAt) = (false, asked)
         // Until now, because it may have gone on since the question.
-        if isAloud { loudAt = clock.nowMs }
+        if isAloud || isGap { loudAt = clock.nowMs }
         if isOn { onLook() }
     }
 }

@@ -25,7 +25,11 @@ import Testing
 
     @MainActor private struct Desk {
         let core = Script(), model: AppModel, link: Snapshots.NoLink, clock: ManualClock
-        init() { (model, link, clock) = Snapshots.pretendServer(core: core) }
+        init() {
+            (model, link, clock) = Snapshots.pretendServer(core: core)
+            // Nobody can say yes to a card that is not there to be seen.
+            model.bar(isShown: true)
+        }
 
         func ask(_ digest: String, step: String = "s1", _ sentence: String = "Send “Hi” to Mom?", _ lines: [[String: String]] = [], about: String? = "same") {
             core.next = [["effect": "check_target", "id": step, "check": 1, "display": 1]]

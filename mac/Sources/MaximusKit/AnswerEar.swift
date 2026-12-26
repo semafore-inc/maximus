@@ -21,13 +21,13 @@ import Foundation
         var isTooOld = false
         /// How much of it came while the person spoke.
         var spoken = 0
-        /// The Mac played something meanwhile, so it may be nobody's yes.
-        var wasPlayed = false
+        /// The Mac played something meanwhile, or the question was out of sight, so it may be nobody's yes.
+        var isDoubtful = false
     }
 
     private let hearing: any WordHearing
     private let clock: any SessionClock
-    private let isAloud: () -> Bool
+    private let isDoubtful: () -> Bool
     private let send: ([Float]) -> Void
     private let answer: (Approval, Bool) -> Void
     private var question: Approval?
@@ -36,17 +36,29 @@ import Foundation
     /// This sentence is no answer, or began before the question could be read.
     private var isLetThrough = false
     private var sentences = 0
+    /// The last sentence did not come back whole. Nothing says that the next one will.
+    private var hasFailed = false
 
-    /// - Parameter isAloud: the microphone may hear what this Mac plays.
+    /// - Parameter isDoubtful: a yes that is heard now may be no answer. The microphone may hear what this Mac plays, or nobody
+    ///   sees the question. A no counts all the same.
     init(
-        _ hearing: any WordHearing, clock: any SessionClock, isAloud: @escaping () -> Bool, send: @escaping ([Float]) -> Void,
+        _ hearing: any WordHearing, clock: any SessionClock, isDoubtful: @escaping () -> Bool, send: @escaping ([Float]) -> Void,
         answer: @escaping (Approval, Bool) -> Void
     ) {
-        (self.hearing, self.clock, self.isAloud, self.send, self.answer) = (hearing, clock, isAloud, send, answer)
+        (self.hearing, self.clock, self.isDoubtful, self.send, self.answer) = (hearing, clock, isDoubtful, send, answer)
         hearing.onWords = { [weak self] in self?.heard($0.text) }
     }
 
     var isReady: Bool { hearing.isReady }
+
+    /// Whether a yes can be offered. After a failure, not until the recogniser gave words again or was started again.
+    func canBeOffered() -> Bool {
+        if !isReady { hasFailed = false }
+        return isReady && !hasFailed
+    }
+
+    /// The microphone went off, and the recogniser with it.
+    func expectNewRecogniser() { hasFailed = false }
 
     /// - Parameter question: the one that can be answered now.
     func ask(_ question: Approval?, isSpeaking: Bool) {
@@ -82,7 +94,7 @@ import Foundation
             }
             return
         }
-        sentence = Sentence(question: question, spoken: samples.count, wasPlayed: isAloud())
+        sentence = Sentence(question: question, spoken: samples.count, isDoubtful: isDoubtful())
         sentences += 1
         // Always anew. Since the question came, the recogniser may have been let go of, or have ended and started again.
         hearing.start()
@@ -92,7 +104,7 @@ import Foundation
     private func follow(_ samples: [Float], isSpeaking: Bool) {
         held += samples
         hearing.hear(samples)
-        if isAloud() { sentence?.wasPlayed = true }
+        if isDoubtful() { sentence?.isDoubtful = true }
         if isSpeaking {
             sentence?.spoken += samples.count
             guard sentence.map({ $0.spoken <= Self.most }) == true else { return letGo(isSpeaking: true) }
@@ -108,11 +120,16 @@ import Foundation
         let (number, turn) = (sentences, sentence?.turn)
         let isSame = { [weak self] in self.map { $0.sentences == number && $0.sentence != nil && $0.sentence?.turn == turn } ?? false }
         hearing.finish { [weak self] in if isSame() { self?.decide($0) } }
-        clock.at(clock.nowMs + Self.longestWaitMs) { [weak self] in if isSame() { self?.letGo(isSpeaking: false) } }
+        clock.at(clock.nowMs + Self.longestWaitMs) { [weak self] in
+            guard isSame() else { return }
+            self?.hasFailed = true
+            self?.letGo(isSpeaking: false)
+        }
     }
 
     private func heard(_ words: String) {
         guard let sentence else { return }
+        if !words.isEmpty { hasFailed = false }
         if case .no = ShortAnswer(words, to: sentence.question.summary, isSpoken: true) {
             // The step that it is about may have begun. The core takes a yes back once it hears of the words.
             return question == sentence.question || sentence.saidNo ? sayNo() : letGo(isSpeaking: true)
@@ -129,10 +146,11 @@ import Foundation
 
     private func decide(_ words: HeardWords) {
         guard let about = sentence?.question else { return }
+        hasFailed = words.isCut
         if words.isCut { return letGo(isSpeaking: false) }
         switch ShortAnswer(words.text, to: about.summary, isSpoken: true) {
         case .yes:
-            let counts = question == about && sentence?.isTooOld == false && sentence?.wasPlayed == false && !isAloud()
+            let counts = question == about && sentence?.isTooOld == false && sentence?.isDoubtful == false && !isDoubtful()
             done()
             if counts { answer(about, true) }
         case .no(let goesOn):

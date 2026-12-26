@@ -27,14 +27,19 @@ import Testing
         slow.answer(false)
         clock.advance(by: 100)
         #expect(slow.asked.count == 2)
-        clock.advance(by: 800)
+        clock.advance(by: 200)
         #expect(slow.asked.count == 2 && !played.isAloud, "one question at a time")
-        clock.advance(by: 300)
+        clock.advance(by: 200)
         #expect(played.isAloud)
         slow.answer(false)
-        #expect(played.isAloud, "that is what it was a second ago")
+        #expect(played.isAloud, "that is what it was a while ago")
         clock.advance(by: 100)
         slow.answer(false)
+        #expect(played.isAloud, "something may have been played since then, and still be on its way")
+        for _ in 0..<5 {
+            clock.advance(by: 100)
+            slow.answer(false)
+        }
         #expect(!played.isAloud)
     }
 
