@@ -471,7 +471,8 @@ without a mouse.
   then takes the server for silent, although it got no picture that it could confirm.
 - An older server does not know the live view. Maximus says so, and sends the screen for requests only.
 - Without a server, asking for something in the real mode gets one fixed answer.
-- Model speed, keep focus and custom instructions are saved but do nothing yet. The server does not take them.
+- Model speed and keep focus are saved but do nothing yet. The server does not take them.
+- An older server ignores the custom instructions, and the app cannot tell.
 - After a lost connection in the middle of a task, a server with the live view cannot see whether the last step worked. It says so and ends the task. It does not
   repeat the step. A server with the live view deletes its pictures when a connection ends, so it has none from before the step to compare with.
 - An answer without any step may not be shown: the server sends it before it names the task, and the core shows only answers for a task it knows.

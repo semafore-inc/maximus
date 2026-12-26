@@ -126,6 +126,7 @@ impl Core {
             fields.insert("resume".to_owned(), json!(resume));
         }
         self.send("maximus.hello", payload);
+        self.send_wishes();
         self.asks.wait_again(self.now);
         // A request that was settled before it could be sent is not sent any more.
         let is_wanted = |ask: &Value| self.asks.is_unsettled(ask.as_u64());
@@ -210,6 +211,7 @@ impl Core {
             self.silence_counts().then(|| self.now.saturating_add(left)),
             self.running.as_ref().map(|r| r.until),
             self.live_view_ends(),
+            self.wishes.due().filter(|_| self.online && self.linked),
         ];
         let Some(next) = due.into_iter().flatten().filter(|at| *at > self.now).min() else { return };
         // An earlier wake-up is already on its way, and what is left is asked for then.

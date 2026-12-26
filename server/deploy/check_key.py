@@ -24,6 +24,9 @@ from typing import Any
 
 URL = "https://openrouter.ai/api/v1"
 NO_LIMIT = "The key has no credit limit that never resets, so the server would ask the model nothing. Set one there."
+WANTED = (
+    "The key has no credit limit that never resets. Only the limits of the server and the credit of the account hold."
+)
 UNKNOWN = "The service does not tell this key what the account has left. Look at its website before you deploy."
 
 
@@ -82,18 +85,20 @@ def compared(who: str, left: float, day: float) -> bool:
     return False
 
 
-def check(key: str, day: float) -> int:
+def check(key: str, day: float, *, needs_limit: bool = True) -> int:
     """0 if nothing speaks against this key."""
     about = ask("/key", key)
     left = _amount(about.get("limit_remaining"))
     if not about:
         raise Refused("The service did not say anything about the key.")
-    if _amount(about.get("limit")) is None or about.get("limit_reset", "unknown") is not None:
-        print(NO_LIMIT)
-        return 1
-    if left is None:
+    limited = _amount(about.get("limit")) is not None
+    if not limited or about.get("limit_reset", "unknown") is not None:
+        print(NO_LIMIT if needs_limit else WANTED)
+        if needs_limit:
+            return 1
+    if left is None and (limited or needs_limit):
         raise Refused("The service did not say what the key has left.")
-    enough = compared("key", left, day)
+    enough = left is None or compared("key", left, day)
     try:
         account = ask("/credits", key)
     except Refused as refused:
@@ -114,6 +119,7 @@ def main(argv: list[str] | None = None) -> int:
     """Entry point."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--usd-per-day", type=float, default=5, help="as for release.py (default: 5)")
+    parser.add_argument("--key-without-limit", action="store_true", help="as for release.py")
     args = parser.parse_args(argv)
     if not 0 < args.usd_per_day <= 1000:
         parser.error("--usd-per-day is above 0 and at most 1000")
@@ -122,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
         key = (getpass.getpass(prompt) if sys.stdin.isatty() else sys.stdin.readline()).strip()
         if not re.fullmatch("[!-~]{1,500}", key):
             raise Refused("That does not look like a key.")
-        return check(key, args.usd_per_day)
+        return check(key, args.usd_per_day, needs_limit=not args.key_without_limit)
     except Refused as refused:
         print(refused, file=sys.stderr)
         return 1

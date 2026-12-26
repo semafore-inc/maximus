@@ -634,6 +634,7 @@ fn field() -> impl Strategy<Value = String> {
         "names",
         "complete",
         "controls",
+        "instructions",
     ])
     .prop_map(str::to_owned)
 }

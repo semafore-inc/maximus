@@ -36,9 +36,9 @@ WEIGHTS = "/semaphore/artifacts/model"
 SERVICES = ("openrouter",)
 SERVED = "inkling-2-small"
 KEY = "model-key"
+#: No ``resources`` here, whatever the check says about it: see the README.
 WITHOUT_GPU: Mapping[str, Any] = {
     "gpu": {"type": "", "count": 0},
-    "resources": {"cpu_milli": 1000, "memory_bytes": 1 << 30, "disk_bytes": 4 << 30},
     "network": "internet",  # the platform knows no smaller door than this one
     "startup": {"phases": "stdout", "image_timeout_s": 900},
 }
@@ -92,7 +92,9 @@ def app(model: str, *, places: int, warm: int, most: int) -> tuple[dict[str, Any
     return whole, {"huggingface": {"repository": about["repository"], "revision": about["revision"]}}
 
 
-def without_gpu(whole: dict[str, Any], service: str, day: float, session: float) -> dict[str, Any]:
+def without_gpu(
+    whole: dict[str, Any], service: str, day: float, session: float, *, limit: bool = True
+) -> dict[str, Any]:
     """The same app with its model at a hosted service. Our own GPU is one option of this program away."""
     env = {
         **dict(line.split("=", 1) for line in whole["env"]),
@@ -101,6 +103,7 @@ def without_gpu(whole: dict[str, Any], service: str, day: float, session: float)
         "MAXIMUS_MODEL_KEY_FILE": f"/run/semaphore/secrets/{KEY}",
         "MAXIMUS_MODEL_USD_PER_DAY": f"{day:g}",
         "MAXIMUS_MODEL_USD_PER_SESSION": f"{session:g}",
+        **({} if limit else {"MAXIMUS_MODEL_KEY_LIMIT": "none"}),
     }
     del env["MAXIMUS_WEIGHTS"]
     return {
@@ -157,6 +160,16 @@ asks the model nothing, and says so in the app. This asks for the key, and says 
     python3 server/deploy/check_key.py --usd-per-day {day:g}
 """
 
+#: The same for somebody who has decided against that limit.
+NO_LIMIT = """
+The key may be without a credit limit, because you said so. The limit for a day also holds for a new copy, because it
+asks the service what the key has spent today, wherever it was used. The limit for a session begins again with each
+session. Nothing holds over several days but the credit of the account, and not even that if the account
+buys more by itself. This looks at the key and the account:
+
+    python3 server/deploy/check_key.py --usd-per-day {day:g} --key-without-limit
+"""
+
 #: ``sema-app deploy`` cannot give an app its first secret. Later deployments keep the one that is in use.
 FIRST = f"""
 The first deployment has no key yet, so its copy could not start. Once, in {{project}}:
@@ -179,6 +192,11 @@ def main(argv: list[str] | None = None) -> int:
         "--usd-per-day", type=float, default=5, help="the most that a copy spends at --service (default: 5)"
     )
     parser.add_argument("--usd-per-session", type=float, default=2, help="the most for one session (default: 2)")
+    parser.add_argument(
+        "--key-without-limit",
+        action="store_true",
+        help="ask the model at --service even if the key has no credit limit that never resets",
+    )
     parser.add_argument("--places", type=int, default=8, help="sessions on one copy (default: 8)")
     parser.add_argument(
         "--warm", type=int, choices=(0, 1), help="copies that wait for people (default: 1, or 0 with --service)"
@@ -190,13 +208,16 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--places goes from 1 to 256, and --most from 1 to 64")
     if args.service and args.most > 1:
         parser.error("--service goes with one copy, because each one counts for itself what the model costs")
+    if args.key_without_limit and not args.service:
+        parser.error("--key-without-limit goes with --service")
     if not 0 < args.usd_per_session <= args.usd_per_day <= 1000:
         parser.error("--usd-per-session is above 0 and at most --usd-per-day, which is at most 1000")
     model = args.model or (SERVED if args.service else MODEL)
     warm = args.warm if args.warm is not None else 0 if args.service else 1
     whole, source = app(model, places=args.places, warm=warm, most=args.most)
     if args.service:
-        whole = without_gpu(whole, args.service, args.usd_per_day, args.usd_per_session)
+        limit = not args.key_without_limit
+        whole = without_gpu(whole, args.service, args.usd_per_day, args.usd_per_session, limit=limit)
     project = assemble(whole, source, model)
     tool = os.environ.get("SEMA_APP", "sema-app")
     if shutil.which(tool) is None:
@@ -204,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
     if subprocess.run([tool, "validate", "--spec", "app.json"], cwd=project, check=False).returncode:
         return 1
     if args.service:
-        print(OWN_KEY.format(day=args.usd_per_day))
+        print((NO_LIMIT if args.key_without_limit else OWN_KEY).format(day=args.usd_per_day))
     if not args.deploy_and_pay:
         rents = f"rents {whole['gpu']['count']} {whole['gpu']['type']} for each copy"
         if args.service:
