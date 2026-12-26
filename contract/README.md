@@ -775,7 +775,10 @@ server.
 5. Once an action has been asked about, it runs only after a yes. If its control turns into one that would not need a
    question, the action ends as `stale`.
 6. If the person starts speaking or types to Maximus after a yes and before the action runs, the yes no longer counts.
-   The core asks again, and after speech only when they stop.
+   The core asks again, and after speech only when they stop. If they type while the question shows, or after a yes, it goes
+   away. It comes back with a new `approval` when the server has answered that `ask` with a `maximus.task` other than
+   `listening` or with a step, or after 5 seconds. A higher `rev` ends the step instead. So a second Return, right after the one that sent
+   the words, says yes to nothing.
 7. `element` tells two controls apart that look the same, such as two "Delete" buttons in a list that was sorted again.
    It is part of what the person approved. If it changes while the question shows or after the yes, the core asks again,
    or turns the action down as below.
@@ -872,7 +875,7 @@ the latest `check_target`.
 - Show the `card` of an approval: its `sentence`, such as `Send “Hi” to Mom in WhatsApp?`, and its `lines`, at most three pairs of
   `name` and `value`. It names whatever goes out, to whom and for how much, and says what is not certain. It is part of what the
   `digest` covers. Its `about` stays the same as long as the question is about the same, also in what the words had to cut. If a
-  question comes back with the same `about`, the app need not make the person look again. Every entry of `details` has to be within
+  question comes back with the same `about`, the app need not make the person look again, unless they typed to Maximus since. Every entry of `details` has to be within
   reach as well, such as behind a button, but nobody has to open them before a yes. If anything it was based on changes while it is
   showing, send
   `target_checked` again, with the number of the latest look, and the core replaces it.
