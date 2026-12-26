@@ -226,6 +226,14 @@ def _cue_at(tokens: tuple[str, ...], start: int) -> tuple[int, int] | None:
     return None
 
 
+def ends_with_correction(text: str) -> bool:
+    """Whether the last words are a "no" or a "wait", so that nothing else was asked for after them."""
+    tokens, at = tuple(plain(text).split()), 0
+    while (cue := _cue_at(tokens, at)) is not None and cue[1] < len(tokens):
+        at = cue[1]
+    return cue is not None
+
+
 def _after_cues(tokens: tuple[str, ...], at: int) -> int:
     """Skips further correction words, as in "no wait sorry"."""
     single = {c[0] for c in _CUES if len(c) == 1}

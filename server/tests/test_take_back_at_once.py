@@ -6,7 +6,7 @@ import re
 import pytest
 from stage import m, play
 
-from maximus_server.caution import halts_elsewhere, refuses, warns
+from maximus_server.hearing import ends_with_correction
 
 ROW = 'click 300 300 button "Add row"'
 WAITS = 0.4  #: How long the device holds an edit while somebody speaks.
@@ -65,9 +65,9 @@ def speak(text, answer, *, per_word=0.15, first=0.1, typing=3.0, seconds=5):
 
 def adds_a_row(call):
     words = heard(call)
-    if re.search(r"\b(?:no|wait|nein|warte|non|attends)\b", words):
+    if re.search(r"\b(?:no|wait|don't)\b", words):
         return "done" if "finished" in words else "wait"
-    return ROW if re.search(r"tab(?:le|elle|la)", words) else "wait"
+    return ROW if re.search(r"table", words) else "wait"
 
 
 @pytest.mark.parametrize("first", [0.05, 0.18, 0.3])
@@ -76,9 +76,9 @@ def adds_a_row(call):
     "text",
     [
         "add one row to the table no wait",
-        "eine zeile in die tabelle nein warte",
-        "una fila en la tabla no espera",
-        "une ligne dans la table non attends",
+        "add one row to the table wait",
+        "add one row to the table actually no",
+        "add one row to the table don't",
     ],
 )
 def test_a_step_that_the_device_still_holds_does_not_run(text, per_word, first):
@@ -104,7 +104,7 @@ def types(call):
     return 'type field "Message" "a long text"' if "hello" in words and "type " not in words else "wait"
 
 
-@pytest.mark.parametrize(("then", "whole"), [("but do not", True), ("nein warte", False), ("wait", False)])
+@pytest.mark.parametrize(("then", "whole"), [("but do not", True), ("no wait", False), ("wait", False)])
 def test_a_text_under_way_is_broken_off_by_a_wait_and_not_by_every_careful_word(then, whole):
     def answer(call):
         wrote = any("type field" in one.text for one in call.messages if one.role == "assistant")
@@ -126,30 +126,20 @@ def test_harmless_words_take_nothing_back(more):
     assert "taken_back_at_once" not in s.session.counters
 
 
-@pytest.mark.parametrize(
-    "text", ["nein", "warte mal", "non", "espera", "нет", "待って", "等一下", "रुको", "잠깐만"]
-)
-def test_a_wait_in_other_languages(text):
-    assert halts_elsewhere(text)
-    assert not halts_elsewhere(f"{text} a", text)  # known already
-
-
-@pytest.mark.parametrize("text", ["ich will das nicht", "ne le fais pas", "don't", "不要"])
-def test_careful_words(text):
-    assert warns(text)
-    assert refuses(text)
-    assert not halts_elsewhere(text)
+@pytest.mark.parametrize("text", ["add a row no", "no wait", "add a row, wait", "no make it two, sorry"])
+def test_a_correction_that_asks_for_nothing_else(text):
+    assert ends_with_correction(text)
 
 
 @pytest.mark.parametrize(
-    "text", ["停车场", "für die tabelle", "para la tabla", "add a row", "the parking lot"]
+    "text", ["", "add a row", "no rush", "no make it two", "a table with no", "say yes no"]
 )
-def test_words_that_mean_no_harm(text):
-    assert not warns(text)
+def test_other_ends(text):
+    assert not ends_with_correction(text)
 
 
 @pytest.mark.parametrize("own_sentence", [True, False])
-@pytest.mark.parametrize("tail", ["no wait", "nein warte", "wait", "待って"])
+@pytest.mark.parametrize("tail", ["no wait", "wait", "actually no"])
 def test_a_wait_that_comes_too_late_is_answered(tail, own_sentence):
     """The model may end without a word. The person has to hear that the step had run."""
 
@@ -178,7 +168,7 @@ def test_other_words_after_the_no_need_no_such_answer():
     assert s.said == []
 
 
-@pytest.mark.parametrize("words", ["wait", "nein warte", "no make it short"])
+@pytest.mark.parametrize("words", ["wait", "no wait", "no make it short"])
 def test_the_device_is_told_in_a_state_in_which_it_drops_steps(words):
     """With ``listening``, a higher ``rev`` stops nothing. The model may have said "wait" since the step went out."""
 

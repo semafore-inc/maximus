@@ -12,9 +12,9 @@ import logging
 from dataclasses import replace
 
 from . import messages as m
-from .caution import ends_with_halt
 from .changes import has_changed, moved_by_itself
 from .checker import GOAL, UNSURE, Verdict
+from .hearing import ends_with_correction
 from .models import ModelError
 from .prompt import quoted
 from .runtime import Publish
@@ -434,7 +434,8 @@ class Prover(State):
         """What had been done when the person said "no, wait", if that was their last word."""
         said = [self._transcript.text(name) for name in self.task.utterances] if self.task is not None else []
         ran = [s for s in self._mine() if s.status == "done" and not s.action.draws]
-        return f"I had already {told(ran[-1].action)}." if ran and said and ends_with_halt(said[-1]) else ""
+        too_late = bool(ran and said) and ends_with_correction(said[-1])
+        return f"I had already {told(ran[-1].action)}." if too_late else ""
 
     def _give_up(self, text: str, publish: Publish, *, about_step: bool = True, rule: str = "other") -> None:
         """Fails, unless the person has just said something that the model has not read yet.

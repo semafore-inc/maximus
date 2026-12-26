@@ -14,13 +14,12 @@ from types import MappingProxyType
 from . import messages as m
 from .announcer import short_title
 from .asking import adds_nothing, asks_for_something, only_warns, says_the_same
-from .caution import halts_elsewhere, refuses
 from .hearing import Relation, Utterance, is_side_talk
 from .joining import Joined, Part
 from .noises import says_nothing_yet
 from .refusals import is_no, is_yes, named_verbs, negated_verbs
 from .results import Results
-from .rules import plain
+from .rules import has_negation, plain
 from .tasks import describe
 
 LOST = (
@@ -232,14 +231,16 @@ class Listener(Results):
         """Takes back what the device has not begun, if the newest words may mean that it should not.
 
         It holds an edit for a moment while somebody speaks. The end of the sentence would come too late.
+        Only the rules for corrections and for "do not" count here, and they know English.
         """
         task = self.task
         if task is None or relation in (Relation.ASIDE, Relation.SAME):
             return
         out = [s for s in self._mine() if s.rev == task.rev and self._runs(s) and not s.action.draws]
-        if relation is not Relation.HOLD and not halts_elsewhere(text, before):
-            # A "not" may be about what comes next, so it does not break off a text that is typed.
-            out = [s for s in out if self._now() - s.sent < NOT_BEGUN] if refuses(text, before) else []
+        if relation is not Relation.HOLD:
+            # A "don't" may be about what comes next, so it does not break off a text that is typed.
+            new_no = has_negation(text) and not has_negation(before)
+            out = [s for s in out if self._now() - s.sent < NOT_BEGUN] if new_no else []
         if out:
             self.counters["taken_back_at_once"] += 1
             waits = [describe(s.action) for s in out if self._now() - s.sent < NOT_BEGUN]

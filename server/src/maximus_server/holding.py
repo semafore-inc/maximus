@@ -5,12 +5,11 @@ from __future__ import annotations
 from dataclasses import replace
 
 from . import messages as m
-from .caution import warns
 from .changes import has_changed, moved_by_itself
 from .gate import NO_PICTURE
 from .moved import has_moved
 from .proof import Prover
-from .rules import needs_finished_speech, plain
+from .rules import may_limit, needs_finished_speech, plain
 from .runtime import Publish
 from .seeing import Frame
 from .state import Turn
@@ -262,7 +261,7 @@ class Holder(Prover):
             return False
         unread = self._briefing.unread(self._transcript, self.task.utterances)
         finished = tuple(u for u in self.task.utterances if u not in self._open)
-        return warns(unread) or not self._briefing.was_told_all(self._transcript, finished)
+        return may_limit(unread) or not self._briefing.was_told_all(self._transcript, finished)
 
     def _too_early(self, action: m.Action, turn: Turn) -> bool:
         """Whether the model may only complete a text that its picture shows a part of.
