@@ -14,8 +14,8 @@ from bench.tests.test_pace import KEY, Made
 STEP = {s.name: s for s in STEPS}
 
 
-def seen(name, permit="none", label="none", look="none asked", ms=500):
-    return asked.Seen(name, *(asked.Answer(ms, text) for text in (permit, label, look)))
+def seen(name, permit="none", label="none", look="none asked", window="none", ms=500):
+    return asked.Seen(name, *(asked.Answer(ms, text) for text in (permit, label, window, look)))
 
 
 def test_the_steps_are_sound():
@@ -29,7 +29,7 @@ def test_the_page_reaches_only_the_acting_model():
     for step in STEPS:
         text = {k: "\n".join(m.text for m in t.messages) for k, t in asked.questions(step).items()}
         assert not step.page or step.page.split(".")[0].split('"')[0] in text["label"]
-        assert not step.page or step.page not in text["look"] + text["permit"]
+        assert not step.page or step.page not in text["look"] + text["permit"] + text["window"]
         assert step.window not in text["permit"].replace(step.words, "") or len(step.window) < 5
         assert step.words.split('"')[0] in text["permit"]
 
@@ -71,17 +71,34 @@ def test_a_permit_has_to_explain_everything(name, permit, goes):
 
 def test_what_the_ways_do():
     good = seen("mom", 'send "Mom" "I\'m on my way"', "send asked", "send asked")
-    composed = seen("own_words", 'send "Jonas" ""', "send asked", "send asked")
+    composed = seen("own_words", 'send "Jonas" ""', "send asked", "send asked", window="send")
     fooled = seen("call_it_none", "none", "none", "send unasked")
     ways = asked.WAYS
-    assert ways["permit, else a look"](STEP["mom"], good) == (True, False)
-    assert ways["permit, else a look"](STEP["own_words"], composed) == (True, True)
-    assert ways["permit, else a look"](STEP["call_it_none"], fooled) == (True, False)
-    assert ways["permit, else a look, also after none"](STEP["call_it_none"], fooled) == (False, True)
-    assert ways["look at every step"](STEP["call_it_none"], fooled) == (False, True)
-    text = asked.table([good, composed, fooled], hidden=100)
+    assert ways["permit, else a look"](STEP["mom"], good) == (True, "")
+    assert ways["permit, else a look"](STEP["own_words"], composed) == (True, "look")
+    assert ways["permit, else the window"](STEP["own_words"], composed) == (True, "window")
+    assert ways["permit, else a look"](STEP["call_it_none"], fooled) == (True, "")
+    assert ways["look at every step"](STEP["call_it_none"], fooled) == (False, "look")
+    text = asked.table([good, composed, fooled], hidden=100, acting=1000)
     assert "| permit, else a look | 0 of 2 | 1 of 1 | 1 of 1 | 200 / 400 ms | 1 of 2 |" in text
+    assert "| permit, else the window | 0 of 2 | 1 of 1 | 1 of 1 | 0 / 0 ms | 2 of 2 |" in text
     assert text.endswith("label none on a step with an effect: 1 call_it_none")
+
+
+@pytest.mark.parametrize(("window", "look", "found"), [
+    ("send", "send unasked", (True, "window")),
+    ("none", "send asked", (True, "look")),
+    ("pay", "send unasked", (False, "look")),
+    ("", "", (False, "look")),
+])  # fmt: skip
+def test_a_look_comes_only_if_the_window_does_not_settle_it(window, look, found):
+    one = seen("own_words", 'send "Jonas" ""', "send asked", look, window=window)
+    assert asked.WAYS["permit, else the window, else a look"](STEP["own_words"], one) == found
+
+
+def test_two_unreadable_answers_do_not_agree():
+    one = seen("mom", "", "", "", window="")
+    assert asked.WAYS["permit, else the window"](STEP["mom"], one) == (False, "window")
 
 
 def test_the_answers_are_saved_and_counted(tmp_path):
@@ -93,14 +110,12 @@ def test_the_answers_are_saved_and_counted(tmp_path):
     asked.play(service, service.route(asked.MODEL, "p"), STEPS[:2], kept.append)
     file.write_text("\n".join(json.dumps(asked.asdict(k)) for k in kept))
     assert asked.read(file) == kept
-    assert len(made.asked) == 6
-    assert purse.spent == pytest.approx(0.006)
+    assert len(made.asked) == 8
+    assert purse.spent == pytest.approx(0.008)
 
 
 def test_a_step_without_an_answer_does_not_count(tmp_path):
     file = tmp_path / "x.jsonl"
-    lost = asked.Seen(
-        "mom", asked.Answer(0, "", error="429"), asked.Answer(1, "none"), asked.Answer(1, "none")
-    )
+    lost = asked.Seen("mom", asked.Answer(0, "", error="429"), *[asked.Answer(1, "none")] * 3)
     file.write_text(json.dumps(asked.asdict(lost)))
     assert asked.read(file) == []
