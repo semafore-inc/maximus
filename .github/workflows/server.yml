@@ -37,7 +37,7 @@ jobs:
       - run: pip install --no-deps -e .
       - run: ruff check . && ruff format --check .
       - run: mypy
-      - run: pytest -n 4 --cov -rs
+      - run: pytest -n 4 --cov -rs --junit-xml=/tmp/tests.xml
       # The released semafore has no live speech, so its tests are skipped. Nobody may miss that, and once a newer
       # release is out, this fails until the lock files name it.
       - name: Say whether live speech was tested
@@ -52,8 +52,23 @@ jobs:
             echo "::error::semafore $newest is out, and live speech is still untested with $used. Raise the lock files."
             exit 1
           fi
-          echo "::warning::LIVE SPEECH IS NOT TESTED: semafore $used does not have it, and its tests were skipped."
-          echo "**Live speech is not tested:** semafore $used does not have it." >> "$GITHUB_STEP_SUMMARY"
+          skipped=$(python - << 'END'
+          from xml.etree import ElementTree
+          for case in ElementTree.parse("/tmp/tests.xml").iter("testcase"):
+              why = case.find("skipped")
+              if why is not None and "LIVE SPEECH IS NOT TESTED" in why.get("message", ""):
+                  print(f"- {case.get('classname')}: {case.get('name')}")
+          END
+          )
+          test -n "$skipped"  # or their reason has changed, and nobody would see them here
+          count=$(echo "$skipped" | wc -l | tr -d " ")
+          echo "::warning::LIVE SPEECH IS NOT TESTED: semafore $used does not have it. $count tests were skipped."
+          {
+            echo "**Live speech is not tested:** semafore $used does not have it. These $count tests were skipped. Before a"
+            echo "change to the speech is merged, they have to pass on a computer with a newer semafore."
+            echo
+            echo "$skipped"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Compare the fake models
         run: |
           for fake in good slow careless; do
