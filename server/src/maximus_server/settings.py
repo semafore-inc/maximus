@@ -85,6 +85,7 @@ class Hosted:
     usd_per_session: float = 2.0
     spent_file: Path | None = None  #: Without it, a new start of the server begins the day at zero.
     usd_in_all: float | None = None  #: For ever. It needs the file.
+    key_needs_limit: bool = True  #: Without the file, the key needs a limit at the service that lasts.
 
     @property
     def providers(self) -> tuple[str, ...]:
@@ -95,7 +96,8 @@ class Hosted:
     def from_env(cls, env: Mapping[str, str]) -> Hosted | None:
         """Reads ``MAXIMUS_MODEL_SERVICE`` and what belongs to it. ``None`` without a service."""
         service = env.get("MAXIMUS_MODEL_SERVICE", "").strip().lower()
-        names = ("PROVIDER", "THINKING", "USD_PER_DAY", "USD_PER_SESSION", "USD_IN_ALL", "SPENT_FILE")
+        limits = ("USD_PER_DAY", "USD_PER_SESSION", "USD_IN_ALL", "KEY_LIMIT")
+        names = ("PROVIDER", "THINKING", *limits, "SPENT_FILE")
         given = {name: env.get(f"MAXIMUS_MODEL_{name}", "").strip() for name in names}
         if not service:
             if lonely := [f"MAXIMUS_MODEL_{name}" for name, text in given.items() if text]:
@@ -107,6 +109,8 @@ class Hosted:
             raise BadSettings(f"MAXIMUS_MODEL_THINKING must be one of: {', '.join(THINKING)}")
         if given["USD_IN_ALL"] and not given["SPENT_FILE"]:
             raise BadSettings("MAXIMUS_MODEL_USD_IN_ALL needs MAXIMUS_MODEL_SPENT_FILE to remember it")
+        if given["KEY_LIMIT"] not in ("", "none"):
+            raise BadSettings("MAXIMUS_MODEL_KEY_LIMIT can only be none, or not set")
         return cls(
             service,
             env.get("MAXIMUS_MODEL", "").strip() or None,
@@ -116,6 +120,7 @@ class Hosted:
             _usd(given["USD_PER_SESSION"], cls.usd_per_session, "MAXIMUS_MODEL_USD_PER_SESSION"),
             Path(given["SPENT_FILE"]).expanduser() if given["SPENT_FILE"] else None,
             _usd(given["USD_IN_ALL"], 0, "MAXIMUS_MODEL_USD_IN_ALL") if given["USD_IN_ALL"] else None,
+            given["KEY_LIMIT"] != "none",
         )
 
 

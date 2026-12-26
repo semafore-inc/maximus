@@ -10,6 +10,7 @@ from maximus_server.runtime import Options
 
 SEND = 'click 700 700 button "Send"'
 BEFORE, CLOCK, SENT = b"before", b"before, a minute later", b"sent"
+CORNER = (960, 0, 40, 20)  #: Where the clock is.
 CHECKS = {
     "no": 'no a1 "nothing changed"\nno goal "not sent"',
     "unsure": "unsure a1\nunsure goal",
@@ -49,7 +50,7 @@ def send(model, check, *, first=CLOCK, shows=0.6, seconds=20):
         s.finish(s.actions[0]["id"], picture=False)
         s.ended = asyncio.get_running_loop().time()
         await asyncio.sleep(0.05)
-        s.show(first)
+        s.show(first, changed=CORNER)
         if shows is not None:
             await asyncio.sleep(shows)
             s.show(SENT)
@@ -167,7 +168,7 @@ def with_ends(words, answers, ends, *, then, check="unsure a1\nunsure goal", sec
         finish_all(s, *ends)
         s.ended = asyncio.get_running_loop().time()
         await asyncio.sleep(0.05)
-        s.show(CLOCK)
+        s.show(CLOCK, changed=CORNER)
 
     return play(scene, answers, then=then, then_check=check, seconds=seconds)
 

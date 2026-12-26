@@ -11,6 +11,7 @@ from real import IS_THROWN_AWAY
 
 HERE = Path(__file__).resolve().parent
 # These use stand-ins for every tool that could reach a keychain, or no such tool. Think twice before you add one.
+# Whole classes, so a new test inside one of them runs on every Mac without a word from here. Each says what it must not do.
 HARMLESS = {"test_licences.LicencesTest", "test_release.FilesTest", "test_release.ReleaseTest", "test_safe.SafeTest"}
 LIST = """
 import json, sys, unittest
@@ -43,6 +44,12 @@ class SafeTest(unittest.TestCase):
                 self.assertEqual({name for name, why in found.items() if why is None}, HARMLESS)
                 for name in found.keys() - HARMLESS:
                     self.assertIn("on a Mac that somebody uses", found[name], name)
+
+    # Never skipped. If the guard were wrong there, every real test would be skipped, and the run would be green all the same.
+    # So this goes by something else: each run at GitHub has a number, and a Mac of somebody that works for it says so.
+    def test_the_macs_of_github_count_as_thrown_away(self):
+        if os.environ.get("GITHUB_RUN_ID") and os.environ.get("RUNNER_ENVIRONMENT") != "self-hosted":
+            self.assertTrue(IS_THROWN_AWAY, "the tests with real keychains would all be skipped here")
 
     # These two only there, because they load the tests as if this Mac worked for GitHub.
     @unittest.skipUnless(IS_THROWN_AWAY, "only on GitHub")

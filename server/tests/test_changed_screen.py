@@ -178,3 +178,18 @@ def test_the_clock_costs_no_question():
     s = slow(scene, [TEXT], then="done")
     assert held(s) == 0
     assert s.labels == ["Message"]
+
+
+@pytest.mark.parametrize(
+    ("areas", "changed"),
+    [
+        ([(960, 0, 40, 20)] * 60, False),  # a clock, for a minute
+        ([(0, 0, 100, 100), (50, 0, 100, 100)], False),  # they overlap: 1.5 % and not 2 %
+        ([(0, 0, 100, 100), (200, 0, 100, 100), (400, 0, 10, 100)], True),
+        ([(0, 0, 100, 250)], True),
+    ],
+)
+def test_what_changes_at_one_place_counts_once(areas, changed):
+    saw = Frame(1, 0, 1, "image/png", b"a")
+    now = Frame(99, 0, 1, "image/png", b"b", tuple(Area(*a, n) for n, a in enumerate(areas, 2)), 1)
+    assert has_changed(saw, now, parse_line('click 500 700 button "OK"').action) is changed

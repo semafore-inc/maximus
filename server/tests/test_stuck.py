@@ -182,7 +182,7 @@ def test_a_long_task_with_a_wrong_name_in_the_middle():
 
 
 def test_a_program_that_needs_a_moment_is_not_pressed_twice():
-    """ "Add row" takes 1.5 s. After 0.3 s a banner moves the page, so the picture is new and the button elsewhere."""
+    """ "Add row" takes 1.5 s. After 0.3 s a clock moves on, so the picture is new and shows nothing of the row."""
 
     async def scene(s):
         s.obey = False
@@ -190,12 +190,12 @@ def test_a_program_that_needs_a_moment_is_not_pressed_twice():
         await asyncio.sleep(0.2)
         ends(s, "done", picture=False)
         await asyncio.sleep(0.3)
-        s.show(b"banner")
+        s.show(b"clock", changed=(960, 0, 40, 20))
         await asyncio.sleep(1.2)
-        s.show(b"banner and row")
+        s.show(b"clock and row", changed=(100, 320, 800, 40))
         s.model._then = "done"
 
-    s = play(scene, ['click 500 300 button "Add row"\n'], then='click 500 360 button "Add row"\n', seconds=8)
+    s = play(scene, then='click 500 300 button "Add row"\n', then_check="unsure a1\nyes goal", seconds=8)
     assert len(s.actions) == 1
 
 
