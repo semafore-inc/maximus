@@ -146,7 +146,8 @@ class Worker(Tidier):
         elif words and self._speaking and not any(map(must_finish, map(self._transcript.text, self._open))):
             due.append(self._last_words + self.options.pause - now)
         if self._go_on and self._finishing is None and not self._undecided():
-            due.append(max(self._until_seen(now), self._until_newer(), self._rest_until - now))
+            waits = (self._until_seen(now), self._until_newer(), self._until_last_shows(now))
+            due.append(max(*waits, self._rest_until - now))
         if self._nudge_at is not None and not self._speaking:
             due.append(self._nudge_at - now)
         due += self._more_due(now)
@@ -222,7 +223,9 @@ class Worker(Tidier):
     def _wait_for_picture(self, action: m.Action) -> None:
         """The model cannot see yet that a step is done. It is asked again later, but not for ever."""
         self._blind += 1
-        self._briefing.note(f"not sent again: {describe(action)} is done, but no picture shows it yet.")
+        self._briefing.note(
+            f"not sent again: {describe(action)} is done, but your picture did not show it yet."
+        )
         if self._blind > self.options.max_model_errors:
             self._give_up(
                 "I cannot see whether it worked. Please have a look.", self.runtime.publish, rule="unseen"
@@ -262,7 +265,7 @@ class Worker(Tidier):
         if self._nudge_at is not None and self._now() >= self._nudge_at - 0.002:
             self._nudged = True
             self._briefing.note(self._decide)
-        self._nudge_at, self._rest_until = None, 0.0
+        self._nudge_at, self._rest_until, self._waits_for_last = None, 0.0, False
         parts = self._briefing.compose(
             self._transcript, task.utterances, self.frames, self._trail, self._read_already()
         )
@@ -660,7 +663,7 @@ class Worker(Tidier):
         if self.task is None:
             return
         objection = self._gate.objection(action, turn.frame, self._refused_verbs())
-        frame = turn.frame or NO_PICTURE
+        frame, blind = turn.frame or NO_PICTURE, self._blind
         if objection is not None:
             self._block(action, *objection)
         elif self._hold_doubtful(action):
@@ -684,10 +687,12 @@ class Worker(Tidier):
                 # It may want the same once more, as in "next, and next again". For a step like "Send" that is
                 # too unlikely to ask, and the check still has to find that the request is finished.
                 turn.held += 1
-                self._briefing.note(
-                    f"not sent again: {describe(action)}. Look at what the first one did. Write it again if "
-                    "one was not enough."
-                )
+                self._waits_for_last = True
+                if self._blind == blind:
+                    self._briefing.note(
+                        f"not sent again: {describe(action)} was already under way when you wrote this. Look "
+                        "at what came of it. Write it again only if one more is needed."
+                    )
         else:
             if not action.draws:
                 self._finishing = self._was_done = None  # an earlier "done" did not count on this step

@@ -24,6 +24,7 @@ class Holder(Prover):
     """The part of a session that keeps steps back."""
 
     _began: tuple[str, float] = ("", -1.0)  # the newest sentence, and when its first word came
+    _waits_for_last: bool = False  #: The model wrote steps again that were under way, so it has to see them.
     _looked: bool = False  #: Whether a step was held for a newer picture since the last one went out.
 
     # ---- what is still being said ------------------------------------------------------------
@@ -86,6 +87,23 @@ class Holder(Prover):
         )
         turn.ended = "look"
         self._go_on, self._rest_until = True, until
+
+    def _until_last_shows(self, now: float) -> float:
+        """Seconds until a picture shows the last step, or until it had its time and changed nothing.
+
+        Without that picture, the model takes a step that was not sent again for one that failed.
+        """
+        mine = [s for s in self._mine() if not s.action.draws]
+        if not self._waits_for_last or not mine:
+            return 0.0
+        if any(map(self._runs, mine)):
+            return self.options.after_step  # its result comes sooner, or it is given up
+        last = max(mine, key=lambda s: s.ended)
+        latest, at_its_end = self.frames.latest, self.frames.get(last.after or 0)
+        same = latest is None or (at_its_end is not None and at_its_end.data == latest.data)
+        if last.status == "done" and (same or not self._shows(last)):
+            return last.ended + self.options.proof - now
+        return self._until_told_apart([last]) - now
 
     def _missed_before(self, action: m.Action, turn: Turn) -> list[Step]:
         """Clicks on the same thing at another place that have changed nothing on the screen."""

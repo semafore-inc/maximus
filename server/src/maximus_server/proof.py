@@ -486,6 +486,6 @@ class Prover(State):
         self._way_out.end_work()
         self._question = ""
         self._change_told = self._nudged = False
-        self._nudge_at, self._rest_until = None, 0.0
+        self._nudge_at, self._rest_until, self._waits_for_last = None, 0.0, False
         self._errors = 0
         self._briefing.forget_words()
