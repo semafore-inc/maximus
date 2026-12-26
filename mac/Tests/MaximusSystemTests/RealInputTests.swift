@@ -119,6 +119,50 @@ final class FakeMac: @unchecked Sendable {
         #expect(try #require(at) >= #require(posts.posts.last?.at))
     }
 
+    private static let long: [String: JSONValue] = ["kind": "type", "text": "Hello, this is longer than one piece of text"]
+
+    /// Types a long text while `change` happens to the focused control after the first piece.
+    private func typeWhile(_ change: @escaping @Sendable (inout FakeMac.State) -> Void) async throws -> Outcome {
+        let expected = mac.now.reading, mac = mac
+        let posts = Interrupted { mac.change(change) }
+        let input = RealInput(events: posts, around: mac.surroundings) { _ in CGRect(x: 0, y: 0, width: 1000, height: 1000) }
+        let action = try Action(.object(["epoch": 1, "task": "t", "rev": 1, "id": "a", "frame": 1, "display": 1].merging(Self.long) { $1 }))
+        return await withCheckedContinuation { done in
+            input.perform(action, expecting: expected, reply: StepReply { result, _ in done.resume(returning: result) })
+        }
+    }
+
+    private final class Interrupted: EventPosting, @unchecked Sendable {
+        private let lock = NSLock(), then: @Sendable () -> Void
+        private var count = 0
+        init(then: @escaping @Sendable () -> Void) { self.then = then }
+        func post(_ step: InputStep) { if lock.withLock({ count += 1; return count == 1 }) { then() } }
+    }
+
+    /// The message field of many web pages is a new control after every letter.
+    @Test func aFieldThatThePageBuildsAnewGetsTheWholeText() async throws {
+        #expect(try await typeWhile { ($0.focus, $0.reading.identity) = (2, FakeMac.field(2)) } == .done)
+        #expect(try await typeWhile { ($0.focus, $0.reading.identity, $0.reading.at.label) = (3, FakeMac.field(3), "") } == .done, "its name was a placeholder")
+    }
+
+    @Test func theRestOfATextGoesNowhereElse() async throws {
+        let others: [@Sendable (inout FakeMac.State) -> Void] = [
+            { ($0.focus, $0.reading.identity, $0.reading.at.label) = (2, FakeMac.field(2), "Search") },
+            { ($0.focus, $0.reading.identity, $0.reading.at.role) = (2, FakeMac.field(2), "button") },
+            { ($0.focus, $0.reading.identity, $0.reading.at.secure) = (2, FakeMac.field(2), true) },
+            { ($0.focus, $0.reading.identity, $0.reading.at.secure) = (2, FakeMac.field(2), nil) },
+            { ($0.focus, $0.reading.identity) = (2, FakeMac.field(2, process: 7)) },
+            { ($0.focus, $0.reading.identity, $0.reading.at.bundle) = (2, FakeMac.field(2), "com.example.chat") },
+            { ($0.focus, $0.reading) = (nil, .nothing) },
+            { ($0.focus, $0.isSecureInputOn) = (2, true) },
+        ]
+        let before = mac.now
+        for other in others {
+            mac.change { $0 = before }
+            #expect(try await typeWhile(other) == .cut(partial: true))
+        }
+    }
+
     /// Someone who reads the log has to find out whether the person, the app or Maximus was the reason.
     @Test func theLogSaysWhyKeysStop() {
         let around = mac.surroundings
