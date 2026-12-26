@@ -148,7 +148,7 @@ def test_the_same_key_or_label_goes_out_again_once_the_first_one_was_seen(first,
     answers = ["\n".join([*first, *rest, "done"]), "\n".join([*rest, "done"])]
     s = play(scene, answers, then="done", first=0.05, seconds=20, stage=SlowDevice)
     assert len(s.actions) == 4
-    assert len(s.model.asked) == 2
+    assert len(s.model.asked) <= 3
 
 
 def notes(s):

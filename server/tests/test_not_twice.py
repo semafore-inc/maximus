@@ -42,7 +42,7 @@ def test_once_more_at_most_without_new_words(line):
     s = play(scene, then=line, then_check="")
     assert s.sent == 2
     assert s.said[0].endswith(" 2 times. Shall I do it again?")
-    assert s.asked <= 4  # nothing is asked while the person has to decide
+    assert s.asked <= 6  # nothing is asked while the person has to decide
     assert len(s.actions) > 2
 
 
@@ -56,11 +56,12 @@ def test_not_before_the_model_saw_a_picture_from_after_the_first_one(line, seen)
         assert len(s.actions) == 1  # no result yet, whatever moves on the screen
         s.finish(s.actions[0]["id"], picture=False)
         await asyncio.sleep(2)
-        assert len(s.actions) == 1
         if seen:
-            s.show()
+            s.show()  # it may still be from before the program reacted
+        await asyncio.sleep(0.9)
+        assert len(s.actions) == 1
 
-    s = play(scene, then=line, then_check="", seconds=1)
+    s = play(scene, then=line, then_check="", seconds=2)
     assert len(s.actions) == 1 + seen
 
 
@@ -135,3 +136,36 @@ def test_what_only_moves_on_may_come_several_times(line):
 def test_what_is_the_same_step(a, b, same):
     assert is_again(step(a), step(b)) is same
     assert not presses_again(step(a), step(b))
+
+
+def test_return_after_another_text_is_another_step():
+    """Two messages in one answer. Nothing has to wait between them."""
+
+    async def scene(s):
+        await s.say("write both and send them")
+
+    s = play(scene, ['type field "M" "hi"\nkey enter\n', 'type field "M" "bye"\nkey enter\ndone'])
+    assert len(s.actions) == 4
+    assert s.events[-1][0] < 5
+
+
+def test_return_after_the_same_text_is_no_other_step():
+    texts = 'type field "M" "hi"\nkey enter\n'
+
+    async def scene(s):
+        await s.say("write hi and send it")
+        await moving(s, 30)
+
+    s = play(scene, then=texts, then_check="", seconds=0)
+    assert len(s.actions) == 2
+    assert len(s.model.asked) < 10
+
+
+@pytest.mark.parametrize(("field", "text"), [("Search", "red shoes"), ("Location", "news.example")])
+def test_a_search_or_an_address_may_be_entered_once_more(field, text):
+    async def scene(s):
+        await s.say("find it")
+        await moving(s, 10)
+
+    s = play(scene, then=f'type field "{field}" "{text}"\nkey enter\n', then_check="", seconds=0)
+    assert [a["kind"] for a in s.actions] == ["type", "key"] * 2

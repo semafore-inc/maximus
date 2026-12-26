@@ -8,14 +8,14 @@ from dataclasses import replace
 from . import messages as m
 from .runtime import Publish
 from .seeing import Frame
-from .speed import Timed
+from .stuck import Stuck, real_name
 from .tasks import Step, told
 
 #: The device says so only of a step that did nothing.
 DID_NOTHING = frozenset({"cancelled", "stale", "refused", "denied"})
 
 
-class Results(Timed):
+class Results(Stuck):
     """Takes in results. :class:`~maximus_server.listener.Listener` adds the words."""
 
     _late_timer: asyncio.TimerHandle | None = None
@@ -39,10 +39,10 @@ class Results(Timed):
             self._past = {name: past for name, past in self._past.items() if name != step.id}
             return
         self._last_result = self._now()
-        self._take_in(ended, result.reason)
+        self._take_in(ended, result.reason, result.target)
         self._expect_results()
 
-    def _take_in(self, step: Step, reason: str | None = None) -> None:
+    def _take_in(self, step: Step, reason: str | None = None, target: m.Target | None = None) -> None:
         """Notes how a step ended, and goes on from there."""
         self.steps[step.id] = step
         self._gate.doubtful = {k: v for k, v in self._gate.doubtful.items() if k != step.id}
@@ -53,10 +53,10 @@ class Results(Timed):
             return
         older = step.rev != self.task.rev
         if not older or step.status not in ("cancelled", "stale"):
-            self._note_result(step, reason)
+            self._note_result(step, reason, real_name(target))
             self._go_on = True
         if not older:
-            self._count_setback(step.status)
+            self._count_setback(step, reason)
         elif step.status not in DID_NOTHING:
             self._plan_again()
         elif step.id in self._taken_back and step.status in ("cancelled", "stale"):
@@ -75,19 +75,6 @@ class Results(Timed):
         self._drop_queue("an earlier step had still run")
         if self._turn is not None:
             self._replace_work("older_step_ran")
-
-    def _count_setback(self, status: str) -> None:
-        """Stops a plan whose step did not work, and gives up when nothing works."""
-        if self.task is None or status == "cancelled":
-            return
-        self.task = replace(self.task, setbacks=0 if status == "done" else self.task.setbacks + 1)
-        if status == "done":
-            return
-        self._gate.queue = []
-        if self.task.setbacks >= self.options.max_setbacks:
-            self._give_up("It did not work. Please have a look.", self.runtime.publish)
-        if self._turn is not None and self._turn.inputs:
-            self._replace_work("step_failed")
 
     # ---- results that do not come --------------------------------------------------------------
 
@@ -172,10 +159,10 @@ class Results(Timed):
         if away and all(s.status in ("cancelled", "stale") for s in back):
             why = "because nobody answered for a long time. Tell me if you still want it."
             text = f"I have not {told(back[0].action)}, {why}"
-            self._give_up(text, self.runtime.publish, about_step=False)
+            self._give_up(text, self.runtime.publish, about_step=False, rule="no_result")
 
     def _cannot_tell(self, steps: list[Step]) -> None:
         """Ends the request, and with it every step on the device. The person decides about them."""
         did = " and ".join(told(s.action) for s in steps[-3:])
         text = f"I do not know whether I {did}. Please have a look, and tell me if I should do it again."
-        self._give_up(text, self.runtime.publish, about_step=False)
+        self._give_up(text, self.runtime.publish, about_step=False, rule="no_result")

@@ -316,7 +316,7 @@ class Watcher(Reader):
         self.counters["model_errors"] += 1
         log.warning("%s", error)
         if not error.again or self._errors >= self.options.watch_errors:
-            self._fail(error.tell or NO_MODEL, publish)
+            self._fail(error.tell or NO_MODEL, publish, rule="no_model")
             return
         self._watch = replace(
             watch, seen=None, next=self._now() + max(error.after, self.options.watch_seldom)

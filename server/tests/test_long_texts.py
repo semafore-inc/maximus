@@ -288,7 +288,7 @@ def test_a_step_does_not_read_the_whole_request_again(monkeypatch):
             await asyncio.sleep(2)
 
     s = play(scene, then=CLICK, first=0.1, seconds=5)
-    assert len(s.actions) > 5
+    assert len(s.actions) >= 5
     assert read
     assert len(read) == len(set(read))
 

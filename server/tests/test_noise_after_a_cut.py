@@ -367,11 +367,12 @@ def test_a_sentence_that_began_after_the_silence_counts_once_it_ends():
     async def scene(s):
         await s.say("sort the list and", final=False, gap=5)
         await s.say("close the window", utterance="u2", final=False, gap=9)
-        s.before = len(s.actions)
+        s.before = len(s.model.asked)
         await s.say("close the window", utterance="u2")
 
-    s = play(scene, [], then=CLICK, first=0.2, seconds=3)
-    assert len(s.actions) > s.before
+    s = play(scene, [], then=CLICK, first=0.2, seconds=8)
+    assert len(s.model.asked) > s.before
+    assert ("working", 1) in s.states[-3:]
 
 
 @pytest.mark.parametrize("track", ["mic", "words"])
