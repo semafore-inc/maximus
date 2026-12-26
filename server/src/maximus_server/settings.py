@@ -5,11 +5,15 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from .recognisers.beside import Beside
 
 
 class BadSettings(ValueError):
@@ -269,8 +273,7 @@ class SpeechSettings:
     provider: str = "vllm"
     file: Path | None = None  #: Of the speech model. It names the provider instead.
     program: Path | None = None  #: On this computer. The server starts it, and gives it an address and a key.
-    #: Whether that program answers on a connection from this port of ours. ``None`` if it is not ours.
-    is_ours: Callable[[int], bool] | None = field(default=None, repr=False)
+    beside: Beside | None = field(default=None, repr=False)  #: That program, once the server has started it.
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> SpeechSettings | None:

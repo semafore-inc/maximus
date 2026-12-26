@@ -9,9 +9,12 @@ import re
 import socket
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
+from made_up_beside import MadeUpBeside
 from made_up_nemo import MadeUpNemo
 from websockets.asyncio.server import serve
 
@@ -101,9 +104,14 @@ def test_where_nobody_can_tell_nobody_is_believed(monkeypatch):
 def test_somebody_else_gets_no_sound_and_no_say():
     server, asked = MadeUpNemo([(1, "delta", "yes")], last="yes"), []
 
+    class Asked(MadeUpBeside):
+        def __init__(self, is_ours):
+            super().__init__()
+            self.holds = is_ours
+
     async def hear(is_ours):
         async with server.running() as url:
-            return [text async for text in NemoRecogniser("m", url, is_ours=is_ours).hear(sound())]
+            return [text async for text in NemoRecogniser("m", url, beside=Asked(is_ours)).hear(sound())]
 
     with pytest.raises(RecogniserError, match="another program"):
         asyncio.run(hear(lambda ours: asked.append(ours)))
@@ -113,6 +121,34 @@ def test_somebody_else_gets_no_sound_and_no_say():
     assert asyncio.run(hear(lambda ours: True))[-1] == "yes"
 
 
+def test_a_sentence_that_is_stopped_during_that_question_leaves_no_connection():
+    asked = threading.Event()
+
+    class Slow(MadeUpBeside):
+        def holds(self, ours):
+            asked.set()
+            time.sleep(0.3)
+            return True
+
+    async def run():
+        left = asyncio.Event()
+
+        async def talk(ws):
+            await ws.wait_closed()
+            left.set()
+
+        async with serve(talk, "127.0.0.1", 0) as server:
+            url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
+            texts = NemoRecogniser("m", url, beside=Slow()).hear(sound())
+            said = asyncio.ensure_future(anext(texts))
+            await asyncio.to_thread(asked.wait, 5)
+            said.cancel()
+            async with asyncio.timeout(2):
+                await left.wait()
+
+    asyncio.run(run())
+
+
 @pytest.mark.skipif(sys.platform not in ("darwin", "linux"), reason="nobody can tell there")
 def test_a_program_that_joins_the_port_is_not_believed(tmp_path, monkeypatch):
     path = tmp_path / "recogniser"
@@ -120,7 +156,7 @@ def test_a_program_that_joins_the_port_is_not_believed(tmp_path, monkeypatch):
     path.chmod(0o755)
     made = []
     monkeypatch.setattr(main, "Beside", lambda program: made.append(Beside(program)) or made[-1])
-    monkeypatch.setattr(main, "LiveSpeech", lambda recogniser: recogniser)
+    monkeypatch.setattr(main, "LiveSpeech", lambda recogniser, works: recogniser)
     monkeypatch.setattr(main, "transcriber_of", lambda recogniser: recogniser)
     env = {"MAXIMUS_SPEECH_PROGRAM": str(path), "MAXIMUS_SPEECH_PROVIDER": "nemo"}
     recogniser = main.speech_from(SpeechSettings.from_env(env))
@@ -158,8 +194,8 @@ def test_a_program_that_joins_the_port_is_not_believed(tmp_path, monkeypatch):
 
 def test_only_a_program_of_ours_is_checked():
     found = SpeechSettings.from_env({"MAXIMUS_SPEECH_URL": "http://h/v1", "MAXIMUS_SPEECH_PROVIDER": "nemo"})
-    assert found.is_ours is None
-    assert recogniser_from(found)._is_ours is None
+    assert found.beside is None
+    assert recogniser_from(found)._beside is None
 
 
 # ---- how long it takes

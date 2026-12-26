@@ -122,7 +122,8 @@ def main() -> int:
     pcm = spoken(args.sound)
     began = time.monotonic()
     beside = Beside(PROGRAM.resolve())
-    recogniser = NemoRecogniser("nemotron", beside.url, key=beside.key)
+    asyncio.run(beside.ready())
+    recogniser = NemoRecogniser("nemotron", beside.url, key=beside.key, beside=beside)
     print(f"the recogniser was ready after {time.monotonic() - began:.1f} s")
     print(f"the sentence takes {len(pcm) / 2 / RATE:.2f} s")
     found = []

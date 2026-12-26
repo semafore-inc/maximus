@@ -10,13 +10,15 @@ import asyncio
 import json
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Mapping
+from contextlib import aclosing
 from typing import Any
 
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
 
 from . import RecogniserError, Spoken
+from .beside import Beside
 
 SAMPLE_RATE = 16_000
 OPEN_SECONDS = 3.0
@@ -50,8 +52,9 @@ _WIRE.setLevel(logging.WARNING)
 #: Times and nothing else, as from the rest of the server.
 _SPEED = logging.getLogger("maximus.speed")
 
-#: Gets our own port of a connection. Whether the right program has the other end.
-IsOurs = Callable[[int], bool]
+
+class Stuck(RecogniserError):
+    """It is there, but does nothing."""
 
 
 class _Sent:
@@ -97,10 +100,11 @@ class Realtime(ABC):
     path = ""
 
     def __init__(
-        self, name: str, base_url: str, *, key: str | None = None, is_ours: IsOurs | None = None
+        self, name: str, base_url: str, *, key: str | None = None, beside: Beside | None = None
     ) -> None:
+        """``beside`` is the program at that address, if this server started it."""
         self.name = name
-        self._is_ours = is_ours
+        self._beside = beside
         scheme, _, rest = base_url.rstrip("/").partition("://")
         self.url = f"{'wss' if scheme.lower() in ('https', 'wss') else 'ws'}://{rest}{self.path}"
         self._headers = {"Authorization": f"Bearer {key}"} if key else {}
@@ -124,6 +128,16 @@ class Realtime(ABC):
 
     async def hear(self, sound: AsyncIterable[bytes]) -> AsyncGenerator[str | Spoken, None]:
         """See :class:`~maximus_server.recognisers.Recogniser`."""
+        try:
+            async with aclosing(self._hear(sound)) as texts:
+                async for text in texts:
+                    yield text
+        except Stuck:
+            if self._beside is not None:
+                self._beside.was_stuck()
+            raise
+
+    async def _hear(self, sound: AsyncIterable[bytes]) -> AsyncGenerator[str | Spoken, None]:
         pieces = (piece async for piece in sound if piece)  # vLLM refuses an empty one
         first = await anext(pieces, None)
         if first is None:
@@ -144,12 +158,14 @@ class Realtime(ABC):
                     text = writing.text.strip()
                     yield Spoken(text, writing.words) if writing.words else text
                 if writing.over:
+                    if self._beside is not None:
+                        self._beside.was_heard()
                     _tell_times(writing, sent)
                     return
             if sending.done() and not sending.cancelled() and (fault := sending.exception()) is not None:
                 raise fault  # that is why the connection is gone
             if leaving.done():
-                raise RecogniserError("the recogniser did not finish after the end of the speech")
+                raise Stuck("the recogniser did not finish after the end of the speech")
             raise RecogniserError("the connection to the recogniser ended before the text did")
         finally:
             sending.cancel()
@@ -158,6 +174,8 @@ class Realtime(ABC):
             await asyncio.gather(sending, leaving, return_exceptions=True)
 
     async def _open(self) -> ClientConnection:
+        if self._beside is not None:
+            await self._beside.ready()
         try:
             connection = await _Connect(
                 self.url,
@@ -170,12 +188,17 @@ class Realtime(ABC):
             )
         except InvalidStatus as refused:
             raise RecogniserError(f"the recogniser answered {refused.response.status_code}") from None
-        except (OSError, TimeoutError, WebSocketException) as error:
+        except TimeoutError:
+            raise Stuck("the recogniser does not answer") from None
+        except (OSError, WebSocketException) as error:
             raise RecogniserError(f"cannot reach the recogniser: {type(error).__name__}") from None
-        # Before any sound goes out and any word counts.
-        if self._is_ours and not await asyncio.to_thread(self._is_ours, connection.local_address[1]):
+        try:
+            # Before any sound goes out and any word counts.
+            if self._beside and not await asyncio.to_thread(self._beside.holds, connection.local_address[1]):
+                raise RecogniserError("another program answered in the place of the recogniser")
+        except BaseException:  # also if the person presses Stop just now
             connection.transport.abort()
-            raise RecogniserError("another program answered in the place of the recogniser")
+            raise
         return connection
 
     async def _send(
@@ -201,7 +224,7 @@ class Realtime(ABC):
             return  # whoever reads the answers finds that out too
         except TimeoutError:
             connection.transport.abort()
-            raise RecogniserError("the recogniser does not take the sound") from None
+            raise Stuck("the recogniser does not take the sound") from None
         except Exception:
             connection.transport.abort()  # or the reader would wait for an answer to half a sentence
             raise
