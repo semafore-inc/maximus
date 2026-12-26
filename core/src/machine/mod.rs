@@ -22,7 +22,7 @@ use serde_json::Value;
 use self::asks::Asks;
 use self::live::Live;
 use self::names::Names;
-use self::report::Known;
+use self::report::{Known, Times};
 use self::wishes::Wishes;
 use crate::action::Action;
 use crate::approval::Approval;
@@ -95,7 +95,8 @@ const READY: Stage = Stage::Waiting { until: 0, for_silence: false };
 #[derive(Clone, Debug)]
 struct Item {
     action: Action,
-    arrived: u64,
+    /// When it came, and when the person said yes to it.
+    times: Times,
     stage: Stage,
     /// The digest the person said yes to. It is used up by the next check, whatever that finds.
     approved: Option<String>,

@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 use super::asks::{Asks, Source};
+use super::report::{Known, Times};
 use super::{ANEW_LIMIT_MS, MAX_WAITING, Pointer, READY, Stage, Task, TaskState};
 use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DENIED, MAX_DISPLAYS, MAX_PAST_TASKS, MAX_PICTURED};
 use crate::action::{self, Action, Kind};
@@ -97,7 +98,8 @@ impl Core {
         self.out.insert(0, effect::release_all());
         if let Some(running) = self.running.take() {
             self.remember_uncertain(running.likeness);
-            self.settle(&running.action.id, Ending::Unknown, "stopped");
+            let known = Known { times: running.known.times, ..Known::default() };
+            self.settle_with(&running.action.id, Ending::Unknown, "stopped", &known);
         }
         self.cancel_waiting("stopped");
         self.epoch = self.epoch.saturating_add(1);
@@ -191,6 +193,7 @@ impl Core {
         match event.get("yes") {
             Some(Value::Bool(true)) if matches!(item.stage, Stage::Asking) => {
                 item.approved = Some(approval.digest.clone());
+                item.times.yes = Some(self.now);
                 item.stage = READY;
                 self.out.push(effect::approval_hide(&approval.name));
                 // The person moved the mouse to say yes. That is not a wish to take over.
@@ -333,7 +336,7 @@ impl Core {
     /// Whoever speaks or types after a yes may be taking it back, so the action asks again.
     fn take_back_a_yes(&mut self) {
         if let Some(item) = self.queue.front_mut() {
-            item.approved = None;
+            (item.approved, item.times.yes) = (None, None);
         }
     }
 
@@ -631,7 +634,7 @@ impl Core {
         }
         self.queue.push_back(Item {
             action,
-            arrived: self.now,
+            times: Times { came: self.now, yes: None, began: None },
             stage: READY,
             approved: None,
             pictured,

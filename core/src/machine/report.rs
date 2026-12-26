@@ -20,6 +20,27 @@ const ASK_AGAIN: &str = "That did not get through. Please ask again";
 const UNREACHABLE: &str = "Maximus cannot reach its server";
 const UNREACHABLE_ASK_AGAIN: &str = "Maximus cannot reach its server. Please ask again";
 
+/// When a step got how far, on the clock of the pictures. Nothing is decided by it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Times {
+    pub came: u64,
+    /// The person said yes, and nothing has taken that back.
+    pub yes: Option<u64>,
+    pub began: Option<u64>,
+}
+
+impl Times {
+    fn to_json(self, now: u64) -> Value {
+        let mut times = json!({"came": self.came});
+        let ended = self.began.map(|_| now);
+        if let Some(fields) = times.as_object_mut() {
+            let known = [("yes", self.yes), ("began", self.began), ("ended", ended)];
+            fields.extend(known.into_iter().filter_map(|(name, at)| Some((name.to_owned(), json!(at?)))));
+        }
+        times
+    }
+}
+
 /// What is known about the end of an action, besides how it ended.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Known {
@@ -30,6 +51,7 @@ pub(super) struct Known {
     pub target: Option<Value>,
     /// It types or presses a key, and no text field had the keyboard.
     pub no_field: bool,
+    pub times: Option<Times>,
 }
 
 impl Known {
@@ -41,6 +63,7 @@ impl Known {
             frame: None,
             target: (is_on_a_control && seen.at.found).then(|| controls::named(&seen.at)),
             no_field: types && !safety::takes_text(&seen.at),
+            times: None,
         }
     }
 }
@@ -95,6 +118,9 @@ impl Core {
             }
             if known.no_field {
                 fields.insert("no_field".to_owned(), json!(true));
+            }
+            if let Some(times) = known.times {
+                fields.insert("times".to_owned(), times.to_json(self.now));
             }
         }
         self.send("maximus.result", payload);
