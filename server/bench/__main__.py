@@ -1,4 +1,4 @@
-"""``python -m bench``: compares action models on made-up screens. See ``bench/README.md``."""
+"""``python -m bench``: compares models on made-up screens and speech. See ``bench/README.md``."""
 
 from __future__ import annotations
 
@@ -9,15 +9,22 @@ import secrets
 import signal
 import sys
 from collections.abc import Callable, Coroutine, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from maximus_server.models.making import model_from
+from maximus_server.models.places import InPixelsHeld
+from maximus_server.models.profile import DEFAULT, TESTED_WITH, read_live, read_profile
 from maximus_server.models.vllm import VllmModel
 from maximus_server.testing.virtual import run_virtual
 
-from . import delays, report, setup
+from . import commands as more
+from . import delays, quality, report, setup
 from .cases import CASES, Case
 from .fake import FAKES, FakeModel
+from .hosted import KEY as HOSTED_KEY
+from .more_cases import FULL
 from .run import CaseResult, MakeModel, run_all
 
 KEY = "MAXIMUS_MODEL_KEY"
@@ -33,13 +40,30 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--precision", help="such as BF16 or FP8")
     run.add_argument("--hardware", help="such as '1x H200 141 GB'")
     run.add_argument("--url", default="http://127.0.0.1:8000/v1", help="the server's address")
+    run.add_argument(
+        "--hosted", action="store_true", help=f"ask a hosted service. Its key is in {HOSTED_KEY}"
+    )
+    run.add_argument("--provider", help="with --hosted: who runs the model. Without it, all are listed")
+    run.add_argument("--limit", type=float, help="with --hosted: spend at most this much, in dollars")
+    run.add_argument("--looks", type=int, default=3, choices=(1, 2, 3), help="with --hosted: how often")
+    run.add_argument(
+        "--names", type=float, default=0, help="with --hosted: tell it this share of the controls"
+    )
+    run.add_argument("--file", type=Path, help="the model's file, which says how it has to be asked")
+    run.add_argument("--second-file", type=Path, help="with --hosted: the file of a second model")
+    run.add_argument("--places", choices=("thousandths", "pixels"), default="", help="how it gives places")
+    run.add_argument("--second", default="", help="with --hosted: a second model for what matters")
+    run.add_argument("--second-provider", help="with --second: who runs it")
+    run.add_argument("--second-places", choices=("thousandths", "pixels"), default="")
     run.add_argument("--repeats", type=int, default=5)
-    run.add_argument("--case", action="append", choices=[c.name for c in CASES], help="only this case")
+    run.add_argument("--case", action="append", choices=[c.name for c in FULL], help="only this case")
+    run.add_argument("--full", action="store_true", help="all cases, and not only the first 18")
     run.add_argument("--out", type=Path, required=True, help="a new results file")
     compare = commands.add_parser("compare", help="put results files side by side")
     compare.add_argument("files", nargs="+", type=Path)
     own = commands.add_parser("delays", help="measure what the server itself adds, without a model")
     own.add_argument("--rounds", type=int, default=50)
+    more.add(commands)
     return parser
 
 
@@ -59,7 +83,7 @@ def _run_fake(args: argparse.Namespace, cases: Sequence[Case]) -> dict[str, obje
 
 
 async def _play_real(
-    model: VllmModel, cases: Sequence[Case], repeats: int, tell: Callable[[CaseResult], None]
+    model: VllmModel | InPixelsHeld, cases: Sequence[Case], repeats: int, tell: Callable[[CaseResult], None]
 ) -> None:
     make: MakeModel = lambda *_: model  # noqa: E731
     try:
@@ -91,10 +115,11 @@ def _until_stopped(play: Coroutine[Any, Any, None]) -> bool:
 def _run_real(args: argparse.Namespace, cases: Sequence[Case]) -> dict[str, object]:
     key = os.environ.get(KEY)
     facts = {k: getattr(args, k) or "" for k in ("model", "revision", "precision", "hardware")}
-    setup.real({**facts, "server": "not asked yet"}, args.repeats, 0, cases)  # before anything is sent
+    setup.real({**facts, "server": "not asked yet"}, args.repeats, DEFAULT, cases)  # before anything is sent
     server = setup.ask_server(args.url, args.model, key)
-    described = setup.real({**facts, "server": server}, args.repeats, 0, cases)
-    model = VllmModel(args.model, args.url, api_key=key, temperature=0)
+    profile = read_profile(args.file) if args.file else DEFAULT
+    described = setup.real({**facts, "server": server}, args.repeats, profile, cases)
+    model = model_from(profile, args.model, args.url, api_key=key)
     results: list[CaseResult] = []
 
     def keep(result: CaseResult) -> None:
@@ -103,6 +128,36 @@ def _run_real(args: argparse.Namespace, cases: Sequence[Case]) -> dict[str, obje
 
     complete = _until_stopped(_play_real(model, cases, args.repeats, keep))
     return report.document({**described, "complete": complete}, results)
+
+
+def _with_files(args: argparse.Namespace) -> argparse.Namespace:
+    """What the files of the models say, where the command does not say it."""
+    told = dict(vars(args))
+    for file, names in (
+        (args.file, ("model", "provider", "places")),
+        (args.second_file, ("second", "second_provider", "second_places")),
+    ):
+        if file is not None:
+            tested = read_live(file).get(TESTED_WITH, {})
+            said = (tested.get("model"), tested.get("provider"), read_profile(file).places)
+            told |= {name: told[name] or value for name, value in zip(names, said, strict=True)}
+    return argparse.Namespace(**told)
+
+
+def _run_hosted(args: argparse.Namespace) -> int:
+    args = _with_files(args)
+    if not args.model or args.limit is None:
+        raise setup.Unfit("a hosted run needs --model and --limit")
+    if args.out.suffix != ".jsonl":
+        raise setup.Unfit("the results of a hosted run are a .jsonl file")
+    key = os.environ.get(HOSTED_KEY, "")
+    if not 0 <= args.names <= 1:
+        raise setup.Unfit("--names is a share from 0 to 1")
+    help_ = {name: getattr(args, name) for name in ("names", "places", "second", "second_places")}
+    plan = replace(quality.only(args.case or ()), **help_)
+    return quality.run(
+        key, args.model, args.provider, args.limit, args.out, plan, args.looks, args.second_provider
+    )
 
 
 def _delays(rounds: int) -> str:
@@ -117,17 +172,22 @@ def main(arguments: Sequence[str] | None = None) -> int:
     """Runs a command and returns the exit code."""
     args = _parser().parse_args(arguments)
     try:
+        if args.command in more.RUN:
+            return more.run(args)
         if args.command == "compare":
             print(report.compare([report.read(path) for path in args.files]), end="")
             return 0
         if args.command == "delays":
             print(_delays(args.rounds), end="")
             return 0
+        if args.hosted:
+            return _run_hosted(args)
         if args.repeats < 1:
             raise setup.Unfit("repeats must be at least 1")
         if args.out.exists():
             raise setup.Unfit(f"{args.out} exists already")
-        cases = [c for c in CASES if not args.case or c.name in args.case]
+        known = FULL if args.full or args.case else CASES
+        cases = [c for c in known if not args.case or c.name in args.case]
         content = _run_fake(args, cases) if args.fake else _run_real(args, cases)
         report.write(args.out, content)
         print(report.compare([content]), end="")

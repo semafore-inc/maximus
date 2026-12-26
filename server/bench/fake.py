@@ -9,6 +9,7 @@ import re
 from collections.abc import AsyncGenerator, Mapping
 from dataclasses import dataclass
 
+from maximus_server.controls import Controls
 from maximus_server.conversation import Conversation, Picture
 from maximus_server.models import End
 from maximus_server.prompt import CHECK_PROMPT
@@ -144,6 +145,8 @@ def _read(conversation: Conversation) -> _Known:
         for part in message.parts:
             if isinstance(part, Picture):
                 picture, sent = part.number, ""
+            elif isinstance(part, Controls):
+                continue  # it knows the screen already
             elif part.startswith("not sent"):
                 sent = ""  # it did not happen, so it has to be written again
             elif part.startswith("The person has finished speaking"):

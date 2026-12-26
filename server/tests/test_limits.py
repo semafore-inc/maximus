@@ -337,8 +337,11 @@ def test_done_needs_a_step_that_ran_or_the_current_picture(status):
 # ---- A checker that is no help
 
 
-@pytest.mark.parametrize("steps", ["", BAR])
-def test_a_checker_that_never_answers_ends_in_failed(steps):
+NOBODY_KNOWS = 'I clicked "Bar". I cannot tell whether that worked, so please check.'
+
+
+@pytest.mark.parametrize(("steps", "end"), [("", "failed"), (BAR, "done")])
+def test_a_checker_that_never_answers_ends_without_a_claim(steps, end):
     async def scene(s):
         async def never(*_args, **_options):
             await asyncio.Event().wait()
@@ -347,18 +350,20 @@ def test_a_checker_that_never_answers_ends_in_failed(steps):
         await s.say("make it a bar chart")
 
     s = play(scene, then=steps + "done", seconds=60)
-    assert tasks(s)[-1][0] == "failed"
-    at = next(t for t, topic, e in s.events if topic == m.TASK and e["state"] == "failed")
+    assert tasks(s)[-1][0] == end
+    assert s.said == [NOBODY_KNOWS if steps else "I could not check whether it worked. Please have a look."]
+    at = next(t for t, topic, e in s.events if topic == m.TASK and e["state"] == end)
     assert at < 25
 
 
-def test_a_check_that_never_starts_ends_in_failed():
+def test_a_check_that_never_starts_ends_without_a_claim():
     async def scene(s):
         s.runtime.start_check = lambda _turn: None
         await s.say("make it a bar chart")
 
     s = play(scene, then=BAR + "done", seconds=60)
-    assert tasks(s)[-1][0] == "failed"
+    assert tasks(s)[-1][0] == "done"
+    assert s.said == [NOBODY_KNOWS]
 
 
 # ---- 8. Side talk that is noticed one word late
@@ -514,7 +519,7 @@ def test_the_checker_may_be_silent_once():
     assert tasks(s)[-1][0] == "done"
 
 
-def test_a_checker_that_breaks_ends_in_failed(caplog):
+def test_a_checker_that_breaks_ends_without_a_claim(caplog):
     async def scene(s):
         async def broken(*_args, **_kwargs):
             raise ValueError("private words")
@@ -523,5 +528,6 @@ def test_a_checker_that_breaks_ends_in_failed(caplog):
         typed(s, "make it a bar chart", 1)
 
     s = play(scene, then=BAR + "done", seconds=120)
-    assert tasks(s)[-1] == ("failed", 1)
+    assert tasks(s)[-1] == ("done", 1)
+    assert s.said == [NOBODY_KNOWS]
     assert "private words" not in caplog.text

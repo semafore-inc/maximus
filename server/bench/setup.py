@@ -15,7 +15,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from maximus_server.models.vllm import NO_THINKING
+from maximus_server.models.profile import Profile
 from maximus_server.prompt import ACTION_PROMPT, CHECK_PROMPT
 from maximus_server.runtime import Options
 
@@ -61,7 +61,7 @@ def fake(name: str, repeats: int, cases: Sequence[Case] = CASES) -> dict[str, An
 
 
 def real(
-    facts: Mapping[str, str], repeats: int, temperature: float, cases: Sequence[Case] = CASES
+    facts: Mapping[str, str], repeats: int, profile: Profile, cases: Sequence[Case] = CASES
 ) -> dict[str, Any]:
     """A run against a model server. Refuses one that could not be repeated."""
     missing = [k for k in ("model", "revision", "precision", "hardware", "server") if not facts.get(k)]
@@ -75,7 +75,8 @@ def real(
         "name": facts["model"].rsplit("/", 1)[-1],
         "fake": False,
         "clock": "real",
-        "sampling": {"temperature": temperature, "chat_template_kwargs": NO_THINKING},
+        "sampling": {"temperature": profile.temperature, **profile.request},
+        "asked": {"places": profile.places, "held": profile.held, "think_tokens": profile.think_tokens},
     }
 
 
@@ -117,6 +118,25 @@ def _cases_hash() -> str:
     """Covers what the cases say and the pixels a model sees, which also depend on the drawing library."""
     parts = [(HERE / name).read_bytes() for name in ("cases.py", "world.py", "device.py", "run.py")]
     return _hash(b"".join([*parts, *(draw(c.app, c.start) for c in CASES)]))
+
+
+#: These start, stop, show or judge. They do not change what is measured.
+AROUND = (
+    "__main__.py",
+    "commands.py",
+    "decide.py",
+    "gate.py",
+    "guard.py",
+    "rehearse.py",
+    "report.py",
+    "servers.py",
+)
+
+
+def test_hash() -> str:
+    """Covers what measures. When it changes, the numbers before and after do not belong together."""
+    files = [p for p in sorted(HERE.rglob("*.py")) if "tests" not in p.relative_to(HERE).parts]
+    return _hash(b"".join(p.read_bytes() for p in files if p.name not in AROUND))
 
 
 def _hash(content: bytes) -> str:

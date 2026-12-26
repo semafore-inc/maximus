@@ -11,13 +11,13 @@ KEEP_ENTRIES = 60
 MAX_TEXT = 300
 
 
-def shorter(log: TaskLog, request: str, latest: Frame | None) -> Conversation:
+def shorter(log: TaskLog, request: str, latest: Frame | None, prompt: str = ACTION_PROMPT) -> Conversation:
     """What happened, the request now, and the newest picture."""
     lines = ["What happened earlier, in short:"]
     lines += [_line(entry) for entry in log.since(log.version - KEEP_ENTRIES)]
     if request:
         lines.append(f"The request now: {quoted(request)}")
-    talk = Conversation().add("system", ACTION_PROMPT)
+    talk = Conversation().add("system", prompt)
     if latest is None:
         return talk.add("user", "\n".join(lines))
     lines.append(f"picture {latest.number}:")

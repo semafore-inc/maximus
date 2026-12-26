@@ -1,0 +1,70 @@
+name: server-deploy
+
+# The hosted server: its tests, and a rehearsal of a whole day in its container. Everything around it is made up, so
+# this needs no secret, no GPU and no account. Nothing is published.
+
+on:
+  push:
+    paths: ["server/**", ".github/workflows/server-deploy.yml"]
+  pull_request:
+    paths: ["server/**", ".github/workflows/server-deploy.yml"]
+  # By hand, it builds the image for a GPU instead. That one holds vLLM and has 11 GB to download.
+  workflow_dispatch:
+    inputs:
+      model:
+        description: The file of models/ whose engine is used
+        type: choice
+        options: [holo4-35b-fp8, qwen4-35b-fp8]
+        default: holo4-35b-fp8
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-deploy-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: server/deploy
+
+jobs:
+  rehearse:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install --require-hashes -r requirements-dev.lock
+      - run: ruff check . && ruff format --check .
+      - run: mypy
+      - run: pytest -n 4 --cov -rs
+      - name: Build the container, and rehearse a day with it
+        env:
+          PYTHON: python
+        run: ./rehearse.sh --docker
+
+  engine:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Make room
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          df -h /
+      # The build itself checks that the server and the engine can be imported with each other's packages.
+      - name: Build the image for a GPU
+        env:
+          MODEL: ${{ inputs.model }}
+        run: |
+          engine=$(jq -er .engine "models/$MODEL.json")
+          docker build --file Dockerfile --target hosted --build-arg "ENGINE=$engine" --tag maximus:hosted ..

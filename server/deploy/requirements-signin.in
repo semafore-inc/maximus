@@ -1,0 +1,5 @@
+# What the sign-in service needs.
+httpx>=0.28,<1
+pyjwt[crypto]>=2.10,<3
+starlette>=0.46,<2
+uvicorn>=0.34,<1

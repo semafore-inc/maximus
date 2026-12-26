@@ -15,6 +15,8 @@ PICTURE_BYTES = 1024 * 1024
 HAS_LIVE_SPEECH = hasattr(sf.models, "StreamingTranscriber")
 HAS_LIMITS = hasattr(sf, "InputLimits")
 HAS_AREAS = hasattr(sf.Context, "picture")
+#: How many pictures a second the installed semafore hands on. It drops the others.
+RATE = PICTURES_PER_SECOND if HAS_LIMITS else 1
 
 
 class NeedsNewerSemafore(RuntimeError):
