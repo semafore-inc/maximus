@@ -28,11 +28,11 @@ from PIL import Image
 
 from maximus_server.controls import Control, Controls
 from maximus_server.conversation import Conversation, Part, Picture
-from maximus_server.lean import lean
 from maximus_server.models.places import _line, _to_thousandths, in_pixels, size_of
 from maximus_server.prompt import ACTION_PROMPT, quoted
 
 from .hosted import FREE, KEY, Purse, Route, Service, Stopped, _cost, _most, body_of
+from .lean import lean
 from .looks import LOOKS
 from .points import TARGETS, Target, _click
 from .world import Item, draw

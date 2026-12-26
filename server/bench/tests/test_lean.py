@@ -1,12 +1,13 @@
+# mypy: ignore-errors
 """A question holds the first and the newest pictures. What was said and done stays."""
 
 import asyncio
 
 import pytest
 
+from bench.lean import Lean, lean
 from maximus_server.controls import Controls
 from maximus_server.conversation import NOT_KEPT, Conversation, Picture
-from maximus_server.lean import Lean, lean
 from maximus_server.models import End
 
 

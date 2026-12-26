@@ -304,6 +304,17 @@ Without a GPU, a made-up server shows that all of this works. It says nothing ab
 .venv/bin/python -m bench.stand_in --port 8000 --model made-up/model --exam
 ```
 
+### Read it here, write it there
+
+Most requests need something from a screen that is gone when it is used. `bench.carry` has four such errands, with two
+values on two screens and a form on a third. The server plays them as it does for a person, in real time. They show
+what the model forgets when older pictures are taken away, and how long a whole request takes. The key comes on the
+standard input. Nothing is asked if too little would stay in the account.
+
+```bash
+.venv/bin/python -m bench.carry --limit 0.30 --repeats 2 --out FOLDER
+```
+
 ### Two kinds of help
 
 The server gives neither of them yet. This shows what each would be worth ([`helped.py`](helped.py)), and such results do

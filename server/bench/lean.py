@@ -1,23 +1,16 @@
 """A question with few pictures: the first one, and the newest ones. What was said and done stays.
 
-A picture that the model server knows already still costs time. In 272 answers of a hosted model, 1,000
-known tokens took 110 ms, and that is one picture. Late in a long task, each step waited 1.7 s for old ones.
-
-But the model forgets what it has read on a picture that is gone. Asked to carry two values from two screens
-to a third one, it walked in circles with the newest one or two. So this is not used by the server yet. It
-needs a line in which the model writes down what it will need, see ``bench/carry.py``.
-
-Only the newest pictures change from one question to the next. So the model server can go on using what it
-knows of everything before them.
+Only for measuring what old pictures cost, in :mod:`bench.pace`. The server does not do this, because the
+model forgets what it has read on a picture that is gone. See :mod:`bench.carry`.
 """
 
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 
-from .controls import Controls
-from .conversation import NOT_KEPT, Conversation, Message, Picture
-from .models import ActionModel, End
+from maximus_server.controls import Controls
+from maximus_server.conversation import NOT_KEPT, Conversation, Message, Picture
+from maximus_server.models import ActionModel, End
 
 NEWEST = 1
 

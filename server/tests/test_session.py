@@ -8,6 +8,7 @@ from stage import play
 
 from maximus_server import messages as m
 from maximus_server.models import ModelError
+from maximus_server.proof import NOT_YET
 from maximus_server.runtime import Options
 from maximus_server.seeing import Frame
 from maximus_server.tasks import describe
@@ -235,14 +236,14 @@ def test_this_one_is_matched_to_the_moment_it_was_said():
 # ---- results and checks ---------------------------------------------------------------------
 
 
-def test_a_reply_may_come_early_but_done_comes_only_after_the_check():
+def test_done_comes_only_after_the_check():
     async def scene(s):
         await s.say("make it a bar chart")
 
     s = play(scene, [BAR + 'done "Done."', "wait"], ["no a1\nno goal \"Still a pie\""],
              then_check="unsure goal", seconds=0.4)  # fmt: skip
     assert "done" not in [state for state, _ in s.states]
-    assert s.said == ["Done."]
+    assert "Done." not in s.said
 
 
 @pytest.mark.parametrize("status", ["denied", "refused", "failed"])
@@ -309,8 +310,7 @@ def test_a_failed_check_leads_to_another_try():
     s = play(scene, [BAR + 'done "Done."', BAR + 'done "Done now."'], [no, no])
     assert s.labels == ["Bar", "Bar"]
     assert 'check: a1 did not work: "Still a pie"' in s.heard_by_model(1)
-    assert s.said == ["Done.", "Done now."]  # it corrects itself
-    assert "has read your reply" in s.heard_by_model(1)
+    assert s.said == [NOT_YET, "Done now."]  # it never claims the first
     assert s.states[-1] == ("done", 1)
 
 
@@ -613,7 +613,7 @@ def test_the_log_can_be_followed_by_another_reader():
 
     s = play(scene, [BAR + 'done "Done."'])
     kinds = [e.kind for e in s.session.log.since(0)]
-    assert kinds == ["request", "step", "result", "said", "checked", "done"]
+    assert kinds == ["request", "step", "result", "said", "checked", "said", "done"]
     assert s.session.log.since(s.session.log.version) == []
     assert "Done." not in repr(s.session.log.since(0))
 

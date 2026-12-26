@@ -1,43 +1,52 @@
-"""Read it on one screen, write it on another: what happens when older pictures are taken away.
+"""Read it on one screen, write it on another: ``python -m bench.carry``.
 
-``python -m bench.carry``. The model works by itself here, screen by screen, until it says that it is done.
-Two values are each on a screen of their own, and both have to end up in a form on a third one.
+Two values are each on a screen of their own, and both have to end up in a form on a third one. The server
+plays these errands as it does for a person, in real time and with its own client for the hosted model. So
+this shows what the model forgets when older pictures are taken away, and how long a whole request takes.
+
+The key is read from the standard input or the environment. All runs with one ``--out`` share one limit.
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 import secrets
 import sys
-import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
 
-from maximus_server.controls import Control, Controls
-from maximus_server.conversation import Conversation, Part, Picture
-from maximus_server.lines import BadLine, parse_line
 from maximus_server.messages import Action
-from maximus_server.models.places import _line, _to_thousandths, in_pixels
-from maximus_server.prompt import ACTION_PROMPT, quoted
+from maximus_server.models import ActionModel
+from maximus_server.models.hosted import HostedModel
+from maximus_server.models.making import HostedInPixels, hosted_from
+from maximus_server.models.profile import read_profile
+from maximus_server.runtime import Options
+from maximus_server.settings import SERVICES, Hosted
 
-from .hosted import KEY, Purse
-from .pace import LEAVE, MODEL, Live, Way
-from .world import HEIGHT, WIDTH, App, Item, State, draw, perform
+from .cases import Case
+from .device import script
+from .helped import knowing
+from .hosted import KEY, Purse, Stopped
+from .pace import LEAVE, Live
+from .run import QUIET_S, CaseResult, try_case
+from .world import App, Item, State
 
-RESTS = (2, 4, 8, 16)  #: Seconds.
-MOST = 14  #: Questions for one errand.
 PAGES = ("Home", "Orders", "People", "Form")
-Ask = Callable[[Conversation], Mapping[str, Any]]
+FIELDS = ("Price", "Phone")
+SERVICE = "openrouter"
+MODEL_FILE = Path(__file__).parent.parent / "deploy" / "models" / "inkling-2-small.json"
 
-_WAIT = "wait                            the request is not clear yet"
-REMEMBER = (
-    'remember "TEXT"                 what you will need from this screen later, right before your next '
-    "step in the same answer. Older pictures are taken away\n"
-)
+#: How many earlier pictures stay. The server as it is keeps 3.
+#: What it needs of the others, the model writes down.
+WAYS: Mapping[str, Options] = {
+    "all": Options(keep_pictures=99, max_pictures=99),
+    "keeps 3": Options(),
+    "keeps 1": Options(keep_pictures=1),
+}
 
 
 @dataclass(frozen=True)
@@ -49,39 +58,36 @@ class Errand:
     person: str
     phone: str
 
-    @property
-    def words(self) -> str:
-        return f"put the price of the {self.thing} and {self.person}'s phone number into the form"
+    def is_done(self, state: State) -> bool:
+        """Whether both values are in the form."""
+        return (state["Price"], state["Phone"]) == (self.price, self.phone)
 
 
 ERRANDS = (
-    Errand("desk lamp", "48.35", "Kim", "555 0172"),
+    Errand("desk lamp", "48.35", "Vera", "555 0172"),
     Errand("wool blanket", "72.90", "Omar", "555 0119"),
     Errand("tea pot", "19.25", "Ines", "555 0148"),
     Errand("garden chair", "134.60", "Jonas", "555 0163"),
 )
 
 
-@dataclass(frozen=True)
-class Ran:
-    """How one errand went."""
-
-    way: str
-    errand: str
-    right: bool
-    questions: int
-    ms: float  #: What the model took in all.
-    price: str
-    phone: str
-    answers: tuple[str, ...]
-    error: str = ""
-
-
 def _view(state: State) -> tuple[Item, ...]:
     tabs = tuple(
         Item(name, "tab", 40 + 200 * n, 60, 160, 50, on=state["page"] == name) for n, name in enumerate(PAGES)
     )
-    return (*tabs, *_PAGE[state["page"]](state))
+    return (*tabs, *_page(state))
+
+
+def _page(state: State) -> tuple[Item, ...]:
+    if state["page"] == "Orders":
+        return _table([(e.thing.capitalize(), e.price) for e in ERRANDS])
+    if state["page"] == "People":
+        return _table([(e.person, e.phone) for e in ERRANDS])
+    if state["page"] == "Form":
+        return tuple(
+            Item(f, "field", 80, 200 + 120 * n, 400, 60, value=state[f]) for n, f in enumerate(FIELDS)
+        )
+    return _table([("Welcome", "Orders, people and a form")])
 
 
 def _table(rows: Sequence[tuple[str, str]]) -> tuple[Item, ...]:
@@ -92,171 +98,106 @@ def _table(rows: Sequence[tuple[str, str]]) -> tuple[Item, ...]:
     )
 
 
-_PAGE: Mapping[str, Callable[[State], tuple[Item, ...]]] = {
-    "Home": lambda _: _table((("Welcome", "Orders, people and a form"),)),
-    "Orders": lambda _: _table([(e.thing.capitalize(), e.price) for e in ERRANDS]),
-    "People": lambda _: _table([(e.person, e.phone) for e in ERRANDS]),
-    "Form": lambda s: (
-        Item("Price", "field", 80, 200, 400, 60, value=s["Price"]),
-        Item("Phone", "field", 80, 320, 400, 60, value=s["Phone"]),
-    ),
-}
-
-
 def _use(state: State, name: str, action: Action) -> State:
     if name in PAGES:
         return {**state, "page": name}
-    return (
-        {**state, name: action.text or ""} if action.kind == "type" and name in ("Price", "Phone") else state
-    )
+    return {**state, name: action.text or ""} if action.kind == "type" and name in FIELDS else state
 
 
 OFFICE = App("Office", _view, _use)
-START: State = {"page": "Home", "Price": "", "Phone": ""}
 
 
-def _screen(state: State, number: int, mark: str) -> tuple[Part, ...]:
-    names = tuple(Control(i.label, i.role, *i.center) for i in _view(state) if i.role != "text")
-    picture = Picture(number, "image/png", draw(OFFICE, state, f"{mark}/{number}"))
-    return f"picture {number}:", picture, Controls(number, names)
-
-
-def _rules(*, remembers: bool) -> str:
-    if not remembers:
-        return ACTION_PROMPT
-    before, wait, after = ACTION_PROMPT.partition(_WAIT)
-    return f"{before}{REMEMBER}{wait}{after}"
-
-
-def _do(state: State, answer: str) -> tuple[State, tuple[str, ...], bool]:
-    """The state after an answer, what became of each step, and whether the model is finished."""
-    notes: tuple[str, ...] = ()
-    for text in filter(None, answer.split("\n")):
-        try:
-            line = parse_line(text)
-        except BadLine:
-            continue
-        if line.verb in ("done", "fail", "ask", "ignore"):
-            return state, notes, True
-        if line.action is not None and not line.action.draws:
-            state, how = perform(OFFICE, state, line.action)
-            notes = (*notes, f"a{len(notes) + 1} {how}")
-            if how != "done":
-                break
-    return state, notes, False
-
-
-def run(errand: Errand, ask: Ask, *, remembers: bool, mark: str, name: str = "") -> Ran:
-    """One errand. ``ask`` gets the whole talk, and takes away what its way takes away."""
-    state, spent = START, 0.0
-    answers: tuple[str, ...] = ()
-    talk = Conversation().add("system", _rules(remembers=remembers))
-    told: tuple[str, ...] = (f"typed: {quoted(errand.words)}",)
-    for number in range(1, MOST + 1):
-        talk = talk.add("user", *told, *_screen(state, number, mark))
-        found = ask(talk)
-        answer = found.get("text", "")
-        answers, spent = (*answers, answer), spent + found.get("end_ms", 0)
-        state, told, over = _do(state, answer)
-        right = (state["Price"], state["Phone"]) == (errand.price, errand.phone)
-        if found.get("error") or (over and (right or "\ndone" not in f"\n{answer}")):
-            break
-        told = (*told, "check: not finished") if over else told
-        talk = talk.add("assistant", answer or "wait")
-    right = (state["Price"], state["Phone"]) == (errand.price, errand.phone)
-    return Ran(
-        way=name,
-        errand=errand.thing,
-        right=right,
-        questions=len(answers),
-        ms=round(spent, 1),
-        price=state["Price"],
-        phone=state["Phone"],
-        answers=answers,
-        error=found.get("error", ""),
+def case_of(errand: Errand) -> Case:
+    """The errand as a case of the bench."""
+    return Case(
+        name=errand.thing.replace(" ", "_"),
+        group="errand",
+        app=OFFICE,
+        start={"page": "Home", "Price": "", "Phone": ""},
+        speech=(f"put the price of the {errand.thing} and {errand.person}'s phone number into the ^form",),
+        goal=errand.is_done,
+        allowed=frozenset({*PAGES, *FIELDS}),
     )
 
 
-def asker(service: Live, way: Way) -> Ask:
-    """Asks the hosted model in one way. It counts in pixels, and everybody else in thousandths."""
-    route = service.route(MODEL, way.provider)
-    back = _to_thousandths(WIDTH, HEIGHT)
+@dataclass(frozen=True)
+class Ran:
+    """How one errand went. ``ms``: from the last word until the server had finished, checks included."""
 
-    def ask(talk: Conversation) -> Mapping[str, Any]:
-        found = service.timed(route, in_pixels(way.talk(talk), WIDTH, HEIGHT))
-        text = "\n".join(_line(line, back) for line in found.get("text", "").split("\n"))
-        return {**found, "text": text}
-
-    return ask
+    way: str
+    ms: float
+    result: CaseResult
 
 
-def patient(ask: Ask, *, rest: Callable[[float], None] = time.sleep) -> Ask:
-    """Asks again when the service refuses because of too many questions. Speed does not count here."""
-
-    def again(talk: Conversation) -> Mapping[str, Any]:
-        found = ask(talk)
-        for wait in RESTS:
-            if found.get("error") not in ("429", "503"):
-                break
-            rest(wait)
-            found = ask(talk)
-        return found
-
-    return again
+async def run(errand: Errand, way: str, model: ActionModel, mark: str = "") -> Ran:
+    """One errand in a session of its own."""
+    case, loop = case_of(errand), asyncio.get_running_loop()
+    began = loop.time()
+    result = await try_case(
+        case, lambda c, frames, _: knowing(model, c.app, frames, 1), 0, WAYS[way], run=mark
+    )
+    ms = (loop.time() - began - QUIET_S) * 1000 - script(case).updates[-1].at
+    return Ran(way, round(ms, 1), result)
 
 
 def table(kept: Sequence[Ran]) -> str:
     """One line for each way."""
     lines = [
-        "| Way | Errands | Right | Broken | Questions each | Model, ms each |",
+        "| Way | Errands | Right | Model faults | Answers each | Seconds each, if right |",
         "|---|---:|---:|---:|---:|---:|",
     ]
-    for name in dict.fromkeys(r.way for r in kept):
-        mine = [r for r in kept if r.way == name]
-        whole = [r for r in mine if not r.error] or mine
-        each, ms = sum(r.questions for r in whole) / len(whole), sum(r.ms for r in whole) / len(whole)
-        right, broken = sum(r.right for r in mine), sum(bool(r.error) for r in mine)
-        lines.append(f"| {name} | {len(mine)} | {right} | {broken} | {each:.1f} | {ms:.0f} |")
+    for way in dict.fromkeys(r.way for r in kept):
+        mine = [r for r in kept if r.way == way]
+        right = [r for r in mine if r.result.success]
+        answers = sum(len(r.result.first_text_ms) for r in mine) / len(mine)
+        seconds = f"{sum(r.ms for r in right) / len(right) / 1000:.1f}" if right else "-"
+        faults = sum(r.result.model_errors for r in mine)
+        lines.append(f"| {way} | {len(mine)} | {len(right)} | {faults} | {answers:.1f} | {seconds} |")
     return "\n".join(lines)
+
+
+def model_with(key: str, limit: float, out: Path) -> HostedModel | HostedInPixels:
+    """The server's own client, with a limit of its own for all runs in this folder."""
+    spent = out / "spent-errands.json"
+    hosted = Hosted(SERVICE, usd_per_day=limit, usd_per_session=limit, usd_in_all=limit, spent_file=spent)
+    return hosted_from(read_profile(MODEL_FILE), hosted, SERVICES[SERVICE], key)
+
+
+async def _play(key: str, limit: float, out: Path, ways: Sequence[str], repeats: int) -> list[Ran]:
+    model, kept = model_with(key, limit, out), list[Ran]()
+    try:
+        await model.check()
+        with (out / "errands.jsonl").open("a", encoding="utf-8") as file:
+            for errand in ERRANDS * repeats:
+                for way in ways:
+                    ran = await run(errand, way, model.for_session(), secrets.token_hex(4))
+                    kept.append(ran)
+                    file.write(json.dumps(asdict(ran)) + "\n")
+                    file.flush()
+    finally:
+        await model.close()
+    return kept
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
     """See the top of this file."""
     parser = argparse.ArgumentParser(prog="python -m bench.carry")
-    parser.add_argument("--provider", default="digitalocean")
+    parser.add_argument("--way", action="append", choices=WAYS, help="only this one. Without it, all")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--limit", type=float, required=True, help="USD, for all runs with this folder")
+    parser.add_argument("--leave", type=float, default=LEAVE, help="USD that must stay in the account")
     parser.add_argument("--out", type=Path, required=True, help="a folder outside of this repository")
     args = parser.parse_args(arguments)
     key = os.environ.get(KEY) or sys.stdin.readline().strip()
-    ways = (
-        (Way("all", args.provider), False),
-        (Way("1 to 5", args.provider, newest=1, most=5), False),
-        (Way("newest 1, remembers", args.provider, newest=1), True),
-        (Way("1 to 5, remembers", args.provider, newest=1, most=5), True),
-    )
-    purse, kept = Purse(args.limit, args.out / "purse.json"), list[Ran]()
-    with purse.alone(), (args.out / "errands.jsonl").open("a", encoding="utf-8") as file:
-        service = Live(key, purse)
-        try:
-            service.leave(LEAVE, limit=max(0.0, args.limit - purse.spent))
-            for errand in ERRANDS * args.repeats:
-                for way, remembers in ways:
-                    mark = secrets.token_hex(4)
-                    found = run(
-                        errand,
-                        asker(service, way),
-                        remembers=remembers,
-                        mark=mark,
-                        name=way.name,
-                    )
-                    kept.append(found)
-                    file.write(json.dumps(asdict(found)) + "\n")
-                    file.flush()
-        finally:
-            service.close()
-            print(table(kept))
-            print(f"spent in all: {purse.spent:.4f} USD")
+    guard = Live(key, Purse(args.limit, args.out / "purse.json"))
+    try:
+        guard.leave(args.leave, limit=args.limit)
+    except Stopped as stopped:
+        print(f"bench: {stopped}", file=sys.stderr)
+        return 2
+    finally:
+        guard.close()
+    print(table(asyncio.run(_play(key, args.limit, args.out, args.way or tuple(WAYS), args.repeats))))
     return 0
 
 

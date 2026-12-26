@@ -400,7 +400,13 @@ class Worker(Tidier):
         if turn.ended == "done" and not broken:
             self._take_done(m.Reply(turn.reply))
         nothing = turn.ended is None and not (
-            turn.inputs or turn.shown or turn.blocked or turn.dropped or turn.ignored or turn.late
+            turn.inputs
+            or turn.shown
+            or turn.blocked
+            or turn.dropped
+            or turn.noted
+            or turn.ignored
+            or turn.late
         )
         if not turn.ignored:
             if self.task and not self._briefing.has_new_text(self._transcript, self.task.utterances):
@@ -475,7 +481,7 @@ class Worker(Tidier):
             return  # the results come next
         if turn.shown:
             self._finishing = self._finishing or m.Reply("")
-        elif turn.blocked or turn.dropped:
+        elif turn.blocked or turn.dropped or turn.noted:
             self._try_again()
         elif turn.ignored and turn.had_steps_to_go:
             self._go_on = True
@@ -560,6 +566,7 @@ class Worker(Tidier):
             self._said = (*self._said, text)[-20:]
             self._say(m.Reply(text), publish, read=turn.read)
         elif line.verb == "remember":
+            turn.noted += 1
             self.log.add("remembered", self.task.id, self.task.rev, text=text)
         elif line.verb == "title" or (
             # The change is already known, or there is nothing yet that it could change.
