@@ -198,19 +198,24 @@ class Worker(Tidier):
         mine = [s for s in self._mine() if not (s.action.draws or s.missed or self._was_dropped(s))]
         mine = [s for s in mine if not (twice and s.sent >= turn.at)]
         moved = self._moved(action, turn, mine)
-        same = [s for s in self._may_repeat(action, mine) if same_place(action, s.action) or s.id in moved]
+        same = [
+            s for s in self._may_repeat(action, mine, turn) if same_place(action, s.action) or s.id in moved
+        ]
         same = [s for s in same if s not in missed]
         # A picture from the middle of the typing shows a part of it, so it does not count as one of the step.
         new = [s for s in mine if s.id in turn.unseen or not self._shows(s)]
         same += [s for s in new if ends_with(s.action, action) and s not in same]
         blind = any(s.status == "done" and s.id in turn.unseen and not self._shows_effect(s) for s in same)
         if blind or len(missed) >= AIMS:
+            self._too_soon |= {s.id for s in same}
             self._wait_for_picture(action)
             return True
         if any(s.id in turn.unseen or (self._runs(s) and not several) for s in same):
+            self._too_soon |= {s.id for s in same}
             return True
         done = [s for s in same if s.status == "done"]
         if not several and turn.at < (until := self._until_told_apart(done)) - 0.002:
+            self._too_soon |= {s.id for s in same}
             self._wait_for_effect(action, until, turn)
             return True
         return self._needs_a_look(action, done, turn, moved)
