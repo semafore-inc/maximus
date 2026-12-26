@@ -7,12 +7,13 @@ from dataclasses import replace
 from . import messages as m
 from .changes import has_changed
 from .gate import NO_PICTURE
+from .moved import has_moved
 from .proof import Prover
 from .rules import may_limit, needs_finished_speech, plain
 from .runtime import Publish
 from .seeing import Frame
 from .state import Turn
-from .tasks import Step, describe, is_named, moves_on, only_selects, opens, same_place, told
+from .tasks import Step, describe, is_named, moves_on, near, only_selects, opens, same_place, told
 from .tasks import is_again as same_label
 from .trying import CLICKS, aims_anew
 
@@ -132,6 +133,10 @@ class Holder(Prover):
         others = [s for s in later if not s.action.draws and not same_label(s.action, step.action)]
         return any(s.status == "done" and self._shows_clearly(s) for s in others)
 
+    def _until_last_apart(self) -> float:
+        last = max((s for s in self._mine() if s.status == "done"), key=lambda s: s.ended, default=None)
+        return self._until_told_apart([last]) if last is not None and not last.action.draws else 0.0
+
     def _until_told_apart(self, same: list[Step]) -> float:
         """When a picture shows this step, and not only another one of the same answer that ran before it."""
         mine = [s for s in self._mine() if not s.action.draws]
@@ -159,16 +164,29 @@ class Holder(Prover):
         likely = step.action.kind != "type" and not told_apart
         return likely and step.verdict is None and self._shows_effect(step)
 
-    def _needs_a_look(self, action: m.Action, same: list[Step], turn: Turn) -> bool:
+    def _moved(self, action: m.Action, turn: Turn, steps: list[Step]) -> frozenset[str]:
+        """The clicks on this same button from before it moved, for instance because a banner came."""
+        if action.kind not in CLICKS or turn.frame is None:
+            return frozenset()
+        now = self.frames.names(turn.frame.number)
+        others = [s for s in steps if not near(action, s.action)]
+        return frozenset(
+            s.id for s in others if has_moved(action, s.action, self.frames.names(s.frame or 0), now)
+        )
+
+    def _needs_a_look(
+        self, action: m.Action, same: list[Step], turn: Turn, moved: frozenset[str] = frozenset()
+    ) -> bool:
         """Whether a step had no effect the last time, or no clear one several times. Then a look comes first.
 
-        Several keys in one answer are on purpose, and so are many that only move through something.
+        Several keys in one answer are on purpose, and so are many that only move through something. If the
+        button has ``moved``, much of the screen changed, and that proves nothing.
         """
         ran = [s for s in same if self._began[1] <= s.sent < turn.at]
-        unclear = [s for s in ran if not self._shows_clearly(s)]
+        unclear = [s for s in ran if s.verdict != "yes" and (s.id in moved or not self._shows_clearly(s))]
         if moves_on(action) or not unclear or self.task is None:
             return False
-        nothing = [s for s in unclear if not self._seems_to_work(s)]
+        nothing = [s for s in unclear if s.id in moved or not self._seems_to_work(s)]
         self._wanted_again |= {s.id for s in unclear}  # so somebody looks what it did
         if len(unclear) < MOST and (not nothing or action.keys is not None):
             return False

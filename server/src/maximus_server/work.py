@@ -153,8 +153,8 @@ class Worker(Tidier):
         due += self._more_due(now)
         if not due:
             return None
-        # A picture from the middle of the typing shows a part of the text, and the model would add the rest.
-        delay = max(0.0, min(due), self._asks.wait_for_number(now), self._until_seen(now, typed=True))
+        # Without a picture of the last step, the model undoes it, or adds the rest of a text once more.
+        delay = max(0.0, min(due), self._asks.wait_for_number(now), self._until_seen(now, words=True))
         if not self._has_current_picture():
             delay = max(delay, self.task.started + self.options.first_picture - now)
         return delay
@@ -193,7 +193,8 @@ class Worker(Tidier):
             self._wait_for_effect(action, until, turn)
             return True
         mine = [s for s in self._mine() if not (s.action.draws or s.missed or self._was_dropped(s))]
-        same = [s for s in self._may_repeat(action, mine) if same_place(action, s.action)]
+        moved = self._moved(action, turn, mine)
+        same = [s for s in self._may_repeat(action, mine) if same_place(action, s.action) or s.id in moved]
         same = [s for s in same if s not in missed]
         same += [s for s in mine if ends_with(s.action, action) and s not in same and not self._shows(s)]
         blind = any(s.status == "done" and s.id in turn.unseen and not self._shows_effect(s) for s in same)
@@ -206,7 +207,7 @@ class Worker(Tidier):
         if not several and turn.at < (until := self._until_told_apart(done)) - 0.002:
             self._wait_for_effect(action, until, turn)
             return True
-        return self._needs_a_look(action, done, turn)
+        return self._needs_a_look(action, done, turn, moved)
 
     def _pause(self, question: str, publish: Publish) -> None:
         """Nothing is asked of the model or sent until the person has answered."""
@@ -266,6 +267,7 @@ class Worker(Tidier):
             self._nudged = True
             self._briefing.note(self._decide)
         self._nudge_at, self._rest_until, self._waits_for_last = None, 0.0, False
+        self._note_what_is_unseen()
         parts = self._briefing.compose(
             self._transcript, task.utterances, self.frames, self._trail, self._read_already()
         )

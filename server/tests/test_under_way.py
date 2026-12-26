@@ -37,13 +37,20 @@ def pictures(call):
     return [part.data for part in call.messages[-1].parts if not isinstance(part, str)]
 
 
-@pytest.mark.parametrize(("run", "show", "then"), [(0.3, 0.3, 0.9), (0.3, 0.6, 1.0), (0.6, 0.5, 0.9)])
-def test_the_next_question_shows_the_last_step(run, show, then):
-    s = twice(run, show, then=then)
+def test_steps_under_way_are_not_sent_again_and_the_next_question_shows_them():
+    s = twice(0.6, 0.5)
     assert len(s.actions) == 2
     after = s.model.asked[2]
     assert "not sent again" in after.messages[-1].text
     assert "a2 done" in after.messages[-1].text
+    assert pictures(after) == [b"after 2"]
+
+
+@pytest.mark.parametrize(("run", "show", "then"), [(0.3, 0.3, 0.9), (0.3, 0.5, 1.0), (0.6, 0.5, 0.9)])
+def test_the_model_hears_that_a_step_is_done_together_with_its_picture(run, show, then):
+    """Not with one that shows only the step before it."""
+    asked = twice(run, show, then=then).model.asked
+    after = next(call for call in asked if "a2 done" in call.messages[-1].text)
     assert pictures(after) == [b"after 2"]
 
 
@@ -69,3 +76,32 @@ def test_new_words_do_not_wait_for_that_picture():
         assert len(s.model.asked) > asked
 
     play(scene, [TWO, TWO], then="wait", first=0.4)
+
+
+def last_word(show, *, word=0.05):
+    """A step ends, the last word comes, and the screen shows the step after ``show`` seconds."""
+
+    async def scene(s):
+        s.obey = False
+        await s.say("open the budget no the other", gap=0.7, final=False)
+        s.finish(s.actions[0]["id"], picture=False)
+        asyncio.get_running_loop().call_later(show, lambda: s.show(b"after", changed=(250, 250, 300, 300)))
+        await asyncio.sleep(word)
+        await s.say("open the budget no the other one", gap=5)
+
+    return play(scene, ['click 900 900 button "Open"\nwait'], then="wait", first=0.4)
+
+
+@pytest.mark.parametrize(("show", "word"), [(0.3, 0.05), (0.5, 0.2)])
+def test_new_words_come_with_a_picture_of_the_step_before(show, word):
+    after = last_word(show, word=word).model.asked[1]
+    assert "a1 done" in after.messages[-1].text
+    assert pictures(after) == [b"after"]
+
+
+def test_new_words_wait_for_it_only_a_moment_and_the_model_hears_that_it_is_missing():
+    s = last_word(2.0)
+    texts = [call.messages[-1].text for call in s.model.asked]
+    assert pictures(s.model.asked[1]) == []
+    assert "no new picture since a1 yet" in texts[1]
+    assert sum("no new picture since a1" in text for text in texts) == 1

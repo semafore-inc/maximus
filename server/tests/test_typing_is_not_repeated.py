@@ -75,8 +75,9 @@ def test_words_do_not_wait_long_for_a_picture_that_never_comes():
     assert (s.asked_early, s.asked_then) == (1, 2)
 
 
-def test_words_after_a_click_are_read_at_once():
-    """Only half a text invites the model to add the rest."""
+@pytest.mark.parametrize(("picture", "asked"), [(0.1, 0.15), (None, 0.65)])
+def test_words_after_a_click_are_read_as_soon_as_a_picture_shows_it(picture, asked):
+    """Without one, a real model took the click for failed and undid it. So they wait for it, but not for long."""
 
     async def scene(s):
         show(s, b"x")
@@ -85,11 +86,16 @@ def test_words_after_a_click_are_read_at_once():
         (step,) = s.of(m.ACTION)
         s.finish(step["id"], picture=False)
         s.type("and make it blue")
-        await asyncio.sleep(0.1)
+        await asyncio.sleep(0.05)
+        s.early = len(s.model.asked)
+        if picture is not None:
+            await asyncio.sleep(picture - 0.05)
+            show(s, b"open")
+        await asyncio.sleep(asked - (picture or 0.05))
         s.asked = len(s.model.asked)
 
     s = play(scene, ['click 5 5 button "Open"'], first=0.05, seconds=6, obey=False)
-    assert s.asked == 2
+    assert (s.early, s.asked) == (1, 2)
 
 
 def test_another_field_can_be_filled_in_meanwhile():
