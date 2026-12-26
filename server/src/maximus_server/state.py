@@ -112,6 +112,7 @@ class State(Announcer):
         self._told_early = False  # whether the person has heard what was done, before its check
         self._said_unseen: frozenset[str] = frozenset()  # steps that the model knows no picture shows yet
         self._wanted_again: frozenset[str] = frozenset()  # steps that the model wants to repeat
+        self._too_soon: frozenset[str] = frozenset()  # those that it wrote again before it could see them
         #: The steps of the last check, and its newest picture.
         self._looked_at: tuple[frozenset[str], Frame | None] = (frozenset(), None)
         self._awaited: tuple[m.Action, Frame] | None = None  # a step, and the picture without its effect

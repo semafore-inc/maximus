@@ -123,7 +123,7 @@ class Holder(Prover):
         known = [s for s in self._mine() if s.id in turn.unseen and not self._shows_effect(s)]
         return [s for s in known if same_label(action, s.action) and aims_anew(action, s)]
 
-    def _may_repeat(self, action: m.Action, steps: list[Step]) -> list[Step]:
+    def _may_repeat(self, action: m.Action, steps: list[Step], turn: Turn) -> list[Step]:
         """The steps that this one may repeat. After another step with an effect, it is a new one.
 
         "Open", "Back" and "Open" again are three steps. So are two with an app opened in between, and a key,
@@ -136,8 +136,24 @@ class Holder(Prover):
         ]
         since = steps[moved[-1] + 1 :] if moved else steps  # those of one answer went out at the same time
         texts = [s for s in steps if s.action.kind == "type" and action.keys is not None]
-        since = [s for s in since if not any(t.sent > s.sent and t.frame != s.frame for t in texts)]
-        return [s for s in since if not self._is_overlaid(s)]
+        since = [s for s in since if not self._is_overlaid(s)]
+        # The effect of another step says nothing about one that has not had its time and does not show.
+        since = [s for s in steps if s in since or self._is_open(s, turn)]
+        return [s for s in since if not any(t.sent > s.sent and t.frame != s.frame for t in texts)]
+
+    def _is_open(self, step: Step, turn: Turn) -> bool:
+        """Whether nobody could know yet, when the model was asked, what this step did.
+
+        A step of a later answer shows that the model has gone on, unless it wrote this one again meanwhile.
+        """
+        later = [s for s in self._mine() if s.sent > step.sent and s.frame != step.frame]
+        others = any(not same_label(s.action, step.action) for s in later)
+        if others and step.id not in self._wanted_again | self._too_soon:
+            return False
+        if self._runs(step):
+            return step.sent < turn.at
+        early = step.status == "done" and step.sent < turn.at < self._had_time(step)
+        return early and not self._shows_clearly(step, turn.frame)
 
     def _is_overlaid(self, step: Step) -> bool:
         """Whether a step of a later answer had an effect, and may have undone this one.
@@ -170,7 +186,15 @@ class Holder(Prover):
             return step.verdict == "yes" and (saw is None or step.proved <= self._asked_with)
         if before is None or now is None or now.areas is None or step.action.x is None:
             return False
+        if self._may_be_of_another(step):
+            return False
         return now.number > (step.after or 0) and has_changed(before, now, step.action)
+
+    def _may_be_of_another(self, step: Step) -> bool:
+        """Whether another step ran without a picture between the two, so a change may be from that one."""
+        ran = [s for s in self._mine() if s.id != step.id and s.status == "done" and not s.action.draws]
+        until = step.after or step.frame
+        return any(s.frame <= until and step.frame <= (s.after or s.frame) for s in ran)
 
     def _moves_by_itself(self, now: Frame) -> bool:
         """Whether nothing changed since the work began but what would have moved anyway."""
@@ -196,16 +220,18 @@ class Holder(Prover):
         Several keys in one answer are on purpose, and so are many that only move through something. If the
         button has ``moved``, much of the screen changed, and that proves nothing.
         """
-        ran = [s for s in same if self._began[1] <= s.sent < turn.at]
+        since = self._began[1]
+        # A sound or a new sentence takes nothing back, so a step that nobody could see yet still counts.
+        ran = [s for s in same if s.sent < turn.at and (s.sent >= since or turn.at < self._had_time(s))]
         saw, latest = turn.frame, self.frames.latest
         if moves_on(action) or not ran or self.task is None or saw is None or latest is None:
             return False
         last = max(ran, key=lambda s: s.ended)
         clear = last.id not in moved and self._shows_clearly(last, saw)
         until = last.ended + self.options.proof
-        waits = self._now() < until - 0.002
+        waits = self._now() < self._had_time(last)
         # The model was asked before the step had its time. Its picture is no proof, however late it answers.
-        early = turn.at < until - 0.002
+        early = turn.at < self._had_time(last)
         if clear and (last.verdict == "yes" or not (early and has_changed(saw, latest, action))):
             return False
         self._wanted_again |= {last.id}  # so somebody looks what it did
@@ -214,7 +240,11 @@ class Holder(Prover):
             self._wait_for_effect(action, 0.0 if came else until, turn)
             self._awaited = None if came else (action, saw)
             return True
-        return self._leads_to_nothing(action, ran, turn)
+        return self._leads_to_nothing(action, [s for s in ran if s.sent >= since], turn)
+
+    def _had_time(self, step: Step) -> float:
+        """When a program has had the time to show this step."""
+        return step.ended + self.options.proof - 0.002
 
     @staticmethod
     def _shows_more(saw: Frame, latest: Frame, last: Step, action: m.Action) -> bool:
