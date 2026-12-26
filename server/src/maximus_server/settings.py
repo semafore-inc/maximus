@@ -189,7 +189,13 @@ class Settings:
     check_model_file: Path | None = None
     read_ahead: bool = False
     watch_minutes: int = 30  #: How long a request may wait for something on the screen. 0: not at all.
+    direct_messages: bool = False  #: See :attr:`maximus_server.runtime.Options.direct_messages`.
     hosted: Hosted | None = None  #: Set if the model runs at a service.
+
+    @property
+    def pictures_go_to(self) -> str | None:
+        """The host name of the service that gets the pictures. ``None`` without a hosted model."""
+        return (urlsplit(self.model_url).hostname or self.hosted.service) if self.hosted is not None else None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Settings:
@@ -223,9 +229,8 @@ class Settings:
                 )
         if check_url and not check:
             raise BadSettings("MAXIMUS_CHECK_MODEL_URL needs MAXIMUS_CHECK_MODEL")
-        read_ahead = (get("MAXIMUS_READ_AHEAD") or "no").lower()
-        if read_ahead not in ("yes", "no"):
-            raise BadSettings("MAXIMUS_READ_AHEAD can only be yes or no")
+        read_ahead = _yes_or_no(env, "MAXIMUS_READ_AHEAD")
+        direct = _yes_or_no(env, "MAXIMUS_DIRECT_MESSAGES")
         minutes = get("MAXIMUS_WATCH_MINUTES") or "30"
         if not (minutes.isascii() and minutes.isdigit() and int(minutes[:5]) <= MOST_MINUTES):
             raise BadSettings(f"MAXIMUS_WATCH_MINUTES must be a whole number from 0 to {MOST_MINUTES}")
@@ -238,10 +243,19 @@ class Settings:
             get("MAXIMUS_CHECK_MODEL_KEY") or (key if not check_url else None),
             file,
             check_file,
-            read_ahead == "yes",
+            read_ahead,
             int(minutes),
+            direct,
             hosted,
         )
+
+
+def _yes_or_no(env: Mapping[str, str], name: str) -> bool:
+    """Something that is off unless it is set to yes."""
+    text = env.get(name, "").strip().lower() or "no"
+    if text not in ("yes", "no"):
+        raise BadSettings(f"{name} can only be yes or no")
+    return text == "yes"
 
 
 def _file(text: str | None) -> Path | None:

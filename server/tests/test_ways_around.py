@@ -212,7 +212,7 @@ def test_the_same_step_twice_in_one_answer_is_not_done_after_the_first():
     async def scene(s):
         await s.say("click plus twice")
 
-    s = play(scene, [plus + plus + "done", plus + "done"], seconds=8)
+    s = play(scene, [plus + plus + "done", plus + "done", plus + "done"], then="done", seconds=8)
     assert s.labels == ["Plus", "Plus"]
     assert "was twice in one answer" in told(s)
     assert s.states[-1][0] == "done"

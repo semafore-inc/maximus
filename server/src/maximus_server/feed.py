@@ -90,6 +90,7 @@ class Feed(Listener):
         if not self.frames.add(replace(frame, display=display), arrival, now=self._now()):
             return
         self._newest = frame.number
+        self._note_effects()
         if self._seen_timer is None:
             self._confirm()
         self._blind = 0

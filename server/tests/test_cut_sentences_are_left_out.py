@@ -7,7 +7,7 @@ import asyncio
 
 import pytest
 from stage import play
-from test_lost_ends import break_off, fall_silent, lose_connection, lose_the_words
+from test_lost_ends import break_off, fall_silent, lose_connection, lose_the_words, say_that_it_is_cut
 
 from maximus_server import messages as m
 from maximus_server.joining import Part
@@ -40,7 +40,7 @@ async def stay_away(s, _name):
     await break_off(s, away=50)
 
 
-CUTS = [lose_connection, stay_away, lose_the_words, fall_silent]
+CUTS = [lose_connection, stay_away, lose_the_words, say_that_it_is_cut, fall_silent]
 
 
 #: The model below writes the same step until it may ask no more.

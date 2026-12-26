@@ -137,6 +137,11 @@ class Frames:
         if self.latest is found:
             self.latest = fixed
 
+    def newest_by(self, moment: float) -> Frame | None:
+        """The newest picture that had arrived by then, on the clock of the server."""
+        came = {n: at for n, at in self._came.items() if at <= moment and n in self._frames}
+        return self._frames[max(came, key=came.__getitem__)] if came else None
+
     def keep_for_check(self, numbers: set[int]) -> None:
         """Keeps these pictures until they are no longer named here."""
         self._pinned = frozenset(numbers)

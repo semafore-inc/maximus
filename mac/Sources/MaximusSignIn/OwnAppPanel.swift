@@ -9,6 +9,8 @@ public struct OwnAppPanel: View {
     @State private var name = "maximus"
     /// The person wants to replace a key that still works.
     @State private var isReplacing = false
+    /// macOS may be asking them about the key.
+    @State private var isLooking = false
 
     public init(app: OwnApp) { self.app = app }
 
@@ -26,7 +28,7 @@ public struct OwnAppPanel: View {
         line("The key for the app “\(about.app)” is in your Keychain. It runs out on \(about.day).", "key")
         quiet(about.whereWords)
         HStack {
-            Button("Use another key…") { replace() }.disabled(isReplacing)
+            Button("Use another key…") { replace() }.disabled(isReplacing || isLooking)
             Button("Forget the key") { app.forget() }
         }
         if let command = about.revoking { quiet("To end it at Semafore as well: \(command)") }
@@ -68,8 +70,11 @@ public struct OwnAppPanel: View {
     private var command: String { OwnApp.command(organisation: organisation, app: name) }
 
     private func replace() {
-        if let about = app.place() { (address, organisation, name) = (about.address, about.organisation, about.app) }
-        isReplacing = true
+        isLooking = true
+        Task {
+            if let about = await app.place() { (address, organisation, name) = (about.address, about.organisation, about.app) }
+            (isLooking, isReplacing) = (false, true)
+        }
     }
 
     private func paste(_ found: [String]) {

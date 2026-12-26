@@ -228,16 +228,22 @@ that: it is for a model of your own. To go back to one, leave out `MAXIMUS_MODEL
   nothing, all that was set aside does, until it says more. If a question took more than was set aside for it, that counts too,
   and the next ones set aside more. If the service itself says that it failed before it wrote anything, next to
   nothing counts, because it does not charge for that. If it was only too slow, or nobody waited for the answer, the most does
-  until the service names the cost. The day begins at midnight UTC.
+  until the service names the cost. If the service never gave the question an id, nobody can ask for its cost, and the most
+  counts for good. The day begins at midnight UTC.
   Without a file, the server reads at its start, and about once an hour, what the key has spent today, so the limit for a
   day also holds after a new start. **The key then needs a credit limit at the service that never resets**, and the
   service has to say so. Else nothing is asked, because nothing here holds over several days. Several servers with one key can go over the limit for a day together.
   The limit of the key at the service is the one that always holds.
+  When it starts, the server compares what the key and the account have left with what it may spend in a day, and its log
+  says so if one of them has less. It starts all the same. When nothing is left, the service refuses each question, and the
+  app says why. Not every key may see what the account has. Then the log says that too.
 - **Nothing is sent while nobody asks for anything.** Pictures are not read ahead, unless you set
   `MAXIMUS_READ_AHEAD=yes` and pay for each. **"Tell me when ..." does ask again and again while the screen changes:** every 10 to 30 seconds, which is
   about 60 paid questions in the half hour after which it stops. `MAXIMUS_WATCH_MINUTES` makes that shorter, or `0` turns it off.
 - **Failures.** A question that failed is asked again a few times, and never the steps that were already sent. After a
-  refused key, or when the money is used up, nothing is asked again, and the request ends with the reason.
+  refused key, or when the money is used up, nothing is asked again, and the request ends with the reason. If the account
+  is empty, that is "The model account has no credit left. Add credit at your model provider." It works again with the next
+  request after somebody has added some.
 
 The other keys in these files are for [running the model](deploy/README.md).
 
@@ -332,6 +338,7 @@ docker build -t maximus-server .
 | `MAXIMUS_CHECK_MODEL_FILE` | The same kind of file for that model |
 | `MAXIMUS_CHECK_MODEL_URL`, `MAXIMUS_CHECK_MODEL_KEY` | Where that model is |
 | `MAXIMUS_READ_AHEAD` | `yes` has the newest picture read before words come. Only for a model server of your own: it reads pictures that nobody has asked about. Default: `no` |
+| `MAXIMUS_DIRECT_MESSAGES` | `yes` tells the app which messages the person asked for in their own words, so that an app that knows this sends them without a question. Default: `no`, and the app asks before every message |
 | `MAXIMUS_WATCH_MINUTES` | How long "tell me when ..." watches the screen, in minutes. `0` does not watch. Default: `30`. The model is asked again up to every 2 to 10 seconds while the screen changes, and every 10 to 30 with a hosted model |
 | `MAXIMUS_TOKEN` | What each connection must bring. Required on every address but `127.0.0.1`. At least 24 letters, digits, `-`, `.`, `_` or `~` |
 | `MAXIMUS_SPEECH_URL` | The address of your speech recogniser, ending in `/v1`. Without it, people can only type |

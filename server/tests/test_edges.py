@@ -147,8 +147,9 @@ def test_a_finished_request_does_not_stay_open_without_an_answer():
         await s.say("the thing over there")
 
     s = play(scene, then="wait", seconds=10)
-    assert closed(s) == [("failed", 1)]
-    assert "did not understand" in s.said[-1]
+    assert closed(s) == []
+    assert s.states[-1][0] == "asking"
+    assert s.said == ["I did not understand that. What should I do first?"]
 
 
 def test_a_breath_in_the_middle_does_not_count_as_unclear():
@@ -300,7 +301,7 @@ def test_many_sentences_do_not_pile_up():
             typed(s, f"and number {n}", n + 1)
             await asyncio.sleep(0.01)
 
-    s = play(scene, then="wait")
+    s = play(scene, then='fail "no"')
     assert len(s.session._briefing._told) <= 20
 
 
@@ -536,7 +537,7 @@ def test_a_step_that_never_changes_anything_is_not_repeated_for_ever():
 
     s = play(scene, then=BAR, then_check="\n".join(f"no a{n}" for n in range(1, 30)), seconds=60)
     assert len(s.actions) == 2
-    assert s.said == ['I have clicked "Bar" 2 times. Shall I do it again?']
+    assert s.said == ['I could not click "Bar". Shall I try something else?']
 
 
 def test_even_steps_that_work_do_not_go_on_for_ever():

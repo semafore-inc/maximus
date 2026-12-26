@@ -5,6 +5,7 @@ import asyncio
 from maximus_server import messages as m
 from maximus_server.checker import Checker
 from maximus_server.models.scripted import ScriptedModel
+from maximus_server.proof import CHECKING
 from maximus_server.runtime import Options
 from maximus_server.seeing import Frame
 from maximus_server.session import LiveSession
@@ -94,8 +95,13 @@ class Stage:
         return [(t["state"], t["rev"]) for t in self.of(m.TASK)]
 
     @property
-    def said(self):
+    def every_reply(self):
         return [s["text"] for s in self.of(m.SAY)]
+
+    @property
+    def said(self):
+        """The same without what is only said while a check is out."""
+        return [text for text in self.every_reply if not text.endswith(CHECKING)]
 
     def heard_by_model(self, index=-1):
         return self.model.asked[index].messages[-1].text

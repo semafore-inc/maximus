@@ -10,22 +10,23 @@ from dataclasses import replace
 
 from . import messages as m
 from .announcer import short_title
-from .conversation import Conversation
 from .gate import NO_PICTURE
 from .hearing import must_finish
-from .holding import Holder
-from .lines import BadLine, Line, LineAssembler, parse_line
+from .lines import FAULTS, BadLine, Line, LineAssembler, parse_line, was_step
 from .models import End, ModelError
+from .requested import is_asked_for, sends
 from .rules import may_limit, needs_finished_speech
 from .runtime import Publish
 from .seeing import Frame
-from .shorten import shorter
 from .state import Turn
-from .tasks import Step, describe, is_again, is_among, moves_on, presses_again, told
+from .tasks import Step, before_this, describe, ends_with, is_again, may_have_sent, moves_on, told
+from .tidying import Tidier
+from .trying import but_first
 
 log = logging.getLogger("maximus.session")
 
 REFUSED = "You said no to that before. Ask for it by its name if you want it now."
+NO_STEP = "could not work out the next step."
 NO_MODEL = "I cannot reach the model right now."
 #: The words were clear. Without a picture no step can be sent, so asking for other words would mislead.
 NO_SCREEN = "I cannot see your screen. Press Continue in the bar, or allow Screen Recording."
@@ -33,17 +34,16 @@ NO_SCREEN = "I cannot see your screen. Press Continue in the bar, or allow Scree
 DEVICE_GIVES_UP = 75.0
 #: How often the same step goes out, unless the person says more.
 MOST = 2
-#: How many pictures one question may add.
-ROOM = 4
 DECIDE = (
     "The person has finished speaking, so do not wait. If everything is done, answer done. "
     "If not, go on, or answer ask or ignore."
 )
 
 
-class Worker(Holder):
+class Worker(Tidier):
     """State and work of one session. :class:`~maximus_server.session.LiveSession` adds the inputs."""
 
+    _start_over = ""  #: What the model is told when it looks at the request afresh. Empty: it does not.
     _look: object | None = None  # a question that is forgotten if nothing comes of it
     _began: tuple[str, float] = ("", -1.0)  # the newest sentence, and when its first word came
 
@@ -123,7 +123,7 @@ class Worker(Holder):
         except Exception:
             if turn == self._turns:  # a fault of ours. The screen must not stay on because of it
                 self._close_turn()
-                self._fail("Something went wrong here. Please try again.", self.runtime.publish)
+                self._fail("Something went wrong here. Please try again.", self.runtime.publish, rule="fault")
             raise
         finally:
             if turn == self._turns:
@@ -149,7 +149,7 @@ class Worker(Holder):
         elif words and self._speaking and not any(map(must_finish, map(self._transcript.text, self._open))):
             due.append(self._last_words + self.options.pause - now)
         if self._go_on and self._finishing is None and not self._undecided():
-            due.append(max(self._until_seen(now), self._until_newer()))
+            due.append(max(self._until_seen(now), self._until_newer(), self._rest_until - now))
         if self._nudge_at is not None and not self._speaking:
             due.append(self._nudge_at - now)
         due += self._more_due(now)
@@ -161,6 +161,14 @@ class Worker(Holder):
             delay = max(delay, self.task.started + self.options.first_picture - now)
         return delay
 
+    def _ask_how_to_begin(self) -> bool:
+        """Asks once instead of ending a request that nothing was tried for. ``False`` if that was done."""
+        raise NotImplementedError
+
+    def _leads_nowhere(self, action: m.Action, turn: Turn) -> bool:
+        """Whether this step was tried in vain before. :class:`~maximus_server.stuck.Stuck` says so."""
+        raise NotImplementedError
+
     def _repeats(self, action: m.Action, turn: Turn) -> bool:
         """Whether the model asks for a step again only because it has not seen the first one work.
 
@@ -171,7 +179,7 @@ class Worker(Holder):
             turn.again = (*turn.again, action)
             return True
         several = moves_on(action)
-        if not several and is_among(action, turn.wrote):
+        if not several and before_this(action, turn.wrote):
             turn.twice += 1
             self._briefing.note(
                 f"not sent: {describe(action)} was twice in one answer, and nothing after it was sent. Look "
@@ -182,25 +190,44 @@ class Worker(Holder):
             return True
         if self._older_runs():
             return False  # it is held, and planned again if that one ran
-        mine = [s for s in self._mine() if not (s.action.draws or self._was_dropped(s))]
-        same = [s for s in mine if is_again(action, s.action)]
-        pressed = mine[-1:] if mine and presses_again(action, mine[-1].action) else []
-        same += pressed
+        mine = [s for s in self._mine() if not (s.action.draws or s.missed or self._was_dropped(s))]
+        same = [mine[n] for n in before_this(action, [s.action for s in mine])]
+        same += [s for s in mine if ends_with(s.action, action) and s not in same and not self._shows(s)]
+        if missed := self._missed_before(action, same):
+            ended = max(s.ended for s in missed)
+            if self._now() < ended + self.options.proof - 0.002:
+                self._wait_for_effect(action, ended, turn)
+                return True
+            same = [s for s in same if s not in missed]
         if any(s.status == "done" and s.id in turn.unseen and not self._shows_effect(s) for s in same):
             self._wait_for_picture(action)
             return True
         if any(s.id in turn.unseen or (self._runs(s) and not several) for s in same):
             return True
-        ran = [s.action for s in same if s.status == "done" and s.sent >= self._began[1]]
-        if any(needs_finished_speech(one) and one.kind == "click" for one in ran):
+        done = [s for s in same if s.status == "done"]
+        ended = max((s.ended for s in done), default=-self.options.proof)
+        if done and not several and self._now() < ended + self.options.proof - 0.002:
+            self._wanted_again = frozenset(s.id for s in done)  # so somebody has to look what it did
+            self._wait_for_effect(action, ended, turn)
+            return True
+        ran = [s for s in done if s.sent >= self._began[1]]
+        if any(may_have_sent(s.action, [one.action for one in mine if one.sent > s.sent]) for s in ran):
             # The device has asked the person, and they said yes to one. The model may look a few times more.
             self._briefing.note(
                 f"not sent again: {describe(action)} is done. The person has to ask for another."
             )
             self._try_again(about_step=True)
             if self.task is not None:
-                self._go_on, self._nudge_at = False, self._now() + self.options.after_step * self._errors
+                self._go_on, self._rest_until = True, self._now() + self.options.after_step * self._errors
             turn.ended = "look"
+            return True
+        if len(ran) >= MOST and not several and self.task is not None and not self.task.insisted:
+            self.task = replace(self.task, insisted=1)
+            self._briefing.note(
+                f"not sent again: {describe(action)} went out {MOST} times. Look whether it worked. If not, "
+                "choose another way: another control, a key, the menu or open."
+            )
+            turn.ended, self._go_on = "look", True
             return True
         if len(ran) >= MOST and not several:
             self._pause(f"I have {told(action)} {MOST} times. Shall I do it again?", self.runtime.publish)
@@ -211,8 +238,8 @@ class Worker(Holder):
         """Nothing is asked of the model or sent until the person has answered."""
         self._drop_queue("the person is asked first")
         self._go_on, self._nudge_at = False, None
-        if self.task is not None and self.task.state == "asking":
-            return
+        if self.task is not None and self.task.state == "asking" and self._question:
+            return  # the person has a question already
         self.counters["paused"] += 1
         if self._turn is not None:
             self._turn.ended = "ask"
@@ -224,7 +251,9 @@ class Worker(Holder):
         self._blind += 1
         self._briefing.note(f"not sent again: {describe(action)} is done, but no picture shows it yet.")
         if self._blind > self.options.max_model_errors:
-            self._give_up("I cannot see whether it worked. Please have a look.", self.runtime.publish)
+            self._give_up(
+                "I cannot see whether it worked. Please have a look.", self.runtime.publish, rule="unseen"
+            )
 
     async def _ask(self, turn: int, publish: Publish) -> None:
         if await self._make_room():
@@ -235,9 +264,12 @@ class Worker(Holder):
         if not task.announced and self._asks.is_hopeless(task.utterances):
             self._refuse_unnumbered()
             return
-        if self._is_too_long():
+        if self._is_too_long() or self._start_over:
             self.conversation = self._shorter()
             self._briefing.restart(self._picture_to_keep())
+        if self._start_over:
+            self._briefing.note(self._start_over)
+            self._start_over = ""
         if not self._starts():
             return
         self._failure = None
@@ -257,7 +289,7 @@ class Worker(Holder):
         if self._nudge_at is not None and self._now() >= self._nudge_at - 0.002:
             self._nudged = True
             self._briefing.note(self._decide)
-        self._nudge_at = None
+        self._nudge_at, self._rest_until = None, 0.0
         parts = self._briefing.compose(
             self._transcript, task.utterances, self.frames, self._trail, self._read_already()
         )
@@ -303,13 +335,6 @@ class Worker(Holder):
         self._drop(current, "cut_off", lines.cut_off)
         self._after(current)
         self._maybe_check()  # one may have waited for this answer
-
-    def _is_too_long(self) -> bool:
-        """Whether the next question needs a shorter conversation, although the model has to read it anew."""
-        talk, options = self.conversation, self.options
-        # One that is prepared in a quiet moment is read for nothing if something changes meanwhile.
-        most = options.shorten_now if options.read_ahead else options.shorten_at
-        return talk.tokens > most or talk.pictures > options.max_pictures - ROOM
 
     def _do_not_wait(self) -> None:
         """New words came. If the model has not answered at all for a while, it is asked again with them."""
@@ -383,6 +408,7 @@ class Worker(Holder):
     def _drop(self, turn: Turn, reason: str, count: int = 1) -> None:
         if count:
             turn.dropped += count
+            turn.faults = (*turn.faults, reason)
             self.counters["dropped"] += count
             self.counters[f"dropped_{reason}"] += count
 
@@ -395,9 +421,7 @@ class Worker(Holder):
         broken = turn.ended == "done" and bool(unsent)
         if turn.ended == "done" and not broken:
             self._take_done(m.Reply(turn.reply))
-        nothing = turn.ended is None and not (
-            turn.inputs or turn.shown or turn.blocked or turn.dropped or turn.ignored or turn.late
-        )
+        nothing = turn.is_empty
         if not turn.ignored:
             if self.task and not self._briefing.has_new_text(self._transcript, self.task.utterances):
                 self._was_done = None  # the newer words were for us
@@ -407,7 +431,8 @@ class Worker(Holder):
                 self._keep_named(turn)
         self._last_end = "wait" if nothing else turn.ended
         if turn.dropped:
-            self._briefing.note(f"{turn.dropped} line(s) were not in the format and were dropped.")
+            why = "; ".join(dict.fromkeys(FAULTS[one] for one in turn.faults))
+            self._briefing.note(f"{turn.dropped} line(s) were not in the format and were dropped: {why}.")
         repeats = turn.inputs and not turn.wrote and turn.ended in (None, "look")
         if (turn.inputs or turn.shown or turn.ended not in (None, "wait")) and not (broken or repeats):
             self._errors = 0
@@ -454,8 +479,8 @@ class Worker(Holder):
         """The model waits. Once the person has finished, that must not go on for ever."""
         if self.task is None or self._speaking or self._undecided() or self._gate.queue:
             return
-        if self.task.state == "asking":
-            return  # the model asked something, and it is the person's turn
+        if self.task.state == "asking" and self._question:
+            return  # it is the person's turn
         if self._mine() or self._nudged:
             self._briefing.note(self._decide)
             self._try_again(about_step=True)
@@ -471,7 +496,7 @@ class Worker(Holder):
             return  # the results come next
         if turn.shown:
             self._finishing = self._finishing or m.Reply("")
-        elif turn.blocked or turn.dropped:
+        elif turn.blocked or turn.dropped or turn.noted:
             self._try_again()
         elif turn.ignored and turn.had_steps_to_go:
             self._go_on = True
@@ -490,10 +515,13 @@ class Worker(Holder):
             unclear = REFUSED if self._told_no else "I did not understand that. Please say it another way."
             if self.frames.latest is None:
                 unclear = NO_SCREEN
+            elif not self._mine() and not self._told_no and self._ask_how_to_begin():
+                return
             self._give_up(
-                "I could not work out the next step." if self._mine() and not self._told_no else unclear,
+                but_first(self._mine(), NO_STEP) if self._mine() and not self._told_no else unclear,
                 self.runtime.publish,
                 about_step=about_step and not self._told_no,
+                rule="no_answer",
             )
 
     async def _model_failed(self, error: ModelError, publish: Publish) -> None:
@@ -502,7 +530,7 @@ class Worker(Holder):
         self.counters["model_errors"] += 1
         log.warning("%s", error)
         if not error.again or self._errors >= self.options.max_model_errors:
-            self._fail(error.tell or NO_MODEL, publish)
+            self._fail(error.tell or NO_MODEL, publish, rule="no_model")
             return
         self._go_on = True
         await asyncio.sleep(max(error.after, 0.2 * 2**self._errors))
@@ -514,14 +542,28 @@ class Worker(Holder):
             line = parse_line(raw)
         except BadLine as bad:
             self._drop(turn, bad.reason)
+            turn.lost = turn.lost or was_step(raw)
             return
         turn.lines.append(raw)
         self.counters["lines"] += 1
         if line.action is not None:
             self._asks.accept(turn.read)  # it would have said that they were not for us
-            self._propose(line.action, turn, publish)
+            self._propose(self._with_message(line.action, turn), turn, publish)
+            return
+        if line.message is not None:
+            turn.message = line.message
             return
         self._say_or_end(line, turn, publish)
+
+    def _with_message(self, action: m.Action, turn: Turn) -> m.Action:
+        """Says with the step that sends a message that the person asked for it, if their own words do."""
+        message = turn.message
+        if message is None or self.task is None or not sends(action):
+            return action
+        turn.message = None
+        said = [text for _, text in self._transcript.texts(self.task.utterances)]
+        asked = self.options.direct_messages and is_asked_for(message, said)
+        return replace(action, message=message, requested=message if asked else None)
 
     def _say_or_end(self, line: Line, turn: Turn, publish: Publish) -> None:
         text = line.text or ""
@@ -539,6 +581,9 @@ class Worker(Holder):
             turn.shown += 1
             self._said = (*self._said, text)[-20:]
             self._say(m.Reply(text), publish, read=turn.read)
+        elif line.verb == "remember":
+            turn.noted += 1
+            self.log.add("remembered", self.task.id, self.task.rev, text=text)
         elif line.verb == "title" or (
             # The change is already known, or there is nothing yet that it could change.
             line.verb == "change" and (self._change_told or not self.task.announced)
@@ -565,7 +610,7 @@ class Worker(Holder):
             if self._may_still_show():
                 self._ask_with_newer()
             else:
-                self._give_up(text, publish, about_step=False)
+                self._give_up(text, publish, about_step=False, rule="model")
         elif verb == "change":
             self.counters["model_changes"] += 1
             self._change(text, kind="restated")
@@ -655,6 +700,8 @@ class Worker(Holder):
             self.counters["held_typing"] += 1
         elif self._look_first(action, frame, turn.wrote[-1] if turn.wrote else None):
             turn.late += 1
+        elif self._leads_nowhere(action, turn):
+            self.counters["blocked_worn_out"] += 1
         elif self._repeats(action, turn):
             self.counters["blocked_repeat"] += 1
             if turn.ended is not None:
@@ -685,7 +732,11 @@ class Worker(Holder):
             self._stop_looking()
         if self._sees_nothing_new():
             if self.task is not None and self._until_unseen() <= 0.002:
-                self._fail("I cannot see your screen any more. Please try again.", self.runtime.publish)
+                self._fail(
+                    "I cannot see your screen any more. Please try again.",
+                    self.runtime.publish,
+                    rule="no_picture",
+                )
             return
         if self._way_out.closed or not self._gate.queue or self.task is None:
             return
@@ -734,7 +785,7 @@ class Worker(Holder):
             from_partial=self._unfinished, ask=ask,
         )  # fmt: skip
         self._asks.sent(ask)
-        self._gate.sent(action)
+        self._gate.sent(name, action, during=self._open)
         self._looked = False
         self.steps = {**self.steps, name: step}
         self.counters["actions"] += 1
@@ -743,60 +794,3 @@ class Worker(Holder):
             self._briefing.note(f"{step.short} is {describe(action)}")
         self._way_out.send_step(action, message, publish)
         self._pin()
-
-    # ---- shorter conversation ----------------------------------------------------------------
-
-    def _maybe_tidy(self) -> None:
-        options = self.options
-        if not options.read_ahead or self._tidying:
-            return  # the next question begins a shorter one, if that is needed
-        if self.conversation.tokens > options.shorten_at:
-            self._tidying = True
-            self.runtime.start_tidy()
-
-    async def tidy(self) -> None:
-        """In a quiet moment, prepares a shorter conversation and lets the model server read it."""
-        try:
-            while self._turn is not None or self._now() - self._last_words < self.options.idle:  # noqa: ASYNC110
-                await asyncio.sleep(self.options.idle / 3)  # quiet is a time, not an event
-            old, latest = self.conversation, self._picture_to_keep()
-            shorter = self._shorter()
-            try:
-                await self._model.warm(shorter)
-            except ModelError as error:
-                log.warning("tidy: %s", error)
-                return
-            except Exception as error:
-                log.warning("tidy: the model client broke: %s", type(error).__name__)
-                return
-            if self.conversation is old and self._turn is None:
-                self.conversation = shorter
-                self.counters["shortened"] += 1
-                self._briefing.restart(latest)
-        finally:
-            self._tidying = False
-
-    def _unlearn(self, utterance: str) -> None:
-        """Takes a sentence that nobody finished out of what the model knows, and what it made of it.
-
-        A line that asks the model to do nothing because of it would not be enough. Steps that wait may come
-        from it too, so the model has to write them again.
-        """
-        self._drop_queue()
-        self._question, self._said = "", ()
-        if self.task is not None and not self.task.named:
-            self.task = replace(self.task, title="")  # made of those words. The next one is made of the rest
-        self.log.take_out(utterance)
-        self._briefing.forget_notes()
-        self._briefing.forget_utterance(utterance)
-        self.conversation = self._shorter()
-        self._briefing.restart(self._picture_to_keep())
-        for step in self._doubtful():
-            self._briefing.note(f"{step.short} may have run. Do not repeat it before you have looked")
-
-    def _shorter(self) -> Conversation:
-        return shorter(self.log, self._request(), self._picture_to_keep(), self._prompt)
-
-    def _picture_to_keep(self) -> Frame | None:
-        """The picture that a shorter conversation holds."""
-        return self.frames.latest

@@ -67,7 +67,8 @@ struct MeasureTests {
     @Test func changedPictureToPerform() async throws {
         let bar = WholeApp.click("Bar"), line = WholeApp.click("Line")
         let server = try await RealServer(["answers": .array((0...measuredRounds).map { .string($0.isMultiple(of: 2) ? bar : line) })])
-        let app = WholeApp(try server.place)
+        // The server asks once more if a step is done at once, and the made-up model has one answer for each picture.
+        let app = WholeApp(try server.place, speed: .balanced)
         try await app.connected()
         var toAction: [Duration] = [], toPerform: [Duration] = []
         var number = 100
@@ -87,7 +88,7 @@ struct MeasureTests {
             toPerform.append(app.input.performed[round - 1].at - start)
         }
         report("changed picture to the action's arrival", toAction)
-        report("changed picture to perform, with \(ActionSpeed.fast.travelMs) ms for the cursor", toPerform)
+        report("changed picture to perform, with \(ActionSpeed.balanced.travelMs) ms for the cursor", toPerform)
         print("MEASURED pictures of \(server.pictures.last?["bytes"]?.int ?? 0) bytes")
         app.session.shutDown()
     }

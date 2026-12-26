@@ -194,3 +194,19 @@ def test_the_log_says_who_answered(caplog):
 
     run_virtual(main())
     assert f"an answer of {SECOND}: first token" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("finish", "said"),
+    [("stop", "reason stop,"), ("length", "reason length,"), ("a\nsecret", "reason other,")],
+)
+def test_the_log_says_why_an_answer_had_no_text(finish, said, caplog):
+    """Not in the words of the service, which could be anything."""
+    service = MadeUpService([Says("", finish=finish)])
+
+    async def main():
+        await failure(hosted(service, rules=RULES))
+
+    run_virtual(main())
+    assert f"an answer without text: finish {said}" in caplog.text
+    assert "secret" not in caplog.text

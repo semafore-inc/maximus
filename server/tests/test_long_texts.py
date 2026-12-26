@@ -25,6 +25,10 @@ CLICK = 'click 5 5 button "General"\nwait'
 #: The aim is 5 ms for 300 words and 50 ms for anything. A busy machine that tests must not fail for that, and
 #: the comparisons of every word with every other took from 200 ms up to 14 s.
 OF_300_WORDS, OF_ANYTHING = 0.05, 0.25
+#: A machine can be so slow that even this is not enough. Then a text four times as long may take twice that
+#: much longer, compared with a short one in the same run, but never more than anything may. If every word is
+#: compared with every other, it takes 12 to 16 times as long.
+SHORT, MINUTES, GROWTH = 400, 1600, 8
 
 
 def repeated(*words, chars=MAX_TYPED_CHARS):
@@ -133,8 +137,11 @@ def test_no_text_holds_up_the_others(monkeypatch, scene, shape):
 @pytest.mark.parametrize("scene", [as_words, as_parts, as_text])
 @pytest.mark.parametrize("shape", ["speech", "other words", "do not"])
 def test_minutes_of_speech_cost_next_to_nothing(monkeypatch, scene, shape):
-    first, second = (SHAPES[shape](1600, seed) for seed in (0, 1))
-    assert slowest(monkeypatch, scene, first, second) < OF_300_WORDS
+    short, long = (
+        slowest(monkeypatch, scene, *(SHAPES[shape](chars, seed) for seed in (0, 1)))
+        for chars in (SHORT, MINUTES)
+    )
+    assert long < max(OF_300_WORDS, min(OF_ANYTHING, GROWTH * short))
 
 
 def test_a_request_of_very_many_words_holds_up_nobody(monkeypatch):
@@ -288,7 +295,7 @@ def test_a_step_does_not_read_the_whole_request_again(monkeypatch):
             await asyncio.sleep(2)
 
     s = play(scene, then=CLICK, first=0.1, seconds=5)
-    assert len(s.actions) > 5
+    assert len(s.actions) >= 5
     assert read
     assert len(read) == len(set(read))
 

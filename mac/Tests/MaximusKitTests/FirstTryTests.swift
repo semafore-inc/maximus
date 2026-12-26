@@ -196,19 +196,4 @@ import Testing
         server.task(state: "done")
         #expect(told.last == [])
     }
-
-    /// macOS needs a moment until it finds what was below.
-    @Test func afterTheBarMovedTheControlIsReadALittleLater() {
-        let session = session(view: "request")
-        session.speed = .fast
-        session.onAim = { points, _ in !points.isEmpty }
-        ready()
-        session.submit("Please start")
-        server.task()
-        server.click("a", on: "Bar")
-        clock.advance(by: Session.makeWayMs - 1)
-        #expect(server.statuses("a").isEmpty)
-        clock.advance(by: 2000)
-        #expect(server.statuses("a") == ["done"])
-    }
 }

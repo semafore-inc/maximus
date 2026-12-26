@@ -91,26 +91,38 @@ class Checker:
         steps: dict[str, str],
         goal: str | None,
         *,
+        on_the_way: tuple[Frame, ...] = (),
+        wishes: str = "",
         seconds: float | None = None,
     ) -> dict[str, Verdict]:
         """A verdict for every step, by its short id, and for ``goal`` when one is given.
 
-        ``seconds`` is how long the caller waits. What was understood by then is returned in time.
+        ``on_the_way`` shows other apps as they were left. What was done there is in no later picture.
+        ``wishes`` is what the person always wants, which can say what ``goal`` means. ``seconds`` is how long
+        the caller waits. What was understood by then is returned in time.
         """
         items = {**steps, **(_whole(goal) if goal else {})}
         if before.data == after.data:
             return dict.fromkeys(items, UNSURE)  # a picture cannot confirm anything if nothing changed
-        return await self._answers(before, after, (), items, seconds)
+        facts = _always(wishes) if goal else ()
+        return await self._answers(before, after, facts, items, seconds, on_the_way if goal else ())
 
     async def look(
-        self, start: Frame, now: Frame, goal: str, told: tuple[str, ...], *, seconds: float | None = None
+        self,
+        start: Frame,
+        now: Frame,
+        goal: str,
+        told: tuple[str, ...],
+        *,
+        wishes: str = "",
+        seconds: float | None = None,
     ) -> dict[str, Verdict]:
         """A verdict for ``goal`` when no step ran, from the screen and what the person was told or shown.
 
         ``start`` is the picture when the request began. It may be the same one.
         """
         shown = (f"The person was shown: {quoted(text)}" for text in told)
-        facts = ("No step was carried out on the computer.", *shown)
+        facts = ("No step was carried out on the computer.", *shown, *_always(wishes))
         return await self._answers(start, now, facts, _whole(goal), seconds)
 
     async def _answers(
@@ -120,6 +132,7 @@ class Checker:
         facts: tuple[str, ...],
         items: Mapping[str, str],
         seconds: float | None,
+        on_the_way: tuple[Frame, ...] = (),
     ) -> dict[str, Verdict]:
         until = None if seconds is None else asyncio.get_running_loop().time() + seconds - SPARE_S
         listed = "\n".join(("Items:", *(f"[{label}] {what}" for label, what in items.items())))
@@ -132,6 +145,7 @@ class Checker:
                 Picture(before.number, before.media_type, before.data),
                 "after:",
                 Picture(after.number, after.media_type, after.data),
+                *_left(on_the_way),
                 *facts,
                 listed,
                 _form(items),
@@ -180,6 +194,22 @@ class Checker:
         if isinstance(self._model, TakesPattern):
             return self._model.stream_matching(talk, max_tokens=room, pattern=pattern_for(labels))
         return self._model.stream(talk, max_tokens=room)
+
+
+def _left(frames: tuple[Frame, ...]) -> tuple[str | Picture, ...]:
+    """Pictures of the apps that the work has moved on from."""
+    if not frames:
+        return ()
+    said = "The work went over more than one app. This was left behind in another, and counts for the goal:"
+    return (said, *(Picture(f.number, f.media_type, f.data) for f in frames))
+
+
+def _always(wishes: str) -> tuple[str, ...]:
+    """They are no item of their own, so nothing fails because one of them cannot be seen."""
+    if not wishes:
+        return ()
+    said = f"The person's lasting wishes: {quoted(wishes)}."
+    return (f"{said} They only help to understand the request. Do not judge whether they were kept.",)
 
 
 def _whole(goal: str) -> dict[str, str]:

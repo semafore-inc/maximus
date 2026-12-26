@@ -42,10 +42,17 @@ FAILED_USD = 0.0001
 BUSY = "The model service has too much to do right now. Please try again in a minute."
 _FINAL: Mapping[int, str] = {
     401: "The model service does not accept the key. Please check it.",
-    402: "The account at the model service has no money left, or its key has reached its limit.",
+    402: "The model account has no credit left. Add credit at your model provider.",
     403: "The model service does not allow this question. Please check the key and the account there.",
     404: "Nobody at the model service runs this model and promises to keep nothing. So it was not asked.",
 }
+
+
+class NoCredit(ModelError):
+    """The account is empty. Each new request asks again, so it works once somebody has added credit."""
+
+    def __init__(self, why: str) -> None:
+        super().__init__(why, tell=_FINAL[402], again=False)
 
 
 class Fault(ModelError):
@@ -274,15 +281,33 @@ def limit_lasts(key: Mapping[str, Any]) -> bool:
     return _amount(key.get("limit")) is not None and key.get("limit_reset", "unknown") is None
 
 
+def key_left(key: Mapping[str, Any]) -> float | None:
+    """What the key may still spend, or ``None`` if the service does not say. An overdrawn one has nothing."""
+    left = key.get("limit_remaining")
+    is_below = isinstance(left, int | float) and -math.inf < left < 0
+    return 0.0 if is_below else _amount(left)
+
+
+def account_left(content: object) -> float | None:
+    """The same for the account that pays for the key. Many keys may not see that."""
+    data = content.get("data") if isinstance(content, Mapping) else None
+    if not isinstance(data, Mapping):
+        return None
+    bought, used = _amount(data.get("total_credits")), _amount(data.get("total_usage"))
+    return None if bought is None or used is None else max(0.0, bought - used)
+
+
 def refusal(status: int, headers: Mapping[str, str], content: object) -> ModelError:
     """What an error of the service means. Its own words are left out: they can repeat the question."""
     why = f"the model service answered {status}{_kind(content)}"
     rest = _amount(headers.get("retry-after"))
     if status == 404:
         return Fault(why, tell=_FINAL[status], again=False, lasts=True)
-    if status in _FINAL and not (status == 402 and rest is not None):
+    if status == 402:
+        return NoCredit(why)  # even if it names a time: nobody adds credit within seconds
+    if status in _FINAL:
         return ModelError(why, tell=_FINAL[status], again=False)
-    tell = BUSY if status in (402, 429, 503, 529) else SILENT if status == 408 or status >= 500 else ""
+    tell = BUSY if status in (429, 503, 529) else SILENT if status == 408 or status >= 500 else ""
     if rest is not None and rest > MOST_REST_S:
         return Fault(why, tell=BUSY, again=False)
     # Without a time, not everybody comes back at once.

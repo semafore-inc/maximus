@@ -73,12 +73,12 @@ def test_a_hosted_model_needs_no_gpu_no_engine_and_no_weights(tmp_path, monkeypa
     said = capsys.readouterr().out
     assert "without a GPU" in said
     assert "credit limit that never resets" in said
+    assert "python3 server/deploy/check_key.py --usd-per-day 3\n" in said
     project = tmp_path / "project"
     app = json.loads((project / "app.json").read_text())
     assert app["gpu"] == {"type": "", "count": 0}
-    # The smallest worker has 2 CPUs and 2 GiB, and a part of that is for the platform.
-    assert app["resources"]["cpu_milli"] <= 1500
-    assert app["resources"]["memory_bytes"] <= 1536 << 20
+    # The check lets it pass, but no worker that cannot keep to it ever starts, and people wait in vain.
+    assert "resources" not in app
     assert (app["network"], app["observe"], app["process"]) == ("internet", {"capture": "off"}, {"strict": True})
     assert "artifacts" not in app
     assert app["scaling"] == {"min_warm": 0, "max_replicas": 1, "idle_after_s": 900}
@@ -243,7 +243,7 @@ def test_a_model_is_pinned(tmp_path, monkeypatch):
 
 
 def test_the_scripts_need_nothing_installed():
-    for script in ("release.py", "models/pin.py", "models/fetch.py"):
+    for script in ("release.py", "check_key.py", "models/pin.py", "models/fetch.py"):
         done = subprocess.run([sys.executable, "-I", str(HERE / script), "--help"], capture_output=True, check=False)
         assert done.returncode == 0
 

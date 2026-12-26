@@ -16,11 +16,14 @@ from .gate import Gate
 from .joining import OneSpeech
 from .leftovers import Leftovers
 from .models import ActionModel, PerSession
-from .prompt import ACTION_PROMPT
+from .prompt import ACTION_PROMPT, with_wishes
 from .runtime import Options, Runtime
 from .seeing import Frame, Frames, PointerTrail
 from .tasks import Step
 from .traffic import Traffic
+
+#: Pictures of apps that were left, for the last check. Each one makes it slower.
+MAX_LEFT = 2
 
 
 @dataclass
@@ -44,12 +47,22 @@ class Turn:
     held: int = 0  # steps of earlier answers that it wrote again before it could see what they did
     wrote: tuple[m.Action, ...] = ()  # steps sent, or waiting to be
     dropped: int = 0
+    faults: tuple[str, ...] = ()  # why lines were dropped
+    lost: bool = False  # one of them was a step, and what follows may have needed it
+    noted: int = 0  # what it wrote down for itself
     ignored: bool = False
     ended: str | None = None
     reply: str = ""  # the text of the last line
     complete: bool = False
     at: float = 0.0  # when the model was asked
+    message: m.Requested | None = None  # what the next step sends, as the model says
     silent: bool = True  # nothing has come yet
+
+    @property
+    def is_empty(self) -> bool:
+        """Nothing in the answer could be used, not even a note, and it did not end either."""
+        used = self.inputs or self.shown or self.blocked or self.dropped or self.noted or self.ignored
+        return self.ended is None and not (used or self.late)
 
 
 class State(Announcer):
@@ -68,7 +81,8 @@ class State(Announcer):
         super().__init__(runtime, options, epoch)
         self._model = model
         self._traffic = traffic or Traffic()
-        self._prompt = ACTION_PROMPT
+        self._rules = ACTION_PROMPT
+        self._wishes = ""  # what the person always wants. Only the settings of the app change it
         self._leftovers = Leftovers()
         self._checker = checker or Checker(model.for_checks() if isinstance(model, PerSession) else model)
         self.steps: dict[str, Step] = {}
@@ -94,6 +108,12 @@ class State(Announcer):
         self._blind = 0  # times that a step was proposed again before a picture showed it
         self._go_on = False
         self._last_words = 0.0
+        self._told_early = False  # whether the person has heard what was done, before its check
+        self._wanted_again: frozenset[str] = frozenset()  # steps that the model wants to repeat
+        self._rest_until = 0.0  # when to ask again after a step that needs a moment
+        self._worked: frozenset[str] = frozenset()  # steps after which some picture looked different
+        self._asked_at = -1.0  # when the person was asked the last time because nothing worked
+        self._left_apps: tuple[int, ...] = ()  # pictures of apps as they were left for another one
         self._look_after: int | None = None
         self._look_until = 0.0
         self._nudge_at: float | None = None  # when to ask again about a request that is still unclear
@@ -104,7 +124,7 @@ class State(Announcer):
         self._gate = Gate()
         self._finishing: m.Reply | None = None
         self._was_done: m.Reply | None = None  # until it is clear whether newer words were for us
-        self._failure: tuple[str, bool] | None = None  # said once the person has finished speaking
+        self._failure: tuple[str, bool, str] | None = None  # said once the person has finished speaking
         self._alone = 0  # questions to the model since the person last said something
         self._checks_alone = 0  # the same for checks
         self._errors = 0
@@ -117,6 +137,21 @@ class State(Announcer):
         self._past: dict[str, Step] = {}  # steps of work that is over. The person may still say no to one
         self._change_told = False
         self._last_end: str | None = "wait"
+
+    def instructions(self, given: m.Instructions) -> None:
+        """What the person always wants. It is no request, and ``forget`` keeps it."""
+        self._wishes = given.text
+        self._tell_rules()
+
+    @property
+    def _prompt(self) -> str:
+        """What the model is told first."""
+        return with_wishes(self._rules, self._wishes)
+
+    def _tell_rules(self) -> None:
+        """Puts the rules as they are now before the conversation, unless they are there already."""
+        if self.conversation.messages[0].text != self._prompt:
+            self.conversation = self.conversation.with_system(self._prompt)
 
     @property
     def _speaking(self) -> bool:
@@ -247,11 +282,31 @@ class State(Announcer):
         return self.frames.seen > step.arrivals
 
     def _shows_effect(self, step: Step) -> bool:
-        """Whether a newer picture came, and looks different."""
+        """Whether a newer picture came that looks different, even if the newest is as before again."""
+        if step.id in self._worked:
+            return True
         before, latest = self.frames.get(step.frame), self.frames.latest
         if before is None or latest is None or before is latest:
             return self._shows(step)
         return self._shows(step) and before.data != latest.data
+
+    def _note_effects(self) -> None:
+        """With each new picture: which steps show in it."""
+        self._worked = self._worked | {
+            s.id for s in self._mine() if s.status == "done" and self._shows_effect(s)
+        }
+
+    def _note_left_app(self, step: Step) -> None:
+        """Another app was opened: keeps what the one before it showed last, as proof."""
+        earlier = [s for s in self._mine() if s.status == "done" and not s.action.draws and s.id != step.id]
+        if step.action.kind != "open_app" or step.status != "done" or not earlier:
+            return
+        # Steps of one answer are sent at once, so what the last one did shows only later.
+        at = step.sent if all(s.ended <= step.sent for s in earlier) else step.ended
+        left = self.frames.newest_by(at)
+        if left is not None:
+            self._left_apps = (*self._left_apps, left.number)[-MAX_LEFT:]
+            self._pin()
 
     def _not_shown(self) -> list[Step]:
         """Steps that ran or may have run, and that no picture shows yet."""
@@ -264,7 +319,7 @@ class State(Announcer):
         open_steps = {s.frame for s in mine if s.verdict is None}
         first = (self._that_ran(mine) or mine)[:1]
         began = {self.task.frame} if self.task is not None and self.task.frame is not None else set()
-        self.frames.keep_for_check(open_steps | began | {s.frame for s in first})
+        self.frames.keep_for_check(open_steps | began | {s.frame for s in first} | set(self._left_apps))
 
     @staticmethod
     def _that_ran(steps: list[Step]) -> list[Step]:

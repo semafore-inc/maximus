@@ -36,9 +36,9 @@ WEIGHTS = "/semaphore/artifacts/model"
 SERVICES = ("openrouter",)
 SERVED = "inkling-2-small"
 KEY = "model-key"
+#: No ``resources`` here, whatever the check says about it: see the README.
 WITHOUT_GPU: Mapping[str, Any] = {
     "gpu": {"type": "", "count": 0},
-    "resources": {"cpu_milli": 1000, "memory_bytes": 1 << 30, "disk_bytes": 4 << 30},
     "network": "internet",  # the platform knows no smaller door than this one
     "startup": {"phases": "stdout", "image_timeout_s": 900},
 }
@@ -152,7 +152,10 @@ OWN_KEY = """
 The limit for a day also holds for a new copy, because it asks the service what the key has spent today. The limit for a
 session begins again with each session, and nothing here holds over several days. What always holds is the limit of the
 key at the service. So make a key for this app alone, with a credit limit that never resets. Without one, the server
-asks the model nothing, and says so in the app."""
+asks the model nothing, and says so in the app. This asks for the key, and says whether it and the account have enough:
+
+    python3 server/deploy/check_key.py --usd-per-day {day:g}
+"""
 
 #: ``sema-app deploy`` cannot give an app its first secret. Later deployments keep the one that is in use.
 FIRST = f"""
@@ -201,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     if subprocess.run([tool, "validate", "--spec", "app.json"], cwd=project, check=False).returncode:
         return 1
     if args.service:
-        print(OWN_KEY)
+        print(OWN_KEY.format(day=args.usd_per_day))
     if not args.deploy_and_pay:
         rents = f"rents {whole['gpu']['count']} {whole['gpu']['type']} for each copy"
         if args.service:

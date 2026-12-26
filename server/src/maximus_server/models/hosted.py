@@ -12,7 +12,7 @@ import logging
 import math
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,10 +25,13 @@ from .openrouter import (
     FAILED_USD,
     FREE,
     Fault,
+    NoCredit,
     Offer,
     Reads,
     Rules,
     Size,
+    account_left,
+    key_left,
     limit_lasts,
     offers_from,
     refusal,
@@ -40,6 +43,8 @@ log = logging.getLogger("maximus.hosted")
 
 _MOST_BYTES = 4_000_000  #: Of one line, or of an answer without lines.
 _HOUR = 3600.0
+#: How an answer can end. The log names nothing else that the service writes.
+REASONS = frozenset({"stop", "length", "error", "content_filter", "tool_calls"})
 NEEDS_LIMIT = (
     "The key for the model service needs a credit limit that never resets, so I do not ask it. "
     "Please set one there and try again."
@@ -72,6 +77,7 @@ class Times:
     #: When to ask what a question did cost. Until then, the most may count, so this goes on for long.
     ask_cost: tuple[float, ...] = (1.0, 3.0, 10.0, 30.0, 120.0, 600.0, 1800.0, *(_HOUR,) * 8)
     offer: float = _HOUR  #: How long the prices of the service are taken as known.
+    credit: float = 5.0  #: For what the account has left. Nobody needs that to begin.
     rest: float = 60.0  #: How long a provider with a fault is passed over, if there is another one.
 
 
@@ -100,6 +106,7 @@ class Service:
         self._resting: dict[str, float] = {}  #: Until when a provider is passed over.
         self._looked = 0.0
         self._limited = False
+        self._key_left: float | None = None
         self._looking: asyncio.Task[None] | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
 
@@ -142,13 +149,32 @@ class Service:
         """Whether the key and the model are good. Asks no question and costs nothing."""
         try:
             await self.offers()
-        except NeedsLimit as error:  # the server starts all the same, so that the person can be told
-            log.error("%s. Nothing is asked until it has one", error)
+        except (
+            NeedsLimit,
+            NoCredit,
+        ) as error:  # the server starts all the same, so that the person can be told
+            log.error("%s. %s", error, error.tell)
             return
         if not self._limited:
             log.warning(
                 "the key has no limit at the service that never resets. One there holds whatever happens here"
             )
+
+    async def compare_credit(self, needed: float) -> None:
+        """Says so if the key or the account has less than that. The limits here cannot know it."""
+        account = None
+        with suppress(ModelError, TimeoutError):
+            async with asyncio.timeout(self.times.credit):
+                account = account_left(await self.look("/credits"))
+        for who, left in (("key", self._key_left), ("account", account)):
+            if left is not None and left < needed:
+                log.warning(
+                    "the %s at the model service has %.2f USD left. That is less than the %.2f USD that may "
+                    "be spent here in a day. When it is used up, every question is refused",
+                    who, math.floor(left * 100) / 100, needed,
+                )  # fmt: skip
+        if account is None:
+            log.info("the service does not tell this key what the account has left. Its website does")
 
     async def offers(self) -> Mapping[str, Offer]:
         """The prices. When they are old, the next question still goes by them, and they are read again."""
@@ -181,7 +207,7 @@ class Service:
         day = self._counted_by.day() if self._counted_by is not None else ""
         content = await self.look("/key")
         key = content["data"] if _is_about(content) else {}
-        self._limited = limit_lasts(key)
+        self._limited, self._key_left = limit_lasts(key), key_left(key)
         if self._counted_by is not None:
             if (spent := spent_today(key)) is None:
                 raise ModelError("the service does not say what the key has spent", tell=NO_COUNT)
@@ -343,8 +369,9 @@ class HostedModel:
                     pass
 
     async def check(self) -> None:
-        """See :meth:`Service.check`."""
+        """See :meth:`Service.check`. Also compares what is left there with what may be spent here."""
         await self.service.check()
+        await self.service.compare_credit(self.spending.most_in_a_day)
 
     async def close(self) -> None:
         """Closes the connections."""
@@ -492,7 +519,8 @@ class _Question:
         if (end.prompt_tokens or 0) > self._most_read:
             self._service.learn(self._size, end.prompt_tokens or 0)
         if self._empty:  # some providers do that with 200, or put all of it into the thoughts
-            self._failed = reason is not None
+            self._tell_empty(reason, usage)
+            self._failed = reason in ("stop", "error")  # with ``length``, it has used all its room
             raise Fault("the model service sent an empty answer")
         return end
 
@@ -523,6 +551,18 @@ class _Question:
             self._began = self._began or time.monotonic()
             self._empty = self._empty and not text.strip()
             self._found.put_nowait(text)
+
+    @staticmethod
+    def _tell_empty(reason: str | None, usage: Mapping[str, Any]) -> None:
+        """Why there may have been no text: how it ended, and how much was thinking. Only known words."""
+        known = reason if reason in REASONS else "none" if reason is None else "other"
+        more = usage.get("completion_tokens_details")
+        thinking = _tokens(more.get("reasoning_tokens")) if isinstance(more, dict) else None
+        written = _tokens(usage.get("completion_tokens"))
+        log.warning(
+            "an answer without text: finish reason %s, %s tokens written, %s of them thinking",
+            known, written, thinking,
+        )  # fmt: skip
 
     def _tell(self, end: End) -> None:
         """How fast it was and what it did cost, without a word of it."""

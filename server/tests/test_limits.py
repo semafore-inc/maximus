@@ -317,7 +317,7 @@ def test_done_does_not_count_when_words_overtook_a_step_of_the_same_answer():
 
     s = play(scene, [BAR + 'done "Finished."'], first=1.0, then="wait", seconds=60)
     assert "Finished." not in s.said
-    assert tasks(s)[-1][0] == "failed"
+    assert tasks(s)[-1][0] == "asking"
 
 
 @pytest.mark.parametrize("status", ["denied", "refused", "stale", "failed", "cancelled"])
