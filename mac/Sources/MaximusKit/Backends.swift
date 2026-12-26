@@ -96,8 +96,6 @@ public enum ServerEvent: Sendable, Equatable {
     case say(JSONValue)
     /// The newest picture that the server has seen, by the app's own number.
     case seen(JSONValue)
-    /// What the server took from the person's words. Only the core decides whether it counts.
-    case permit(JSONValue)
     /// A line for the lasting memory, or that one is to go again.
     case keep(JSONValue)
     /// `sentence` is the server's number for what the words belong to.

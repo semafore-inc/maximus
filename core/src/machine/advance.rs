@@ -244,6 +244,8 @@ impl Core {
         if let Some(reason) = seen.reason_not_to_ask(matches!(item.action.kind, Kind::Drag { .. })) {
             return self.finish_first(Ending::Refused, reason);
         }
+        self.hide_questions();
+        let Some(item) = self.queue.front_mut() else { return };
         self.approvals = self.approvals.saturating_add(1);
         let approval = Approval::new(self.approvals, &item.action, seen);
         let may_repeat = self.uncertain.contains(&approval::likeness(&item.action, seen));

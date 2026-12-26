@@ -37,6 +37,9 @@ If Maximus cannot tell what a control does, it treats it as consequential.
 - The app always shows whether it is seeing and listening, and where that goes.
 - Apps can be hidden from it. Hidden areas are removed before a picture leaves the computer.
 - Maximus pauses at password fields.
+- The lasting memory holds only what the person asked for in their own words, never what a page or the model says. The
+  list is a file on their computer. The app shows each line and asks
+  before it saves it, and then shows it once more with Undo.
 - Any usage reporting is opt-in and never includes pictures, audio or typed text.
 
 ## Known hard problems

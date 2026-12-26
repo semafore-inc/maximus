@@ -50,6 +50,8 @@ struct Witness {
     /// The pictures that a list may still belong to, with their times, and the ones that had one.
     pictures: Vec<(u64, u64)>,
     named: HashSet<u64>,
+    /// The card that shows, and whether it is about a line of the memory.
+    card: Option<(Value, bool)>,
 }
 
 impl Witness {
@@ -74,7 +76,39 @@ impl Witness {
             denied: Vec::new(),
             pictures: Vec::new(),
             named: HashSet::new(),
+            card: None,
         }
+    }
+
+    /// A line is saved only after a yes to the card that shows. There are never two cards,
+    /// or a spoken yes could mean either.
+    fn check_the_memory(&mut self, event: &Value, effects: &[Value]) -> Result<(), TestCaseError> {
+        let is_yes = |card: &Value| {
+            event["yes"] == true && event["approval"] == card["approval"] && event["digest"] == card["digest"]
+        };
+        let agreed = self.card.as_ref().filter(|(card, is_memory)| *is_memory && is_yes(card));
+        let agreed = agreed.map(|(card, _)| card["details"][0]["value"].clone());
+        for effect in effects {
+            match effect["effect"].as_str().unwrap() {
+                "approval_show" => {
+                    let is_memory = effect["kind"] == "memory";
+                    let is_other = self.card.as_ref().is_some_and(|(_, was_memory)| is_memory || *was_memory);
+                    prop_assert!(!is_other, "two cards at once: {}", effect);
+                    self.card = Some((effect.clone(), is_memory));
+                }
+                "approval_hide"
+                    if self.card.as_ref().is_some_and(|(card, _)| card["approval"] == effect["approval"]) =>
+                {
+                    self.card = None;
+                }
+                "keep" => {
+                    KEPT.fetch_add(1, Ordering::Relaxed);
+                    prop_assert!(agreed.as_ref() == Some(&effect["text"]), "nobody said yes to {}", effect);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// After the end of a task, none of the steps it covers may run, however late the news is.
@@ -176,7 +210,9 @@ impl Witness {
         }
         let epoch = self.asks.epoch;
         self.asks.after(event, effects).map_err(TestCaseError::fail)?;
-        for effect in effects {
+        self.check_the_memory(event, effects)?;
+        // A card about a line has nothing to do with the steps.
+        for effect in effects.iter().filter(|effect| effect["kind"] != "memory") {
             self.check_the_noes(event, effect)?;
             match effect["effect"].as_str().unwrap() {
                 "perform" => self.check_perform(effect, event, now)?,
@@ -313,6 +349,8 @@ impl Witness {
 /// How often something ran in all of the random stories. Without it, a story in which nothing can run looks fine.
 static PERFORMED: AtomicU64 = AtomicU64::new(0);
 static DENIED: AtomicU64 = AtomicU64::new(0);
+/// Lines that were saved.
+static KEPT: AtomicU64 = AtomicU64::new(0);
 static LIVE: AtomicU64 = AtomicU64::new(0);
 static NAMED: AtomicU64 = AtomicU64::new(0);
 
@@ -385,6 +423,10 @@ enum Move {
     Picture,
     /// The names of the controls in a picture, so many before the newest. The list says whether it is complete.
     Names(u64, bool),
+    /// The server wants a line kept. The numbers are those of the name and the line.
+    Keep(u64, u64),
+    /// The person answers the card about a line.
+    AnswerMemory(bool),
 }
 
 fn a_move() -> impl Strategy<Value = Move> {
@@ -430,6 +472,9 @@ fn a_move() -> impl Strategy<Value = Move> {
         10 => Just(Move::Picture),
         6 => (prop_oneof![5 => Just(0), 3 => 1..4u64], prop::bool::weighted(0.9)).prop_map(|(behind, all)| Move::Names(behind, all)),
         5 => Just(Move::Event(json!({"event":"tick"}))),
+        5 => (0..40u64, 0..3u64).prop_map(|(id, line)| Move::Keep(id, line)),
+        3 => prop::bool::weighted(0.6).prop_map(Move::AnswerMemory),
+        1 => (0..40u64, any::<bool>()).prop_map(|(id, saved)| Move::Event(json!({"event":"kept","id":format!("k{id}"),"saved":saved}))),
         1 => id().prop_map(|id| Move::Event(json!({"event":"performed","id":id,"ok":true}))),
         1 => Just(Move::Event(json!({"event":"approval","approval":"ap1","digest":"x","yes":true}))),
     ]
@@ -447,6 +492,12 @@ fn to_event(a_move: Move, open: &Value, looked: &Value, witness: &Witness) -> Op
             Some(event)
         }
         (Move::Event(event), _) => Some(event),
+        (Move::Keep(id, line), _) => Some(json!({"event":"keep","message":{"v":1,"epoch":epoch,"from":ask,
+            "id":format!("k{id}"),"text":format!("Fact {line}")}})),
+        (Move::AnswerMemory(yes), _) => {
+            let (card, _) = witness.card.as_ref().filter(|(_, is_memory)| *is_memory)?;
+            Some(json!({"event":"approval","approval":card["approval"],"digest":card["digest"],"yes":yes}))
+        }
         (Move::Picture, _) => {
             Some(json!({"event":"frame","frame":witness.frame.map_or(1, |newest| newest + 1),"display":1}))
         }
@@ -489,7 +540,7 @@ proptest! {
         // It gets the same story without any names.
         let mut plain = App::new();
         // In half of them, the person chose the live view.
-        for start in [json!({"event":"screen","paused":false,"available":true}), json!({"event":"connection","up":true}), json!({"event":"settings","settings":{"view":if live { "live" } else { "request" }}}),
+        for start in [json!({"event":"screen","paused":false,"available":true}), json!({"event":"connection","up":true}), json!({"event":"settings","settings":{"view":if live { "live" } else { "request" },"facts":[]}}),
             json!({"event":"ready","message":{"v":1,"resumed":true,"live":true,"names":true}})] {
             witness.before(&start, 0);
             let effects = app.at(0, start.clone());
@@ -514,7 +565,9 @@ proptest! {
             let instead = if event["event"] == "names" { json!({"event":"speech","state":"partial"}) } else { event.clone() };
             let rest: Vec<Value> = effects.iter().filter(|e| e["track"] != "maximus.names").cloned().collect();
             prop_assert_eq!(&rest, &plain.at(now, instead), "a list changed something else");
-            let asks = |e: &&Value| matches!(e["effect"].as_str(), Some("check_target" | "perform" | "approval_show"));
+            let asks = |e: &&Value| {
+                e["kind"] != "memory" && matches!(e["effect"].as_str(), Some("check_target" | "perform" | "approval_show"))
+            };
             if let Some(newest) = effects.iter().rfind(asks) {
                 open = newest.clone();
             }
@@ -565,6 +618,7 @@ proptest! {
 fn the_rules_hold_for_any_order_of_events() {
     stories_keep_the_rules();
     let performed = PERFORMED.load(Ordering::Relaxed);
+    assert!(KEPT.load(Ordering::Relaxed) > 0, "no story had a line saved");
     let denied = DENIED.load(Ordering::Relaxed);
     let live = LIVE.load(Ordering::Relaxed);
     println!("{performed} actions ran, {denied} were denied without a question, {live} moments with the live view");
@@ -651,6 +705,12 @@ fn field() -> impl Strategy<Value = String> {
         "complete",
         "controls",
         "instructions",
+        "facts",
+        "from",
+        "effect",
+        "text",
+        "undo",
+        "saved",
     ])
     .prop_map(str::to_owned)
 }
@@ -669,6 +729,8 @@ fn odd_event() -> impl Strategy<Value = Value> {
         "resume",
         "escape",
         "approval",
+        "keep",
+        "kept",
         "connection",
         "settings",
         "screen",

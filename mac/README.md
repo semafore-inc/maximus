@@ -254,8 +254,8 @@ has the rules, and the core keeps them. This is what the app adds:
 
 ### What it remembers
 
-- **Only what you ask for.** Say or type "remember that Mom is Mama in WhatsApp". If it is plain that you want this, the line is saved at once and the bar
-  shows it with Undo. Otherwise a card asks first. "Undo that" works as well. The safety core decides which of the two it is.
+- **Only what you ask for.** Say or type "remember that Mom is Mama in WhatsApp". A card shows the whole line and asks once. After your
+  yes, the bar shows that it is saved, with Undo. "Undo that" works as well.
 - **Where it is.** In one file, `~/Library/Application Support/Maximus/Memory/memory.json`, which only you can read. It goes to your server with each
   connection, and from there to the model that it uses. So keep passwords out of it.
 - **Settings** shows every line, with Delete, "Delete all" and a switch. While it is off, nothing is added and the server gets no line.

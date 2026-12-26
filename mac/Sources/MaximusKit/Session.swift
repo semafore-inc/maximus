@@ -798,7 +798,6 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .action(let message): tell(.action(message))
         case .say(let message): tell(.say(message))
         case .seen(let message): tell(.seen(message))
-        case .permit(let message): tell(.permit(message))
         case .keep(let message): tell(.keep(message))
         case .link(let state): if !hasFailed { show(state) }
         case .problem(let words): problem = words

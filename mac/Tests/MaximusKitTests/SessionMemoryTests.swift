@@ -40,9 +40,8 @@ private let mom = "Mom is Mama in WhatsApp"
     private func kept(_ saved: Bool, _ id: String = "k1") -> JSONValue { ["event": "kept", "id": .string(id), "saved": .bool(saved)] }
 
     @Test func theCoreGetsWhatTheServerSaysAboutIt() {
-        link.onEvent?(.permit(["id": "p1"]))
         link.onEvent?(.keep(["id": "k1"]))
-        #expect(core.events == [["event": "permit", "message": ["id": "p1"]], ["event": "keep", "message": ["id": "k1"]]])
+        #expect(core.events == [["event": "keep", "message": ["id": "k1"]]])
     }
 
     /// First the file, then the list for the server, and only then that it is saved.

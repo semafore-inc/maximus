@@ -47,7 +47,6 @@ public enum CoreEvent: Sendable, Equatable {
     case action(JSONValue)
     case say(JSONValue)
     case seen(JSONValue)
-    case permit(JSONValue)
     case keep(JSONValue)
     /// `saved` is true once the line is in the file, and false if it could not be written or was taken out again.
     case kept(id: String, saved: Bool)
@@ -87,7 +86,6 @@ public enum CoreEvent: Sendable, Equatable {
         case .action(let message): ["event": "action", "message": message]
         case .say(let message): ["event": "say", "message": message]
         case .seen(let message): ["event": "seen", "message": message]
-        case .permit(let message): ["event": "permit", "message": message]
         case .keep(let message): ["event": "keep", "message": message]
         case .kept(let id, let saved): ["event": "kept", "id": .string(id), "saved": .bool(saved)]
         case .screen(let paused, let available): ["event": "screen", "paused": .bool(paused), "available": .bool(available)]

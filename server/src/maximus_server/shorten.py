@@ -35,6 +35,8 @@ def _line(entry: Entry) -> str:
         return f"{detail['step']}: {detail['what']}"
     if entry.kind in ("result", "checked"):
         return f"{detail['step']} {detail.get('status') or detail.get('answer')}"
+    if entry.kind == "kept":
+        return f"{detail['text']}"
     if entry.kind == "said":
         return f"you said {quoted(detail['shown'][:MAX_TEXT])}"
     return entry.kind

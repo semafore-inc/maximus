@@ -59,7 +59,7 @@ public enum WireEvent: Sendable, Equatable {
 
     /// The app events that mean something to the app. The contract asks to ignore all others.
     public static let topics: Set<String> = [
-        "maximus.ready", "maximus.task", "maximus.say", "maximus.action", "maximus.seen", "maximus.permit", "maximus.keep",
+        "maximus.ready", "maximus.task", "maximus.say", "maximus.action", "maximus.seen", "maximus.keep",
     ]
 }
 

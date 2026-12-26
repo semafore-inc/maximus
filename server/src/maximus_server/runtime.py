@@ -28,6 +28,10 @@ class Runtime(Protocol):
         """Runs :meth:`LiveSession.check` beside the work, for the current request."""
         ...
 
+    def start_keeping(self) -> None:
+        """Runs :meth:`LiveSession.keep` beside the work. It goes on when the request changes."""
+        ...
+
     def start_tidy(self) -> None:
         """Runs :meth:`LiveSession.tidy` beside the work."""
         ...
