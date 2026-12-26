@@ -72,8 +72,7 @@ impl Core {
             if !reason.is_empty() {
                 fields.insert("reason".to_owned(), json!(reason));
             }
-            // It is of use only now, so the core keeps none for a later connection.
-            if let Some(target) = known.target.as_ref().filter(|_| self.online) {
+            if let Some(target) = &known.target {
                 fields.insert("target".to_owned(), target.clone());
             }
         }

@@ -162,9 +162,6 @@ impl Observed {
     /// Why nobody could say yes to this, so that it is left to the person.
     pub(crate) fn reason_not_to_ask(&self, is_drag: bool) -> Option<&'static str> {
         let is_known = |place: &Place| place.element.as_ref().is_some_and(|e| !e.is_empty());
-        if self.incomplete {
-            return Some("not_fully_read");
-        }
         if !is_known(&self.at) || (is_drag && !self.to.as_ref().is_some_and(|to| to.found && is_known(to))) {
             return Some("element_unknown");
         }

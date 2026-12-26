@@ -86,14 +86,8 @@ const OFF_LIMITS: Family = Family {
 
 /// Everything in these has lasting effects.
 const ALWAYS_ASK: Family = Family {
-    names: &["installer", "disk utility", "app store", "migration assistant", "wallet", "open and save panel service"],
-    bundles: &[
-        "com.apple.installer",
-        "com.apple.diskutility",
-        "com.apple.appstore",
-        "com.apple.migrateassistant",
-        "com.apple.appkit.xpc.openandsavepanelservice",
-    ],
+    names: &["installer", "disk utility", "app store", "migration assistant", "wallet"],
+    bundles: &["com.apple.installer", "com.apple.diskutility", "com.apple.appstore", "com.apple.migrateassistant"],
 };
 
 /// Text and shortcuts in these can run programs at once.
@@ -179,6 +173,49 @@ const DOCUMENTS: Family = Family {
     bundles: &["com.apple.textedit", "com.apple.notes", "com.apple.iwork.pages", "com.microsoft.word"],
 };
 
+/// Return in the text of a mail starts a new line.
+const MAIL: Family = Family {
+    names: &["mail", "microsoft outlook", "thunderbird", "airmail", "spark"],
+    bundles: &["com.apple.mail", "com.microsoft.outlook", "org.mozilla.thunderbird", "com.readdle.spark"],
+};
+
+/// Return here sends what was typed.
+const MESSENGERS: Family = Family {
+    names: &[
+        "messages",
+        "whatsapp",
+        "slack",
+        "telegram",
+        "signal",
+        "discord",
+        "microsoft teams",
+        "messenger",
+        "wechat",
+        "viber",
+        "skype",
+        "element",
+        "mattermost",
+        "beeper",
+    ],
+    bundles: &[
+        "com.apple.mobilesms",
+        "net.whatsapp.whatsapp",
+        "com.tinyspeck.slackmacgap",
+        "ru.keepcoder.telegram",
+        "org.telegram.desktop",
+        "org.whispersystems.signal",
+        "com.hnc.discord",
+        "com.microsoft.teams",
+        "com.microsoft.teams2",
+        "com.facebook.archon",
+        "com.tencent.xinwechat",
+        "com.viber.osx",
+        "com.skype.skype",
+    ],
+};
+const MESSENGER_PAGES: [&str; 9] =
+    ["whatsapp", "messenger", "telegram", "slack", "discord", "microsoft teams", "google chat", "signal", "wechat"];
+
 const SPREADSHEETS: Family =
     Family { names: &["numbers", "microsoft excel"], bundles: &["com.apple.iwork.numbers", "com.microsoft.excel"] };
 
@@ -263,6 +300,20 @@ pub(crate) fn runs_commands(place: &Place) -> bool {
 
 pub(crate) fn is_launcher(place: &Place) -> bool {
     restricted(place, &LAUNCHERS)
+}
+
+pub(crate) fn is_mail(place: &Place) -> bool {
+    restricted(place, &MAIL)
+}
+
+pub(crate) fn is_messenger(place: &Place) -> bool {
+    restricted(place, &MESSENGERS)
+}
+
+/// The title of a browser window names a page for messages.
+pub(crate) fn is_messenger_page(title: &str) -> bool {
+    let title = format!(" {} ", text::words(title).join(" "));
+    MESSENGER_PAGES.iter().any(|page| title.contains(&format!(" {page} ")))
 }
 
 pub(crate) fn is_document_editor(place: &Place) -> bool {

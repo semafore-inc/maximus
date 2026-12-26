@@ -197,7 +197,7 @@ public struct ControlReading: Sendable, Hashable {
     /// The very control, and the one at the end of a drag.
     public var identity: ControlIdentity?
     public var endIdentity: ControlIdentity?
-    /// The window could not be read to its end, so nobody can say what a yes would be for.
+    /// The window could not be read to its end. A card then says so first.
     public var isIncomplete = false
     /// From the window: for a message, its recipient, subject, attachments and words.
     public var context: [Detail]
@@ -224,6 +224,13 @@ public struct ControlReading: Sendable, Hashable {
 
     /// An app that the person hid. Nothing about it is told, and the core refuses everything that would reach it.
     public static let hidden = ControlReading(at: .hidden)
+
+    /// The same control, as if nothing around it could be read.
+    var withoutWindow: ControlReading {
+        var reading = self
+        (reading.window, reading.value, reading.context, reading.isIncomplete) = (nil, nil, [], true)
+        return reading
+    }
 
     /// `names` gives the two controls names that say nothing about them. See `ControlNames`.
     func json(_ names: ReadingNames) -> [String: JSONValue?] {

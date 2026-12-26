@@ -1317,8 +1317,8 @@ private let extremes: [Double] = [
         }
     }
 
-    /// A changed recipient would look the same, so a yes could be for something else than what the person saw.
-    @Test(arguments: ["click", "key"]) func aWindowThatCouldNotBeReadIsNeverAskedAbout(_ kind: String) {
+    /// Some windows can never be read to their end. The person sees that window, so they can still say yes.
+    @Test(arguments: ["click", "key"]) func aWindowThatCouldNotBeReadIsAskedAboutWithAWarning(_ kind: String) throws {
         let reader = PartReader([])
         reader.isIncomplete = true
         let (server, clock) = (HostileServer(), ManualClock())
@@ -1331,20 +1331,15 @@ private let extremes: [Double] = [
         server.task()
         let target: JSONValue = ["label": "Send", "role": "button"]
         server.act("a", kind == "click" ? ["kind": "click", "x": 1, "y": 1, "target": target] : ["kind": "key", "keys": ["return"], "target": target])
-        for _ in 0..<100 {
-            clock.advance(by: 100)
-            #expect(session.approval == nil)
-        }
-        #expect(session.problem?.contains("could not read all of this window") == true)
-        #expect(server.statuses("a").count == 1 && server.statuses("a") != ["done"] && computer.performed.isEmpty)
-
-        reader.isIncomplete = false
-        server.act("b", kind == "click" ? ["kind": "click", "x": 1, "y": 1, "target": target] : ["kind": "key", "keys": ["return"], "target": target])
+        clock.advance(by: 2700)
+        let card = try #require(session.approval)
+        #expect(card.parts.first?.first?.name == "Not read" && computer.performed.isEmpty)
+        clock.advance(by: 20_000)
+        #expect(session.approval == card, "it stands still")
+        session.answer(card, yes: true)
         clock.advance(by: 3000)
-        #expect(session.approval != nil)
-        reader.isIncomplete = true
-        clock.advance(by: 5000)
-        #expect(session.approval == nil, "a card goes away when its window cannot be read any more")
+        // The yes counted. The practice computer then found no such control in its own window.
+        #expect(server.statuses("a") == ["failed"], "\(session.problem ?? "")")
     }
 
     /// Most clicks on a group need no yes, so its window is only read when one does.
@@ -1439,8 +1434,8 @@ private let extremes: [Double] = [
         #expect(told.count >= 2 && Set(told).count == 2 && !told.contains(nil))
     }
 
-    /// Its card would be replaced every second, so nobody could read it and answer.
-    @Test(arguments: [("click", true), ("key", true), ("click", false)]) func aWindowThatNeverStandsStillIsLeftToThePerson(_ kind: String, hasClock: Bool) throws {
+    /// Its card would be replaced every second, so nobody could read it and answer. So the card leaves out what moves.
+    @Test(arguments: [("click", true), ("key", true), ("click", false)]) func aWindowThatNeverStandsStillCanStillBeAnswered(_ kind: String, hasClock: Bool) throws {
         let reader = PartReader([Detail("Subject", "Spring")])
         let (server, clock) = (HostileServer(), ManualClock())
         let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
@@ -1458,11 +1453,24 @@ private let extremes: [Double] = [
         #expect(session.approval != nil && session.problem == nil)
         (reader.hasClock, reader.isRebuilt) = (false, false)
         clock.advance(by: 20_000)
-        #expect(session.approval != nil && session.problem == nil, "it stands still again")
+        #expect(session.approval?.parts.first?.first?.name != "Not read" && session.problem == nil, "it stands still again")
         (reader.hasClock, reader.isRebuilt) = (hasClock, !hasClock)
+        // A server that is there reports at least every 20 seconds.
+        server.task()
         clock.advance(by: 30_000)
-        #expect(session.approval == nil && session.problem?.contains("left to you") == true, "nobody can tell which control it is")
-        #expect(server.statuses("a").count == 1 && server.statuses("a") != ["done"] && computer.performed.isEmpty)
+        guard hasClock else {
+            #expect(session.approval == nil && session.problem?.contains("left to you") == true, "nobody can tell which control it is")
+            #expect(server.statuses("a").count == 1 && server.statuses("a") != ["done"] && computer.performed.isEmpty)
+            return
+        }
+        let card = try #require(session.approval)
+        #expect(card.parts.first?.first?.name == "Not read" && !card.details.contains { $0.value.contains("seconds ago") })
+        clock.advance(by: 5000)
+        #expect(session.approval == card && computer.performed.isEmpty)
+        session.answer(card, yes: true)
+        clock.advance(by: 3000)
+        // The yes counted. The practice computer then found no such control in its own window.
+        #expect(server.statuses("a") == ["failed"], "\(session.problem ?? "")")
     }
 
     @Test func aNoHoldsUntilTheNextRequest() throws {

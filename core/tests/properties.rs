@@ -13,8 +13,8 @@ use proptest::prelude::*;
 use serde_json::{Value, json};
 
 /// Controls that matter, controls that are harmless, and ones that must never be touched.
-const MATTERS: [&str; 6] = ["Send", "Buy now", "Delete", "Löschen", "Frobnicate", ""];
-const HARMLESS: [&str; 3] = ["Bar", "Bold", "Next page"];
+const MATTERS: [&str; 4] = ["Send", "Buy now", "Delete", "Löschen"];
+const HARMLESS: [&str; 5] = ["Bar", "Bold", "Next page", "Frobnicate", ""];
 
 /// Mostly the same task, and now and then another one.
 const NAMES: [&str; 12] = ["t", "t", "t", "t", "t", "t", "t", "t", "t", "t", "u", "w"];
@@ -192,7 +192,7 @@ impl Witness {
                     prop_assert!(self.asks.may_run(&id) && self.asks.speaking.is_none(), "{} was asked about", id);
                     self.agreed.remove(&id);
                     self.questioned.insert(id.clone());
-                    prop_assert!(event["element"] != "" && event["incomplete"] != true, "{} cannot be approved", id);
+                    prop_assert!(event["element"] != "", "{} cannot be approved", id);
                     self.elements.insert(id.clone(), event["element"].clone());
                     self.asked.insert(text("approval"), (id, text("digest")));
                 }
@@ -288,14 +288,20 @@ impl Witness {
         let breaks = action["kind"] == "type" && action["text"].as_str().unwrap().contains(['\n', '\r']);
         let opens_unknown = action["kind"] == "open_app" && !read["bundle"].is_string();
         prop_assert!(action["kind"] == "open_app" || read["secure"] == false);
-        // A click in a text field only puts the cursor there. A link may have any name, as long as it has one.
+        // A click in a text field only puts the cursor there.
         let role = read["role"].as_str().unwrap_or_default();
-        let presses =
-            action["kind"] == "click" && !role.starts_with("text") && !(role == "link" && label == "Frobnicate");
-        let matters = is_return
-            || breaks
+        let is_serious = MATTERS.contains(&label) || other_names.any(|n| MATTERS.contains(&n));
+        let with_command = is_return && action["keys"].as_array().unwrap().contains(&json!("cmd"));
+        // The text of a mail takes a new line, a chat sends, and elsewhere nobody can tell for a field with many lines.
+        let sends = match role {
+            "text area" => read["app"] != "Mail",
+            "text field" => read["app"] == "Slack" || is_serious,
+            _ => is_serious,
+        };
+        let matters = with_command
             || opens_unknown
-            || (presses && (MATTERS.contains(&label) || other_names.any(|n| MATTERS.contains(&n))));
+            || ((is_return || breaks) && (sends || read["found"] != true))
+            || (action["kind"] == "click" && !role.starts_with("text") && is_serious);
         if matters || self.questioned.contains(&id) {
             prop_assert!(self.agreed.remove(&id).is_some(), "{} ran without a yes: {}", id, effect);
             prop_assert_eq!(&self.elements[&id], &read["element"], "another control");

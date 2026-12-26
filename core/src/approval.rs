@@ -108,6 +108,10 @@ fn details(action: &Action, seen: &Observed, may_repeat: bool) -> Vec<Value> {
     }
     match seen.context.as_deref() {
         None | Some([]) => rows.push(row("Not read", "What this would affect could not be read. Look at it first.")),
+        Some(_) if seen.incomplete => {
+            rows.push(row("Not read", "Not all of this window could be read. Look at it first."));
+            rows.extend(seen.context.iter().flatten().map(|(name, value)| row(name, value)));
+        }
         Some(context) => rows.extend(context.iter().map(|(name, value)| row(name, value))),
     }
     rows
