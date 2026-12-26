@@ -7,6 +7,7 @@ needs to know nothing about sessions, turns or semafore.
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator, AsyncIterable, Callable, Mapping
+from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Protocol
 
@@ -16,6 +17,15 @@ from ..settings import BadSettings, SpeechSettings
 
 class RecogniserError(RuntimeError):
     """There will be no complete text. The message never repeats what was said, sent or received."""
+
+
+@dataclass(frozen=True)
+class Spoken:
+    """Text whose words have their times, so that "this one" can be matched to the pointer."""
+
+    text: str
+    #: Each word of ``text.split()``, when it began and when it ended, in seconds from the start of the sound.
+    words: tuple[tuple[str, float, float], ...] = ()
 
 
 class Recogniser(Protocol):
@@ -31,7 +41,7 @@ class Recogniser(Protocol):
         """Of the sound that it takes, in Hz."""
         ...
 
-    def hear(self, sound: AsyncIterable[bytes]) -> AsyncGenerator[str, None]:
+    def hear(self, sound: AsyncIterable[bytes]) -> AsyncGenerator[str | Spoken, None]:
         """The whole text so far, each time that it changes. The last one is final.
 
         ``sound`` is mono 16-bit PCM and ends with the speech. Calls may overlap. It must raise
@@ -46,13 +56,13 @@ def _vllm(settings: SpeechSettings) -> Recogniser:
 
     if settings.model is None:
         raise BadSettings("set MAXIMUS_SPEECH_MODEL to the name of the speech model, as its server knows it")
-    return VllmRecogniser(settings.model, settings.url, key=settings.key)
+    return VllmRecogniser(settings.model, settings.url, key=settings.key, beside=settings.beside)
 
 
 def _nemo(settings: SpeechSettings) -> Recogniser:
     from .nemo import NemoRecogniser
 
-    return NemoRecogniser(settings.model or "unnamed", settings.url, key=settings.key)
+    return NemoRecogniser(settings.model or "unnamed", settings.url, key=settings.key, beside=settings.beside)
 
 
 #: What ``MAXIMUS_SPEECH_PROVIDER`` can be, or ``live.provider`` in the file of a speech model.
@@ -75,4 +85,4 @@ def recogniser_from(settings: SpeechSettings) -> Recogniser:
     return make(settings)
 
 
-__all__ = ["PROVIDERS", "Recogniser", "RecogniserError", "recogniser_from"]
+__all__ = ["PROVIDERS", "Recogniser", "RecogniserError", "Spoken", "recogniser_from"]

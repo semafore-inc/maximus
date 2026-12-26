@@ -15,9 +15,12 @@ ABOUT = "conversation.item.input_audio_transcription"
 class MadeUpNemo:
     """``steps`` are pairs: after how many bytes of sound, and what is sent then."""
 
-    def __init__(self, steps=(), *, last="", key=None, hangs_up_after=None, fault=None):
+    def __init__(self, steps=(), *, last="", key=None, hangs_up_after=None, fault=None, places=False):
         self.steps, self.last, self.key = list(steps), last, key
         self.hangs_up_after, self.fault = hangs_up_after, fault
+        self.places = (
+            places  # says how much sound it has used, as 0.4.0 does. A number: only after so much of it
+        )
         self.sound, self.asked, self.commits = b"", None, 0
 
     @contextlib.asynccontextmanager
@@ -34,6 +37,8 @@ class MadeUpNemo:
 
     async def _talk(self, ws):
         async def tell(kind, **fields):
+            if self.places is True or (self.places and len(self.sound) >= self.places):
+                fields = {"audio_processed": len(self.sound) / 32_000, **fields}
             await ws.send(json.dumps({"type": kind, "event_id": "event_1", **fields}))
 
         steps = list(self.steps)
