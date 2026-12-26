@@ -39,11 +39,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var read: Approval?
     public var isRead: Bool { approval != nil && approval == read }
     /// The question can be answered aloud.
-    public var hearsYes: Bool { approval != nil && microphone == .on && isEarReady }
-    private var isEarReady = false
+    public var hearsYes: Bool { approval != nil && microphone == .on && canHearYes }
+    /// The recogniser is there, and the microphone hears nothing that this Mac plays.
+    private var canHearYes = false
     public private(set) var drawings: [Drawing] = []
     public private(set) var cursor: OwnCursor?
-    public private(set) var microphone = MicrophoneState.off
+    public private(set) var microphone = MicrophoneState.off { didSet { followEar() } }
     /// The core allows pictures. The app may still hold them back.
     public private(set) var isCapturing = false
     private var sending = Sending()
@@ -199,6 +200,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var lastQuestion: (step: String?, approval: Approval)?
     /// The step that the person said yes to. If it asks again, something changed in between.
     @ObservationIgnored private var saidYes: String?
+    /// The step that the person agreed to aloud, until it begins.
+    @ObservationIgnored private var agreedAloud: String?
+    /// The core was told that somebody speaks before the server noticed it.
+    @ObservationIgnored private var startedHere = false
+    /// The server notices speech within a third of a second. After this long it was a noise.
+    private static let unnoticedMs: UInt64 = 1500
+    @ObservationIgnored private let played: PlayedSound
     /// How often it asked since it had nothing to do.
     @ObservationIgnored private var questions = 0
     @ObservationIgnored private var settling = 0
@@ -219,8 +227,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         core: any Core, screen: any ScreenCapturing, microphone: any MicrophoneCapturing, targets: any TargetReading,
         input: any InputPerforming, link: any ServerLink, clock: any SessionClock, destination: String,
         speed: ActionSpeed = .balanced, keyboard: OwnKeyboard = OwnKeyboard(), controls: (any ControlListing)? = nil,
-        isTypingPassword: @escaping @MainActor () -> Bool = { false }, answers: (any WordHearing)? = nil
+        isTypingPassword: @escaping @MainActor () -> Bool = { false }, answers: (any WordHearing)? = nil, sound: (any SoundLooking)? = nil
     ) {
+        played = PlayedSound(sound, clock: clock)
         self.keyboard = keyboard
         self.isTypingPassword = isTypingPassword
         self.core = core
@@ -250,9 +259,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         }
         ear = answers.map { hearing in
             AnswerEar(
-                hearing, clock: clock, send: { [weak self] in self?.link.send(samples: $0) },
-                answer: { [weak self] in self?.answer($0, yes: $1) })
+                hearing, clock: clock, isAloud: { [played] in played.isAloud }, send: { [weak self] in self?.link.send(samples: $0) },
+                answer: { [weak self] in self?.answerAloud($0, yes: $1) })
         }
+        played.onLook = { [weak self] in self?.followEar() }
     }
 
     public var words: BarWords {
@@ -399,6 +409,34 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// For an answer in so many words. Writing it starts the wait again, which is for a press that was meant for something else.
     public func answerTyped(_ approval: Approval, yes: Bool) {
         if isRead { give(approval, yes: yes) }
+    }
+
+    private func answerAloud(_ approval: Approval, yes: Bool) {
+        // Before the core hears of it, because the step may begin at once.
+        agreedAloud = yes ? asked?.id : nil
+        answer(approval, yes: yes)
+        if self.approval == approval { agreedAloud = nil }
+        followEar()
+    }
+
+    /// "Yes ... but change the time." The server notices that later than this Mac, and the step could have begun by then.
+    /// Also if it is only the Mac's own sound or a noise: then the person is asked once more.
+    private func wentOn() {
+        guard agreedAloud != nil else { return }
+        agreedAloud = nil
+        // For the server it is all one speech, so it will not say that another one began.
+        if isSpeaking { return tell(.speech(.started)) }
+        (speechGoesOn, isSpeaking, startedHere) = (isBusy, true, true)
+        ends.begin()
+        tell(.speech(.started))
+        endIfUnnoticed()
+    }
+
+    private func endIfUnnoticed() {
+        clock.at(clock.nowMs + Self.unnoticedMs) { [weak self] in
+            guard let self, startedHere else { return }
+            if voice.isSpeaking { endIfUnnoticed() } else { endSpeech(isCut: false) }
+        }
     }
 
     private func give(_ approval: Approval, yes: Bool) {
@@ -647,6 +685,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// - Parameter isCut: the server did not say that the person was done, so "don't" may have been the next word.
     private func endSpeech(isCut: Bool = true) {
+        startedHere = false
         guard isSpeaking else { return }
         isSpeaking = false
         if !transcript.isEmpty { request.add(transcript, goesOn: speechGoesOn) }
@@ -783,6 +822,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
                 speechGoesOn = isBusy
                 isSpeaking = true
                 ends.begin()
+                if startedHere {
+                    (startedHere, transcript) = (false, text)
+                    return
+                }
             }
             // The rest of a sentence that Stop or mute cut off opens nothing and shows nothing.
             guard isSpeaking else { return }
@@ -902,6 +945,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func receive(samples: [Float]) {
         guard microphone == .on, mayLookAndListen(), !hasFailed else { return }
         hasHeard = true
+        let wasSpeaking = voice.isSpeaking
         let allowed = voice.pass(samples)
         // Before anything else, because the first words would also make a connection.
         if isPaused {
@@ -929,6 +973,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         }
         early = nil
         guard !allowed.isEmpty else { return }
+        if !wasSpeaking, voice.isSpeaking { wentOn() }
         if let ear {
             ear.take(allowed, isSpeaking: voice.isSpeaking)
         } else {
@@ -1095,7 +1140,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .say(let text): reply = text
         case .capture(let next): capture(next)
         case .send(let track, let payload):
-            if track == "maximus.result" { explain(payload) }
+            if track == "maximus.result" {
+                explain(payload)
+                if payload["id"]?.string == agreedAloud { agreedAloud = nil }
+            }
             if let ask = payload["ask"]?.int { request.number(ask) }
             link.send(track: track, payload: payload)
             // From here on the server counts only new pictures, also if they never stopped. If they start now, one comes anyway.
@@ -1105,6 +1153,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if number != epoch {
                 isWaiting = false
                 request.end()
+                agreedAloud = nil
                 hush()
                 names.forget()
             }
@@ -1116,6 +1165,15 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func noQuestion() {
         (approval, read) = (nil, nil)
         ear?.ask(nil, isSpeaking: voice.isSpeaking)
+        followEar()
+    }
+
+    /// The card says that a yes can be said only as long as that is so. The recogniser can end and come back meanwhile, and a video
+    /// can begin.
+    private func followEar() {
+        played.watch(ear != nil && microphone == .on && (approval != nil || agreedAloud != nil))
+        let can = ear?.isReady == true && !played.isAloud
+        if can != canHearYes { canHearYes = can }
     }
 
     private func show(_ next: Approval) {
@@ -1125,7 +1183,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let isSame = isSameStep && lastQuestion.map { next.asksTheSame(as: $0.approval) } == true
         let isLostYes = isSameStep && saidYes == asked?.id
         approvalChanged = isSameStep && (!isSame || isLostYes)
-        saidYes = nil
+        (saidYes, agreedAloud) = (nil, nil)
         lastQuestion = (asked?.id, next)
         questions += 1
         let kind = !isSameStep ? "new" : isLostYes ? "again after a yes" : isSame ? "same words" : "changed"
@@ -1135,7 +1193,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let goesOn = isSame && !isLostYes && canSayYes && approval != nil
         read = goesOn && isRead ? next : nil
         approval = next
-        isEarReady = ear?.isReady ?? false
+        followEar()
         // An answer that was begun for the one before still does not count, because this one has another digest.
         if goesOn { listen(for: next) } else { waitForYes() }
     }
@@ -1152,7 +1210,6 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         settling += 1
         let (turn, question) = (settling, approval)
         ear?.ask(nil, isSpeaking: voice.isSpeaking)
-        if isEarReady { ear?.prepare() }
         clock.at(clock.nowMs + Self.settleMs) { [weak self] in
             guard let self, settling == turn else { return }
             (canSayYes, read) = (true, approval)
@@ -1162,8 +1219,6 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// From now on, what the person says can be the answer.
     private func listen(for question: Approval) {
-        guard isEarReady else { return }
-        ear?.prepare()
         ear?.ask(question, isSpeaking: voice.isSpeaking)
     }
 
@@ -1317,6 +1372,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func perform(_ id: String, _ action: Action) {
+        if id == agreedAloud { agreedAloud = nil }
         let reading = readings.removeValue(forKey: id)
         if action.point != nil { cursor?.clicks += 1 }
         lists?.hold(true)

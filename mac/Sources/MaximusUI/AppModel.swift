@@ -56,6 +56,8 @@ public struct LiveWish: Sendable {
     }
     /// The question that could be read when the person began to type.
     @ObservationIgnored private var questionBefore: Approval?
+    /// When Return was pressed for another question than the one that shows. The next press may belong to it.
+    @ObservationIgnored private var missedAt: UInt64?
     /// Goes up when the field should take the keyboard.
     public private(set) var fieldRequests = 0
     /// Goes up when the approval card should take the keyboard.
@@ -464,8 +466,14 @@ public struct LiveWish: Sendable {
         // Begun before this question could be read, it stays in the field, and another Return counts.
         guard isMeant else {
             questionBefore = session.isRead ? question : nil
+            missedAt = clock.nowMs
             return true
         }
+        if answer == .yes, let missed = missedAt, clock.nowMs < missed + Session.settleMs + eventAgeMs {
+            missedAt = clock.nowMs
+            return true
+        }
+        missedAt = nil
         fieldText = ""
         session.answerTyped(question, yes: answer == .yes)
         return true

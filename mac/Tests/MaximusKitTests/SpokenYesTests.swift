@@ -4,30 +4,6 @@ import Testing
 
 @testable import MaximusKit
 
-/// Hears only what a test says it hears.
-@MainActor private final class MadeUpEar: WordHearing {
-    var onWords: ((HeardWords) -> Void)?
-    var isReady = true
-    private(set) var starts = 0, heard = 0
-    private var reply: ((HeardWords) -> Void)?
-    /// All that anybody ever waited for, as from a recogniser that answers late.
-    private(set) var late: [(HeardWords) -> Void] = []
-    var isAsked: Bool { reply != nil }
-    func start() { (starts, reply) = (starts + 1, nil) }
-    func hear(_ samples: [Float]) { heard += samples.count }
-    func finish(_ reply: @escaping @MainActor (HeardWords) -> Void) {
-        self.reply = reply
-        late.append(reply)
-    }
-    func stop() { reply = nil }
-    func end(_ words: String, isCut: Bool = false) {
-        let last = reply
-        reply = nil
-        last?(HeardWords(words, isCut: isCut))
-    }
-    func says(_ words: String) { onWords?(HeardWords(words)) }
-}
-
 /// A person who answers a question aloud. The core only shows cards here, so each test says what comes.
 @MainActor struct SpokenYesTests {
     private final class Link: ServerLink {
@@ -44,14 +20,14 @@ import Testing
         var speech: Int { sound.count { abs($0) > 0.05 } }
     }
 
-    private let clock = ManualClock(), core = Recorder(), link = Link(), microphone = FakeMicrophone(), ear = MadeUpEar()
+    private let clock = ManualClock(), core = Recorder(), link = Link(), microphone = FakeMicrophone(), ear = MadeUpEar(), speakers = MadeUpSpeakers()
     private let session: Session
 
     init() {
         let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
         session = Session(
             core: core, screen: FakeScreen(), microphone: microphone, targets: computer, input: computer, link: link, clock: clock,
-            destination: "test", answers: ear)
+            destination: "test", answers: ear, sound: speakers)
         core.answers["ready"] = #"[{"effect":"bar","state":"working","text":""}]"#
         link.onEvent?(.link(.connected))
         link.onEvent?(.connection(up: true))
@@ -177,24 +153,6 @@ import Testing
         #expect(answers.map { $0["approval"]?.string } == ["b"])
     }
 
-    /// The Mac plays a video. Its sound comes back through the microphone, and nothing tells it from a person in the room. What was
-    /// playing when the question came is no answer. A yes that begins after that is one, which the person knows.
-    @Test func theMacsOwnSoundIsHeardLikeAnyVoice() {
-        speak(ms: 600)
-        show(readFor: 0)
-        speak(ms: 3000)
-        ear.says("and then she said yes")
-        quiet(ms: 600)
-        ear.end("yes")
-        #expect(answers.isEmpty && ear.heard == 0, "it was playing before the question")
-        quiet(ms: 500)
-        say("and then she said yes")
-        #expect(answers.isEmpty, "a yes in the middle of other words is none")
-        quiet(ms: 500)
-        say("yes")
-        #expect(answers.count == 1)
-    }
-
     /// The same question about the same step, after a new look at the window.
     private func ask(_ digest: String) {
         core.answers["say"] = #"[{"effect":"check_target","id":"s1","check":1,"display":1}]"#
@@ -317,10 +275,30 @@ import Testing
 
     @Test func aLongSentenceLeavesBeforeTheConnectionGivesUp() {
         show()
-        speak(ms: 1900)
+        speak(ms: 2900)
         #expect(link.speech > 0)
         quiet(ms: 1000)
-        #expect(link.speech == 1900 * 16)
+        #expect(link.speech == 2900 * 16)
+    }
+
+    /// Only the speaking counts, and not the quiet before it, the quiet after it or the recogniser's own time.
+    @Test func aSlowYesCounts() {
+        show()
+        speak(ms: 1500)
+        quiet(ms: 900)
+        ear.end("Yes, please.")
+        #expect(answers.map { $0["yes"]?.bool } == [true] && link.speech == 0)
+    }
+
+    /// The person has pressed Yes meanwhile, and the step may be about to begin.
+    @Test func aNoToAStepThatHasJustBegunLeavesAtOnce() {
+        show()
+        speak(ms: 300)
+        hide()
+        ear.says("no wait")
+        #expect(link.speech == 300 * 16)
+        speak(ms: 200)
+        #expect(link.speech == 500 * 16 && answers.isEmpty)
     }
 
     @Test func withoutARecogniserEverythingIsAsBefore() {
