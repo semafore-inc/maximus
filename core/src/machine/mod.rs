@@ -22,6 +22,7 @@ use self::names::Names;
 use crate::action::Action;
 use crate::approval::Approval;
 use crate::effect::{self, BarState, Pictures, View};
+use crate::requested::Requested;
 use crate::settings::Settings;
 
 /// Waiting input actions. More than this means the server is not looking at what it does.
@@ -34,6 +35,8 @@ const MAX_UNSENT: usize = 1_000;
 const MAX_UNCERTAIN: usize = 64;
 /// Steps the person said no to, remembered while they have not asked for something again.
 const MAX_DENIED: usize = 64;
+/// So many messages go out for one request without a question.
+const MAX_SENT: usize = 5;
 /// Two Escapes this close together mean Stop.
 const ESCAPE_WINDOW_MS: u64 = 1_000;
 /// How long the app may take to read a control.
@@ -149,6 +152,10 @@ pub struct Core {
 
     /// The request was lost with the connection, and the person has to repeat it.
     ask_again: bool,
+    /// All words that the person typed for the open requests. Nothing once they spoke, because the core hears no words.
+    said: Option<Vec<String>>,
+    /// The messages that went out without a question, and the newest request at that time.
+    went_out: Vec<(u64, Requested)>,
     /// How long the server has said nothing while it should have.
     silent_ms: u64,
     /// It was silent for too long, and has not answered anything newer since.
@@ -211,6 +218,8 @@ impl Core {
             uncertain: VecDeque::new(),
             denied: VecDeque::new(),
             ask_again: false,
+            said: None,
+            went_out: Vec::new(),
             silent_ms: 0,
             unreachable: false,
             live: Live::default(),

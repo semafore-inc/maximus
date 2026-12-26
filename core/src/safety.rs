@@ -97,6 +97,10 @@ fn holds_text(role: Role) -> bool {
     matches!(role, Role::Field | Role::Area | Role::Search)
 }
 
+pub(crate) fn is_a_text_field(place: &Place) -> bool {
+    holds_text(role(place))
+}
+
 /// The role is one of those above, in plain words.
 pub(crate) fn is_known_role(role: &str) -> bool {
     role_named(role) != Role::Unknown

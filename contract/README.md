@@ -322,6 +322,8 @@ comes with a `maximus.say` that names them, says that the screen shows no change
 - `from_partial` is true when the person had not finished speaking.
 - `clause_clear` is optional. With `from_partial`, it says this part of the request is already clear, so navigation may
   run at once. Without it, navigation waits as long as an edit does. It never applies to edits.
+- `requested` is optional, for the one step that sends a message. See [Messages that were asked
+  for](#messages-that-were-asked-for).
 - For `highlight` and `circle`, `x` and `y` are the centre, and `w` and `h` the full size.
 
 | Kind | Extra fields |
@@ -565,6 +567,25 @@ tabs, menus, shortcuts, saving, downloading, printing, opening ordinary apps and
 - Return with no focused control asks, because it presses the main button of a dialog.
 - An app that could not be named, and a drag to another app, ask as well.
 - The core still never touches password fields, security settings and its own controls, whatever anybody says.
+
+### Messages that were asked for
+
+If the person clearly asked for a message, it goes out without a question. The server then adds this to the step that sends
+it, which is Return, the text with a line break at its end, or a click on Send:
+
+```json
+{"requested": {"to": "Mom", "text": "Hi"}}
+```
+
+- `to` is the recipient that the person named, and `text` the whole message. Take both from what the person said, never
+  from the screen. If the server chose the recipient or added something that matters, it leaves `requested` out.
+- The core compares it with the real screen, and asks if anything does not fit or was not read. The app has to be a
+  messenger, or a browser whose window title names one. `to` has to be exactly the name in the field's label, as in "Type a
+  message to Mom", in a line "To" of `context`, or in the window title of a messenger app. `text` has to be all that the
+  field holds. For a click, that is an entry of `context` with the name of the field.
+- If the request was typed, its words have to contain `to`.
+- The same message goes out once like this for the newest `ask`, and at most five do. After that the core asks.
+- It covers nothing but messages. Mail, posts, files, payments and calls still ask.
 
 ### Approvals
 

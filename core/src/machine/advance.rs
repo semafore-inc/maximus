@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 
 use super::asks::Asks;
 use super::report::Known;
-use super::{CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_UNCERTAIN, PERFORM_LIMIT_MS};
+use super::{CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_SENT, MAX_UNCERTAIN, PERFORM_LIMIT_MS};
 use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState};
 use crate::action::{Action, Kind};
 use crate::approval::{self, Approval};
@@ -157,6 +157,7 @@ impl Core {
             return match (from_partial, self.asks.is_speaking()) {
                 (true, _) => self.finish_first(Ending::Stale, "unfinished_speech"),
                 (false, true) => self.set_stage(Stage::Waiting { until: 0, for_silence: true }),
+                (false, false) if self.may_go_out(&seen) => self.start(&seen, level),
                 (false, false) => self.ask(&seen),
             };
         }
@@ -167,6 +168,23 @@ impl Core {
         } else {
             self.start(&seen, level);
         }
+    }
+
+    /// The first action sends a message that the person asked for, and the screen shows just that. Each one goes out once
+    /// for a request, so a server that tries again has to ask.
+    fn may_go_out(&mut self, seen: &Observed) -> bool {
+        let Some(Item { action, asked: None, .. }) = self.queue.front() else { return false };
+        let Some(requested) = action.requested.as_ref().filter(|r| r.covers(action, seen)) else { return false };
+        let is_said = self.said.as_ref().is_none_or(|said| requested.is_named_in(said));
+        let newest = self.asks.newest();
+        self.went_out.retain(|(ask, _)| *ask == newest);
+        let is_new = self.went_out.iter().all(|(_, sent)| sent != requested) && self.went_out.len() < MAX_SENT;
+        let may_repeat = self.uncertain.contains(&approval::likeness(action, seen));
+        let may = is_said && is_new && !may_repeat;
+        if may {
+            self.went_out.push((newest, requested.clone()));
+        }
+        may
     }
 
     fn ask(&mut self, seen: &Observed) {

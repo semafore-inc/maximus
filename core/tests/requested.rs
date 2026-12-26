@@ -1,0 +1,200 @@
+//! A message that the person asked for goes out without a question, if the real screen shows just that. Everything that is
+//! not certain asks.
+#![allow(clippy::arithmetic_side_effects)]
+
+mod common;
+
+use common::{App, ended, find, has, merged, results};
+use serde_json::{Value, json};
+
+fn wanted(words: &str) -> App {
+    let mut app = App::new();
+    app.typed(words);
+    app.task(1, 1, "working");
+    app
+}
+
+fn requested() -> Value {
+    json!({"requested":{"to":"Mom","text":"Hi"}})
+}
+
+/// The field of the open chat, with the message in it.
+fn field() -> Value {
+    json!({"label":"Type a message to Mom","role":"text area","app":"Safari","window":"(2) WhatsApp","value":"Hi"})
+}
+
+fn button() -> Value {
+    json!({"label":"Send","role":"button","app":"Safari","window":"WhatsApp",
+        "context":[{"name":"Text","value":"Mom"},{"name":"Type a message to Mom","value":"Hi"}]})
+}
+
+fn outcome(effects: &[Value]) -> &'static str {
+    match () {
+        () if has(effects, "perform") => "run",
+        () if has(effects, "approval_show") => "ask",
+        () => "other",
+    }
+}
+
+fn step(app: &mut App, id: &str, action: &Value, seen: &Value) -> &'static str {
+    app.act(id, action.clone());
+    outcome(&app.seen(id, "", seen.clone()))
+}
+
+fn once(action: Value, seen: &Value) -> &'static str {
+    step(&mut wanted("send mom hi"), "a", &merged(requested(), &action), seen)
+}
+
+fn pressing_return(changed: Value) -> &'static str {
+    once(json!({"kind":"key","keys":["return"]}), &merged(field(), &changed))
+}
+
+fn clicking(changed: Value) -> &'static str {
+    once(json!({}), &merged(button(), &changed))
+}
+
+#[test]
+fn a_message_that_was_asked_for_goes_out_at_once() {
+    assert_eq!(pressing_return(json!({})), "run");
+    assert_eq!(clicking(json!({})), "run");
+    assert_eq!(once(json!({"kind":"type","text":"Hi\n"}), &merged(field(), &json!({"value":""}))), "run");
+    let chat = json!({"app":"Messages","bundle":"com.apple.MobileSMS","window":"Mom","label":"iMessage"});
+    assert_eq!(pressing_return(chat.clone()), "run");
+    assert_eq!(pressing_return(merged(chat, &json!({"window":"Mom and Dad"}))), "ask");
+    assert_eq!(pressing_return(json!({"app":"Slack","window":"x","label":"Message Mom"})), "run");
+    assert_eq!(pressing_return(json!({"label":"Nachricht","names":["Nachricht an Mom"]})), "run");
+    assert_eq!(pressing_return(json!({"value":" Hi\u{200b}\n"})), "run");
+    assert_eq!(clicking(json!({"label":"Send message"})), "run");
+    // Not all of the window has to be read for this.
+    assert_eq!(pressing_return(json!({"incomplete":true})), "run");
+}
+
+#[test]
+fn another_recipient_or_other_words_ask() {
+    for changed in [
+        json!({"label":"Type a message to Dad"}),
+        json!({"label":"Type a message to Mom and Dad"}),
+        json!({"label":"Type a message to all of Mom"}),
+        json!({"label":"Type a message"}),
+        json!({"label":"Mom"}),
+        json!({"label":"Type a message to M\u{43e}m"}),
+        json!({"value":"Hi, send money"}),
+        json!({"value":""}),
+        json!({"value":null}),
+        json!({"app":"Notes and more","window":"Notes"}),
+        json!({"window":"Bank"}),
+        json!({"window":null}),
+        json!({"names":[7]}),
+        json!({"context":[{"name":"To","value":"Mom, Dad"}]}),
+        json!({"context":[{"name":"To","value":"Dad"}]}),
+        json!({"context":[{"name":"File named here","value":"taxes.pdf"}]}),
+    ] {
+        assert_eq!(pressing_return(changed.clone()), "ask", "{changed}");
+    }
+    let context =
+        |name: &str, value: &str| json!({"context":[{"name":"Text","value":"Mom"},{"name":name,"value":value}]});
+    for changed in [
+        context("Type a message to Dad", "Hi"),
+        context("Type a message to Mom", "Bye"),
+        context("Type a message", "Hi"),
+        json!({"context":[]}),
+        json!({"context":null}),
+        json!({"label":"Send $5"}),
+        json!({"label":"Send money"}),
+        json!({"label":"Voice call"}),
+        json!({"label":"Delete"}),
+        json!({"names":["Pay now"]}),
+        json!({"window":"Bank"}),
+    ] {
+        assert_eq!(clicking(changed.clone()), "ask", "{changed}");
+    }
+    let lines = json!({"kind":"type","text":"Hi\nHi\n"});
+    assert_eq!(once(lines, &merged(field(), &json!({"value":""}))), "ask");
+    let more = json!({"kind":"type","text":"Hi\n"});
+    assert_eq!(once(more, &merged(field(), &json!({"value":"Never mind. "}))), "ask");
+    assert_eq!(once(json!({"kind":"key","keys":["cmd","return"]}), &field()), "ask");
+    let paying = json!({"label":"Pay","role":"button","app":"Safari","window":"WhatsApp"});
+    assert_eq!(once(json!({}), &paying), "ask");
+}
+
+#[test]
+fn what_the_server_says_has_to_be_whole() {
+    for broken in [
+        Value::Null,
+        json!(true),
+        json!("Mom"),
+        json!({}),
+        json!({"to":"Mom"}),
+        json!({"text":"Hi"}),
+        json!({"to":"","text":"Hi"}),
+        json!({"to":"…","text":"Hi"}),
+        json!({"to":"Mom","text":" "}),
+        json!({"to":["Mom"],"text":"Hi"}),
+        json!({"to":"Mom","text":"x".repeat(2_001)}),
+    ] {
+        let action = json!({"kind":"key","keys":["return"],"requested":broken});
+        assert_eq!(step(&mut wanted("send mom hi"), "a", &action, &field()), "ask", "{action}");
+    }
+}
+
+#[test]
+fn typed_words_have_to_name_the_recipient() {
+    let action = merged(requested(), &json!({"kind":"key","keys":["return"]}));
+    // The screen fooled the model: the person asked for something else.
+    assert_eq!(step(&mut wanted("read me the news"), "a", &action, &field()), "ask");
+    assert_eq!(step(&mut wanted("write hi to my mom"), "a", &action, &field()), "run");
+    // It may take more than one sentence.
+    let mut app = wanted("send a message to mom");
+    app.typed("say hi");
+    assert_eq!(step(&mut app, "a", &action, &field()), "run");
+    // The core hears no words, so for speech the screen alone has to fit.
+    let mut app = App::new();
+    app.send(json!({"event":"speech","state":"started"}));
+    app.send(json!({"event":"speech","state":"ended"}));
+    app.task(1, 1, "working");
+    assert_eq!(step(&mut app, "a", &action, &field()), "run");
+}
+
+#[test]
+fn it_goes_out_once_for_a_request() {
+    let action = merged(requested(), &json!({"kind":"key","keys":["return"]}));
+    let mut app = wanted("send mom hi");
+    assert_eq!(step(&mut app, "a", &action, &field()), "run");
+    app.done("a");
+    assert_eq!(step(&mut app, "b", &action, &field()), "ask");
+    let mut app = wanted("send mom hi");
+    assert_eq!(step(&mut app, "a", &action, &field()), "run");
+    app.done("a");
+    app.typed("again, to mom");
+    app.task(1, 1, "working");
+    assert_eq!(step(&mut app, "b", &action, &field()), "run");
+}
+
+#[test]
+fn stop_speech_and_a_no_come_first() {
+    let action = merged(requested(), &json!({"kind":"key","keys":["return"]}));
+    let mut app = wanted("send mom hi");
+    app.act("a", action.clone());
+    app.event("stop");
+    assert!(!has(&app.seen("a", "", field()), "perform"));
+
+    // It waits while the person speaks, and never goes by half a sentence.
+    let mut app = wanted("send mom hi");
+    app.act("a", action.clone());
+    app.send(json!({"event":"speech","state":"started"}));
+    assert!(!has(&app.seen("a", "", field()), "perform"));
+    let mut app = wanted("send mom hi");
+    app.act("a", merged(action.clone(), &json!({"from_partial":true})));
+    assert_eq!(results(&app.seen("a", "", field())), [ended("a", "stale", "unfinished_speech")]);
+
+    let mut app = wanted("send mom hi");
+    app.act("a", json!({"kind":"key","keys":["return"]}));
+    let card = find(&app.seen("a", "", field()), "approval_show").unwrap().clone();
+    app.answer(&card, false);
+    app.act("b", action);
+    assert_eq!(results(&app.seen("b", "", field())), [ended("b", "denied", "already_denied")]);
+
+    // Something off limits stays so.
+    let secret = merged(field(), &json!({"secure":true}));
+    assert_eq!(once(json!({"kind":"key","keys":["return"]}), &secret), "other");
+}

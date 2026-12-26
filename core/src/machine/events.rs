@@ -139,6 +139,12 @@ impl Core {
             return;
         }
         self.before_asking(true);
+        let words = crate::text::words(text);
+        self.said = if self.asks.is_open() {
+            self.said.take().map(|said| said.into_iter().chain(words).collect())
+        } else {
+            Some(words)
+        };
         // Without a connection, the text waits and is sent on the next one.
         self.asks.typed(self.now);
         self.send_typed(text);
@@ -273,6 +279,7 @@ impl Core {
         match state {
             "started" => {
                 self.before_asking(false);
+                self.said = None;
                 self.asks.start_speaking(self.now, self.online, !self.unreachable);
                 self.send_asked(self.asks.newest(), Source::Speech);
                 self.take_back_a_yes();
