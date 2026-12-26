@@ -6,20 +6,41 @@ import pytest
 from stage import m, play
 from test_end_to_end import device, serve
 
+from maximus_server.speech import FinishedSpeech
+
 CLICK = 'click 300 300 button "Bar"\n'
 
 
-def test_the_server_says_that_it_takes_words_also_without_a_recogniser_of_its_own():
-    server, _ = serve([CLICK + "done"])
+async def transcribe(_utterance):
+    return ""
+
+
+def failed():
+    """A recogniser that was set up and did not start."""
+    source = FinishedSpeech(transcribe)
+    source.works = False
+    return source
+
+
+@pytest.mark.parametrize(
+    "speech", [None, failed(), FinishedSpeech(transcribe)], ids=["none", "failed", "works"]
+)
+def test_the_server_says_that_it_takes_words_whatever_its_own_recogniser_does(speech):
+    """And it takes them: the device recognises speech itself, so it does not need that one."""
+    server, _ = serve([CLICK + "done"], speech=speech)
 
     async def scene(url):
         async with device(url) as d:
-            return (await d.until(m.READY))[0]
+            told = (await d.until(m.READY))[0]
+            d.show()
+            await d.say("open the bar")
+            return told, (await d.until(m.ACTION))[0]
 
     with server as url:
-        ready = asyncio.run(scene(url))
-    assert ready["words"] is True
-    assert ready["voice"] is False
+        told, action = asyncio.run(scene(url))
+    assert told["words"] is True
+    assert told["voice"] is (speech is not None and speech.works)
+    assert action["target"]["label"] == "Bar"
 
 
 def test_a_noise_that_was_taken_for_speech_is_answered_and_nothing_starts():

@@ -46,6 +46,7 @@ VIEWS = frozenset({LIVE, REQUEST, OFF})
 
 MAX_TYPED_CHARS = 8000
 MAX_INSTRUCTIONS_CHARS = 2000
+MAX_WORDS = 2000  #: How many times of words one utterance may bring.
 MAX_ID_CHARS = 128
 MAX_REAL_NAME = 200  #: The contract says 80 characters. A longer one is left out.
 MAX_NAMED, MAX_LABEL_CHARS, MAX_NAMES_BYTES = 200, 80, 15_000
@@ -458,10 +459,11 @@ def _named(item: Any) -> Named:
 
 
 def parse_words(value: Any) -> WordUpdate:
-    """``maximus.words``."""
+    """``maximus.words``. With too many ``words``, the text counts alone. Its end must not get lost."""
     body, epoch = _envelope(value)
-    words = []
-    for item in _list(body, "words", 2000):
+    words, given = [], body.get("words")
+    too_many = isinstance(given, list) and len(given) > MAX_WORDS
+    for item in [] if too_many else _list(body, "words", MAX_WORDS):
         if not isinstance(item, Mapping):
             raise BadMessage("words holds something else")
         at = None if item.get("at") is None else _whole(item, "at")

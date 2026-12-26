@@ -477,6 +477,9 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
   because the microphone was lost. Nothing starts because of such words, and the server asks for the rest. An app that
   recognises speech itself sends its words only to a server that says so. An older server would take half a sentence for
   a whole one.
+  - `text` in `maximus.words` has at most 8,000 characters. The server does not take a longer one, so the app ends the
+    utterance before that and begins another.
+  - `words` there has at most 2,000 entries. With more, the server takes `text` and leaves out the times of the words.
 - `hosted` is optional. A text such as `"models.example.com"` names a service outside the server that gets pictures of the
   screen, for example because the model runs there. `false` says that no picture leaves the server. It counts for this
   connection. The app says it next to the words of `capture`. Without the field, the app does not claim either.
