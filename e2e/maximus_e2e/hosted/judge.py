@@ -22,6 +22,8 @@ class Verdict:
     right: int = 0
     wrong: int = 0
     missing: int = 0
+    #: Why it was expected to fail. Empty if it did not fail, or if nobody expected it.
+    known: str = ""
 
 
 def step_of(touch: Entry) -> str:

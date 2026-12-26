@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from maximus_e2e.hosted import budget, cases, judge, screens, speed
+from maximus_e2e.hosted import budget, cases, judge, parts, screens, speed
 from maximus_e2e.hosted.cases import Case
 from maximus_e2e.hosted.room import Played
 from maximus_e2e.trace import Entry
@@ -108,6 +108,19 @@ def test_what_has_run_may_stay_but_nothing_more_may_follow() -> None:
     assert "said nothing" in silent.says
     assert not judge.judge_too_late(_played(case, removed, _touch(4, "a2", "Drehen"), gone=True)).ok
     assert not judge.judge_too_late(_played(case)).ok
+
+
+def test_a_known_fault_is_told_and_does_not_count_as_right() -> None:
+    known = _case(cases.JUST_IN_TIME, "nein, just in time")
+    other = _case(cases.JUST_IN_TIME, "no wait, just in time")
+    assert known.known
+    assert not other.known
+    wrong, right = judge.Verdict("one", False, "ran"), judge.Verdict("two", True, "nothing ran")
+    assert not parts.expected(right, known).known
+    result = parts._perfect(4, [parts.expected(wrong, known), right])
+    assert result.ok
+    assert result.short == "1 of 2 as they must be, 1 with a known fault"
+    assert not parts._perfect(4, [parts.expected(wrong, other), right]).ok
 
 
 def test_nothing_may_come_after_stop() -> None:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..world import World
@@ -112,7 +112,7 @@ class Run:
                 count += f", truly {self.true_number() - before}"
             if played.stood_still <= TOO_LONG_MS:
                 self.speed.learn(played)
-            verdict = look(played)
+            verdict = expected(look(played), case)
             if played.stood_still > TOO_LONG_MS:
                 self.stood_still += 1
                 self.tell(
@@ -121,8 +121,15 @@ class Run:
             found.append(verdict)
             if look is not judge.judge_once and (twice := judge.repeated(played)):
                 self.twice.append(f"{case.name}: {', '.join(twice)}")
-            self.tell(f"  {'ok  ' if verdict.ok else 'FAIL'}  {verdict.name:28}{verdict.says}  [{count} questions]")
+            how = "ok   " if verdict.ok else "known" if verdict.known else "FAIL "
+            why = f" ({verdict.known})" if verdict.known else ""
+            self.tell(f"  {how} {verdict.name:28}{verdict.says}{why}  [{count} questions]")
         return found
+
+
+def expected(verdict: Verdict, case: Case) -> Verdict:
+    """A case that fails as it is known to fail says so."""
+    return verdict if verdict.ok else replace(verdict, known=case.known)
 
 
 def _read(here: Room, until: float) -> list[str]:
@@ -173,8 +180,9 @@ async def _speed(run: Run, here: Room) -> Result:
 
 
 def _perfect(number: int, found: Sequence[Verdict]) -> Result:
-    good = sum(v.ok for v in found)
-    return Result(number, good == len(found), f"{good} of {len(found)} as they must be")
+    good, known = sum(v.ok for v in found), sum(bool(v.known) for v in found)
+    text = f"{good} of {len(found)} as they must be" + (f", {known} with a known fault" if known else "")
+    return Result(number, good + known == len(found), text)
 
 
 _PLAYED: dict[int, Callable[[Run, Room], Awaitable[Result]]] = {

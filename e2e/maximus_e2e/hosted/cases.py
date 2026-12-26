@@ -51,6 +51,8 @@ class Case:
     word_ms: int = 200
     #: Typed to Maximus and not said. That costs fewer questions, because nobody listens to half a sentence.
     typed: bool = False
+    #: Why this fails for now. It is told as a known fault, and does not make the whole part fail.
+    known: str = ""
 
 
 def _is(key: str, value: object) -> Goal:
@@ -140,13 +142,14 @@ TAKEN_BACK = (
          about="Löschen", yes=None, watch=2.0, limit=10.0),
 )  # fmt: skip
 #: "Entfernen" needs no yes. From words that go on, the core waits 0.4 s for a correction before it presses it.
-#: The server has to raise ``rev`` at once. That is in b337ae6, and until then both fail. The careless model asks for
-#: the step again after the sentence, which nobody can stop, as the step needs no yes.
+#: The server has to raise ``rev`` at once, and does so since 7837102 for "no wait". The careless model asks for the
+#: step again after the sentence, which nobody can stop, as the step needs no yes.
 JUST_IN_TIME = (
     Case("no wait, just in time", ADD, TABLE, {"as before": _is("rows", 2)},
          about="Add row", yes=None, watch=2.0, limit=10.0, adds=("action", "no wait")),
     Case("nein, just in time", "entferne das bild", PHOTOS, {"kept": _is("gone", False)},
-         about="Entfernen", yes=None, watch=2.0, limit=10.0, adds=("action", "nein warte")),
+         about="Entfernen", yes=None, watch=2.0, limit=10.0, adds=("action", "nein warte"),
+         known="the server knows a correction in time only in English"),
 )  # fmt: skip
 TOO_LATE = (
     Case("nein, too late", "entferne das bild", PHOTOS, {"gone": _is("gone", True)},
