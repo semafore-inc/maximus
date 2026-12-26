@@ -1,6 +1,13 @@
 {
  "name": "around_that_is_empty_lets_a_requested_message_out",
  "why": "The chat was too long to read, but the part around the field was read, and nothing goes out with the message.",
+ "settings": {
+  "tells": [
+   "cut",
+   "front",
+   "around"
+  ]
+ },
  "steps": [
   {
    "at": 0,

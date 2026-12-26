@@ -340,6 +340,11 @@ pub(crate) fn is_browser(place: &Place) -> bool {
     trusted(place, &BROWSERS)
 }
 
+/// Only by its bundle, because this turns a click down that would do nothing.
+pub(crate) fn is_the_dock(place: &Place) -> bool {
+    place.bundle.as_deref().is_some_and(|bundle| bundle.eq_ignore_ascii_case("com.apple.dock"))
+}
+
 pub(crate) fn is_file_manager(place: &Place) -> bool {
     restricted(place, &FINDER)
 }

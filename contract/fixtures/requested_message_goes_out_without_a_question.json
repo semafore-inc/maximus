@@ -1,6 +1,13 @@
 {
  "name": "requested_message_goes_out_without_a_question",
  "why": "The person asked for it, and the screen shows this recipient and these words. For another chat the core asks.",
+ "settings": {
+  "tells": [
+   "cut",
+   "front",
+   "around"
+  ]
+ },
  "steps": [
   {
    "at": 0,

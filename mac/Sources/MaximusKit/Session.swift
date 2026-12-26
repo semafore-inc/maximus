@@ -547,12 +547,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         lookAfresh()
     }
 
-    private func endSpeech() {
+    /// - Parameter isCut: the server did not say that the person was done, so "don't" may have been the next word.
+    private func endSpeech(isCut: Bool = true) {
         guard isSpeaking else { return }
         isSpeaking = false
         if !transcript.isEmpty { request.add(transcript, goesOn: speechGoesOn) }
         transcript = ""
-        tell(.speech(.ended))
+        tell(.speech(.ended, isCut: isCut))
     }
 
     public func toggleMicrophone() { setMicrophone(on: microphone != .on && microphone != .resting) }
@@ -675,7 +676,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             }
             // The rest of a sentence that Stop or mute cut off opens nothing and shows nothing.
             guard isSpeaking else { return }
-            if state == .ended { return endSpeech() }
+            if state == .ended { return endSpeech(isCut: false) }
             transcript = text
             tell(.speech(state))
         }

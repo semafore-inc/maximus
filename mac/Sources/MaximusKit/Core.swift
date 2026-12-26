@@ -62,7 +62,8 @@ public enum CoreEvent: Sendable, Equatable {
     /// Every control that this picture shows. The core decides whether the server gets them.
     case names(frame: Int, [ListedControl])
     case userInput(InputSource)
-    case speech(SpeechState)
+    /// `isCut` goes with the end: the speech broke off, and nobody heard how it would have gone on.
+    case speech(SpeechState, isCut: Bool = false)
     case typed(String)
     case stop, resume, escape
     case approval(id: String, digest: String, yes: Bool)
@@ -100,7 +101,8 @@ public enum CoreEvent: Sendable, Equatable {
         case .names(let frame, let controls):
             ["event": "names", "frame": .number(Double(frame)), "complete": true, "controls": .array(controls.map(\.json))]
         case .userInput(let source): ["event": "user_input", "source": .string(source.rawValue)]
-        case .speech(let state): ["event": "speech", "state": .string(state.rawValue)]
+        case .speech(let state, isCut: true): ["event": "speech", "state": .string(state.rawValue), "cut": true]
+        case .speech(let state, isCut: false): ["event": "speech", "state": .string(state.rawValue)]
         case .typed(let text): ["event": "typed", "text": .string(text)]
         case .stop: ["event": "stop"]
         case .resume: ["event": "resume"]

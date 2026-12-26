@@ -61,7 +61,10 @@ impl Core {
             "resume" => self.resume(),
             "approval" => self.answer(event),
             "connection" => self.connection(event),
-            "speech" => self.speech(event.get("state").and_then(Value::as_str).unwrap_or_default()),
+            "speech" => {
+                let is_cut = event.get("cut").is_some_and(|cut| !matches!(cut, Value::Null | Value::Bool(false)));
+                self.speech(event.get("state").and_then(Value::as_str).unwrap_or_default(), is_cut);
+            }
             "task" => self.task_message(message),
             "action" => self.action_message(message),
             "say" => self.say_message(message),
@@ -139,14 +142,14 @@ impl Core {
             return;
         }
         self.before_asking(true);
-        let words = crate::text::words(text);
-        self.said = if self.asks.is_open() {
-            self.said.take().map(|said| said.into_iter().chain(words).collect())
-        } else {
-            Some(words)
-        };
+        if !self.asks.is_open() {
+            self.typed.clear();
+            self.has_unheard = false;
+        }
         // Without a connection, the text waits and is sent on the next one.
         self.asks.typed(self.now);
+        let newest = self.asks.newest();
+        self.typed.extend(crate::text::words(text).into_iter().map(|word| (newest, word)));
         self.send_typed(text);
         self.take_back_a_yes();
     }
@@ -195,6 +198,7 @@ impl Core {
             // A no also counts if the question went away at that moment, to look again.
             Some(Value::Bool(false)) => {
                 self.denied.push_back((self.asks.newest(), approval.shown.clone()));
+                self.sent.answered(self.asks.newest(), item.texts.clone());
                 if self.denied.len() > MAX_DENIED {
                     self.denied.pop_front();
                 }
@@ -277,17 +281,21 @@ impl Core {
         self.looked_again = Some(std::collections::BTreeMap::new());
     }
 
-    fn speech(&mut self, state: &str) {
+    /// `is_cut` says that nobody heard how the sentence ended, so it may have been a "don't".
+    fn speech(&mut self, state: &str, is_cut: bool) {
         match state {
             "started" => {
                 self.before_asking(false);
-                self.said = None;
+                self.has_unheard = true;
                 self.asks.start_speaking(self.now, self.online, !self.unreachable);
                 self.send_asked(self.asks.newest(), Source::Speech);
                 self.take_back_a_yes();
             }
             // `partial` says nothing new: the speech either started before, or it is over.
             "ended" => {
+                if is_cut && self.asks.is_speaking() {
+                    self.cut_off = Some(self.asks.newest());
+                }
                 self.asks.stop_speaking(self.now);
                 self.drop_settled("task_finished");
             }
@@ -588,7 +596,15 @@ impl Core {
             return;
         }
         let pictured = self.pictured.get(&(action.frame, action.display)).cloned();
-        self.queue.push_back(Item { action, arrived: self.now, stage: READY, approved: None, pictured, asked: None });
+        self.queue.push_back(Item {
+            action,
+            arrived: self.now,
+            stage: READY,
+            approved: None,
+            pictured,
+            asked: None,
+            texts: Vec::new(),
+        });
     }
 
     fn target_checked(&mut self, event: &Value) {

@@ -129,6 +129,9 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     if !seen.at.found && !matches!(action.kind, Kind::Key { .. }) {
         return Verdict::Stale("target_not_found");
     }
+    if is_beside_an_icon(action, &seen.at) {
+        return Verdict::Stale("target_changed");
+    }
     let judged = match &action.kind {
         Kind::Click { name: "click", .. } if lands_in_a_bin(seen) => Edit,
         Kind::Click { name, target, .. } => judge_click(name, &target.label, &seen.at),
@@ -146,8 +149,14 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     };
     // Without the app's name, the rules above may have missed that it is one to stay out of.
     let named = !seen.at.app.trim().is_empty() || seen.at.bundle.is_some();
-    let unread = seen.at.has_unread_names || seen.to.as_ref().is_some_and(|to| to.has_unread_names);
+    let is_unread = |place: &Place| {
+        place.has_unread_names || (place.found && place.secure.is_none() && !place.any_name(words::has_words))
+    };
+    let unread = is_unread(&seen.at) || seen.to.as_ref().is_some_and(is_unread);
     let level = if named && !unread { judged } else { Consequential };
+    if action.target().is_some_and(|hint| misses_the_field(hint, &seen.at)) {
+        return Verdict::Stale("target_changed");
+    }
     let needs_its_name = !runs_under_any_name(action, level, &seen.at);
     if needs_its_name && action.target().is_some_and(|hint| !fits(hint, &seen.at)) {
         return Verdict::Stale("target_changed");
@@ -164,6 +173,34 @@ fn runs_under_any_name(action: &Action, level: Level, place: &Place) -> bool {
     level <= Navigate || (level == Edit && (fills_a_field || is_on_a_surface))
 }
 
+/// A field was meant, and what is there is no field and has no name. A page, a canvas or the space around a text may take
+/// typed text without saying so.
+fn misses_the_field(hint: &Target, place: &Place) -> bool {
+    let said = text::normal_role(&hint.role);
+    let is_field = holds_text(role_named(&said))
+        || text::words(&said).iter().any(|word| matches!(word.as_str(), "field" | "input" | "textbox" | "textarea"));
+    let may_be_one = holds_text(role(place))
+        || matches!(place.role.as_str(), "web area" | "canvas" | "layout area" | "layout item" | "scroll area");
+    is_field && !may_be_one && !place.any_name(words::has_words)
+}
+
+/// Typed text ends up in a text field or in a cell of a table.
+pub(crate) fn takes_text(place: &Place) -> bool {
+    place.found && (is_a_text_field(place) || role(place) == Role::Cell)
+}
+
+/// Rows, cells and icons of the Dock. A slow app may give their name and not say that they are no password field.
+fn never_holds_a_secret(place: &Place) -> bool {
+    matches!(role(place), Role::Cell) || is_a_title(place) || place.role == "dock item"
+}
+
+/// The strip of the Dock between its icons, or all of it. A click there does nothing.
+fn is_beside_an_icon(action: &Action, place: &Place) -> bool {
+    matches!(action.kind, Kind::Click { .. })
+        && apps::is_the_dock(place)
+        && matches!(place.role.as_str(), "list" | "application")
+}
+
 /// Reasons never to touch a control, whatever the action.
 fn forbidden(place: &Place) -> Option<&'static str> {
     if apps::is_own(place) {
@@ -175,8 +212,8 @@ fn forbidden(place: &Place) -> Option<&'static str> {
     if place.any_name(|name| name.len() > LONGEST_LABEL) {
         return Some("label_too_long");
     }
-    // A control that was found but not said to be open counts as secure.
-    if place.secure.unwrap_or(place.found) || place.role.contains("secure") {
+    // A control that was found but not said to be open counts as secure, unless its role cannot hide what is typed.
+    if place.secure.unwrap_or(place.found && !never_holds_a_secret(place)) || place.role.contains("secure") {
         return Some("secure_field");
     }
     if !place.found {

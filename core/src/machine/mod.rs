@@ -11,6 +11,7 @@ mod events;
 mod live;
 mod names;
 mod report;
+mod sent;
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -19,11 +20,11 @@ use serde_json::Value;
 use self::asks::Asks;
 use self::live::Live;
 use self::names::Names;
+use self::report::Known;
 use crate::action::Action;
 use crate::approval::Approval;
 use crate::effect::{self, BarState, Pictures, View};
-use crate::requested::Requested;
-use crate::settings::Settings;
+use crate::settings::{self, Settings};
 
 /// Waiting input actions. More than this means the server is not looking at what it does.
 const MAX_WAITING: usize = 64;
@@ -97,6 +98,8 @@ struct Item {
     pictured: Option<String>,
     /// The last question about it. Once there is one, it runs only with a yes.
     asked: Option<Approval>,
+    /// What on that card may be a message.
+    texts: Vec<String>,
 }
 
 impl Item {
@@ -116,6 +119,8 @@ struct Running {
     outdated: bool,
     /// Set for a consequential action, to warn before it is tried a second time.
     likeness: Option<String>,
+    /// What it was really carried out on.
+    known: Known,
 }
 
 /// The whole state. It lives for as long as the app runs. It has no `Debug`, so nothing in it can end up in a log.
@@ -157,13 +162,19 @@ pub struct Core {
     uncertain: VecDeque<String>,
     /// What the approvals showed that got a no, and the newest request at that time. The same is not asked about again.
     denied: VecDeque<(u64, String)>,
+    /// The newest request when speech broke off. No message goes out without a question for it or an earlier one.
+    cut_off: Option<u64>,
 
     /// The request was lost with the connection, and the person has to repeat it.
     ask_again: bool,
-    /// All words that the person typed for the open requests. Nothing once they spoke, because the core hears no words.
-    said: Option<Vec<String>>,
-    /// The messages that went out without a question, and the newest request at that time.
-    went_out: Vec<(u64, Requested)>,
+    /// All words that the person typed for the open requests, each with its request.
+    typed: Vec<(u64, String)>,
+    /// They also spoke, or gave the computer back before they typed, so there are words that the core does not know.
+    has_unheard: bool,
+    /// The messages that went out, or that the person said no to.
+    sent: sent::Sent,
+    /// The app does all that a message needs to go out without a question.
+    protects_messages: bool,
     /// How long the server has said nothing while it should have.
     silent_ms: u64,
     /// It was silent for too long, and has not answered anything newer since.
@@ -227,9 +238,12 @@ impl Core {
             checks: 0,
             uncertain: VecDeque::new(),
             denied: VecDeque::new(),
+            cut_off: None,
             ask_again: false,
-            said: None,
-            went_out: Vec::new(),
+            typed: Vec::new(),
+            has_unheard: true,
+            sent: sent::Sent::default(),
+            protects_messages: settings::protects_messages(&given),
             silent_ms: 0,
             unreachable: false,
             live: Live::default(),

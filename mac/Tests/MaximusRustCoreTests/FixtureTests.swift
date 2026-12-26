@@ -17,7 +17,16 @@ struct FixtureTests {
 
     @Test func fixturesAreFound() { #expect(Self.fixtures.count >= 43, "Run scripts/build-core.sh again") }
 
-    @Test(arguments: fixtures) func theCorePasses(_ file: URL) throws { try replay(file, with: RustCore()) }
+    @Test(arguments: fixtures) func theCorePasses(_ file: URL) throws {
+        try replay(file, with: RustCore(settings: JSONValue(parsing: String(contentsOf: file, encoding: .utf8))["settings"] ?? [:]))
+    }
+
+    /// Without all of them, every message asks.
+    @Test func theAppTellsTheCoreWhatItDoesForMessages() throws {
+        let file = try #require(Self.fixtures.first { $0.lastPathComponent == "requested_message_goes_out_without_a_question.json" })
+        let wanted = try JSONValue(parsing: String(contentsOf: file, encoding: .utf8))["settings"]?["tells"]
+        #expect(wanted != nil && AppSettings().core["tells"] == wanted)
+    }
 
     /// A name matches the effect of that name. An object matches when every field it gives is equal, at any depth.
     static func matches(_ wanted: JSONValue, _ effect: JSONValue) -> Bool {
