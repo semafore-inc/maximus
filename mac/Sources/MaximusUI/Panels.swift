@@ -247,16 +247,22 @@ struct OverlayRoot: View {
         }
         panel.setFrame(screen.frame, display: true)
         panel.orderFrontRegardless()
-        for (id, button) in buttons where !drawings.contains(where: { $0.id == id }) {
+        let shown = drawings.filter(\.isVisible)
+        for (id, button) in buttons where !shown.contains(where: { $0.id == id }) {
             button.orderOut(nil)
             buttons[id] = nil
         }
-        for drawing in drawings where buttons[drawing.id] == nil {
+        for drawing in shown {
             let corner = DrawingShape(drawing, in: screen.frame.size, scale: model.settings.textSize.scale).corner
+            let place = NSRect(x: screen.frame.minX + corner.x - 10, y: screen.frame.maxY - corner.y - 10, width: 20, height: 20)
+            if let button = buttons[drawing.id] {
+                // It moves along with its drawing.
+                if button.frame != place { button.setFrame(place, display: true) }
+                continue
+            }
             let session = model.session
             let button = OwnPanel(content: RemoveButton(text: drawing.words) { session.remove(drawing: drawing.id) })
-            button.setFrame(
-                NSRect(x: screen.frame.minX + corner.x - 10, y: screen.frame.maxY - corner.y - 10, width: 20, height: 20), display: true)
+            button.setFrame(place, display: true)
             button.orderFrontRegardless()
             buttons[drawing.id] = button
         }

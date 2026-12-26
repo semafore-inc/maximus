@@ -332,6 +332,9 @@ the server waits for a newer picture that shows it, for up to 3 s after the step
 - `clause_clear` is optional. With `from_partial`, it says this part of the request is already clear, so navigation may
   run at once. Without it, navigation waits as long as an edit does. It never applies to edits.
 - For `highlight` and `circle`, `x` and `y` are the centre, and `w` and `h` the full size.
+- With `point`, `highlight`, `circle` and `arrow`, `text` should be the name of the control, as it is on the screen. The app looks
+  near the place for a control with that name, and marks it exactly. Without one, it draws at the place that the server gave.
+- A drawing ends with `clear`, with its X, with the control that it marks, or with the first `task` of a newer `ask`.
 
 | Kind | Extra fields |
 |---|---|

@@ -35,7 +35,10 @@ Offline    (x) Connection lost. Nothing is running         [Retry]
 
 - Replies are short text on the screen. The first version does not speak.
 - It can point, circle, draw arrows and write notes. Clicks pass through to the app underneath.
-- A drawing has a small X to remove it. "Clear that" works too.
+- A mark goes around the real control if the app under it tells where that is. Otherwise it goes where the model saw it.
+- A mark moves along when its window moves or is scrolled. It hides while the control is covered, and goes when the control is gone.
+- The bar says what is marked, such as "Here: View, then Appearance.", unless there is a better answer.
+- A drawing has a small X beside it to remove it. "Clear that" works too, and so does the next request.
 - It moves its own visible cursor, at a speed the person chooses.
 
 ## Taking over and stopping

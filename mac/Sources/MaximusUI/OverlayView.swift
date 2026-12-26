@@ -4,45 +4,101 @@ import SwiftUI
 /// Works out where a drawing goes. Points run from 0 to 1000 across the area.
 struct DrawingShape {
     let path: Path
-    /// The upper left corner, where the X sits.
+    /// The middle of the X.
     let corner: CGPoint
     let note: CGPoint
     let text: String
 
+    /// Between a control and the line around it.
+    static let gap: CGFloat = 4
+    /// The X is 19 points wide.
+    static let half: CGFloat = 10
+    /// So that the whole line shows, also around something at the edge of the screen, such as a menu.
+    static let edge: CGFloat = 2
+    /// The smallest ring that can be found at a glance.
+    static let smallest: CGFloat = 26
+
     init(_ drawing: Drawing, in area: CGSize, scale: CGFloat = 1) {
-        let (action, words) = (drawing.action, drawing.words)
-        func place(_ point: ScreenPoint) -> CGPoint {
-            CGPoint(x: point.x / 1000 * area.width, y: point.y / 1000 * area.height)
+        let action = drawing.action
+        func place(_ point: ScreenPoint) -> CGPoint { CGPoint(x: point.x / 1000 * area.width, y: point.y / 1000 * area.height) }
+        let moved = place(drawing.moved)
+        func now(_ point: ScreenPoint) -> CGPoint { CGPoint(x: place(point).x + moved.x, y: place(point).y + moved.y) }
+        let control = drawing.frame.map { frame in
+            CGRect(origin: place(ScreenPoint(x: frame.x, y: frame.y)), size: CGSize(width: frame.width / 1000 * area.width, height: frame.height / 1000 * area.height))
         }
-        let centre = action.point.map(place) ?? CGPoint(x: area.width / 2, y: area.height * 0.85)
-        let size = action.size.map(place) ?? CGPoint(x: 44, y: 44)
-        let box = CGRect(x: centre.x - size.x / 2, y: centre.y - size.y / 2, width: size.x, height: size.y)
-        text = words
+        let centre = action.point.map(now) ?? CGPoint(x: area.width / 2, y: area.height * 0.85)
+        text = drawing.words
         var path = Path()
-        var corner = box.origin
-        var note = CGPoint(x: box.midX, y: box.maxY + 18 * scale)
+        /// What the words and the X must leave free.
+        var box = CGRect(origin: centre, size: .zero)
         switch action.kind {
-        case .circle: path.addEllipse(in: box)
-        case .highlight: path.addRoundedRect(in: box, cornerSize: CGSize(width: 9, height: 9))
-        case .point: path.addEllipse(in: box.insetBy(dx: box.width / 4, dy: box.height / 4))
+        case .circle, .highlight, .point:
+            box = control.map(Self.around) ?? Self.estimate(action, at: centre, place)
+            // An ellipse only holds a whole rectangle if it is larger by the square root of two.
+            if action.kind == .circle, control != nil { box = box.insetBy(dx: -box.width * 0.207, dy: -box.height * 0.207) }
+            let inside = box.intersection(CGRect(origin: .zero, size: area).insetBy(dx: Self.edge, dy: Self.edge))
+            if !inside.isNull { box = inside }
+            if action.kind == .circle {
+                path.addEllipse(in: box)
+            } else if action.kind == .point, control == nil {
+                path.addEllipse(in: box)
+            } else {
+                path.addRoundedRect(in: box, cornerSize: CGSize(width: min(9, box.width / 2), height: min(9, box.height / 2)))
+            }
         case .arrow:
-            let end = action.end.map(place) ?? centre
-            path = Self.arrow(from: centre, to: end)
-            corner = CGPoint(x: min(centre.x, end.x), y: min(centre.y, end.y))
-            note = CGPoint(x: centre.x, y: centre.y + 16 * scale)
-        default:
-            corner = CGPoint(x: centre.x, y: centre.y - 14 * scale)
-            note = centre
+            let start = action.point.map(now) ?? centre
+            let aim = control.map { CGPoint(x: $0.midX, y: $0.midY) } ?? action.end.map(now) ?? centre
+            let end = control.map { Self.edge(of: Self.around($0), from: start) } ?? aim
+            path = Self.arrow(from: start, to: end)
+            box = CGRect(origin: start, size: .zero)
+        default: break
         }
         self.path = path
-        let half = CGFloat(text.count) * 3.7 * scale + 14
-        // Words near an edge move in, so that they can always be read.
-        self.note = CGPoint(
-            x: min(max(note.x, half), max(area.width - half, half)), y: min(note.y, area.height - 14 * scale))
         let isNote = path.isEmpty
-        let x = isNote ? CGPoint(x: self.note.x - half + 2, y: self.note.y - 13 * scale) : corner
-        // The whole X stays inside, or it could not be pressed.
-        self.corner = CGPoint(x: min(max(x.x, 10), max(area.width - 10, 10)), y: min(max(x.y, 10), max(area.height - 10, 10)))
+        let width = CGFloat(text.count) * 3.7 * scale + 14, height = 13 * scale
+        // Below, and above where there is no room below. Words near an edge move in, so that they can always be read.
+        let below = box.maxY + 5 + height, above = box.minY - 5 - height
+        let y = isNote ? centre.y : below + height <= area.height || above < height ? below : above
+        note = CGPoint(x: min(max(box.midX, width), max(area.width - width, width)), y: min(max(y, height), max(area.height - 14 * scale, height)))
+        let words = CGRect(x: note.x - width, y: note.y - height, width: width * 2, height: height * 2)
+        corner = Self.corner(of: isNote ? words : box, clearOf: isNote || text.isEmpty ? nil : words, in: area)
+    }
+
+    static func around(_ control: CGRect) -> CGRect {
+        let grown = control.insetBy(dx: -gap, dy: -gap)
+        return grown.insetBy(dx: min(0, (grown.width - smallest) / 2), dy: min(0, (grown.height - smallest) / 2))
+    }
+
+    private static func estimate(_ action: Action, at centre: CGPoint, _ place: (ScreenPoint) -> CGPoint) -> CGRect {
+        let size = action.size.map(place) ?? (action.kind == .point ? CGPoint(x: 30, y: 30) : CGPoint(x: 44, y: 44))
+        return CGRect(x: centre.x - size.x / 2, y: centre.y - size.y / 2, width: size.x, height: size.y)
+    }
+
+    /// The X takes clicks, so it lies beside what is marked and not on it. The whole X stays inside, or it could not be pressed.
+    private static func corner(of box: CGRect, clearOf words: CGRect?, in area: CGSize) -> CGPoint {
+        let out = half + 1
+        let places = [
+            CGPoint(x: box.minX - out, y: box.minY - out), CGPoint(x: box.maxX + out, y: box.minY - out),
+            CGPoint(x: box.minX - out, y: box.maxY + out), CGPoint(x: box.maxX + out, y: box.maxY + out),
+            CGPoint(x: box.minX - out, y: box.midY), CGPoint(x: box.maxX + out, y: box.midY),
+            CGPoint(x: box.midX, y: box.maxY + out), CGPoint(x: box.midX, y: box.minY - out),
+        ]
+        let inside = CGRect(origin: .zero, size: area).insetBy(dx: half, dy: half)
+        func isFree(_ point: CGPoint) -> Bool {
+            let button = CGRect(x: point.x - half, y: point.y - half, width: half * 2, height: half * 2)
+            return inside.insetBy(dx: -0.1, dy: -0.1).contains(point) && !(words?.intersects(button) ?? false)
+        }
+        if let free = places.first(where: isFree) { return free }
+        return CGPoint(x: min(max(places[0].x, half), max(area.width - half, half)), y: min(max(places[0].y, half), max(area.height - half, half)))
+    }
+
+    /// Where the line from a point to the middle of a box meets its edge. From inside, the middle itself.
+    private static func edge(of box: CGRect, from start: CGPoint) -> CGPoint {
+        let middle = CGPoint(x: box.midX, y: box.midY)
+        let (dx, dy) = (start.x - middle.x, start.y - middle.y)
+        guard !box.contains(start) else { return middle }
+        let part = min(dx == 0 ? .infinity : box.width / 2 / abs(dx), dy == 0 ? .infinity : box.height / 2 / abs(dy))
+        return CGPoint(x: middle.x + dx * part, y: middle.y + dy * part)
     }
 
     private static func arrow(from start: CGPoint, to end: CGPoint) -> Path {
@@ -74,7 +130,7 @@ public struct OverlayView: View {
     public var body: some View {
         GeometryReader { area in
             ZStack(alignment: .topLeading) {
-                ForEach(session.drawings) { drawing in
+                ForEach(session.drawings.filter(\.isVisible)) { drawing in
                     drawn(DrawingShape(drawing, in: area.size, scale: scale), drawing)
                 }
                 if let cursor = session.cursor {
@@ -96,7 +152,8 @@ public struct OverlayView: View {
     private func drawn(_ shape: DrawingShape, _ drawing: Drawing) -> some View {
         ZStack(alignment: .topLeading) {
             Group {
-                // A light edge under the colour keeps the line visible on any background.
+                // A light edge under the colour, and a dark one under that, keep the line visible on any background.
+                shape.path.stroke(Look.ink.opacity(0.55), style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
                 shape.path.stroke(.white, style: StrokeStyle(lineWidth: 7, lineCap: .round, lineJoin: .round))
                 shape.path.stroke(Look.hot, style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
                 if !shape.text.isEmpty {

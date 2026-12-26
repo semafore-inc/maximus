@@ -12,6 +12,10 @@ public struct OwnCursor: Sendable, Equatable {
 
 public struct Drawing: Sendable, Equatable, Identifiable {
     public let action: Action
+    /// Where the control is that it marks. Nothing before that was looked for.
+    public internal(set) var place: MarkPlace?
+    /// The number of the request that it belongs to, if the server said it.
+    var ask: Int?
     public var id: String { action.id }
     static let mostWords = 200
     public init(action: Action) { self.action = action }
@@ -33,6 +37,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// False for a moment after a card appears, so a press meant for what was there before is not taken as a yes to it.
     public private(set) var canSayYes = false
     public private(set) var drawings: [Drawing] = []
+    @ObservationIgnored private var marks: MarkKeeper?
+    /// What the bar says for marks without any words of the server.
+    @ObservationIgnored private var markWords = ""
+    @ObservationIgnored private var markPoints: [ScreenPoint] = []
     public private(set) var cursor: OwnCursor?
     public private(set) var microphone = MicrophoneState.off
     /// The core allows pictures. The app may still hold them back.
@@ -196,7 +204,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         core: any Core, screen: any ScreenCapturing, microphone: any MicrophoneCapturing, targets: any TargetReading,
         input: any InputPerforming, link: any ServerLink, clock: any SessionClock, destination: String,
         speed: ActionSpeed = .balanced, keyboard: OwnKeyboard = OwnKeyboard(), controls: (any ControlListing)? = nil,
-        isTypingPassword: @escaping @MainActor () -> Bool = { false }
+        isTypingPassword: @escaping @MainActor () -> Bool = { false }, marks finder: (any MarkPlacing)? = nil
     ) {
         self.keyboard = keyboard
         self.isTypingPassword = isTypingPassword
@@ -212,6 +220,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         lists = controls.map { lister in
             ListKeeper(lister, clock: clock) { [weak self] in self?.tell(.names(frame: $0, $1)) }
         }
+        marks = MarkKeeper(finder, clock: clock) { [weak self] in self?.marksChanged() }
         link.onEvent = { [weak self] in self?.receive($0) }
         screen.onFrame = { [weak self] in self?.receive($0) }
         screen.onFailure = { [weak self] in self?.captureFailed($0) }
@@ -318,6 +327,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case "stop", "cancel": stop()
         case "clear", "clear that", "clear the drawings": clearDrawings()
         default:
+            // Marks for what the person asked before only stand in the way now.
+            clearDrawings()
             clearReply()
             hasStoppedStart = false
             // What was said during a wait that is over is no reason to ask again for what comes now.
@@ -617,8 +628,23 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         pointer(at: nil, display: 1)
     }
 
-    public func remove(drawing id: String) { drawings.removeAll { $0.id == id } }
-    public func clearDrawings() { drawings = [] }
+    public func remove(drawing id: String) { marks?.remove { $0.id == id } }
+    public func clearDrawings() { marks?.remove { _ in true } }
+
+    private func marksChanged() {
+        guard let marks else { return }
+        drawings = marks.drawings
+        // The words of the server say more, so these only stand in for them.
+        let words = marks.answer
+        if words != markWords {
+            if reply.isEmpty || reply == markWords { reply = words }
+            markWords = words
+        }
+        let points = marks.points
+        guard points != markPoints else { return }
+        markPoints = points
+        _ = onAim?(points, MarkKeeper.display)
+    }
     public func clearReply() {
         if !reply.isEmpty { oldAnswer = reply }
         reply = ""
@@ -692,7 +718,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if ["done", "failed", "ignored"].contains(message["state"]?.string) { isWaiting = false }
             tell(.task(message))
             settle(message)
-        case .action(let message): tell(.action(message))
+            // Not at the first sound, which can be a cough: only once the server takes up something new.
+            if ["working", "asking", "done", "failed"].contains(message["state"]?.string), let ask = message["ask"]?.int { marks?.nextRequest(ask) }
+        case .action(let message):
+            // The core draws at once, and does not pass on for which request.
+            marks?.ask = message["ask"]?.int
+            tell(.action(message))
         case .say(let message): tell(.say(message))
         case .seen(let message): tell(.seen(message))
         case .link(let state): if !hasFailed { show(state) }
@@ -984,11 +1015,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         switch effect {
         case .checkTarget(let check): look(at: check)
         case .perform(let id, let action): perform(id, action)
-        case .draw(let action):
-            drawings.removeAll { $0.id == action.id }
-            drawings = (drawings + [Drawing(action: action)]).suffix(Self.mostDrawings)
-        case .clear(let ids):
-            drawings.removeAll { ids?.contains($0.id) ?? true }
+        case .draw(let action): marks?.draw(action)
+        case .clear(let ids): marks?.remove { ids?.contains($0.id) ?? true }
         case .releaseAll:
             isWaiting = false
             letGo()
@@ -1049,7 +1077,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         barText = text
         if state == .idle || state == .offline || state == .failed {
             cursor = nil
-            _ = onAim?([], 1)
+            _ = onAim?(markPoints, MarkKeeper.display)
         }
     }
 
@@ -1068,7 +1096,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         if let point = check.point {
             delay = speed.travelMs
             cursor = OwnCursor(point: point, display: check.display, travelMs: delay, clicks: cursor?.clicks ?? 0)
-            hasMoved = onAim?([point] + [check.end].compactMap { $0 }, check.display) == true
+            hasMoved = onAim?([point] + [check.end].compactMap { $0 } + markPoints, check.display) == true
         }
         let mayBeInTheWay = hasMoved ? clock.nowMs + max(delay, Self.makeWayMs) : 0
         clock.at(clock.nowMs + delay) { [weak self] in
@@ -1210,7 +1238,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         letGo()
         approval = nil
         unfinished = nil
-        drawings = []
+        clearDrawings()
         cursor = nil
         capture(Sending())
         setMicrophone(on: false)

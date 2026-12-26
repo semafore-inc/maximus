@@ -407,7 +407,8 @@ Nothing here happens by itself, and no automated test covers it. Without a serve
      names, no apps and no picture. Please press it once for each of these, and write down the line: Mail, Finder with a large folder, System
      Settings, a browser with a long page, a page with a film, a text editor, an app that is one large drawing (its lists must not be complete),
      and a sign-in page with a password field (0 complete). If hardly any list is complete, the names are of no use yet, and the reasons say why.
-   - **Circle the control under my pointer:** the drawing appears around the control. Click through it, then remove it with its X.
+   - **Circle the control under my pointer:** the drawing appears around the control. Click through it, move the window and scroll: the
+     drawing moves along, and hides while the control does not show. Then remove it with its X.
    - **Press the control under my pointer:** start with something harmless, such as a tab. A button the core does not know must ask first.
    - **Type into a scratch document:** open TextEdit with a new, empty document. Press the button, then click in the document
      within three seconds. A sentence is typed 20 times. Then try it twice more:
