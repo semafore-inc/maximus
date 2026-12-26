@@ -195,7 +195,9 @@ class Briefing:
                 f'"{meant.word}" was said while the person pointed at {meant.x} {meant.y} '
                 f"in picture {meant.frame}"
             )
-        return [line, *parts]
+        whole = said.final and before and grew and not said.typed
+        # Its last piece alone could be taken for a request of its own.
+        return [line, *([f"All of that sentence: {quoted(said.text)}"] if whole else []), *parts]
 
 
 def picture_parts(frame: Frame) -> list[Part]:
