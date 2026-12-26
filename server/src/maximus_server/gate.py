@@ -172,12 +172,6 @@ class Gate:
             self.doubtful = {k: a for k, a in self.doubtful.items() if k not in ran}
             self.taken_back = {**self.taken_back, utterance: (back, ran)}
 
-    def allowed_again(self, action: Action) -> bool:
-        """Whether the person has just taken back a "no" to this very step, or asked for it once more."""
-        refusals = [r.action for back, _ in self.taken_back.values() for r in back]
-        ran = [a for _, again in self.taken_back.values() for a in again.values()]
-        return any(same_step(action, a) or _nearly_same(action, a) for a in [*refusals, *ran])
-
     def not_for_us(self, utterance: str) -> None:
         """These words were for somebody else, so they took nothing back."""
         refusals, doubtful = self.taken_back.pop(utterance, ((), {}))

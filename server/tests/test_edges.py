@@ -168,7 +168,7 @@ def test_a_waiting_step_goes_out_when_the_words_after_it_were_for_someone_else()
         await s.say("send it", gap=0.03)
         await s.say("yes the blue mug is mine", utterance="u2", final=False, gap=1)
 
-    s = play(scene, [SEND, "ignore"], first=0.1)
+    s = play(scene, [SEND, "ignore", SEND], first=0.1)
     assert s.labels == ["Send"]
 
 
@@ -535,17 +535,17 @@ def test_a_step_that_never_changes_anything_is_not_repeated_for_ever():
         typed(s, "make it a bar chart", 1)
 
     s = play(scene, then=BAR, then_check="\n".join(f"no a{n}" for n in range(1, 30)), seconds=60)
-    assert len(s.actions) <= 5
-    assert closed(s) == [("failed", 1)]
+    assert len(s.actions) == 2
+    assert s.said == ['I have clicked "Bar" 2 times. Shall I do it again?']
 
 
 def test_even_steps_that_work_do_not_go_on_for_ever():
     async def scene(s):
         typed(s, "press down until I say so", 1)
 
-    s = play(scene, then="key down\n", options=Options(check_each_step=False, max_alone=20), seconds=120)
+    s = play(scene, then="key down\n", options=Options(check_each_step=False, max_alone=20), seconds=100)
     assert len(s.actions) <= 20
-    assert closed(s) == [("failed", 1)]
+    assert s.states[-1][0] == "asking"
 
 
 def test_speech_whose_end_was_lost_with_the_connection_is_asked_for_again():
@@ -635,8 +635,9 @@ def test_side_talk_after_the_work_does_not_keep_the_request_open():
         await asyncio.sleep(0.02)
         await s.say("yes mum I will be home by nine", utterance="u2")
 
-    s = play(scene, [BAR + "done", "ignore"], seconds=8)
+    s = play(scene, [BAR + "done", "ignore", BAR + "done"], seconds=8)
     assert closed(s) == [("ignored", 2), ("done", 1)]
+    assert s.labels == ["Bar"]
 
 
 def test_a_message_that_is_handled_after_the_connection_closed_breaks_nothing():

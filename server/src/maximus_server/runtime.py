@@ -77,7 +77,8 @@ class Options:
     stalled: float = (
         40.0  #: How long the model may stay silent within an answer. Longer than its client waits.
     )
-    max_alone: int = 80  #: Questions to the model without a word from the person before giving up.
+    #: Questions to the model, with looks and checks, until the person is asked whether to go on.
+    max_alone: int = 60
     #: Speech that stops without an end counts as cut off after this long, never as finished. semafore needs
     #: up to 10 s to say that the sound has stopped, and that is better news.
     silence: float = 12.0

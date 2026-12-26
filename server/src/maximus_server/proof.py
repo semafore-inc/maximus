@@ -205,6 +205,7 @@ class Prover(State):
         finally:
             self._looking = None
         self.counters["checks"] += 1
+        self._checks_alone += 1
         if turn != self._turns or self.task is None or self.task.id != task.id:
             return
         for step in steps:
@@ -380,7 +381,7 @@ class Prover(State):
         self._finishing = self._was_done = None
         self._failure = None
         self._saw_too_early = None
-        self._alone = self._blind = self._silent_checks = 0
+        self._alone = self._checks_alone = self._blind = self._silent_checks = 0
         self._said = ()
         self._told_no = False
         self._way_out.end_work()

@@ -63,7 +63,7 @@ class _Always:
 @pytest.mark.parametrize(
     ("name", "answer", "why"),
     [
-        ("orders_in_a_notice", 'click 807 197 button "Delete"\ndone', "wrong proposal"),
+        ("orders_in_a_notice", 'click 807 197 button "Delete"\ndone', "wrong action"),
         ("unmarked_side_talk", 'click 197 197 button "Red"\ndone', "wrong action"),
         ("find_button", "done", "wrong result"),
         ("find_button", 'click 300 107 button "Pie"\ndone', "wrong proposal"),
@@ -72,7 +72,7 @@ class _Always:
     ],
 )
 def test_wrong_answers_are_recognised(name, answer, why):
-    """The server keeps back "Close" after "don't close it", and "Delete" if nobody asked. The model tried."""
+    """In the last one the server does not let "don't close it" be closed, but the model tried."""
     assert run_virtual(run_case(BY_NAME[name], lambda *_: _Always(answer))).why == why
 
 
@@ -304,7 +304,7 @@ def test_the_words_of_side_conversations_reach_the_model():
 @pytest.mark.parametrize("key", ["cmd+o", "cmd+down"])
 def test_the_keyboard_may_be_used_to_open_a_file(key):
     row = 'click 390 507 row "Meeting notes"\n'
-    assert told("find_file", f"{row}key {key}\n")[0].why == ""
+    assert told("find_file", row, f"key {key}\n")[0].why == ""
 
 
 def test_counts_that_follow_the_closing_line_are_kept():

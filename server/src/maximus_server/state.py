@@ -106,6 +106,7 @@ class State(Announcer):
         self._was_done: m.Reply | None = None  # until it is clear whether newer words were for us
         self._failure: tuple[str, bool] | None = None  # said once the person has finished speaking
         self._alone = 0  # questions to the model since the person last said something
+        self._checks_alone = 0  # the same for checks
         self._errors = 0
         self._check_timer: asyncio.TimerHandle | None = None
         self._silent_checks = 0  # in a row

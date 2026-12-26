@@ -1,6 +1,7 @@
 """After words whose end was lost, a noise releases nothing. Recognisers also make up "Thank you." from silence."""
 
 import asyncio
+from itertools import count
 
 import pytest
 from stage import play
@@ -283,7 +284,8 @@ def test_they_do_once_they_are_finished_with_the_same_words(name, cut):
         assert len(s.actions) == s.before
         await s.say("close the window", utterance=name)
 
-    s = play(scene, [], then=CLICK, first=0.2, seconds=3)
+    windows = count()
+    s = play(scene, then=lambda _: CLICK.replace('"', f'"{next(windows)} ', 1), first=0.2, seconds=3)
     assert len(s.actions) > s.before
 
 

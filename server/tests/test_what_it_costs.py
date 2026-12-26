@@ -98,7 +98,7 @@ def test_a_long_request_does_not_grow_for_good(view, first, ahead):
         await s.say("tidy up everything in the list please")
         await asyncio.sleep(200)
 
-    s = play(scene, then=model, first=first, options=Options(read_ahead=ahead))
+    s = play(scene, then=model, first=first, options=Options(read_ahead=ahead, max_alone=200))
     assert len(s.actions) == 45
     assert max(talk.pictures for talk in s.model.asked) <= Options().max_pictures
     assert "a40 is" in str(s.model.asked[-1].messages) or "39" in str(s.model.asked[-1].messages)

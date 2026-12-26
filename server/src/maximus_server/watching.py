@@ -176,6 +176,7 @@ class Watcher(Reader):
             return
         now, often = self._now(), self.options.watch_often
         if now - watch.changed >= self.options.watch_seldom:  # the first change after a quiet time
+            often = max(often, self._least_gap(watch))
             watch = replace(watch, gap=often, next=min(watch.next, watch.looked + often))
         self._watch = replace(watch, changed=now)
 
@@ -279,8 +280,14 @@ class Watcher(Reader):
         self._look_later(watch)
 
     def _look_later(self, watch: _Watch) -> None:
-        gap = min(self.options.watch_seldom, watch.gap * SLOWER)
-        self._watch = replace(watch, gap=gap, next=self._now() + watch.gap)
+        gap = max(min(self.options.watch_seldom, watch.gap * SLOWER), self._least_gap(watch))
+        self._watch = replace(watch, gap=gap, next=self._now() + max(watch.gap, self._least_gap(watch)))
+
+    def _least_gap(self, watch: _Watch) -> float:
+        """Half of the questions may come soon. The rest has to last until the watch is over."""
+        left = self.options.max_alone - self._alone - self._checks_alone
+        until = watch.since + self.options.watch - self._now()
+        return until / max(1, left - 1) if 2 * left < self.options.max_alone else 0.0
 
     def _close_turn(self) -> None:
         turn, look, self._look = self._turn, self._look, None

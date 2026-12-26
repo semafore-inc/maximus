@@ -104,7 +104,7 @@ results ------------------------- -+                                            
 | [`briefing.py`](src/maximus_server/briefing.py), [`conversation.py`](src/maximus_server/conversation.py) | Tell the model only what is new, and never change what it was told |
 | [`lines.py`](src/maximus_server/lines.py) | Reads the model's answer. See [LINE_FORMAT.md](LINE_FORMAT.md) |
 | [`gate.py`](src/maximus_server/gate.py), [`rules.py`](src/maximus_server/rules.py), [`refusals.py`](src/maximus_server/refusals.py), [`phrases.py`](src/maximus_server/phrases.py) | Hold back or block a proposal, such as closing a window after "don't close it" |
-| [`orders.py`](src/maximus_server/orders.py), [`commands.py`](src/maximus_server/commands.py), [`english.py`](src/maximus_server/english.py), [`holding.py`](src/maximus_server/holding.py) | Whether the person asked for a step that sends, deletes, buys or leaves something. If not, they are asked first |
+| [`holding.py`](src/maximus_server/holding.py) | Keeps steps back: until a sentence is over, or until the model has seen a newer picture |
 | [`changes.py`](src/maximus_server/changes.py) | Whether the screen has changed since the model saw it, near a step or as a whole |
 | [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after, also when no step ran. Only a line with the exact label of a question counts |
 | [`shorten.py`](src/maximus_server/shorten.py) | Prepares a shorter conversation in a quiet moment |
@@ -133,17 +133,21 @@ Messages between the server and the device follow the [contract](../contract/REA
   press the blue button" refuses that button, and what was given up with "never mind" or Stop has to be asked for
   again. A key such as Return is free again in the next request. The quick rules for this read English word by word.
   They block too much rather than too little, and are only a backstop behind the model and the question on the device.
-- **A step is for the screen that the model saw.** If that changed while the model was writing, the step is not sent.
-  The model gets the newest picture, and only what it writes again goes out. If the screen never rests, a step is held
-  once, and one that types, presses a key or matters twice. Where the device sends only the areas that changed, a clock
-  or a blinking caret does not count. The same step is not repeated either before the program had three seconds to react,
-  because on a moving screen no picture tells whether it did.
-- **A step that matters needs an order in the person's own words.** That is a command such as "send it", the name of the
-  button, or a yes to a question about it. "Find the send button" and "I can't send it now" are none, and neither is
-  anything on the screen. Without an order, nothing is pressed and the person is asked once: `Shall I press "Send"?`
-  Only English is read here. In any other language nobody can tell "send it" from "do not send it yet", so the person is
-  asked too, and a yes counts in many languages. Such a step also waits for the end of the sentence. There is no setting
-  that switches this off.
+- **The device alone decides which step needs a yes.** It reads the real control, and its rules do not depend on the
+  language. The server has no list of its own for that, and does not ask in its place.
+- **New words void what was planned.** Whatever the person says after the model was asked, in any language, the steps
+  that have not gone out are dropped and the model reads the new words first. Only an "um" or a cough does not count.
+- **Text and keys are for the screen that the model saw.** They go to whatever has the focus. If the screen changed while
+  the model was writing, they are held once, and the model gets the newest picture. A click with a label never waits for
+  that, since the device compares the label with the real control. After a click, a shortcut or Return in the same
+  answer, a key needs a new look too, because nobody knows yet what has opened. Return right after a text does not.
+  Where the device sends only the areas that changed, a clock or a blinking caret does not count.
+- **The same step goes out twice at most.** The second time only once the first one has ended and the model was shown a
+  picture from after that. It is the same step if the key or the label is the same, wherever the control is now. After
+  that the person is asked. A button such as "Send" is never pressed again without new words, nor is Return right after
+  it. "Next", arrow keys, Tab, page keys and scrolling may come several times.
+- **There is one limit on questions to the model.** After 60 without new words, checks included, the person is asked
+  whether to go on. A long watch spreads its questions so that they last.
 - **Where the words do not settle it, the model decides, with a second look.** In "don't save, just close it", "save" is
   refused, but "close" may be wanted. The first such step is held, the model is told to read the words again, and only
   what it writes again in its next answer is sent. "Don't open it and delete it" refuses both.

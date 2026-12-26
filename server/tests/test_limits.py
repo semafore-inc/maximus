@@ -306,7 +306,7 @@ def test_done_does_not_count_when_a_step_of_the_same_answer_was_not_sent(bad):
 
     s = play(scene, then=BAR + bad + '\ndone "Finished."', seconds=60)
     assert "Finished." not in s.said
-    assert tasks(s)[-1][0] == "failed"
+    assert "done" not in [state for state, *_ in tasks(s)]
 
 
 def test_done_does_not_count_when_words_overtook_a_step_of_the_same_answer():

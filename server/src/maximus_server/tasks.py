@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .messages import Action, TaskState
 from .prompt import quoted
+from .rules import needs_finished_speech, plain
 
 #: A second click this close to the first is taken for the same click.
 SAME_PLACE = 15
+_MOVES = frozenset({"up", "down", "left", "right", "tab", "pageup", "pagedown", "home", "end"})
+_TURNS_PAGE = frozenset({"next", "previous", "prev", "back", "forward"})
+#: Shortcuts that work on what is selected, and open nothing.
+_STAYS = frozenset(("cmd", key) for key in "acvxzbiu")
 #: Entries that hold what the person said, or what the model made of it.
 FROM_WORDS = frozenset({"request", "changed", "restated", "said"})
 
@@ -117,9 +123,51 @@ def same_step(a: Action, b: Action) -> bool:
     return near(a, b) or (a.target is not None and a.target == b.target and a.kind != "drag")
 
 
-def same_place(a: Action, b: Action) -> bool:
-    """As :func:`same_step`, but two buttons "Delete" in different places are two steps."""
-    return same_step(a, b) and near(a, b)
+def _label(action: Action) -> str:
+    return plain(action.target.label) if action.target is not None else ""
+
+
+def is_again(a: Action, b: Action) -> bool:
+    """Whether two steps are the same one: the same key, text or app, or the same label wherever it is now."""
+    if (a.kind, a.text, a.keys, a.app, a.dx, a.dy) != (b.kind, b.text, b.keys, b.app, b.dx, b.dy):
+        return False
+    if a.x is None or b.x is None:
+        return _label(a) == _label(b)
+    ends = near(replace(a, x=b.x, y=b.y), b)  # a slider may be dragged on from where it is now
+    return _label(a) == _label(b) and ends if _label(a) or _label(b) else near(a, b)
+
+
+def presses_again(a: Action, b: Action) -> bool:
+    """Whether one of two steps in a row is Return and the other a button such as "Send". Both may send."""
+    keys = [one for one in (a, b) if one.keys is not None and one.keys[-1] == "enter"]
+    buttons = [one for one in (a, b) if one.kind == "click" and needs_finished_speech(one)]
+    return len(keys) == len(buttons) == 1
+
+
+def is_among(action: Action, earlier: Sequence[Action]) -> bool:
+    """Whether this step is one of the earlier ones, or presses the same as the last of them."""
+    return any(is_again(action, one) for one in earlier) or (
+        bool(earlier) and presses_again(action, earlier[-1])
+    )
+
+
+def moves_on(action: Action) -> bool:
+    """Whether several of these in a row are meant: they move through something and change nothing."""
+    if action.keys is not None:
+        return action.keys[-1] in _MOVES
+    return action.kind == "scroll" or (action.kind == "click" and _label(action) in _TURNS_PAGE)
+
+
+def opens(action: Action) -> bool:
+    """Whether a step is meant to open or change a view, so that nobody knows yet what comes next."""
+    if action.keys is not None:
+        return action.keys[-1] == "enter" or (len(action.keys) > 1 and action.keys not in _STAYS)
+    return action.kind in ("open_app", "click", "double_click", "right_click")
+
+
+def is_named(action: Action) -> bool:
+    """Whether the device can compare a label with the real control before it does this."""
+    return bool(_label(action)) or action.kind in ("open_app", "scroll")
 
 
 def near(a: Action, b: Action) -> bool:

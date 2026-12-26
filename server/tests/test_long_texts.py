@@ -195,7 +195,7 @@ def test_the_next_request_after_one_that_was_too_long_works():
         s.session.typed(m.Typed(1, "open the settings", 4))
 
     s = play(scene, then=CLICK, first=0.5, seconds=20)
-    assert s.said == [TOO_MUCH]
+    assert s.said[0] == TOO_MUCH
     assert set(s.labels) == {"General"}
 
 

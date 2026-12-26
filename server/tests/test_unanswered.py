@@ -29,17 +29,12 @@ def asks(view, wait, *then, first=("delete the old report",)):
 
 @pytest.mark.parametrize("view", ["live", "request", None])
 @pytest.mark.parametrize("wait", [150, 3600])
-def test_a_late_yes_presses_nothing(view, wait):
+def test_a_late_yes_is_a_request_of_its_own(view, wait):
     s = play(asks(view, wait, "yes do that"), ['ask "Delete Report 2025?"'], then=DELETE)
     assert not s.was_open
-    assert s.actions == []
-    assert s.said == ["Delete Report 2025?", 'Shall I press "Delete"?']
-
-
-def test_our_own_question_runs_out_as_well():
-    s = play(asks("live", 3600, "yes", first=("the old report is in the way",)), then=DELETE)
-    assert not s.was_open
-    assert s.actions == []
+    assert s.before == 0
+    old = next(t["task"] for t in s.of(m.TASK) if t["state"] == "asking")
+    assert all(a["task"] != old and a["ask"] > 1 for a in s.actions)  # the core asks before "Delete"
 
 
 @pytest.mark.parametrize("view", ["live", "request"])

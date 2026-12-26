@@ -14,12 +14,10 @@ from types import MappingProxyType
 from . import messages as m
 from .announcer import short_title
 from .asking import adds_nothing, asks_for_something, only_warns, says_the_same
-from .english import is_no_elsewhere
 from .hearing import Utterance, is_side_talk
 from .joining import Joined, Part
 from .noises import says_nothing_yet
-from .orders import answers_yes
-from .refusals import is_no, named_verbs, negated_verbs
+from .refusals import is_no, is_yes, named_verbs, negated_verbs
 from .results import Results
 from .rules import plain
 
@@ -262,11 +260,9 @@ class Listener(Results):
     def _hear_yes(self, update: m.WordUpdate) -> None:
         """Finished words can take back a "no". A yes only does if that is what the model asked about."""
         self._gate.heard(update.utterance, update.text, question=self._question)
-        if self._waits_for_yes:
-            self._answered_by = {**self._answered_by, update.utterance: self._question}
-        if self._question and answers_yes(update.text):
+        if self._question and is_yes(update.text, asked=True):
             self._yeses = {**self._yeses, update.utterance: self._question}
-        elif self._question and (is_no(update.text) or is_no_elsewhere(update.text)):
+        elif self._question and is_no(update.text):
             self._answered_no = {**self._answered_no, update.utterance: self._question}
         self._question = ""
 

@@ -75,7 +75,7 @@ def test_detail_during_an_answer_does_not_stop_it():
     async def scene(s):
         await s.say("turn this into a pie chart", "turn this into a pie chart with labels", gap=0.06)
 
-    s = play(scene, [PIE, "done"], per_piece=0.02)
+    s = play(scene, [PIE, PIE, "done"], per_piece=0.02)
     assert s.labels == ["Pie"]
     assert s.session.counters["asked"] >= 2
 
@@ -261,7 +261,7 @@ def test_it_gives_up_openly_when_nothing_can_be_confirmed():
     async def scene(s):
         await s.say("make it a bar chart")
 
-    s = play(scene, then=BAR + "done", then_check="unsure goal", seconds=40)
+    s = play(scene, [BAR + "done"], then="done", then_check="unsure goal", seconds=40)
     assert s.states[-1][0] == "done"
     assert s.said == ['I clicked "Bar". I cannot tell whether that worked, so please check.']
 

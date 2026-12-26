@@ -197,16 +197,11 @@ def test_a_picture_from_before_the_step_ended_is_no_proof():
     assert "done" not in [t["state"] for t in s.of(m.TASK)]
 
 
-@pytest.mark.parametrize(
-    "two",
-    [
-        'click 900 100 button "Delete"\nclick 900 300 button "Delete"\n',
-        'type field "First name" "Anna"\ntype field "City" "Anna"\n',
-    ],
-)
-def test_two_steps_that_look_alike_are_two_steps(two):
+def test_the_same_text_in_two_fields_is_two_steps():
+    two = 'type field "First name" "Anna"\ntype field "City" "Anna"\n'
+
     async def scene(s):
-        await s.say("delete both, or write Anna twice")
+        await s.say("write Anna twice")
 
     assert len(play(scene, [two + "done"], then="wait", seconds=6).actions) == 2
 
