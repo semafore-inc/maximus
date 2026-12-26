@@ -51,6 +51,24 @@ import Testing
         #expect(connection.hearing === files && model.hearing === files)
     }
 
+    /// The download alone is not enough: only the app knows what it sends.
+    @Test func onlyAnswersAreHeardHereUntilTheAppSaysOtherwise() {
+        func connection(_ heard: (() -> HeardHere)?) -> SetupConnection {
+            let make: (LiveWish) -> LiveComputer = { [demo] _ in LiveComputer(session: demo.session, tryOut: nil, start: {}, end: {}) }
+            let files = FakeHearingFiles(.ready)
+            let model = heard.map {
+                AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, hearing: files, heardHere: $0, makeLive: make)
+            } ?? AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, hearing: files, makeLive: make)
+            return SetupConnection(
+                model: model, updates: Updates(bundle: Bundle(for: ManualClock.self), clock: clock, giveSignIns: {}) { model.doing }, showSettings: {})
+        }
+        #expect(connection(nil).heardHere == .answers)
+        var heard = HeardHere.answers
+        let changing = connection { heard }
+        heard = .everything
+        #expect(changing.heardHere == .everything, "it is asked each time")
+    }
+
     @Test func aHiddenAppReachesTheSettings() {
         connection.change { $0.hiddenApps = ["com.example.bank"] }
         #expect(model.settings.hiddenApps == ["com.example.bank"])

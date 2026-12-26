@@ -5,18 +5,40 @@ import Testing
 @Suite struct HearingWordsTests {
     static let all: Int64 = 707_000_000
 
-    private func words(_ state: HearingFilesState) throws -> HearingWords { try #require(HearingWords(state)) }
+    private func words(_ state: HearingFilesState, _ here: HeardHere = .answers) throws -> HearingWords { try #require(HearingWords(state, here)) }
 
-    @Test func aMacThatCannotDoItOffersNothing() { #expect(HearingWords(.impossible) == nil) }
+    @Test(arguments: HeardHere.allCases) func aMacThatCannotDoItOffersNothing(here: HeardHere) { #expect(HearingWords(.impossible, here) == nil) }
 
-    /// Nobody should press it without knowing how much it is and where it comes from.
-    @Test func theSizeIsThereBeforeTheFirstPress() throws {
-        let words = try words(.missing(left: Self.all, of: Self.all))
+    /// Nobody should press it without knowing how much it is, where it comes from and on which terms.
+    @Test(arguments: HeardHere.allCases) func theSizeIsThereBeforeTheFirstPress(here: HeardHere) throws {
+        let words = try words(.missing(left: Self.all, of: Self.all), here)
         #expect(words.button == .init("Download 707 MB", .load))
         #expect(words.text.contains("707 MB") && words.text.contains("English only"))
         let more = try #require(words.more)
         #expect(more.contains("huggingface.co") && more.contains("github.com"))
+        #expect(more.contains("NVIDIA Open Model License") && more.contains("Apache 2.0"))
         #expect(words.fraction == nil && words.canWait)
+    }
+
+    /// Nobody may believe that their requests stay on the Mac, or that they cannot speak yet.
+    @Test func forAnswersItPromisesNoMoreThanAYesOrNo() throws {
+        for state in [HearingFilesState.missing(left: Self.all, of: Self.all), .ready] {
+            let text = try words(state).text
+            #expect(text.contains("“yes” or “no”") && text.contains("Everything else you say still goes to the server"))
+            #expect(!text.contains("speech into text") && !text.contains("you can type"))
+        }
+        #expect(!(try words(.missing(left: 1, of: Self.all)).text.contains("you can type")))
+    }
+
+    @Test func forEverythingItSaysThatThisMacDoesItAndThatOneTypesUntilThen() throws {
+        let offer = try words(.missing(left: Self.all, of: Self.all), .everything).text
+        #expect(offer.contains("speech into text itself") && offer.contains("Until then, you can type") && !offer.contains("server"))
+        #expect(try words(.missing(left: 1, of: Self.all), .everything).text.contains("Until then, you can type"))
+        #expect(try words(.ready, .everything).text.contains("speech into text itself"))
+    }
+
+    @Test func itSaysWhatHappensAfterQuitting() throws {
+        #expect(try words(.loading(done: 1, of: Self.all)).more == "If you quit Maximus, it goes on at the next start.")
     }
 
     @Test func afterABreakItSaysWhatIsLeft() throws {

@@ -54,6 +54,7 @@ import MaximusUpdate
     }
 
     var hearing: (any HearingFilesLoading)? { model.hearing }
+    var heardHere: HeardHere { model.heardHere }
 
     func openSettings() { showSettings() }
 

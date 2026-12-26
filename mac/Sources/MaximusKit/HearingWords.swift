@@ -13,7 +13,7 @@ public struct HearingWords: Sendable, Equatable {
     public let kind: Kind
     /// One line, or a few sentences while there is something to decide.
     public let text: String
-    /// Where it comes from, before the first press.
+    /// Where it comes from, before the first press. While it loads, what happens if the app quits.
     public var more: String?
     public var button: Button?
     /// How much is there, from 0 to 1. Only while it loads.
@@ -25,28 +25,45 @@ public struct HearingWords: Sendable, Equatable {
     /// For VoiceOver when it changes. Without numbers, which change all the time.
     public var spoken: String { fraction == nil ? text : "Downloading what speech needs" }
 
-    public init?(_ state: HearingFilesState) {
+    public init?(_ state: HearingFilesState, _ here: HeardHere) {
         switch state {
         case .impossible: return nil
         case .missing(let left, let all) where left < all:
             (kind, brief) = (.plain, "Not finished")
-            text = "The download for speech is not finished. \(Self.up(left)) of \(Self.up(all)) are left. Until then, you can type."
+            text = "The download for speech is not finished. \(Self.up(left)) of \(Self.up(all)) are left." + Self.until(here)
             (button, canWait) = (Button("Go on", .load), true)
         case .missing(_, let all):
             (kind, brief) = (.plain, "Not downloaded")
-            text = "To understand you, Maximus needs a download of \(Self.up(all)), once. Your Mac then turns your speech into text itself. English only. Until then, you can type."
-            more = "It comes from huggingface.co (Nemotron, by NVIDIA) and github.com (NeMo-Speech.cpp)."
+            text = Self.offer(Self.up(all), here) + Self.until(here)
+            more = "It comes from huggingface.co (Nemotron by NVIDIA, NVIDIA Open Model License) and github.com (NeMo-Speech.cpp, Apache 2.0)."
             (button, canWait) = (Button("Download \(Self.up(all))", .load), true)
         case .loading(let done, let all):
             (kind, brief) = (.plain, "Downloading")
             text = "Downloading: \(Self.down(done)) of \(Self.up(all))"
             fraction = all > 0 ? min(1, max(0, Double(done) / Double(all))) : 0
+            more = "If you quit Maximus, it goes on at the next start."
             button = Button("Pause", .pause)
         case .checking: (kind, brief, text) = (.plain, "Almost ready", "Checking the download. This takes a few seconds.")
-        case .ready: (kind, brief, text) = (.good, "Ready", "Your Mac can now turn your speech into text itself. English only.")
+        case .ready: (kind, brief, text) = (.good, "Ready", Self.ready(here))
         case .failed(let problem, let left):
             (kind, brief, text) = (.care, "Not finished", Self.words(for: problem, left: left))
             (button, canWait) = (Button("Try again", .load), true)
+        }
+    }
+
+    private static func offer(_ size: String, _ here: HeardHere) -> String {
+        switch here {
+        case .answers: "When Maximus asks you something, you can also just say “yes” or “no”. That needs a download of \(size), once. Your Mac then recognises these answers itself, in English only. Everything else you say still goes to the server."
+        case .everything: "To understand you, Maximus needs a download of \(size), once. Your Mac then turns your speech into text itself. English only."
+        }
+    }
+    private static func until(_ here: HeardHere) -> String {
+        here == .answers ? " Without it, you answer with the buttons." : " Until then, you can type."
+    }
+    private static func ready(_ here: HeardHere) -> String {
+        switch here {
+        case .answers: "When Maximus asks you something, you can now say “yes” or “no”. Your Mac recognises these answers itself, in English only. Everything else you say still goes to the server."
+        case .everything: "Your Mac now turns your speech into text itself. English only."
         }
     }
 

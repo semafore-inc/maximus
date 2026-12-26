@@ -88,6 +88,9 @@ public struct LiveWish: Sendable {
     @ObservationIgnored public let ownApp: OwnApp?
     /// What speech needs on this Mac, for setup and Settings together. Nothing if this build cannot load it.
     @ObservationIgnored public let hearing: (any HearingFilesLoading)?
+    @ObservationIgnored private let whatIsHeardHere: () -> HeardHere
+    /// What this Mac turns into text itself, for the words in setup and Settings.
+    public var heardHere: HeardHere { whatIsHeardHere() }
     /// What is wrong with the address or the token.
     public private(set) var serverProblem: String?
     /// Every new session has to know these three before it connects.
@@ -99,11 +102,12 @@ public struct LiveWish: Sendable {
 
     /// - Parameters:
     ///   - isAway: nobody can see the screen at the start, because it is locked or asleep.
+    ///   - heardHere: reads something that can be observed. Give `.everything` only if no request leaves as sound.
     ///   - waitsForBar: no picture is sent before a bar is there to say so. Only without one does a test turn this off.
     public init(
         store: any SettingsStoring, permissions: any PermissionAsking, clock: any SessionClock, canConnect: Bool = false,
         tokens: any TokenStoring = MemoryTokens(), account: Account? = nil, ownApp: OwnApp? = nil,
-        hearing: (any HearingFilesLoading)? = nil, isAway: Bool = false, waitsForBar: Bool = true,
+        hearing: (any HearingFilesLoading)? = nil, heardHere: @escaping () -> HeardHere = { .answers }, isAway: Bool = false, waitsForBar: Bool = true,
         makeLive: @escaping (LiveWish) -> LiveComputer
     ) {
         let settings = store.load()
@@ -119,6 +123,7 @@ public struct LiveWish: Sendable {
         self.account = account
         self.ownApp = ownApp
         self.hearing = hearing
+        whatIsHeardHere = heardHere
         self.makeLive = makeLive
         self.settings = settings
         self.isAway = isAway

@@ -4,21 +4,23 @@ import SwiftUI
 /// The download that speech needs, in Settings. Setup has the same one.
 struct HearingSection: View {
     let files: (any HearingFilesLoading)?
+    let here: HeardHere
     @Environment(\.controlActiveState) private var activity
 
     var body: some View {
-        if let files, let words = HearingWords(files.state) {
-            Section("Speech on this Mac") {
+        if let files, let words = HearingWords(files.state, here) {
+            Section(here.name) {
                 VStack(alignment: .leading, spacing: 8) {
                     if let fraction = words.fraction {
                         HStack {
                             ProgressView(value: fraction) { Text(words.text).monospacedDigit() }
                             button(words, files)
                         }
+                        more(words)
                     } else {
                         Label { Text(words.text) } icon: { Image(systemName: words.kind.icon) }
                             .fixedSize(horizontal: false, vertical: true)
-                        if let more = words.more { Text(more).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                        more(words)
                         button(words, files)
                     }
                 }
@@ -28,6 +30,10 @@ struct HearingSection: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private func more(_ words: HearingWords) -> some View {
+        if let more = words.more { Text(more).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
     }
 
     @ViewBuilder private func button(_ words: HearingWords, _ files: any HearingFilesLoading) -> some View {
