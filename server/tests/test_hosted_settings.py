@@ -69,6 +69,7 @@ def test_everything_can_be_set():
         ({"MAXIMUS_MODEL_USD_PER_DAY": "0"}, "PER_DAY"),
         ({"MAXIMUS_MODEL_USD_PER_DAY": "nan"}, "PER_DAY"),
         ({"MAXIMUS_MODEL_USD_PER_DAY": "a lot"}, "PER_DAY"),
+        ({"MAXIMUS_MODEL_KEY_LIMIT": "5"}, "KEY_LIMIT"),
         ({"MAXIMUS_MODEL_USD_PER_SESSION": "-1"}, "PER_SESSION"),
         ({"MAXIMUS_MODEL_USD_PER_SESSION": "1001"}, "PER_SESSION"),
         ({"MAXIMUS_MODEL_THINKING": "a bit"}, "THINKING"),
@@ -93,7 +94,7 @@ def test_a_service_is_never_asked_as_if_it_were_our_own_machine(url):
 
 
 @pytest.mark.parametrize(
-    "name", ["PROVIDER", "THINKING", "USD_PER_DAY", "USD_PER_SESSION", "SPENT_FILE"]
+    "name", ["PROVIDER", "THINKING", "USD_PER_DAY", "USD_PER_SESSION", "SPENT_FILE", "KEY_LIMIT"]
 )  # fmt: skip
 def test_a_limit_that_nobody_would_keep_is_refused(name):
     own = {"MAXIMUS_MODEL": "m", "MAXIMUS_MODEL_URL": "http://model:8000/v1", f"MAXIMUS_MODEL_{name}": "1"}
