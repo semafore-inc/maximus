@@ -50,12 +50,12 @@ import Testing
         ]
         onEvent?(.action(.object(base.merging(fields) { $1 })))
     }
-    func click(_ id: String, on control: String, epoch: Int = 1, label: String? = nil) {
+    func click(_ id: String, on control: String, epoch: Int = 1, rev: Int = 1, label: String? = nil) {
         guard let place = PracticeWorld.find(control) else { return }
         act(id, [
             "kind": "click", "x": .number(place.centre.x), "y": .number(place.centre.y),
             "target": Target(label: label ?? place.label, role: place.role).json,
-        ], epoch: epoch)
+        ], epoch: epoch, rev: rev)
     }
     func statuses(_ id: String) -> [String] {
         sent.filter { $0.track == "maximus.result" && $0.payload["id"]?.string == id }.compactMap { $0.payload["status"]?.string }
