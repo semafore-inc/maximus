@@ -333,6 +333,8 @@ the server waits for a newer picture that shows it, for up to 3 s after the step
 - `from_partial` is true when the person had not finished speaking.
 - `clause_clear` is optional. With `from_partial`, it says this part of the request is already clear, so navigation may
   run at once. Without it, navigation waits as long as an edit does. It never applies to edits.
+- `requested` is optional, for the one step that sends a message. See [Messages that were asked
+  for](#messages-that-were-asked-for).
 - For `highlight` and `circle`, `x` and `y` are the centre, and `w` and `h` the full size.
 
 | Kind | Extra fields |
@@ -501,7 +503,7 @@ void maximus_core_free(maximus_core *core);
 | `task`, `action`, `say` | `message`: the server message above |
 | `target_checked` | `id`, `check`: the number from the latest `check_target`, `found`, `element` (see [Approvals](#approvals)), and `label`, `role`, `secure`, `app` as read from the real control. Optional `context`: what the action would affect, as `[{"name": "To", "value": "priya@example.com"}]` |
 | `performed` | `id`, `ok`, optional `reason`. Optional `partial`: true if some of it was already carried out. The result is then `unknown`. Optional `frame`: the number of the last picture that was taken before the step's input ended, and for a key or text before the last key went down, for the `maximus.result`. The core never passes on a higher number than the newest one from a `frame` event |
-| `frame` | `frame`, `display` |
+| `frame` | `frame`, `display`. Optional `app`: the bundle identifier of the app that was in front when the picture was taken. Left out if that is not known, or if it was Maximus. See [Another app in front](#another-app-in-front) |
 | `seen` | `message`: the `maximus.seen` message |
 | `names` | Only while `capture` has `names` true. `frame`: the picture. `complete`: true if no control is missing. `controls`: a list of `label`, `role`, `x`, `y` and `secure`, with `role` and `secure` as in `target_checked`. If one entry cannot be read, the core sends no list. Other fields are not passed on. See [Names of the controls](#names-of-the-controls) |
 | `screen` | Optional `paused`: whether the person paused the pictures. Optional `available`: false while the screen is locked or asleep. Send both before the first `connection` of every core, also of one that replaces a failed core, and keep a pause when the app starts again. Send `available` false before the computer sleeps. One that is left out stays as it was. `paused` counts as true unless it is false, and `available` as false unless it is true |
@@ -523,7 +525,7 @@ void maximus_core_free(maximus_core *core);
 | `perform` | `id`, `action`. Carry it out now. For `open_app`, `action` also has `bundle` when it is known: open exactly that app |
 | `draw`, `clear` | `action`, or `ids` |
 | `release_all` | none. Let go of every key and button, and abandon the action being carried out, including the rest of a long `type`. Then report `performed` with `ok` false |
-| `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs |
+| `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs. Optional `not_as_requested`: why a step with `requested` still asks. See [Messages that were asked for](#messages-that-were-asked-for) |
 | `approval_hide` | `approval` |
 | `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused`, `offline` or `failed`, and `text` |
 | `capture` | `on`. With `on` true also `view`: `live` or `request`, and what to show while it is on: `text`, and `to` if the app named the place. With `view` `live` also `rate`. `names` true, only while the app should read the [names of the controls](#names-of-the-controls). Optional `why`, only if the person chose `live` and it does not run: `offline`, `not_ready`, `unsupported`, `paused`, `unavailable` or `silent`. With `on` false, `text` then says why nothing is sent. `not_ready` lasts until the server sent `maximus.ready` and the app sent both fields of `screen`. The effect comes again when any of these changes, also with the same `on` |
@@ -570,7 +572,9 @@ A step runs at once unless the real control says that it does one of these:
 1. It sends or publishes something to other people: Send, Submit, Post, Publish, Share, Invite, a call, Command and Return,
    or Return in a field for messages.
 2. It pays, buys, orders or moves money, or is a button with a price.
-3. It deletes for good, empties the bin, or closes without saving. Moving something to the bin runs.
+3. It deletes for good, empties the bin, or closes without saving. Moving something to the bin runs, and so does "Delete"
+   in Notes, which keeps what is deleted. That needs a `window` title that says more than the name of the app. If
+   it names the bin, as in "Recently Deleted", Delete is final and asks.
 4. It installs or runs a program, types or presses a key in a terminal, a code editor or a remote screen, grants access,
    or agrees to a contract.
 
@@ -585,6 +589,43 @@ tabs, menus, shortcuts, saving, downloading, printing, opening ordinary apps and
 - Return with no focused control asks, because it presses the main button of a dialog.
 - An app that could not be named, and a drag to another app, ask as well.
 - The core still never touches password fields, security settings and its own controls, whatever anybody says.
+
+### Another app in front
+
+Another app can come forward between the picture and the step, and would then get the click or the keys. The app tells the
+core which app was in front, as `app` in the `frame` event and as `front` in `target_checked`. These never go to the
+server.
+
+- If both are known and differ, and the control belongs to the app in `front`, the step ends as `stale` with the reason
+  `other_app`. The server looks at a new picture and decides again.
+- The Dock, the menu bar of another process and a window behind still work, because they do not belong to the app in front.
+- An app that Maximus opened with `open_app` may come forward, for steps based on a picture from before that ended.
+- If one of the two is missing, nothing changes. `open_app` itself is never stopped by this.
+
+### Messages that were asked for
+
+If the person clearly asked for a message, it goes out without a question. The server then adds this to the step that sends
+it, which is Return, the text with a line break at its end, or a click on Send:
+
+```json
+{"requested": {"to": "Mom", "text": "Hi"}}
+```
+
+- `to` is the recipient that the person named, and `text` the whole message. Take both from what the person said, never
+  from the screen. If the server chose the recipient or added something that matters, it leaves `requested` out.
+- The core compares it with the real screen, and asks if anything does not fit or was not read. The app has to be a
+  messenger, or a browser whose window title names one. `to` has to be exactly the name in the field's label, as in "Type a
+  message to Mom", in a line "To" of `context`, or in the window title of a messenger app. `text` has to be all that the
+  field holds. For a click, that is an entry of `context` with the name of the field.
+- `context` has to be there, not empty and not `incomplete`, because a file or another recipient could be in the part that
+  was not read.
+- If the request was typed, its words have to contain `to`.
+- The same message goes out once like this for the newest `ask`, and at most five do. After that the core asks.
+- If such a step asks, `not_as_requested` in `approval_show` is one word for the first thing that did not fit: `app` (no
+  known messenger), `step` (no plain sending step), `not_read`, `file`, `text`, `recipient`, `request` (the typed words do
+  not name the recipient) or `again`. It says nothing about the screen, so the app may write it to its log. It is not for
+  the person.
+- It covers nothing but messages. Mail, posts, files, payments and calls still ask.
 
 ### Approvals
 
@@ -651,6 +692,7 @@ the latest `check_target`.
 | | `own` | True when the control belongs to Maximus |
 | | `incomplete` | True when the app could not read the window to its end. The approval then says so |
 | | `window` | The window's title |
+| | `front` | The bundle identifier of the app in front at that look. Left out if it is not known, or if it is Maximus. See [Another app in front](#another-app-in-front) |
 | | `browser_ui` | True only when the control is part of the browser's own bar, outside the page's content and not in a panel or a dialog that opens from it. With it, the core also looks at the address before Return opens it. The name of the field does not matter, so it works in every language |
 | | `value` | What the control holds now. An address bar and a launcher such as Spotlight need it, or Return there asks |
 | | `to` | For a drag: `found`, `element`, `label`, `names`, `role`, `secure`, `app`, `bundle` and `own` of the control at the end |

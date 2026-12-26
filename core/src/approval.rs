@@ -127,10 +127,14 @@ impl Approval {
         }
     }
 
-    pub(crate) fn show(&self, action: &Action, seen: &Observed, may_repeat: bool) -> Value {
-        json!({
+    pub(crate) fn show(&self, action: &Action, seen: &Observed, may_repeat: bool, why: Option<&str>) -> Value {
+        let mut effect = json!({
             "effect": "approval_show", "approval": self.name, "digest": self.digest, "summary": self.summary,
             "details": details(action, seen, may_repeat),
-        })
+        });
+        if let (Some(why), Some(fields)) = (why, effect.as_object_mut()) {
+            fields.insert("not_as_requested".to_owned(), json!(why));
+        }
+        effect
     }
 }

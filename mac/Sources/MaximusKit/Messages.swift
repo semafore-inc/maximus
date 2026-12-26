@@ -130,6 +130,8 @@ public struct Action: Sendable, Hashable, Identifiable {
 public struct Place: Sendable, Hashable {
     public var found: Bool
     public var label = ""
+    /// Its other names, such as a placeholder or a help text. Never what it holds.
+    public var names: [String] = []
     /// Plain lower-case words, such as `button` or `text field`.
     public var role = ""
     /// Whether it hides what is typed. Nothing when the app did not say, which the core treats as a yes.
@@ -140,11 +142,12 @@ public struct Place: Sendable, Hashable {
     public var own = false
 
     public init(
-        found: Bool, label: String = "", role: String = "", secure: Bool? = false, app: String = "",
+        found: Bool, label: String = "", names: [String] = [], role: String = "", secure: Bool? = false, app: String = "",
         bundle: String? = nil, own: Bool = false
     ) {
         self.found = found
         self.label = label
+        self.names = names
         self.role = role
         self.secure = secure
         self.app = app
@@ -159,6 +162,7 @@ public struct Place: Sendable, Hashable {
         [
             "found": .bool(found), "label": .string(label), "role": .string(role), "secure": secure.map(JSONValue.bool),
             "app": .string(app), "bundle": bundle.map(JSONValue.string), "own": own ? true : nil,
+            "names": names.isEmpty ? nil : .array(names.map(JSONValue.string)),
         ]
     }
 }

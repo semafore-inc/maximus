@@ -52,6 +52,8 @@ pub struct Observed {
     pub too_much_context: bool,
     /// The app could not read the window to its end.
     pub incomplete: bool,
+    /// The bundle identifier of the app in front. `None` if that is not known, or if it is Maximus.
+    pub front: Option<String>,
 }
 
 const MAX_ELEMENT: usize = 64;
@@ -138,10 +140,18 @@ impl Observed {
             context,
             raw_context: event.get("context").cloned().unwrap_or_default(),
             incomplete: may_be_true(event, "incomplete"),
+            front: string(event, "front").filter(|b| !b.is_empty()),
         }
     }
 
-    /// Everything an approval depends on. If any of it changes, the approval no longer fits.
+    /// The control belongs to the app in front, and that is not the one that was in front in the picture.
+    pub(crate) fn is_in_another_app_than(&self, pictured: &str) -> bool {
+        let is_front = |bundle: &str| self.front.as_deref().is_some_and(|front| front.eq_ignore_ascii_case(bundle));
+        self.front.is_some() && !is_front(pictured) && self.at.bundle.as_deref().is_some_and(is_front)
+    }
+
+    /// Everything an approval depends on. If any of it changes, the approval no longer fits. The app in front is left out,
+    /// because a click on the approval may change it.
     pub(crate) fn to_json(&self) -> Value {
         json!({
             "at": self.at.to_json(),

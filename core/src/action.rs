@@ -4,6 +4,7 @@ use serde_json::{Map, Value, json};
 
 use crate::apps;
 use crate::keys::Chord;
+use crate::requested::Requested;
 use crate::text;
 
 const MAX_ID: usize = 128;
@@ -113,6 +114,8 @@ pub struct Action {
     pub from_partial: bool,
     /// The server says this part of the request is clear, although the person is still speaking.
     pub clause_clear: bool,
+    /// The message that the person asked for, if this step sends it.
+    pub requested: Option<Requested>,
     /// What it does.
     pub kind: Kind,
 }
@@ -258,6 +261,7 @@ impl Action {
             // Anything but a clear "no" counts as unfinished speech.
             from_partial: fields.get("from_partial").is_some_and(|v| v != &Value::Bool(false)),
             clause_clear: fields.get("clause_clear") == Some(&Value::Bool(true)),
+            requested: Requested::parse(fields.get("requested")),
             kind: kind(kind_name, fields).map_err(bad)?,
             id,
         })
