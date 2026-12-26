@@ -86,6 +86,8 @@ public struct LiveWish: Sendable {
     @ObservationIgnored public let account: Account?
     /// The person's own app at Semafore, for them alone. Nothing if this build cannot connect to it.
     @ObservationIgnored public let ownApp: OwnApp?
+    /// What the person asked to have remembered for good. Nothing if this build cannot.
+    @ObservationIgnored public let memory: Memory?
     /// What speech needs on this Mac, for setup and Settings together. Nothing if this build cannot load it.
     @ObservationIgnored public let hearing: (any HearingFilesLoading)?
     @ObservationIgnored private let whatIsHeardHere: () -> HeardHere
@@ -107,7 +109,8 @@ public struct LiveWish: Sendable {
     public init(
         store: any SettingsStoring, permissions: any PermissionAsking, clock: any SessionClock, canConnect: Bool = false,
         tokens: any TokenStoring = MemoryTokens(), account: Account? = nil, ownApp: OwnApp? = nil,
-        hearing: (any HearingFilesLoading)? = nil, heardHere: @escaping () -> HeardHere = { .answers }, isAway: Bool = false, waitsForBar: Bool = true,
+        hearing: (any HearingFilesLoading)? = nil, heardHere: @escaping () -> HeardHere = { .answers }, memory: Memory? = nil, isAway: Bool = false,
+        waitsForBar: Bool = true,
         makeLive: @escaping (LiveWish) -> LiveComputer
     ) {
         let settings = store.load()
@@ -123,6 +126,7 @@ public struct LiveWish: Sendable {
         self.account = account
         self.ownApp = ownApp
         self.hearing = hearing
+        self.memory = memory
         whatIsHeardHere = heardHere
         self.makeLive = makeLive
         self.settings = settings
@@ -374,6 +378,7 @@ public struct LiveWish: Sendable {
         session.pauseScreen(settings.screenPaused)
         session.screen(isAway: isAway, why: awayWhy)
         session.sendingIsShown(isBarShown)
+        if let memory { session.use(memory) }
         allowed = Set(Permission.allCases.filter { permissions.state($0) == .allowed })
         live.start()
         listen()

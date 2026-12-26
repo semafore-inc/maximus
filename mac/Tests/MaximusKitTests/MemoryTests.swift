@@ -5,7 +5,7 @@ import Testing
 private let mom = "Mom is Mama in WhatsApp"
 
 /// Stands for the file, and can refuse.
-private final class FakeFile: MemoryFiling, @unchecked Sendable {
+final class FakeFile: MemoryFiling, @unchecked Sendable {
     var data: Data?
     var isBroken = false
     init(_ text: String? = nil) { data = text.map { Data($0.utf8) } }

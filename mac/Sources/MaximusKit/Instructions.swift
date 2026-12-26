@@ -17,7 +17,7 @@ public enum Instructions {
         guard excess == 0 else {
             return "This is \(excess) \(excess == 1 ? "character" : "characters") too long. Until it is shorter, Maximus uses none of it."
         }
-        return "With a server, Maximus follows them in every request, also after “Forget everything”. They are sent there, so write no "
+        return "With a server, Maximus follows them in every request, also after “Forget this conversation”. They are sent there, so write no "
             + "passwords here. Maximus still asks you before it does something serious."
     }
 

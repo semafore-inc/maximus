@@ -1,6 +1,13 @@
 import Foundation
 import Observation
 
+/// A line that was just saved, until the person takes it back or puts it away.
+public struct Remembered: Sendable, Equatable {
+    public let id: String
+    public let line: String
+    public var words: String { "Remembered: \(line)" }
+}
+
 /// Where the lines are written. Tests hand in one that fails.
 public protocol MemoryFiling: Sendable {
     /// Nothing if there is no file yet.
@@ -40,6 +47,9 @@ public protocol MemoryFiling: Sendable {
 
     /// For the core. Nothing while it is off.
     public var facts: JSONValue { isOn ? .array(lines.map(JSONValue.string)) : .null }
+
+    /// Another core gives its names anew.
+    func forgetNames() { named = [:] }
 
     /// Whether the line is in the file now.
     public func add(_ line: String, as name: String) -> Bool {
