@@ -14,7 +14,6 @@ from dataclasses import replace
 from . import messages as m
 from .changes import has_changed, moved_by_itself
 from .checker import GOAL, UNSURE, Verdict
-from .hearing import ends_with_correction
 from .models import ModelError
 from .prompt import quoted
 from .runtime import Publish
@@ -431,11 +430,9 @@ class Prover(State):
         self._end_task("done")
 
     def _came_too_late(self) -> str:
-        """What had been done when the person said "no, wait", if that was their last word."""
-        said = [self._transcript.text(name) for name in self.task.utterances] if self.task is not None else []
-        ran = [s for s in self._mine() if s.status == "done" and not s.action.draws]
-        too_late = bool(ran and said) and ends_with_correction(said[-1])
-        return f"I had already {told(ran[-1].action)}." if too_late else ""
+        """What the device had done all the same, though it was taken back. Its result says so."""
+        ran = [s for s in self._mine() if s.id in self._recalled and s.status == "done"]
+        return f"I had already {told(ran[-1].action)}." if ran else ""
 
     def _give_up(self, text: str, publish: Publish, *, about_step: bool = True, rule: str = "other") -> None:
         """Fails, unless the person has just said something that the model has not read yet.

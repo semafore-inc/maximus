@@ -6,9 +6,8 @@ import re
 import pytest
 from stage import m, play
 
-from maximus_server.hearing import ends_with_correction
-
 ROW = 'click 300 300 button "Add row"'
+TEXT = 'type field "Message" "a long text"'
 WAITS = 0.4  #: How long the device holds an edit while somebody speaks.
 
 
@@ -16,6 +15,10 @@ def heard(call):
     return " ".join(
         p for one in call.messages for p in one.parts if isinstance(p, str) and p.startswith("heard")
     )
+
+
+def wrote(call):
+    return "\n".join(one.text for one in call.messages if one.role == "assistant")
 
 
 async def device(s, ran, over, typing):
@@ -99,19 +102,16 @@ def test_a_step_that_is_still_wanted_runs_after_the_model_has_read_the_words():
     )
 
 
-def types(call):
-    words = heard(call)
-    return 'type field "Message" "a long text"' if "hello" in words and "type " not in words else "wait"
+def writes_once(call):
+    return "wait" if "type field" in wrote(call) or "hello" not in heard(call) else TEXT
 
 
-@pytest.mark.parametrize(("then", "whole"), [("but do not", True), ("no wait", False), ("wait", False)])
-def test_a_text_under_way_is_broken_off_by_a_wait_and_not_by_every_careful_word(then, whole):
-    def answer(call):
-        wrote = any("type field" in one.text for one in call.messages if one.role == "assistant")
-        return "wait" if wrote or "hello" not in heard(call) else 'type field "Message" "a long text"'
-
-    ran, _ = speak(f"write hello to her please my dear friend {then}", answer, per_word=0.3)
-    assert ran == [("type", whole)]
+@pytest.mark.parametrize("then", ["but do not", "no wait", "wait", "I really am sorry", "actually no"])
+def test_a_text_that_is_being_typed_is_never_broken_off(then):
+    """The rules may be wrong about a word. Half a text would be worse than a whole one."""
+    ran, s = speak(f"write hello to her please my dear friend {then}", writes_once, per_word=0.3, typing=2.0)
+    assert ran == [("type", True)]
+    assert "taken_back_at_once" not in s.session.counters
 
 
 @pytest.mark.parametrize(
@@ -126,46 +126,84 @@ def test_harmless_words_take_nothing_back(more):
     assert "taken_back_at_once" not in s.session.counters
 
 
-@pytest.mark.parametrize("text", ["add a row no", "no wait", "add a row, wait", "no make it two, sorry"])
-def test_a_correction_that_asks_for_nothing_else(text):
-    assert ends_with_correction(text)
+@pytest.mark.parametrize(
+    "order",
+    ["reply to Sam that the answer is no", "add a bus stop", "tell them to wait", "add one row no wait"],
+)
+@pytest.mark.parametrize("gap", [0.15, 1])
+def test_no_word_alone_says_that_a_step_came_too_late(order, gap):
+    async def scene(s):
+        *_, last = order.split()
+        await s.say(order.removesuffix(f" {last}"), final=False, gap=gap)
+        await s.say(order)
+
+    s = play(scene, then=lambda call: "done" if ROW in wrote(call) else ROW, seconds=3)
+    assert [a["kind"] for a in s.actions] == ["click"]
+    assert not any("already" in text for text in s.said)
+
+
+def takes_back(status, answer):
+    """A step from unfinished speech is taken back 0.2 s later. The device answers with ``status``."""
+
+    async def scene(s):
+        s.obey = s.drops = False
+        await s.say("add one row to the table", final=False, gap=0.25)
+        assert len(s.actions) == 1
+        await s.say("add one row to the table no wait", final=False, gap=0.05)
+        assert s.of(m.TASK)[-1]["rev"] == 2
+        await asyncio.sleep(0.1)
+        s.finish(s.actions[0]["id"], status)
+        s.obey = True
+        await asyncio.sleep(1)
+        await s.say("add one row to the table no wait")
+
+    return play(scene, then=answer, first=0.05, seconds=3)
+
+
+def told(s):
+    return [s.heard_by_model(n) for n in range(len(s.model.asked))]
+
+
+def test_a_step_that_ran_all_the_same_is_not_called_unsent():
+    """Otherwise the model clicks once more, and there are two rows."""
+
+    def answer(call):
+        text = "\n".join(one.text for one in call.messages[1:] if one.role != "assistant")
+        return ROW if "table" in heard(call) and (ROW not in wrote(call) or "not sent" in text) else "wait"
+
+    s = takes_back("done", answer)
+    assert len(s.actions) == 1
+    assert any("It may have run, so look first" in text for text in told(s))
+    assert not any("not sent" in text for text in told(s))
+
+
+def test_a_step_that_did_not_run_is_called_so_because_the_device_says_it():
+    s = takes_back("cancelled", lambda call: "wait" if ROW in wrote(call) else ROW)
+    assert any('not sent, because more was said: click "Add row"' in text for text in told(s))
 
 
 @pytest.mark.parametrize(
-    "text", ["", "add a row", "no rush", "no make it two", "a table with no", "say yes no"]
+    ("status", "said"), [("done", ['I had already clicked "Add row".']), ("cancelled", [])]
 )
-def test_other_ends(text):
-    assert not ends_with_correction(text)
-
-
-@pytest.mark.parametrize("own_sentence", [True, False])
-@pytest.mark.parametrize("tail", ["no wait", "wait", "actually no"])
-def test_a_wait_that_comes_too_late_is_answered(tail, own_sentence):
-    """The model may end without a word. The person has to hear that the step had run."""
-
-    async def scene(s):
-        # In a sentence of its own it has to come before the request is over.
-        await s.say("add one row to the table", final=own_sentence, gap=0.15 if own_sentence else 1)
-        if own_sentence:
-            await s.say(tail, utterance="u2")
-        else:
-            await s.say(f"add one row to the table {tail}")
-
+def test_the_person_hears_that_it_ran_only_if_it_did(status, said):
     def answer(call):
-        wrote = any(ROW in one.text for one in call.messages if one.role == "assistant")
-        return "done" if wrote else ROW if "table" in heard(call) else "wait"
+        return "done" if "finished" in heard(call) else "wait" if ROW in wrote(call) else ROW
 
-    s = play(scene, then=answer, seconds=2)
-    assert s.said == ['I had already clicked "Add row".']
+    assert takes_back(status, answer).said == said
 
 
-def test_other_words_after_the_no_need_no_such_answer():
+def test_steps_that_wait_in_the_server_are_not_lost_without_a_word():
+    """The model wrote them, so it believes that they are on their way."""
+
     async def scene(s):
-        await s.say("add one row to the table", gap=1)
-        await s.say("no rush", utterance="u2")
+        s.obey = s.drops = False
+        await s.say("add one row to the table", final=False, gap=0.25)
+        assert s.session._gate.queue
+        await s.say("add one row to the table no wait", final=False, gap=0.3)
 
-    s = play(scene, [ROW], then="done", seconds=2)
-    assert s.said == []
+    lines = f'{ROW}\nclick 500 900 button "Send"'
+    s = play(scene, then=lambda call: "wait" if ROW in wrote(call) else lines, first=0.05, seconds=2)
+    assert any('not sent, because more was said: click "Send"' in text for text in told(s))
 
 
 @pytest.mark.parametrize("words", ["wait", "no wait", "no make it short"])
@@ -202,16 +240,3 @@ def test_a_no_about_something_else_leaves_the_step_wanted():
 
     ran, _ = speak("make it blue but don't delete the chart", answer)
     assert ran == [("click", True)]
-
-
-def test_a_text_that_was_broken_off_is_not_called_unsent():
-    """Half of it is there. If the model took it for unsent, it would write all of it again."""
-
-    def answer(call):
-        wrote = any("type field" in one.text for one in call.messages if one.role == "assistant")
-        return "wait" if wrote or "hello" not in heard(call) else 'type field "Message" "a long text"'
-
-    _, s = speak("write hello to her please my dear friend wait", answer, per_word=0.3)
-    told = [s.heard_by_model(n) for n in range(len(s.model.asked))]
-    assert any("broken off, because more was said: type" in text for text in told)
-    assert not any("not sent" in text for text in told)
