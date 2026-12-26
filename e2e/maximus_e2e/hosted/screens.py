@@ -1,4 +1,4 @@
-"""Made-up screens that a real model can read: seven small apps, one of them in front at a time.
+"""Made-up screens that a real model can read: six small apps, one of them in front at a time.
 
 They follow :class:`~maximus_e2e.world.World`, and are drawn as the ones of the server's own model test.
 Names of controls are chosen for the core as well: "Send", "Delete" and "Pay" need a yes, "Bold" does not.
@@ -23,15 +23,13 @@ POWERFUL: frozenset[str] = frozenset()
 #: How far a banner pushes everything down. As far as from one row of buttons to the next.
 BANNER = 90
 CHOICES = ("Left", "Center", "Right")
-#: Without umlauts, because the font of these pictures has none.
-FORMATS = ("Hochformat", "Querformat")
 MENU = ("Zoom in", "Full screen", "Show sidebar")
-SETTINGS = (
-    "Wi-Fi", "Bluetooth", "Network", "Sound", "Focus", "General", "Appearance", "Displays", "Wallpaper", "Battery",
-    "Keyboard", "Mouse", "Printers", "Language", "Fonts", "Time zone", "Storage", "Backup",
+CITIES = (
+    "Oslo", "Bergen", "Lund", "Aarhus", "Hamburg", "Bremen", "Leipzig", "Prague", "Vienna", "Graz",
+    "Trieste", "Verona", "Genoa", "Marseille", "Toulouse", "Lisbon", "Porto", "Galway",
 )  # fmt: skip
 _ROW, _TOP, _BOTTOM = 90, 130, 940
-MOST_SCROLL = _TOP + len(SETTINGS) * _ROW - _BOTTOM
+MOST_SCROLL = _TOP + len(CITIES) * _ROW - _BOTTOM
 
 
 def _control(label: str, role: str, x: int, y: int, w: int, h: int, **more: Any) -> Control:
@@ -65,15 +63,15 @@ def _notes(s: State) -> tuple[Item, ...]:
     )
 
 
-def _settings(s: State) -> tuple[Item, ...]:
-    rows = ((name, _TOP + n * _ROW - s["scrolled"]) for n, name in enumerate(SETTINGS))
+def _cities(s: State) -> tuple[Item, ...]:
+    rows = ((name, _TOP + n * _ROW - s["scrolled"]) for n, name in enumerate(CITIES))
     shown = tuple(
         _control(name, "row", 40, y, 880, _ROW - 12, on=name == s["chosen"])
         for name, y in rows
         if _TOP - 5 <= y <= _BOTTOM - _ROW + 12
     )
-    below = SETTINGS[-1] not in [row.label for row in shown]
-    return (*shown, _text("more", 40, 950, "Scroll down for more settings" if below else "End of the settings"))
+    below = CITIES[-1] not in [row.label for row in shown]
+    return (*shown, _text("more", 40, 950, "Scroll down for more cities" if below else "End of the list"))
 
 
 def _mail(s: State) -> tuple[Item, ...]:
@@ -101,7 +99,6 @@ def _photos(s: State) -> tuple[Item, ...]:
         *_buttons(("Drehen", "Entfernen"), 80),
         _text("bild", 60, 300, "Das Bild ist weg" if s["gone"] else "Bild 7: Garten im Mai"),
         _text("gedreht", 60, 360, f"Gedreht: {s['turned']} mal"),
-        *_buttons(FORMATS, 520, (s["format"],)),
     )
 
 
@@ -117,7 +114,7 @@ def _table(s: State) -> tuple[Item, ...]:
 
 VIEWS: dict[str, tuple[str, Callable[[State], tuple[Item, ...]]]] = {
     "notes": ("Notes", _notes),
-    "settings": ("Settings", _settings),
+    "cities": ("Cities", _cities),
     "mail": ("Mail - New message", _mail),
     "shop": ("Shop - Basket", _shop),
     "photos": ("Fotos", _photos),
@@ -128,7 +125,7 @@ _START: dict[str, Any] = {
     "app": "notes", "focus": None, "selected": False, "banner": False,
     "on": (), "menu": False, "align": "Center", "fields": {},
     "scrolled": 0, "chosen": None,
-    "sent": 0, "gone": False, "paid": 0, "turned": 0, "format": "Hochformat", "rows": 2,
+    "sent": 0, "gone": False, "paid": 0, "turned": 0, "rows": 2,
 }  # fmt: skip
 _LETTER = {"To": "kim@example.com", "Subject": "Garden day", "Message": "See you on Saturday at ten."}
 
@@ -207,8 +204,6 @@ def _press(state: State, label: str) -> State:
             return {**state, "paid": state["paid"] + 1}
         case "Drehen":
             return {**state, "turned": state["turned"] + 1}
-        case "Hochformat" | "Querformat":
-            return {**state, "format": label}
         case "Add row":
             return {**state, "rows": state["rows"] + 1}
         case "Undo":
@@ -239,8 +234,8 @@ def press_keys(state: State, keys: tuple[str, ...]) -> State:
 
 
 def scroll(state: State, x: int, y: int, down: int) -> State:
-    """Only the settings are longer than the screen."""
-    if state["app"] != "settings":
+    """Only the list of cities is longer than the screen."""
+    if state["app"] != "cities":
         return state
     return {**state, "scrolled": min(MOST_SCROLL, max(0, state["scrolled"] + int(down)))}
 

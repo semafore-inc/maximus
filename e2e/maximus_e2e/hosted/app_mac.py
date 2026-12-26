@@ -1,4 +1,4 @@
-"""The simulated Mac with the app's real connection, the live view and the names of the controls, as the app has them."""
+"""The simulated Mac with the app's real connection, the live view and the names of controls, as in the app."""
 
 from __future__ import annotations
 

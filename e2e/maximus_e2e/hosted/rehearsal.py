@@ -32,14 +32,17 @@ for _folder in (SERVER / "deploy" / "src", SERVER / "deploy"):
 
 from maximus_hosting import heads  # noqa: E402
 from rehearsal.copies import Copies, Running  # noqa: E402
-from rehearsal.gateway import APP, KEYS, ORG, Gateway  # noqa: E402
+from rehearsal.gateway import APP, KEYS, ORG, Copy, Gateway  # noqa: E402
 
 #: Made up. The app takes only a key that looks like this.
 APP_KEY = "svc_made-up-for-the-rehearsal"
 
+#: How long it keeps a caller while the server starts, before it says so. The real platform does it for up to 50 s.
+HOLD_S = 6.0
+
 
 class SlowGateway(Gateway):
-    """Nothing runs until somebody asks. First every place is taken, then one is starting, and then it goes on as usual."""
+    """Nothing runs until somebody asks. First every place is taken, then one is starting, and then all is as usual."""
 
     def __init__(self, busy: float, starting: float) -> None:
         super().__init__()
@@ -55,8 +58,16 @@ class SlowGateway(Gateway):
         if left <= 0:
             await super()._session(head, reader, writer)
             return
-        self._grants.pop(head.bearer or "", 0)
         code = "capacity_busy" if now < self._asked + self._busy else "capacity_starting"
+        if (
+            code == "capacity_starting" and "capacity_starting" in self.refused
+        ):  # the platform keeps a caller for a while
+            await asyncio.sleep(min(left, HOLD_S))
+            if left <= HOLD_S:
+                await super()._session(head, reader, writer)
+                return
+            left -= HOLD_S
+        self._grants.pop(head.bearer or "", 0)
         self.refused.append(code)
         writer.write(_refusal(code, math.ceil(left)))
         await writer.drain()
@@ -65,7 +76,13 @@ class SlowGateway(Gateway):
 def _refusal(code: str, left: int) -> bytes:
     """The platform's answer without a place. It names the usual time of a start, or what is left of it."""
     again = min(5, left) if code == "capacity_starting" else 2
-    said = {"ok": False, "error": "no capacity", "code": code, "retry_after_seconds": again, "retry_after_ms": again * 1000}
+    said = {
+        "ok": False,
+        "error": "no capacity",
+        "code": code,
+        "retry_after_seconds": again,
+        "retry_after_ms": again * 1000,
+    }
     more = f"X-Semafore-Refusal: {code}\r\n"
     if code == "capacity_starting":
         said["ready_in_seconds"] = left
@@ -86,10 +103,25 @@ class Rehearsal:
     copy: Running
 
 
+def _models(folder: Path) -> Path:
+    """The folder with the file of the made-up hosted model, which nothing is special about."""
+    models = folder / "models"
+    models.mkdir()
+    live = {"tested_with": {"model": MODEL, "provider": PROVIDER, "thinking": "none"}}
+    (models / "rehearsal.json").write_text(json.dumps({"about": "A script.", "live": live}))
+    return models
+
+
 def _key_file(folder: Path) -> Path:
     """As the platform's own command prints it."""
     ends = (datetime.now(UTC) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    data: dict[str, Any] = {"id": "key_1", "app": APP, "scopes": ["sessions:mint"], "expires_at": ends, "token": APP_KEY}
+    data: dict[str, Any] = {
+        "id": "key_1",
+        "app": APP,
+        "scopes": ["sessions:mint"],
+        "expires_at": ends,
+        "token": APP_KEY,
+    }
     path = folder / "app-key.json"
     path.write_text(json.dumps({"ok": True, "data": data}))
     path.chmod(0o600)
@@ -115,7 +147,7 @@ async def rehearsal(*, habits: Habits, busy: float, starting: float) -> AsyncIte
                     MAXIMUS_MODEL_PROVIDER=PROVIDER,
                 )
                 await copy.ready()
-                gateway.copies.append(_copy(copy))
+                gateway.copies.append(Copy(copy.port, 1))
                 place = Place(gateway.url, ORG, APP, _key_file(Path(folder)), rehearsal=True)
                 yield Rehearsal(place, screen, service, gateway, copy)
         finally:

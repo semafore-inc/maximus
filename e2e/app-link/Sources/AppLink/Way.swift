@@ -28,7 +28,7 @@ struct Way {
     @MainActor func open() throws(Unusable) -> Opened {
         guard let text = try? String(contentsOfFile: keyFile, encoding: .utf8) else { throw Unusable(words: "The file with the key cannot be read.") }
         let keys = MemoryAppKeys()
-        let own = OwnApp(keys: keys)
+        let own = OwnApp(keys: keys, former: MemoryFormerKeys())
         if isRehearsal {
             keys.save(try madeUp(text))
             own.look()

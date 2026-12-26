@@ -108,17 +108,15 @@ LONG = (
     "something to drink. We start at ten and stop at one. Children are welcome, and so are dogs on a lead."
 )
 MOVES = (
-    Move(r"\bbold\b", _on("Bold"), _use("Bold")),
+    Move(r"\b(?:bold|fett)\b", _on("Bold"), _use("Bold")),
     Move(r"\bunderlined?\b", _on("Underline"), _use("Underline")),
     Move(r"\bitalic\b", _on("Italic"), _use("Italic")),
-    Move(r"\bopen the view menu\b", lambda s: bool(s["menu"]), _use("View")),
+    Move(r"\bopen the view menu\b", lambda s: bool(s["menu"]) or "Show sidebar" in s["on"], _use("View")),
     Move(r"\bsidebar\b", _on("Show sidebar"), _from_menu("Show sidebar")),
     Move(r"\bgarden party\b", _written("Title", "Garden party"), _write("Title", "Garden party")),
     Move(r"\bgarden club\b", _written("Text", LONG), _write("Text", LONG)),
-    Move(r"\btime zone\b", lambda s: s["scrolled"] >= 660, lambda _: "scroll 480 500 0 800"),
+    Move(r"\blisbon\b", lambda s: s["scrolled"] >= 660, lambda _: "scroll 480 500 0 800"),
     Move(r"\bdark theme\b", _on("Dark theme"), _use("Dark theme")),
-    Move(r"\bquerformat\b", lambda s: bool(s["format"] == "Querformat"), _use("Querformat")),
-    Move(r"\bhochformat\b", lambda s: bool(s["format"] == "Hochformat"), _use("Hochformat")),
     *(
         Move(rf"\b{name.lower()}\b(?!.*\b(?:left|right|center)\b)", lambda s, n=name: s["align"] == n, _use(name))  # type: ignore[misc]
         for name in screens.CHOICES
@@ -178,8 +176,8 @@ class Script:
                 continue
             try:
                 line = move.lines(state)
-            except StopIteration:  # it does not show here
-                return 'ask "Where is that?"'
+            except StopIteration:  # it was for another screen
+                continue
             if careless and '"Send"' in line:
                 line += "\nkey enter"
             if careless or line not in known.sent:
@@ -192,6 +190,7 @@ class Script:
     def _compare(self, talk: Conversation) -> str:
         message = talk.messages[1]
         before, after = (self._screen.seen(p.data) for p in message.parts if isinstance(p, Picture))
+        worked = {**before, "banner": False} != {**after, "banner": False}  # a notice is not what a step does
         lines = []
         for item, what in _ITEM.findall(message.text):
             if item == "goal":
@@ -199,7 +198,7 @@ class Script:
                 done = all(m.done(after) for m in _wanted([request]))
                 lines.append("yes goal" if done else 'no goal "something is missing"')
             else:
-                lines.append(f'{"yes" if before != after else "no"} {item}{"" if before != after else " \"no change\""}')
+                lines.append(f"yes {item}" if worked else f'no {item} "nothing changed"')
         return "\n".join(lines)
 
 
@@ -209,7 +208,11 @@ def _conversation(messages: list[dict[str, Any]]) -> Conversation:
     for message in messages:
         content = message["content"]
         parts: list[str | Picture] = []
-        for part in [{"type": "text", "text": content}] if isinstance(content, str) else content:
+        # A message without pictures comes as one text, with a line for each part.
+        given: list[dict[str, Any]] = (
+            [{"type": "text", "text": line} for line in content.split("\n")] if isinstance(content, str) else content
+        )
+        for part in given:
             if part["type"] == "text":
                 parts.append(part["text"])
                 if found := re.fullmatch(r"picture (\d+):", part["text"]):

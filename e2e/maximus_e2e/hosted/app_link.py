@@ -65,11 +65,11 @@ class AppLink:
     async def start(self) -> None:
         """Starts the program and waits until it has read the key."""
         program = Path(os.environ.get("MAXIMUS_APP_LINK", PROGRAM))
-        if not program.exists():
+        if not program.exists():  # noqa: ASYNC240 - before anything else runs
             raise Unusable(f"{program} is missing. Run e2e/build-app-link.sh first")
         place = self._place
         words = [place.address, place.organisation, place.app, str(place.key_file)]
-        self._process = subprocess.Popen(
+        self._process = subprocess.Popen(  # noqa: ASYNC220 - it only starts
             [str(program), *(["--rehearsal"] if place.rehearsal else []), *words],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         )  # fmt: skip
