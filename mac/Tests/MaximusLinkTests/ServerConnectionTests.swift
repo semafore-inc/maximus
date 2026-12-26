@@ -250,12 +250,25 @@ import Testing
         let line = Line(open: false)
         line.link.connect()
         line.wire.onEvent?(.starting)
-        #expect(line.states.last == .waiting(.starting(minutes: nil)) && line.wires.count == 1 && !line.wire.closed)
-        line.clock.advance(by: 45_000)
+        #expect(line.states.last == .waiting(.held) && line.wires.count == 1 && !line.wire.closed)
+        line.clock.advance(by: 95_000)
         line.wire.accept()
         #expect(line.states.last == .connected && line.wires.count == 1)
         line.clock.advance(by: 600_000)
         #expect(line.states.last == .connected, "the end of the patience means nothing any more")
+    }
+
+    /// The bar said "up to 2 minutes".
+    @Test func afterTwoMinutesTheBarPromisesNothingAnyMore() {
+        let line = Line(open: false)
+        line.link.connect()
+        line.wire.onEvent?(.starting)
+        line.clock.advance(by: 119_999)
+        #expect(line.states.last == .waiting(.held))
+        line.clock.advance(by: 1)
+        #expect(line.states.last == .waiting(.starting(minutes: nil)) && line.wires.count == 1 && !line.wire.closed)
+        line.wire.accept()
+        #expect(line.states.last == .connected)
     }
 
     @Test func aHeldCallKeepsTheTimeThatTheServerSaid() {
@@ -279,7 +292,8 @@ import Testing
             line.clock.advance(by: 1000)
         }
         line.wire.accept()
-        #expect(line.states.dropFirst().dropLast().allSatisfy { $0 == .waiting(.starting(minutes: nil)) } && line.states.last == .connected)
+        #expect(line.states.dropFirst().dropLast().allSatisfy { [.waiting(.held), .waiting(.starting(minutes: nil))].contains($0) })
+        #expect(line.states.last == .connected)
     }
 
     @Test(arguments: [ServerWait.starting(minutes: nil), .full, .busy]) func thePatienceEnds(_ why: ServerWait) {

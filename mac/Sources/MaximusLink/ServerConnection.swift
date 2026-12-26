@@ -206,10 +206,16 @@ import MaximusKit
         guard limits == nil else { return }
         isHeld = true
         // It may have said how long before.
-        var why = ServerWait.starting(minutes: nil)
+        var why = ServerWait.held
         if let pause, case .starting = pause.why { why = pause.why }
         guard isPatient(why) else { return loseHope(why) }
         onEvent?(.link(.waiting(why)))
+        guard why == .held else { return }
+        let mine = turn
+        clock.at(clock.nowMs + ServerWait.promisedMs) { [weak self] in
+            guard let self, turn == mine, limits == nil else { return }
+            onEvent?(.link(.waiting(.starting(minutes: nil))))
+        }
     }
 
     /// Whether to go on by itself. All waits in a row count as one, whatever they were for.

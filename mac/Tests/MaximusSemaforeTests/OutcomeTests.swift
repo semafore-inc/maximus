@@ -78,7 +78,8 @@ import os
         let place: ServerPlace
         let waits = OSAllocatedUnfairLock(initialState: 0)
         let obstacle: String? = nil
-        init(_ gateway: Gateway) throws { place = try ServerPlace("ws://127.0.0.1:\(gateway.port)/agent") }
+        init(port: Int) throws { place = try ServerPlace("ws://127.0.0.1:\(port)/agent") }
+        convenience init(_ gateway: Gateway) throws { try self.init(port: gateway.port) }
         func rested() {}
         func hadToWait() { waits.withLock { $0 += 1 } }
         func enter() async throws -> Entrance {
@@ -102,7 +103,7 @@ import os
     }
 
     @Test func thePlatformHasTimeToStart() {
-        #expect(SemaforeWire.Patience.platform.whole >= .seconds(55), "it holds a caller for 50 s")
+        #expect(SemaforeWire.Patience.platform.whole == .seconds(180), "a copy took 80 to 100 s to start")
         #expect(SemaforeWire.options(.platform).connectTimeout == SemaforeWire.Patience.platform.whole)
         #expect(SemaforeWire.options(.server).connectTimeout == .seconds(10))
     }
@@ -112,6 +113,20 @@ import os
     func aCallThatWasHeldIsNoFailure(_ answer: Gateway.Answer) async throws {
         let (heard, waits) = try await hear(answer, count: 2, Self.short)
         #expect(heard == [.starting, .waiting(.starting(minutes: nil), askAgain: 1)] && waits == 1)
+    }
+
+    /// The platform held the caller for more than a minute, which is a usual limit in many places, and then let it in.
+    @Test(.enabled(if: RealServer.python != nil, RealServer.missing), arguments: [1.0, 65])
+    func aCallThatWasHeldIsLetIn(after seconds: Double) async throws {
+        let server = try await RealServer(), relay = try await Relay(to: server.port, after: seconds)
+        let door = try OpenDoor(port: relay.port)
+        let wire = SemaforeWire(entry: door, patience: .init(whole: .seconds(180), quiet: .milliseconds(300)))
+        var heard: [WireEvent] = []
+        wire.onEvent = { heard.append($0) }
+        wire.open(picturesAfter: 0)
+        try await eventually(within: seconds + 60) { heard.contains { if case .opened = $0 { true } else { false } } }
+        #expect(heard.first == .starting && door.waits.withLock { $0 } == 0)
+        wire.close()
     }
 
     @Test func aGatewayThatFailsAtOnceIsAFailure() async throws {
@@ -157,7 +172,7 @@ import os
         link.onEvent = { if case .link(let state) = $0 { states.append(state) } }
         link.connect()
         try await eventually { gateway.calls == 3 }
-        #expect(states.first == .connecting && states.count > 1 && states.dropFirst().allSatisfy { $0 == .waiting(.starting(minutes: nil)) })
+        #expect(states.first == .connecting && states.count > 1 && states.dropFirst().allSatisfy { [.waiting(.held), .waiting(.starting(minutes: nil))].contains($0) })
         link.rest()
         try await eventually { gateway.open == 0 }
         try await Task.sleep(for: .seconds(2))

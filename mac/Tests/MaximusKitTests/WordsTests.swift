@@ -1,6 +1,7 @@
 import Foundation
-import MaximusKit
 import Testing
+
+@testable import MaximusKit
 
 struct WordsTests {
     private func words(_ state: BarState, mic: MicrophoneState = .off, transcript: String = "", text: String = "") -> BarWords {
@@ -41,6 +42,7 @@ struct WordsTests {
         let waits: [(ServerWait, String)] = [
             (.starting(minutes: nil), "Maximus is starting. This can take a while"), (.starting(minutes: 1), "Maximus is starting. About a minute left"),
             (.starting(minutes: 42), "Maximus is starting. About 42 minutes left"), (.full, "All places are taken. Maximus keeps trying"),
+            (.held, "Starting Maximus at Semafore. This can take up to 2 minutes"),
             (.busy, "The Maximus server has too much to do at the moment. Maximus keeps trying"),
             (.cannotStart, "The Maximus server cannot start. Please tell whoever runs it"),
         ]
@@ -49,6 +51,12 @@ struct WordsTests {
             #expect(bar(.waiting(wait)).buttons == [.stop, .settings] && bar(.waiting(wait)).icon == "hourglass")
         }
         #expect(bar(.moving) == bar(.resting) && bar(.moving).state == "Ready")
+    }
+
+    /// The shortest limit wins. A request has to live as long as one call may take, and the app has to wait longer than that.
+    @MainActor @Test func theLimitsOfAStartFitTogether() throws {
+        #expect(ServerWait.longestHoldMs <= Session.freshMs && ServerWait.promisedMs < ServerWait.longestHoldMs)
+        #expect(try #require(ServerWait.held.patienceMs) > ServerWait.longestHoldMs)
     }
 
     @Test func aLongHeadlineIsCut() {

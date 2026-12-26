@@ -3,6 +3,8 @@
 public enum ServerWait: Sendable, Equatable {
     /// It is starting, because somebody asked. Roughly how many minutes are left, if anybody can say.
     case starting(minutes: Int?)
+    /// Semafore has taken the call and holds it while a copy of the server starts. It is let in as soon as that is ready.
+    case held
     /// Every place is taken.
     case full
     /// It has too much to do at this moment.
@@ -26,6 +28,7 @@ public enum ServerWait: Sendable, Equatable {
         case .starting(nil): "Maximus is starting. This can take a while"
         case .starting(1): "Maximus is starting. About a minute left"
         case .starting(let minutes?): "Maximus is starting. About \(minutes) minutes left"
+        case .held: "Starting Maximus at Semafore. This can take up to 2 minutes"
         case .full: "All places are taken. Maximus keeps trying"
         case .busy: "The Maximus server has too much to do at the moment. Maximus keeps trying"
         case .cannotStart: "The Maximus server cannot start. Please tell whoever runs it"
@@ -35,7 +38,7 @@ public enum ServerWait: Sendable, Equatable {
     /// After ``patienceMs``, when only the person can go on.
     public var overWords: String {
         switch self {
-        case .starting: "Maximus did not start in time. Press Retry to go on waiting, or try again later."
+        case .starting, .held: "Maximus did not start in time. Press Retry to go on waiting, or try again later."
         case .full: "All places are still taken. Press Retry to go on waiting, or try again later."
         case .busy: "The Maximus server still has too much to do. Press Retry to go on waiting, or try again later."
         case .cannotStart, .madeRoom: words
@@ -43,7 +46,7 @@ public enum ServerWait: Sendable, Equatable {
     }
     public var state: String {
         switch self {
-        case .starting: "Starting"
+        case .starting, .held: "Starting"
         case .full, .busy: "Waiting"
         case .madeRoom: "Resting"
         case .cannotStart: "Not started"
@@ -57,11 +60,17 @@ public enum ServerWait: Sendable, Equatable {
         switch self {
         // Ten minutes are normal for a large model, if the server says so.
         case .starting(let minutes?): max(Self.usualPatienceMs, UInt64(minutes) * 120_000)
-        case .starting(nil), .full, .busy: Self.usualPatienceMs
+        case .starting(nil), .held, .full, .busy: Self.usualPatienceMs
         case .cannotStart, .madeRoom: nil
         }
     }
     static let usualPatienceMs: UInt64 = 240_000
+
+    /// How long one call is held at most. A copy took 80 to 100 s to start, so this is about twice as long. A request that was typed at the
+    /// beginning still counts then, see ``Session/freshMs``.
+    public static let longestHoldMs: UInt64 = 180_000
+    /// What ``words`` promise for ``held``. After that they would not be true any more.
+    public static let promisedMs: UInt64 = 120_000
 
     static let usualMs = 10_000
     static let roomMs: UInt64 = 300_000

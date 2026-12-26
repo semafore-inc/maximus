@@ -84,7 +84,7 @@ import SwiftUI
             ("connected", .connected, true), ("resting", .resting, false), ("connecting", .connecting, false),
             ("trying-again", .tryingAgain("The server does not answer"), false),
             ("refused", .refused("The token was not accepted."), false),
-            ("starting", .waiting(.starting(minutes: 12)), false), ("full", .waiting(.full), false), ("cannot-start", .waiting(.cannotStart), false),
+            ("starting", .waiting(.starting(minutes: 12)), false), ("held", .waiting(.held), false), ("full", .waiting(.full), false), ("cannot-start", .waiting(.cannotStart), false),
             ("made-room", .waiting(.madeRoom), false),
         ]
         let connections = links.map { name, state, isUp in

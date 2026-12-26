@@ -40,8 +40,12 @@ import os
         var quiet: Duration?
 
         static let server = Patience(whole: .seconds(10), quiet: nil)
-        /// The platform holds a caller for up to 50 s while a copy starts, and then says so.
-        static let platform = Patience(whole: .seconds(60), quiet: .seconds(4))
+        /// The platform holds a caller for as long as a copy starts, and lets it in as soon as that is ready. It has no limit of its own
+        /// for this: a caller was held for 95 s. So the shortest limit is the one here.
+        ///
+        /// The app does not tell the platform how long it waits (`sema_max_wait_ms`). A caller that does is also held when all places are
+        /// taken, and the person has to hear of that at once.
+        static let platform = Patience(whole: .milliseconds(ServerWait.longestHoldMs), quiet: .seconds(4))
     }
 
     public init(place: ServerPlace, token: ServerToken?) { (self.place, self.token, entry, patience) = (place, token, nil, .server) }
