@@ -14,9 +14,12 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from .asked_cases import STEPS, Asked
+from .asked_cases import STEPS as OPEN
+from .asked_cases import Asked
+from .asked_fresh import FRESH
 
 Core = Callable[[Mapping[str, Any], int], list[dict[str, Any]]]
+STEPS = (*OPEN, *FRESH)
 _ID = {"v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1}
 
 

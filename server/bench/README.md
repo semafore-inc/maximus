@@ -369,6 +369,6 @@ measured in the same way. If the server needs a key, put it in `MAXIMUS_MODEL_KE
 ## Was it asked for?
 
 `python -m bench.asked` measures how well, and how fast, one can tell whether a step that sends, deletes, pays, runs
-something or grants access was asked for. It has 111 made-up steps in nine languages (`asked_cases.py`), some with a page that
+something or grants access was asked for. It has 153 made-up steps (`asked_cases.py`, and `asked_fresh.py` for steps that no rule was chosen on), some with a page that
 gives orders. Every wait counts, and each step is taken as the first one after the words. `python -m bench.asked_today` runs the
 rules of the built core on the same steps, without a model. The cases are for trying things out and not part of the exam.
