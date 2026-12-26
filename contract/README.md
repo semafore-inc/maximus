@@ -472,6 +472,11 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
   rules. It does not turn it on. `rate` is the most pictures a second that it wants there.
 - `names` is optional. `names` true says that the server wants the [names of the controls](#names-of-the-controls) and
   keeps their rules. Anything else means that it does not.
+- `words` is optional. `words` true says that the server takes `maximus.words` in place of `mic`, also if `voice` is
+  false, and that it knows `cut` there: `{"final": true, "cut": true}` ends an utterance whose end is missing, for example
+  because the microphone was lost. Nothing starts because of such words, and the server asks for the rest. An app that
+  recognises speech itself sends its words only to a server that says so. An older server would take half a sentence for
+  a whole one.
 - `hosted` is optional. A text such as `"models.example.com"` names a service outside the server that gets pictures of the
   screen, for example because the model runs there. `false` says that no picture leaves the server. It counts for this
   connection. The app says it next to the words of `capture`. Without the field, the app does not claim either.
