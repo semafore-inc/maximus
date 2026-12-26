@@ -142,12 +142,11 @@ def test_what_the_model_calls_a_change_is_not_shown_as_the_persons_words():
 # ---- nothing hangs
 
 
-@pytest.mark.parametrize("answer", ["wait", ""])
-def test_a_finished_request_does_not_stay_open_without_an_answer(answer):
+def test_a_finished_request_does_not_stay_open_without_an_answer():
     async def scene(s):
         await s.say("the thing over there")
 
-    s = play(scene, then=answer, seconds=10)
+    s = play(scene, then="wait", seconds=10)
     assert closed(s) == [("failed", 1)]
     assert "did not understand" in s.said[-1]
 

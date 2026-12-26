@@ -32,6 +32,7 @@ class Device:
         self.events, self.pictures = [], 0
         self.epoch, self.sent, self.queued = 1, None, False
         self.ask = 0
+        self.later = None
         self.start = time.monotonic()
         self.reader = asyncio.create_task(self.read())
 
@@ -53,7 +54,14 @@ class Device:
         wait = 0 if self.sent is None else max(0, self.sent + 800 - self.now())
         if not self.queued:
             self.queued = True
-            asyncio.get_running_loop().call_later(wait / 1000, self.show_now)
+            self.later = asyncio.get_running_loop().call_later(wait / 1000, self.show_now)
+
+    def close(self):
+        """Ends the connection. A picture that is still to be sent would fail, and asyncio logs that."""
+        if self.later is not None:
+            self.later.cancel()
+        self.conn.close()
+        self.reader.cancel()
 
     def show_now(self):
         self.queued, self.sent = False, self.now()
@@ -102,8 +110,7 @@ async def device(url, *, greet=True, make=None, needs=(), **options):
     try:
         yield d
     finally:
-        conn.close()
-        d.reader.cancel()
+        d.close()
 
 
 def follow(talk):

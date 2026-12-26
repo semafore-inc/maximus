@@ -208,6 +208,8 @@ Messages between the server and the device follow the [contract](../contract/REA
   it. The gain has not been measured on a GPU yet.
 - **A question never holds more than 12 pictures.** Before that, a shorter conversation begins, with what was done so far
   and the newest picture.
+- **An empty answer is a fault, not "done" and not "wait".** The model is asked again, and after three faults in a row the
+  person is told.
 - **A model that hangs does not hold up the person.** If it has not answered at all for 2 seconds, new words end the wait,
   and it is asked again with them.
 

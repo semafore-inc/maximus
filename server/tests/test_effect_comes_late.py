@@ -19,7 +19,6 @@ MODELS = {
     "repeats": f'{SEND}\ndone "Sent."',
     "finishes": 'done "Sent."',
     "waits": "wait",
-    "is silent": "",
     "fails": 'fail "It did not work."',
 }
 
@@ -90,7 +89,7 @@ def test_the_same_step_does_not_go_out_again_before_its_time():
     assert all(at >= Options().proof - 0.01 for at in sent[1:])
 
 
-@pytest.mark.parametrize("model", ["finishes", "waits", "is silent"])
+@pytest.mark.parametrize("model", ["finishes", "waits"])
 @pytest.mark.parametrize("check", ["unsure", "silent"])
 def test_a_step_that_nobody_can_judge_is_not_called_failed(model, check):
     s = send(model, check, shows=None, seconds=60)

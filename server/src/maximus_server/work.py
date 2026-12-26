@@ -274,13 +274,14 @@ class Worker(Holder):
         self._ready, self._go_on = frozenset(), False
         self._asked_with = self.frames.seen
         self.counters["asked"] += 1
-        lines = LineAssembler()
+        lines, wrote = LineAssembler(), False
         try:
             async with aclosing(self._pieces()) as pieces:
                 async for piece in pieces:
                     if turn != self._turns:
                         return
                     current.silent = False
+                    wrote = wrote or (isinstance(piece, str) and not piece.isspace() and piece != "")
                     whole = (
                         lines.finish(complete=piece.complete) if isinstance(piece, End) else lines.feed(piece)
                     )
@@ -294,6 +295,8 @@ class Worker(Holder):
                             return
                     if current.ended:
                         break
+            if not wrote and not current.ended:
+                raise ModelError("the model answered with nothing")  # which is not the same as "wait"
         except ModelError as error:
             if turn == self._turns:
                 await self._model_failed(str(error), publish)
