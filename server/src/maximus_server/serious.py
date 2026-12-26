@@ -24,6 +24,7 @@ class Serious(Holder):
 
     _known_at: Mapping[str, frozenset[str]] = MappingProxyType({})  #: The sentences from before each step.
     _put: str = ""  #: What the person was asked last.
+    _about: tuple[str, str] = ("", "")  #: The step that the last such question was about, and the question.
     _judged: frozenset[tuple[str, str]] = frozenset()  #: What they said after a step, once it was understood.
 
     _followed: tuple[m.Action, ...] = ()  #: Those in a dialog that a step opened, see :meth:`_came_up`.
@@ -33,6 +34,7 @@ class Serious(Holder):
         self._followed = ()
         self._known_at = {}
         self._put = ""
+        self._about = ("", "")
         self._judged = frozenset()
 
     def _remember_words(self, step: str) -> None:
@@ -120,8 +122,25 @@ class Serious(Holder):
             self._asked_whether |= {last.id}
             self._remember_words(last.id)  # what was said before is no answer to this question
             seen = "" if last.verdict == "yes" else ", but I can't see that it worked"
-            self._pause(f"I {told(last.action)}{seen}. Shall I do it again?", self.runtime.publish)
+            question = f"I {told(last.action)}{seen}. Shall I do it again?"
+            self._pause(question, self.runtime.publish)
+            self._about = (last.id, question)
         return True
+
+    def _withdraw_question(self, step: Step) -> None:
+        """The lost result has come, and the step was not serious. So nobody has to decide.
+
+        Not if the person has answered, or is speaking: then their words count.
+        """
+        if step.serious is not False or self._about != (step.id, self._question) or self._open:
+            return
+        if self.task is None or self.task.state != "asking" or self._way_out.held:
+            return
+        self.counters["question_withdrawn"] += 1
+        self._asked_whether -= {step.id}
+        self._question, self._about = "", ("", "")
+        self._briefing.note(f"the question about {step.short} is withdrawn. Do it again if it is needed")
+        self._announce(state="working")
 
     async def _hear_if_again(self, raw: str, turn: Turn) -> None:
         """If this line would do a serious step once more: finds out whether the person has asked for that.

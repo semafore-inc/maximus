@@ -222,7 +222,8 @@ Messages between the server and the device follow the [contract](../contract/REA
   it, as in a dialog that asks once more. For that, the names of the controls have to be known, and all others have to
   be where they were. That happens once after a step, so a list that grows does not go on for ever. For an app that
   does not send `serious`, words such as "Send" on the control have to do. If a result got lost with the connection,
-  the step counts as serious.
+  the step counts as serious. If the result still comes and says that it was not, an open question goes away and the
+  work goes on.
 - **Any other step goes out as often as the task needs, if the one before had an effect.** Three buttons "Remove" are three
   steps, because they are in three places. "+" may be clicked ten times, each time as soon as the last one shows, and
   nobody is asked. What counts is the picture that the model saw when it wrote the step again. If the effect came later,
