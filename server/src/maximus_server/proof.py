@@ -12,6 +12,7 @@ import logging
 from dataclasses import replace
 
 from . import messages as m
+from .caution import ends_with_halt
 from .changes import has_changed, moved_by_itself
 from .checker import GOAL, UNSURE, Verdict
 from .models import ModelError
@@ -424,9 +425,16 @@ class Prover(State):
     def _complete(self, reply: m.Reply, publish: Publish) -> None:
         # Without a reply, what was said during the check would stay on the screen.
         silent = self._told_early and not reply.shown
-        self._say(m.Reply("Done.") if silent else reply, publish, last=True)
+        late = "" if reply.shown else self._came_too_late()
+        self._say(m.Reply(late or "Done.") if late or silent else reply, publish, last=True)
         self._announce(publish, state="done")
         self._end_task("done")
+
+    def _came_too_late(self) -> str:
+        """What had been done when the person said "no, wait", if that was their last word."""
+        said = [self._transcript.text(name) for name in self.task.utterances] if self.task is not None else []
+        ran = [s for s in self._mine() if s.status == "done" and not s.action.draws]
+        return f"I had already {told(ran[-1].action)}." if ran and said and ends_with_halt(said[-1]) else ""
 
     def _give_up(self, text: str, publish: Publish, *, about_step: bool = True, rule: str = "other") -> None:
         """Fails, unless the person has just said something that the model has not read yet.

@@ -64,7 +64,9 @@ class Worker(Tidier):
         self._last_end = "wait"
         self._replace_work("changed")
         if task.announced:
-            self._announce()
+            # With "listening", the device would drop nothing.
+            waits = task.state == "listening" and any(self._runs(s) for s in self._mine())
+            self._announce(state="working" if waits else None)
         self._maybe_check()  # a step may still wait for a look, and that check was cancelled just now
 
     @property

@@ -14,17 +14,21 @@ from types import MappingProxyType
 from . import messages as m
 from .announcer import short_title
 from .asking import adds_nothing, asks_for_something, only_warns, says_the_same
-from .hearing import Utterance, is_side_talk
+from .caution import halts_elsewhere, refuses
+from .hearing import Relation, Utterance, is_side_talk
 from .joining import Joined, Part
 from .noises import says_nothing_yet
 from .refusals import is_no, is_yes, named_verbs, negated_verbs
 from .results import Results
 from .rules import plain
+from .tasks import describe
 
 LOST = (
     "The end of an earlier sentence was lost, so all of it is left out here. Do nothing because of it. "
     "If the words after it make no sense alone, or only say no or wait, do nothing, or ask."
 )
+#: While somebody speaks, the device waits 0.4 s with an edit. The rest is for the way there and back.
+NOT_BEGUN = 0.6
 UNHEARD = "I did not hear all of that. Please say it again."
 #: All of a request is read again with every step and every change, on the event loop that everybody shares.
 #: This is more than 15 minutes of speech without a pause.
@@ -223,6 +227,27 @@ class Listener(Results):
             self._unlearn(update.utterance)  # other words came in its place
         if ours and self._began[0] == update.utterance:
             self._whole = self._began
+
+    def _take_back_at_once(self, relation: Relation, text: str, before: str) -> None:
+        """Takes back what the device has not begun, if the newest words may mean that it should not.
+
+        It holds an edit for a moment while somebody speaks. The end of the sentence would come too late.
+        """
+        task = self.task
+        if task is None or relation in (Relation.ASIDE, Relation.SAME):
+            return
+        out = [s for s in self._mine() if s.rev == task.rev and self._runs(s) and not s.action.draws]
+        if relation is not Relation.HOLD and not halts_elsewhere(text, before):
+            # A "not" may be about what comes next, so it does not break off a text that is typed.
+            out = [s for s in out if self._now() - s.sent < NOT_BEGUN] if refuses(text, before) else []
+        if out:
+            self.counters["taken_back_at_once"] += 1
+            names = ", ".join(describe(s.action) for s in out)
+            self._raise_rev(
+                "halted",
+                f"taken back, because of the newest words: {names}. Write it again only if that is still "
+                "wanted.",
+            )
 
     def _notice_silence(self, utterance: str) -> None:
         """An end may be missing that nobody has noticed yet."""

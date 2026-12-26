@@ -143,8 +143,9 @@ Messages between the server and the device follow the [contract](../contract/REA
 - **The device alone decides which step needs a yes.** It reads the real control, and its rules do not depend on the
   language. The server has no list of its own for that, and does not ask in its place.
 - **The work goes on while the person speaks.** More words alone stop nothing. Words that may limit or change the request,
-  such as "but not" or "wait", hold every step until the model has read them. That first look goes by a list of English
-  words. Once the person has finished, the model reads whatever is new before any other step goes out, in every language.
+  such as "but not" or "wait", hold every step until the model has read them. A step that the device still holds is taken
+  back at once. That first look goes by a list of English words, and of "no", "wait" and "not" in the most common other
+  languages. If the step had run already, the person hears that. Once the person has finished, the model reads whatever is new before any other step goes out, in every language.
   Only an "um" or a cough does not count.
 - **Text and keys are for the screen that the model saw.** They go to whatever has the focus. If the screen changed while
   the model was writing, they are held once, and the model gets the newest picture. A click with a label never waits for
