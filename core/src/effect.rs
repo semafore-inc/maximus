@@ -164,8 +164,13 @@ pub(crate) fn ask_about_a_line(approval: &str, digest: &str, line: &str) -> Valu
         "summary": "Remember this?", "details": [{"name": "Remember", "value": crate::text::visible(line)}]})
 }
 
-pub(crate) fn bar(state: BarState, text: &str) -> Value {
-    json!({"effect": "bar", "state": state.name(), "text": text})
+/// `may_undo`: the text is about a step that nobody asked for, and it may be possible to undo it.
+pub(crate) fn bar(state: BarState, text: &str, may_undo: bool) -> Value {
+    let mut effect = json!({"effect": "bar", "state": state.name(), "text": text});
+    if let Some(fields) = effect.as_object_mut().filter(|_| may_undo) {
+        fields.insert("undo".to_owned(), json!(true));
+    }
+    effect
 }
 
 /// The same effect turns the pictures on and says what to show while they are, so the app cannot do one without the

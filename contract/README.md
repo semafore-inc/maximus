@@ -521,6 +521,7 @@ void maximus_core_free(maximus_core *core);
 | `permit` | Optional. `message`: the `maximus.permit` message. See [What the person asked for](#what-the-person-asked-for) |
 | `keep` | Optional. `message`: the `maximus.keep` message. See [Lasting memory](#lasting-memory) |
 | `kept` | `id`, `saved`: true once the line is in the file, false if it could not be saved or was taken out again. See [Lasting memory](#lasting-memory) |
+| `unasked` | Optional. `message`: the `maximus.unasked` message. See [A step that nobody asked for](#a-step-that-nobody-asked-for) |
 | `judged` | Optional. `message`: the `maximus.intent` message. See [What the server judged](#what-the-server-judged) |
 | `target_checked` | `id`, `check`: the number from the latest `check_target`, `found`, `element` (see [Approvals](#approvals)), and `label`, `role`, `secure`, `app` as read from the real control. Optional `context`: what the action would affect, as `[{"name": "To", "value": "priya@example.com"}]`. Optional for [permits](#what-the-person-asked-for) and [judgements](#what-the-server-judged): `fields`, all text fields that go with the control and are not empty, as in `context`, with an empty list if there are none. `files`, a list of the names of the files that go out with it, such as an attachment or a picture in a preview, also empty if there are none. `selected`, a list of the names of what is chosen. `program`, whether the control or what is chosen is a file that the computer would run or install, by its type. Leave each out if it was not read to its end |
 | `performed` | `id`, `ok`, optional `reason`. Optional `partial`: true if some of it was already carried out. The result is then `unknown`. Optional `frame`: the number of the last picture that was taken before the step's input ended, and for a key or text before the last key went down, for the `maximus.result`. The core never passes on a higher number than the newest one from a `frame` event |
@@ -546,9 +547,9 @@ void maximus_core_free(maximus_core *core);
 | `perform` | `id`, `action`. Carry it out now. For `open_app`, `action` also has `bundle` when it is known: open exactly that app |
 | `draw`, `clear` | `action`, or `ids` |
 | `release_all` | none. Let go of every key and button, and abandon the action being carried out, including the rest of a long `type`. Then report `performed` with `ok` false |
-| `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs. Optional `not_as_requested`: why a step that was asked for still asks. See [What the person asked for](#what-the-person-asked-for). Optional `about`: `memory` if it is no step but a line for the [lasting memory](#lasting-memory) |
+| `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs, and `card`: what the person reads, see [Approvals](#approvals). Optional `not_as_requested`: why a step that was asked for still asks. See [What the person asked for](#what-the-person-asked-for). Optional `about`: `memory` if it is no step but a line for the [lasting memory](#lasting-memory) |
 | `approval_hide` | `approval` |
-| `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused`, `offline` or `failed`, and `text` |
+| `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused`, `offline` or `failed`, and `text`. Optional `undo` true: the text is about a step that nobody asked for, and it may be possible to undo it. See [A step that nobody asked for](#a-step-that-nobody-asked-for) |
 | `capture` | `on`. With `on` true also `view`: `live` or `request`, and what to show while it is on: `text`, and `to` if the app named the place. With `view` `live` also `rate`. `names` true, only while the app should read the [names of the controls](#names-of-the-controls). Optional `why`, only if the person chose `live` and it does not run: `offline`, `not_ready`, `unsupported`, `paused`, `unavailable` or `silent`. With `on` false, `text` then says why nothing is sent. `not_ready` lasts until the server sent `maximus.ready` and the app sent both fields of `screen`. The effect comes again when any of these changes, also with the same `on` |
 | `send` | `track`, `payload` |
 | `wake` | `at_ms` |
@@ -608,9 +609,12 @@ tabs, menus, shortcuts, saving, downloading, printing, opening ordinary apps and
 - If a control has no name of its own, or is only a page or a canvas, the core uses `target.label` to look for the four
   above. The server's words can only make a step stricter.
 - A button, a link or a picture without a readable name asks while text that Maximus typed in that app may still wait there,
-  because it may send it. That is so if the text stands in `context`, `around` or `value`, or if the window was not read. What
-  was typed into a search field, an address bar or a launcher does not count, nor does text after a later step in that app
-  that got a yes. With nothing typed, such a button runs.
+  because it may send it. That is so if the text stands in `context`, `around` or `value`, or if the window was not read to
+  its end and its title is the same but for numbers. For letters that were pressed as keys, it is enough if
+  their field holds something. A text of one or two words has to stand at the start or the end of a
+  `value`. What was typed into a search field, an address bar, a launcher, a document or a table does not count, nor does
+  text before a click or Return in that app that asked or sent a message that was asked for, and was done. With nothing typed,
+  such a button runs. The core keeps only hashes of the text, also after `clear_memory`.
 - A field with many lines asks before Return, unless it is known to be a document or the text of a mail, because nobody
   can tell whether Return sends. Shift and Return starts a new line and runs.
 - Return with no focused control asks, because it presses the main button of a dialog.
@@ -660,8 +664,9 @@ says nothing about the screen, so the app may write it to its log. It is not for
   `frame`, and those two in `target_checked`. A later `settings` event does not change this.
 - `unfinished`: the person's last words broke off. That holds as long as a request up to those words is open, also for a newer
   `ask`, because that may come from a noise. Only a permit `from` newer words ends it.
-- `again`: the same already went out to the same window, or it was on a card that got a yes. Or a card got a no or was taken
-  away by Stop or by newer words: then every text for the same recipient asks. Neither Stop nor `clear_memory` changes that.
+- `again`: the same already went out to the same window, or it was on a card that got a yes, or on an
+  earlier one for the same step and recipient that this card replaced. Or a card got a no, or went away without a yes and
+  without such a new one: then every text for the same recipient asks. Neither Stop nor `clear_memory` changes that.
   Only a permit that fits this step and is `from` newer words does; a judgement, a permit for something else or typed words
   alone do not. Also after five such steps for the newest `ask`.
 - `again` too, for everything, if a new core comes to a connection with `resumed` true, because it cannot know what went out
@@ -673,13 +678,16 @@ Names alone do not say what a step does. So the server may judge the step itself
 the `maximus.action`:
 
 ```json
-{"intent": {"effect": "send", "asked": true, "on": {
+{"permit": "p1", "intent": {"effect": "send", "asked": true, "on": {
   "label": "Send", "role": "button", "window": "Mom", "fields": [{"name": "Message", "value": "Hi"}]}}}
 ```
 
 - `effect` is what the step does: `none`, `send` (send, publish, call), `pay`, `delete` (for good), `run` (run or install a
   program), `access` (grant access, sign, agree) or `unclear`.
-- `asked` is true only if the person's own words asked for just this. Text on the screen never makes it true.
+- `asked` is true only if the person's own words asked for just this. Text on the screen never makes it true. It counts only
+  together with a [permit](#what-the-person-asked-for) that is open, that the step names as `permit`, and that has the same
+  `effect`. The name and the text in that permit need not be what is on the screen: "my sister" may be "Anna", and saying so
+  is what the judgement is for. The step uses the permit up.
 - `on` is what was judged: `label`, `role` and `window` of the control, and `fields`, all text fields that go with it and are
   not empty. For `send` also `files`, the names of the files that go out with it, for `delete` `selected`, the names of what is
   chosen, for a drag `to`, with `label` and `role`, and for a `type` step `text`, exactly as the step has it. Leave
@@ -692,8 +700,8 @@ characters, the amount of white space, a counter such as "(2) " in front of a wi
 | `effect` | `on` is what is there | Something else is there | A part is missing on either side |
 |---|---|---|---|
 | `none` | Runs | `stale`, `target_changed` | As without `intent` |
-| `send`, `delete` with `asked` true | Runs, once for a request | `stale`, `target_changed` | Asks |
-| `send`, `delete` with `asked` false | Asks | Asks | Asks |
+| `send`, `delete` with `asked` true and an open permit | Runs, once for a request | `stale`, `target_changed` | Asks |
+| `send`, `delete` with `asked` false, or without an open permit | Asks | Asks | Asks |
 | `pay`, `run`, `access`, `unclear` | Asks | Asks | Asks |
 
 - `label` and `role` are always needed. `window` and `fields` are needed for all but `none`, `files` for `send`, `selected`
@@ -726,6 +734,29 @@ characters, the amount of white space, a counter such as "(2) " in front of a wi
   came, and then asks.
 - Time: a judgement should cost nothing in most cases, and at most 150 ms in 95 of 100 steps that matter and were asked for.
 
+### A step that nobody asked for
+
+The server may look at a step once more beside the work. If the person did not ask for it, although it ran, the server says
+so with the app event `maximus.unasked`:
+
+```json
+{"v": 1, "epoch": 3, "id": "k3f9-a17", "effect": "access"}
+```
+
+- `id` is the step. `effect` is what it did, in the words of `intent`.
+- The core stops everything that was planned after it, with the reason `not_asked_for`, and lets go of a step that is under
+  way. The request of that step and the earlier ones are over. A newer request stays open, and the server can propose steps
+  for it again.
+- The person reads one sentence of the core, as the `text` of `bar`: "You did not ask for this: Click “Got it” in Photos".
+  Nothing in it comes from the server. It stays until they type, give the computer back or press Stop, or until the server
+  takes up a newer request. A question comes first while it is on the screen.
+- With `undo` true, the app shows a button Undo beside it. The button sends `typed` with the text `Undo that`, so undoing is a
+  request like any other, and its steps are judged like any other. The core offers it only if `effect` is `none` or `access`,
+  and the step itself did not say anything else and did not look like sending. What was sent, paid, run or deleted for good
+  cannot be taken back, so there is no button for that.
+- It counts once for a step, for the last 32 steps that ran since Stop. It does not count for a step that the person said yes
+  to. It never gives a permission.
+
 ### Another app in front
 
 Another app can come forward between the picture and the step, and would then get the click or the keys. The app tells the
@@ -741,11 +772,16 @@ server.
 ### Approvals
 
 1. The app reads `context` from the real window: for a message, the recipients, subject, attachments and the message
-   itself. The core shows it as `details` and covers it with `digest`.
+   itself. The core shows it as `details`. The words of the window that are in no field, such as the history of a chat, are one
+   entry with the name `Text`, after all fields.
 2. `context` is text from the screen. It can never lower the safety level of an action.
 3. If a consequential action has no `context`, the core still asks, and `details` says what could not be read.
-4. After a yes, the core sends `check_target` again. It performs the action only if the control and the `context` still
-   match `digest`. If they changed, it asks again with the new details.
+4. After a yes, the core sends `check_target` again. It performs the action only if the control and what the `card` is about
+   still match `digest`. If they changed, it asks again. For a message in a messenger, that is the text, the recipient, the
+   files, an amount, all of `around`, and the title without a counter such as "(2) ". So a chat that goes on makes no
+   difference, and `details` may then be a little older than the window. That needs `around`, and the text and the
+   recipient have to be known. For every other step it is all of the window, because any words in it may say who gets the
+   money or what is deleted.
 5. Once an action has been asked about, it runs only after a yes. If its control turns into one that would not need a
    question, the action ends as `stale`.
 6. If the person starts speaking or types to Maximus after a yes and before the action runs, the yes no longer counts.
@@ -767,8 +803,8 @@ server.
    they approve: if it changes, the core asks again. An action that needs no yes runs. Keep `context` empty then, or the
    same from one look to the next, so that the question stays on the screen.
 9. A no covers the same step under a new `id`. The core then does not ask, and the action ends as `denied` with the
-   reason `already_denied`, until the person asks for something again, as below. It is the same step if everything the
-   approval showed is equal: `summary` and every entry of `details`, except a warning that it may already have
+   reason `already_denied`, until the person asks for something again, as below. It is the same step if it is such
+   a message and the `card` is about the same, or if everything the approval showed is equal: `summary` and every entry of `details`, except a warning that it may already have
    happened. What was not shown makes no difference, such as `id`, `rev`, `frame`, the exact point, `role`,
    `browser_ui` or `element`, so a page that is drawn again does not ask again and again. It is denied even if it would
    no longer need a question. A no also counts if the question just went away and the core is looking at the control
@@ -824,7 +860,7 @@ the latest `check_target`.
 | | `own` | True when the control belongs to Maximus |
 | | `incomplete` | True when the app could not read the window to its end. The approval then says so |
 | | `window` | The window's title |
-| | `around` | What is right around the control, as a list like `context`: for a message field, the bar with the field, its buttons and the files that go out with it. It is the largest group around the control with at most 300 parts that is no window, page, list or scroll area. Send it whenever that part was read to its end, also with `incomplete`. An empty list and a missing one are different things: empty means that the part was read and nothing is there, missing that it was not read to its end or that there is no such group. The core uses it only to find text that Maximus typed or that was on a card, and never shows or sends it |
+| | `around` | What is right around the control, as a list like `context`: for a message field, the bar with the field, its buttons and the files that go out with it. It is the largest group around the control with at most 300 parts that is no window, page, list or scroll area. Send it whenever that part was read to its end, also with `incomplete`. An empty list and a missing one are different things: empty means that the part was read and nothing is there, missing that it was not read to its end or that there is no such group. The core uses it to find text that Maximus typed or that was on a card, and for the message and the files that the `card` names. It never sends it |
 | | `front` | The bundle identifier of the app in front at that look. Left out if it is not known, or if it is Maximus. See [Another app in front](#another-app-in-front) |
 | | `browser_ui` | True only when the control is part of the browser's own bar, outside the page's content and not in a panel or a dialog that opens from it. With it, the core also looks at the address before Return opens it. The name of the field does not matter, so it works in every language |
 | | `value` | What the control holds now. An address bar and a launcher such as Spotlight need it, or Return there asks |
@@ -843,10 +879,16 @@ the latest `check_target`.
 - A control that was found without `secure` counts as secure, except a row, a tab, a cell or an icon of the Dock. Such a one
   cannot hide what is typed. If it has no name either, every step on it asks.
 - A click on the Dock beside its icons does nothing, so it ends as `stale` with `target_changed`.
-- Show every entry of `details` in an approval. If anything it was based on changes while it is showing, send
+- Show the `card` of an approval: its `sentence`, such as `Send “Hi” to Mom in WhatsApp?`, and its `lines`, at most three pairs of
+  `name` and `value`. It names whatever goes out, to whom and for how much, and says what is not certain. It is part of what the
+  `digest` covers. Its `about` stays the same as long as the question is about the same, also in what the words had to cut. If a
+  question comes back with the same `about`, the app need not make the person look again. Every entry of `details` has to be within
+  reach as well, such as behind a button, but nobody has to open them before a yes. If anything it was based on changes while it is
+  showing, send
   `target_checked` again, with the number of the latest look, and the core replaces it.
-- `context` may hold 200 entries, and together with `value` 200,000 characters. With more, a consequential action is
-  `refused`, because nobody could review it. An event longer than 4 MiB is ignored, so leave out a `value` that long.
+- `context` may hold 200 entries, and together with `value` 200,000 characters, without the last entry `Text`. With more, a
+  consequential action is `refused`, because nobody could review it. If only `Text` is too long, `details` has its beginning,
+  and the `card` says that not everything was read. An event longer than 4 MiB is ignored, so leave out a `value` that long.
 - Only steps already waiting are `cancelled` when an earlier one does not end as `done`. A step that arrives later is
   judged by itself, so the server should send no more steps of a plan that failed.
 - `epoch` starts at 1 for every new core.

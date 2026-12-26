@@ -33,6 +33,21 @@
    }
   },
   {
+   "at": 0,
+   "in": {
+    "event": "permit",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "ask": 1,
+     "from": 1,
+     "id": "p1",
+     "effect": "send",
+     "to": "Mom"
+    }
+   }
+  },
+  {
    "at": 10,
    "in": {
     "event": "action",
@@ -67,7 +82,8 @@
        ],
        "files": []
       }
-     }
+     },
+     "permit": "p1"
     }
    },
    "expect": [
@@ -161,7 +177,8 @@
        ],
        "files": []
       }
-     }
+     },
+     "permit": "p1"
     }
    },
    "expect": [

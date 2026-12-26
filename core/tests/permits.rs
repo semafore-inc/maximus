@@ -38,7 +38,16 @@ fn outcome(effects: &[Value]) -> String {
     }
 }
 
+/// A step with the permit "" gets an open one of its own, whose name is nowhere on the screen.
 fn step(app: &mut App, id: &str, action: Value, seen: Value) -> String {
+    let own = format!("for {id}");
+    let action = if action["permit"] == "" {
+        let epoch = action["epoch"].as_u64().unwrap_or(1);
+        permit(app, &own, json!({"epoch":epoch,"to":format!("Somebody {id}"),"text":null}));
+        merged(action, &json!({ "permit": own }))
+    } else {
+        action
+    };
     app.act(id, action);
     outcome(&app.seen(id, "", seen))
 }
@@ -216,6 +225,35 @@ fn a_permit_that_does_not_fit_waits_for_the_judgement() {
     assert_eq!(outcome(&app.seen("a", "", elsewhere)), "run");
 }
 
+/// The server alone cannot say that something was asked for.
+#[test]
+fn a_judgement_needs_an_open_permit_for_the_same_effect() {
+    let button = json!({"label":"Senden","role":"button","value":null,"window":"Anna"});
+    let on = json!({"label":"Senden","role":"button","window":"Anna","files":[],"fields":[{"name":"Nachricht","value":"Hi"}]});
+    let judged = json!({"kind":"click","effect":null,"intent":{"effect":"send","asked":true,"on":on}});
+    // The names differ, so only the judgement can say that this is the one.
+    let sister = json!({"to":"my sister","text":null});
+    assert_eq!(once(sister.clone(), judged.clone(), button.clone()), "run");
+    for (given, action) in [
+        (json!({"effect":"delete","what":"my sister"}), json!({})),
+        (json!({"effect":"pay"}), json!({})),
+        (json!({"id":"p2"}), json!({})),
+        (sister.clone(), json!({"permit":null})),
+        (sister.clone(), json!({"permit":"p2"})),
+    ] {
+        assert_eq!(once(given.clone(), merged(judged.clone(), &action), button.clone()), "ask", "{given} {action}");
+    }
+    // One is good for one step.
+    let mut app = spoken();
+    permit(&mut app, "p1", sister);
+    let (first, seen) = (merged(sends(), &judged), merged(chat(), &button));
+    assert_eq!(step(&mut app, "a", first.clone(), seen.clone()), "run");
+    app.done("a");
+    let elsewhere = json!({"window":"Eve"});
+    let second = merged(first, &json!({"intent":{"effect":"send","asked":true,"on":merged(on, &elsewhere)}}));
+    assert_eq!(step(&mut app, "b", second, merged(seen, &elsewhere)), "ask");
+}
+
 /// Asks for a step until the person answers it, and returns the app after that.
 fn answered(yes: bool) -> App {
     let mut app = spoken();
@@ -274,11 +312,12 @@ fn what_went_out_or_was_answered_needs_newer_words() {
 #[test]
 fn a_judgement_does_not_send_it_again() {
     let on = json!({"label":"Senden","role":"button","window":"Mom","files":[],"fields":[{"name":"Nachricht","value":"Hi"}]});
-    let judged = json!({"intent":{"effect":"send","asked":true,"on":on}});
+    let judged = json!({"permit":"p2","intent":{"effect":"send","asked":true,"on":on}});
     let button = merged(chat(), &json!({"label":"Senden","role":"button","value":null}));
     for permit_first in [true, false] {
         let mut app = spoken();
         permit(&mut app, "p1", json!({}));
+        permit(&mut app, "p2", json!({}));
         let steps = [(sends(), chat()), (judged.clone(), button.clone())];
         let (first, second) = if permit_first { (&steps[0], &steps[1]) } else { (&steps[1], &steps[0]) };
         assert_eq!(step(&mut app, "a", first.0.clone(), first.1.clone()), "run");
@@ -428,7 +467,8 @@ fn typed_words_alone_do_not_free_a_message() {
     app.answer(&card, false);
     app.typed("don't send mom hi");
     app.task(1, 1, "working");
-    assert_eq!(step(&mut app, "a", judged("", json!({})), chat()), "ask");
+    permit(&mut app, "p2", json!({"text":null}));
+    assert_eq!(step(&mut app, "a", judged("p2", json!({})), chat()), "ask");
 }
 
 /// How a card goes away without an answer, and the number of the request and version after that.
@@ -436,7 +476,7 @@ fn withdrawn(app: &mut App, how: &str) -> Value {
     match how {
         "stop" => {
             app.event("stop");
-            app.typed("please");
+            app.typed("please tell somebody a");
             app.send(json!({"event":"task","message":
                 {"v":1,"epoch":2,"task":"u","rev":1,"ask":app.ask,"state":"working","title":"Chart"}}));
             json!({"epoch":2,"task":"u"})
@@ -502,9 +542,10 @@ fn nothing_from_before_a_restart_goes_out_by_itself() {
             app.send(json!({"event":"ready","message":{"v":1,"epoch":1,"resumed":resumed}}));
             app.typed("send mom hi");
             app.task(1, 1, "working");
-            permit(&mut app, "p1", json!({}));
+            // Without its text, it does not fit by itself.
+            permit(&mut app, "p1", if with_a_permit { json!({}) } else { json!({"text":null}) });
             app.send(json!({"event":"frame","frame":1,"display":1}));
-            let action = if with_a_permit { sends() } else { judged("", json!({})) };
+            let action = if with_a_permit { sends() } else { judged("p1", json!({})) };
             assert_eq!(step(&mut app, "a", action, chat()), then, "{resumed} {with_a_permit}");
         }
     }
@@ -534,4 +575,68 @@ fn a_correction_goes_out_although_it_took_a_card_away() {
     let hello = json!({"value":"Hello","fields":[{"name":"Nachricht","value":"Hello"}]});
     let action = merged(merged(sends(), &json!({"permit":"p2"})), &now);
     assert_eq!(step(&mut app, "a", action, merged(chat(), &hello)), "run");
+}
+
+/// The app saw a change while the card was there, so the core looks once more.
+fn looks_again(app: &mut App, seen: &Value) -> Vec<Value> {
+    let effects = app.seen("card", "", seen.clone());
+    assert!(has(&effects, "approval_hide") && has(&effects, "check_target"), "{effects:?}");
+    app.seen("card", "", seen.clone())
+}
+
+/// The app looks at a card's control again and again, and the screen can change before anybody answers.
+#[test]
+fn a_card_that_went_away_by_itself_counts_as_a_no() {
+    for (changed, reason) in [(json!({"label":"Other"}), "target_changed"), (json!({"secure":true}), "secure_field")] {
+        let mut app = spoken();
+        // It asks because the field still holds something else.
+        let empty = json!({"files":null});
+        permit(&mut app, "p1", json!({"text":null}));
+        app.act("card", judged("p1", json!({})));
+        assert_eq!(outcome(&app.seen("card", "", merged(chat(), &empty))), "ask");
+        let ended = outcome(&looks_again(&mut app, &merged(chat(), &changed)));
+        assert_eq!(ended, reason);
+        assert_eq!(step(&mut app, "a", judged("", json!({})), chat()), "ask", "{changed}");
+    }
+}
+
+/// The first card was for another message in another chat. Nobody said yes to that one either.
+#[test]
+fn a_card_that_was_replaced_counts_as_a_no() {
+    let (mut app, _) = shows_a_card(chat());
+    let dad = json!({"window":"Dad","value":"Bye","fields":[{"name":"Nachricht","value":"Bye"}]});
+    let card = common::find(&looks_again(&mut app, &merged(chat(), &dad)), "approval_show").unwrap().clone();
+    app.answer(&card, false);
+    assert_eq!(step(&mut app, "a", judged("", json!({})), chat()), "ask");
+}
+
+/// The clock in a window moves on while the person reads, and they say yes in the end.
+#[test]
+fn a_card_that_was_only_refreshed_is_no_no() {
+    let (mut app, _) = shows_a_card(merged(chat(), &json!({"context":[{"name":"Text","value":"10:00"}]})));
+    let later = merged(chat(), &json!({"context":[{"name":"Text","value":"10:01"}]}));
+    let card = common::find(&looks_again(&mut app, &later), "approval_show").unwrap().clone();
+    app.answer(&card, true);
+    assert_eq!(outcome(&app.seen("card", "", later)), "run");
+    app.done("card");
+    let hello = json!({"fields":[{"name":"Nachricht","value":"Hello"}]});
+    let there = merged(merged(chat(), &json!({"value":"Hello"})), &hello);
+    assert_eq!(step(&mut app, "a", judged("", hello), there), "run");
+}
+
+/// The text in the field changed while the card was there. The person never said yes to the first one.
+#[test]
+fn a_text_on_a_replaced_card_asks_again() {
+    let (mut app, _) = shows_a_card(chat());
+    let bye = json!({"value":"Bye","fields":[{"name":"Nachricht","value":"Bye"}]});
+    let card = common::find(&looks_again(&mut app, &merged(chat(), &bye)), "approval_show").unwrap().clone();
+    app.answer(&card, true);
+    assert_eq!(outcome(&app.seen("card", "", merged(chat(), &bye))), "run");
+    app.done("card");
+    // A text that was on neither card is a new one.
+    let hello = json!({"fields":[{"name":"Nachricht","value":"Hello"}]});
+    let there = merged(merged(chat(), &json!({"value":"Hello"})), &hello);
+    assert_eq!(step(&mut app, "new", judged("", hello), there), "run");
+    app.done("new");
+    assert_eq!(step(&mut app, "a", judged("", json!({})), chat()), "ask");
 }

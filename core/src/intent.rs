@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 
 use crate::action::{Action, Kind};
 use crate::observed::{Observed, Place};
+use crate::permit::Permit;
 use crate::safety::{self, Level, Verdict};
 use crate::{apps, controls, text};
 
@@ -315,11 +316,14 @@ impl Intent {
         })
     }
 
-    pub(crate) fn decide(&self, action: &Action, seen: &Observed) -> Decision {
+    /// `permit`: the open one that the step uses. Without one for the same effect, the server alone says that the person
+    /// asked for it, and that is not enough.
+    pub(crate) fn decide(&self, permit: Option<&Permit>, action: &Action, seen: &Observed) -> Decision {
         if let Some(decision) = beyond_judgement(self.effect, action, seen) {
             return decision;
         }
-        let was_asked_for = self.asked && matches!(self.effect, Effect::Send | Effect::Delete);
+        let is_permitted = permit.is_some_and(|permit| permit.effect() == self.effect);
+        let was_asked_for = self.asked && is_permitted && matches!(self.effect, Effect::Send | Effect::Delete);
         if self.effect != Effect::None && !was_asked_for {
             return Decision::Asks;
         }

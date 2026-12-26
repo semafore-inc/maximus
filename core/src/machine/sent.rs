@@ -2,7 +2,7 @@
 //!
 //! Only hashes are kept, so nothing that was written stays here, and it does not have to be forgotten with the rest.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use sha2::{Digest, Sha256};
 
@@ -15,6 +15,8 @@ use crate::text;
 const MAX_MESSAGES: usize = 1_000;
 /// Longer ones never go out without a question.
 const LONGEST_TEXT: usize = 20_000;
+/// Of all cards that took the place of one another, the oldest forgotten first.
+const MAX_TEXTS: usize = 4_096;
 
 /// How it ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +93,19 @@ impl Message {
         message
     }
 
+    /// Its names are the same, whatever the texts are.
+    pub(super) fn has_the_names_of(&self, other: &Self) -> bool {
+        self.to == other.to && self.fields == other.fields
+    }
+
+    /// This card took the place of the other one, which nobody answered. Its texts are on record with this one.
+    pub(super) fn instead_of(mut self, other: Self) -> Self {
+        let known: HashSet<String> = self.texts.iter().cloned().collect();
+        self.texts.extend(other.texts.into_iter().filter(|text| !known.contains(text)));
+        self.texts.truncate(MAX_TEXTS);
+        self
+    }
+
     /// It may be for the same person. One chat can have several names, so a window may be called like a field elsewhere.
     fn may_be_for_the_same(&self, other: &Self) -> bool {
         self.to.is_empty()
@@ -128,9 +143,14 @@ impl Sent {
         self.add(ask, End::Unasked, message);
     }
 
-    /// The person answered a card with it, or it was taken away.
+    /// The person answered a card with it.
     pub(super) fn answered(&mut self, ask: u64, message: Message, yes: bool) {
         self.add(ask, if yes { End::Yes } else { End::No }, message);
+    }
+
+    /// These cards went away before the person said anything. Nobody said yes to them.
+    pub(super) fn never_answered(&mut self, cards: Vec<(u64, Message)>) {
+        cards.into_iter().for_each(|(ask, message)| self.add(ask, End::No, message));
     }
 
     /// So many ran without a question for this request.

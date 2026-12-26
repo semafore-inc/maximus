@@ -33,6 +33,36 @@
    }
   },
   {
+   "at": 0,
+   "in": {
+    "event": "permit",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "ask": 1,
+     "from": 1,
+     "id": "p1",
+     "effect": "send",
+     "to": "Mom"
+    }
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "permit",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "ask": 1,
+     "from": 1,
+     "id": "p2",
+     "effect": "send",
+     "to": "Mom"
+    }
+   }
+  },
+  {
    "at": 5,
    "in": {
     "event": "judged",
@@ -79,7 +109,8 @@
       "label": "Senden",
       "role": "button"
      },
-     "intent": "later"
+     "intent": "later",
+     "permit": "p1"
     }
    },
    "expect": [
@@ -158,7 +189,8 @@
       "label": "Senden",
       "role": "button"
      },
-     "intent": "later"
+     "intent": "later",
+     "permit": "p2"
     }
    },
    "expect": [

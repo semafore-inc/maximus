@@ -62,7 +62,8 @@ public enum CoreEvent: Sendable, Equatable {
     /// Every control that this picture shows. The core decides whether the server gets them.
     case names(frame: Int, [ListedControl])
     case userInput(InputSource)
-    case speech(SpeechState)
+    /// `isCut` goes with the end: the speech broke off, and nobody heard how it would have gone on.
+    case speech(SpeechState, isCut: Bool = false)
     case typed(String)
     case stop, resume, escape
     case approval(id: String, digest: String, yes: Bool)
@@ -100,7 +101,8 @@ public enum CoreEvent: Sendable, Equatable {
         case .names(let frame, let controls):
             ["event": "names", "frame": .number(Double(frame)), "complete": true, "controls": .array(controls.map(\.json))]
         case .userInput(let source): ["event": "user_input", "source": .string(source.rawValue)]
-        case .speech(let state): ["event": "speech", "state": .string(state.rawValue)]
+        case .speech(let state, isCut: true): ["event": "speech", "state": .string(state.rawValue), "cut": true]
+        case .speech(let state, isCut: false): ["event": "speech", "state": .string(state.rawValue)]
         case .typed(let text): ["event": "typed", "text": .string(text)]
         case .stop: ["event": "stop"]
         case .resume: ["event": "resume"]
@@ -126,20 +128,32 @@ public enum BarState: String, Sendable, CaseIterable {
 public struct Approval: Sendable, Equatable, Identifiable {
     public let id: String
     public let digest: String
+    /// The whole question in one sentence, such as `Send “Hi” to Mom in WhatsApp?`.
     public let summary: String
+    /// At most three, for what the sentence cannot say, such as a file that goes out as well.
+    public let lines: [Detail]
+    /// The same as long as the question is about the same, also in what its words had to cut. Empty if the core does not say.
+    public let about: String
+    /// All that was read of the window. The card shows it only to a person who asks for it.
     public let details: [Detail]
-    /// As the card shows them, a part at a time: warnings first, and the rest in the core's order.
+    /// The details, a part at a time: warnings first, and the rest in the core's order.
     public let parts: [[PartRow]]
     /// Why it asks although the server says that the person asked for just this message. One word, and only for the log.
     public let notAsRequested: String?
-    public init(id: String, digest: String, summary: String, details: [Detail], notAsRequested: String? = nil) {
+    public init(id: String, digest: String, summary: String, lines: [Detail] = [], about: String = "", details: [Detail], notAsRequested: String? = nil) {
         self.notAsRequested = notAsRequested
         self.id = id
         self.digest = digest
         self.summary = summary
+        self.lines = Array(lines.prefix(Self.mostLines))
+        self.about = about
         self.details = details
         parts = TextParts.cut(details.filter(\.isWarning) + details.filter { !$0.isWarning })
     }
+    static let mostLines = 3
+
+    /// A yes to one would mean a yes to the other, although something else in the window changed.
+    func asksTheSame(as other: Self) -> Bool { !about.isEmpty && (about, summary, lines) == (other.about, other.summary, other.lines) }
 }
 
 public struct TargetCheck: Sendable, Equatable, Identifiable {
@@ -213,7 +227,9 @@ public enum CoreEffect: Sendable, Equatable {
         case "approval_show":
             self = .approvalShow(
                 Approval(
-                    id: try need("approval"), digest: try need("digest"), summary: try need("summary"),
+                    id: try need("approval"), digest: try need("digest"),
+                    summary: try json["card"]?["sentence"]?.string ?? need("summary"), lines: Self.details(json["card"]?["lines"]),
+                    about: json["card"]?["about"]?.string ?? "",
                     details: Self.details(json["details"]), notAsRequested: json["not_as_requested"]?.string))
         case "approval_hide": self = .approvalHide(id: try need("approval"))
         case "bar":

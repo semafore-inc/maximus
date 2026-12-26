@@ -7,7 +7,8 @@ use super::own_text;
 use super::report::Known;
 use super::sent;
 use super::{
-    CHECK_LIMIT_MS, Core, Ending, Item, JUDGED_LIMIT_MS, LET_GO_LIMIT_MS, MAX_SENT, MAX_UNCERTAIN, PERFORM_LIMIT_MS,
+    CHECK_LIMIT_MS, Core, Ending, Item, JUDGED_LIMIT_MS, LET_GO_LIMIT_MS, MAX_CARDS, MAX_SENT, MAX_UNCERTAIN,
+    PERFORM_LIMIT_MS,
 };
 use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState};
 use crate::action::{Action, Kind};
@@ -17,8 +18,7 @@ use crate::effect;
 use crate::intent::{self, Decision, Given};
 use crate::observed::Observed;
 use crate::permit::{self, Permit};
-use crate::safety::{Level, Verdict, is_for_searching, presses_without_a_name};
-use crate::text::is_line_break;
+use crate::safety::{Level, Verdict, may_be_sent_later, may_send, presses_without_a_name, types_a_letter};
 
 impl Core {
     pub(super) fn advance(&mut self) {
@@ -158,7 +158,7 @@ impl Core {
         // Only a permit for just this says which words asked for it.
         let from = permit.filter(|permit| permit.covers(&item.action, &seen)).map(|permit| permit.from);
         let decision = match (judged, item.action.effect) {
-            (Some(intent), _) => intent.decide(&item.action, &seen),
+            (Some(intent), _) => intent.decide(permit, &item.action, &seen),
             (None, Some(effect)) => permit::decide(effect, permit, &item.action, &seen),
             (None, None) => Decision::AsBefore,
         };
@@ -293,7 +293,16 @@ impl Core {
         let approval = Approval::new(self.approvals, &item.action, seen);
         let may_repeat = self.uncertain.contains(&approval::likeness(&item.action, seen));
         self.out.push(approval.show(&item.action, seen, may_repeat, not_as_requested));
-        item.card = Some((self.asks.newest(), sent::Message::on_a_card(&item.action, seen, name.as_deref())));
+        let message = sent::Message::on_a_card(&item.action, seen, name.as_deref());
+        let replaced = item.cards.pop_if(|(_, last)| last.has_the_names_of(&message));
+        if replaced.is_none() && item.cards.len() >= MAX_CARDS {
+            item.cards.pop();
+        }
+        let message = match replaced {
+            Some((_, last)) => message.instead_of(last),
+            None => message,
+        };
+        item.cards.push((self.asks.newest(), message));
         item.asked = Some(approval);
         item.stage = Stage::Asking;
     }
@@ -308,11 +317,14 @@ impl Core {
         let limit = PERFORM_LIMIT_MS.saturating_add(characters.saturating_mul(PERFORM_LIMIT_PER_CHAR_MS));
         self.out.push(effect::perform(&item.action, seen));
         let is_serious = level == Level::Consequential;
-        if let Kind::Type { text, .. } = &item.action.kind
-            && !(is_serious && text.ends_with(is_line_break))
-            && !is_for_searching(seen)
-        {
-            self.own_text.add(text, seen);
+        let settles = is_serious && may_send(&item.action, &seen.at);
+        self.unasked.runs(&item, seen, settles);
+        if may_be_sent_later(seen) && !settles {
+            match &item.action.kind {
+                Kind::Type { text, .. } => self.own_text.add_text(text, seen),
+                _ if types_a_letter(&item.action, &seen.at) => self.own_text.add_letter(seen),
+                _ => {}
+            }
         }
         if let (Kind::OpenApp { .. }, Some(bundle)) = (&item.action.kind, &seen.at.bundle) {
             self.opened = Some((bundle.clone(), self.frames.values().max().copied().unwrap_or_default()));
@@ -321,7 +333,7 @@ impl Core {
             until: self.now.saturating_add(limit),
             interrupted: false,
             outdated: false,
-            settles: is_serious.then(|| own_text::app(&seen.at)),
+            settles: settles.then(|| own_text::app(&seen.at)),
             likeness: is_serious.then(|| approval::likeness(&item.action, seen)),
             known: Known::of(&item.action, seen),
             action: item.action,
@@ -366,7 +378,8 @@ impl Core {
     }
 
     fn finish_first_with(&mut self, ending: Ending, reason: &str, known: &Known) {
-        let Some(item) = self.queue.pop_front() else { return };
+        let Some(mut item) = self.queue.pop_front() else { return };
+        self.sent.never_answered(std::mem::take(&mut item.cards));
         if let Some(approval) = item.question() {
             self.out.push(effect::approval_hide(&approval.name));
         }
@@ -428,10 +441,8 @@ impl Core {
         self.queue = rest;
         let over: VecDeque<Item> = over;
         for mut item in over {
-            if let Some((ask, message)) = item.card.take() {
-                // Whoever says something else while a card is there did not say yes to it.
-                self.sent.answered(ask, message, false);
-            }
+            // Whoever says something else while a card is there did not say yes to it.
+            self.sent.never_answered(std::mem::take(&mut item.cards));
             if let Some(approval) = item.question() {
                 self.out.push(effect::approval_hide(&approval.name));
             }

@@ -19,6 +19,9 @@ struct FixtureTests {
 
     @Test(arguments: fixtures) func theCorePasses(_ file: URL) throws { try replay(file) }
 
+    /// The app does not read all that the core has to compare, so every message asks.
+    @Test func noMessageGoesOutWithoutAQuestionYet() { #expect(AppSettings().core["tells"] == nil) }
+
     /// A name matches the effect of that name. An object matches when every field it gives is equal, at any depth.
     static func matches(_ wanted: JSONValue, _ effect: JSONValue) -> Bool {
         wanted.string.map { effect["effect"]?.string == $0 } ?? holds(wanted, effect)
