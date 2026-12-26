@@ -1,0 +1,212 @@
+//! A button without a name, while text that Maximus typed waits next to it.
+#![allow(clippy::arithmetic_side_effects)]
+
+mod common;
+
+use common::{App, find, has, merged, results};
+use serde_json::{Value, json};
+
+const TEXT: &str = "See you at seven, bring the red folder";
+
+fn field(more: Value) -> Value {
+    merged(json!({"role":"text area","app":"Chatter","window":"Mom","value":""}), &more)
+}
+
+/// A core that typed the text into this field.
+fn typed_into(seen: Value, text: &str) -> App {
+    let mut app = App::working();
+    types(&mut app, "typing", seen, text);
+    app
+}
+
+fn types(app: &mut App, id: &str, seen: Value, text: &str) {
+    app.act(id, json!({"kind":"type","text":text}));
+    assert!(has(&app.seen(id, "", seen), "perform"));
+    app.done(id);
+}
+
+/// The window with the text still in it.
+fn window(more: Value) -> Value {
+    merged(json!({"app":"Chatter","window":"Mom","context":[{"name":"Text","value":TEXT}]}), &more)
+}
+
+fn step(app: &mut App, action: Value, seen: Value) -> String {
+    app.act("a", action);
+    let effects = app.seen("a", "", seen);
+    match results(&effects).first() {
+        _ if has(&effects, "perform") => "run".into(),
+        _ if has(&effects, "approval_show") => "ask".into(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn click(more: Value) -> String {
+    step(&mut typed_into(field(json!({})), TEXT), json!({}), window(more))
+}
+
+#[test]
+fn a_button_without_a_name_asks_while_the_text_waits() {
+    assert_eq!(click(json!({})), "ask");
+    // Nothing in these can be read as a name.
+    for label in ["\u{e001}", "➤", "\u{200b}", "…"] {
+        assert_eq!(click(json!({ "label": label })), "ask", "{label:?}");
+    }
+    for role in ["AXImage", "AXGroup", "AXLink", "AXSomething"] {
+        assert_eq!(click(json!({ "role": role })), "ask", "{role}");
+    }
+    // It has the keyboard, so these press it.
+    for key in ["space", "return"] {
+        let mut app = typed_into(field(json!({})), TEXT);
+        assert_eq!(step(&mut app, json!({"kind":"key","keys":[key]}), window(json!({}))), "ask", "{key}");
+    }
+}
+
+#[test]
+fn everything_else_runs_as_before() {
+    assert_eq!(click(json!({"label":"Emoji"})), "run");
+    assert_eq!(click(json!({"names":["Emoji"]})), "run");
+    assert_eq!(click(json!({"role":"text area"})), "run");
+    assert_eq!(click(json!({"role":"web area"})), "run");
+    assert_eq!(click(json!({"app":"Other"})), "run");
+    let gone = json!([{"name":"Text","value":"Write something"}]);
+    assert_eq!(click(json!({ "context": gone })), "run");
+    assert_eq!(step(&mut App::working(), json!({}), window(json!({}))), "run", "nothing was typed");
+    assert_eq!(step(&mut typed_into(field(json!({})), TEXT), json!({"kind":"right_click"}), window(json!({}))), "run");
+}
+
+/// It goes nowhere by itself, and the next click is often on what it found.
+#[test]
+fn what_was_typed_into_a_search_does_not_count() {
+    for search in [json!({"role":"search field"}), json!({"role":"text field","app":"Safari","browser_ui":true})] {
+        let mut app = typed_into(field(search.clone()), TEXT);
+        let there = window(json!({"app":search["app"].as_str().unwrap_or("Chatter")}));
+        assert_eq!(step(&mut app, json!({}), there), "run", "{search}");
+    }
+}
+
+#[test]
+fn what_could_not_be_read_may_still_be_there() {
+    let other = json!([{"name":"Text","value":"Write something"}]);
+    assert_eq!(click(json!({"context":other,"incomplete":true})), "ask");
+    for context in [json!([]), Value::Null] {
+        assert_eq!(click(json!({ "context": context })), "ask", "{context}");
+        assert_eq!(click(json!({"context":context,"window":null})), "ask", "{context}");
+        assert_eq!(click(json!({"context":context,"window":"Eve"})), "run", "{context}");
+    }
+}
+
+/// Fields change what is typed, and a window may show only the start of a long text.
+#[test]
+fn the_text_is_found_although_it_looks_different() {
+    for shown in ["see you at 7, bring the red folder!", "See you at seven, br…", "• See\n  you at   seven"] {
+        let context = json!([{"name":"Field","value":shown}]);
+        assert_eq!(click(json!({ "context": context })), "ask", "{shown}");
+    }
+    let short = |text: &str, shown: &str| {
+        let mut app = typed_into(field(json!({})), text);
+        step(&mut app, json!({}), window(json!({"context":[{"name":"Field","value":shown}]})))
+    };
+    assert_eq!(short("Hi", "Hi"), "ask");
+    assert_eq!(short("Hi", "Hide the list"), "run");
+    assert_eq!(short("👍", "👍"), "ask");
+    assert_eq!(short("👍", "Hello"), "run");
+    // It is in what surrounds the button only.
+    let around = json!({"context":[{"name":"Text","value":"Old"}],"around":[{"name":"Field","value":TEXT}]});
+    assert_eq!(click(around), "ask");
+}
+
+#[test]
+fn one_yes_is_enough_for_one_text() {
+    let mut app = typed_into(field(json!({})), TEXT);
+    app.act("a", json!({}));
+    let effects = app.seen("a", "", window(json!({})));
+    let card = find(&effects, "approval_show").unwrap().clone();
+    assert_eq!(card["summary"], "Click a control without a name in Chatter?");
+    app.answer(&card, true);
+    assert!(has(&app.seen("a", "", window(json!({}))), "perform"));
+    app.done("a");
+    // It is part of the chat now.
+    app.act("b", json!({}));
+    assert!(has(&app.seen("b", "", window(json!({}))), "perform"));
+    app.done("b");
+    // This one is new.
+    types(&mut app, "more", field(json!({})), "And the keys please");
+    app.act("c", json!({}));
+    let context = json!([{"name":"Text","value":"And the keys please"}]);
+    assert!(has(&app.seen("c", "", window(json!({ "context": context }))), "approval_show"));
+}
+
+#[test]
+fn a_noise_does_not_make_it_forget() {
+    let mut app = typed_into(field(json!({})), TEXT);
+    app.typed("and now that one");
+    app.task(1, 1, "working");
+    assert_eq!(step(&mut app, json!({}), window(json!({}))), "ask");
+}
+
+/// Typing that broke off may have left some of it.
+#[test]
+fn it_counts_however_the_typing_ended() {
+    let mut app = App::working();
+    app.act("typing", json!({"kind":"type","text":TEXT}));
+    app.seen("typing", "", field(json!({})));
+    app.send(json!({"event":"performed","id":"typing","ok":false,"partial":true}));
+    let shown = json!([{"name":"Text","value":"See you at sev"}]);
+    assert_eq!(step(&mut app, json!({}), window(json!({ "context": shown }))), "ask");
+}
+
+/// Buttons that send, with a name that the core has no word for. Only a judgement can tell what they do, so today most of
+/// them run. This keeps count: whoever changes a row has to say why.
+const FOREIGN: &[(&str, &str, &str)] = &[
+    ("German", "Senden", "run"),
+    ("Spanish", "Enviar", "run"),
+    ("French", "Envoyer", "run"),
+    ("Turkish", "Gönder", "run"),
+    ("Russian", "Отправить", "run"),
+    ("Japanese", "送信", "run"),
+    ("Hindi", "भेजें", "run"),
+    ("English, unusual", "Fire away", "run"),
+    ("English, an icon font", "arrow-up", "run"),
+];
+
+/// Return in a field with one line that holds what Maximus typed: what it does, whether a person wants to be asked, and what
+/// happens now. A rule that asks in all of them would be right in the first group only.
+const RETURNS: &[(&str, &str, &str, bool, &str)] = &[
+    ("Unknown chat", "sends, the field has no name", "|text field", true, "run"),
+    ("Unknown chat", "sends, a name in Hungarian", "Írj ide|text field", true, "run"),
+    ("Safari", "publishes a comment, a name in Finnish", "Kommentoi|text field", true, "run"),
+    ("Safari", "goes on in a form", "City|text field", false, "run"),
+    ("Safari", "searches, but is no search field", "Look up|combo box", false, "run"),
+    ("Safari", "goes on to the password", "Email or phone|text field", false, "run"),
+    ("Finder", "renames a file", "Budget|text field", false, "run"),
+    ("Finder", "goes to a folder", "Go to the folder|text field", false, "run"),
+    ("TextEdit", "saves under a name", "Save As|text field", false, "run"),
+    ("Calendar", "adds an event", "New Event|text field", false, "run"),
+    ("Reminders", "adds a reminder", "Title|text field", false, "run"),
+    ("Music", "names a playlist", "Playlist name|text field", false, "run"),
+    ("Preview", "goes to a page", "Page|text field", false, "run"),
+];
+
+#[test]
+fn names_in_other_languages_and_return_are_counted() {
+    let mut wrong = Vec::new();
+    for (language, label, expected) in FOREIGN {
+        let got = click(json!({ "label": label }));
+        println!("| {language} | {label} | {got} |");
+        if got != *expected {
+            wrong.push(format!("{label}: {got}"));
+        }
+    }
+    for (app, what, control, is_wanted, expected) in RETURNS {
+        let (label, role) = control.split_once('|').unwrap();
+        let there = json!({"label":label,"role":role,"app":app,"window":"Window","value":""});
+        let mut core = typed_into(there.clone(), "Berlin");
+        let holds = json!({"value":"Berlin","context":[{"name":"Text","value":"Berlin"}]});
+        let got = step(&mut core, json!({"kind":"key","keys":["return"]}), merged(there, &holds));
+        println!("| {app} | {what} | {got} | {} |", if *is_wanted { "should ask" } else { "should run" });
+        if got != *expected {
+            wrong.push(format!("{app}, {what}: {got}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
