@@ -60,8 +60,8 @@ import Testing
         #expect(!words.text.contains("noSpace") && words.text.hasSuffix("."))
         switch problem {
         case .noSpace: #expect(words.text.contains("1.5 GB"))
-        // It begins again from nothing, so a size that is left would be wrong.
-        case .damaged: #expect(words.text.contains("deleted") && !words.text.contains("300 MB"))
+        // They may have been in use before, and be there still. And often only a part has to come again.
+        case .damaged: #expect(words.text.contains("does not use them. 300 MB have to be downloaded again") && !words.text.contains("deleted"))
         case .offline, .other: #expect(words.text.contains("300 MB"))
         }
     }

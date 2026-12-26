@@ -54,7 +54,7 @@ public struct HearingWords: Sendable, Equatable {
         switch problem {
         case .offline: "The download stopped, because there is no connection to the internet. \(up(left)) are left."
         case .noSpace(let needed): "There is not enough space on your Mac. The download needs \(up(needed)) of free space."
-        case .damaged: "The download was damaged, so Maximus deleted it and used nothing of it. It has to begin again."
+        case .damaged: "The files for speech are not what their makers published, so Maximus does not use them. \(up(left)) have to be downloaded again."
         case .other: "The download stopped, and Maximus does not know why. \(up(left)) are left."
         }
     }

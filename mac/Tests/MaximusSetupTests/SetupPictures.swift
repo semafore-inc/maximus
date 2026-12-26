@@ -48,7 +48,7 @@ import SwiftUI
         hearing("ready", .ready),
         hearing("offline", .failed(.offline, left: 300_000_000)),
         hearing("no-space", .failed(.noSpace(needed: 1_450_000_000), left: 707_000_000)),
-        hearing("damaged", .failed(.damaged, left: 707_000_000)),
+        hearing("damaged", .failed(.damaged, left: 700_000_000)),
         hearing("failed", .failed(.other, left: 300_000_000)),
         scene("data", .data),
         scene("stop-ready", .stop),
