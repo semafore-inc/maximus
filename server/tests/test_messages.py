@@ -119,3 +119,11 @@ def test_ids_are_not_reused_by_another_connection():
 def test_a_number_that_is_far_too_large_is_refused(epoch):
     with pytest.raises(m.BadMessage):
         m.parse_control({"v": 1, "epoch": epoch, "event": "stop"})
+
+
+@pytest.mark.parametrize("times", [{"came": 5, "yes": 7, "began": 8, "ended": 9}, {"came": 5}, {}, 7, None])
+def test_the_times_of_a_result_never_get_in_the_way(times):
+    """They only help to see where the time goes, so the rest of the result is taken as it is."""
+    result = {"v": 1, "epoch": 3, "id": "a17", "status": "done", "frame": 4}
+    read = m.parse_result({**result, "times": times})
+    assert (read.id, read.status, read.frame) == ("a17", "done", 4)
