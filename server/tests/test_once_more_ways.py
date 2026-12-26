@@ -104,6 +104,20 @@ def test_a_form_filled_in_again_with_keys_is_no_new_message(role, key, sure):
     assert s.labels.count("Senden") == 1
 
 
+@pytest.mark.parametrize("sure", [False, True])
+@pytest.mark.parametrize(
+    "goes_there",
+    [
+        'double 500 300 field "Message"',
+        'click 500 300 text_area "Message"',
+        'click 500 300 search_field "Message"',
+    ],
+)
+def test_every_way_into_a_field_is_the_same_message(goes_there, sure):
+    again = [goes_there, FORM[3]]
+    assert filled_in_twice(again, sure=sure) == 1
+
+
 def test_the_next_line_of_a_list_is_deleted_with_the_same_button():
     rows = [f'click 300 {y} row "{name}"' for y, name in ((200, "Red"), (240, "Blue"))]
     s = in_turn([rows[0], SENDEN, rows[1], SENDEN], sure=True, serious=is_senden, seconds=20)

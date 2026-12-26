@@ -84,8 +84,12 @@ def what_ran(action: Action, ran: Action | None = None) -> str:
 def only_fills_in(step: Step) -> bool:
     """Whether a step only fills in a form: it types, edits, or goes to a field."""
     action = step.action
-    if action.kind == "click":
-        roles = {one.role.strip().lower() for one in (action.target, step.found) if one is not None}
+    if action.kind in ("click", "double_click"):
+        roles = {
+            one.role.strip().lower().replace("_", " ")
+            for one in (action.target, step.found)
+            if one is not None
+        }
         return bool(roles & FIELDS)
     return action.keys in TABS or needs_a_field(action)
 
