@@ -170,6 +170,43 @@ fn a_correction_during_the_hold_wins() {
     assert!(!has(&effects, "check_target") && !has(&effects, "perform"));
 }
 
+/// The server hears "no" while a step is still out, and sends the higher `rev` at once.
+#[test]
+fn a_higher_rev_drops_a_step_from_unfinished_speech_at_every_moment() {
+    let correct = |app: &mut App, state: &str| {
+        app.send(json!({"event":"task","message":
+        {"v":1,"epoch":1,"task":"t","rev":2,"ask":app.ask,"state":state}}))
+    };
+    for state in ["working", "asking"] {
+        for moment in ["reads the target", "waits", "has waited", "reads the target again"] {
+            let mut app = App::working();
+            app.send(json!({"event":"speech","state":"started"}));
+            app.act("a", json!({"from_partial":true}));
+            if moment != "reads the target" {
+                app.seen("a", "Bold", json!({}));
+            }
+            match moment {
+                "has waited" => app.now += 399,
+                "reads the target again" => {
+                    let later = app.now + 400;
+                    assert!(has(&app.at(later, json!({"event":"tick"})), "check_target"));
+                }
+                _ => {}
+            }
+            let mut effects = correct(&mut app, state);
+            assert_eq!(results(&effects).len(), 1, "{state}, {moment}: {effects:?}");
+            effects.extend(app.seen("a", "Bold", json!({})));
+            effects.extend(app.at(5_000, json!({"event":"tick"})));
+            assert!(!has(&effects, "perform") && !has(&effects, "check_target"), "{state}, {moment}");
+        }
+    }
+    // The old `rev` corrects nothing.
+    let mut app = App::working();
+    app.act("a", json!({"from_partial":true}));
+    app.seen("a", "Bold", json!({}));
+    assert!(results(&app.task(1, 1, "working")).is_empty());
+}
+
 #[test]
 fn nothing_consequential_starts_from_unfinished_speech() {
     let mut app = App::working();
