@@ -51,6 +51,24 @@ private final class FakeDesk: @unchecked Sendable {
         AccessibilityReader(hidden: desk.hidden, finder: desk.finder) { _ in CGRect(x: 0, y: 0, width: 1000, height: 1000) }
     }
 
+    /// The server clicked near the edge of a control. It learns where the middle is, but only if a click there would reach it.
+    @Test func theMiddleOfAControlIsToldIfItShowsThere() {
+        let button = MadeUpScreen.part("AXButton", CGRect(x: 90, y: 80, width: 200, height: 40), name: "Send")
+        let (middle, screen) = (CGPoint(x: 190, y: 100), CGRect(x: 0, y: 0, width: 1000, height: 500))
+        desk.put(button, at: here)
+        #expect(reader.readNow(here, end: nil, on: screen).middle == nil, "nothing is known about that point")
+        desk.put(button, at: middle)
+        #expect(reader.readNow(here, end: nil, on: screen).middle == ScreenPoint(x: 190, y: 200))
+        desk.put(FakeDesk.button("Close", FakeDesk.mail), at: middle)
+        let covered = reader.readNow(here, end: nil, on: screen)
+        #expect(covered.middle == nil && covered.at.label == "Send")
+        let half = CGRect(x: 0, y: 0, width: 150, height: 500)
+        desk.put(button, at: CGPoint(x: 120, y: 100))
+        #expect(reader.readNow(here, end: nil, on: half).middle == ScreenPoint(x: 800, y: 200), "only a part is on this display")
+        desk.put(FakeDesk.button("No place", FakeDesk.mail), at: here)
+        #expect(reader.readNow(here, end: nil, on: screen).middle == nil)
+    }
+
     /// The core is told that nothing may be touched there, and not one word about why.
     @Test func nothingReadFromAHiddenAppLeavesTheReader() throws {
         desk.put(FakeDesk.button("Balance: 12,345", FakeDesk.bank), at: here)

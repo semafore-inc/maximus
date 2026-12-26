@@ -1057,6 +1057,18 @@ private let extremes: [Double] = [
         #expect(reader.performed.isEmpty)
     }
 
+    /// The server learns where the real control is. A control that moves is no reason to ask again.
+    @Test func theMiddleOfTheControlGoesToTheCoreAndChangesNoQuestion() {
+        var reading = ControlReading(at: Place(found: true, label: "Search", role: "button", app: "Notes"))
+        let before = CoreEvent.targetChecked(id: "a", check: 1, reading, ReadingNames(element: "c1")).json
+        #expect(before["x"] == nil && before["y"] == nil)
+        let still = reading.shown
+        (reading.middle, reading.field) = (ScreenPoint(x: 511.6, y: 304.2), CGRect(x: 1, y: 2, width: 30, height: 40))
+        let event = CoreEvent.targetChecked(id: "a", check: 1, reading, ReadingNames(element: "c1")).json
+        #expect(event["x"] == 512 && event["y"] == 304)
+        #expect(event["field"] == nil && reading.shown == still)
+    }
+
     @Test func onlyTheNumberOfTheLatestLookCounts() throws {
         let core = RustCore()
         func tell(_ event: JSONValue, _ now: UInt64) throws -> [CoreEffect] {

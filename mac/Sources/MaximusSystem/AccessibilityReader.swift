@@ -79,7 +79,7 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
         let version = hidden.version
         queue.async { [self] in
             // Where a drag ends is not known to be harmless, so it always counts as needing a yes.
-            let reading = readNow(start, end: end, window: check.needsWindow || end != nil ? .always : .ifLikely)
+            let reading = readNow(start, end: end, on: display, window: check.needsWindow || end != nil ? .always : .ifLikely)
             Task { @MainActor in
                 // The person hid an app in the meantime. What was read may be from it.
                 guard version == hidden.version else { return read(check, reply: reply) }
@@ -89,7 +89,7 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
     }
 
     /// Asks the other app and waits for its answer, so never call it on the main thread.
-    nonisolated func readNow(_ start: CGPoint?, end: CGPoint?, window: WindowUse = .ifLikely) -> ControlReading {
+    nonisolated func readNow(_ start: CGPoint?, end: CGPoint?, on display: CGRect? = nil, window: WindowUse = .ifLikely) -> ControlReading {
         guard finder.isAllowed() else { return .nothing }
         guard let start else { return readFocus(window) }
         let element = finder.at(start)
@@ -102,9 +102,19 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
             let isOutOfReach = isHidden(last) || hidden.areInTheWay(at: end, of: endIdentity?.processes ?? [])
             to = isOutOfReach ? .hidden : last?.place ?? Place(found: false, secure: nil)
         }
-        return Self.reading(
+        var reading = Self.reading(
             of: element, isFocus: false, to: to, endIdentity: endIdentity, use: window, isHidden: hidden.contains,
             frontWindow: finder.frontWindow)
+        reading.middle = display.flatMap { middle(of: element.control, on: $0) }
+        return reading
+    }
+
+    /// Nothing if something else is there, because it lies over the control or the control is scrolled out of sight.
+    nonisolated private func middle(of control: Element, on display: CGRect) -> ScreenPoint? {
+        guard let identity = control.identity, let frame = (try? control.frame()) ?? nil,
+            let point = [frame.intersection(display)].largest?.middle, finder.at(point)?.control.identity == identity
+        else { return nil }
+        return DisplaySpace.point(point, in: display)
     }
 
     nonisolated private func readFocus(_ use: WindowUse) -> ControlReading {

@@ -213,6 +213,8 @@ public struct ControlReading: Sendable, Hashable {
     /// Where the field is that has the keyboard, on the whole desktop and from the top left. Only for the bar, which must not
     /// lie over it. Never told to the core.
     public var field: CGRect?
+    /// The middle of a control under a point, if it shows there. So the server learns where the control is that has another name.
+    public var middle: ScreenPoint?
 
     public init(
         at: Place, to: Place? = nil, window: String? = nil, value: String? = nil, browserUI: Bool? = nil,
@@ -238,7 +240,7 @@ public struct ControlReading: Sendable, Hashable {
     /// What a card can show. The rest makes no other card.
     var shown: ControlReading {
         var reading = self
-        reading.around = nil
+        (reading.around, reading.field, reading.middle) = (nil, nil, nil)
         return reading
     }
 
@@ -253,6 +255,7 @@ public struct ControlReading: Sendable, Hashable {
     func json(_ names: ReadingNames) -> [String: JSONValue?] {
         at.fields.merging([
             "element": .string(names.element), "incomplete": isIncomplete ? true : nil,
+            "x": middle.map { .number($0.x.rounded()) }, "y": middle.map { .number($0.y.rounded()) },
             "to": to.map { .fields($0.fields.merging(["element": .string(names.end)]) { $1 }) }, "window": window.map(JSONValue.string),
             "value": value.map(JSONValue.string), "browser_ui": browserUI.map(JSONValue.bool),
             "around": around.map { .array($0.map(\.json)) }, "context": context.isEmpty ? nil : .array(context.map(\.json)),
