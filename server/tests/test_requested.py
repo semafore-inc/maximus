@@ -6,6 +6,7 @@ from dataclasses import replace
 import pytest
 from stage import WORKS, play
 
+from maximus_server import messages as m
 from maximus_server.gate import Gate
 from maximus_server.lines import parse_line
 from maximus_server.messages import Requested
@@ -135,19 +136,92 @@ def test_a_no_to_a_message_holds_for_every_way_to_send_it(later):
     assert stopped(gate, ENTER) is None
 
 
-@pytest.mark.parametrize("later", [0, 1, 3])
-def test_a_message_that_may_be_out_goes_again_only_if_the_person_says_again(later):
+AGAIN = "It may be out. Shall I send it again?"
+
+
+def test_the_words_that_it_went_out_for_do_not_ask_for_it_once_more():
+    """It went out while the person was still speaking. The end of the sentence is no second order."""
     gate = Gate()
+    gate.sent("a1", ENTER, during=["u1"])
+    gate.heard("u1", "send mom hi", question="")
+    assert stopped(gate, GO) == "may_have_run"
+    gate.heard("u2", "send mom hi", question="")
+    assert stopped(gate, GO) is None
+
+
+@pytest.mark.parametrize("later", [0, 1, 3])
+@pytest.mark.parametrize(
+    ("words", "question", "goes"),
+    [
+        ("did it work", "", False),
+        ("send it", "", False),
+        ("try again", "", False),
+        ("send bob hello again", "", False),
+        ("send bob the address", "Who else should get it?", False),
+        ("yes", "Shall I close the window?", False),
+        ("no", AGAIN, False),
+        ("don't send mom hi again", "", False),
+        ("yes", AGAIN, True),
+        ("yes please", "Shall I send it to Mom?", True),
+        ("send it to mom again", "", True),
+        ("send mom hi", "", True),
+    ],
+)
+def test_a_message_that_may_be_out_goes_again_only_if_the_person_asks_once_more(later, words, question, goes):
+    gate = Gate()
+    gate.sent("a1", ENTER)
     gate.doubt("a1", ENTER)
     for _ in range(later):
         gate.end_work()
-    for words in ("did it work", "send mom hi"):
-        gate.heard("u2", words, question="")
-        assert stopped(gate, ENTER) == stopped(gate, GO) == "may_have_run"
-    gate.heard("u3", "no", question="It may be out. Shall I send it again?")
+    gate.heard("u2", words, question=question)
+    for again in (ENTER, GO, sending("key enter", text="hi!")):
+        assert stopped(gate, again) == (None if goes else "may_have_run")
+    gate.not_for_us("u2")  # that was side talk after all
     assert stopped(gate, GO) == "may_have_run"
-    gate.heard("u4", "yes", question="It may be out. Shall I send it again?")
-    assert stopped(gate, ENTER) is None
+    if later:
+        assert stopped(gate, sending("key enter", to="Bob")) is None
+
+
+def test_a_no_to_one_message_is_not_taken_back_by_another_one():
+    gate = Gate()
+    gate.refuse(ENTER, during=(), by_person=True, old=1)
+    gate.heard("u2", "send bob hello", question="")
+    for text in ("Hi", "hi", "Hi!", " hi. "):
+        assert stopped(gate, sending("key enter", text=text)) == "refused"
+
+
+@pytest.mark.parametrize(
+    "ends", ["stop", "done", "unknown", "late unknown", "no news", "taken back", "cancelled"]
+)
+def test_the_next_request_does_not_send_it_again(ends):
+    """ "Did mom get it?" is no order, whatever became of the first one."""
+
+    async def scene(s):
+        s.obey, s.drops = False, ends == "taken back"
+        await s.say("send mom hi")
+        await asyncio.sleep(1)
+        *before, last = s.actions
+        for step in before:
+            s.finish(step["id"])
+        sent = last["id"]
+        assert last["kind"] == "key"
+        if ends in ("done", "unknown", "cancelled"):
+            s.finish(sent, ends)
+        if ends != "done":
+            await asyncio.sleep(400 if ends in ("no news", "taken back") else 1)
+            s.session.control(m.Control(s.session.epoch + 1, "stop"))
+        if ends == "late unknown":
+            s.finish(sent, "unknown")
+        await asyncio.sleep(2)
+        s.show()
+        await s.say("did mom get it", utterance="u2")
+        await asyncio.sleep(10)
+
+    line = 'message "Mom" "hi."\nkey enter\ndone'
+    s = play(scene, [FIELD + SEND.replace("done", "")], then=line, options=DIRECT)
+    assert any("did mom get it" in s.heard_by_model(n) for n in range(len(s.model.asked)))
+    count = [a["kind"] for a in s.actions].count("key")
+    assert count == (2 if ends in ("cancelled", "taken back") else 1)
 
 
 @pytest.mark.parametrize("again", [SEND, BUTTON])

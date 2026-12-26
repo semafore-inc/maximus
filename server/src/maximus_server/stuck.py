@@ -1,4 +1,4 @@
-"""What follows when steps do not work: another way, one question to the person, and only then the end.
+"""What follows when steps do not work: another way, a fresh look, one question, and then the end.
 
 Also one line in the log for each step: its kind, how it ended, and when. No label, text, app
 or word.
@@ -12,10 +12,11 @@ from dataclasses import replace
 from types import MappingProxyType
 
 from . import messages as m
-from .prompt import quoted
 from .runtime import Publish
 from .speed import Timed
-from .tasks import Step, could_not, is_again, told
+from .state import Turn
+from .tasks import Step, could_not, describe, is_again, moves_on, told
+from .trying import TRIES, how_far, is_worn_out, what_failed
 
 log = logging.getLogger("maximus.steps")
 
@@ -32,6 +33,13 @@ REASONS = frozenset(
 ALIKE = 3
 #: The same if its control was gone, and the app had to be opened again in between: somebody uses another one.
 AWAY = 2
+#: What the model is told when it looks at the request afresh.
+AFRESH = (
+    "What you tried did not work, so look at the request afresh. This led nowhere: {failed}. "
+    "First look what your steps changed. If that is something nobody asked for, such as a reply that is open "
+    "now, a text that is gone or another view, put it right. Then do what was asked in another way: another "
+    "control, a key, the menu or open. If you cannot tell which person or thing is meant, ask."
+)
 
 
 class Stuck(Timed):
@@ -45,7 +53,8 @@ class Stuck(Timed):
         if self.task is None or step.status == "cancelled":
             return
         if step.status == "done":
-            self.task = replace(self.task, setbacks=0, turned_down=0)
+            insisted = self.task.insisted if moves_on(step.action) else 0
+            self.task = replace(self.task, setbacks=0, turned_down=0, insisted=insisted)
             return
         self._gate.queue = []
         if step.status == "stale":
@@ -54,7 +63,7 @@ class Stuck(Timed):
         else:
             self.task = replace(self.task, setbacks=self.task.setbacks + 1)
             if self.task.setbacks >= self.options.max_setbacks:
-                self._is_stuck("setbacks", f"I could not {could_not(step.action)}{self._where(step)}.")
+                self._is_stuck("setbacks", step.action)
         if self._turn is not None and self._turn.inputs:
             self._replace_work("step_failed")
 
@@ -68,12 +77,30 @@ class Stuck(Timed):
             if s.status == "stale" and is_again(s.action, step.action) and s.sent >= self._asked_at
         ]
         opened = [s for s in self._mine() if s.action.kind == "open_app" and s.sent > alike[0].sent]
+        most = self.options.max_setbacks * (1 if self.task.afresh else 2)
         if reason == "target_not_found" and len(alike) >= AWAY and opened:
             app = opened[-1].action.app or "that app"
             log.info("the person is asked (away). %s", self._last_steps())
             self._stop_and_ask(f"You are using another app. Shall I go on in {app}?")
-        elif len(alike) >= ALIKE or self.task.turned_down >= 2 * self.options.max_setbacks:
-            self._is_stuck("turned_down", f"I could not {could_not(step.action)}{self._where(step)}.")
+        elif len(alike) >= ALIKE or self.task.turned_down >= most:
+            self._is_stuck("turned_down", step.action)
+
+    def _leads_nowhere(self, action: m.Action, turn: Turn) -> bool:
+        """Has the model choose another way instead of a step that led nowhere twice at the same place."""
+        since = max(self._asked_at, self._began[1])
+        if self.task is None or action.draws or moves_on(action):
+            return False
+        if not is_worn_out(action, self._mine(), since):
+            return False
+        turn.ended, self._go_on = "look", True  # what follows counts on this step
+        self._briefing.note(
+            f"not sent: {describe(action)} led nowhere {TRIES} times, so it is not tried again. Choose "
+            "another way: another control or name, a key, the menu or open."
+        )
+        self.task = replace(self.task, insisted=self.task.insisted + 1)
+        if self.task.insisted > (0 if self.task.afresh else 1):
+            self._is_stuck("insisted", action, turn=turn)
+        return True
 
     def _count_miss(self, step: Step) -> None:
         """A step ran, and the check says that it changed nothing."""
@@ -81,33 +108,64 @@ class Stuck(Timed):
             return
         self.task = replace(self.task, misses=self.task.misses + 1)
         if self.task.misses >= self.options.max_setbacks:
-            did = f"I {told(step.action)}{self._where(step)}, but it did not work."
-            self._is_stuck("misses", did)
+            did = f"I {told(step.action)}{self._where(step.action)}, but it did not work."
+            self._is_stuck("misses", step.action, did)
 
-    def _is_stuck(self, rule: str, what: str) -> None:
-        """Asks the person once. If that did not help either, the request ends and says what did not work."""
+    def _ask_how_to_begin(self) -> bool:
+        if self.task is None or self.task.helped:
+            return False
+        log.info("the person is asked (no_start)")
+        self.task = replace(self.task, helped=True)
+        self._errors = 0
+        self._stop_and_ask("I did not understand that. What should I do first?")
+        return True
+
+    def _is_stuck(self, rule: str, action: m.Action, what: str = "", *, turn: Turn | None = None) -> None:
+        """First the model looks at the request afresh, then the person is asked, and then it ends.
+
+        ``turn`` is the answer that is being read, if that is where it showed.
+        """
         if self.task is None:
             return
         self.counters[f"stuck_{rule}"] += 1
+        where = self._where(action)
+        if not self.task.afresh:
+            self._look_afresh(rule, turn)
+            return
         if self.task.helped:
-            self._give_up(f"{what} Please have a look.", self.runtime.publish, rule=rule)
+            text = what or how_far(self._mine(), action, where)
+            self._give_up(text, self.runtime.publish, rule=rule)
             return
         log.info("the person is asked (%s). %s", rule, self._last_steps())
-        self.task = replace(self.task, helped=True, setbacks=0, misses=0, turned_down=0)
-        self._stop_and_ask(f"{what} Shall I try something else?")
+        self.task = replace(self.task, helped=True, setbacks=0, misses=0, turned_down=0, insisted=0)
+        what = what or f"I could not {could_not(action)}{where}."
+        self._stop_and_ask(f"{what} Shall I try something else?", turn)
 
-    def _stop_and_ask(self, question: str) -> None:
+    def _look_afresh(self, rule: str, turn: Turn | None) -> None:
+        """One new look at the request, with the newest picture and a list of what was tried.
+
+        It takes the place of the next question, which is shorter for it.
+        """
+        if self.task is None:
+            return
+        log.info("the model looks afresh (%s). %s", rule, self._last_steps())
+        self.task = replace(self.task, afresh=True, setbacks=0, misses=0, turned_down=0, insisted=0)
+        self._start_over = AFRESH.format(failed=what_failed(self._mine()) or "the last steps")
+        self._drop_queue("what was tried before it did not work")
+        if turn is None and self._turn is not None:
+            self._replace_work("stuck")
+        self._go_on = True
+
+    def _stop_and_ask(self, question: str, turn: Turn | None = None) -> None:
         self._asked_at = self._now()
-        if self._turn is not None:
+        if turn is None and self._turn is not None:
             self._replace_work("stuck")
         self._pause(question, self.runtime.publish)
 
-    def _where(self, step: Step) -> str:
+    def _where(self, action: m.Action) -> str:
         """The app that was opened last for this request, if any."""
-        opened = [
-            s for s in self._mine() if s.action.kind == "open_app" and s.status == "done" and s is not step
-        ]
-        return f" in {opened[-1].action.app}" if opened and step.action.kind != "open_app" else ""
+        opened = [s for s in self._mine() if s.action.kind == "open_app" and s.status == "done"]
+        return f" in {opened[-1].action.app}" if opened and action.kind != "open_app" else ""
 
     # ---- the log ---------------------------------------------------------------------------------
 
@@ -145,12 +203,4 @@ class Stuck(Timed):
 
     def _start_clean(self) -> None:
         super()._start_clean()
-        self._reasons = {}
-
-
-def real_name(target: m.Target | None) -> str:
-    """What the control is really called, for the model. It is text from the screen, so it is quoted."""
-    if target is None:
-        return ""
-    called = f"{quoted(target.label)}, and its role is {quoted(target.role)}"
-    return f". What is there is called {called}. Write the step again with that name if you mean it"
+        self._reasons, self._start_over = {}, ""

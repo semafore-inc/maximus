@@ -8,8 +8,9 @@ from dataclasses import replace
 from . import messages as m
 from .runtime import Publish
 from .seeing import Frame
-from .stuck import Stuck, real_name
+from .stuck import Stuck
 from .tasks import Step, told
+from .trying import needs_a_field
 
 #: The device says so only of a step that did nothing.
 DID_NOTHING = frozenset({"cancelled", "stale", "refused", "denied"})
@@ -34,15 +35,24 @@ class Results(Stuck):
         over = self.task is None or step.task != self.task.id
         if over and result.status == "denied":  # the person's "no" counts all the same
             self._gate.refuse(step.action, during=self._open, by_person=True, old=1)
-        ended = step.ends(result.status, self.frames.arrivals, self._now(), after=result.frame)
+        if result.status in DID_NOTHING:
+            self._gate.did_nothing(step.id)
+        ended = step.ends(
+            result.status,
+            self.frames.arrivals,
+            self._now(),
+            after=result.frame,
+            found=result.target,
+            missed=result.no_field and result.status == "done" and needs_a_field(step.action),
+        )
         if step.id in self._past:
             self._past = {name: past for name, past in self._past.items() if name != step.id}
             return
         self._last_result = self._now()
-        self._take_in(ended, result.reason, result.target)
+        self._take_in(ended, result.reason)
         self._expect_results()
 
-    def _take_in(self, step: Step, reason: str | None = None, target: m.Target | None = None) -> None:
+    def _take_in(self, step: Step, reason: str | None = None) -> None:
         """Notes how a step ended, and goes on from there."""
         self.steps[step.id] = step
         self._gate.doubtful = {k: v for k, v in self._gate.doubtful.items() if k != step.id}
@@ -53,7 +63,7 @@ class Results(Stuck):
             return
         older = step.rev != self.task.rev
         if not older or step.status not in ("cancelled", "stale"):
-            self._note_result(step, reason, real_name(target))
+            self._note_result(step, reason)
             self._go_on = True
         if not older:
             self._count_setback(step, reason)

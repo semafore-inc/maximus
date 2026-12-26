@@ -42,7 +42,9 @@ class Holder(Prover):
         """
         if action.draws or action.kind in ("scroll", "open_app"):
             return False
-        if before is not None and opens(before) and not is_named(action):
+        if self._turn is not None and self._turn.lost and not is_named(action):
+            why = "a step before it was not in the format"
+        elif before is not None and opens(before) and not is_named(action):
             why = "the step before it may have opened something"
         elif not self._looked and self._is_for_another_screen(action, frame):
             self._looked, why = True, "the screen has changed since you were asked"

@@ -38,8 +38,9 @@ To use a real model and to run it for yourself, read [SELF_HOSTING.md](SELF_HOST
 
 ## Speech from the microphone
 
-Words can come from the device, as `maximus.words`. Or the server listens to the microphone itself. For that it needs a
-speech recogniser that you run, and its address in `MAXIMUS_SPEECH_URL`:
+Words can come from the device, as `maximus.words`. If the device says with them that the end is missing (`cut`),
+nothing starts because of them, and the person is asked for the rest. Or the server listens to the microphone itself.
+For that it needs a speech recogniser that you run, and its address in `MAXIMUS_SPEECH_URL`:
 [SELF_HOSTING.md](SELF_HOSTING.md#speech-from-the-microphone) says how. Without one, `maximus.ready` tells the app that
 there is no voice.
 
@@ -112,6 +113,8 @@ results ------------------------- -+                                            
 | [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after, also when no step ran. Only a line with the exact label of a question counts |
 | [`tidying.py`](src/maximus_server/tidying.py), [`shorten.py`](src/maximus_server/shorten.py) | Keep the conversation with the model short |
 | [`stuck.py`](src/maximus_server/stuck.py) | What happens if steps do not work: another way, one question, then the end. Also the log of the steps |
+| [`trying.py`](src/maximus_server/trying.py) | Which steps wore out, what they really hit, and how far it got |
+| [`once_more.py`](src/maximus_server/once_more.py) | Whether the person asks for a message once more that went out, may have, or got a "no" |
 | [`requested.py`](src/maximus_server/requested.py) | Whether the person themself named the recipient and the text of a message |
 | [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, one for a hosted model, and a scripted model |
 | [`spending.py`](src/maximus_server/spending.py) | What a hosted model may cost, in a day and in a session |
@@ -150,19 +153,31 @@ Messages between the server and the device follow the [contract](../contract/REA
   answer, a key needs a new look too, because nobody knows yet what has opened. Return right after a text does not.
   Where the device sends only the areas that changed, a clock or a blinking caret does not count.
 - **The same step goes out twice at most.** The second time only 3 seconds after the first one has ended, however much
-  else moves on the screen, and only once the model was shown a picture from after that. It is the same step if the key or the label is the same, wherever the control is now. After
-  that the person is asked. A button such as "Send" is never pressed again without new words, nor is Return right after
-  it. "Next", arrow keys, Tab, page keys and scrolling may come several times.
+  else moves on the screen, and only once the model was shown a picture from after that. It is the same step if the key
+  or the label is the same, wherever the control is now. After that the person is asked. A button such as "Send" is
+  never pressed again without new words, nor is Return right after it. "Next", arrow keys, Tab, page keys and scrolling
+  may come several times. So may a key such as cmd+a in another field.
 - **A message says whose wish it is.** The step that sends it carries the recipient and the text (`requested`), but only
   if both stand in one sentence of the person. The device then need not ask. A name or a text that only the screen or the
   model knows is never passed on like that. **This is off** unless `MAXIMUS_DIRECT_MESSAGES=yes` is set.
-- **A message goes out once.** After a "no", it is not proposed again by any button or key until the person asks for it.
-  If nobody knows whether it went out, a picture without it is no proof, so only "again" or a yes to that question sends it
-  once more. Both hold for later requests too.
-- **A step that did not run is no failed attempt.** If a name or a place did not fit, the model hears why, and the real name
-  of the control if the device sends it. The same refusal three times, or eight in a row, leads to a question.
-- **After four steps in a row that did not work, the person is asked once** whether to try something else. If that does
-  not help either, the request ends, and the reply names the step that did not work.
+- **A message goes out once.** After it went out, or a "no", it is not proposed again by any button or key, also not
+  with another case or punctuation, until the person asks for it once more: with "again" and the name of the recipient,
+  with recipient and text, or with a yes to that question. "Did it work?" or an "again" about something else is no such
+  request. If nobody knows whether it went out, a picture without it is no proof. It is free again only if the device
+  says that the step did not run, or if it ran and the check sees that it did not work. All this holds for later
+  requests too.
+- **The model hears what is really there.** If a name or a place did not fit, it hears the real name of the control, as
+  quoted text and at most 80 characters of it. It also hears if a step ran but hit something else, or if a text had no
+  field to go to.
+- **A step that led nowhere twice at the same place is not sent a third time.** The model has to choose another way, unless
+  another step opened something in between or the person has spoken since.
+- **If nothing works, the model looks at the request afresh, once.** That happens after four failed steps in a row, eight
+  that did not fit, or if it insists on a step that led nowhere. It gets the request, a list of what failed and the newest
+  picture, and is told to put right first what its steps changed and nobody asked for. This takes the place of the next
+  question to the model, so it costs no extra one.
+- **Then the person is asked once** whether to try something else. If that does not help either, the request ends, and the
+  reply says how far it got and what was in the way.
+- **A request that the model cannot begin leads to one question** and not to its end.
 - **The app is not opened a third time.** If it had to be opened again because the person uses another one, they are asked
   whether to go on.
 - **There is one limit on questions to the model.** After 60 without new words, checks included, the person is asked

@@ -33,6 +33,13 @@ async def lose_the_words(s, name):
     s.session.heard(m.WordUpdate(name, "", True))
 
 
+async def say_that_it_is_cut(s, name):
+    """The recogniser on the device broke off, and the device says so with the words that it has."""
+    known = s.session._transcript.get(name)
+    body = {"v": 1, "epoch": s.session.epoch, "utterance": name, "final": True, "cut": True}
+    s.session.heard(m.parse_words({**body, "text": known.text if known else ""}))
+
+
 async def fall_silent(s, name):
     await asyncio.sleep(12.1)
 
@@ -44,7 +51,7 @@ async def until_asked(s):
     await asyncio.sleep(REACT_S)
 
 
-CUTS = [lose_connection, lose_the_words, fall_silent]
+CUTS = [lose_connection, lose_the_words, say_that_it_is_cut, fall_silent]
 
 
 def after(s, start, topic):
@@ -435,3 +442,22 @@ def test_only_one_place_sends_steps_and_task_messages():
         and re.search(r"publish\(\s*(?:m\.)?(?:TASK|ACTION)\b", path.read_text())
     }
     assert senders == {"way_out.py"}
+
+
+@pytest.mark.parametrize("known", ["", "delete the old report"])
+def test_a_sentence_that_the_device_calls_cut_starts_nothing(known):
+    """Also if its first words come with the message that says so. The rest could have been "from the list only"."""
+
+    async def scene(s):
+        if known:
+            await s.say(known, final=False)
+        else:
+            s.ask += 1
+            s.session.control(m.Control(s.session.epoch, "asked", s.ask))
+        words = {"utterance": "u1", "text": "delete the old report and the", "final": True, "cut": True}
+        s.session.heard(m.parse_words({"v": 1, "epoch": s.session.epoch, **words}))
+        await asyncio.sleep(10)
+
+    s = play(scene, then='click 5 5 button "Delete"\ndone', first=0.3)
+    assert s.actions == []
+    assert s.states[-1][0] == "asking"

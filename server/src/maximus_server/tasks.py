@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from .messages import Action, TaskState
+from .messages import Action, Target, TaskState
 from .prompt import quoted
 from .rules import needs_finished_speech, plain
 
@@ -38,6 +38,8 @@ class Task:
     utterances: tuple[str, ...] = ()
     noes: tuple[str, ...] = ()  #: Left out as side talk, but they hold a "don't".
     failed_checks: int = 0
+    insisted: int = 0  #: How often the model wrote a step again that had led nowhere before.
+    afresh: bool = False  #: Whether the model has looked at the request afresh because nothing worked.
     setbacks: int = 0  #: Steps in a row that the device could not carry out.
     misses: int = 0  #: Steps in a row that ran but changed nothing.
     turned_down: int = 0  #: Steps in a row that did not run, because a name or place did not fit.
@@ -66,12 +68,24 @@ class Step:
     overdue: bool = False  #: No newer picture came in time. It is checked as soon as one does.
     assumed: bool = False  #: ``unknown`` only because the connection was lost. The device may still tell.
 
+    found: Target | None = None  #: The control that it really hit, or that was there instead.
+    missed: bool = False  #: It ran, but needs a text field and there was none.
+
     @property
     def waiting(self) -> bool:
         """Whether the device still has to say how it ended."""
         return self.status == "sent" and not self.action.draws
 
-    def ends(self, status: str, arrivals: int, now: float, *, after: int | None = None) -> Step:
+    def ends(
+        self,
+        status: str,
+        arrivals: int,
+        now: float,
+        *,
+        after: int | None = None,
+        found: Target | None = None,
+        missed: bool = False,
+    ) -> Step:
         """This step with its result."""
         return replace(
             self,
@@ -81,6 +95,8 @@ class Step:
             after=after,
             verdict=None,
             assumed=False,
+            found=found,
+            missed=missed,
         )
 
 
@@ -184,9 +200,26 @@ def before_this(action: Action, earlier: Sequence[Action]) -> list[int]:
     enters = action.keys is not None and action.keys[-1] == "enter"
     to_field = action.kind == "click" and not needs_finished_speech(action)
     since = typed[-1] if fresh and (enters or to_field) else 0
+    if action.keys is not None and _is_for_its_field(action.keys):
+        since = max(since, _new_field(earlier))
     same = [n for n, one in enumerate(earlier) if n >= since and is_again(action, one)]
     pressed = bool(earlier) and presses_again(action, earlier[-1])
     return [*same, len(earlier) - 1] if pressed else same
+
+
+def _is_for_its_field(keys: tuple[str, ...]) -> bool:
+    """Whether a key only works in the field or on the control that has the keyboard, and sends nothing."""
+    return keys in _STAYS or (len(keys) == 1 and keys[0] in ("delete", "backspace"))
+
+
+def _new_field(earlier: Sequence[Action]) -> int:
+    """Where in ``earlier`` the control was clicked that has the keyboard now."""
+    at = 0
+    before = ""
+    for n, one in enumerate(earlier):
+        if one.kind in ("click", "double_click") and _label(one) != before:
+            at, before = n, _label(one)
+    return at
 
 
 def may_have_sent(action: Action, then: Sequence[Action]) -> bool:
@@ -201,14 +234,6 @@ def may_have_sent(action: Action, then: Sequence[Action]) -> bool:
     text = (action.text or "").strip()
     is_address = " " not in text and "." in text.strip(".")
     return not (is_address or set(_label(action).split()) & _LOOKS_UP)
-
-
-def same_message(a: Action, b: Action) -> bool:
-    """Whether two steps send the same text to the same recipient, by whatever button or key."""
-    one, other = a.message, b.message
-    if one is None or other is None:
-        return False
-    return (plain(one.to), one.text.split()) == (plain(other.to), other.text.split())
 
 
 def moves_on(action: Action) -> bool:

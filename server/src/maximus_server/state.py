@@ -44,6 +44,8 @@ class Turn:
     held: int = 0  # steps of earlier answers that it wrote again before it could see what they did
     wrote: tuple[m.Action, ...] = ()  # steps sent, or waiting to be
     dropped: int = 0
+    faults: tuple[str, ...] = ()  # why lines were dropped
+    lost: bool = False  # one of them was a step, and what follows may have needed it
     ignored: bool = False
     ended: str | None = None
     reply: str = ""  # the text of the last line
@@ -98,6 +100,7 @@ class State(Announcer):
         self._told_early: m.Reply | None = None  # a reply that was shown before its check
         self._wanted_again: frozenset[str] = frozenset()  # steps that the model wants to repeat
         self._rest_until = 0.0  # when to ask again after a step that needs a moment
+        self._worked: frozenset[str] = frozenset()  # steps after which some picture looked different
         self._asked_at = -1.0  # when the person was asked the last time because nothing worked
         self._look_after: int | None = None
         self._look_until = 0.0
@@ -252,11 +255,19 @@ class State(Announcer):
         return self.frames.seen > step.arrivals
 
     def _shows_effect(self, step: Step) -> bool:
-        """Whether a newer picture came, and looks different."""
+        """Whether a newer picture came that looks different, even if the newest is as before again."""
+        if step.id in self._worked:
+            return True
         before, latest = self.frames.get(step.frame), self.frames.latest
         if before is None or latest is None or before is latest:
             return self._shows(step)
         return self._shows(step) and before.data != latest.data
+
+    def _note_effects(self) -> None:
+        """With each new picture: which steps show in it."""
+        self._worked = self._worked | {
+            s.id for s in self._mine() if s.status == "done" and self._shows_effect(s)
+        }
 
     def _not_shown(self) -> list[Step]:
         """Steps that ran or may have run, and that no picture shows yet."""

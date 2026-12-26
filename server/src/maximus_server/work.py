@@ -12,7 +12,7 @@ from . import messages as m
 from .announcer import short_title
 from .gate import NO_PICTURE
 from .hearing import must_finish
-from .lines import BadLine, Line, LineAssembler, parse_line
+from .lines import FAULTS, BadLine, Line, LineAssembler, parse_line, was_step
 from .models import End, ModelError
 from .requested import is_asked_for, sends
 from .rules import may_limit, needs_finished_speech
@@ -21,10 +21,12 @@ from .seeing import Frame
 from .state import Turn
 from .tasks import Step, before_this, describe, ends_with, is_again, may_have_sent, moves_on, told
 from .tidying import Tidier
+from .trying import but_first
 
 log = logging.getLogger("maximus.session")
 
 REFUSED = "You said no to that before. Ask for it by its name if you want it now."
+NO_STEP = "could not work out the next step."
 NO_MODEL = "I cannot reach the model right now."
 #: The words were clear. Without a picture no step can be sent, so asking for other words would mislead.
 NO_SCREEN = "I cannot see your screen. Press Continue in the bar, or allow Screen Recording."
@@ -41,6 +43,7 @@ DECIDE = (
 class Worker(Tidier):
     """State and work of one session. :class:`~maximus_server.session.LiveSession` adds the inputs."""
 
+    _start_over = ""  #: What the model is told when it looks at the request afresh. Empty: it does not.
     _look: object | None = None  # a question that is forgotten if nothing comes of it
     _began: tuple[str, float] = ("", -1.0)  # the newest sentence, and when its first word came
 
@@ -158,6 +161,14 @@ class Worker(Tidier):
             delay = max(delay, self.task.started + self.options.first_picture - now)
         return delay
 
+    def _ask_how_to_begin(self) -> bool:
+        """Asks once instead of ending a request that nothing was tried for. ``False`` if that was done."""
+        raise NotImplementedError
+
+    def _leads_nowhere(self, action: m.Action, turn: Turn) -> bool:
+        """Whether this step was tried in vain before. :class:`~maximus_server.stuck.Stuck` says so."""
+        raise NotImplementedError
+
     def _repeats(self, action: m.Action, turn: Turn) -> bool:
         """Whether the model asks for a step again only because it has not seen the first one work.
 
@@ -179,7 +190,7 @@ class Worker(Tidier):
             return True
         if self._older_runs():
             return False  # it is held, and planned again if that one ran
-        mine = [s for s in self._mine() if not (s.action.draws or self._was_dropped(s))]
+        mine = [s for s in self._mine() if not (s.action.draws or s.missed or self._was_dropped(s))]
         same = [mine[n] for n in before_this(action, [s.action for s in mine])]
         same += [s for s in mine if ends_with(s.action, action) and s not in same and not self._shows(s)]
         if any(s.status == "done" and s.id in turn.unseen and not self._shows_effect(s) for s in same):
@@ -204,6 +215,14 @@ class Worker(Tidier):
                 self._go_on, self._rest_until = True, self._now() + self.options.after_step * self._errors
             turn.ended = "look"
             return True
+        if len(ran) >= MOST and not several and self.task is not None and not self.task.insisted:
+            self.task = replace(self.task, insisted=1)
+            self._briefing.note(
+                f"not sent again: {describe(action)} went out {MOST} times. Look whether it worked. If not, "
+                "choose another way: another control, a key, the menu or open."
+            )
+            turn.ended, self._go_on = "look", True
+            return True
         if len(ran) >= MOST and not several:
             self._pause(f"I have {told(action)} {MOST} times. Shall I do it again?", self.runtime.publish)
             return True
@@ -221,8 +240,8 @@ class Worker(Tidier):
         """Nothing is asked of the model or sent until the person has answered."""
         self._drop_queue("the person is asked first")
         self._go_on, self._nudge_at = False, None
-        if self.task is not None and self.task.state == "asking":
-            return
+        if self.task is not None and self.task.state == "asking" and self._question:
+            return  # the person has a question already
         self.counters["paused"] += 1
         if self._turn is not None:
             self._turn.ended = "ask"
@@ -247,9 +266,12 @@ class Worker(Tidier):
         if not task.announced and self._asks.is_hopeless(task.utterances):
             self._refuse_unnumbered()
             return
-        if self._is_too_long():
+        if self._is_too_long() or self._start_over:
             self.conversation = self._shorter()
             self._briefing.restart(self._picture_to_keep())
+        if self._start_over:
+            self._briefing.note(self._start_over)
+            self._start_over = ""
         if not self._starts():
             return
         self._failure = None
@@ -388,6 +410,7 @@ class Worker(Tidier):
     def _drop(self, turn: Turn, reason: str, count: int = 1) -> None:
         if count:
             turn.dropped += count
+            turn.faults = (*turn.faults, reason)
             self.counters["dropped"] += count
             self.counters[f"dropped_{reason}"] += count
 
@@ -412,7 +435,8 @@ class Worker(Tidier):
                 self._keep_named(turn)
         self._last_end = "wait" if nothing else turn.ended
         if turn.dropped:
-            self._briefing.note(f"{turn.dropped} line(s) were not in the format and were dropped.")
+            why = "; ".join(dict.fromkeys(FAULTS[one] for one in turn.faults))
+            self._briefing.note(f"{turn.dropped} line(s) were not in the format and were dropped: {why}.")
         repeats = turn.inputs and not turn.wrote and turn.ended in (None, "look")
         if (turn.inputs or turn.shown or turn.ended not in (None, "wait")) and not (broken or repeats):
             self._errors = 0
@@ -459,8 +483,8 @@ class Worker(Tidier):
         """The model waits. Once the person has finished, that must not go on for ever."""
         if self.task is None or self._speaking or self._undecided() or self._gate.queue:
             return
-        if self.task.state == "asking":
-            return  # the model asked something, and it is the person's turn
+        if self.task.state == "asking" and self._question:
+            return  # it is the person's turn
         if self._mine() or self._nudged:
             self._briefing.note(self._decide)
             self._try_again(about_step=True)
@@ -495,8 +519,10 @@ class Worker(Tidier):
             unclear = REFUSED if self._told_no else "I did not understand that. Please say it another way."
             if self.frames.latest is None:
                 unclear = NO_SCREEN
+            elif not self._mine() and not self._told_no and self._ask_how_to_begin():
+                return
             self._give_up(
-                "I could not work out the next step." if self._mine() and not self._told_no else unclear,
+                but_first(self._mine(), NO_STEP) if self._mine() and not self._told_no else unclear,
                 self.runtime.publish,
                 about_step=about_step and not self._told_no,
                 rule="no_answer",
@@ -520,6 +546,7 @@ class Worker(Tidier):
             line = parse_line(raw)
         except BadLine as bad:
             self._drop(turn, bad.reason)
+            turn.lost = turn.lost or was_step(raw)
             return
         turn.lines.append(raw)
         self.counters["lines"] += 1
@@ -538,14 +565,9 @@ class Worker(Tidier):
         if message is None or self.task is None or not sends(action):
             return action
         turn.message = None
-        action = replace(action, message=message)
-        if not self.options.direct_messages:
-            return action
         said = [text for _, text in self._transcript.texts(self.task.utterances)]
-        if not is_asked_for(message, said):
-            self.counters["message_not_asked"] += 1
-            return action
-        return replace(action, requested=message)
+        asked = self.options.direct_messages and is_asked_for(message, said)
+        return replace(action, message=message, requested=message if asked else None)
 
     def _say_or_end(self, line: Line, turn: Turn, publish: Publish) -> None:
         text = line.text or ""
@@ -681,6 +703,8 @@ class Worker(Tidier):
             self.counters["held_typing"] += 1
         elif self._look_first(action, frame, turn.wrote[-1] if turn.wrote else None):
             turn.late += 1
+        elif self._leads_nowhere(action, turn):
+            self.counters["blocked_worn_out"] += 1
         elif self._repeats(action, turn):
             self.counters["blocked_repeat"] += 1
             if turn.ended is not None:
@@ -764,7 +788,7 @@ class Worker(Tidier):
             from_partial=self._unfinished, ask=ask,
         )  # fmt: skip
         self._asks.sent(ask)
-        self._gate.sent(action)
+        self._gate.sent(name, action, during=self._open)
         self._looked = False
         self.steps = {**self.steps, name: step}
         self.counters["actions"] += 1

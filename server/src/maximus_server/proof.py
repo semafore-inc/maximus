@@ -18,6 +18,7 @@ from .prompt import quoted
 from .runtime import Publish
 from .state import State
 from .tasks import Step, describe, may_have_sent, told
+from .trying import but_first, what_it_hit, what_was_there
 
 log = logging.getLogger("maximus.session")
 
@@ -52,7 +53,7 @@ class Prover(State):
         self._go_on = self.task is not None
         self._maybe_check()
 
-    def _note_result(self, step: Step, reason: str | None = None, real: str = "") -> None:
+    def _note_result(self, step: Step, reason: str | None = None) -> None:
         note = f"{step.short} {step.status}"
         if step.status == "unknown":
             self._gate.doubt(step.id, step.action)
@@ -64,11 +65,11 @@ class Prover(State):
             note += f": {who}. Do not try it again"
         elif step.status == "stale":
             missed = reason is None or reason.startswith("target_")
-            note += (
-                f": nothing was done, because that control was not at that place{real or IN_PICTURE}"
-                if missed
-                else f": nothing was done, because the screen had changed{IN_PICTURE}"
-            )
+            why = "that control was not at that place" if missed else "the screen had changed"
+            there = what_was_there(step) if missed else ""
+            note += f": nothing was done, because {why}{there or IN_PICTURE}"
+        elif step.status == "done":
+            note += what_it_hit(step)
         if step.status != "done":
             self._finishing = self._was_done = None
         self._briefing.note(note)
@@ -307,6 +308,7 @@ class Prover(State):
         elif verdict.answer == "no":
             self._finishing = self._was_done = None
             self._go_on = True
+            self._gate.did_nothing(step.id)
             self._briefing.note(f"check: {step.short} did not work{because}{self._after_early()}")
             self._count_miss(now)
         elif verdict.answer == "yes" and self.task is not None:
@@ -341,7 +343,8 @@ class Prover(State):
         self.task = replace(self.task, failed_checks=self.task.failed_checks + 1)
         self._finishing = None
         if self.task.failed_checks >= self.options.max_failed_checks:
-            self._give_up("I could not confirm that it worked. Please have a look.", publish, rule="checks")
+            text = but_first(self._mine(), "could not confirm that it worked. Please have a look.")
+            self._give_up(text, publish, rule="checks")
             return
         because = f": {quoted(verdict.reason)}" if verdict.reason else ""
         state = "not finished" if verdict.answer == "no" else "the pictures do not show that it is finished"

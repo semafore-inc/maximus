@@ -133,7 +133,9 @@ class Result:
     status: str
     frame: int | None
     reason: str | None = None
-    target: Target | None = None  #: The real control, if its name did not fit.
+    #: The control that the step really hit, or that was there instead. Without a name, its label is empty.
+    target: Target | None = None
+    no_field: bool = False  #: A text or a key had no text field to go to.
 
 
 @dataclass(frozen=True)
@@ -212,6 +214,7 @@ class WordUpdate:
     final: bool
     words: tuple[Word, ...] = ()
     epoch: int | None = None
+    cut: bool = False  #: With ``final``: the end is missing. The rest could mean the opposite.
 
 
 @dataclass(frozen=True)
@@ -371,7 +374,8 @@ def parse_result(value: Any) -> Result:
     reason = body.get("reason")  # only a help, so an odd one is no reason to refuse the result
     known = reason if isinstance(reason, str) and len(reason) <= MAX_ID_CHARS else None
     target = _real_control(body.get("target"))
-    return Result(epoch, _name(body, "id"), _one_of(body, "status", STATUSES), frame, known, target)
+    status, no_field = _one_of(body, "status", STATUSES), body.get("no_field") is True
+    return Result(epoch, _name(body, "id"), status, frame, known, target, no_field)
 
 
 def _real_control(value: Any) -> Target | None:
@@ -379,7 +383,7 @@ def _real_control(value: Any) -> Target | None:
     if not isinstance(value, Mapping):
         return None
     label, role = value.get("label"), value.get("role")
-    if not isinstance(label, str) or not isinstance(role, str) or not label.strip():
+    if not isinstance(label, str) or not isinstance(role, str):
         return None
     return Target(label, role) if len(label) <= MAX_REAL_NAME and len(role) <= MAX_ID_CHARS else None
 
@@ -459,7 +463,9 @@ def parse_words(value: Any) -> WordUpdate:
             raise BadMessage("words holds something else")
         at = None if item.get("at") is None else _whole(item, "at")
         words.append(Word(_name(item, "w"), at))
-    return WordUpdate(_name(body, "utterance"), _text(body), body.get("final") is True, tuple(words), epoch)
+    final = body.get("final") is True
+    cut = final and body.get("cut") is True
+    return WordUpdate(_name(body, "utterance"), _text(body), final, tuple(words), epoch, cut)
 
 
 def parse_hello(value: Any) -> Hello:

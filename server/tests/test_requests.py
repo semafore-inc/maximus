@@ -363,7 +363,7 @@ def test_a_step_that_never_fits_is_not_sent_for_ever():
                 s.finish(action["id"], "stale")
 
     s = play(scene, then=BAR, obey=False)
-    assert len(s.actions) == 3
+    assert len(s.actions) == 2
     assert tasks(s)[-1] == ("asking", 1)
 
 

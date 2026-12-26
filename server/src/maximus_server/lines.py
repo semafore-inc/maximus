@@ -1,6 +1,7 @@
 """The model's output format: one action per line. ``server/LINE_FORMAT.md`` describes it.
 
-A line is either exactly right or it is dropped. Nothing here repairs, guesses or fills in.
+A line is either exactly right or it is dropped. Nothing here guesses or fills in. Only a missing line break
+between two whole steps is put back.
 """
 
 from __future__ import annotations
@@ -28,6 +29,19 @@ _TOKENS = re.compile(r'(?:[^\s"]+|"(?:[^"\\\x00-\x1f]|\\.)*")(?=\s|$)')
 _NUMBER = re.compile(r"-?[0-9]{1,5}")
 _ROLE = re.compile(r"[a-z][a-z_]{0,31}")
 _SHORT_ID = re.compile(r"a[0-9]{1,9}")
+
+
+#: What the model is told about each reason, so that it does not write the same again.
+FAULTS = {
+    "bad_key": "write a key like cmd+s or enter",
+    "bad_number": "X, Y, W and H are whole numbers",
+    "bad_text": "a text or a LABEL is one JSON string in quotes, and ROLE one small word without them",
+    "out_of_range": "X, Y, W and H run from 0 to 1000",
+    "too_long": "a text was too long",
+    "cut_off": "the answer was too long and ended in the middle of a line",
+    "unknown_verb": "each step goes on a line of its own that begins with one of the words of the format",
+    "wrong_fields": "something was missing or too much. ROLE and LABEL are never left out",
+}
 
 
 class BadLine(ValueError):
@@ -195,6 +209,22 @@ _WORDS: dict[str, tuple[int, ...]] = {
 }
 
 
+#: Steps that others may build on: a text that never went into its field, or the message that Return sends.
+_STEPS = frozenset({"click", "double", "right", "drag", "type", "key", "open", "message"})
+
+
+def was_step(raw: str) -> bool:
+    """Whether a line that is not in the format was meant as a step."""
+    return raw.split(maxsplit=1)[0] in _STEPS if raw.strip() else False
+
+
+_STRING = re.compile(r'"(?:[^"\\\x00-\x1f]|\\.)*"')
+_LABEL_AND_MORE = re.compile(
+    rf"(?:click|double|right|drag|open)\s[^\"]*{_STRING.pattern}"
+    rf"(?=(?:{'|'.join((*_ACTIONS, *_WORDS, 'message'))})(?:\s|$))"
+)
+
+
 def _split(line: str) -> list[str]:
     tokens: list[str] = []
     at = 0
@@ -208,6 +238,23 @@ def _split(line: str) -> list[str]:
         tokens.append(match.group())
         at = match.end()
     return tokens
+
+
+def apart(line: str) -> list[str]:
+    """Two whole steps on one line, where only the line break after a LABEL is missing.
+
+    Never after another text. There, a quote and a word can be the middle of what is to be typed.
+    """
+    found = _LABEL_AND_MORE.match(line)
+    if found is None:
+        return [line]
+    parts = [line[: found.end()], *apart(line[found.end() :])]
+    try:
+        for part in parts:
+            parse_line(part)
+    except BadLine:
+        return [line]
+    return parts
 
 
 def parse_line(line: str) -> Line:
@@ -248,7 +295,7 @@ class LineAssembler:
             elif len(line) > self._max:
                 self.too_long += 1
             elif line.strip():
-                out.append(line.strip())
+                out.extend(apart(line.strip()))
         self._keep(rest)
         return out
 
@@ -268,6 +315,6 @@ class LineAssembler:
         if not rest or skipping:
             return []
         if complete:
-            return [rest]
+            return apart(rest)
         self.cut_off += 1
         return []
