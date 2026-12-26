@@ -1,6 +1,6 @@
 import Foundation
 
-/// Keeps the recogniser running beside the app, and starts it again if it ends.
+/// Keeps the recogniser running beside the app, and starts it again if it ends or hangs.
 @MainActor final class Helper {
     /// Where it can be reached. The key keeps out the programs of other people on this Mac. Those of the same person could read it.
     struct Door: Sendable, Equatable {
@@ -18,7 +18,11 @@ import Foundation
         var pauses: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2), .seconds(5), .seconds(15), .seconds(30), .seconds(120), .seconds(600)]
     }
 
+    /// How many sentences in a row may stay without an answer before it is started again, which takes about 1 s.
+    static let mostStuck = 2
+
     private(set) var door: Door?
+    private var stuck = 0
     /// What compares the files gives this. It looks at the program that runs, by its number.
     typealias Look = @Sendable (pid_t) -> KnownFiles.Answer
 
@@ -60,9 +64,21 @@ import Foundation
     func holds(_ door: Door, from port: UInt16) -> Bool {
         guard door == self.door, let child else { return false }
         if child.holds(door.port, from: port) { return true }
-        self.door = nil
-        child.close()
+        giveUp()
         return false
+    }
+
+    /// The program behind this door has finished a sentence, or has left it without an answer for too long.
+    func judge(_ door: Door, isStuck: Bool) {
+        guard door == self.door else { return }  // that one is gone already
+        stuck = isStuck ? stuck + 1 : 0
+        if stuck >= Self.mostStuck { giveUp() }
+    }
+
+    /// Ends the program that runs, and `start` goes on with the next one. One that hangs is killed after 2 s.
+    private func giveUp() {
+        door = nil
+        child?.close()
     }
 
     /// One life of the program, and how long it could be used. Nil if trying again does not help.
@@ -86,7 +102,7 @@ import Foundation
         }
         let isOpen = await waiting.value
         let opened = ContinuousClock.now
-        if isOpen, !Task.isCancelled { self.door = door } else { child.close() }
+        if isOpen, !Task.isCancelled { (self.door, stuck) = (door, 0) } else { child.close() }
         await ended.value
         if self.child === child { (self.child, self.door) = (nil, nil) }
         return isOpen ? opened.duration(to: .now) : .zero

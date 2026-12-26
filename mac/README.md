@@ -368,8 +368,8 @@ uses the same files. Without them, `LocalHearing.isPossible()` is false, and peo
   too, take the sound and answer "yes". So for each sentence, the app checks that the program that it has started has the other end
   of the connection. Before that, no sound goes out and no word counts. If somebody else has it, the app starts its program again on
   another port.
-- **It ends with the app,** also if that crashes. If it ends by itself, it is started again. If it keeps failing, each start waits
-  longer, up to 10 minutes.
+- **It ends with the app,** also if that crashes. If it ends by itself, or leaves two sentences in a row without an answer for 4 seconds
+  each, it is started again. If it keeps failing, each start waits longer, up to 10 minutes.
 
 The tests use a made-up program. Only this one starts the real one, which takes about 420 MB of memory. It needs a sound file of
 16 kHz, and prints how long the words take:
