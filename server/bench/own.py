@@ -184,7 +184,8 @@ class OwnService:
     ) -> Answer:
         """See :class:`bench.hosted.Asks`."""
         body = {
-            **self._fixed, "messages": as_openai(conversation), "max_tokens": max_tokens + self._room,
+            **self._fixed, "messages": json.loads(b"".join(as_openai(conversation))),
+            "max_tokens": max_tokens + self._room,
             "stream": True, "stream_options": {"include_usage": True},
             **({"structured_outputs": {"regex": pattern}} if pattern else {}),
         }  # fmt: skip
