@@ -1,9 +1,9 @@
 """How macOS keeps the key of the person's own app, with two builds of a small program that uses the code of the app.
 
-Everything happens in a home folder of its own, with a login keychain of its own. The programs check that first.
-But the service of macOS behind it is the same for the whole Mac: it can show windows that ask for a password, and it can crash
-when a program that waits for an answer is stopped. Then the real keychain is locked too. So this runs only on GitHub, whose
-Macs are thrown away, and never on a Mac that somebody uses."""
+Everything happens in a home folder of its own, with a keychain of its own. The programs check that first.
+But the service of macOS behind it is the same for the whole Mac. It can show windows that ask for a password, even for a
+program that has forbidden it, and it can crash when a program that waits for an answer is stopped. Then the real keychain is
+locked too. So this runs only on GitHub, whose Macs are thrown away, and never on a Mac that somebody uses."""
 
 import os
 import subprocess
@@ -30,11 +30,12 @@ class OwnKeyTest(unittest.TestCase):
         (cls.home / "Library/Keychains").mkdir()
         cls.environment = {**os.environ, "HOME": str(cls.home), "CFFIXED_USER_HOME": str(cls.home), "TEST_HOME": str(cls.home)}
         cls.before = cls.of_this_mac()
-        login = cls.home / "Library/Keychains/login.keychain-db"
-        cls.at_home("security", "create-keychain", "-p", "test", login)
-        cls.at_home("security", "list-keychains", "-d", "user", "-s", login)
-        cls.at_home("security", "default-keychain", "-d", "user", "-s", login)
-        cls.at_home("security", "unlock-keychain", "-p", "test", login)
+        # Should macOS ever ask for its password, nobody must take it for the real one.
+        chain = cls.home / "Library/Keychains/maximus-test.keychain-db"
+        cls.at_home("security", "create-keychain", "-p", "test", chain)
+        cls.at_home("security", "list-keychains", "-d", "user", "-s", chain)
+        cls.at_home("security", "default-keychain", "-d", "user", "-s", chain)
+        cls.at_home("security", "unlock-keychain", "-p", "test", chain)
         cls.old, cls.new = cls.build("old"), cls.build("new")
 
     @staticmethod
