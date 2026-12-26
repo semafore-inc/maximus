@@ -250,30 +250,39 @@ What you say leaves this Mac in one of two ways, and Settings says under Privacy
 | | What leaves this Mac | What the server needs |
 |---|---|---|
 | With [the download for speech](#the-download-for-speech) | Only text (`maximus.words`), while you speak. Never sound, also not if something fails | `"words": true` in `maximus.ready` |
-| Without it, or on a Mac that cannot use it | The sound of your voice (`mic`) | Speech recognition of its own |
+| Before you get it, or on a Mac that cannot use it | The sound of your voice (`mic`) | Speech recognition of its own |
 
 - **This Mac decides, and no server does.** Once the download is there, Maximus changes over as soon as no task is going on, with a new connection.
-  If its files turn out to be damaged, it changes back in the same way.
+- **It never goes back to sound by itself.** If the files of the download are gone or damaged, or cannot be read, the microphone goes off, the bar asks you
+  to type, and Settings says what is wrong. Changed files are loaded again by themselves, once each time that Maximus runs. After that, and if you deleted
+  them, it takes a press. Files that could not be read are kept, and "Try again" only looks again. The microphone comes back once they are fine.
+  To send the sound meanwhile, press "Send the sound to my server instead" in Settings under Privacy. That holds until your Mac can do it again.
 - **A server that does not take words** gets no sound instead. The bar then asks you to type.
-- **Each word has its time**, so that "this one" means what the pointer was on when you said it.
+- **Each word has its time**, so that "this one" means what the pointer was on when you said it. A sentence of more than about 350 words goes without
+  the times, because one message has room for only 16 KB.
 - **A sentence ends after half a second of quiet.** One that is broken off says so to the server, with only the words from before. After Stop, nothing of it follows.
+  After a minute without a pause, a new one begins. A yes at its start does not count, because it may be the rest of something else.
 - **In English only.** For another language, use a server that hears, without the download.
 
 ### Answering a question
 
 - **With the card's buttons, or by typing "yes" or "no" in the bar.** Only a sentence that is nothing but a yes counts as one: "yes, but change the
   time" is a new request. "No", "stop", "don't" and "wait" anywhere in a sentence say no, and what else it says goes out as a request.
-- **Only for the card that you could read.** If it changes, or if you began to type before it was there, press Return again.
+- **Only for the card that you could read.** While the bar is minimised or something covers all of it, no yes counts. When the card is back, it takes
+  a moment until a yes counts again. If it changes, or if you began to type before it was there, press Return again.
 - **By voice**, in English, once [the download for speech](#the-download-for-speech) is there and the microphone is on. Say "yes" or "no" when you
   have read the card, which then says so. The words are recognised on this Mac. Those that the server recognises never count, because it could then agree to its own steps.
   A program on this Mac does this while the microphone is on, and takes about 420 MB of memory.
 - **While this Mac plays sound, no spoken yes counts**, unless only headphones play it. Otherwise a web page could say yes to its own step. The card then
-  does not offer it, and the button and Return work as always. A spoken no counts all the same. macOS says which programs play something,
+  does not offer it, and the button and Return work as always. A spoken no still counts if it can be told from the sound. Without a short pause
+  before it, as during a video, it cannot: use the card's button, or Escape in the bar. macOS says which programs play something,
   not whether it can be heard, so a call or a silent player that keeps its sound open counts too. So do wireless headphones that do not say what they are, and AirPlay as long as it is the Mac's output.
   Speakers in the socket for headphones look like headphones.
 - **Any voice in the room counts.** Maximus cannot tell yours from that of somebody else who says yes to the card.
 - **"Yes ... but change the time."** If you go on before the step has begun, the yes is taken back, and Maximus asks again. A yes counts after half a
   second of quiet, and the step often begins less than half a second after that. What you say later is a new request, and the step has happened.
+  If the microphone goes off or changes in that time, for example because headphones connect, nobody hears whether you go on. Maximus then asks again too.
+- **If the recogniser fails in the middle of a sentence**, the card stops offering a spoken yes until the recogniser works again.
 - **While the screen is paused**, nothing that you say or ask for is sent. The bar says so, and its button ends the pause.
 
 ### The download for speech
@@ -363,7 +372,7 @@ uses the same files. Without them, `LocalHearing.isPossible()` is false, and peo
   have it any more, the program is not started.
 - **Its files are compared with known checksums before each start,** because other programs of the same person can write into that
   folder. Once the program runs, the app looks whether it has loaded exactly these files, and whether none of them was changed in the
-  meantime. If not, it is ended, and all of it is compared again. Another program could still change the model later, while it runs.
+  meantime. If not, it is ended, and all of it is compared again. A file that cannot be read is read once more after a second, and does not count as changed. Another program could still change the model later, while it runs.
 - **The app only believes its own program.** The program shares its port, so another program of the same person could listen there
   too, take the sound and answer "yes". So for each sentence, the app checks that the program that it has started has the other end
   of the connection. Before that, no sound goes out and no word counts. If somebody else has it, the app starts its program again on

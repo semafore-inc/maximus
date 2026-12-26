@@ -49,14 +49,26 @@ def test_nothing_after_the_last_pause_changes_nothing():
     assert texts == ["stop", "Stop."]
 
 
-def test_a_text_that_is_written_anew_does_not_appear_twice():
-    """If it changes earlier words, the recogniser sends the whole part again, and does not say so."""
-    steps = [(320, "delta", "make it"), (640, "delta", "Make it 20"), (960, "delta", " percent")]
-    assert hear(MadeUpNemo(steps, last="Make it 20 percent."))[:3] == [
-        "make it",
-        "Make it 20",
-        "Make it 20 percent",
-    ]
+@pytest.mark.parametrize(
+    ("deltas", "text"),
+    [
+        (("1.", "1 million"), "1.1 million"),
+        (("wait", "wait"), "waitwait"),
+        (("make it 2", "0"), "make it 20"),
+        (("the", " the"), "the the"),
+        (("Yes. ", "Yes."), "Yes."),  # a mark for the language was taken out, with the space before it
+    ],
+)
+def test_live_text_only_grows(deltas, text):
+    """What looks like the same words again is what the person said."""
+    steps = [(320 * n, "delta", delta) for n, delta in enumerate(deltas, 1)]
+    assert hear(MadeUpNemo(steps, last="Something else."))[-2] == text
+
+
+def test_the_finished_text_takes_the_place_of_the_live_one():
+    """Only there are numbers written as digits."""
+    steps = [(320, "delta", "twenty five"), (640, "completed", "25"), (960, "delta", "percent")]
+    assert hear(MadeUpNemo(steps, last="percent.")) == ["twenty five", "25", "25 percent", "25 percent."]
 
 
 def test_each_word_has_the_time_when_it_began():
@@ -73,11 +85,6 @@ def test_each_word_has_the_time_when_it_began():
     assert last.text == "Make this one blue."
     assert [word for word, _, _ in last.words] == last.text.split()
     assert [end for _, _, end in last.words] == [0.5, 1.0, 1.5, 2.0]
-
-
-def test_a_sentence_that_comes_again_with_a_comma_is_not_doubled():
-    steps = [(320, "delta", "wait"), (640, "delta", "Wait, stop"), (960, "delta", " it")]
-    assert hear(MadeUpNemo(steps, last="Wait, stop it."))[:3] == ["wait", "Wait, stop", "Wait, stop it"]
 
 
 def test_a_word_keeps_its_time_when_words_before_it_change():

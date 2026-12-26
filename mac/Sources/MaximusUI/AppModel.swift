@@ -37,7 +37,7 @@ public struct LiveWish: Sendable {
     public let server: ServerAccess?
     /// In place of `server` where each connection wants a new grant: at the hosted Maximus, and at the person's own app.
     public var hosted: (any ServerEntry)? = nil
-    /// Who turns speech into text. With `.everything`, no sound may go to the server.
+    /// Who turns speech into text. No sound may go to the server where `keepsSound` says so.
     public var heardHere = HeardHere.never
 }
 
@@ -54,7 +54,7 @@ extension LiveWish {
     public private(set) var settings: AppSettings
     public private(set) var live: LiveComputer
     public private(set) var session: Session
-    public var isMinimised = false
+    public var isMinimised = false { didSet { tellCard() } }
     public var fieldText = "" {
         didSet {
             if oldValue.isEmpty, !fieldText.isEmpty {
@@ -139,7 +139,7 @@ extension LiveWish {
         self.isAway = isAway
         isBarShown = !waitsForBar
         serverProblem = problem
-        let here = HeardHere(hearing?.state)
+        let here = HeardHere(hearing?.state, staysHere: settings.soundStaysHere)
         let live = makeLive(wish.hearing(here))
         (self.live, session, heardHere) = (live, live.session, here)
         self.account?.onChange = { [weak self] in if self?.isHosted == true { self?.rebuild() } }
@@ -210,7 +210,11 @@ extension LiveWish {
     public func bar(isShown: Bool) {
         isBarShown = isShown
         session.sendingIsShown(isShown)
+        tellCard()
     }
+
+    /// Minimised, only the strip is left, which has no card.
+    private func tellCard() { session.card(isSeen: isBarShown && !isMinimised) }
 
     /// Even a minimised bar has to say that the screen is sent, or that the microphone is on.
     public var needsStrip: Bool { session.isCapturing && session.linkState != .none || session.microphone == .on }
@@ -230,6 +234,11 @@ extension LiveWish {
 
     /// In Settings. It does not connect by itself, as a press on Talk does.
     public func chooseMicrophone(_ on: Bool) { change { $0.microphoneOn = on } }
+
+    /// The person's own choice, in Settings. It holds until this Mac can turn speech into text again.
+    public func sendSoundInstead() {
+        if heardHere == .notNow { change { $0.soundStaysHere = false } }
+    }
 
     private func listen() {
         guard settings.microphoneOn else { return session.setMicrophone(on: false) }
@@ -386,6 +395,7 @@ extension LiveWish {
         session.pauseScreen(settings.screenPaused)
         session.screen(isAway: isAway, why: awayWhy)
         session.sendingIsShown(isBarShown)
+        tellCard()
         allowed = Set(Permission.allCases.filter { permissions.state($0) == .allowed })
         live.start()
         listen()
@@ -408,22 +418,34 @@ extension LiveWish {
         _ = makeWay([], 1)
         let (wish, problem) = choice.wish(settings, canSee: canSee, tokens)
         if let problem { serverProblem = problem }
-        heardHere = HeardHere(hearing?.state)
+        heardHere = hearsHere
         live = makeLive(wish.hearing(heardHere))
         session = live.session
         begin()
         lookAtMissing()
     }
 
-    /// The download is there, or is not used any more. The next session goes the other way, once nothing is going on in this one.
+    /// What the next session will do.
+    private var hearsHere: HeardHere { HeardHere(hearing?.state, staysHere: settings.soundStaysHere) }
+
+    /// The download is there, or cannot be used any more. If that takes another session, it comes once nothing is going on in this one.
     private func followHearing() {
+        if hearing?.state == .ready, !settings.soundStaysHere {
+            settings.soundStaysHere = true
+            store.save(settings)
+        }
         let (here, isSpare) = withObservationTracking {
-            (HeardHere(hearing?.state), session.isSpare)
+            (hearsHere, session.isSpare)
         } onChange: { [weak self] in
             Task { @MainActor in self?.followHearing() }
         }
-        guard here != heardHere, isSpare else { return }
-        rebuild()
+        guard here != heardHere else { return }
+        guard here != .notNow else {
+            // At once, also in the middle of a task. The session can stay, because it does less than before and nothing else.
+            heardHere = here
+            return session.hearNobody()
+        }
+        if isSpare { rebuild() }
     }
 
     public func quit() {
@@ -479,7 +501,8 @@ extension LiveWish {
     /// Typing "yes" is the same as the button on the card. True if nothing is left to send.
     private func answers(_ text: String, to question: Approval) -> Bool {
         let answer = ShortAnswer(text, to: question.summary)
-        let isMeant = questionBefore == question
+        // For a yes, the card must also be there now, and not only when the person began to write.
+        let isMeant = questionBefore == question && (answer != .yes || session.isRead)
         if case .no(goesOn: true) = answer {
             if isMeant { session.answerTyped(question, yes: false) }
             return false

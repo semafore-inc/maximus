@@ -1,12 +1,13 @@
 """A recogniser on this computer that the server starts itself, and that ends with the server.
 
 ``PORT`` tells the program where to listen, on ``127.0.0.1`` only. ``MAXIMUS_SPEECH_KEY`` tells it which key
-to ask for, so that nothing else on this computer can use it. From then on it is like any other recogniser
-with an address. It answers ``GET /health`` with 200 once it can hear.
+to ask for, which keeps out the programs of other people on this computer. From then on it is like any other
+recogniser with an address. It answers ``GET /health`` with 200 once it can hear.
 """
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import os
@@ -21,7 +22,7 @@ from pathlib import Path
 
 import httpx
 
-from . import RecogniserError
+from . import RecogniserError, peer
 
 log = logging.getLogger("maximus.recogniser")
 
@@ -30,41 +31,96 @@ START_SECONDS = 60.0
 #: One that ends sooner than this after its start may do so again. So the next start waits longer each time.
 LIVED_SECONDS = 10.0
 PAUSES_S = (0.5, 1.0, 2.0, 5.0, 15.0, 30.0)
+#: How many sentences in a row may stay without an answer before it is started anew, which takes about 1 s.
+MOST_STUCK = 2
+LOOK_S = 0.05
 #: All that the program gets of our environment. Keys are none of its business.
 PASSED_ON = ("HOME", "LANG", "PATH", "TMPDIR", "USER", "MAXIMUS_VOICE_FOLDER")
 _LEASH = Path(__file__).with_name("leash.py")
 
 
 class Beside:
-    """The program. It is started again if it ends by itself."""
+    """The program. It is started again if it ends, if it does not start, and if it hangs."""
 
-    def __init__(self, path: Path, *, start_seconds: float = START_SECONDS) -> None:
-        """Starts it, and waits until it can hear. Raises :class:`RecogniserError` if it cannot."""
+    def __init__(self, path: Path) -> None:
+        """Starts it, and does not wait for it: people can type at once."""
         self._path, self._port, self.key = path, _free_port(), secrets.token_urlsafe(24)
         self.url = f"http://127.0.0.1:{self._port}/v1"
-        self._over = threading.Event()
+        self._over, self._can_hear = threading.Event(), threading.Event()
         self._lock = threading.Lock()  # nothing may be started once it is over
-        self._process = self._start()
-        try:
-            self._wait(start_seconds)
-        except RecogniserError:
-            self.close()
-            raise
-        threading.Thread(target=self._watch, name="recogniser", daemon=True).start()
+        self._process: subprocess.Popen[bytes] | None = None
+        self._stuck = 0  # how many sentences in a row it has left without an answer
+        self.trouble: str | None = None  #: Why the last start failed, until one works.
+        threading.Thread(target=self._keep, name="recogniser", daemon=True).start()
 
     def close(self) -> None:
         """Ends it."""
         with self._lock:
             self._over.set()
-            self._let_go()
+            self._can_hear.clear()
+            # The leash ends the program when its input ends.
+            if self._process is not None and self._process.stdin is not None:
+                self._process.stdin.close()
 
-    def _let_go(self) -> None:
-        """The leash ends the program when its input ends."""
-        if self._process.stdin is not None:
-            self._process.stdin.close()
+    async def ready(self) -> None:
+        """Waits while it starts. Raises :class:`RecogniserError` if it cannot start.
+
+        What a person says meanwhile is kept, so the first sentence is heard too.
+        """
+        while not self._can_hear.is_set():
+            if self._over.is_set() or self.trouble is not None:
+                raise RecogniserError(self.trouble or "the recogniser on this computer was ended")
+            await asyncio.sleep(LOOK_S)
+
+    def holds(self, ours: int) -> bool:
+        """Whether it is this program that answers on a connection from our port ``ours``, and no other."""
+        return self._process is not None and peer.holds(self._process.pid, self._port, ours)
+
+    def was_heard(self) -> None:
+        """It has finished a sentence."""
+        self._stuck = 0
+
+    def was_stuck(self) -> None:
+        """It was there, and left a sentence without an answer. Ends it if that happens again and again."""
+        self._stuck += 1
+        if self._stuck >= MOST_STUCK:
+            log.warning("the recogniser hangs, so it is ended")
+            self._stuck = 0
+            self._kill()
+
+    def _keep(self) -> None:
+        """Starts it, and again each time that it has ended."""
+        short = 0  # how many lives in a row were
+        while True:
+            began = time.monotonic()
+            self.trouble = self._live()
+            self._can_hear.clear()
+            if self._over.is_set():
+                return
+            log.warning("%s, so it is started again", self.trouble or "the recogniser ended")
+            short = short + 1 if self.trouble or time.monotonic() - began < LIVED_SECONDS else 0
+            if self._over.wait(PAUSES_S[min(short, len(PAUSES_S)) - 1] if short else 0):
+                return
+
+    def _live(self) -> str | None:
+        """One life of it, from its start to its end. The answer is why it could never hear, if so."""
+        with self._lock:
+            if self._over.is_set():
+                return None
+            try:
+                process = self._process = self._start()
+            except OSError as error:
+                return f"the recogniser on this computer cannot be started: {type(error).__name__}"
+        trouble = self._wait(process)
+        if trouble is None:
+            self.trouble, self._stuck = None, 0
+            self._can_hear.set()
+            process.wait()
+        self._kill()  # mostly, nothing is left
+        process.wait()
+        return trouble
 
     def _start(self) -> subprocess.Popen[bytes]:
-        self._began = time.monotonic()
         env = {name: os.environ[name] for name in PASSED_ON if name in os.environ}
         return subprocess.Popen(  # noqa: S603
             [sys.executable, "-I", str(_LEASH), str(self._path)],
@@ -74,39 +130,26 @@ class Beside:
             start_new_session=True,  # Control-C is for the server, and this ends with it
         )
 
-    def _wait(self, seconds: float) -> None:
-        until = time.monotonic() + seconds
+    def _wait(self, process: subprocess.Popen[bytes]) -> str | None:
+        """Waits until it can hear. The answer is why it cannot, if so."""
+        until = time.monotonic() + START_SECONDS
         with httpx.Client(trust_env=False, timeout=1.0) as client:
             while time.monotonic() < until:
-                if self._process.poll() is not None:
-                    raise RecogniserError("the recogniser on this computer ended at once")
+                if process.poll() is not None:
+                    return "the recogniser on this computer ended at once"
                 try:
                     if client.get(f"http://127.0.0.1:{self._port}/health").status_code == httpx.codes.OK:
-                        return
+                        return None
                 except httpx.HTTPError:
                     pass  # it does not listen yet
-                time.sleep(0.05)
-        raise RecogniserError("the recogniser on this computer took too long to start")
+                time.sleep(LOOK_S)
+        return "the recogniser on this computer took too long to start"
 
-    def _watch(self) -> None:
-        short = 0  # how many lives in a row were
-        while True:
-            self._process.wait()
-            with contextlib.suppress(ProcessLookupError, PermissionError):  # mostly, nothing is left
+    def _kill(self) -> None:
+        """Ends the leash and everything on it, now."""
+        if self._process is not None:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(self._process.pid, signal.SIGKILL)
-            short = short + 1 if time.monotonic() - self._began < LIVED_SECONDS else 0
-            if self._over.wait(PAUSES_S[min(short, len(PAUSES_S)) - 1] if short else 0):
-                return
-            log.warning("the recogniser ended, so it is started again")
-            with self._lock:
-                if self._over.is_set():
-                    return
-                self._process = self._start()
-            try:
-                self._wait(START_SECONDS)
-            except RecogniserError as error:
-                log.warning("%s", error)
-                self._let_go()
 
 
 def _free_port() -> int:

@@ -99,6 +99,11 @@ class SpeechSource(Protocol):
         """Whether words arrive while the person is still speaking."""
         ...
 
+    @property
+    def works(self) -> bool:
+        """Whether a person who connects now can speak, as far as is known. If not, they are told to type."""
+        ...
+
     def options(self, deliver: Deliver, began: Began) -> dict[str, Any]:
         """Options that the agent must be made with. For ``deliver`` and ``began`` see :meth:`attach`."""
         ...
@@ -117,12 +122,17 @@ class LiveSpeech:
 
     live = True
 
-    def __init__(self, transcriber: Any) -> None:
+    def __init__(self, transcriber: Any, *, works: Callable[[], bool] = lambda: True) -> None:
         """Raises :class:`~maximus_server.newer.NeedsNewerSemafore` if semafore has no live speech."""
         if not newer.HAS_LIVE_SPEECH:
             raise newer.NeedsNewerSemafore("live speech")
-        self._transcriber = transcriber
+        self._transcriber, self._works = transcriber, works
         self._clock = SoundClock()
+
+    @property
+    def works(self) -> bool:
+        """See :class:`SpeechSource`."""
+        return self._works()
 
     def options(self, deliver: Deliver, began: Began) -> dict[str, Any]:
         """See :class:`SpeechSource`."""
@@ -193,9 +203,8 @@ class _Recognised:
             async with aclosing(self._recogniser.hear(speech)) as texts:
                 async for said in texts:  # once this ends, semafore takes the last one as settled
                     if isinstance(said, Spoken):
-                        start = speech.audio_start
-                        words = tuple(timed(w, start + begin, start + end) for w, begin, end in said.words)
-                        yield heard(pending=said.text, words=words)
+                        # From the start of this speech, as here. semafore adds its place on the track.
+                        yield heard(pending=said.text, words=tuple(timed(*word) for word in said.words))
                     else:
                         yield heard(pending=said)
         except RecogniserError as error:
@@ -216,6 +225,7 @@ class FinishedSpeech:
     """Speech to text with any semafore transcriber. Words arrive after each pause, not during speech."""
 
     live = False
+    works = True
 
     def __init__(self, transcribe: Callable[[sf.Utterance], object]) -> None:
         """``transcribe`` is the async method of a transcriber, such as ``sf.models.deepgram()``'s."""

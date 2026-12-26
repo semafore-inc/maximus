@@ -40,7 +40,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public var isRead: Bool { approval != nil && approval == read }
     /// The question can be answered aloud.
     public var hearsYes: Bool { approval != nil && microphone == .on && canHearYes }
-    /// The recogniser is there, and the microphone hears nothing that this Mac plays.
+    /// The recogniser works, the microphone hears nothing that this Mac plays, and the card can be seen.
     private var canHearYes = false
     public private(set) var drawings: [Drawing] = []
     public private(set) var cursor: OwnCursor?
@@ -114,6 +114,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     static let longestWaitMs: UInt64 = 70_000
     /// Whether the words about the pictures can be seen. Without them there are no pictures.
     @ObservationIgnored private var isShown = true
+    @ObservationIgnored private var isCardSeen = true
     @ObservationIgnored private var isScreenOn = false
     @ObservationIgnored private var looksAfresh = false
     /// When the microphone went off in the middle of a sentence.
@@ -123,7 +124,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// The person pressed Talk to begin something new, and none of it was sent yet.
     @ObservationIgnored private var early: EarlyWords?
     /// What the bar says if nobody turns speech into words.
-    @ObservationIgnored public let cannotHear: String
+    @ObservationIgnored public private(set) var cannotHear: String
+    /// False where the sound has to stay on this Mac and nothing here turns it into words. Then the microphone never opens.
+    @ObservationIgnored private var mayBeHeard: Bool
     /// The same for this connection only. The next one may lead to another server.
     @ObservationIgnored private var isHeard = true
     /// The server has said on this connection what it can do.
@@ -230,6 +233,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         sound: (any SoundLooking)? = nil
     ) {
         cannotHear = (hearing != nil ? .everything : heardHere ?? .never).cannotHear
+        mayBeHeard = hearing != nil || heardHere != .notNow
+        (isHeard, canHear) = (mayBeHeard, mayBeHeard)
         played = PlayedSound(sound, clock: clock)
         self.keyboard = keyboard
         self.isTypingPassword = isTypingPassword
@@ -253,13 +258,14 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         mic.onSamples = { [weak self] in self?.receive(samples: $0) }
         mic.onFailure = { [weak self] in self?.microphoneFailed($0) }
         mic.onGap = { [weak self] in
+            self?.takeBackYes()
             self?.endSpeech()
             self?.voice.shut()
             self?.ear?.forget()
             self?.early = nil
         }
         ear = hearing.map { hearing in
-            Listener(hearing, clock: clock, isAloud: { [played] in played.isAloud }) { [weak self] in self?.heard($0) }
+            Listener(hearing, clock: clock, isDoubtful: { [weak self, played] in played.isAloud || self?.isCardSeen != true }) { [weak self] in self?.heard($0) }
         }
         played.onLook = { [weak self] in self?.followEar() }
     }
@@ -407,7 +413,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// For an answer in so many words. Writing it starts the wait again, which is for a press that was meant for something else.
     public func answerTyped(_ approval: Approval, yes: Bool) {
-        if isRead { give(approval, yes: yes) }
+        if isRead || !yes { give(approval, yes: yes) }
     }
 
     private func answerAloud(_ approval: Approval, yes: Bool) {
@@ -416,6 +422,15 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         answer(approval, yes: yes)
         if self.approval == approval { agreedAloud = nil }
         followEar()
+    }
+
+    /// The core takes a yes back when somebody speaks, as long as the step has not begun. This is for when nobody hears any more whether
+    /// the person goes on, such as when headphones connect. The speech has to be ended at once.
+    private func takeBackYes() {
+        guard agreedAloud != nil else { return }
+        agreedAloud = nil
+        beginSpeech()
+        tell(.speech(.started))
     }
 
     private func give(_ approval: Approval, yes: Bool) {
@@ -434,6 +449,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public func listen() {
         wantsVoice = true
         if case .blocked = microphone { microphone = .off }
+        // No server has to say this first.
+        if !mayBeHeard, !saidCannotHear { sayCannotHear() }
         listenAgain()
     }
 
@@ -455,6 +472,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         }
         // Whatever the bar says, mute ends with the microphone off.
         if on { talk() } else { mic.stop() }
+        if !on { ear?.expectNewRecogniser() }
         // Resting counts as on: it would come back by itself after the password field.
         guard on != (microphone == .on || microphone == .resting), !on || !hasFailed else {
             // It came on by itself, and this is the wish to connect.
@@ -466,6 +484,16 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         if microphone == .on { mic.start() } else { rest() }
         if on { link.need(.listening) }
         sayNeed()
+    }
+
+    /// What this Mac needs to turn speech into text is gone, and no sound may leave instead. A task that is under way goes on. Only another
+    /// session hears again.
+    public func hearNobody() {
+        guard mayBeHeard else { return }
+        // First, because the server has to know that the sentence is cut.
+        closeMicrophone()
+        (mayBeHeard, isHeard, canHear, cannotHear) = (false, false, false, HeardHere.notNow.cannotHear)
+        if wantsVoice { sayCannotHear() }
     }
 
     private func sayCannotHear() {
@@ -596,6 +624,15 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         if !isShown { link.drop(.requestOver) }
     }
 
+    /// The bar with the card came or went, for example because it was minimised or something else covers it. Nobody agrees to what they
+    /// do not see. When it is back, it has to be read first.
+    public func card(isSeen: Bool) {
+        guard isSeen != isCardSeen else { return }
+        isCardSeen = isSeen
+        if !isSeen { (canSayYes, read) = (false, nil) } else if approval != nil { waitForYes() }
+        followEar()
+    }
+
     /// The core decides whether pictures may be sent at all. The app can always send less.
     private func turnScreen() {
         let on = isCapturing && isShown && !atPassword && !isAway && !isTryingAgain
@@ -648,6 +685,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// The server hears nothing more, so nobody else will say that the sentence is over.
     private func rest() {
+        takeBackYes()
         ear?.forget()
         if hasHeard { sentenceCutAt = voice.isMidSentence ? clock.nowMs : nil }
         (hasHeard, early) = (false, nil)
@@ -804,7 +842,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             // What is said meanwhile is lost. The rest of that sentence could mean the opposite of the whole one.
             isReady = false
             if !up {
-                isHeard = true
+                isHeard = mayBeHeard
                 onward = .notSaid
                 endSpeech()
                 ear?.forget()
@@ -825,7 +863,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             guard var fields = message.object else { return }
             resumeToken = fields.removeValue(forKey: "resume")
             let (hears, takesWords) = (fields.removeValue(forKey: "voice")?.bool ?? true, fields.removeValue(forKey: "words")?.bool ?? false)
-            isHeard = ear == nil ? hears : takesWords
+            isHeard = mayBeHeard && (ear == nil ? hears : takesWords)
             (isReady, canHear) = (true, isHeard)
             onward = Onward(fields.removeValue(forKey: "hosted"))
             // For the connection, which makes the pictures ready.
@@ -980,8 +1018,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func receive(samples: [Float]) {
-        guard microphone == .on, mayLookAndListen(), !hasFailed else { return }
+        guard microphone == .on, mayBeHeard, mayLookAndListen(), !hasFailed else { return }
         hasHeard = true
+        ear?.lookForNewRecogniser()
         let allowed = voice.pass(samples)
         // Before anything else, because the first words would also make a connection.
         if isPaused {
@@ -1212,7 +1251,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// can begin.
     private func followEar() {
         played.watch(ear != nil && microphone == .on && (approval != nil || agreedAloud != nil))
-        let can = ear?.isReady == true && !played.isAloud
+        let can = ear?.canBeOffered == true && !played.isAloud && isCardSeen
         if can != canHearYes { canHearYes = can }
     }
 
@@ -1252,7 +1291,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         ear?.ask(nil)
         clock.at(clock.nowMs + Self.settleMs) { [weak self] in
             guard let self, settling == turn else { return }
-            (canSayYes, read) = (true, approval)
+            if isCardSeen { (canSayYes, read) = (true, approval) }
+            // Out of sight, only a no counts.
             if let question, approval == question { listen(for: question) }
         }
     }

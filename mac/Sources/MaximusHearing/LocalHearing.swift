@@ -4,10 +4,15 @@ import MaximusKit
 /// Recognises words on this Mac with NVIDIA's Nemotron, in a program of its own that the app starts. Nothing leaves this Mac.
 @MainActor public final class LocalHearing: WordHearing {
     public var onWords: ((HeardWords) -> Void)?
-    /// The files are there, but not as they were published. Nothing was started. `HearingDownload.areNotGenuine` takes it from here.
+    /// The files are there, but not as they were published. Nothing was started. `HearingDownload.replaceIfNotGenuine` takes it from here.
     public var onNotGenuine: (() -> Void)? {
         get { helper.onNotGenuine }
         set { helper.onNotGenuine = newValue }
+    }
+    /// The files could not be read. `HearingDownload.areUnreadable` takes it from here.
+    public var onUnreadable: (() -> Void)? {
+        get { helper.onUnreadable }
+        set { helper.onUnreadable = newValue }
     }
     private let helper: Helper
     /// How long a program may take for the end of a sentence before it counts as stuck.
@@ -26,11 +31,11 @@ import MaximusKit
 
     public convenience init(folder: URL? = nil) {
         let files = HearingFiles(folder: folder ?? HearingFiles.usual)
-        self.init(command: { files.command(port: $0) }, compare: { files.compared() })
+        self.init(command: { files.command(port: $0) }, compare: { try files.compared() })
     }
 
     init(
-        command: @escaping @Sendable (UInt16) -> [String], compare: @escaping @Sendable () -> Helper.Look?, timing: Helper.Timing = .init(),
+        command: @escaping @Sendable (UInt16) -> [String], compare: @escaping @Sendable () throws -> Helper.Look?, timing: Helper.Timing = .init(),
         patience: Duration = .seconds(4)
     ) {
         self.patience = patience

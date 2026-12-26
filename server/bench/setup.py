@@ -81,17 +81,28 @@ def real(
 
 
 def ask_server(
-    base_url: str, model: str, key: str | None, transport: httpx.BaseTransport | None = None
+    base_url: str,
+    model: str,
+    key: str | None,
+    transport: httpx.BaseTransport | None = None,
+    *,
+    other: bool = False,
 ) -> str:
-    """The version of the vLLM server. Checks that it serves the model that was named."""
+    """The version of the vLLM server. Checks that it serves the model that was named.
+
+    ``other``: it need not be vLLM. Then it may have no version.
+    """
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     root = urlunsplit((*urlsplit(base_url)[:2], "/version", "", ""))
     try:
         with httpx.Client(headers=headers, timeout=10, trust_env=False) as http:
             listed = http.get(f"{base_url.rstrip('/')}/models").raise_for_status().json()
-            found = http.get(root).raise_for_status().json()
+            answer = http.get(root)
         names = {entry["id"] for entry in listed["data"]}
-        running = f"vllm {found['version']}"
+        if other and answer.status_code != 200:
+            running = "unknown"
+        else:
+            running = f"vllm {answer.raise_for_status().json()['version']}"
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as error:
         raise Unfit(f"the model server could not be asked what it runs: {type(error).__name__}") from None
     if model not in names:
@@ -129,7 +140,9 @@ AROUND = (
     "guard.py",
     "rehearse.py",
     "report.py",
+    "scores.py",
     "servers.py",
+    "speed.py",
 )
 
 

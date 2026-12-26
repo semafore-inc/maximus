@@ -1,3 +1,4 @@
+import AppKit
 import MaximusDemo
 import MaximusKit
 import Testing
@@ -163,6 +164,50 @@ import Testing
         clock.advance(by: Session.settleMs)
         model.submitField()
         #expect(answers.isEmpty && model.fieldText == "yes")
+    }
+
+    /// The X on the bar and the shortcut leave only a strip, and something else can cover the bar.
+    @Test(arguments: ["minimised", "covered"]) func nothingSaysYesWhileTheCardIsHidden(_ why: String) {
+        model.bar(isShown: true)
+        show()
+        clock.advance(by: Session.settleMs)
+        #expect(model.session.canSayYes)
+        if why == "minimised" { model.toggleBar() } else { model.bar(isShown: false) }
+        #expect(!model.session.canSayYes)
+        clock.advance(by: 5000)
+        #expect(!model.session.canSayYes)
+        if why == "minimised" { model.isMinimised = false } else { model.bar(isShown: true) }
+        #expect(!model.session.canSayYes)
+        clock.advance(by: Session.settleMs)
+        #expect(model.session.canSayYes)
+    }
+
+    /// The window itself tells of it. Nothing of it is shown here.
+    @Test func theBarWindowSaysThatItIsCovered() {
+        var isSeen = true
+        let bar = BarWindow(model: model) { _ in isSeen }
+        show()
+        clock.advance(by: Session.settleMs)
+        #expect(model.session.canSayYes)
+        isSeen = false
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: bar.panel)
+        #expect(!model.session.canSayYes)
+    }
+
+    @Test func theTypedWordsStayInTheFieldUntilTheCardCouldBeReadAgain() {
+        model.bar(isShown: true)
+        show()
+        clock.advance(by: Session.settleMs)
+        model.fieldText = "yes"
+        model.bar(isShown: false)
+        model.bar(isShown: true)
+        model.submitField()
+        #expect(answers.isEmpty && model.fieldText == "yes")
+        clock.advance(by: Session.settleMs)
+        model.submitField()
+        clock.advance(by: Session.settleMs)
+        model.submitField()
+        #expect(answers == [true])
     }
 
     @Test func stopStillStopsEverything() {

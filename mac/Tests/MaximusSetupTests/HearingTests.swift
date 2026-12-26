@@ -60,6 +60,9 @@ import Testing
     func theFirstRequestCanBeSpokenIfTheMicrophoneIsOn(state: HearingFilesState?) {
         #expect(model(state).0.canSpeak)
         #expect(!model(state, microphone: .refused).0.canSpeak && !model(state, microphone: .notYet).0.canSpeak)
+        host.heardHere = .notNow
+        #expect(!model(state).0.canSpeak, "nobody would hear it")
+        host.heardHere = .later
         host.settings.microphoneOn = false
         #expect(!model(state).0.canSpeak)
     }
