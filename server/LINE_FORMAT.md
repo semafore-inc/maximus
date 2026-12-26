@@ -57,6 +57,7 @@ to the model. Both must change together with this page.
 | `ignore` | The newest words were not for Maximus | No. Unfinished work may follow |
 | `say "TEXT"` | A short reply on the screen | No |
 | `remember "TEXT"` | What the model will need from this screen later. Older pictures are taken away, and this stays | No |
+| `keep` | The person asks for something to be remembered for good, or for the last such line to be taken back. The line has no text: a [separate question](src/maximus_server/keeping.py) that sees only the person's own words decides that, and what is kept. The model is told about this line only if the device has a lasting memory | No |
 | `title "TEXT"` | A few words for the bar | No |
 | `ask "TEXT"` | A question that must be answered first | Yes |
 | `change "TEXT"` | The person changed the request. `TEXT` is the new one. The server raises `rev` | Yes |

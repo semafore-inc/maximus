@@ -96,6 +96,9 @@ class _SdkRuntime:
     def start_check(self, turn: int) -> None:
         self._start("check", "background", turn=turn)
 
+    def start_keeping(self) -> None:
+        self._unless_ended(lambda: self.ctx.spawn(self.jobs["keep"], lane="background", survives="interrupt"))
+
     def start_tidy(self) -> None:
         self._unless_ended(lambda: self.ctx.spawn(self.jobs["tidy"], lane="perception", survives="interrupt"))
 
@@ -278,12 +281,13 @@ def _handlers(connection: _Connection) -> dict[str, Callable[[Any], None]]:
         m.VIEW_TRACK: lambda v: live().view(m.parse_view(v)),
         m.NAMES_TRACK: lambda v: live().controls(m.parse_names(v)),
         m.INSTRUCTIONS_TRACK: lambda v: live().instructions(m.parse_instructions(v)),
+        m.KEPT_TRACK: lambda v: live().kept(m.parse_kept(v)),
         m.SCREEN_INFO_TRACK: lambda v: live().screen_info(m.parse_screen(v)),
     }
 
 
 #: Each message on these says something of its own, however late it comes.
-LATE_COUNTS = frozenset({m.RESULT_TRACK, m.TYPED_TRACK, m.NAMES_TRACK})
+LATE_COUNTS = frozenset({m.RESULT_TRACK, m.TYPED_TRACK, m.NAMES_TRACK, m.KEPT_TRACK})
 
 
 def _in_order(connection: _Connection, track: str) -> InOrder | None:
@@ -343,6 +347,10 @@ def build_agent(
         if found := connections.find(ctx.session_id):
             await found.live.check(turn, ctx.publish)
 
+    async def keep(ctx: sf.TaskContext) -> None:
+        if found := connections.find(ctx.session_id):
+            await found.live.keep()
+
     async def tidy(ctx: sf.TaskContext) -> None:
         if found := connections.find(ctx.session_id):
             await found.live.tidy()
@@ -355,7 +363,7 @@ def build_agent(
         finally:
             connections.ended(ctx.session_id)
 
-    connections.jobs = {"work": work, "check": check, "tidy": tidy, "watch": watch}
+    connections.jobs = {"work": work, "check": check, "keep": keep, "tidy": tidy, "watch": watch}
 
     @newer.on(agent, "obs.maximus.*", keep="all")
     async def on_message(ctx: sf.Context, change: sf.Change) -> None:

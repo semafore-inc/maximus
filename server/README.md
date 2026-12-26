@@ -169,6 +169,7 @@ results ------------------------- -+                                            
 | [`tidying.py`](src/maximus_server/tidying.py), [`shorten.py`](src/maximus_server/shorten.py) | Keep the conversation with the model short |
 | [`stuck.py`](src/maximus_server/stuck.py) | What happens if steps do not work: another way, one question, then the end. Also the log of the steps |
 | [`trying.py`](src/maximus_server/trying.py) | Which steps wore out, what they really hit, and how far it got |
+| [`keeping.py`](src/maximus_server/keeping.py), [`remembering.py`](src/maximus_server/remembering.py) | The lasting memory: whether the person's own words ask for something to be kept, and what the device is told |
 | [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, one for a hosted model, and a scripted model |
 | [`spending.py`](src/maximus_server/spending.py) | What a hosted model may cost, in a day and in a session |
 | [`speed.py`](src/maximus_server/speed.py) | How long each request waits for its first token and its first step. Numbers only |
@@ -322,6 +323,12 @@ Messages between the server and the device follow the [contract](../contract/REA
 - **A model that hangs does not hold up the person.** If it has not answered at all for 8 seconds, new words end the wait,
   and it is asked again with them.
 
+- **Only the person's own words get into the lasting memory.** The model that sees the screen can only say that something
+  may have to be kept. What it is, and whether the person asked for it, a second short question decides that is given
+  their words of this request, the two sentences before, and what was remembered a moment ago: no picture, no page and
+  nothing that the other model wrote. The device asks the person before it saves a line. If the answer cannot be read,
+  nothing is kept. A request that asked for nothing else ends when the device says that the line is saved, without a
+  check, because no picture shows it. This question has not been tried with a real model yet.
 - **"Tell me when the download is finished" stays open.** This works in the live view only. The model says what it waits
   for, and the bar shows it. The model is asked again only when the screen has changed. The first 20 questions come soon
   after a change, because most things that somebody waits for happen within seconds: after 0.2 seconds, and more slowly,
@@ -369,7 +376,8 @@ list of names. The model gets pictures only for a request, unless `MAXIMUS_READ_
 keep them longer in a cache in its memory.
 `clear_memory` forgets the conversation at once. It keeps the person's lasting wishes, which the app sends from its
 settings after every hello: they stand behind the rules in each prompt that decides what to do, are never logged or
-written to disk, and only the app can change them. Sessions that lost their connection are kept for two minutes, 50 at
+written to disk, and only the app can change them. The same holds for the lines of the lasting memory, whose file is on
+the person's computer. Sessions that lost their connection are kept for two minutes, 50 at
 most. The model server is a separate program: [SELF_HOSTING.md](SELF_HOSTING.md) says how to keep it from logging what
 it is sent.
 

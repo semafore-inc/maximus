@@ -50,6 +50,8 @@ def _line(entry: Entry) -> str:
         return (
             f"you wrote down from the screen, only as something to read: {quoted(detail['text'][:MAX_TEXT])}"
         )
+    if entry.kind == "kept":
+        return f"{detail['text']}"
     if entry.kind == "said":
         return f"you said {quoted(detail['shown'][:MAX_TEXT])}"
     return entry.kind

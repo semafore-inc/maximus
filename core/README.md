@@ -43,6 +43,7 @@ core/scripts/test-c.sh
 | `tests/live.rs` | The live view starts nothing, and stops for a pause, a locked screen and a server that does not confirm what it saw |
 | `tests/names.rs` | The names of the controls go to the server whole or not at all, only during a request, and change nothing else |
 | `tests/wishes.rs` | The person's lasting wishes go to the server after every hello and once a change rests, and change nothing else |
+| `tests/keeping.rs` | What gets into the lasting memory, who is asked first, and how a line is taken back |
 | `tests/results.rs` | Which picture a result names, and where an `asked` says it came from |
 | `tests/noise.rs` | Speech that the server ignores, and what it must leave alone |
 | `tests/properties.rs` | The rules hold for random and hostile events, judged by a separate model that was written from the contract alone |

@@ -344,6 +344,11 @@ class Transcript:
         wanted = set(names)
         return [(name, said.text) for name, said in self._utterances.items() if name in wanted]
 
+    def earlier(self, names: Iterable[str], most: int = 2) -> tuple[str, ...]:
+        """The last whole sentences for us that are none of these, the newest last."""
+        others = [said for name, said in self._utterances.items() if name not in set(names)]
+        return tuple(said.text for said in others if said.final and said.text and not said.aside)[-most:]
+
     def newest_last(self, names: Iterable[str]) -> list[str]:
         """Those of these utterances that are known, in the order in which they got their last words."""
         known = [self._utterances[name] for name in names if name in self._utterances]

@@ -44,7 +44,7 @@ class Device:
             if frame["type"] == "app.event":
                 topic, data = frame["payload"]["topic"], frame["payload"]["data"]
                 self.events.append((self.now(), topic, data))
-                if topic != m.SAY and topic != m.READY and data.get("ask") is None:
+                if topic not in (m.SAY, m.READY, m.KEEP) and data.get("ask") is None:
                     raise AssertionError(f"{topic} without the number of its request")
                 if topic == m.ACTION and self.obey and data["kind"] in m.INPUT_KINDS:
                     self.finish(data["id"])
@@ -328,6 +328,28 @@ def test_lasting_wishes_reach_the_model_and_a_connection_that_is_continued():
         asyncio.run(scene(url))
     assert len(model.asked) >= 2
     assert all('"Use British spelling."' in talk.messages[0].text for talk in model.asked)
+
+
+def test_what_the_person_wants_remembered_reaches_the_device_and_its_answer_comes_back():
+    server, model = serve(["keep\ndone"], checks=['remember "Mom is Mama in WhatsApp"'])
+
+    async def scene(url):
+        async with device(url) as d:
+            d.send(m.INSTRUCTIONS_TRACK, text="", facts=["Uses Apple Mail"])
+            # Together, semafore 0.1.1 may handle the request before the facts.
+            await d.until(m.READY)
+            d.show()
+            d.type("remember that Mom is Mama in WhatsApp")
+            [line] = await d.until(m.KEEP)
+            assert line["text"] == "Mom is Mama in WhatsApp"
+            d.send(m.KEPT_TRACK, id=line["id"], status="saved")
+            async with asyncio.timeout(8):
+                while d.of(m.TASK)[-1]["state"] != "done":  # noqa: ASYNC110
+                    await asyncio.sleep(0.01)
+
+    with server as url:
+        asyncio.run(scene(url))
+    assert '["Uses Apple Mail"]' in model.asked[0].messages[0].text
 
 
 def test_nothing_private_reaches_logs_or_disk(caplog, tmp_path, monkeypatch):
