@@ -52,7 +52,7 @@ def test_background_speech_during_long_typing(run, talk):
 @pytest.mark.xfail(
     strict=False,
     raises=AssertionError,
-    reason="server: after the model has ignored the first half of a sentence, it hears the rest as if that were for it. "
+    reason="server: after the model has ignored the first half of a sentence, it hears the rest as if it were for it. "
     "It depends on the timing. 464e3a9 is right in all of them, so take this mark away when that is in main",
 )
 @pytest.mark.parametrize("pause", [0.0, 0.15, 0.3, 0.45])
