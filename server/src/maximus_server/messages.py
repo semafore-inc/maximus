@@ -131,6 +131,9 @@ class Result:
     no_field: bool = False  #: A text or a key had no text field to go to.
     field_unknown: bool = False  #: A text was typed, and nobody knows whether that is the right field.
     check: str | None = None  #: With ``target_changed``: which check found that out. For the log.
+    #: Whether it sends, pays, publishes, deletes for good, runs a program or grants access. The core judges
+    #: that by the real control. ``None`` if the device does not say.
+    serious: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -388,7 +391,20 @@ def parse_result(value: Any) -> Result:
     unknown = body.get("field_unknown") is True
     check = body.get("check")
     check = check if isinstance(check, str) and check in CHECKS else None
-    return Result(epoch, _name(body, "id"), status, frame, known, target, no_field, unknown, check)
+    given = body.get("serious")
+    serious = given if isinstance(given, bool) else None
+    return Result(
+        epoch,
+        _name(body, "id"),
+        status,
+        frame,
+        known,
+        target,
+        no_field,
+        unknown,
+        check=check,
+        serious=serious,
+    )
 
 
 def _real_control(value: Any) -> Target | None:
