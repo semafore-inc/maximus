@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 
 from .messages import Action, Target
 from .prompt import quoted
@@ -105,7 +105,26 @@ def what_it_hit(step: Step) -> str:
 
 
 def _led_nowhere(step: Step) -> bool:
-    return step.status in ("stale", "failed") or step.missed or step.verdict == "no"
+    return step.status in ("stale", "failed") or step.missed or step.idle or step.verdict == "no"
+
+
+def misses_in_a_row(steps: Iterable[Step], worked: Collection[str]) -> int:
+    """How many answers in a row, up to now, had only steps that missed, whatever the reason.
+
+    A step that nobody knows about yet says nothing. One that ``worked`` ends the row.
+    """
+    answers: set[int] = set()
+    for step in sorted(steps, key=lambda s: s.ended, reverse=True):
+        if _led_nowhere(step):
+            answers.add(step.answer)
+        elif step.status == "done" and step.id in worked:
+            break
+    return len(answers)
+
+
+def brought_something(steps: Iterable[Step], worked: Collection[str]) -> bool:
+    """Whether one of these steps did something that shows."""
+    return any(s.status == "done" and s.id in worked and not _led_nowhere(s) for s in steps)
 
 
 def is_worn_out(action: Action, steps: Iterable[Step], since: float) -> bool:

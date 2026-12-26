@@ -129,7 +129,7 @@ def test_failed_steps_lead_to_a_question_then_to_a_reason(answer):
         s.type("show the menu")
         await answers(s, device, seconds=12)
         assert s.states[-1][0] == "asking"
-        assert s.said == ['I could not click "B8" in Safari. Shall I try something else?']
+        assert s.said == ['I could not click "B6" in Safari. Shall I try something else?']
         s.type(answer)
         await answers_after(s, device)
 

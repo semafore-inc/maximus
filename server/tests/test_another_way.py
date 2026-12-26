@@ -151,7 +151,7 @@ def test_one_fresh_look_then_a_question_then_an_end_that_says_how_far_it_got():
 
 def test_a_fresh_look_can_put_a_mistake_right_and_finish():
     """A double click opened a reply. The model closes it, and gets there by the menu."""
-    wrong = [f'double 300 {y} text "See you"\n' for y in (100, 200, 300, 400)]
+    wrong = [f'double 300 {y} text "See you"\n' for y in (100, 200)]
     right = 'key esc\nright 300 100 text "See you"\nclick 320 180 row "Edit"\ndone "Changed."'
 
     async def scene(s):
@@ -162,7 +162,7 @@ def test_a_fresh_look_can_put_a_mistake_right_and_finish():
     s = play(scene, [*wrong, right], then="done", then_check=WORKS)
     assert s.states[-1][0] == "done"
     assert s.said == ["Changed."]
-    assert "look at the request afresh" in s.model.asked[4].messages[-1].text
+    assert "look at the request afresh" in s.model.asked[2].messages[-1].text
 
 
 def test_nothing_changes_for_a_request_without_trouble():

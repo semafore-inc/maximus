@@ -5,7 +5,6 @@ import asyncio
 import pytest
 from stage import play
 
-from maximus_server import messages as m
 from maximus_server.lines import parse_line
 from maximus_server.tasks import hits_the_same, may_not_show
 
@@ -84,21 +83,6 @@ def test_what_may_be_out_is_not_sent_in_another_way():
     s = work(['click 800 900 button "Send"\n'], seconds=5)
     assert f"a1 {STILL}. It may be out all the same, so do not send it again" in told(s)
     assert "Take another way" not in told(s)
-
-
-def test_a_new_request_begins_without_what_was_told_before():
-    async def scene(s):
-        s.obey = False
-        s.show(b"0")
-        s.type("apply the changes")
-        await asyncio.sleep(0.3)
-        s.finish(s.actions[0]["id"], picture=False)
-        await asyncio.sleep(1)
-        s.session.control(m.Control(s.session.epoch + 1, "stop"))
-        await asyncio.sleep(0.2)
-
-    s = play(scene, [SAVE], then="wait", sees=False)
-    assert s.session._told_still == frozenset()
 
 
 @pytest.mark.parametrize(

@@ -24,7 +24,6 @@ from .tasks import (
     before_this,
     describe,
     ends_with,
-    hits_the_same,
     is_again,
     may_have_sent,
     moves_on,
@@ -209,9 +208,7 @@ class Worker(Tidier):
                 self._wait_for_effect(action, ended, turn)
                 return True
             same, mine = ([s for s in steps if s not in missed] for steps in (same, mine))
-        ran = [s for s in mine if s.status == "done" and (s in same or hits_the_same(s.action, action))]
-        if still := [s for s in ran if s.id in turn.unseen and not self._shows_effect(s)]:
-            self._hold_unseen(action, still, turn)
+        if self._hold_unseen(action, same, mine, turn):
             return True
         if any(s.id in turn.unseen or (self._runs(s) and not several) for s in same):
             return True
@@ -266,6 +263,8 @@ class Worker(Tidier):
         if not task.announced and self._asks.is_hopeless(task.utterances):
             self._refuse_unnumbered()
             return
+        if self._tell_no_effect():
+            return
         if self._is_too_long() or self._start_over:
             self.conversation = self._shorter()
             self._briefing.restart(self._picture_to_keep())
@@ -292,7 +291,6 @@ class Worker(Tidier):
             self._nudged = True
             self._briefing.note(self._decide)
         self._nudge_at, self._rest_until = None, 0.0
-        self._tell_no_effect()
         parts = self._briefing.compose(
             self._transcript, task.utterances, self.frames, self._trail, self._read_already()
         )
@@ -777,8 +775,9 @@ class Worker(Tidier):
             self._announce(publish)
         name = self._ids.action()
         step = Step(
-            name, m.Ids.short(name), self.task.id, self.task.rev, action, frame.number, sent=self._now()
-        )
+            name, m.Ids.short(name), self.task.id, self.task.rev, action, frame.number, sent=self._now(),
+            answer=self.counters["asked"],
+        )  # fmt: skip
         if action.ids is not None:
             known = {s.short: s.id for s in self.steps.values()}
             action = replace(action, ids=tuple(known.get(i, i) for i in action.ids))

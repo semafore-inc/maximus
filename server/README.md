@@ -178,10 +178,11 @@ Messages between the server and the device follow the [contract](../contract/REA
   opened may work without showing it, so nothing is said about them.
 - **A click that changed nothing may aim anew.** If no picture shows a change 3 seconds after it, the same control may
   be clicked at another place, four times in all. Never a button that may send something.
-- **If nothing works, the model looks at the request afresh, once.** That happens after four failed steps in a row, eight
-  that did not fit, or if it insists on a step that led nowhere. It gets the request, a list of what failed and the newest
+- **After two answers in a row that missed, the model makes a new plan.** It does not matter why they missed: a wrong name,
+  a click that did nothing, a text without a field. The same happens if it insists on a step that led nowhere. It gets the request, a list of what failed and the newest
   picture, and is told to put right first what its steps changed and nobody asked for. This takes the place of the next
-  question to the model, so it costs no extra one.
+  question to the model, so it costs no extra one. There are three new plans for a request at most, and another one only
+  if a step has done something since the last.
 - **Then the person is asked once** whether to try something else. If that does not help either, the request ends, and the
   reply says how far it got and what was in the way.
 - **A request that the model cannot begin leads to one question** and not to its end.

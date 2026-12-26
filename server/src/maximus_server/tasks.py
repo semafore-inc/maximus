@@ -69,6 +69,9 @@ class Step:
     assumed: bool = False  #: ``unknown`` only because the connection was lost. The device may still tell.
 
     found: Target | None = None  #: The control that it really hit, or that was there instead.
+    answer: int = 0  #: Which answer of the model it came with. Those of one answer were planned together.
+    idle: bool = False  #: It ran, and the screen looks as before.
+    unsure: bool = False  #: The same, but it may have sent something. So nobody knows whether it worked.
     missed: bool = False  #: It ran, but needs a text field and there was none.
 
     @property
