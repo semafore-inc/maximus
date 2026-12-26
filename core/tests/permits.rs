@@ -524,3 +524,14 @@ fn giving_the_computer_back_asks_for_nothing() {
     permit(&mut app, "p2", json!({}));
     assert_eq!(step(&mut app, "a", merged(sends(), &json!({"permit":"p2"})), chat()), "ask");
 }
+
+/// "No, say hello instead" takes the card away and asks for the other message.
+#[test]
+fn a_correction_goes_out_although_it_took_a_card_away() {
+    let (mut app, _) = shows_a_card(chat());
+    let now = withdrawn(&mut app, "correction");
+    permit(&mut app, "p2", json!({"text":"Hello"}));
+    let hello = json!({"value":"Hello","fields":[{"name":"Nachricht","value":"Hello"}]});
+    let action = merged(merged(sends(), &json!({"permit":"p2"})), &now);
+    assert_eq!(step(&mut app, "a", action, merged(chat(), &hello)), "run");
+}
