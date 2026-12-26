@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .asking import adds_nothing
 from .controls import Controls
 from .conversation import Part, Picture
 from .hearing import Transcript, Utterance
@@ -68,6 +69,11 @@ class Briefing:
             not _same(self._told.get(u.id, ("", False))[0], u.text) for u in _heard(transcript, utterances)
         )
 
+    def was_told_all(self, transcript: Transcript, utterances: tuple[str, ...]) -> bool:
+        """Whether nothing was said that the model does not know, but for an "um" or a cough."""
+        said = ((self._told.get(u.id, ("", False))[0], u.text) for u in _heard(transcript, utterances))
+        return all(known == text or adds_nothing(known, text, final=False) for known, text in said)
+
     def unread(self, transcript: Transcript, utterances: tuple[str, ...]) -> str:
         """The words that the model has not been told, with two before them: "do" may be known, "not" new."""
         parts = []
@@ -87,6 +93,11 @@ class Briefing:
         """Takes the end of a sentence as told, when it adds nothing the model needs."""
         if utterance in self._told:
             self._told = {**self._told, utterance: (self._told[utterance][0], True)}
+
+    def know_all_ends(self, transcript: Transcript, utterances: tuple[str, ...]) -> None:
+        """Takes the ends of all sentences as told, so that they alone are no reason to ask."""
+        ends = {u.id: (self._told.get(u.id, ("", False))[0], u.final) for u in _heard(transcript, utterances)}
+        self._told = {**self._told, **ends}
 
     def forget_utterance(self, utterance: str) -> None:
         """It was for somebody else. If it turns out to be for us, the model has to read all of it again."""

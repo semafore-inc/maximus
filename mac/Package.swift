@@ -51,6 +51,8 @@ let package = Package(
         .target(name: "MaximusSystem", dependencies: ["MaximusKit", "MaximusRustCore"]),
         // The connection to a server: its address, its token, what waits and what is dropped. It names no client library.
         .target(name: "MaximusLink", dependencies: ["MaximusKit"]),
+        // Recognises words in a program of its own on this Mac, which it starts and which has none of the app's permissions.
+        .target(name: "MaximusHearing", dependencies: ["MaximusKit"]),
         // Signing in to a hosted Maximus: the key of this Mac, the sign-in window, a grant for each session.
         .target(name: "MaximusSignIn", dependencies: ["MaximusKit", "MaximusLink"]),
         .target(name: "MaximusUI", dependencies: ["MaximusKit", "MaximusLink", "MaximusSignIn"]),
@@ -61,7 +63,7 @@ let package = Package(
         .executableTarget(
             name: "MaximusApp",
             dependencies: [
-                "MaximusKit", "MaximusSystem", "MaximusLink", "MaximusSignIn", "MaximusUI", "MaximusSetup", "MaximusUpdate",
+                "MaximusKit", "MaximusSystem", "MaximusLink", "MaximusSignIn", "MaximusUI", "MaximusSetup", "MaximusUpdate", "MaximusHearing",
             ] + (hasClient ? ["MaximusSemafore"] : []),
             swiftSettings: hasClient ? [.define("HAS_CLIENT")] : []),
         // For the tests alone: a made-up computer, and a script that plays the server. Nothing that the app is made of may depend on it.
@@ -70,6 +72,7 @@ let package = Package(
         .testTarget(name: "MaximusRustCoreTests", dependencies: ["MaximusRustCore"]),
         // With the windows' code, to check where a drawing ends up on the screen.
         .testTarget(name: "MaximusSystemTests", dependencies: ["MaximusSystem", "MaximusUI", "MaximusDemo"], exclude: ["marks.json"]),
+        .testTarget(name: "MaximusHearingTests", dependencies: ["MaximusHearing"], exclude: ["made_up_nemo.py", "made_up_page.py"]),
         .testTarget(name: "MaximusLinkTests", dependencies: ["MaximusLink", "MaximusDemo"]),
         .testTarget(
             name: "MaximusSignInTests",

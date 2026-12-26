@@ -25,7 +25,11 @@ import Testing
 
     @MainActor private struct Desk {
         let core = Script(), model: AppModel, link: Snapshots.NoLink, clock: ManualClock
-        init() { (model, link, clock) = Snapshots.pretendServer(core: core) }
+        init() {
+            (model, link, clock) = Snapshots.pretendServer(core: core)
+            // Nobody can say yes to a card that is not there to be seen.
+            model.bar(isShown: true)
+        }
 
         func ask(_ digest: String, step: String = "s1", _ sentence: String = "Send “Hi” to Mom?", _ lines: [[String: String]] = [], about: String? = "same") {
             core.next = [["effect": "check_target", "id": step, "check": 1, "display": 1]]
@@ -158,13 +162,21 @@ import Testing
         desk.model.submitField()
         #expect(desk.core.answers.isEmpty, "it was not there long enough to be seen")
         desk.settle()
-        desk.model.fieldText = "Wait"
+        desk.model.fieldText = "What is this?"
         desk.model.submitField()
-        #expect(desk.core.answers.isEmpty, "words are for Maximus")
+        #expect(desk.core.answers.isEmpty, "other words are for Maximus")
         desk.settle()
         desk.model.submitField()
         #expect(desk.core.answers == [true])
         #expect(!desk.model.session.log.joined().contains("Mom"), "a person may copy the list into a report")
+    }
+
+    /// The words on the card never promise what does not work now.
+    @Test func theCardSaysHowItCanBeAnswered() {
+        #expect(ApprovalCard.hint(hearsYes: true, returnIsYes: true) == "Say “yes” or press Return")
+        #expect(ApprovalCard.hint(hearsYes: true, returnIsYes: false) == "Say “yes” or “no”")
+        #expect(ApprovalCard.hint(hearsYes: false, returnIsYes: true) == "Return is yes, Escape is no")
+        #expect(ApprovalCard.hint(hearsYes: false, returnIsYes: false) == nil)
     }
 
     /// Someone writes to Maximus and presses Return twice. Words that nobody gets empty the field as well.

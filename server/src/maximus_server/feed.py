@@ -83,6 +83,7 @@ class Feed(Listener):
 
     def picture(self, frame: Frame, *, arrival: int | None = None) -> None:
         """A new picture of the screen. ``arrival`` is from ``frames.arrive()``, if it came some time ago."""
+        self._device_clock.saw(frame.at, self._now())
         display = self._displays.pop(frame.number, frame.display)
         if self._view == m.OFF:
             self._wait_for_view(replace(frame, display=display), arrival)
@@ -90,6 +91,7 @@ class Feed(Listener):
         if not self.frames.add(replace(frame, display=display), arrival, now=self._now()):
             return
         self._newest = frame.number
+        self._note_effects()
         if self._seen_timer is None:
             self._confirm()
         self._blind = 0
@@ -236,10 +238,6 @@ class Feed(Listener):
         self._age_timer = None
         if not self._is_live:
             return
-        gone = self.task is not None and self.task.state == "asking" and self._turn is None
-        if gone and self._now() - self._news >= self.options.away and self.conversation.pictures:
-            self.frames.keep_for_check(set())  # nobody answers our question
-            self._delete_shown()
         self.frames.expire(self._now() - KEEP_S)
         self._age_timer = asyncio.get_running_loop().call_later(LOOK_S, self._look_at_age)
 

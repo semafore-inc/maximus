@@ -18,6 +18,7 @@ from maximus_server.lines import parse_line
 from maximus_server.models import as_openai
 from maximus_server.models.places import in_pixels
 from maximus_server.prompt import ACTION_PROMPT, CHECK_PROMPT
+from maximus_server.runtime import Options
 from maximus_server.seeing import Frame, Frames, PointerTrail
 
 SEND = {"label": "Send", "role": "button", "x": 512, "y": 340}
@@ -380,7 +381,7 @@ def test_a_picture_that_was_read_ahead_keeps_its_place_and_gets_its_list():
         s.last = s.shown
         await s.say("send it")
 
-    s = play(scene)
+    s = play(scene, options=Options(read_ahead=True))
     read, asked = s.model.warmed[0].messages[-1].parts, s.model.asked[0].messages[-1].parts
     assert asked[: len(read)] == read
     assert isinstance(asked[len(read)], Controls)
