@@ -11,7 +11,7 @@ fail() {
 # Whatever happens, nothing stays but the finished app and a complete certificate. The person's own keychains and their list
 # are never touched: the list that the tools use is in the throwaway home folder. See keychain.sh.
 clean_up() {
-  trap '' INT TERM HUP
+  cannot_stop
   close_keychain
   [ -z "$new_keys" ] || rm -rf "$new_keys"
   [ -z "$work" ] || rm -rf "$work"
@@ -30,7 +30,7 @@ sign_for_this_mac() { # <app>
   before="$(umask)"
   umask 077
   trap clean_up EXIT
-  trap 'exit 130' INT TERM HUP
+  can_stop
   work="$(mktemp -d "${TMPDIR:-/tmp}/maximus-app.XXXXXX")"
   mkdir "$work/home"
   if [ ! -d "$local_keys" ]; then

@@ -7,9 +7,11 @@ import sys
 import unittest
 from pathlib import Path
 
+from real import IS_THROWN_AWAY
+
 HERE = Path(__file__).resolve().parent
 # These use stand-ins for every tool that could reach a keychain, or no such tool. Think twice before you add one.
-HARMLESS = {"FilesTest", "LicencesTest", "ReleaseTest", "SafeTest"}
+HARMLESS = {"test_licences.LicencesTest", "test_release.FilesTest", "test_release.ReleaseTest", "test_safe.SafeTest"}
 LIST = """
 import json, sys, unittest
 def cases(suite):
@@ -17,7 +19,7 @@ def cases(suite):
         if isinstance(one, unittest.TestSuite): yield from cases(one)
         else: yield one
 loader = unittest.TestLoader()
-found = {type(c).__name__: c.__unittest_skip_why__ if getattr(c, "__unittest_skip__", False) else None
+found = {type(c).__module__ + "." + type(c).__name__: c.__unittest_skip_why__ if getattr(c, "__unittest_skip__", False) else None
          for c in cases(loader.discover(sys.argv[1]))}
 print(json.dumps([loader.errors, found]))
 """
@@ -25,7 +27,7 @@ print(json.dumps([loader.errors, found]))
 
 class SafeTest(unittest.TestCase):
     def skipped(self, **more):
-        environment = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}
+        environment = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "RUNNER_ENVIRONMENT")}
         done = subprocess.run(
             [sys.executable, "-c", LIST, str(HERE)], cwd=HERE, env={**environment, **more}, capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -42,8 +44,15 @@ class SafeTest(unittest.TestCase):
                 for name in found.keys() - HARMLESS:
                     self.assertIn("on a Mac that somebody uses", found[name], name)
 
+    # Only there, because it loads the tests as if this Mac were one that is thrown away.
+    @unittest.skipUnless(IS_THROWN_AWAY, "only on GitHub")
     def test_everything_runs_on_github(self):
-        self.assertEqual([name for name, why in self.skipped(GITHUB_ACTIONS="true").items() if why is not None], [])
+        found = self.skipped(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted")
+        self.assertEqual([name for name, why in found.items() if why is not None], [])
+
+    def test_a_mac_of_somebody_that_works_for_github_is_not_thrown_away(self):
+        found = self.skipped(RUNNER_ENVIRONMENT="self-hosted")
+        self.assertEqual({name for name, why in found.items() if why is None}, HARMLESS)
 
 
 if __name__ == "__main__":

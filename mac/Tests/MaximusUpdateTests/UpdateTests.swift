@@ -183,13 +183,15 @@ import Testing
         let sources = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Sources").standardizedFileURL
         let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
             .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" && $0.lastPathComponent != "Handover.swift" }
+        let ours = #/"(inc\.semafore\.maximus\.[A-Za-z0-9._-]+)"/#
+        let places = #/(?:kSecAttrService as String:|KeychainEntry\(\s*service:)\s*"([^"]*)"/#
         var used: Set<String> = []
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
-            let names = text.matches(of: #/"(inc\.semafore\.maximus\.[a-z.-]+)"/#).map { String($0.1) }
-            used.formUnion(names)
-            // Under another name, the check below would not see it.
-            if text.contains("kSecAttrService as String: \"") || text.contains("KeychainEntry(service:") {
+            let names = text.matches(of: ours).map { String($0.1) }
+            used.formUnion(names + text.matches(of: places).map { String($0.1) })
+            // The file that only knows how to save an entry gets the name from another one.
+            if text.contains("kSecAttrService") && file.lastPathComponent != "KeychainEntry.swift" {
                 #expect(!names.isEmpty, "\(file.lastPathComponent) saves something under a name that does not begin like the others")
             }
         }

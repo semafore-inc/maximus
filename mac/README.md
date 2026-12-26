@@ -81,7 +81,7 @@ for this Mac, in `~/Library/Application Support/Maximus/Local signing`. It needs
 build, remove that "Maximus" with the minus button under both permissions in System Settings first, and allow the new one once. The Keychain is stricter: it still asks after each build before Maximus may read a saved
 token or sign-in. Any program that you run could use this certificate to pass for your Maximus, so delete the folder, and the permissions, when you are done.
 
-It signs with a keychain that exists for some seconds, and cannot be interrupted during that time. If it fails or is stopped before, it leaves no half-made app or certificate. macOS should ask nothing here. If it does ask for the
+It signs with a keychain that exists for some seconds, and cannot be interrupted during that time. If signing fails or is stopped before, it leaves no half-made app or certificate. macOS should ask nothing here. If it does ask for the
 password of a keychain named "release", press Cancel: that one is not yours, and no password of yours opens it.
 
 ### Try it on your own Mac

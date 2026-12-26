@@ -1,7 +1,7 @@
 # Part of release.sh. Decides whether the image is a release or a trial copy, and makes it.
 
 clean_up() {
-  trap '' INT TERM HUP
+  cannot_stop
   close_keychain
   [ -z "$work" ] || rm -rf "$work"
 }
@@ -83,7 +83,7 @@ finish() {
   keychain=""
   work=""
   trap clean_up EXIT
-  trap 'exit 130' INT TERM HUP
+  can_stop
   work="$(mktemp -d "${TMPDIR:-/tmp}/maximus-release.XXXXXX")"
   mkdir "$work/home"
   ditto "$app" "$work/Maximus.app"
@@ -133,7 +133,7 @@ finish_release() {
   # No time stamp from Apple: the certificate is not from Apple, and it does not run out for 30 years.
   sign_parts "$work/Maximus.app" --sign "$identity" --keychain "$keychain" --timestamp=none
   close_keychain
-  trap 'exit 130' INT TERM HUP
+  can_stop
   check_signature "$work/Maximus.app" "$identifier" "$release_certificate"
   make_image "$work/Maximus.app" "$work/$name"
   add_checksum

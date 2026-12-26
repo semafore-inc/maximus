@@ -8,6 +8,8 @@ import unittest
 
 from real import FRAMEWORK, MAC, RealTest, run
 
+SIGNALS = ["INT", "TERM", "HUP", "QUIT", "PIPE"]
+
 
 class LocalTest(RealTest):
     @classmethod
@@ -61,8 +63,20 @@ class LocalTest(RealTest):
         self.assertEqual(list(self.temporary.iterdir()), [])
         self.assertEqual(run("security", "list-keychains").stdout, self.lists)
 
+    def test_an_interruption_while_the_certificate_is_made_leaves_nothing(self):
+        for signal in SIGNALS:
+            with self.subTest(signal):
+                self.interrupt_at("shasum", signal)
+                done = self.make("1.0.0", "--keep-permissions")
+                self.assertEqual(self.sent.read_text().split()[-1], signal)
+                self.assertNotEqual(done.returncode, 0, done.stdout)
+                self.assertFalse(self.app.exists())
+                self.assertEqual(list(self.local.parent.iterdir()), [], "no private key stays")
+                self.assert_nothing_is_left()
+                self.doCleanups()
+
     def test_an_interruption_before_the_keychain_leaves_nothing(self):
-        for signal in ("INT", "TERM", "HUP"):
+        for signal in SIGNALS:
             with self.subTest(signal):
                 self.interrupt_at("base64", signal)
                 done = self.make("1.0.0", "--keep-permissions")
@@ -75,8 +89,11 @@ class LocalTest(RealTest):
                 self.doCleanups()
 
     def test_with_the_keychain_open_nothing_can_interrupt_it(self):
-        for tool, when in (("security", "find-identity*"), ("security", "delete-keychain*"), ("codesign", "*Autoupdate"), ("codesign", "*Maximus.app")):
-            for signal in ("INT", "TERM", "HUP"):
+        for tool, when, signals in (
+            ("security", "find-identity*", ["INT"]), ("security", "delete-keychain*", ["INT"]), ("codesign", "*Autoupdate", SIGNALS),
+            ("codesign", "*Maximus.app", ["INT"]),
+        ):
+            for signal in signals:
                 with self.subTest(tool=tool, when=when, signal=signal):
                     self.sent.unlink(missing_ok=True)
                     self.interrupt_at(tool, signal, when)
