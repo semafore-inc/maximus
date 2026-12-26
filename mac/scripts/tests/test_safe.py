@@ -44,14 +44,15 @@ class SafeTest(unittest.TestCase):
                 for name in found.keys() - HARMLESS:
                     self.assertIn("on a Mac that somebody uses", found[name], name)
 
-    # Only there, because it loads the tests as if this Mac were one that is thrown away.
+    # These two only there, because they load the tests as if this Mac worked for GitHub.
     @unittest.skipUnless(IS_THROWN_AWAY, "only on GitHub")
     def test_everything_runs_on_github(self):
         found = self.skipped(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted")
         self.assertEqual([name for name, why in found.items() if why is not None], [])
 
+    @unittest.skipUnless(IS_THROWN_AWAY, "only on GitHub")
     def test_a_mac_of_somebody_that_works_for_github_is_not_thrown_away(self):
-        found = self.skipped(RUNNER_ENVIRONMENT="self-hosted")
+        found = self.skipped(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="self-hosted")
         self.assertEqual({name for name, why in found.items() if why is None}, HARMLESS)
 
 
