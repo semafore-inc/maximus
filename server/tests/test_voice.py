@@ -66,10 +66,9 @@ def test_without_a_recogniser_the_command_starts_without_voice(built, caplog, ar
     assert "MAXIMUS_SPEECH_URL" in caplog.text
 
 
+@needs_live
 @pytest.mark.parametrize("args", [[], ["--demo"]])
 def test_with_a_recogniser_the_command_uses_it(built, monkeypatch, caplog, args):
-    if not newer.HAS_LIVE_SPEECH:
-        pytest.skip("needs a semafore with live speech")
     for name, value in SPEECH.items():
         monkeypatch.setenv(name, value)
     assert command.main(args) == 0

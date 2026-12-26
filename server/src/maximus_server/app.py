@@ -131,7 +131,7 @@ class Connections:
         options: Options | None,
         guests: Guests,
         *,
-        voice: bool,
+        voice: Callable[[], bool],
         hosted: str | None = None,
     ) -> None:
         self._voice, self._hosted = voice, hosted
@@ -205,7 +205,7 @@ class Connections:
         connection.token = secrets.token_urlsafe(24)
         ready = m.ready_message(
             connection.live.epoch, connection.token, earlier is not None,
-            voice=self._voice, rate=newer.RATE, hosted=self._hosted,
+            voice=self._voice(), rate=newer.RATE, hosted=self._hosted,
         )  # fmt: skip
         connection.live.runtime.publish(m.READY, ready)
 
@@ -312,7 +312,9 @@ def build_agent(
     if speech is not None and not speech.live:
         # Without words while the person speaks, a long sentence must not be taken for a noise.
         options = replace(options or Options(), no_words=60.0)
-    connections = Connections(model, checker, options, guests, voice=speech is not None, hosted=hosted)
+    connections = Connections(
+        model, checker, options, guests, voice=lambda: speech is not None and speech.works, hosted=hosted
+    )
 
     def heard(ctx: sf.Context, part: Part) -> None:
         try:
