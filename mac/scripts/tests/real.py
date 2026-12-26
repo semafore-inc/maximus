@@ -22,6 +22,13 @@ def run(*args, **more):
     return subprocess.run([str(a) for a in args], capture_output=True, text=True, timeout=180, **more)
 
 
+# The service of macOS behind every keychain is the same for the whole Mac, also for a throwaway keychain in a home folder of
+# its own. It can show windows that ask for a password, even for a program that has forbidden it. If a program that waits for
+# an answer is stopped, the service can crash, and then the person's own keychain is locked too.
+ONLY_ON_GITHUB = "makes keychains, so it runs only on GitHub (GITHUB_ACTIONS=true) and never on a Mac that somebody uses"
+
+
+@unittest.skipUnless(os.environ.get("GITHUB_ACTIONS") == "true", ONLY_ON_GITHUB)
 class RealTest(unittest.TestCase):
     """`self.mac` is a copy of what a release needs. The app in it has a name that nothing else on this Mac uses."""
 

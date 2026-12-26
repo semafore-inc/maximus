@@ -9,13 +9,25 @@ quoted() { printf '"%s"' "$(printf '%s' "$1" | sed 's/[\\"]/\\&/g')"; }
 # kept in the home folder. With a home folder of its own, the list of whoever makes the release never changes.
 at_home() { HOME="$work/home" "$@"; }
 
+# Asks nobody, because the password comes along. Does nothing without a keychain, as for a trial copy.
+unlock_keychain() {
+  [ -z "${keychain:-}" ] || printf 'unlock-keychain -p %s %s\n' "$keychain_password" "$(quoted "$keychain")" | at_home security -i
+}
+
+# macOS shows a window if a program needs a keychain that is locked, or a key that does not let this program in. So each step
+# must succeed before codesign starts, and sign_parts unlocks the keychain again before each use: it is locked after its two
+# hours, or if macOS restarts its service in between.
+#
+# From here on, nothing can interrupt the script: if a program is stopped while macOS works for it, the service of macOS behind
+# all keychains can crash. It only takes some seconds. Whoever closes the keychain decides what comes after that.
 open_keychain() {
+  trap '' INT TERM HUP
   mkdir -p "$work/home/Library/Preferences"
   keychain="$work/release.keychain-db"
   keychain_password="$(openssl rand -hex 32)"
   printf 'create-keychain -p %s %s\n' "$keychain_password" "$(quoted "$keychain")" | at_home security -i
   printf 'set-keychain-settings -t 7200 %s\n' "$(quoted "$keychain")" | at_home security -i
-  printf 'unlock-keychain -p %s %s\n' "$keychain_password" "$(quoted "$keychain")" | at_home security -i
+  unlock_keychain
 
   # "security" reads a certificate only from a file. It is there for this one command, and only this user can read it.
   printf '%s' "$signing_p12" | base64 -D > "$work/signing.p12" || fail "MAXIMUS_SIGNING_P12 is not base64"
@@ -25,7 +37,7 @@ open_keychain() {
   rm "$work/signing.p12"
   # Lets codesign use the key without a question on the screen.
   printf 'set-key-partition-list -S apple-tool:,apple: -s -k %s %s\n' "$keychain_password" "$(quoted "$keychain")" \
-    | at_home security -i > /dev/null
+    | at_home security -i > /dev/null || fail "macOS does not let codesign use the certificate without a question"
   at_home security list-keychains -d user -s "$keychain"
 
   identity="$(at_home security find-identity -p codesigning "$keychain" | sed -n 's/^.*) \([0-9A-F]\{40\}\) ".*$/\1/p' | sort -u)"

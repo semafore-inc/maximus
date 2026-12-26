@@ -1,8 +1,9 @@
 # Part of release.sh. Decides whether the image is a release or a trial copy, and makes it.
 
 clean_up() {
+  trap '' INT TERM HUP
   close_keychain
-  rm -rf "$work"
+  [ -z "$work" ] || rm -rf "$work"
 }
 
 # Moves the keys out of the environment, so that no program started after this inherits them.
@@ -80,9 +81,10 @@ finish() {
   # Whatever an earlier run left would look like a part of this release.
   rm -f "$out"/Maximus-*.dmg "$out"/Maximus-*.dmg.sha256 "$out/appcast.xml" "$out/download.html"
   keychain=""
-  work="$(mktemp -d "${TMPDIR:-/tmp}/maximus-release.XXXXXX")"
+  work=""
   trap clean_up EXIT
   trap 'exit 130' INT TERM HUP
+  work="$(mktemp -d "${TMPDIR:-/tmp}/maximus-release.XXXXXX")"
   mkdir "$work/home"
   ditto "$app" "$work/Maximus.app"
   # What the app may do and where it looks for updates comes from the source, whatever the build did.
@@ -130,6 +132,8 @@ finish_release() {
   prepare_release "$work/Maximus.app"
   # No time stamp from Apple: the certificate is not from Apple, and it does not run out for 30 years.
   sign_parts "$work/Maximus.app" --sign "$identity" --keychain "$keychain" --timestamp=none
+  close_keychain
+  trap 'exit 130' INT TERM HUP
   check_signature "$work/Maximus.app" "$identifier" "$release_certificate"
   make_image "$work/Maximus.app" "$work/$name"
   add_checksum

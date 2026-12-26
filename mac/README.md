@@ -77,9 +77,12 @@ scripts/make-app.sh
 ### Keep the permissions after a new build
 
 Build with `scripts/make-app.sh --keep-permissions`. Otherwise macOS takes every build for another app and asks for Screen Recording and Accessibility again. The first time, this makes a certificate that is only
-for this Mac, in `~/Library/Application Support/Maximus/Local signing`. It needs no Apple account and no release key, and changes no keychain. After that, `scripts/make-app.sh` alone uses it too. If you allowed an earlier
+for this Mac, in `~/Library/Application Support/Maximus/Local signing`. It needs no Apple account and no release key, and changes neither your keychains nor their list. After that, `scripts/make-app.sh` alone uses it too. If you allowed an earlier
 build, remove that "Maximus" with the minus button under both permissions in System Settings first, and allow the new one once. The Keychain is stricter: it still asks after each build before Maximus may read a saved
 token or sign-in. Any program that you run could use this certificate to pass for your Maximus, so delete the folder, and the permissions, when you are done.
+
+It signs with a keychain that exists for some seconds, and cannot be interrupted during that time. If it fails or is stopped before, it leaves no half-made app or certificate. macOS should ask nothing here. If it does ask for the
+password of a keychain named "release", press Cancel: that one is not yours, and no password of yours opens it.
 
 ### Try it on your own Mac
 
