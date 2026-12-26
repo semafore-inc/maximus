@@ -117,6 +117,16 @@ struct AccessibilityTests {
         #expect(guarded.at.secure == true && guarded.value == nil, "macOS says that a password is being typed")
     }
 
+    /// So that the bar can leave it. A button that has the keyboard shows nothing that is typed.
+    @Test func theFieldForTypingHasItsPlace() {
+        let frame = CGRect(x: -900, y: 40, width: 300, height: 24)
+        let (field, button) = (MadeUpScreen.part("AXTextField", frame, name: "To"), MadeUpScreen.part("AXButton", frame, name: "Send"))
+        #expect(AccessibilityReader.reading(of: Element(field), isFocus: true).field == frame)
+        #expect(AccessibilityReader.reading(of: Element(field), isFocus: false).field == nil, "a click has its own point")
+        #expect(AccessibilityReader.reading(of: Element(button), isFocus: true).field == nil)
+        #expect(AccessibilityReader.reading(of: Element(text("To", "")), isFocus: true).field == nil, "it did not say")
+    }
+
     /// Such a list could leave out the very thing that matters, so nothing of it is offered for a yes.
     @Test func aWindowThatIsOnlyPartlyReadGivesNoList() {
         let (window, code) = (FakeNode("AXWindow"), text("Code", "hunter2"))

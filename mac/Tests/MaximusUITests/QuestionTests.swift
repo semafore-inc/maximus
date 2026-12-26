@@ -178,7 +178,8 @@ import Testing
         }
 
         func type(_ words: String) throws {
-            window.makeFirstResponder(try #require(Self.field(in: window.contentView!)))
+            let field: NSTextField = try #require(Self.field(in: window.contentView!))
+            window.makeFirstResponder(field)
             settle()
             try #require(window.firstResponder as? NSTextView).insertText(words, replacementRange: NSRange(location: NSNotFound, length: 0))
             settle()
