@@ -148,7 +148,18 @@
    },
    "results": {
     "a2": "done"
-   }
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.result",
+     "payload": {
+      "id": "a2",
+      "status": "done",
+      "serious": false
+     }
+    }
+   ]
   }
  ]
 }

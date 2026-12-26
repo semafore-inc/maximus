@@ -159,8 +159,8 @@ pub struct Core {
     /// After a lost connection, the first new picture of each display. Older ones no longer count.
     looked_again: Option<BTreeMap<u64, u64>>,
 
-    /// Every accepted action name, with how it ended.
-    names: BTreeMap<[u8; 16], Option<Ending>>,
+    /// Every accepted action name, with how it ended, and whether what it did was serious.
+    names: BTreeMap<[u8; 16], Option<(Ending, Option<bool>)>>,
     name_limit: usize,
     queue: VecDeque<Item>,
     running: Option<Running>,

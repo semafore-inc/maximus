@@ -399,6 +399,11 @@ meant and what is there is no field and has no name, `name` if the names do not 
 the Dock, and `question` if a question was on the screen and the control needs none by now. It is for a log, so that nobody
 has to guess. Other words may be added, and nothing may be decided by it.
 
+`serious` comes with `done`, `failed` and `unknown`, and is then always true or false. It is true if the step, on the real
+control and right before it ran, did or may have done one of the things that [ask](#what-asks). It stays true if the person
+said yes, or had asked for that message. The server never sends such a step again by itself. If the field is missing, the
+device is older and nothing is known. It does not come with the other states, because then nothing ran.
+
 `no_field` is optional and true if a text or a key had no text field and no cell to go to. That can be right, as for a
 calculator or a shortcut. Otherwise the text went nowhere, and the server clicks the field first.
 

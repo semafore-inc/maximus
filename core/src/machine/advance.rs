@@ -280,7 +280,7 @@ impl Core {
             outdated: false,
             settles: settles.then(|| own_text::app(&seen.at)),
             likeness: is_serious.then(|| approval::likeness(&item.action, seen)),
-            known: Known::of(&item.action, seen),
+            known: Known { serious: Some(is_serious), ..Known::of(&item.action, seen) },
             action: item.action,
         });
     }
