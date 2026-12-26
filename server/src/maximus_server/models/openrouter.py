@@ -270,8 +270,24 @@ def spent_today(key: Mapping[str, Any]) -> float | None:
 
 
 def limit_lasts(key: Mapping[str, Any]) -> bool:
-    """Whether the key has a limit that never begins again."""
-    return _amount(key.get("limit")) is not None and key.get("limit_reset") is None
+    """Whether the key has a limit that never begins again. If the service leaves that out, nobody knows."""
+    return _amount(key.get("limit")) is not None and key.get("limit_reset", "unknown") is None
+
+
+def key_left(key: Mapping[str, Any]) -> float | None:
+    """What the key may still spend, or ``None`` if the service does not say. An overdrawn one has nothing."""
+    left = key.get("limit_remaining")
+    is_below = isinstance(left, int | float) and -math.inf < left < 0
+    return 0.0 if is_below else _amount(left)
+
+
+def account_left(content: object) -> float | None:
+    """The same for the account that pays for the key. Many keys may not see that."""
+    data = content.get("data") if isinstance(content, Mapping) else None
+    if not isinstance(data, Mapping):
+        return None
+    bought, used = _amount(data.get("total_credits")), _amount(data.get("total_usage"))
+    return None if bought is None or used is None else max(0.0, bought - used)
 
 
 def refusal(status: int, headers: Mapping[str, str], content: object) -> ModelError:
