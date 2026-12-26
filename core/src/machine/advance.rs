@@ -235,6 +235,12 @@ impl Core {
     /// `not_as_requested` says why a message that the server calls asked for needs a question.
     fn ask(&mut self, seen: &Observed, not_as_requested: Option<&str>) {
         let Some(item) = self.queue.front_mut() else { return };
+        // They just wrote something that the server has not taken up. It may correct this step, and the Return that sent
+        // it must not say yes.
+        if let Some(until) = self.anew.filter(|until| self.now < *until) {
+            (item.held, item.stage) = (true, Stage::Waiting { until, for_silence: false });
+            return;
+        }
         if let Some(reason) = seen.reason_not_to_ask(matches!(item.action.kind, Kind::Drag { .. })) {
             return self.finish_first(Ending::Refused, reason);
         }

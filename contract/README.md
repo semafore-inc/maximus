@@ -673,7 +673,7 @@ it, which is Return, the text with a line break at its end, or a click on Send:
    The core asks again, and after speech only when they stop. If they type while the question shows, or after a yes, it goes
    away. It comes back with a new `approval` when the server has answered that `ask` with a `maximus.task` other than
    `listening` or with a step, or after 5 seconds. A higher `rev` ends the step instead. So a second Return, right after the one that sent
-   the words, says yes to nothing.
+   the words, says yes to nothing. A question that would come up in that time waits in the same way.
 7. `element` tells two controls apart that look the same, such as two "Delete" buttons in a list that was sorted again.
    It is part of what the person approved. If it changes while the question shows or after the yes, the core asks again,
    or turns the action down as below.
