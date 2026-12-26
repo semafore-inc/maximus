@@ -1,5 +1,6 @@
 # mypy: ignore-errors
 import math
+import shutil
 
 import pytest
 
@@ -22,8 +23,19 @@ def made(folder, change=lambda said: said):
     return voices.make(folder, "tones", speaking(change)), folder
 
 
-def test_files_as_they_should_be_have_no_problem(tmp_path):
-    assert soundness.problems(*made(tmp_path)) == []
+@pytest.fixture(scope="module")
+def fine(tmp_path_factory):
+    """All voices as they should be. Making them takes seconds of work, so it happens once."""
+    return made(tmp_path_factory.mktemp("fine"))
+
+
+#: One word, several parts, and another script. Each broken voice says only these, because every test has to
+#: end within a minute, also on a busy machine, and one that is too long is five times the work.
+FEW = ("stop", "wait", "hi_not")
+
+
+def test_files_as_they_should_be_have_no_problem(fine):
+    assert soundness.problems(*fine) == []
 
 
 @pytest.mark.parametrize(
@@ -38,9 +50,13 @@ def test_files_as_they_should_be_have_no_problem(tmp_path):
         (lambda said: sound.hum(sound.milliseconds(len(said)), 0.05, 1), "only noise"),
     ],
 )
-def test_a_broken_voice_is_noticed(tmp_path, change, problem):
-    found = soundness.problems(*made(tmp_path, change))
-    assert any(problem in line for line in found), found[:5]
+def test_a_broken_voice_is_noticed(monkeypatch, tmp_path, change, problem):
+    monkeypatch.setattr(voices, "SENTENCES", [s for s in voices.SENTENCES if s.name in FEW])
+    monkeypatch.setattr(voices, "NOISES", ())
+    clips, folder = made(tmp_path, change)
+    found = soundness.problems(clips, folder)
+    assert {clip.name for clip in clips} == set(FEW)
+    assert {line.split(",")[0] for line in found if problem in line} == set(FEW), found[:5]
 
 
 def test_an_unknown_length_is_no_reason_to_refuse_hindi():
@@ -50,8 +66,8 @@ def test_an_unknown_length_is_no_reason_to_refuse_hindi():
     assert "too long for its words" not in part.problems
 
 
-def test_a_silent_noise_is_noticed(tmp_path):
-    clips, folder = made(tmp_path)
+def test_a_silent_noise_is_noticed(fine, tmp_path):
+    clips, folder = fine[0], shutil.copytree(fine[1], tmp_path / "changed")
     sound.write(folder / "hiss_low.wav", sound.silence(1000))
     sound.write(folder / "silence.wav", sound.hiss(1000, 0.01, 1))
     assert soundness.problems(clips, folder) == ["silence: is not silent", "hiss_low: is silent"]

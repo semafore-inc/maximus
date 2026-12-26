@@ -178,9 +178,21 @@ import Testing
         for folder in folders { #expect(folder.contains("/Application Support/Maximus/")) }
     }
 
+    private let sources = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Sources").standardizedFileURL
+
     /// A name that is missing here would cost the person a sign-in or a key with every update.
     @Test func theAppPassesOnEverythingThatItSaves() throws {
-        let sources = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Sources").standardizedFileURL
+        for (file, name) in [
+            ("MaximusLink/Tokens.swift", "inc.semafore.maximus.server"), ("MaximusSignIn/KeychainKeys.swift", "inc.semafore.maximus.sign-in"),
+            ("MaximusSignIn/AppKeys.swift", "inc.semafore.maximus.app-key"),
+        ] {
+            #expect(try String(contentsOf: sources.appending(path: file), encoding: .utf8).contains("\"\(name)\""))
+            #expect(Handover.ofApp.services.contains(name))
+        }
+    }
+
+    /// Also what somebody adds later and forgets above.
+    @Test func noNameInTheSourcesIsMissing() throws {
         let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
             .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" && $0.lastPathComponent != "Handover.swift" }
         let ours = #/"(inc\.semafore\.maximus\.[A-Za-z0-9._-]+)"/#
@@ -195,9 +207,6 @@ import Testing
                 #expect(!names.isEmpty, "\(file.lastPathComponent) saves something under a name that does not begin like the others")
             }
         }
-        #expect(used.isSuperset(of: ["inc.semafore.maximus.server", "inc.semafore.maximus.sign-in"]))
-        #expect(used.subtracting(Handover.ofApp.services) == [])
-        // The key for the person's own app at Semafore. The code that saves it may come later than this line.
-        #expect(Handover.ofApp.services.contains("inc.semafore.maximus.app-key"))
+        #expect(used == Set(Handover.ofApp.services), "each name is used, and each used name is passed on")
     }
 }

@@ -11,6 +11,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from real import IS_THROWN_AWAY, ONLY_ON_GITHUB
+
 MAC = Path(__file__).resolve().parents[2]
 
 
@@ -18,7 +20,7 @@ def run(*args, **more):
     return subprocess.run([str(a) for a in args], capture_output=True, text=True, timeout=300, **more)
 
 
-@unittest.skipUnless(os.environ.get("GITHUB_ACTIONS") == "true", "never on a Mac that somebody uses")
+@unittest.skipUnless(IS_THROWN_AWAY, ONLY_ON_GITHUB)
 class OwnKeyTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -106,6 +106,11 @@ class Spending:
         """The same since the file was made."""
         return self._known.in_all
 
+    @property
+    def most_in_a_day(self) -> float:
+        """The limit for a day, or what is left of the one in all if that is less."""
+        return min(self.limits.day, max(0.0, self.limits.in_all - self.in_all))
+
     def session(self) -> Account:
         """The account of one more session."""
         return Account(self)
