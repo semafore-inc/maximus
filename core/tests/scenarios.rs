@@ -352,6 +352,21 @@ fn escape_twice_within_a_second_stops() {
     assert!(!has(&app.at(3_002, json!({"event":"escape"})), "release_all"));
 }
 
+/// An app that cannot tell all that a permit needs gets a question for every message, so the server hears of none.
+#[test]
+fn only_an_app_that_can_use_permits_is_said_to() {
+    for (tells, can) in [
+        (json!(["cut", "front", "fields", "files"]), json!(true)),
+        (json!(["cut", "front", "fields"]), Value::Null),
+        (json!([]), Value::Null),
+    ] {
+        let mut core = Core::new(&json!({"tells":tells}).to_string());
+        let effects = core.handle(&json!({"event":"connection","up":true}).to_string(), 0);
+        let effects: Vec<Value> = serde_json::from_str(&effects).unwrap();
+        assert_eq!(find(&effects, "send").unwrap()["payload"]["permits"], can, "{tells}");
+    }
+}
+
 #[test]
 fn a_lost_connection_repeats_nothing() {
     let mut app = App::working();
@@ -365,7 +380,7 @@ fn a_lost_connection_repeats_nothing() {
     assert_eq!(find(&effects, "capture").unwrap()["on"], false);
     app.send(json!({"event":"performed","id":"a","ok":false}));
     let effects = app.send(json!({"event":"connection","up":true,"resume":"pass"}));
-    let hello = json!({"v":1,"epoch":1,"resume":"pass","waiting":["b","a"]});
+    let hello = json!({"v":1,"epoch":1,"resume":"pass","waiting":["b","a"],"permits":true});
     assert_eq!(find(&effects, "send").unwrap(), &json!({"effect":"send","track":"maximus.hello","payload":hello}));
     assert_eq!(results(&effects), [ended("b", "cancelled", "connection_lost"), ended("a", "unknown", "")]);
 

@@ -163,6 +163,10 @@ impl Core {
         if let (Some(fields), Some(resume)) = (payload.as_object_mut(), resume) {
             fields.insert("resume".to_owned(), json!(resume));
         }
+        // Without this, every message asks, so the server need not find out what the person allowed.
+        if let Some(fields) = payload.as_object_mut().filter(|_| self.protects_messages) {
+            fields.insert("permits".to_owned(), json!(true));
+        }
         self.send("maximus.hello", payload);
         self.send_wishes();
         self.asks.wait_again(self.now);
