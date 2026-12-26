@@ -46,7 +46,7 @@ impl Known {
 }
 
 impl Ending {
-    fn status(self) -> &'static str {
+    pub(super) fn status(self) -> &'static str {
         match self {
             Self::Done => "done",
             Self::Denied => "denied",
@@ -67,6 +67,7 @@ impl Core {
 
     pub(super) fn settle_with(&mut self, id: &str, ending: Ending, reason: &str, known: &Known) {
         self.names.insert(short_hash(id), Some(ending));
+        self.last.ran(id, ending, self.now);
         if !self.online {
             self.ended_offline.push_back(id.to_owned());
             if self.ended_offline.len() > MAX_UNSENT {
@@ -161,6 +162,7 @@ impl Core {
         }
         self.send("maximus.hello", payload);
         self.send_wishes();
+        self.send_last();
         self.asks.wait_again(self.now);
         // A request that was settled before it could be sent is not sent any more.
         let is_wanted = |ask: &Value| self.asks.is_unsettled(ask.as_u64());

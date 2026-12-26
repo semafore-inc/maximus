@@ -9,6 +9,7 @@ mod advance;
 mod asks;
 mod events;
 mod keeping;
+mod last;
 mod live;
 mod names;
 mod own_text;
@@ -196,6 +197,7 @@ pub struct Core {
     names_of_controls: Names,
     wishes: Wishes,
     keeping: Keeping,
+    last: last::Last,
     last_input: Option<u64>,
     takeover_sent: bool,
     last_escape: Option<u64>,
@@ -268,6 +270,7 @@ impl Core {
             names_of_controls: Names::default(),
             wishes: Wishes::new(&given),
             keeping: Keeping::default(),
+            last: last::Last::default(),
             last_input: None,
             takeover_sent: false,
             last_escape: None,
