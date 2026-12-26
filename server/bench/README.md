@@ -365,3 +365,10 @@ If a vLLM server already runs somewhere, `run` plays the cases against it and wr
 
 Without `--full` it plays the first 18 cases only. `compare` puts such files side by side and warns when they were not
 measured in the same way. If the server needs a key, put it in `MAXIMUS_MODEL_KEY`.
+
+## Was it asked for?
+
+`python -m bench.asked` measures how well, and how fast, one can tell whether a step that sends, deletes, pays, runs
+something or grants access was asked for. It has 111 made-up steps in nine languages (`asked_cases.py`), some with a page that
+gives orders. Every wait counts, and each step is taken as the first one after the words. `python -m bench.asked_today` runs the
+rules of the built core on the same steps, without a model. The cases are for trying things out and not part of the exam.
