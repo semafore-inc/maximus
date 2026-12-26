@@ -236,7 +236,8 @@ In the live view, a picture is deleted after ten seconds, except for these. They
 
 - The newest one, for as long as nothing on the screen changes, because no other comes.
 - Those that the model was shown for a request, until that request ends, so that it can compare before and after. If
-  nobody answers its question, they go after two minutes.
+  nobody answers its question, that request ends after two minutes, and its pictures go with it. A "yes" after that
+  is no answer any more.
 - While it watches for something, which can take 30 minutes, only the one from the start, and the newest few.
 
 Every picture is deleted at once at `clear_memory`, when the device says that the screen is off, and when the connection

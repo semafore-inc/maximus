@@ -319,6 +319,9 @@ A picture that comes right after a step may be from before the program reacts. W
 the server waits for a newer picture that shows it, for up to 3 s after the step, before it calls the step a failure.
 `ignored` means the speech was not meant for Maximus; nothing is shown.
 
+A question does not stay open for good. If nobody answers `asking` for about two minutes, the server ends the request
+with `ignored` or `failed`, without a reply. Words that come later are a new request.
+
 `maximus.action`: one proposed step.
 
 ```json

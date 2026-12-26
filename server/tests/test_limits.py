@@ -422,7 +422,7 @@ def test_work_never_goes_on_by_itself_after_words_were_cut_off(words):
     def model(talk):
         return "wait" if "still" in talk.messages[-1].text else BAR + "done"
 
-    s = play(scene, ["wait"], first=2.0, then=model, seconds=200)
+    s = play(scene, ["wait"], first=2.0, then=model, seconds=100)
     assert s.labels == []
     assert s.states[-1][0] == "asking"
 

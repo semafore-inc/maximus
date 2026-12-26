@@ -10,6 +10,7 @@ once, and none is sent while the person uses the computer. ``Options.watch`` swi
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 from collections.abc import AsyncGenerator
@@ -52,7 +53,7 @@ class _Watch:
     text: str
     title: str  # of the request, from before
     since: float
-    seen: bytes | None  # the picture that the model was asked about last
+    seen: bytes | None  # the digest of the picture that the model was asked about last
     looked: float  # when that was
     gap: float  # between two questions, if the screen keeps changing
     next: float  # no question before this
@@ -73,7 +74,8 @@ class Watcher(Reader):
     _watch: _Watch | None = None
     _look: _Look | None = None  # the open question is only one of these
     _waits_for: str | None = None  # what the model wrote after ``wait``
-    _asked_about: bytes | None = None  # the newest picture of the last question
+    #: The digest of the newest picture of the last question. The picture itself would outlive its time.
+    _asked_about: bytes | None = None
     _spoke: float = -math.inf
 
     # ---- beginning and ending ------------------------------------------------------------------
@@ -153,7 +155,7 @@ class Watcher(Reader):
 
     def _next_look(self, watch: _Watch, now: float) -> list[float]:
         latest = self.frames.latest
-        if not self._is_live or latest is None or latest.data == watch.seen or self._nudge_at is not None:
+        if not self._is_live or latest is None or _digest(latest) == watch.seen or self._nudge_at is not None:
             return []
         due = max(watch.next, self._spoke + WORDS_S)
         if due > now:
@@ -190,13 +192,19 @@ class Watcher(Reader):
         if not (turn.ignored and self._watch is not None):
             super()._after_open_end(turn)
 
+    def _delete_pictures(self) -> None:
+        self._asked_about = None
+        if self._watch is not None:
+            self._watch = replace(self._watch, seen=None)
+        super()._delete_pictures()
+
     # ---- one look ------------------------------------------------------------------------------
 
     def _starts(self) -> bool:
         """Before every question. ``False`` if it is not to be asked."""
         latest = self.frames.latest
         self._waits_for = None
-        self._asked_about = latest.data if latest is not None else None
+        self._asked_about = _digest(latest) if latest is not None else None
         watch, task, now = self._watch, self.task, self._now()
         if watch is None or task is None:
             return True
@@ -306,6 +314,10 @@ class Watcher(Reader):
         if prompt != self._prompt:
             self._prompt = prompt
             self.conversation = self.conversation.with_system(prompt)
+
+
+def _digest(frame: Frame) -> bytes:
+    return hashlib.sha256(frame.data).digest()
 
 
 def _came_of(turn: Turn) -> bool:

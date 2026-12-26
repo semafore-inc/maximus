@@ -197,8 +197,14 @@ class Announcer:
             self._notice()
             self._notice_sound()
             return
-        if task.state == "working" or self._now() - self._news < self.options.away:
+        if task.state == "working" or self._now() - self._news < self.options.away - 0.01:
             self._send_task(task, self.runtime.publish)
+        elif self._question_runs_out():
+            self._set_repeat_timer(self.options.repeat)  # somebody is speaking, perhaps to answer it
+
+    def _question_runs_out(self) -> bool:
+        """Nobody answers our question. ``True`` if it stays open all the same."""
+        raise NotImplementedError
 
     def _stop_timers(self) -> None:
         self._answer_by = None

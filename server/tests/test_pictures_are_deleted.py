@@ -1,6 +1,8 @@
 """How long pictures of the live view are kept, and what happens to the work when the screen goes away."""
 
 import asyncio
+import gc
+from types import FunctionType, ModuleType
 
 import pytest
 from stage import play
@@ -13,6 +15,26 @@ from maximus_server.seeing import Frame, Frames
 
 PATIENT = Options(patience=60, answer=60)
 BLUE = 'click 700 300 button "Blue"\n'
+
+
+def bytes_in(session):
+    """Every bytes object that the session holds, wherever it is. Not those of the stage around it."""
+    seen, found, todo = set(), [], [session]
+    apart = {id(session.runtime), id(session._model), id(session._checker)}
+    while todo:
+        one = todo.pop()
+        if (
+            id(one) in seen
+            or id(one) in apart
+            or isinstance(one, type | ModuleType | FunctionType | asyncio.AbstractEventLoop)
+        ):
+            continue
+        seen.add(id(one))
+        if isinstance(one, bytes):
+            found.append(one)
+        if gc.is_tracked(one) or isinstance(one, tuple | dict):
+            todo += gc.get_referents(one)
+    return found
 
 
 def kept(session):
@@ -93,7 +115,7 @@ def test_a_question_that_nobody_answers_keeps_no_picture_for_ever():
         await feed(s, 3)
 
     s = play(scene, then='ask "Which one?"', seconds=200)
-    assert s.states[-1][0] == "asking"
+    assert s.states[-1][0] == "ignored"
     assert kept(s.session) == [s.shown]
 
 
@@ -385,3 +407,49 @@ def test_old_pictures_go_but_not_the_newest_nor_those_for_a_check():
     assert [n for n in range(1, 5) if frames.get(n)] == [1, 4]
     frames.expire(99)
     assert (frames.latest.number, frames.get(4)) == (4, frames.latest)
+
+
+# ---- Nothing is left anywhere --------------------------------------------------------------------
+
+SECRET = b"a picture of something private"
+
+
+async def cleared(s):
+    s.session.control(m.Control(1, "clear_memory"))
+
+
+async def paused(s):
+    await looks(s, "off")
+
+
+async def lost(s):
+    s.session.disconnected()
+
+
+@pytest.mark.parametrize("way", [cleared, paused, lost])
+@pytest.mark.parametrize("answer", ['done "A cat."', 'ask "Which one?"', 'wait "the cat is gone"'])
+def test_no_byte_of_a_picture_is_left_anywhere(way, answer):
+    async def scene(s):
+        await looks(s, "live")
+        s.show(SECRET)
+        await s.say("what is this")
+        await asyncio.sleep(3)
+        assert SECRET in bytes_in(s.session)
+        await way(s)
+        await asyncio.sleep(3)
+        assert SECRET not in bytes_in(s.session)
+
+    play(scene, then=answer, seconds=0)
+
+
+def test_the_last_question_does_not_keep_its_picture():
+    async def scene(s):
+        await looks(s, "live")
+        s.show(SECRET)
+        await s.say("what is this")
+        await asyncio.sleep(3)
+        s.show()
+        await asyncio.sleep(12)
+        assert SECRET not in bytes_in(s.session)
+
+    play(scene, then='done "A cat."', seconds=0)

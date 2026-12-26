@@ -103,7 +103,7 @@ def test_after_a_lost_stop_the_question_stays_on_the_screen():
         await asyncio.sleep(1)
         s.session.control(m.Control(1, "resume", None))
 
-    s = play(scene, ["wait", "wait"], then=BLUE, first=0.5, seconds=3600)
+    s = play(scene, ["wait", "wait"], then=BLUE, first=0.5, seconds=100)
     assert states(s)[-1] == "asking"
     assert len(states(s)) < 30
 

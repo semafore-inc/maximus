@@ -744,6 +744,18 @@ class LiveSession(Watcher):
             self._unlearn(name)
         self._briefing.note("The person gave up the earlier request.")
 
+    def _question_runs_out(self) -> bool:
+        """After that, a "yes" cannot be the answer any more, and another order has nothing to do with it."""
+        if self.task is None:
+            return False
+        if self._speaking or self._turn is not None:
+            return True
+        self.log.add("unanswered", self.task.id, self.task.rev)
+        self._dismiss()
+        self._drop_request()
+        self._briefing.note("Nobody answered the question. That request is over.")
+        return False
+
     def _put_away_steps(self) -> None:
         """The person may still be looking at a question about one of them."""
         waiting = {name: step for name, step in self.steps.items() if step.waiting}
