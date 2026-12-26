@@ -23,9 +23,9 @@ log = logging.getLogger("maximus.steps")
 #: The reasons that the core gives. Anything else could hold what is on the screen, so the log says "other".
 REASONS = frozenset(
     """
-    already_denied app_not_found bad_element bad_fields element_unknown label_too_long not_an_app_name
-    not_fully_read not_ready old_rev own_controls person_said_no secure_field security_settings
-    tab_leaves_the_field target_changed target_not_found target_not_read task_finished
+    already_denied app_not_found bad_element bad_fields element_unknown field_unknown label_too_long
+    not_an_app_name not_fully_read not_ready old_rev own_controls person_said_no secure_field
+    security_settings tab_leaves_the_field target_changed target_not_found target_not_read task_finished
     too_much_to_review unfinished_speech unknown_kind unknown_task unknown_version
     """.split()  # noqa: SIM905
 )
@@ -57,7 +57,9 @@ class Stuck(Timed):
             self.task = replace(self.task, setbacks=0, turned_down=0, insisted=insisted)
             return
         self._gate.queue = []
-        if step.status == "stale":
+        if step.put_off and sum(s.put_off and is_again(s.action, step.action) for s in self._mine()) < ALIKE:
+            pass  # it only has to wait for a look, but not for ever
+        elif step.status == "stale":
             self.task = replace(self.task, turned_down=self.task.turned_down + 1)
             self._turned_down(step, reason)
         else:
