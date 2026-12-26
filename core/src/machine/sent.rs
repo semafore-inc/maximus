@@ -91,6 +91,11 @@ impl Message {
         message
     }
 
+    /// Its names are the same, whatever the texts are.
+    pub(super) fn has_the_names_of(&self, other: &Self) -> bool {
+        self.to == other.to && self.fields == other.fields
+    }
+
     /// It may be for the same person. One chat can have several names, so a window may be called like a field elsewhere.
     fn may_be_for_the_same(&self, other: &Self) -> bool {
         self.to.is_empty()
@@ -128,9 +133,14 @@ impl Sent {
         self.add(ask, End::Unasked, message);
     }
 
-    /// The person answered a card with it, or it was taken away.
+    /// The person answered a card with it.
     pub(super) fn answered(&mut self, ask: u64, message: Message, yes: bool) {
         self.add(ask, if yes { End::Yes } else { End::No }, message);
+    }
+
+    /// These cards went away before the person said anything. Nobody said yes to them.
+    pub(super) fn never_answered(&mut self, cards: Vec<(u64, Message)>) {
+        cards.into_iter().for_each(|(ask, message)| self.add(ask, End::No, message));
     }
 
     /// So many ran without a question for this request.

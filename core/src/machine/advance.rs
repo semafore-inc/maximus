@@ -7,7 +7,8 @@ use super::own_text;
 use super::report::Known;
 use super::sent;
 use super::{
-    CHECK_LIMIT_MS, Core, Ending, Item, JUDGED_LIMIT_MS, LET_GO_LIMIT_MS, MAX_SENT, MAX_UNCERTAIN, PERFORM_LIMIT_MS,
+    CHECK_LIMIT_MS, Core, Ending, Item, JUDGED_LIMIT_MS, LET_GO_LIMIT_MS, MAX_CARDS, MAX_SENT, MAX_UNCERTAIN,
+    PERFORM_LIMIT_MS,
 };
 use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState};
 use crate::action::{Action, Kind};
@@ -292,7 +293,12 @@ impl Core {
         let approval = Approval::new(self.approvals, &item.action, seen);
         let may_repeat = self.uncertain.contains(&approval::likeness(&item.action, seen));
         self.out.push(approval.show(&item.action, seen, may_repeat, not_as_requested));
-        item.card = Some((self.asks.newest(), sent::Message::on_a_card(&item.action, seen, name.as_deref())));
+        let message = sent::Message::on_a_card(&item.action, seen, name.as_deref());
+        let is_the_same = item.cards.last().is_some_and(|(_, last)| last.has_the_names_of(&message));
+        if is_the_same || item.cards.len() >= MAX_CARDS {
+            item.cards.pop();
+        }
+        item.cards.push((self.asks.newest(), message));
         item.asked = Some(approval);
         item.stage = Stage::Asking;
     }
@@ -367,7 +373,8 @@ impl Core {
     }
 
     fn finish_first_with(&mut self, ending: Ending, reason: &str, known: &Known) {
-        let Some(item) = self.queue.pop_front() else { return };
+        let Some(mut item) = self.queue.pop_front() else { return };
+        self.sent.never_answered(std::mem::take(&mut item.cards));
         if let Some(approval) = item.question() {
             self.out.push(effect::approval_hide(&approval.name));
         }
@@ -429,10 +436,8 @@ impl Core {
         self.queue = rest;
         let over: VecDeque<Item> = over;
         for mut item in over {
-            if let Some((ask, message)) = item.card.take() {
-                // Whoever says something else while a card is there did not say yes to it.
-                self.sent.answered(ask, message, false);
-            }
+            // Whoever says something else while a card is there did not say yes to it.
+            self.sent.never_answered(std::mem::take(&mut item.cards));
             if let Some(approval) = item.question() {
                 self.out.push(effect::approval_hide(&approval.name));
             }

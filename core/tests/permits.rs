@@ -546,14 +546,14 @@ fn looks_again(app: &mut App, seen: &Value) -> Vec<Value> {
 /// The app looks at a card's control again and again, and the screen can change before anybody answers.
 #[test]
 fn a_card_that_went_away_by_itself_counts_as_a_no() {
-    for changed in [json!({"label":"Other"}), json!({"found":false})] {
+    for (changed, reason) in [(json!({"label":"Other"}), "target_changed"), (json!({"secure":true}), "secure_field")] {
         let mut app = spoken();
         // It asks because the field still holds something else.
         let empty = json!({"files":null});
         app.act("card", judged("", json!({})));
         assert_eq!(outcome(&app.seen("card", "", merged(chat(), &empty))), "ask");
         let ended = outcome(&looks_again(&mut app, &merged(chat(), &changed)));
-        assert!(ended.starts_with("target_"), "{ended}");
+        assert_eq!(ended, reason);
         assert_eq!(step(&mut app, "a", judged("", json!({})), chat()), "ask", "{changed}");
     }
 }

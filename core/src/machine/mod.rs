@@ -39,6 +39,8 @@ const MAX_PICTURED: usize = 2_000;
 const MAX_PAST_TASKS: usize = 256;
 const MAX_UNSENT: usize = 1_000;
 const MAX_UNCERTAIN: usize = 64;
+/// Cards for different recipients that one step can bring before one is answered. After that, a new one takes the place of the last.
+const MAX_CARDS: usize = 32;
 /// Steps the person said no to, remembered while they have not asked for something again.
 const MAX_DENIED: usize = 64;
 /// So many messages go out for one request without a question.
@@ -109,8 +111,9 @@ struct Item {
     pictured: Option<String>,
     /// The last question about it. Once there is one, it runs only with a yes.
     asked: Option<Approval>,
-    /// What that card is about, until it is answered, and the newest request when it came.
-    card: Option<(u64, sent::Message)>,
+    /// What its cards are about, until one is answered, each with the newest request when it came. One that only looks a
+    /// little different takes the place of the last.
+    cards: Vec<(u64, sent::Message)>,
     /// It waits for news from the app or the server, and goes on as soon as that comes.
     held: bool,
 }

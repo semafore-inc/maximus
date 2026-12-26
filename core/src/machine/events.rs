@@ -199,11 +199,12 @@ impl Core {
         if text("approval") != Some(&approval.name) || text("digest") != Some(&approval.digest) {
             return;
         }
-        if let Some(yes) = event.get("yes").and_then(Value::as_bool)
-            && let Some((_, message)) = item.card.take()
-        {
+        if let Some(yes) = event.get("yes").and_then(Value::as_bool) {
             // The person decided about it themselves, also if the step then does not run.
-            self.sent.answered(self.asks.newest(), message, yes);
+            if let Some((_, message)) = item.cards.pop() {
+                self.sent.answered(self.asks.newest(), message, yes);
+            }
+            self.sent.never_answered(std::mem::take(&mut item.cards));
             if let Some(permit) = item.action.permit.as_ref().and_then(|id| self.permits.get_mut(id)) {
                 *permit = None;
             }
@@ -703,7 +704,7 @@ impl Core {
             approved: None,
             pictured,
             asked: None,
-            card: None,
+            cards: Vec::new(),
             held: false,
         });
     }

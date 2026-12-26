@@ -651,8 +651,8 @@ says nothing about the screen, so the app may write it to its log. It is not for
   `frame`, and those two in `target_checked`. A later `settings` event does not change this.
 - `unfinished`: the person's last words broke off. That holds as long as a request up to those words is open, also for a newer
   `ask`, because that may come from a noise. Only a permit `from` newer words ends it.
-- `again`: the same already went out to the same window, or it was on a card that got a yes. Or a card got a no or was taken
-  away by Stop or by newer words: then every text for the same recipient asks. Neither Stop nor `clear_memory` changes that.
+- `again`: the same already went out to the same window, or it was on a card that got a yes. Or a card got a no, or went away without
+  a yes, whatever the reason: then every text for the same recipient asks. Neither Stop nor `clear_memory` changes that.
   Only a permit that fits this step and is `from` newer words does; a judgement, a permit for something else or typed words
   alone do not. Also after five such steps for the newest `ask`.
 - `again` too, for everything, if a new core comes to a connection with `resumed` true, because it cannot know what went out
