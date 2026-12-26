@@ -295,9 +295,11 @@ In the live view, a picture is deleted after ten seconds, except for these. They
 
 Every picture is deleted at once at `clear_memory`, when the device says that the screen is off, and when the connection
 ends. The names of the controls in it go with it. semafore itself keeps the last picture of an open connection, and the last
-list of names. The model gets pictures only for a request, unless `MAXIMUS_READ_AHEAD=yes` is set. A model server
-may keep them longer in a cache in its memory.
-`clear_memory` forgets the conversation at once. Sessions that lost their connection are kept for two minutes, 50 at
+list of names. The model gets pictures only for a request, unless `MAXIMUS_READ_AHEAD=yes` is set. A model server may
+keep them longer in a cache in its memory.
+`clear_memory` forgets the conversation at once. It keeps the person's lasting wishes, which the app sends from its
+settings after every hello: they stand behind the rules in each prompt that decides what to do, are never logged or
+written to disk, and only the app can change them. Sessions that lost their connection are kept for two minutes, 50 at
 most. The model server is a separate program: [SELF_HOSTING.md](SELF_HOSTING.md) says how to keep it from logging what
 it is sent.
 

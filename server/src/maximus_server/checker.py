@@ -91,26 +91,35 @@ class Checker:
         steps: dict[str, str],
         goal: str | None,
         *,
+        wishes: str = "",
         seconds: float | None = None,
     ) -> dict[str, Verdict]:
         """A verdict for every step, by its short id, and for ``goal`` when one is given.
 
-        ``seconds`` is how long the caller waits. What was understood by then is returned in time.
+        ``wishes`` is what the person always wants, which can say what ``goal`` means. ``seconds`` is how long
+        the caller waits. What was understood by then is returned in time.
         """
         items = {**steps, **(_whole(goal) if goal else {})}
         if before.data == after.data:
             return dict.fromkeys(items, UNSURE)  # a picture cannot confirm anything if nothing changed
-        return await self._answers(before, after, (), items, seconds)
+        return await self._answers(before, after, _always(wishes) if goal else (), items, seconds)
 
     async def look(
-        self, start: Frame, now: Frame, goal: str, told: tuple[str, ...], *, seconds: float | None = None
+        self,
+        start: Frame,
+        now: Frame,
+        goal: str,
+        told: tuple[str, ...],
+        *,
+        wishes: str = "",
+        seconds: float | None = None,
     ) -> dict[str, Verdict]:
         """A verdict for ``goal`` when no step ran, from the screen and what the person was told or shown.
 
         ``start`` is the picture when the request began. It may be the same one.
         """
         shown = (f"The person was shown: {quoted(text)}" for text in told)
-        facts = ("No step was carried out on the computer.", *shown)
+        facts = ("No step was carried out on the computer.", *shown, *_always(wishes))
         return await self._answers(start, now, facts, _whole(goal), seconds)
 
     async def _answers(
@@ -180,6 +189,14 @@ class Checker:
         if isinstance(self._model, TakesPattern):
             return self._model.stream_matching(talk, max_tokens=room, pattern=pattern_for(labels))
         return self._model.stream(talk, max_tokens=room)
+
+
+def _always(wishes: str) -> tuple[str, ...]:
+    """They are no item of their own, so nothing fails because one of them cannot be seen."""
+    if not wishes:
+        return ()
+    said = f"The person's lasting wishes: {quoted(wishes)}."
+    return (f"{said} They only help to understand the request. Do not judge whether they were kept.",)
 
 
 def _whole(goal: str) -> dict[str, str]:
