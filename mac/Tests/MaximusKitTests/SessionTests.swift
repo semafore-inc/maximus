@@ -345,7 +345,7 @@ private let extremes: [Double] = [
         let rig = Rig()
         rig.session.listen()
         rig.server.onEvent?(ready(false))
-        #expect(rig.session.microphone == .off && rig.session.problem == Session.cannotHear)
+        #expect(rig.session.microphone == .off && rig.session.problem == rig.session.cannotHear)
         rig.session.clearProblem()
         for _ in 0..<3 {
             rig.server.onEvent?(.connection(up: false))
@@ -360,7 +360,7 @@ private let extremes: [Double] = [
         rig.server.onEvent?(.connection(up: false))
         rig.server.onEvent?(.connection(up: true))
         rig.server.onEvent?(ready(false))
-        #expect(rig.session.problem == Session.cannotHear, "it could hear in between, so this is news")
+        #expect(rig.session.problem == rig.session.cannotHear, "it could hear in between, so this is news")
         rig.server.onEvent?(ready(true))
         #expect(rig.session.problem == nil && rig.session.microphone == .on, "what was said is over")
     }
@@ -477,7 +477,7 @@ private let extremes: [Double] = [
         let before = rig.server.samples
         rig.server.onEvent?(ready(false))
         #expect(rig.session.microphone == .off && !rig.microphone.isOn)
-        #expect(rig.session.problem == Session.cannotHear)
+        #expect(rig.session.problem == rig.session.cannotHear)
         #expect(recorder.events.filter { $0["event"] == "speech" }.compactMap { $0["state"]?.string } == ["started", "ended"])
         #expect(recorder.events.last { $0["event"] == "ready" }?["voice"] == nil, "the core does not know this field")
         #expect(recorder.events.last { $0["event"] == "ready" }?["picture"] == nil, "nor this one")
@@ -485,7 +485,7 @@ private let extremes: [Double] = [
         #expect(recorder.events.filter { $0["event"] == "speech" }.count == 2)
         rig.session.setMicrophone(on: true)
         #expect(rig.session.microphone == .off && !rig.microphone.isOn, "it would open for nobody")
-        #expect(rig.session.problem == Session.cannotHear)
+        #expect(rig.session.problem == rig.session.cannotHear)
         rig.microphone.hear()
         #expect(rig.server.samples == before)
     }

@@ -4,44 +4,24 @@ import Testing
 
 @testable import MaximusKit
 
-/// Hears only what a test says it hears.
-@MainActor private final class MadeUpEar: WordHearing {
-    var onWords: ((HeardWords) -> Void)?
-    var isReady = true
-    private(set) var starts = 0, heard = 0
-    private var reply: ((HeardWords) -> Void)?
-    /// All that anybody ever waited for, as from a recogniser that answers late.
-    private(set) var late: [(HeardWords) -> Void] = []
-    var isAsked: Bool { reply != nil }
-    func start() { (starts, reply) = (starts + 1, nil) }
-    func hear(_ samples: [Float]) { heard += samples.count }
-    func finish(_ reply: @escaping @MainActor (HeardWords) -> Void) {
-        self.reply = reply
-        late.append(reply)
-    }
-    func stop() { reply = nil }
-    func end(_ words: String, isCut: Bool = false) {
-        let last = reply
-        reply = nil
-        last?(HeardWords(words, isCut: isCut))
-    }
-    func says(_ words: String) { onWords?(HeardWords(words)) }
-}
-
 /// A person who answers a question aloud. The core only shows cards here, so each test says what comes.
 @MainActor struct SpokenYesTests {
     private final class Link: ServerLink {
         var onEvent: ((ServerEvent) -> Void)?
-        var sound: [Float] = []
-        var typed: [String] = []
+        var sound = 0
+        /// The newest text of each sentence that went out as a request.
+        var requests: [String] { said.map(\.text) }
+        private var said: [(name: String?, text: String)] = []
         func connect() {}
         func disconnect() {}
-        func send(track: String, payload: JSONValue) {}
+        func send(track: String, payload: JSONValue) {
+            guard track == "maximus.words" else { return }
+            let name = payload["utterance"]?.string
+            said = said.filter { $0.name != name } + [(name, payload["text"]?.string ?? "")]
+        }
         func send(_ frame: CapturedFrame) {}
         func drop(_ why: Dropping) {}
-        func send(samples: [Float]) { sound += samples }
-        /// Everything above the noise of the room.
-        var speech: Int { sound.count { abs($0) > 0.05 } }
+        func send(samples: [Float]) { sound += samples.count }
     }
 
     private let clock = ManualClock(), core = Recorder(), link = Link(), microphone = FakeMicrophone(), ear = MadeUpEar()
@@ -51,11 +31,11 @@ import Testing
         let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
         session = Session(
             core: core, screen: FakeScreen(), microphone: microphone, targets: computer, input: computer, link: link, clock: clock,
-            destination: "test", answers: ear)
+            destination: "test", hearing: ear)
         core.answers["ready"] = #"[{"effect":"bar","state":"working","text":""}]"#
         link.onEvent?(.link(.connected))
         link.onEvent?(.connection(up: true))
-        link.onEvent?(.ready(["v": 1, "epoch": 1]))
+        link.onEvent?(.ready(["v": 1, "epoch": 1, "words": true]))
         session.setMicrophone(on: true)
         quiet(ms: 1500)
     }
@@ -95,7 +75,7 @@ import Testing
         say("Yes, send it.")
         #expect(answers == [["event": "approval", "approval": "a", "digest": "d", "yes": true]])
         quiet(ms: 500)
-        #expect(link.speech == 0, "it would be a new request, which takes a yes back")
+        #expect(link.requests.isEmpty && link.sound == 0, "it would be a new request, which takes a yes back")
     }
 
     @Test func aYesWaitsForTheEndOfTheSentence() {
@@ -106,10 +86,11 @@ import Testing
         quiet(ms: 100)
         speak(ms: 500)
         ear.says("yes but change the time")
-        #expect(link.speech == 900 * 16, "a correction leaves whole, as soon as it is known to be one")
+        #expect(link.requests == ["yes but change the time"], "a correction leaves whole, as soon as it is known to be one")
         speak(ms: 100)
-        quiet(ms: 1100)
-        #expect(answers.isEmpty && link.speech == 1000 * 16)
+        quiet(ms: 520)
+        ear.end("Yes, but change the time to five.")
+        #expect(answers.isEmpty && link.requests == ["Yes, but change the time to five."])
     }
 
     @Test func aNoCountsInTheMiddleOfASentence() {
@@ -121,7 +102,7 @@ import Testing
         ear.says("yes no make")
         quiet(ms: 520)
         ear.end("yes no make it five")
-        #expect(answers.count == 1 && link.speech == 300 * 16, "and what comes with it is a request")
+        #expect(answers.count == 1 && link.requests == ["yes no make it five"], "and what comes with it is a request")
     }
 
     @Test func aPlainNoGoesNowhereElse() {
@@ -132,7 +113,7 @@ import Testing
         quiet(ms: 520)
         ear.end("No.")
         quiet(ms: 500)
-        #expect(answers.count == 1 && link.speech == 0)
+        #expect(answers.count == 1 && link.requests.isEmpty)
     }
 
     @Test func wordsFromBeforeTheCardCouldBeReadAreNoAnswer() {
@@ -142,7 +123,7 @@ import Testing
         ear.says("yes")
         quiet(ms: 600)
         ear.end("yes")
-        #expect(answers.isEmpty && link.speech == 700 * 16)
+        #expect(answers.isEmpty && link.requests == ["yes"])
         quiet(ms: 600)
         say("yes")
         #expect(answers.count == 1, "the next one is")
@@ -186,7 +167,7 @@ import Testing
         ear.says("and then she said yes")
         quiet(ms: 600)
         ear.end("yes")
-        #expect(answers.isEmpty && ear.heard == 0, "it was playing before the question")
+        #expect(answers.isEmpty && link.requests == ["yes"], "it was playing before the question")
         quiet(ms: 500)
         say("and then she said yes")
         #expect(answers.isEmpty, "a yes in the middle of other words is none")
@@ -213,7 +194,7 @@ import Testing
         ask("e")
         #expect(session.canSayYes && session.hearsYes)
         say("Yes, send it.")
-        #expect(answers == [["event": "approval", "approval": "a", "digest": "e", "yes": true]] && link.speech == 0)
+        #expect(answers == [["event": "approval", "approval": "a", "digest": "e", "yes": true]] && link.requests.isEmpty)
     }
 
     @Test func aYesThatWasBegunBeforeItCameBackDoesNotCount() {
@@ -259,7 +240,7 @@ import Testing
         ear.says("no")
         quiet(ms: 520)
         ear.end("no")
-        #expect(answers.isEmpty && link.speech == 300 * 16)
+        #expect(answers.isEmpty && link.requests == ["no"])
     }
 
     /// The person pressed the button and said it too.
@@ -270,7 +251,7 @@ import Testing
         quiet(ms: 520)
         ear.end("yes")
         quiet(ms: 500)
-        #expect(answers.isEmpty && link.speech == 0)
+        #expect(answers.isEmpty && link.requests.isEmpty)
     }
 
     @Test func theServersWordsNeverAnswer() {
@@ -282,11 +263,38 @@ import Testing
         #expect(answers.isEmpty)
     }
 
+    /// The server asks for the rest then.
     @Test func aRecogniserThatDoesNotAnswerHoldsNothingBack() {
         show()
         speak(ms: 400)
-        quiet(ms: 2000)
-        #expect(answers.isEmpty && link.speech == 400 * 16)
+        ear.says("yes")
+        quiet(ms: 3600)
+        #expect(answers.isEmpty && link.requests == ["yes"])
+    }
+
+    /// "Don't you dare say yes": the recogniser ends in the middle and comes back for the last word.
+    @Test func theEndOfASentenceThatWasLostIsNoAnswer() {
+        show()
+        speak(ms: 400)
+        ear.isReady = false
+        speak(ms: 100)
+        ear.isReady = true
+        speak(ms: 400)
+        ear.says("yes")
+        quiet(ms: 520)
+        ear.end("yes")
+        #expect(answers.isEmpty && link.requests.isEmpty && session.problem?.contains("say it again") == true)
+        quiet(ms: 1000)
+        say("yes")
+        #expect(answers.count == 1, "the whole one counts")
+    }
+
+    @Test func aNoiseDuringAQuestionGoesNowhere() {
+        show()
+        speak(ms: 400)
+        quiet(ms: 520)
+        ear.end("")
+        #expect(answers.isEmpty && link.requests.isEmpty && !core.events.contains { $0["event"]?.string == "speech" })
     }
 
     @Test func aYesWithoutItsEndIsNoYes() {
@@ -294,41 +302,65 @@ import Testing
         speak(ms: 400)
         quiet(ms: 520)
         ear.end("yes", isCut: true)
-        #expect(answers.isEmpty && link.speech == 400 * 16)
+        #expect(answers.isEmpty && link.requests == ["yes"])
     }
 
-    /// "Yes", a pause, "but not that". The answer to the first word comes only when the rest is being said, or even later.
-    @Test(arguments: [false, true]) func aYesThatGoesOnAfterAPauseIsNoYes(_ comesAfterTheEnd: Bool) throws {
+    /// "Yes", a pause, "but not that". The answer to the first word comes only when the rest is being said.
+    @Test func aYesThatGoesOnAfterAPauseIsNoYes() {
         show()
         speak(ms: 400)
         quiet(ms: 520)
-        let first = try #require(ear.late.first)
         speak(ms: 200)
-        if !comesAfterTheEnd { first(HeardWords("yes")) }
+        ear.end("Yes.")
+        #expect(answers.isEmpty && link.requests == ["Yes."], "it goes on as a request")
+        ear.says("but not that")
         quiet(ms: 520)
-        #expect(ear.late.count == 2)
-        if comesAfterTheEnd { first(HeardWords("yes")) }
-        #expect(answers.isEmpty && link.speech == 0)
-        ear.end("yes", isCut: true)
-        #expect(answers.isEmpty && link.speech == 600 * 16, "all of it goes on as a request")
-        first(HeardWords("yes"))
+        ear.end("But not that.")
+        #expect(answers.isEmpty && link.requests == ["Yes.", "But not that."])
+        ear.late.first?(HeardWords("yes"))
         #expect(answers.isEmpty)
     }
 
-    @Test func aLongSentenceLeavesBeforeTheConnectionGivesUp() {
-        show()
-        speak(ms: 1900)
-        #expect(link.speech > 0)
-        quiet(ms: 1000)
-        #expect(link.speech == 1900 * 16)
+    /// The question changes while the recogniser still works on the end of a sentence, and the person has begun the next one.
+    @Test func wordsThatBeganBeforeAQuestionAreNoAnswerToIt() {
+        speak(ms: 400)
+        quiet(ms: 520)
+        speak(ms: 200)
+        show(readFor: 0)
+        speak(ms: 500)
+        ear.end("Open the budget.")
+        ear.says("yes")
+        quiet(ms: 520)
+        ear.end("yes")
+        #expect(answers.isEmpty && link.requests == ["Open the budget.", "yes"])
     }
 
-    @Test func withoutARecogniserEverythingIsAsBefore() {
+    @Test func aRecogniserThatIsNotReadyPromisesNothing() {
         ear.isReady = false
         show()
         #expect(!session.hearsYes)
-        speak(ms: 400)
-        #expect(link.speech == 400 * 16 && ear.heard == 0)
+    }
+
+    /// Whatever the server hears could be made up by it, so without a recogniser of our own there is no yes by voice.
+    @Test func withoutARecogniserTheServerIsNoWayToAnswer() {
+        let link = Link(), core = Recorder(), microphone = FakeMicrophone()
+        let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+        let session = Session(
+            core: core, screen: FakeScreen(), microphone: microphone, targets: computer, input: computer, link: link, clock: clock,
+            destination: "test")
+        core.answers["ready"] = #"[{"effect":"bar","state":"review","text":""},{"effect":"approval_show","approval":"a","digest":"d","summary":"Click?","details":[]}]"#
+        link.onEvent?(.link(.connected))
+        link.onEvent?(.connection(up: true))
+        link.onEvent?(.ready(["v": 1, "epoch": 1]))
+        session.setMicrophone(on: true)
+        clock.advance(by: 800)
+        #expect(session.canSayYes && !session.hearsYes)
+        microphone.onSamples?((0..<3200).map { $0.isMultiple(of: 2) ? 0.2 : -0.2 })
+        #expect(link.sound == 3200, "it leaves as sound, as ever")
+        link.onEvent?(.speech(.started, text: ""))
+        link.onEvent?(.speech(.partial, text: "yes"))
+        link.onEvent?(.speech(.ended, text: "yes"))
+        #expect(!core.events.contains { $0["event"]?.string == "approval" })
     }
 
     @Test func stopAndMuteForgetWhatWasHeldBack() {
@@ -337,12 +369,12 @@ import Testing
         session.stop()
         quiet(ms: 600)
         ear.end("yes")
-        #expect(answers.isEmpty && link.speech == 0)
+        #expect(answers.isEmpty && link.requests.isEmpty)
     }
 
-    @Test func nothingIsHeardWithoutAQuestion() {
+    @Test func withoutAQuestionYesIsARequest() {
         say("yes")
-        #expect(ear.heard == 0 && answers.isEmpty && link.speech == 400 * 16)
+        #expect(answers.isEmpty && link.requests == ["yes"])
     }
 
     // MARK: A paused screen
@@ -354,12 +386,14 @@ import Testing
         quiet(ms: 1100)
         #expect(notices == 0)
         speak(ms: 400)
-        #expect(notices == 1 && link.speech == 0)
+        #expect(notices == 1 && link.requests.isEmpty)
         session.pauseScreen(false)
         speak(ms: 200)
-        #expect(link.speech == 0, "not the end of a sentence without its beginning")
+        ear.says("the end")
+        #expect(link.requests.isEmpty, "not the end of a sentence without its beginning")
         quiet(ms: 1100)
         speak(ms: 300)
-        #expect(link.speech == 300 * 16)
+        ear.says("open it")
+        #expect(link.requests == ["open it"])
     }
 }

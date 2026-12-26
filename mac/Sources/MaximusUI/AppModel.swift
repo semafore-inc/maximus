@@ -37,6 +37,16 @@ public struct LiveWish: Sendable {
     public let server: ServerAccess?
     /// In place of `server` where each connection wants a new grant: at the hosted Maximus, and at the person's own app.
     public var hosted: (any ServerEntry)? = nil
+    /// Who turns speech into text. With `.everything`, no sound may go to the server.
+    public var heardHere = HeardHere.never
+}
+
+extension LiveWish {
+    fileprivate func hearing(_ here: HeardHere) -> LiveWish {
+        var next = self
+        next.heardHere = here
+        return next
+    }
 }
 
 /// What the bar, the windows and the menu share.
@@ -88,9 +98,9 @@ public struct LiveWish: Sendable {
     @ObservationIgnored public let ownApp: OwnApp?
     /// What speech needs on this Mac, for setup and Settings together. Nothing if this build cannot load it.
     @ObservationIgnored public let hearing: (any HearingFilesLoading)?
-    @ObservationIgnored private let whatIsHeardHere: () -> HeardHere
-    /// What this Mac turns into text itself, for the words in setup and Settings.
-    public var heardHere: HeardHere { whatIsHeardHere() }
+    /// Who turns speech into text in the present session, and so what leaves this Mac. Setup and Settings say it. It follows
+    /// the download as soon as nothing is going on, because one connection never gets both sound and words.
+    public private(set) var heardHere: HeardHere
     /// What is wrong with the address or the token.
     public private(set) var serverProblem: String?
     /// Every new session has to know these three before it connects.
@@ -102,12 +112,11 @@ public struct LiveWish: Sendable {
 
     /// - Parameters:
     ///   - isAway: nobody can see the screen at the start, because it is locked or asleep.
-    ///   - heardHere: reads something that can be observed. Give `.everything` only if no request leaves as sound.
     ///   - waitsForBar: no picture is sent before a bar is there to say so. Only without one does a test turn this off.
     public init(
         store: any SettingsStoring, permissions: any PermissionAsking, clock: any SessionClock, canConnect: Bool = false,
         tokens: any TokenStoring = MemoryTokens(), account: Account? = nil, ownApp: OwnApp? = nil,
-        hearing: (any HearingFilesLoading)? = nil, heardHere: @escaping () -> HeardHere = { .answers }, isAway: Bool = false, waitsForBar: Bool = true,
+        hearing: (any HearingFilesLoading)? = nil, isAway: Bool = false, waitsForBar: Bool = true,
         makeLive: @escaping (LiveWish) -> LiveComputer
     ) {
         let settings = store.load()
@@ -123,17 +132,18 @@ public struct LiveWish: Sendable {
         self.account = account
         self.ownApp = ownApp
         self.hearing = hearing
-        whatIsHeardHere = heardHere
         self.makeLive = makeLive
         self.settings = settings
         self.isAway = isAway
         isBarShown = !waitsForBar
         serverProblem = problem
-        let live = makeLive(wish)
-        (self.live, session) = (live, live.session)
+        let here = HeardHere(hearing?.state)
+        let live = makeLive(wish.hearing(here))
+        (self.live, session, heardHere) = (live, live.session, here)
         self.account?.onChange = { [weak self] in if self?.isHosted == true { self?.rebuild() } }
         self.ownApp?.onChange = { [weak self] in if self?.isOwnApp == true { self?.rebuild() } }
         begin()
+        followHearing()
         // Whoever used only the made-up window of an older version has none yet.
         if settings.finishedSetup, !usesServer { missing = canConnect ? .server : .connection }
     }
@@ -396,10 +406,22 @@ public struct LiveWish: Sendable {
         _ = makeWay([], 1)
         let (wish, problem) = choice.wish(settings, canSee: canSee, tokens)
         if let problem { serverProblem = problem }
-        live = makeLive(wish)
+        heardHere = HeardHere(hearing?.state)
+        live = makeLive(wish.hearing(heardHere))
         session = live.session
         begin()
         lookAtMissing()
+    }
+
+    /// The download is there, or is not used any more. The next session goes the other way, once nothing is going on in this one.
+    private func followHearing() {
+        let (here, isSpare) = withObservationTracking {
+            (HeardHere(hearing?.state), session.isSpare)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.followHearing() }
+        }
+        guard here != heardHere, isSpare else { return }
+        rebuild()
     }
 
     public func quit() {

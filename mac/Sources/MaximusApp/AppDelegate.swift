@@ -47,7 +47,8 @@ import SwiftUI
             let live = Live(
                 settings: wish.settings, keyboard: keyboard.keyboard,
                 server: hosted.map { ($0, wish.settings.destination.name) }
-                    ?? wish.server.flatMap { server in Self.link(to: server).map { ($0, server.place.words) } }, answers: recogniser)
+                    ?? wish.server.flatMap { server in Self.link(to: server).map { ($0, server.place.words) } },
+                hearing: wish.heardHere == .everything ? recogniser : nil, heardHere: wish.heardHere)
             return LiveComputer(session: live.session, tryOut: live.tryOut, start: live.start, end: live.end, hide: live.hide, stay: { hosted?.stay(isLive: $0) })
         }
         self.model = model

@@ -107,6 +107,24 @@ if HAS_LIVE_VIEW:
     LiveSession.view = followed
 
 
+heard = LiveSession.heard
+
+
+def told_words(self, update):
+    known = {"cut": update.cut} if hasattr(update, "cut") else {}
+    if given.get("words") is not None and update.epoch is not None:
+        tell(words=update.text, final=update.final, **known)
+    return heard(self, update)
+
+
+LiveSession.heard = told_words
+
+if given.get("words") is not None:
+    # An older server does not say it yet.
+    ready = messages.ready_message
+    messages.ready_message = lambda *all, **named: {**ready(*all, **named), "words": given["words"]}
+
+
 def speech():
     if not given.get("speech") or not newer.HAS_LIVE_SPEECH:
         return None

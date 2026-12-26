@@ -25,16 +25,17 @@ public struct HearingWords: Sendable, Equatable {
     /// For VoiceOver when it changes. Without numbers, which change all the time.
     public var spoken: String { fraction == nil ? text : "Downloading what speech needs" }
 
-    public init?(_ state: HearingFilesState, _ here: HeardHere) {
+    /// - Parameter isInUse: false while the session from before the download still sends sound.
+    public init?(_ state: HearingFilesState, isInUse: Bool = true) {
         switch state {
         case .impossible: return nil
         case .missing(let left, let all) where left < all:
             (kind, brief) = (.plain, "Not finished")
-            text = "The download for speech is not finished. \(Self.up(left)) of \(Self.up(all)) are left." + Self.until(here)
+            text = "The download for speech is not finished. \(Self.up(left)) of \(Self.up(all)) are left." + Self.until
             (button, canWait) = (Button("Go on", .load), true)
         case .missing(_, let all):
             (kind, brief) = (.plain, "Not downloaded")
-            text = Self.offer(Self.up(all), here) + Self.until(here)
+            text = Self.offer(Self.up(all)) + Self.until
             more = "It comes from huggingface.co (Nemotron by NVIDIA, NVIDIA Open Model License) and github.com (NeMo-Speech.cpp, Apache 2.0)."
             (button, canWait) = (Button("Download \(Self.up(all))", .load), true)
         case .loading(let done, let all):
@@ -44,28 +45,19 @@ public struct HearingWords: Sendable, Equatable {
             more = "If you quit Maximus, it goes on at the next start."
             button = Button("Pause", .pause)
         case .checking: (kind, brief, text) = (.plain, "Almost ready", "Checking the download. This takes a few seconds.")
-        case .ready: (kind, brief, text) = (.good, "Ready", Self.ready(here))
+        case .ready: (kind, brief, text) = (.good, "Ready", isInUse ? Self.ready : Self.soon)
         case .failed(let problem, let left):
             (kind, brief, text) = (.care, "Not finished", Self.words(for: problem, left: left))
             (button, canWait) = (Button("Try again", .load), true)
         }
     }
 
-    private static func offer(_ size: String, _ here: HeardHere) -> String {
-        switch here {
-        case .answers: "When Maximus asks you something, you can also just say “yes” or “no”. That needs a download of \(size), once. Your Mac then recognises these answers itself, in English only. Everything else you say still goes to the server."
-        case .everything: "To understand you, Maximus needs a download of \(size), once. Your Mac then turns your speech into text itself. English only."
-        }
+    private static func offer(_ size: String) -> String {
+        "Your Mac can turn what you say into text itself, so that the sound never leaves it. You can then also answer Maximus with “yes” or “no”. That needs a download of \(size), once. English only."
     }
-    private static func until(_ here: HeardHere) -> String {
-        here == .answers ? " Without it, you answer with the buttons." : " Until then, you can type."
-    }
-    private static func ready(_ here: HeardHere) -> String {
-        switch here {
-        case .answers: "When Maximus asks you something, you can now say “yes” or “no”. Your Mac recognises these answers itself, in English only. Everything else you say still goes to the server."
-        case .everything: "Your Mac now turns your speech into text itself. English only."
-        }
-    }
+    private static let until = " Until then, what you say goes to your server as sound, if that can hear."
+    private static let soon = "The download is there. Your Mac turns what you say into text itself as soon as Maximus has finished what it is doing. Until then, it leaves as sound."
+    private static let ready = "Your Mac turns what you say into text itself, and the sound never leaves it. You can also answer Maximus with “yes” or “no”. English only."
 
     private static func words(for problem: HearingFilesProblem, left: Int64) -> String {
         switch problem {

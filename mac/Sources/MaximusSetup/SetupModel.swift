@@ -211,8 +211,8 @@ enum ServerChoice: String, CaseIterable, Identifiable {
     var hearing: HearingWords? {
         guard let state = host.hearing?.state else { return nil }
         switch state {
-        case .loading, .checking: return HearingWords(state, host.heardHere)
-        case .impossible, .missing, .ready, .failed: return states[.microphone] == .allowed ? HearingWords(state, host.heardHere) : nil
+        case .loading, .checking: return HearingWords(state)
+        case .impossible, .missing, .ready, .failed: return states[.microphone] == .allowed ? HearingWords(state, isInUse: host.heardHere == .everything) : nil
         }
     }
 
@@ -223,15 +223,8 @@ enum ServerChoice: String, CaseIterable, Identifiable {
         goOn()
     }
 
-    /// Whether the first request can be spoken. The server listens, if it can, unless this Mac hears everything itself.
-    var canSpeak: Bool {
-        guard states[.microphone] == .allowed, host.settings.microphoneOn else { return false }
-        guard host.heardHere == .everything else { return true }
-        switch host.hearing?.state {
-        case nil, .impossible, .ready: return true
-        case .missing, .loading, .checking, .failed: return false
-        }
-    }
+    /// Whether the first request can be spoken. The server listens, if it can, unless this Mac does.
+    var canSpeak: Bool { states[.microphone] == .allowed && host.settings.microphoneOn }
 
     // MARK: The server
 

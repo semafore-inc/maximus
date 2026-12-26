@@ -55,22 +55,12 @@ import Testing
         #expect(files?.calls == ["load"])
     }
 
-    /// The server hears requests then, whatever happens to the download.
+    /// Either this Mac listens or the server does, whatever happens to the download.
     @Test(arguments: [nil, .impossible, .ready, missing, .loading(done: 1, of: 2), .failed(.offline, left: 1)] as [HearingFilesState?])
-    func whileThisMacHearsOnlyAnswersTheFirstRequestCanBeSpoken(state: HearingFilesState?) {
+    func theFirstRequestCanBeSpokenIfTheMicrophoneIsOn(state: HearingFilesState?) {
         #expect(model(state).0.canSpeak)
-        #expect(!model(state, microphone: .refused).0.canSpeak)
-    }
-
-    /// The last page tells people to speak only if somebody would hear them.
-    @Test func ifThisMacHearsEverythingTheFirstRequestIsTypedUntilItIsThere() {
-        host.heardHere = .everything
-        for (state, speaks) in [(nil, true), (.impossible, true), (.ready, true), (Self.missing, false), (.loading(done: 1, of: 2), false), (.checking, false)] as [(HearingFilesState?, Bool)] {
-            #expect(model(state).0.canSpeak == speaks, "\(String(describing: state))")
-        }
+        #expect(!model(state, microphone: .refused).0.canSpeak && !model(state, microphone: .notYet).0.canSpeak)
         host.settings.microphoneOn = false
-        #expect(!model(.ready).0.canSpeak)
-        host.settings.microphoneOn = true
-        #expect(!model(.ready, microphone: .notYet).0.canSpeak)
+        #expect(!model(state).0.canSpeak)
     }
 }

@@ -51,22 +51,18 @@ import Testing
         #expect(connection.hearing === files && model.hearing === files)
     }
 
-    /// The download alone is not enough: only the app knows what it sends.
-    @Test func onlyAnswersAreHeardHereUntilTheAppSaysOtherwise() {
-        func connection(_ heard: (() -> HeardHere)?) -> SetupConnection {
-            let make: (LiveWish) -> LiveComputer = { [demo] _ in LiveComputer(session: demo.session, tryOut: nil, start: {}, end: {}) }
-            let files = FakeHearingFiles(.ready)
-            let model = heard.map {
-                AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, hearing: files, heardHere: $0, makeLive: make)
-            } ?? AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, hearing: files, makeLive: make)
-            return SetupConnection(
-                model: model, updates: Updates(bundle: Bundle(for: ManualClock.self), clock: clock, giveSignIns: {}) { model.doing }, showSettings: {})
+    /// Setup and Settings say what is true now, also while the download runs.
+    @Test func whatIsSaidAboutTheVoiceFollowsTheDownload() async throws {
+        let files = FakeHearingFiles(.missing(left: 1, of: 1))
+        let model = AppModel(store: MemorySettings(), permissions: FakePermissions(), clock: clock, hearing: files) { [demo] _ in
+            LiveComputer(session: demo.session, tryOut: nil, start: {}, end: {})
         }
-        #expect(connection(nil).heardHere == .answers)
-        var heard = HeardHere.answers
-        let changing = connection { heard }
-        heard = .everything
-        #expect(changing.heardHere == .everything, "it is asked each time")
+        let connection = SetupConnection(
+            model: model, updates: Updates(bundle: Bundle(for: ManualClock.self), clock: clock, giveSignIns: {}) { model.doing }, showSettings: {})
+        #expect(connection.heardHere == .later)
+        files.state = .ready
+        for _ in 0..<500 where connection.heardHere != .everything { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(connection.heardHere == .everything)
     }
 
     @Test func aHiddenAppReachesTheSettings() {

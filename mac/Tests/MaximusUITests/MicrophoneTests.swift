@@ -15,6 +15,8 @@ import Testing
         var links: [Link] = []
         var screens: [FakeScreen] = []
         var starts = 0
+        /// What each session was made for.
+        var ways: [HeardHere] = []
         private(set) var model: AppModel!
 
         final class Link: ServerLink {
@@ -32,13 +34,14 @@ import Testing
 
         init(
             refused: [Permission] = [], destination: Destination = .server(address: "maximus.example.com"), store: MemorySettings? = nil,
-            finished: Bool = true
+            finished: Bool = true, hearing: FakeHearingFiles? = nil
         ) {
             var settings = AppSettings()
             (settings.destination, settings.finishedSetup) = (destination, finished)
             self.store = store ?? MemorySettings(settings)
             permissions = FakePermissions(.all(but: refused))
-            model = AppModel(store: self.store, permissions: permissions, clock: clock, canConnect: true, waitsForBar: false) { [unowned self] wish in
+            model = AppModel(store: self.store, permissions: permissions, clock: clock, canConnect: true, hearing: hearing, waitsForBar: false) { [unowned self] wish in
+                ways.append(wish.heardHere)
                 links.append(Link())
                 microphones.append(FakeMicrophone())
                 screens.append(FakeScreen())
@@ -83,6 +86,24 @@ import Testing
         let last = Desk(store: desk.store)
         last.ready()
         #expect(last.isOn)
+    }
+
+    /// Nobody has to restart the app for it, and nobody loses a task to it.
+    @Test func theFinishedDownloadTurnsSoundIntoWordsOnceNothingIsGoingOn() async throws {
+        let files = FakeHearingFiles(.missing(left: 1, of: 1))
+        let desk = Desk(hearing: files)
+        desk.ready()
+        desk.model.session.submit("open the budget")
+        #expect(desk.ways == [.later] && desk.model.session.isBusy)
+        files.state = .ready
+        for _ in 0..<20 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(desk.ways == [.later] && desk.model.heardHere == .later, "Settings say what is true now")
+        desk.model.session.stop()
+        for _ in 0..<500 where desk.ways.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(desk.ways == [.later, .everything] && desk.model.heardHere == .everything)
+        files.state = .failed(.damaged, left: 1)
+        for _ in 0..<500 where desk.ways.count < 3 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(desk.ways.last == .later && desk.model.heardHere == .later)
     }
 
     @Test func anotherServerListensToo() {

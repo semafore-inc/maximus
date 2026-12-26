@@ -4,12 +4,12 @@ import SwiftUI
 /// The download that speech needs, in Settings. Setup has the same one.
 struct HearingSection: View {
     let files: (any HearingFilesLoading)?
-    let here: HeardHere
+    var isInUse = true
     @Environment(\.controlActiveState) private var activity
 
     var body: some View {
-        if let files, let words = HearingWords(files.state, here) {
-            Section(here.name) {
+        if let files, let words = HearingWords(files.state, isInUse: isInUse) {
+            Section(HeardHere.name) {
                 VStack(alignment: .leading, spacing: 8) {
                     if let fraction = words.fraction {
                         HStack {
