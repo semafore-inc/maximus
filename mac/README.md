@@ -243,6 +243,32 @@ has the rules, and the core keeps them. This is what the app adds:
   thread less than 50 ms, also with 20,000 characters of the worst kinds, such as mixed directions or nothing but line breaks. One case can
   take a little longer, once after each start: a text of hundreds of rare signs from many scripts, whose fonts macOS has to load first.
 
+### Words recognised on this Mac
+
+`Sources/MaximusHearing` turns sound into words with NVIDIA's Nemotron. It runs in a program of its own, NeMo-Speech.cpp, which
+the app starts and talks to directly. No sound leaves the Mac this way, and no server can make up what the person said.
+
+`HearingDownload` gets the program (7 MB, from GitHub) and the model (700 MB, from Hugging Face) once the person asks for them, into
+`~/.local/share/maximus/voice`. After a break it goes on where it stopped. [`server/voice-on-mac.sh`](../server/README.md#on-a-mac)
+uses the same files. Without them, `LocalHearing.isPossible()` is false, and people type.
+
+- **The program gets none of the app's permissions.** macOS lets a program that Maximus starts use what the person has allowed
+  Maximus: to see the screen, to click, to listen. This one needs nothing of that, because the app hands it the sound. Apple has
+  no public function to refuse it, so the app looks for `responsibility_spawnattrs_setdisclaim` when it runs. If macOS does not
+  have it any more, the program is not started.
+- **Its files are compared with known checksums before each start,** because other programs of the same person can write into that
+  folder. One that changes them between this check and the start is not noticed.
+- **The app only talks to its own program.** It makes a new key for each start, and checks that the program that listens is the
+  one that it has started.
+- **It ends with the app,** also if that crashes. If it ends by itself, it is started again, later each time.
+
+The tests use a made-up program. Only this one starts the real one, which takes about 420 MB of memory. It needs a sound file of
+16 kHz, and prints how long the words take:
+
+```bash
+MAXIMUS_HEAR=/path/to/sentence.wav swift test --filter theRealOne
+```
+
 ### Test it against the real server
 
 These tests start the Maximus server on a free port of this Mac, with made-up answers, pictures and sound. Run them by themselves: other
@@ -456,6 +482,7 @@ without a mouse.
 | `Sources/MaximusKit` | Messages, the session that carries out what the core says, the bar's words, settings |
 | `Sources/MaximusRustCore`, `CMaximusCore` | The link to the Rust core |
 | `Sources/MaximusSystem` | Real screen, microphone, Accessibility and input |
+| `Sources/MaximusHearing` | Words recognised on this Mac, by a program that the app starts |
 | `Sources/MaximusLink` | The connection to a server: address, token, what waits and what is dropped |
 | `Sources/MaximusSignIn` | Signing in to the hosted Maximus: the key, the grants, the account |
 | `Sources/MaximusSemafore` | The only code that names the client library. Built only with `MAXIMUS_CLIENT` |

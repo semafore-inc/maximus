@@ -1,0 +1,174 @@
+import Foundation
+import MaximusKit
+import Testing
+
+@testable import MaximusHearing
+
+/// With a made-up program that speaks the protocol of the real one. No microphone and no model.
+@MainActor @Suite(.serialized) final class LocalHearingTests {
+    nonisolated static let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "made_up_nemo.py").path
+    private var words: [String] = []
+
+    private func hearing(_ how: String = "good", isGenuine: Bool = true, timing: Helper.Timing = .init()) -> LocalHearing {
+        let hearing = LocalHearing(command: { ["/usr/bin/python3", Self.script, String($0), how] }, isGenuine: { isGenuine }, timing: timing)
+        hearing.onWords = { [weak self] in self?.words.append($0.text) }
+        hearing.open()
+        return hearing
+    }
+
+    private func until(_ seconds: Double = 20, _ wanted: () async -> Bool) async -> Bool {
+        let latest = ContinuousClock.now + .seconds(seconds)
+        while ContinuousClock.now < latest {
+            if await wanted() { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+
+    private func about(_ hearing: LocalHearing) async throws -> (pid: pid_t, environment: [String: String]) {
+        let data = try await URLSession.shared.data(from: #require(hearing.door).url("http", "/health")).0
+        let found = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return (try #require(found["pid"] as? Int32), try #require(found["env"] as? [String: String]))
+    }
+
+    private func isThere(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 }
+
+    private func final(_ hearing: LocalHearing) async -> HeardWords { await withCheckedContinuation { over in hearing.finish { over.resume(returning: $0) } } }
+
+    private func sound(_ seconds: Double, _ level: Float = 0.5) -> [Float] { [Float](repeating: level, count: Int(seconds * 16_000)) }
+
+    @Test func wordsComeWhileThePersonSpeaksAndThenTheWholeSentence() async {
+        let hearing = hearing()
+        defer { hearing.close() }
+        #expect(!hearing.isReady)
+        #expect(await until { hearing.isReady })
+        hearing.start()
+        hearing.hear(sound(0.5))
+        #expect(await until { words == ["yes"] })
+        hearing.hear(sound(0.5))
+        #expect(await until { words == ["yes", "yes but"] })
+        let whole = await final(hearing)
+        #expect(whole.text == "Yes but. 16383" && !whole.isCut)
+        let begins: [Double] = whole.words.prefix(2).map { word in (word.begin * 100).rounded() / 100 }
+        #expect(begins == [0.05, 0.55])
+        // The next sentence knows nothing of this one, and a sentence without sound is empty.
+        hearing.start()
+        hearing.hear(sound(0.1, -2))
+        #expect(await final(hearing).text == ". -32767")
+        hearing.start()
+        #expect(await final(hearing) == HeardWords(""))
+    }
+
+    @Test func aStoppedSentenceSaysNothingMore() async {
+        let hearing = hearing()
+        defer { hearing.close() }
+        #expect(await until { hearing.isReady })
+        hearing.start()
+        hearing.hear(sound(0.5))
+        hearing.stop()
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(words.isEmpty)
+        #expect(await final(hearing).isCut)
+    }
+
+    @Test(arguments: ["crashes", "mute"]) func aSentenceWithoutItsEndIsCut(how: String) async {
+        let hearing = hearing(how)
+        defer { hearing.close() }
+        #expect(await until { hearing.isReady })
+        hearing.start()
+        hearing.hear(sound(0.5))
+        #expect(await final(hearing).isCut)
+    }
+
+    @Test func itGetsAKeyAndNothingElseOfOurs() async throws {
+        setenv("MAXIMUS_MADE_UP_SECRET", "x", 1)
+        let hearing = hearing()
+        defer { hearing.close() }
+        #expect(await until { hearing.isReady })
+        let environment = try await about(hearing).environment
+        #expect(environment["NEMO_SPEECH_HTTP_API_KEY"] == hearing.door?.key && (hearing.door?.key.count ?? 0) > 30)
+        #expect(environment["MAXIMUS_MADE_UP_SECRET"] == nil)
+    }
+
+    @Test func itEndsWhenItIsClosed() async throws {
+        let hearing = hearing()
+        defer { hearing.close() }
+        #expect(await until { hearing.isReady })
+        let pid = try await about(hearing).pid
+        hearing.close()
+        #expect(!hearing.isReady)
+        #expect(await until { !isThere(pid) })
+    }
+
+    @Test func itIsStartedAgain() async throws {
+        let hearing = hearing(timing: .init(pauses: [.milliseconds(100)]))
+        defer { hearing.close() }
+        #expect(await until { hearing.isReady })
+        let pid = try await about(hearing).pid
+        kill(pid, SIGKILL)
+        #expect(await until { !hearing.isReady })
+        #expect(await until { hearing.isReady })
+        #expect(try await about(hearing).pid != pid)
+    }
+
+    @Test func filesThatSomebodyChangedAreNotStarted() async {
+        let hearing = hearing(isGenuine: false)
+        defer { hearing.close() }
+        var isTold = false
+        hearing.onNotGenuine = { isTold = true }
+        #expect(await until { isTold })
+        #expect(await until(1) { hearing.isReady } == false)
+    }
+
+    @Test func aProgramThatNeverAnswersIsLetGo() async {
+        let marker = "987.\(Int.random(in: 1000...9999))"
+        let hearing = LocalHearing(command: { _ in ["/bin/sleep", marker] }, isGenuine: { true }, timing: .init(start: .milliseconds(300), pauses: [.seconds(60)]))
+        defer { hearing.close() }
+        hearing.open()
+        #expect(await until { isRunning(marker) })
+        #expect(await until { !isRunning(marker) })
+        #expect(!hearing.isReady)
+    }
+
+    private func isRunning(_ words: String) -> Bool {
+        let look = Process()
+        look.executableURL = URL(filePath: "/usr/bin/pgrep")
+        look.arguments = ["-f", "^/bin/sleep \(words)"]
+        look.standardOutput = FileHandle.nullDevice
+        try? look.run()
+        look.waitUntilExit()
+        return look.terminationStatus == 0
+    }
+
+    @Test func anotherProgramOnThePortIsNotIt() async throws {
+        let child = try #require(ChildProgram(["/bin/sleep", "30"], environment: [:]))
+        defer { child.close() }
+        let hearing = hearing()
+        defer { hearing.close() }
+        #expect(await until { hearing.isReady })
+        #expect(!child.listens(on: try #require(hearing.door).port))
+    }
+
+    /// Only with the real program and model on this Mac: MAXIMUS_HEAR names a sound file of 16 kHz.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["MAXIMUS_HEAR"] != nil)) func theRealOne() async throws {
+        let file = try Data(contentsOf: URL(filePath: #require(ProcessInfo.processInfo.environment["MAXIMUS_HEAR"])))
+        let samples = file.dropFirst(44).withUnsafeBytes { bytes in (0..<bytes.count / 2).map { Float(bytes.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self)) / 32_768 } }
+        let hearing = LocalHearing()
+        defer { hearing.close() }
+        let began = ContinuousClock.now
+        hearing.open()
+        #expect(await until(60) { hearing.isReady })
+        print("ready after", began.duration(to: .now))
+        for _ in 0..<3 {
+            let start = ContinuousClock.now
+            hearing.onWords = { print(start.duration(to: .now), $0.text, $0.words.last?.begin ?? -1) }
+            hearing.start()
+            for n in stride(from: 0, to: samples.count, by: 320) {
+                try await Task.sleep(until: start + .milliseconds(n / 16), clock: .continuous)
+                hearing.hear(Array(samples[n..<min(n + 320, samples.count)]))
+            }
+            let end = ContinuousClock.now
+            print("final", await final(hearing).text, end.duration(to: .now))
+        }
+    }
+}

@@ -51,6 +51,8 @@ let package = Package(
         .target(name: "MaximusSystem", dependencies: ["MaximusKit", "MaximusRustCore"]),
         // The connection to a server: its address, its token, what waits and what is dropped. It names no client library.
         .target(name: "MaximusLink", dependencies: ["MaximusKit"]),
+        // Recognises words in a program of its own on this Mac, which it starts and which has none of the app's permissions.
+        .target(name: "MaximusHearing", dependencies: ["MaximusKit"]),
         // Signing in to a hosted Maximus: the key of this Mac, the sign-in window, a grant for each session.
         .target(name: "MaximusSignIn", dependencies: ["MaximusKit", "MaximusLink"]),
         // The practice window's world, the script and the fakes.
@@ -69,6 +71,7 @@ let package = Package(
         .testTarget(name: "MaximusKitTests", dependencies: ["MaximusKit", "MaximusDemo", "MaximusRustCore"]),
         .testTarget(name: "MaximusRustCoreTests", dependencies: ["MaximusRustCore"]),
         .testTarget(name: "MaximusSystemTests", dependencies: ["MaximusSystem", "MaximusDemo"]),
+        .testTarget(name: "MaximusHearingTests", dependencies: ["MaximusHearing"], exclude: ["made_up_nemo.py", "made_up_page.py"]),
         .testTarget(name: "MaximusLinkTests", dependencies: ["MaximusLink", "MaximusDemo"]),
         .testTarget(
             name: "MaximusSignInTests",

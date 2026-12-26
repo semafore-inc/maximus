@@ -1,0 +1,173 @@
+import Foundation
+import MaximusKit
+import Observation
+
+/// Gets the program and the speech model, once, from the pages of their makers. `server/voice-on-mac.sh` can go on with what this has
+/// begun, and the other way round.
+@MainActor @Observable public final class HearingDownload: HearingFilesLoading {
+    struct Item: Sendable {
+        let url: URL
+        let size: Int64
+        let sum: String
+        var name: String { url.lastPathComponent }
+    }
+
+    struct Plan: Sendable {
+        let folder: URL
+        let archive: Item
+        /// The folder in the archive.
+        let release: String
+        /// As `HearingFiles.digest(ofCodeIn:)` makes it.
+        let code: String
+        let model: Item
+
+        static func usual(_ folder: URL) -> Plan {
+            let files = HearingFiles(folder: folder)
+            let program = URL(string: "https://github.com/NVIDIA/NeMo-Speech.cpp/releases/download/v0.4.0/\(files.release.lastPathComponent).tar.gz")!
+            let model = URL(
+                string: "https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b/resolve/ebe59e5a817142986528bbbee5dba8db7b38ed50/"
+                    + files.model.lastPathComponent)!
+            return Plan(
+                folder: folder,
+                archive: Item(url: program, size: 7_201_714, sum: "0062fde374788ef9dd723154d8f07c4e208520678e8273adaf562d4682887a09"),
+                release: files.release.lastPathComponent, code: HearingFiles.code,
+                model: Item(url: model, size: 699_872_960, sum: HearingFiles.modelSum))
+        }
+
+        var hasProgram: Bool { FileManager.default.fileExists(atPath: folder.appending(path: release).path) }
+        var hasModel: Bool { FileManager.default.fileExists(atPath: folder.appending(path: model.name).path) }
+        var missing: [Item] { (hasProgram ? [] : [archive]) + (hasModel ? [] : [model]) }
+        func part(_ item: Item) -> URL { folder.appending(path: item.name + ".part") }
+        /// Of the missing ones, how much is there already.
+        var begun: Int64 { missing.reduce(0) { $0 + min($1.size, Fetch.size(of: part($1))) } }
+        var all: Int64 { missing.reduce(0) { $0 + $1.size } }
+        var left: Int64 { all - begun }
+    }
+
+    public private(set) var state: HearingFilesState
+    @ObservationIgnored private let plan: Plan
+    /// Remembers across starts that the person has asked, and has not paused it since.
+    @ObservationIgnored private let settings: UserDefaults
+    static let wanted = "hearingDownloadIsWanted"
+    @ObservationIgnored private var loading: Task<Void, Never>?
+    @ObservationIgnored private var areDamaged = false
+    @ObservationIgnored private var shownAt = ContinuousClock.now
+
+    public convenience init(folder: URL? = nil) {
+        #if arch(arm64)
+            self.init(.usual(folder ?? HearingFiles.usual))
+        #else
+            self.init(.usual(folder ?? HearingFiles.usual), isPossible: false)
+        #endif
+    }
+
+    init(_ plan: Plan, isPossible: Bool = true, settings: UserDefaults = .standard) {
+        (self.plan, self.settings) = (plan, settings)
+        state = !isPossible ? .impossible : Self.resting(plan)
+    }
+
+    private static func resting(_ plan: Plan) -> HearingFilesState { plan.missing.isEmpty ? .ready : .missing(left: plan.left, of: plan.all) }
+
+    /// For the start of the app. Goes on only with what the person has asked for and not paused.
+    public func goOn() {
+        if settings.bool(forKey: Self.wanted) { load() }
+    }
+
+    public func load() {
+        guard loading == nil, state != .ready, state != .impossible else { return }
+        settings.set(true, forKey: Self.wanted)
+        let (plan, all) = (plan, plan.all)
+        let removes = areDamaged
+        state = removes ? .checking : .loading(done: plan.begun, of: all)
+        loading = Task { [weak self] in
+            var outcome: HearingFilesState?
+            do {
+                if removes { try await Self.away { try Self.removeAll(plan) } }
+                self?.areDamaged = false
+                try await self?.loadAll(plan)
+                outcome = .ready
+            } catch where Task.isCancelled { outcome = nil } catch {
+                outcome = .failed((error as? LoadFailure)?.problem ?? .other, left: plan.left)
+            }
+            guard let self, !Task.isCancelled else { return }
+            loading = nil
+            if outcome == .ready { settings.removeObject(forKey: Self.wanted) }
+            if let outcome { state = outcome }
+        }
+    }
+
+    public func pause() {
+        settings.removeObject(forKey: Self.wanted)
+        guard let loading else { return }
+        loading.cancel()
+        self.loading = nil
+        state = Self.resting(plan)
+    }
+
+    /// The files on this Mac are not the published ones any more, so `load` begins from nothing. `LocalHearing` finds that out.
+    public func areNotGenuine() {
+        guard state == .ready else { return }
+        areDamaged = true
+        state = .failed(.damaged, left: plan.archive.size + plan.model.size)
+    }
+
+    // MARK: Loading
+
+    private func loadAll(_ plan: Plan) async throws {
+        try FileManager.default.createDirectory(at: plan.folder, withIntermediateDirectories: true)
+        let (missing, all) = (plan.missing, plan.all)
+        // Unpacked, the program takes three times as much, and a full disk is trouble for everybody.
+        let needed = plan.left + 3 * plan.archive.size
+        let free = try plan.folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+        if let free, free < needed { throw LoadFailure(.noSpace(needed: needed)) }
+        var before: Int64 = 0
+        for item in missing {
+            let start = before
+            try await Fetch.load(item.url, to: plan.part(item), size: item.size) { done in
+                Task { @MainActor [weak self] in self?.show(start + done, of: all) }
+            }
+            before += item.size
+        }
+        try Task.checkCancellation()
+        state = .checking
+        try await Self.away { for item in missing { try Self.put(item, plan) } }
+    }
+
+    private func show(_ done: Int64, of all: Int64) {
+        guard case .loading(let shown, _) = state, done > shown, shownAt.duration(to: .now) > .milliseconds(200) else { return }
+        shownAt = .now
+        state = .loading(done: done, of: all)
+    }
+
+    private nonisolated static func away(_ work: @escaping @Sendable () throws -> Void) async throws { try await Task.detached(operation: work).value }
+
+    private nonisolated static func removeAll(_ plan: Plan) throws {
+        for item in [plan.release, plan.model.name] where FileManager.default.fileExists(atPath: plan.folder.appending(path: item).path) {
+            try FileManager.default.removeItem(at: plan.folder.appending(path: item))
+        }
+    }
+
+    /// Compares the file, and puts it in its place only when it is whole.
+    private nonisolated static func put(_ item: Item, _ plan: Plan) throws {
+        let (files, part) = (FileManager.default, plan.part(item))
+        guard try HearingFiles.digest(of: part) == item.sum else {
+            try files.removeItem(at: part)
+            throw LoadFailure(.damaged)
+        }
+        guard item.name == plan.archive.name else { return try files.moveItem(at: part, to: plan.folder.appending(path: item.name)) }
+        let unpacked = plan.folder.appending(path: "unpacked")
+        try? files.removeItem(at: unpacked)
+        try files.createDirectory(at: unpacked, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: unpacked) }
+        let tar = Process()
+        tar.executableURL = URL(filePath: "/usr/bin/tar")
+        tar.arguments = ["-xzf", part.path, "-C", unpacked.path]
+        try tar.run()
+        tar.waitUntilExit()
+        let release = unpacked.appending(path: plan.release)
+        guard tar.terminationStatus == 0 else { throw LoadFailure(.other) }
+        guard try HearingFiles.digest(ofCodeIn: release) == plan.code else { throw LoadFailure(.damaged) }
+        try files.moveItem(at: release, to: plan.folder.appending(path: plan.release))
+        try files.removeItem(at: part)
+    }
+}
