@@ -155,18 +155,19 @@ fn it_counts_however_the_typing_ended() {
     assert_eq!(step(&mut app, json!({}), window(json!({ "context": shown }))), "ask");
 }
 
-/// Buttons that send, with a name that the core has no word for. Only a judgement can tell what they do, so today most of
-/// them run. This keeps count: whoever changes a row has to say why.
+/// Buttons that send, next to typed text. The core has words for the first two only. A judgement can tell what the others do,
+/// a longer list cannot, so they run for now. This keeps count: whoever changes a row has to say why.
 const FOREIGN: &[(&str, &str, &str)] = &[
-    ("German", "Senden", "run"),
-    ("Spanish", "Enviar", "run"),
-    ("French", "Envoyer", "run"),
-    ("Turkish", "Gönder", "run"),
-    ("Russian", "Отправить", "run"),
-    ("Japanese", "送信", "run"),
-    ("Hindi", "भेजें", "run"),
+    ("German", "Senden", "ask"),
+    ("Hindi", "भेजें", "ask"),
+    ("Finnish", "Lähetä", "run"),
+    ("Hungarian", "Küldés", "run"),
+    ("Estonian", "Saada", "run"),
+    ("Latvian", "Sūtīt", "run"),
+    ("Swahili", "Tuma", "run"),
+    ("Azerbaijani", "Göndər", "run"),
     ("English, unusual", "Fire away", "run"),
-    ("English, an icon font", "arrow-up", "run"),
+    ("English, the name of a picture", "arrow-up", "run"),
 ];
 
 /// Return in a field with one line that holds what Maximus typed: what it does, whether a person wants to be asked, and what
