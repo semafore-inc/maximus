@@ -64,6 +64,7 @@ class Step:
     sent: float = 0.0
     ended: float = 0.0
     verdict: str | None = None
+    proved: int = 0  #: How many pictures had arrived when that was judged.
     overdue: bool = False  #: No newer picture came in time. It is checked as soon as one does.
     assumed: bool = False  #: ``unknown`` only because the connection was lost. The device may still tell.
 
@@ -198,8 +199,8 @@ def may_have_sent(action: Action, then: Sequence[Action]) -> bool:
 
     A button such as "Send", or a text with Return after it.
     """
-    if action.message is not None or action.kind == "click":
-        return action.message is not None or needs_finished_speech(action)
+    if action.kind == "click":
+        return needs_finished_speech(action)
     return action.kind == "type" and any(one.keys is not None and one.keys[-1] == "enter" for one in then[:1])
 
 
@@ -229,8 +230,9 @@ def opens(action: Action) -> bool:
 
 
 def is_named(action: Action) -> bool:
-    """Whether the device can compare a label with the real control before it does this."""
-    return bool(_label(action)) or action.kind in ("open_app", "scroll")
+    """Whether the device can compare a label with the real control before it does this. "+" is one too."""
+    named = action.target is not None and bool(action.target.label.strip())
+    return named or action.kind in ("open_app", "scroll")
 
 
 def near(a: Action, b: Action) -> bool:

@@ -85,10 +85,10 @@ fn a_step_ends_with_its_own_request() {
     for (name, state) in [("x", "done"), ("x", "failed"), ("x", "ignored"), ("t", "ignored")] {
         let mut app = App::working();
         let shown = asking(&mut app);
-        app.typed("more");
+        assert!(has(&app.typed("more"), "approval_hide"), "{name} {state}");
         app.act("b", json!({}));
         let effects = task_for(&mut app, name, 1, json!(1), state);
-        assert!(has(&effects, "approval_hide") && !has(&effects, "capture"), "{name} {state}");
+        assert!(!has(&effects, "capture"), "{name} {state}");
         assert_eq!(results(&effects), [ended("a", "cancelled", "task_finished")]);
         // The step for the newer request has its turn.
         assert_eq!(find(&effects, "check_target").unwrap()["id"], "b");

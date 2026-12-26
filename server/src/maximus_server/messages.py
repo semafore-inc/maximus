@@ -65,14 +65,6 @@ class Target:
 
 
 @dataclass(frozen=True)
-class Requested:
-    """A message in the person's own words: who gets it, and all of its text."""
-
-    to: str
-    text: str
-
-
-@dataclass(frozen=True)
 class Action:
     """One proposed step, without the envelope that says which request it belongs to."""
 
@@ -90,9 +82,6 @@ class Action:
     keys: tuple[str, ...] | None = None
     app: str | None = None
     ids: tuple[str, ...] | None = None
-    requested: Requested | None = None  #: Set if this step sends a message that the person asked for.
-    #: The message that this step sends, as the model says. It stays here: it only prevents a second one.
-    message: Requested | None = field(default=None, compare=False)
 
     @property
     def draws(self) -> bool:
@@ -113,8 +102,6 @@ class Action:
             out["app"] = self.app
         if self.ids is not None:
             out["ids"] = list(self.ids)
-        if self.requested is not None:
-            out["requested"] = {"to": self.requested.to, "text": self.requested.text}
         return out
 
 

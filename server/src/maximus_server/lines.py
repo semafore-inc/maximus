@@ -11,7 +11,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .messages import Action, Requested, Target
+from .messages import Action, Target
 
 MAX_LINE_CHARS = 16_000
 MAX_LABEL_CHARS = 200
@@ -59,7 +59,6 @@ class Line:
     verb: str
     action: Action | None = None
     text: str | None = None
-    message: Requested | None = None  #: With ``message``: what the next step sends, and to whom.
 
 
 def _number(token: str, low: int = 0, high: int = 1000) -> int:
@@ -210,8 +209,8 @@ _WORDS: dict[str, tuple[int, ...]] = {
 }
 
 
-#: Steps that others may build on: a text that never went into its field, or the message that Return sends.
-_STEPS = frozenset({"click", "double", "right", "drag", "type", "key", "open", "message"})
+#: Steps that others may build on: a text that never went into its field, or a click before it.
+_STEPS = frozenset({"click", "double", "right", "drag", "type", "key", "open"})
 
 
 def was_step(raw: str) -> bool:
@@ -222,7 +221,7 @@ def was_step(raw: str) -> bool:
 _STRING = re.compile(r'"(?:[^"\\\x00-\x1f]|\\.)*"')
 _LABEL_AND_MORE = re.compile(
     rf"(?:click|double|right|drag|open)\s[^\"]*{_STRING.pattern}"
-    rf"(?=(?:{'|'.join((*_ACTIONS, *_WORDS, 'message'))})(?:\s|$))"
+    rf"(?=(?:{'|'.join((*_ACTIONS, *_WORDS))})(?:\s|$))"
 )
 #: Only before a step that says where: "wait" or "key enter" can be the middle of a text with quotes in it.
 _TEXT_AND_MORE = re.compile(
@@ -266,14 +265,11 @@ def apart(line: str) -> list[str]:
 def parse_line(line: str) -> Line:
     """Reads one line, or raises :class:`BadLine`."""
     verb = line.split(maxsplit=1)[0] if line.strip() else ""
-    if verb not in _ACTIONS and verb not in _WORDS and verb != "message":
+    if verb not in _ACTIONS and verb not in _WORDS:
         raise BadLine("unknown_verb")
     fields = _split(line)[1:]
     if verb in ("double", "right") and fields[:1] == ["click"]:
         fields = fields[1:]  # the notes of the server say "double click", and models copy that
-    if verb == "message":
-        _need(fields, 2)
-        return Line(verb, message=Requested(_string(fields[0]), _string(fields[1])))
     if verb in _ACTIONS:
         return Line("act", action=_ACTIONS[verb](fields))
     if verb in ("done", "wait") and fields == ['""']:

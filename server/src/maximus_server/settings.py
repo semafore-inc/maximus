@@ -196,7 +196,6 @@ class Settings:
     check_model_file: Path | None = None
     read_ahead: bool = False
     watch_minutes: int = 30  #: How long a request may wait for something on the screen. 0: not at all.
-    direct_messages: bool = False  #: See :attr:`maximus_server.runtime.Options.direct_messages`.
     hosted: Hosted | None = None  #: Set if the model runs at a service.
     keep_pictures: int = 3  #: See :attr:`maximus_server.runtime.Options.keep_pictures`.
 
@@ -238,7 +237,6 @@ class Settings:
         if check_url and not check:
             raise BadSettings("MAXIMUS_CHECK_MODEL_URL needs MAXIMUS_CHECK_MODEL")
         read_ahead = _yes_or_no(env, "MAXIMUS_READ_AHEAD")
-        direct = _yes_or_no(env, "MAXIMUS_DIRECT_MESSAGES")
         minutes = _whole(env, "MAXIMUS_WATCH_MINUTES", 30, 0, MOST_MINUTES)
         keep = _whole(env, "MAXIMUS_KEEP_PICTURES", 3, 1, MOST_PICTURES)
         return cls(
@@ -252,7 +250,6 @@ class Settings:
             check_file,
             read_ahead,
             minutes,
-            direct,
             hosted,
             keep,
         )

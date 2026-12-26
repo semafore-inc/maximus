@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from . import messages as m
-from .changes import has_changed
+from .changes import has_changed, moved_by_itself
 from .gate import NO_PICTURE
 from .moved import has_moved
 from .proof import Prover
@@ -26,6 +26,7 @@ class Holder(Prover):
 
     _began: tuple[str, float] = ("", -1.0)  # the newest sentence, and when its first word came
     _waits_for_last: bool = False  #: The model wrote steps again that were under way, so it has to see them.
+    _agreed: tuple[m.Action, ...] = ()  #: Steps that the person was asked about, in this request.
     _looked: bool = False  #: Whether a step was held for a newer picture since the last one went out.
 
     # ---- what is still being said ------------------------------------------------------------
@@ -92,7 +93,7 @@ class Holder(Prover):
     def _until_last_shows(self, now: float) -> float:
         """Seconds until a picture shows the last step, or until it had its time and changed nothing.
 
-        Without that picture, the model takes a step that was not sent again for one that failed.
+        Without that picture, the model cannot know what came of a step that was not sent again.
         """
         mine = [s for s in self._mine() if not s.action.draws]
         if not self._waits_for_last or not mine:
@@ -115,13 +116,16 @@ class Holder(Prover):
         """The steps that this one may repeat. After another step with an effect, it is a new one.
 
         "Open", "Back" and "Open" again are three steps. So are two with an app opened in between, and a key,
-        or a text for no named field, after a click: that moved the keyboard.
+        or a text for no named field, after a click: that moved the keyboard. So is a key after a text of a
+        later answer. In the same answer, the model may only not have seen yet that both ran.
         """
         moves = ("open_app", *(CLICKS if action.target is None and action.x is None else ()))
         moved = [
             n for n, s in enumerate(steps) if s.action.kind in moves and not same_label(action, s.action)
         ]
         since = steps[moved[-1] + 1 :] if moved else steps  # those of one answer went out at the same time
+        texts = [s for s in steps if s.action.kind == "type" and action.keys is not None]
+        since = [s for s in since if not any(t.sent > s.sent and t.frame != s.frame for t in texts)]
         return [s for s in since if not self._is_overlaid(s)]
 
     def _is_overlaid(self, step: Step) -> bool:
@@ -143,26 +147,25 @@ class Holder(Prover):
         mixed = [s for s in same if any(o.frame == s.frame and o.id != s.id for o in mine)]
         return max((s.ended + self.options.after_step for s in mixed), default=0.0)
 
-    def _shows_clearly(self, step: Step) -> bool:
-        """Whether the pictures or the check prove an effect, and not only a clock or a video that moved.
+    def _shows_clearly(self, step: Step, saw: Frame | None = None) -> bool:
+        """Whether a picture or the check proves an effect, and not only a clock or a video that moved.
 
-        A click shows close by, or changes much. A key has no place, so only the check can prove it.
+        A click shows close by, or changes much. A key has no place, so only the check can prove it. If the
+        model ``saw`` an older picture than the newest, that one counts:
+        it writes a step again because the effect is not in its own picture.
         """
-        before, latest = self.frames.get(step.frame), self.frames.latest
-        if step.verdict in ("yes", "no") or before is None or latest is None:
-            return step.verdict == "yes"
-        known = step.action.x is not None and latest.areas is not None
-        return known and self._shows_effect(step) and has_changed(before, latest, step.action)
+        before, now = self.frames.get(step.frame), saw or self.frames.latest
+        if step.verdict in ("yes", "no"):
+            return step.verdict == "yes" and (saw is None or step.proved <= self._asked_with)
+        if before is None or now is None or now.areas is None or step.action.x is None:
+            return False
+        return now.number > (step.after or 0) and has_changed(before, now, step.action)
 
-    def _seems_to_work(self, step: Step) -> bool:
-        """Whether the screen changed after a step, and nothing tells yet whether that came from it.
-
-        For a text, that is not enough: the second one would go right behind the first.
-        """
-        latest = self.frames.latest
-        told_apart = step.action.x is not None and latest is not None and latest.areas is not None
-        likely = step.action.kind != "type" and not told_apart
-        return likely and step.verdict is None and self._shows_effect(step)
+    def _moves_by_itself(self, now: Frame) -> bool:
+        """Whether nothing changed since the work began but what would have moved anyway."""
+        mine = [s for s in self._mine() if not s.action.draws]
+        first = self.frames.get(min((s.frame for s in mine), default=0))
+        return first is not None and moved_by_itself(first, now, len(mine))
 
     def _moved(self, action: m.Action, turn: Turn, steps: list[Step]) -> frozenset[str]:
         """The clicks on this same button from before it moved, for instance because a banner came."""
@@ -183,27 +186,46 @@ class Holder(Prover):
         button has ``moved``, much of the screen changed, and that proves nothing.
         """
         ran = [s for s in same if self._began[1] <= s.sent < turn.at]
-        unclear = [s for s in ran if s.verdict != "yes" and (s.id in moved or not self._shows_clearly(s))]
-        if moves_on(action) or not unclear or self.task is None:
+        saw, latest = turn.frame, self.frames.latest
+        if moves_on(action) or not ran or self.task is None or saw is None or latest is None:
             return False
-        nothing = [s for s in unclear if s.id in moved or not self._seems_to_work(s)]
-        self._wanted_again |= {s.id for s in unclear}  # so somebody looks what it did
-        if len(unclear) < MOST and (not nothing or action.keys is not None):
+        last = max(ran, key=lambda s: s.ended)
+        clear = last.id not in moved and self._shows_clearly(last, saw)
+        until = last.ended + self.options.proof
+        waits = self._now() < until - 0.002
+        if clear and (last.verdict == "yes" or not (waits and has_changed(saw, latest, action))):
             return False
-        until = max(s.ended for s in unclear) + self.options.proof
-        if self._now() < until - 0.002:
-            self._wait_for_effect(action, until, turn)
-        elif len(unclear) < MOST:
+        self._wanted_again |= {last.id}  # so somebody looks what it did
+        if waits:
+            came = has_changed(saw, latest, action) or last.verdict == "yes"
+            self._wait_for_effect(action, 0.0 if came else until, turn)
+            self._awaited = None if came else (action, saw)
+            return True
+        return self._leads_to_nothing(action, ran, turn)
+
+    def _is_checked_at_once(self, action: m.Action) -> bool:
+        """Whether this is one more of a step that only the check could tell worked. So nobody waits then."""
+        return any(s.id in self._wanted_again and same_label(action, s.action) for s in self._mine())
+
+    def _leads_to_nothing(self, action: m.Action, ran: list[Step], turn: Turn) -> bool:
+        """Whether a step went out several times and nothing changed. Then the person decides, once."""
+        latest = self.frames.latest
+        still = latest is not None and self._moves_by_itself(latest)
+        idle = [
+            s for s in ran if s.verdict != "yes" and (still or s.verdict == "no" or not self._shows_effect(s))
+        ]
+        if len(idle) < MOST or any(same_label(action, one) for one in self._agreed) or self.task is None:
             return False
-        elif not self.task.insisted:
+        if not self.task.insisted:
             self.task = replace(self.task, insisted=1)
             self._briefing.note(
-                f"not sent again: {describe(action)} went out {MOST} times. Look whether it worked. If not, "
-                "choose another way: another control, a key, the menu or open."
+                f"not sent again: {describe(action)} went out {len(ran)} times. Look whether it worked. If "
+                "not, choose another way: another control, a key, the menu or open."
             )
             turn.ended, self._go_on = "look", True
         else:
-            self._pause(f"I have {told(action)} {MOST} times. Shall I do it again?", self.runtime.publish)
+            self._agreed = (*self._agreed, action)  # if it comes once more after the answer, that was a yes
+            self._pause(f"I have {told(action)} {len(ran)} times. Shall I do it again?", self.runtime.publish)
         return True
 
     def _pause(self, question: str, publish: Publish) -> None:
@@ -221,6 +243,7 @@ class Holder(Prover):
     def _start_clean(self) -> None:
         super()._start_clean()
         self._looked = False
+        self._agreed = ()
 
     # ---- steps that wait, or are left out ----------------------------------------------------
 

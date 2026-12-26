@@ -35,8 +35,6 @@ class Results(Stuck):
         over = self.task is None or step.task != self.task.id
         if over and result.status == "denied":  # the person's "no" counts all the same
             self._gate.refuse(step.action, during=self._open, by_person=True, old=1)
-        if result.status in DID_NOTHING:
-            self._gate.did_nothing(step.id)
         ended = step.ends(
             result.status,
             self.frames.arrivals,

@@ -13,6 +13,8 @@ struct WindowReader {
         "Also check",
         "The window itself. Maximus lists the fields, choices and text that the app tells macOS about, and can miss others")
 
+    static let fileName = "File named here"
+
     /// For a part of a menu. A menu can also be about something else, such as an icon on the desktop.
     static let menuNote = Detail("From a menu", "What this is for is not certain. This is the window that the app has in front")
 
@@ -64,6 +66,9 @@ struct WindowReader {
         short.text = text.filter { $0.count < 500 }
         return found.filter { $0.value.count < 500 } + short.lists.map { Detail($0.name == "Text" ? name : $0.name, $0.value) }
     }
+
+    /// Everything that was read, and no hint for a person.
+    var entries: [Detail] { found + lists }
 
     private func card(_ first: [Detail], _ value: String?) -> [Detail] {
         // What is selected comes before the fields, because the end of a long card is cut off.
@@ -234,7 +239,7 @@ struct WindowReader {
             if Self.isAddress(label) {
                 add(Detail("Address here", label), part)
             } else if Self.isFileName(label) {
-                add(Detail("File named here", label), part)
+                add(Detail(Self.fileName, label), part)
             } else {
                 return true
             }

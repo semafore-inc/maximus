@@ -32,13 +32,6 @@ def test_reading_ahead_is_off_unless_somebody_wants_to_pay_for_it():
     assert Settings.from_env(own).hosted is None
 
 
-def test_no_message_goes_out_without_a_question_unless_somebody_sets_it():
-    assert not read().direct_messages
-    assert read(MAXIMUS_DIRECT_MESSAGES="yes").direct_messages
-    with pytest.raises(BadSettings, match="yes or no"):
-        read(MAXIMUS_DIRECT_MESSAGES="1")
-
-
 def test_everything_can_be_set():
     settings = read(
         MAXIMUS_MODEL="org/model", MAXIMUS_MODEL_PROVIDER="some/fp8", MAXIMUS_MODEL_THINKING="low",

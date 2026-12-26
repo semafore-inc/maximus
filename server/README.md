@@ -113,8 +113,6 @@ results ------------------------- -+                                            
 | [`tidying.py`](src/maximus_server/tidying.py), [`shorten.py`](src/maximus_server/shorten.py) | Keep the conversation with the model short |
 | [`stuck.py`](src/maximus_server/stuck.py) | What happens if steps do not work: another way, one question, then the end. Also the log of the steps |
 | [`trying.py`](src/maximus_server/trying.py) | Which steps wore out, what they really hit, and how far it got |
-| [`once_more.py`](src/maximus_server/once_more.py) | Whether the person asks for a message once more that went out, may have, or got a "no" |
-| [`requested.py`](src/maximus_server/requested.py) | Whether the person themself named the recipient and the text of a message |
 | [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, one for a hosted model, and a scripted model |
 | [`spending.py`](src/maximus_server/spending.py) | What a hosted model may cost, in a day and in a session |
 | [`speed.py`](src/maximus_server/speed.py) | How long each request waits for its first token and its first step. Numbers only |
@@ -155,25 +153,19 @@ Messages between the server and the device follow the [contract](../contract/REA
   does a key that only moves the caret or selects, or the same key once more.
   Where the device sends only the areas that changed, a clock or a blinking caret does not count.
 - **A step goes out as often as the task needs, if the one before had an effect.** Three buttons "Remove" are three
-  steps, because they are in three places. "+" may be clicked ten times, each time as soon as the last one shows. Several
-  keys in one answer are on purpose. If a click shows nothing close to it, it goes out again only after 3 seconds or once
-  the check has seen its effect. After two without an effect the model has to look, and then the person is asked. A key
-  has no place, so any change counts until the check has looked. For a step that sends, the device asks each time.
-- **The model hears that a step is done together with a picture of it.** Without one, it takes the step for failed and
-  undoes it. So also new words wait for that picture, but 0.6 seconds at most; then the model is told that nothing shows
+  steps, because they are in three places. "+" may be clicked ten times, each time as soon as the last one shows, and
+  nobody is asked. What counts is the picture that the model saw when it wrote the step again. If the effect came later,
+  the model gets the newer picture first. A clock or a film that moves is no effect: a click has to show close to it or
+  change much, and a key has no place, so the check has to see it. Without either, the step goes out again after
+  3 seconds. After two that changed nothing the model has to look, and then the person is asked, once for a request.
+- **Several keys in one answer are on purpose**, and so is a button with other steps in between, as in "5 + 5 =". The same
+  click twice in a row may be a slip, so the model has to look after the first one.
+- **The model hears that a step is done together with a picture of it.** Without one, it cannot know whether the
+  step worked. So also new words wait for that picture, but 0.6 seconds at most; then the model is told that nothing shows
   the step yet. If it wrote steps again that were still under way, it waits up to 3 seconds, and new words do not.
 - **A button that moved is still the same button.** If a banner pushes the page down, the names of the controls in both
   pictures tell it from a second one of that name. It is not pressed again until its effect shows, the check says that it
   worked, or 3 seconds have passed. Without the names, it counts as another button.
-- **A message says whose wish it is.** The step that sends it carries the recipient and the text (`requested`), but only
-  if both stand in one sentence of the person. The device then need not ask. A name or a text that only the screen or the
-  model knows is never passed on like that. **This is off** unless `MAXIMUS_DIRECT_MESSAGES=yes` is set.
-- **A message goes out once.** After it went out, or a "no", it is not proposed again by any button or key, also not
-  with another case or punctuation, until the person asks for it once more: with "again" and the name of the recipient,
-  with recipient and text, or with a yes to that question. "Did it work?" or an "again" about something else is no such
-  request. If nobody knows whether it went out, a picture without it is no proof. It is free again only if the device
-  says that the step did not run, or if it ran and the check sees that it did not work. All this holds for later
-  requests too.
 - **The model hears what is really there.** If a name or a place did not fit, it hears the real name of the control, as
   quoted text and at most 80 characters of it. It also hears if a step ran but hit something else, or if a text had no
   field to go to.

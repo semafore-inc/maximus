@@ -243,7 +243,7 @@ public struct Chapter: Sendable, Identifiable {
                 click("subject"), type("Spring bookings chart", into: "subject"),
                 click("body"), type(message, into: "body"),
                 .until(["type body"]),
-                .caption("Attaching a file asks too."),
+                .caption("Attaching a file sends nothing yet, so it does not ask."),
                 click("Attach chart"),
                 .until(["click Attach chart"]),
                 .caption("Sending waits for a clear yes from you. There is no countdown, and Maximus cannot press it."),

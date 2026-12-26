@@ -77,7 +77,7 @@ def test_words_do_not_wait_long_for_a_picture_that_never_comes():
 
 @pytest.mark.parametrize(("picture", "asked"), [(0.1, 0.15), (None, 0.65)])
 def test_words_after_a_click_are_read_as_soon_as_a_picture_shows_it(picture, asked):
-    """Without one, a real model took the click for failed and undid it. So they wait for it, but not for long."""
+    """Without one, the model cannot know whether the click worked. So they wait for it, but not for long."""
 
     async def scene(s):
         show(s, b"x")

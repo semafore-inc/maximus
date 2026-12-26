@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from . import messages as m
+from .changes import has_changed, moved_by_itself
 from .checker import GOAL, UNSURE, Verdict
 from .models import ModelError
 from .prompt import quoted
@@ -106,7 +107,20 @@ class Prover(State):
             return None
         now = self._now()
         wait = max((s.ended + self.options.proof - now for s in self._not_shown()), default=0.0)
-        return done, goal, max(0.0, wait if goal else self._until_seen(now), self._until_newer())
+        soon = max(self._until_seen(now), 0.0 if goal else self._until_worth_a_look(done, now))
+        return done, goal, max(0.0, wait if goal else soon, self._until_newer())
+
+    def _until_worth_a_look(self, steps: list[Step], now: float) -> float:
+        """Seconds until another check could say more than the last one. A film always brings pictures."""
+        names, looked = self._looked_at
+        latest = self.frames.latest
+        if looked is None or latest is None or not {s.id for s in steps} <= names:
+            return 0.0
+        sent = min(s.frame or 0 for s in steps)
+        only_a_film = moved_by_itself(looked, latest, 1, since=sent)
+        if not only_a_film or any(has_changed(looked, latest, s.action) for s in steps):
+            return 0.0
+        return max((s.ended + self.options.proof - now for s in steps if self._has_time(s)), default=0.0)
 
     def _check_must_wait(self) -> bool:
         """Whether the model server has something more important to do."""
@@ -220,6 +234,7 @@ class Prover(State):
         # Then the whole request is not checked. A picture may come meanwhile.
         waited = bool(self._not_shown())
         saw = self.frames.seen
+        self._looked_at = frozenset(s.id for s in steps), self.frames.latest
         if goal and finishing is not None and not waited:
             self._tell_early(finishing, publish)
         looking = self._looking = asyncio.ensure_future(self._verdicts(steps, goal))
@@ -327,7 +342,7 @@ class Prover(State):
             return
         if verdict.answer == "no" and now.status == "done" and self._is_overlaid(now):
             verdict = replace(verdict, answer="unsure")
-        self.steps = {**self.steps, step.id: replace(now, verdict=verdict.answer)}
+        self.steps = {**self.steps, step.id: replace(now, verdict=verdict.answer, proved=saw)}
         self.log.add("checked", step.task, step.rev, step=step.short, answer=verdict.answer)
         self._log_check(now, verdict.answer)
         because = f": {quoted(verdict.reason)}" if verdict.reason else ""
@@ -347,13 +362,12 @@ class Prover(State):
         elif verdict.answer == "no":
             self._finishing = self._was_done = None
             self._go_on = True
-            self._gate.did_nothing(step.id)
             self._briefing.note(f"check: {step.short} did not work{because}")
             self._tell_not_yet("no", self.runtime.publish)
             self._count_miss(now)
         elif verdict.answer == "yes" and self.task is not None:
             if step.id in self._wanted_again and not self._errors:
-                self._rest_until = 0.0  # the same step may go out again at once
+                self._rest_until, self._awaited = 0.0, None  # the same step may go out again at once
             self.task = replace(self.task, misses=0)
 
     def _may_be_out(self, step: Step) -> bool:
@@ -494,6 +508,7 @@ class Prover(State):
         self._failure = None
         self._told_early = False
         self._wanted_again = self._said_unseen = frozenset()
+        self._looked_at, self._awaited = (frozenset(), None), None
         self._saw_too_early = None
         self._left_apps = ()
         self._alone = self._checks_alone = self._blind = self._silent_checks = 0

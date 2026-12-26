@@ -1,6 +1,6 @@
 {
- "name": "window_not_read_to_its_end_is_left_to_the_person",
- "why": "Nobody could see all of what a yes would mean. What needs no yes still runs.",
+ "name": "window_not_read_to_its_end_can_still_be_agreed_to",
+ "why": "The card says that not all could be read, and the person decides. What needs no yes runs.",
  "steps": [
   {
    "at": 0,
@@ -69,19 +69,73 @@
    },
    "expect": [
     {
-     "effect": "send",
-     "track": "maximus.result",
-     "payload": {
-      "id": "a1",
-      "status": "refused",
-      "reason": "not_fully_read"
-     }
+     "effect": "approval_show",
+     "details": [
+      {
+       "name": "App",
+       "value": "Mail"
+      },
+      {
+       "name": "Control",
+       "value": "Send"
+      },
+      {
+       "name": "Not read",
+       "value": "What this would affect could not be read. Look at it first."
+      }
+     ]
     }
    ],
    "never": [
-    "approval_show",
     "perform"
    ]
+  },
+  {
+   "at": 22,
+   "in": {
+    "event": "approval",
+    "approval": "$approval",
+    "digest": "$digest",
+    "yes": true
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ],
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 24,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": true,
+    "element": "el-1",
+    "label": "Send",
+    "role": "button",
+    "secure": false,
+    "app": "Mail",
+    "incomplete": true
+   },
+   "expect": [
+    {
+     "effect": "perform",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 26,
+   "in": {
+    "event": "performed",
+    "id": "a1",
+    "ok": true
+   }
   },
   {
    "at": 30,
@@ -224,18 +278,9 @@
     "incomplete": true
    },
    "expect": [
-    {
-     "effect": "send",
-     "track": "maximus.result",
-     "payload": {
-      "id": "a3",
-      "status": "refused",
-      "reason": "not_fully_read"
-     }
-    }
+    "approval_show"
    ],
    "never": [
-    "approval_show",
     "perform"
    ]
   }

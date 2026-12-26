@@ -5,15 +5,19 @@ the task is, and writes the steps that come next. So every step that goes out tw
 question too many is the server's. It knows nothing but the pictures, so it does write a step again if it is
 asked too early.
 
+``--clock`` lets something else move on the screen all the time, and ``--slow`` gives every program more time
+until it shows a step.
+
 The clock jumps ahead, so this takes seconds, costs nothing and gives the same numbers every time.
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import contextlib
 from collections.abc import AsyncGenerator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from maximus_server import messages as m
@@ -23,7 +27,7 @@ from maximus_server.lines import parse_line
 from maximus_server.models import End
 from maximus_server.prompt import CHECK_PROMPT
 from maximus_server.runtime import Options
-from maximus_server.seeing import Frame
+from maximus_server.seeing import Area, Frame
 from maximus_server.session import LiveSession
 from maximus_server.testing.direct import DirectRuntime
 from maximus_server.testing.virtual import run_virtual
@@ -32,6 +36,9 @@ FIRST_S = 0.6  #: Until a hosted model begins to answer.
 ACT_S = 0.1  #: How long the computer takes for a step.
 SHOW_S = 0.15  #: How long the screen takes to change and be sent.
 LIMIT_S = 120.0
+LIMIT_STEPS = 1000  #: More than any task has: a step too many never shows as done.
+CLOCK = (960, 0, 30, 10)  #: Where a clock stands in the menu bar.
+TICK_S = 0.4  #: How often it moves. A clock, a caret and a film together do so at least that often.
 
 
 @dataclass(frozen=True)
@@ -136,7 +143,11 @@ class _Computer:
     free: float = 0.0  #: When it is done with all steps that it has.
     shown: int = 0
     looks: dict[int, int] = field(default_factory=dict)  #: How many steps each picture shows.
+    after: dict[str, int] = field(default_factory=dict)  #: How far the task was once a step had run.
     ended: str = ""
+    areas: bool = True  #: Whether the device says which part of a picture is new, as the Mac app does.
+    ticks: int = 0
+    changes: list[Area] = field(default_factory=list)
     over: asyncio.Event = field(default_factory=asyncio.Event)
 
     def on_event(self, topic: str, data: dict[str, Any]) -> None:
@@ -152,17 +163,35 @@ class _Computer:
         lines = self.task.lines
         right = self.done < len(lines) and _is(data, lines[self.done])
         self.done, self.wrong = self.done + right, self.wrong + (not right)
+        self.after[m.Ids.short(data["id"])] = self.done if right else LIMIT_STEPS
         if self.session is not None:
             self.session.result(m.Result(self.session.epoch, data["id"], "done", self.shown))
         asyncio.get_running_loop().call_later(SHOW_S + self.task.slow, self.show, self.done)
 
     def show(self, done: int = 0) -> None:
+        """The screen shows the first ``done`` steps now."""
+        place = parse_line(self.task.lines[done - 1]).action if done else None
+        x, y = (place.x, place.y) if place is not None else (None, None)
+        self._send(done, (max(0, (x or 500) - 60), max(0, (y or 500) - 20), 300, 200))
+
+    async def tick(self) -> None:
+        """A clock moves on, whatever else happens."""
+        while True:
+            await asyncio.sleep(TICK_S)
+            self.ticks += 1
+            self._send(self.looks[self.shown], CLOCK)
+
+    def _send(self, done: int, changed: tuple[int, int, int, int]) -> None:
         if self.session is None:
             return
         self.shown += 1
         self.looks[self.shown] = done
         at = int(asyncio.get_running_loop().time() * 1000)
-        self.session.picture(Frame(self.shown, at, 1, "image/png", b"%d" % done))
+        self.changes.append(Area(*changed, self.shown))
+        data = b"%d at %d" % (done, self.ticks)
+        self.session.picture(
+            Frame(self.shown, at, 1, "image/png", data, tuple(self.changes) if self.areas else None)
+        )
 
 
 def _is(data: dict[str, Any], line: str) -> bool:
@@ -181,15 +210,15 @@ def _is(data: dict[str, Any], line: str) -> bool:
 class _Knows:
     """A model that reads from the picture how far the task is, and writes the rest of that group."""
 
-    def __init__(self, task: Task, looks: dict[int, int]) -> None:
+    def __init__(self, task: Task, looks: dict[int, int], after: dict[str, int]) -> None:
         self.name = "made up"
-        self._task, self._looks = task, looks
-        self.asked = 0
+        self._task, self._looks, self._after = task, looks, after
+        self.asked = self.checks = 0
 
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """See :class:`~maximus_server.models.ActionModel`."""
         checks = conversation.messages[0].text == CHECK_PROMPT
-        self.asked += not checks
+        self.asked, self.checks = self.asked + (not checks), self.checks + checks
         await asyncio.sleep(FIRST_S)
         yield self._check(conversation) if checks else self._act(conversation)
         yield End(True)
@@ -207,12 +236,15 @@ class _Knows:
         return "done"
 
     def _check(self, conversation: Conversation) -> str:
-        before, after = [p for p in conversation.messages[1].parts if isinstance(p, Picture)][:2]
-        moved = "yes" if before.data != after.data else "unsure"
-        whole = self._looks[after.number] >= len(self._task.lines)
+        _, after = [p for p in conversation.messages[1].parts if isinstance(p, Picture)][:2]
+        far = self._looks[after.number]
+        whole = far >= len(self._task.lines)
         labels = [line[4:] for line in conversation.messages[-1].text.splitlines() if line.startswith("___ ")]
         goal = "yes goal" if whole else "no goal"
-        return "\n".join(goal if one == "goal" else f"{moved} {one}" for one in labels)
+        return "\n".join(
+            goal if one == "goal" else f"{'yes' if self._after[one] <= far else 'unsure'} {one}"
+            for one in labels
+        )
 
 
 @dataclass(frozen=True)
@@ -224,6 +256,7 @@ class Went:
     needed: int
     wrong: int  #: Steps too many.
     questions: int  #: To the model, without checks.
+    checks: int
     seconds: float
     ended: str
 
@@ -233,44 +266,65 @@ class Went:
         return self.right == self.needed and not self.wrong and self.ended == "done"
 
 
-async def play(task: Task) -> Went:
+async def play(task: Task, *, clock: bool = False, areas: bool = True) -> Went:
     """One task, typed, on a screen that shows how far it is."""
-    computer = _Computer(task)
-    model = _Knows(task, computer.looks)
+    computer = _Computer(task, areas=areas)
+    model = _Knows(task, computer.looks, computer.after)
     runtime = DirectRuntime(computer.on_event)
     session = LiveSession(model, runtime, checker=Checker(model), options=Options())
     runtime.session = computer.session = session
     computer.show()
+    ticking = asyncio.ensure_future(computer.tick()) if clock else None
     began = asyncio.get_running_loop().time()
     session.typed(m.Typed(session.epoch, task.words))
     with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(computer.over.wait(), LIMIT_S)
     took = asyncio.get_running_loop().time() - began
+    if ticking is not None:
+        ticking.cancel()
     runtime.close()
     return Went(
-        task.kind, computer.done, len(task.lines), computer.wrong, model.asked, round(took, 1), computer.ended
+        task.kind,
+        computer.done,
+        len(task.lines),
+        computer.wrong,
+        model.asked,
+        model.checks,
+        round(took, 1),
+        computer.ended,
     )
 
 
 def table(all_went: Sequence[Went]) -> str:
     """One line for each task, and one for all."""
-    head = "| Task | Right steps | Too many | Questions | Seconds | End |\n|---|---:|---:|---:|---:|---|"
+    head = "| Task | Right steps | Too many | Questions | Checks | Seconds | End |\n"
+    head += "|---|---:|---:|---:|---:|---:|---|"
     lines = [
-        f"| {w.kind} | {w.right} of {w.needed} | {w.wrong} | {w.questions} | {w.seconds} | {w.ended} |"
+        f"| {w.kind} | {w.right} of {w.needed} | {w.wrong} | {w.questions} | {w.checks} "
+        f"| {w.seconds} | {w.ended} |"
         for w in all_went
     ]
     finished = sum(w.finished for w in all_went)
     total = (
         f"| **all: {finished} of {len(all_went)} finished** | {sum(w.right for w in all_went)} of "
         f"{sum(w.needed for w in all_went)} | {sum(w.wrong for w in all_went)} | "
-        f"{sum(w.questions for w in all_went)} | {sum(w.seconds for w in all_went):.1f} | |"
+        f"{sum(w.questions for w in all_went)} | {sum(w.checks for w in all_went)} | "
+        f"{sum(w.seconds for w in all_went):.1f} | |"
     )
     return "\n".join([head, *lines, total])
 
 
-def main() -> None:
+def main(argv: Sequence[str] | None = None) -> None:
     """Prints the table."""
-    print(table([run_virtual(play(task)) for task in TASKS]))
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument(
+        "--clock", action="store_true", help="something else moves on the screen all the time"
+    )
+    parser.add_argument("--slow", type=float, default=0.0, help="seconds more until the screen shows a step")
+    parser.add_argument("--no-areas", action="store_true", help="the device does not say what part is new")
+    args = parser.parse_args(argv)
+    tasks = [replace(task, slow=task.slow + args.slow) for task in TASKS]
+    print(table([run_virtual(play(task, clock=args.clock, areas=not args.no_areas)) for task in tasks]))
 
 
 if __name__ == "__main__":
