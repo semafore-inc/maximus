@@ -1,0 +1,91 @@
+{
+ "name": "around_with_a_file_makes_a_requested_message_ask",
+ "why": "A file next to the field would go out with the message.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "typed",
+    "text": "send mom hi"
+   }
+  },
+  {
+   "at": 0,
+   "in": {
+    "event": "task",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "state": "working",
+     "title": "Example"
+    }
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "action",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "task": "t1",
+     "rev": 1,
+     "ask": 1,
+     "id": "a1",
+     "frame": 10,
+     "display": 1,
+     "kind": "key",
+     "keys": [
+      "return"
+     ],
+     "requested": {
+      "to": "Mom",
+      "text": "Hi"
+     }
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ]
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": true,
+    "element": "el-1",
+    "label": "Type a message to Mom",
+    "role": "AXTextArea",
+    "secure": false,
+    "app": "Safari",
+    "window": "WhatsApp",
+    "value": "Hi",
+    "context": [],
+    "incomplete": true,
+    "around": [
+     {
+      "name": "File named here",
+      "value": "taxes.pdf"
+     }
+    ]
+   },
+   "expect": [
+    {
+     "effect": "approval_show",
+     "not_as_requested": "file"
+    }
+   ],
+   "never": [
+    "perform"
+   ]
+  }
+ ]
+}

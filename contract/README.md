@@ -597,8 +597,10 @@ it, which is Return, the text with a line break at its end, or a click on Send:
   messenger, or a browser whose window title names one. `to` has to be exactly the name in the field's label, as in "Type a
   message to Mom", in a line "To" of `context`, or in the window title of a messenger app. `text` has to be all that the
   field holds. For a click, that is an entry of `context` with the name of the field.
-- `context` has to be there, not empty and not `incomplete`, because a file or another recipient could be in the part that
-  was not read.
+- The part around the field has to be read, because a file or another recipient could be there. The app sends it as
+  `around`. The rest of the window, such as a long chat, may then be unread, and a file in the history does not matter.
+  Without `around`, `context` has to be there, not empty and not `incomplete`.
+- A field for a caption always asks. Its file may be shown in a preview over the page, which is not in `around`.
 - If the request was typed, its words have to contain `to`.
 - The same message goes out once like this for the newest `ask`, and at most five do. After that the core asks.
 - If such a step asks, `not_as_requested` in `approval_show` is one word for the first thing that did not fit: `app` (no
@@ -672,6 +674,7 @@ the latest `check_target`.
 | | `own` | True when the control belongs to Maximus |
 | | `incomplete` | True when the app could not read the window to its end. The approval then says so |
 | | `window` | The window's title |
+| | `around` | What is right around the control, as a list like `context`: for a message field, the bar with the field, its buttons and the files that go out with it. It is the largest group around the control with at most 300 parts that is no window, page, list or scroll area. Send it whenever that part was read to its end, also with `incomplete`. An empty list and a missing one are different things: empty means that the part was read and nothing is there, missing that it was not read to its end or that there is no such group. The core uses it only for [messages that were asked for](#messages-that-were-asked-for), and never shows or sends it |
 | | `front` | The bundle identifier of the app in front at that look. Left out if it is not known, or if it is Maximus. See [Another app in front](#another-app-in-front) |
 | | `browser_ui` | True only when the control is part of the browser's own bar, outside the page's content and not in a panel or a dialog that opens from it. With it, the core also looks at the address before Return opens it. The name of the field does not matter, so it works in every language |
 | | `value` | What the control holds now. An address bar and a launcher such as Spotlight need it, or Return there asks |

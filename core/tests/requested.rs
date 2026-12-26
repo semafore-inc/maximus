@@ -230,3 +230,50 @@ fn the_question_says_what_did_not_fit() {
     // Nobody said that it was asked for.
     assert_eq!(why(&mut wanted("x"), &json!({"kind":"key","keys":["return"]}), json!({})), Value::Null);
 }
+
+/// A long chat is often not read to its end, and that alone is no reason to ask.
+#[test]
+fn what_is_around_the_field_is_enough() {
+    let cut_off = |around: Value| json!({"incomplete":true,"context":[],"around":around});
+    let entry = |name: &str, value: &str| json!([{"name":name,"value":value}]);
+    // Nothing is there, which is not the same as nothing being known.
+    assert_eq!(pressing_return(cut_off(json!([]))), "run");
+    assert_eq!(pressing_return(json!({"incomplete":true,"context":[]})), "ask");
+    assert_eq!(pressing_return(cut_off(entry("Buttons and areas", "Attach\nEmoji"))), "run");
+    assert_eq!(clicking(cut_off(entry("Type a message to Mom", "Hi"))), "run");
+    // A file that was sent long ago stays where it is.
+    let history = json!([{"name":"File named here","value":"old.pdf"}]);
+    assert_eq!(pressing_return(json!({"context":history,"around":[]})), "run");
+    assert_eq!(pressing_return(json!({"context":history})), "ask");
+
+    for around in [
+        entry("File named here", "taxes.pdf"),
+        entry("To", "Mom, Dad"),
+        Value::Null,
+        json!("nothing"),
+        json!([{"name":"Text"}]),
+        entry("Text", &"x".repeat(200_001)),
+    ] {
+        assert_eq!(pressing_return(cut_off(around.clone())), "ask", "{:.80}", around.to_string());
+    }
+    // The recipient and the words still have to fit.
+    assert_eq!(pressing_return(merged(cut_off(json!([])), &json!({"label":"Type a message to Dad"}))), "ask");
+    assert_eq!(pressing_return(merged(cut_off(json!([])), &json!({"value":null}))), "ask");
+    assert_eq!(clicking(cut_off(json!([]))), "ask");
+}
+
+/// Its file may be shown in a preview that is not around the field.
+#[test]
+fn a_caption_asks() {
+    let app = json!({"app":"WhatsApp","bundle":"net.whatsapp.WhatsApp","window":"Mom","around":[]});
+    let named = |label: &str, more: Value| merged(merged(app.clone(), &json!({"label":label})), &more);
+    assert_eq!(pressing_return(named("Type a message", json!({}))), "run");
+    assert_eq!(pressing_return(named("Add a caption", json!({}))), "ask");
+    assert_eq!(pressing_return(named("Add a caption", json!({"names":["Type a message to Mom"]}))), "ask");
+    assert_eq!(pressing_return(named("Add a caption", json!({"context":[{"name":"To","value":"Mom"}]}))), "ask");
+    assert_eq!(pressing_return(named("", json!({}))), "ask");
+    let click =
+        |field: &str| clicking(merged(app.clone(), &json!({"context":[],"around":[{"name":field,"value":"Hi"}]})));
+    assert_eq!(click("Type a message"), "run");
+    assert_eq!(click("Add a caption"), "ask");
+}

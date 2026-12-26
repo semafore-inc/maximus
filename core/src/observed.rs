@@ -52,6 +52,9 @@ pub struct Observed {
     pub too_much_context: bool,
     /// The app could not read the window to its end.
     pub incomplete: bool,
+    /// What is right around the control, such as the files that go out with a message. `None` if that part was not read to
+    /// its end. It only decides whether a message that was asked for needs a question.
+    pub around: Option<Vec<(String, String)>>,
     /// The bundle identifier of the app in front. `None` if that is not known, or if it is Maximus.
     pub front: Option<String>,
 }
@@ -62,8 +65,8 @@ const MAX_CONTEXT_ENTRIES: usize = 200;
 const MAX_CONTEXT_CHARS: usize = 200_000;
 
 /// All of the context, or nothing. A list that is only partly readable must not look complete.
-fn context(event: &Value) -> Option<Vec<(String, String)>> {
-    let entries = event.get("context")?.as_array()?;
+fn details(event: &Value, name: &str) -> Option<Vec<(String, String)>> {
+    let entries = event.get(name)?.as_array()?;
     entries.iter().map(|entry| Some((string(entry, "name")?, string(entry, "value")?))).collect()
 }
 
@@ -129,7 +132,7 @@ impl Place {
 impl Observed {
     /// Reads a `target_checked` event. Whatever is missing stays unknown, and unknown is never treated as safe.
     pub(crate) fn parse(event: &Value) -> Self {
-        let (context, value) = (context(event), string(event, "value"));
+        let (context, value) = (details(event, "context"), string(event, "value"));
         Self {
             at: Place::parse(event),
             to: event.get("to").filter(|v| v.is_object()).map(Place::parse),
@@ -140,6 +143,7 @@ impl Observed {
             context,
             raw_context: event.get("context").cloned().unwrap_or_default(),
             incomplete: may_be_true(event, "incomplete"),
+            around: details(event, "around").filter(|around| !is_too_much(around, "")),
             front: string(event, "front").filter(|b| !b.is_empty()),
         }
     }
@@ -151,7 +155,7 @@ impl Observed {
     }
 
     /// Everything an approval depends on. If any of it changes, the approval no longer fits. The app in front is left out,
-    /// because a click on the approval may change it.
+    /// because a click on the approval may change it, and so is what is around the control, because it is not shown.
     pub(crate) fn to_json(&self) -> Value {
         json!({
             "at": self.at.to_json(),

@@ -42,35 +42,38 @@ impl Requested {
     /// nothing about what is on the screen, so the app may write it to a log.
     pub(crate) fn check(&self, action: &Action, seen: &Observed) -> Result<(), &'static str> {
         let place = &seen.at;
-        // A file or another recipient could be in the part that was not read.
-        let is_read =
-            seen.context.as_ref().is_some_and(|c| !c.is_empty()) && !seen.incomplete && !seen.too_much_context;
-        let brings_a_file = seen.context.iter().flatten().any(|(name, _)| names_a_file(name));
+        // A file or another recipient could be in the part that was not read. What is around the field is enough: the rest
+        // is the history of the chat, which may be long and name files that were sent before.
+        let whole = seen.context.as_ref().filter(|c| !c.is_empty() && !seen.incomplete && !seen.too_much_context);
+        let near = seen.around.as_ref().or(whole);
+        let brings_a_file = near.into_iter().flatten().any(|(name, _)| names_a_file(name));
         let is_field = safety::is_a_text_field(place);
         let holds = |value: Option<&str>, wanted: &str| value.is_some_and(|value| normal(value) == wanted);
-        let (sends, has_text, is_open) = match &action.kind {
+        // Every name of the field with the message.
+        let own = || std::iter::once(&place.label).chain(&place.names).map(String::as_str).collect::<Vec<_>>();
+        let (sends, has_text, field) = match &action.kind {
             Kind::Key { chord } => {
-                (is_field && chord.is(&[], "return"), holds(seen.value.as_deref(), &self.text), self.is_open(seen))
+                (is_field && chord.is(&[], "return"), holds(seen.value.as_deref(), &self.text), own())
             }
             Kind::Type { text, .. } => {
                 // Every line of it would be a message of its own.
                 let is_one = !text.trim().contains(text::is_line_break) && normal(text) == self.text;
-                (is_field, is_one && holds(seen.value.as_deref(), ""), self.is_open(seen))
+                (is_field, is_one && holds(seen.value.as_deref(), ""), own())
             }
             Kind::Click { name: "click", .. } => {
-                let mut fields = seen.context.iter().flatten().filter(|(_, value)| holds(Some(value), &self.text));
-                let has_text = fields.clone().next().is_some();
-                (only_sends(place), has_text, self.is_open(seen) || fields.any(|(name, _)| self.names(name)))
+                let holding = entries(seen).filter(|(_, value)| holds(Some(value), &self.text));
+                let names: Vec<&str> = holding.map(|(name, _)| name.as_str()).collect();
+                (only_sends(place), !names.is_empty(), names)
             }
-            _ => (false, false, false),
+            _ => (false, false, Vec::new()),
         };
         let checks = [
             (is_a_chat(seen), "app"),
             (place.found && !place.has_unread_names && sends, "step"),
-            (is_read, "not_read"),
+            (near.is_some(), "not_read"),
             (!brings_a_file, "file"),
             (has_text, "text"),
-            (is_open, "recipient"),
+            (self.is_open(&field, seen), "recipient"),
         ];
         checks.into_iter().find(|(fits, _)| !fits).map_or(Ok(()), |(_, reason)| Err(reason))
     }
@@ -81,20 +84,25 @@ impl Requested {
         said.windows(to.len()).any(|part| part == to)
     }
 
-    /// The chat with this person is the open one, going by the field, the window's title or a line for the recipient.
-    fn is_open(&self, seen: &Observed) -> bool {
+    /// The chat with this person is the open one, going by the names of the message field, the window's title or a line for
+    /// the recipient. A field for a caption sends a file as well, and that may be shown away from the field.
+    fn is_open(&self, field: &[&str], seen: &Observed) -> bool {
+        let has_word = |name: &str, wanted: &str| text::words(name).iter().any(|word| word == wanted);
+        let names_them = field.iter().any(|name| self.names(name));
+        let is_message = field.iter().any(|name| words::names_a_message(name) || has_word(name, "imessage"));
+        if !(names_them || is_message) || field.iter().any(|name| has_word(name, "caption")) {
+            return false;
+        }
         let is_recipient = |name: &str| {
             matches!(text::words(name).join(" ").as_str(), "to" | "recipient" | "recipients" | "an" | "à" | "para")
         };
-        let addressed: Vec<&str> =
-            seen.context.iter().flatten().filter(|(n, _)| is_recipient(n)).map(|(_, value)| value.as_str()).collect();
         let is_this = |name: &str| text::words(name) == text::words(&self.to);
-        if !addressed.is_empty() {
-            return addressed.into_iter().all(is_this);
+        let mut addressed = entries(seen).filter(|(name, _)| is_recipient(name)).peekable();
+        if addressed.peek().is_some() {
+            return addressed.all(|(_, value)| is_this(value));
         }
         // The title of a page can say anything, and that of a messenger names the chat.
-        let by_title = apps::is_messenger(&seen.at) && seen.window.as_deref().is_some_and(is_this);
-        by_title || (safety::is_a_text_field(&seen.at) && seen.at.any_name(|name| self.names(name)))
+        names_them || (apps::is_messenger(&seen.at) && seen.window.as_deref().is_some_and(is_this))
     }
 
     /// `Type a message to Mom`, and not `Type a message to Mom and Dad`.
@@ -106,6 +114,11 @@ impl Requested {
             !before.is_empty() && before.iter().all(|word| BEFORE.split_whitespace().any(|known| known == word))
         })
     }
+}
+
+/// All that was read of the window.
+fn entries(seen: &Observed) -> impl Iterator<Item = &(String, String)> {
+    seen.context.iter().chain(&seen.around).flatten()
 }
 
 fn is_a_chat(seen: &Observed) -> bool {
