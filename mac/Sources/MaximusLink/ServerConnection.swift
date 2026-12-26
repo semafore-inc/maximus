@@ -428,6 +428,7 @@ import MaximusKit
         case .message("maximus.ready", let message):
             pictureLimit = PictureSize(message["picture"])
             onEvent?(.ready(message))
+        case .message("maximus.voice", let message): if let works = message["voice"]?.bool { onEvent?(.voice(works)) }
         case .message("maximus.task", let message): onEvent?(.task(message))
         case .message("maximus.say", let message): onEvent?(.say(message))
         case .message("maximus.seen", let message):

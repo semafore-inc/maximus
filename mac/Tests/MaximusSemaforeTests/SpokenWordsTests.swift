@@ -78,7 +78,8 @@ struct SpokenWordsTests {
         }
         try await hear(app, ms: 1400, loudness: 0.001)
         guard app.microphone.isOn else { return print("ITS OWN WORD FOR WORDS IS NOT TESTED: this server does not say that it takes them") }
-        try await hear(app, ms: 1400, loudness: 0.3) { app.world.chart == .bar }
+        // How fast it is has a test of its own.
+        try await hear(app, ms: 6000, loudness: 0.3) { app.world.chart == .bar }
         #expect(app.world.chart == .bar)
         app.session.shutDown()
     }

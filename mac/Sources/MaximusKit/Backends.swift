@@ -91,6 +91,8 @@ public struct StepReply: Sendable {
 public enum ServerEvent: Sendable, Equatable {
     case connection(up: Bool)
     case ready(JSONValue)
+    /// Whether the server can hear from now on, for this connection. Until then `ready` has said it.
+    case voice(Bool)
     case task(JSONValue)
     case action(JSONValue)
     case say(JSONValue)

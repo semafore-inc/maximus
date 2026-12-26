@@ -14,6 +14,20 @@ import Testing
 
     @Test func theServerIsHeard() { #expect(WireEvent.topics.contains("maximus.seen")) }
 
+    @Test func theServerSaysWhetherItHears() {
+        #expect(WireEvent.topics.contains("maximus.voice"))
+        let line = Line()
+        for voice in [false, true] {
+            line.wire.onEvent?(.message(topic: "maximus.voice", ["v": 1, "epoch": 3, "voice": .bool(voice)]))
+            #expect(line.events.last == .voice(voice))
+        }
+        // It says nothing, so nothing changes.
+        for message in [["v": 1, "epoch": 3], ["v": 1, "voice": "no"], ["v": 1, "voice": 0]] as [JSONValue] {
+            line.wire.onEvent?(.message(topic: "maximus.voice", message))
+        }
+        #expect(line.events.count { if case .voice = $0 { true } else { false } } == 2)
+    }
+
     @Test func noMoreThanTheRateLeavesAndTheNewestIsNeverLost() {
         let line = Line(perSecond: 100)
         line.link.pace(2)

@@ -66,7 +66,10 @@ public struct BarView: View {
             // Nobody has to hear the same words again because something else in the window changed.
             if let new, !session.canSayYes || old == new { announce("\(session.approvalChanged ? "This changed" : words.state). \(new.spoken)") }
         }
-        .onChange(of: session.problem) { _, problem in announce(problem ?? "") }
+        .onChange(of: session.problem) { old, problem in
+            let isBack = problem == nil && old == HeardHere.stoppedHearing && session.microphone == .on
+            announce(problem ?? (isBack ? HeardHere.hearsAgain : ""))
+        }
         .onChange(of: model.missing) { _, missing in announce(missing?.words(for: model.permissions.appName) ?? "") }
         .onChange(of: model.notice) { _, notice in announce(notice ?? "") }
         .onChange(of: session.isPaused) { announce(session.looking.words) }

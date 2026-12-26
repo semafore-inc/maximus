@@ -336,6 +336,9 @@ What you say leaves this Mac in one of two ways, and Settings says under Privacy
   leaves only if no newer one comes, because then nothing has changed. A core that does not know this field yet ignores it.
 - **A server that cannot hear** can say so with `"voice": false` in `maximus.ready`. That matters only without the download for speech. The microphone then
   goes off, the bar says it once, and it comes on by itself when a later connection can hear.
+- **A server that stops hearing** says so with `maximus.voice`, and also when it can hear again. The microphone shows "No voice" and nothing goes out as speech.
+  A sentence that was under way counts as cut off. If you had the microphone on, it comes back by itself, but not for the rest of that sentence. The bar
+  only explains it if you have spoken or pressed Talk, so whoever types sees no warning. With the download for speech, none of this matters.
 - **Stop always arrives.** If Maximus ends a connection itself, the server might miss what the core said just before. So the next connection
   begins with the results of steps, `stop` and "clear memory" that may not have arrived, in their order and once each. They say what happened, and hearing them twice
   changes nothing. If that connection ends as well, they go along to the one after it, up to ten times. It is the same if the client library ends a connection,

@@ -266,6 +266,23 @@ struct RealServerTests {
         app.session.shutDown()
     }
 
+    @Test func theMicrophoneFollowsTheRecogniserOfTheServer() async throws {
+        let server = try await RealServer(["speech": [[["at_ms": 300, "settled": "make this"]]]])
+        guard server.saysWhenItStopsHearing, server.hearsLiveWords else { return print("maximus.voice IS NOT TESTED: this server does not know it") }
+        let app = WholeApp(try server.place)
+        try await app.connected()
+        try await eventually { app.isReady }
+        app.session.setMicrophone(on: true)
+        #expect(app.microphone.isOn)
+        try server.hears(false)
+        try await eventually { app.session.problem == HeardHere.stoppedHearing }
+        #expect(!app.microphone.isOn && app.session.voiceWords == "No voice")
+        try server.hears(true)
+        try await eventually { app.microphone.isOn }
+        #expect(app.session.problem == nil)
+        app.session.shutDown()
+    }
+
     @Test func spokenWordsBecomeAStepBeforeTheSentenceEnds() async throws {
         let server = try await RealServer([
             "answers": .array(["wait", .string(WholeApp.click("Bar") + "done \"It is a bar chart now.\"")]),
