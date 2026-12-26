@@ -32,6 +32,7 @@ class Device:
         self.events, self.pictures = [], 0
         self.epoch, self.sent, self.queued = 1, None, False
         self.ask = 0
+        self.later = None
         self.start = time.monotonic()
         self.reader = asyncio.create_task(self.read())
 
@@ -43,7 +44,7 @@ class Device:
             if frame["type"] == "app.event":
                 topic, data = frame["payload"]["topic"], frame["payload"]["data"]
                 self.events.append((self.now(), topic, data))
-                if topic != m.SAY and topic != m.READY and data.get("ask") is None:
+                if topic not in (m.SAY, m.READY, m.KEEP) and data.get("ask") is None:
                     raise AssertionError(f"{topic} without the number of its request")
                 if topic == m.ACTION and self.obey and data["kind"] in m.INPUT_KINDS:
                     self.finish(data["id"])
@@ -53,7 +54,14 @@ class Device:
         wait = 0 if self.sent is None else max(0, self.sent + 800 - self.now())
         if not self.queued:
             self.queued = True
-            asyncio.get_running_loop().call_later(wait / 1000, self.show_now)
+            self.later = asyncio.get_running_loop().call_later(wait / 1000, self.show_now)
+
+    def close(self):
+        """Ends the connection. A picture that is still to be sent would fail, and asyncio logs that."""
+        if self.later is not None:
+            self.later.cancel()
+        self.conn.close()
+        self.reader.cancel()
 
     def show_now(self):
         self.queued, self.sent = False, self.now()
@@ -102,8 +110,7 @@ async def device(url, *, greet=True, make=None, needs=(), **options):
     try:
         yield d
     finally:
-        conn.close()
-        d.reader.cancel()
+        d.close()
 
 
 def follow(talk):
@@ -146,7 +153,7 @@ def test_an_action_starts_before_the_sentence_ends_and_a_correction_changes_cour
     second = next(i for i, (_, t, x) in enumerate(d.events) if t == m.ACTION and x["rev"] == 2)
     assert raised < second
     assert d.of(m.TASK)[-1]["state"] == "done"
-    assert d.of(m.SAY)[0]["text"] == "It is a bar chart now."
+    assert d.of(m.SAY)[-1]["text"] == "It is a bar chart now."
 
 
 def test_detail_keeps_the_same_rev_and_work():
@@ -187,7 +194,7 @@ def test_stop_cancels_the_answer_and_later_words_of_the_same_sentence():
 
 
 def test_a_burst_of_results_is_all_counted():
-    server, _model = serve(["\n".join(f'click {i * 100} 5 button "B{i}"' for i in range(1, 9)) + "\ndone"],
+    server, _model = serve(["\n".join(f'click {i * 100} 5 button "{i}"' for i in range(1, 9)) + "\ndone"],
                           checks=["yes goal"])  # fmt: skip
 
     async def scene(url):
@@ -320,6 +327,28 @@ def test_lasting_wishes_reach_the_model_and_a_connection_that_is_continued():
         asyncio.run(scene(url))
     assert len(model.asked) >= 2
     assert all('"Use British spelling."' in talk.messages[0].text for talk in model.asked)
+
+
+def test_what_the_person_wants_remembered_reaches_the_device_and_its_answer_comes_back():
+    server, model = serve(["keep\ndone"], checks=['remember "Mom is Mama in WhatsApp"'])
+
+    async def scene(url):
+        async with device(url) as d:
+            d.send(m.INSTRUCTIONS_TRACK, text="", facts=["Uses Apple Mail"])
+            d.show()
+            d.type("remember that Mom is Mama in WhatsApp")
+            [line] = await d.until(m.KEEP)
+            [permit] = d.of(m.PERMIT)
+            assert line["text"] == permit["text"] == "Mom is Mama in WhatsApp"
+            assert line["permit"] == permit["id"]
+            d.send(m.KEPT_TRACK, id=line["id"], status="saved")
+            async with asyncio.timeout(8):
+                while d.of(m.TASK)[-1]["state"] != "done":  # noqa: ASYNC110
+                    await asyncio.sleep(0.01)
+
+    with server as url:
+        asyncio.run(scene(url))
+    assert '["Uses Apple Mail"]' in model.asked[0].messages[0].text
 
 
 def test_nothing_private_reaches_logs_or_disk(caplog, tmp_path, monkeypatch):

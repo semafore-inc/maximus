@@ -199,10 +199,10 @@ fn a_no_holds_when_the_same_step_needs_no_question_any_more() {
     // What was shown does not say what sort of control it is, and the page can change that.
     let mut app = App::working();
     app.act("a", json!({}));
-    let shown = find(&app.seen("a", "Bold", json!({"role":"group thing"})), "approval_show").unwrap().clone();
+    let shown = find(&app.seen("a", "Buy milk", json!({"role":"button"})), "approval_show").unwrap().clone();
     app.answer(&shown, false);
     app.act("b", json!({}));
-    assert!(is_denied(&app.seen("b", "Bold", json!({"role":"button"})), "b"));
+    assert!(is_denied(&app.seen("b", "Buy milk", json!({"role":"check box"})), "b"));
 }
 
 #[test]

@@ -12,8 +12,12 @@ pub struct Place {
     /// Tells it apart from another control that looks the same. Empty when nothing was found that a yes could be for,
     /// and `None` when the app broke the rules for it. Never shown or sent.
     pub element: Option<String>,
-    /// Its words.
+    /// The name that an approval shows.
     pub label: String,
+    /// Its other names, such as a description, a placeholder or a help text. None of them is blank.
+    pub names: Vec<String>,
+    /// The app sent other names that could not be read, so one of them may say something serious.
+    pub has_unread_names: bool,
     /// Its role, in plain lower-case words.
     pub role: String,
     /// It hides what is typed. `None` when the app did not say.
@@ -46,18 +50,45 @@ pub struct Observed {
     pub raw_context: Value,
     /// There was more to show than anyone could review.
     pub too_much_context: bool,
+    /// The same without the running words of the window.
+    pub too_much_to_review: bool,
     /// The app could not read the window to its end.
     pub incomplete: bool,
+    /// What is right around the control. `None` if that part was not read to its end. It helps to find text that waits there
+    /// or was on a card, and is never shown or sent.
+    pub around: Option<Vec<(String, String)>>,
+    /// The text fields that go with the control, such as the recipient and the message. `None` if the app did not say.
+    pub fields: Option<Vec<(String, String)>>,
+    /// The names of what is chosen, for a step that is done to it. `None` if the app did not say.
+    pub selected: Option<Vec<String>>,
+    /// The names of the files that go out with the step. `None` if the app did not say.
+    pub files: Option<Vec<String>>,
+    /// The control, or what is chosen, is a file that the computer would run or install. `None` if the app did not say.
+    pub program: Option<bool>,
+    /// The bundle identifier of the app in front. `None` if that is not known, or if it is Maximus.
+    pub front: Option<String>,
 }
 
 const MAX_ELEMENT: usize = 64;
+const MAX_NAMES: usize = 50;
 const MAX_CONTEXT_ENTRIES: usize = 200;
-const MAX_CONTEXT_CHARS: usize = 200_000;
+pub(crate) const MAX_CONTEXT_CHARS: usize = 200_000;
 
 /// All of the context, or nothing. A list that is only partly readable must not look complete.
-fn context(event: &Value) -> Option<Vec<(String, String)>> {
-    let entries = event.get("context")?.as_array()?;
+fn details(event: &Value, name: &str) -> Option<Vec<(String, String)>> {
+    let entries = event.get(name)?.as_array()?;
     entries.iter().map(|entry| Some((string(entry, "name")?, string(entry, "value")?))).collect()
+}
+
+/// All of the names, or nothing.
+fn names(event: &Value, list: &str) -> Option<Vec<String>> {
+    event.get(list)?.as_array()?.iter().map(|name| name.as_str().map(str::to_owned)).collect()
+}
+
+/// Where all words of the window that are in no field stand, such as the history of a chat. The app sends them as one entry
+/// after the fields. A field without a name is called the same, but comes before it.
+pub(crate) fn running_words(context: &[(String, String)]) -> Option<usize> {
+    context.iter().rposition(|(name, _)| name == "Text")
 }
 
 fn is_too_much(context: &[(String, String)], value: &str) -> bool {
@@ -74,13 +105,29 @@ fn may_be_true(value: &Value, name: &str) -> bool {
     value.get(name).is_some_and(|v| v != &Value::Bool(false) && !v.is_null())
 }
 
+/// The other names of a control, and whether some of them could not be read.
+fn other_names(value: &Value) -> (Vec<String>, bool) {
+    let Some(given) = value.get("names").filter(|v| !v.is_null()) else { return (Vec::new(), false) };
+    let all = given.as_array().map(Vec::as_slice).unwrap_or_default();
+    let names: Vec<String> = all.iter().take(MAX_NAMES).filter_map(Value::as_str).map(str::to_owned).collect();
+    let is_whole = given.is_array() && names.len() == all.len();
+    (names, !is_whole)
+}
+
 impl Place {
     fn parse(value: &Value) -> Self {
         let found = value.get("found") == Some(&Value::Bool(true));
+        let (names, has_unread_names) = other_names(value);
+        let label = string(value, "label").unwrap_or_default();
+        let mut names = names.into_iter().filter(|name| !name.trim().is_empty());
+        // The first of the others stands in for a missing one.
+        let label = if label.trim().is_empty() { names.next().unwrap_or(label) } else { label };
         Self {
             found,
             element: string(value, "element").filter(|e| e.chars().count() <= MAX_ELEMENT && !(found && e.is_empty())),
-            label: string(value, "label").unwrap_or_default(),
+            label,
+            names: names.collect(),
+            has_unread_names,
             role: text::normal_role(&string(value, "role").unwrap_or_default()),
             secure: value.get("secure").and_then(Value::as_bool),
             app: string(value, "app").unwrap_or_default(),
@@ -91,30 +138,60 @@ impl Place {
 
     fn to_json(&self) -> Value {
         json!({
-            "found": self.found, "element": self.element, "label": self.label, "role": self.role, "secure": self.secure,
-            "app": self.app, "bundle": self.bundle, "own": self.own,
+            "found": self.found, "element": self.element, "label": self.label, "names": self.names,
+            "has_unread_names": self.has_unread_names, "role": self.role, "secure": self.secure, "app": self.app,
+            "bundle": self.bundle, "own": self.own,
         })
+    }
+
+    /// Whether this holds for any of its names.
+    pub(crate) fn any_name(&self, is_so: impl Fn(&str) -> bool) -> bool {
+        is_so(&self.label) || self.names.iter().any(|name| is_so(name))
     }
 }
 
 impl Observed {
     /// Reads a `target_checked` event. Whatever is missing stays unknown, and unknown is never treated as safe.
     pub(crate) fn parse(event: &Value) -> Self {
-        let (context, value) = (context(event), string(event, "value"));
+        let (context, value) = (details(event, "context"), string(event, "value"));
+        let (listed, held) = (context.as_deref().unwrap_or_default(), value.as_deref().unwrap_or_default());
+        let mut fields = listed.to_vec();
+        if let Some(at) = running_words(listed) {
+            fields.remove(at);
+        }
         Self {
             at: Place::parse(event),
             to: event.get("to").filter(|v| v.is_object()).map(Place::parse),
             window: string(event, "window"),
             browser_ui: event.get("browser_ui") == Some(&Value::Bool(true)),
-            too_much_context: is_too_much(context.as_deref().unwrap_or_default(), value.as_deref().unwrap_or_default()),
+            too_much_context: is_too_much(listed, held),
+            too_much_to_review: is_too_much(&fields, held),
             value,
             context,
             raw_context: event.get("context").cloned().unwrap_or_default(),
             incomplete: may_be_true(event, "incomplete"),
+            around: details(event, "around").filter(|around| !is_too_much(around, "")),
+            fields: details(event, "fields"),
+            selected: names(event, "selected"),
+            files: names(event, "files"),
+            program: event.get("program").filter(|v| !v.is_null()).map(|v| v != &Value::Bool(false)),
+            front: string(event, "front").filter(|b| !b.is_empty()),
         }
     }
 
-    /// Everything an approval depends on. If any of it changes, the approval no longer fits.
+    /// The control belongs to the app in front, and that is not the one that was in front in the picture.
+    pub(crate) fn is_in_another_app_than(&self, pictured: &str) -> bool {
+        let is_front = |bundle: &str| self.front.as_deref().is_some_and(|front| front.eq_ignore_ascii_case(bundle));
+        self.front.is_some() && !is_front(pictured) && self.at.bundle.as_deref().is_some_and(is_front)
+    }
+
+    /// The control itself, and where a drag ends.
+    pub(crate) fn controls(&self) -> Value {
+        json!([self.at.to_json(), self.to.as_ref().map(Place::to_json), self.browser_ui])
+    }
+
+    /// All that was read, for a step of which nobody knows what it is about. The app in front is left out,
+    /// because a click on the approval may change it. What is around the control counts by what the card says of it.
     pub(crate) fn to_json(&self) -> Value {
         json!({
             "at": self.at.to_json(),
@@ -124,6 +201,10 @@ impl Observed {
             "value": self.value,
             "context": self.raw_context,
             "incomplete": self.incomplete,
+            "fields": self.fields,
+            "selected": self.selected,
+            "files": self.files,
+            "program": self.program,
         })
     }
 
@@ -135,12 +216,9 @@ impl Observed {
     /// Why nobody could say yes to this, so that it is left to the person.
     pub(crate) fn reason_not_to_ask(&self, is_drag: bool) -> Option<&'static str> {
         let is_known = |place: &Place| place.element.as_ref().is_some_and(|e| !e.is_empty());
-        if self.incomplete {
-            return Some("not_fully_read");
-        }
         if !is_known(&self.at) || (is_drag && !self.to.as_ref().is_some_and(|to| to.found && is_known(to))) {
             return Some("element_unknown");
         }
-        self.too_much_context.then_some("too_much_to_review")
+        self.too_much_to_review.then_some("too_much_to_review")
     }
 }

@@ -1,16 +1,20 @@
 //! The state machine: one event in, a list of effects out.
 //!
 //! `events` applies an event, `asks` knows what the person still wants, `live` knows whether the screen is sent without a
-//! request, `names` passes on what the controls in a picture are called, `wishes` what the person always wants, `advance`
-//! moves the queue on, and `report` tells the server and the bar. Events are applied before anything moves, so a Stop, a
+//! request, `names` passes on what the controls in a picture are called, `wishes` what the person always wants, `keeping`
+//! what they asked to have remembered, `advance` moves the queue on, and `report` tells the server and the bar. Events are applied before anything moves, so a Stop, a
 //! correction or the person's own input always wins over work that became due at the same moment.
 
 mod advance;
 mod asks;
 mod events;
+mod keeping;
 mod live;
 mod names;
+mod own_text;
 mod report;
+mod sent;
+mod unasked;
 mod wishes;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -18,24 +22,42 @@ use std::collections::{BTreeMap, VecDeque};
 use serde_json::Value;
 
 use self::asks::Asks;
+use self::keeping::Keeping;
 use self::live::Live;
 use self::names::Names;
+use self::report::Known;
 use self::wishes::Wishes;
 use crate::action::Action;
 use crate::approval::Approval;
 use crate::effect::{self, BarState, Pictures, View};
-use crate::settings::Settings;
+use crate::intent::Intent;
+use crate::permit::Permit;
+use crate::settings::{self, Settings};
 
 /// Waiting input actions. More than this means the server is not looking at what it does.
 const MAX_WAITING: usize = 64;
 /// Action names remembered for "at most once". When they are used up, new actions are refused.
 const MAX_NAMES: usize = 200_000;
 const MAX_DISPLAYS: usize = 64;
+/// Pictures of which the core still knows the app in front. That is several minutes.
+const MAX_PICTURED: usize = 2_000;
 const MAX_PAST_TASKS: usize = 256;
 const MAX_UNSENT: usize = 1_000;
 const MAX_UNCERTAIN: usize = 64;
+/// Cards for different recipients that one step can bring before one is answered. After that, a new one takes the place of the last.
+const MAX_CARDS: usize = 32;
 /// Steps the person said no to, remembered while they have not asked for something again.
 const MAX_DENIED: usize = 64;
+/// So many messages go out for one request without a question.
+const MAX_SENT: usize = 5;
+/// Judgements that came before their step.
+const MAX_JUDGED: usize = 64;
+/// Permits for the newest request, with those that are used up.
+const MAX_PERMITS: usize = 64;
+/// How long a step that would ask waits for its judgement.
+const JUDGED_LIMIT_MS: u64 = 1_000;
+/// How long a message waits for the news how the last words ended.
+const COMPLETE_LIMIT_MS: u64 = 1_000;
 /// Two Escapes this close together mean Stop.
 const ESCAPE_WINDOW_MS: u64 = 1_000;
 /// How long the app may take to read a control.
@@ -90,8 +112,15 @@ struct Item {
     stage: Stage,
     /// The digest the person said yes to. It is used up by the next check, whatever that finds.
     approved: Option<String>,
+    /// The app that was in front in the picture it is based on, if that is known.
+    pictured: Option<String>,
     /// The last question about it. Once there is one, it runs only with a yes.
     asked: Option<Approval>,
+    /// What its cards are about, until one is answered, each with the newest request when it came. One for the same
+    /// recipient takes the place of the last, and keeps its texts.
+    cards: Vec<(u64, sent::Message)>,
+    /// It waits for news from the app or the server, and goes on as soon as that comes.
+    held: bool,
 }
 
 impl Item {
@@ -109,8 +138,12 @@ struct Running {
     interrupted: bool,
     /// It belongs to a request that changed or closed, so how it ends says nothing about later steps.
     outdated: bool,
+    /// Set for a consequential action: the app where typed text is no longer waiting once this is done.
+    settles: Option<String>,
     /// Set for a consequential action, to warn before it is tried a second time.
     likeness: Option<String>,
+    /// What it was really carried out on.
+    known: Known,
 }
 
 /// The whole state. It lives for as long as the app runs. It has no `Debug`, so nothing in it can end up in a log.
@@ -133,6 +166,10 @@ pub struct Core {
 
     /// The newest picture of each display.
     frames: BTreeMap<u64, u64>,
+    /// The app in front in each of the last pictures, by picture and display.
+    pictured: BTreeMap<(u64, u64), String>,
+    /// The app that a step opened last, and the newest picture at that time. Later steps may have been planned with it.
+    opened: Option<(String, u64)>,
     /// After a lost connection, the first new picture of each display. Older ones no longer count.
     looked_again: Option<BTreeMap<u64, u64>>,
 
@@ -148,9 +185,33 @@ pub struct Core {
     uncertain: VecDeque<String>,
     /// What the approvals showed that got a no, and the newest request at that time. The same is not asked about again.
     denied: VecDeque<(u64, String)>,
+    /// The newest request when speech broke off. No message goes out without a question for it or an earlier one.
+    cut_off: Option<u64>,
+    /// The request of the last words that ended.
+    last_spoken: Option<u64>,
+    /// Until when the app may still say how those words ended.
+    unsure_until: Option<u64>,
+    /// What the server judged about steps, by their names. The first judgement of a step counts.
+    judged: VecDeque<(String, Intent)>,
+    /// The server goes on with a connection from before this core, so it may know of messages that the core does not.
+    has_a_past: bool,
+    /// A server said that it is ready.
+    has_met: bool,
+    /// What the server took from the words of the newest request, by name. Nothing for one that was used or taken back.
+    permits: BTreeMap<String, Option<Permit>>,
 
     /// The request was lost with the connection, and the person has to repeat it.
     ask_again: bool,
+    /// All words that the person typed for the open requests, each with its request.
+    typed: Vec<(u64, String)>,
+    /// They also spoke, or gave the computer back before they typed, so there are words that the core does not know.
+    has_unheard: bool,
+    /// The messages that went out, or that the person said no to.
+    sent: sent::Sent,
+    /// What Maximus typed and may not have sent yet.
+    own_text: own_text::OwnText,
+    /// The app does all that a message needs to go out without a question.
+    protects_messages: bool,
     /// How long the server has said nothing while it should have.
     silent_ms: u64,
     /// It was silent for too long, and has not answered anything newer since.
@@ -158,6 +219,8 @@ pub struct Core {
     live: Live,
     names_of_controls: Names,
     wishes: Wishes,
+    keeping: Keeping,
+    unasked: unasked::Unasked,
     last_input: Option<u64>,
     takeover_sent: bool,
     last_escape: Option<u64>,
@@ -165,7 +228,8 @@ pub struct Core {
     unsent: VecDeque<Value>,
     /// Actions that ended while the connection was down.
     ended_offline: VecDeque<String>,
-    shown_bar: Option<(BarState, String)>,
+    /// The state, the text, and whether to offer to undo the last step.
+    shown_bar: Option<(BarState, String, bool)>,
     shown_pictures: Pictures,
     /// What the server on this connection was told about the pictures.
     told_view: Option<Option<View>>,
@@ -204,6 +268,8 @@ impl Core {
             pointer: None,
             reply: String::new(),
             frames: BTreeMap::new(),
+            pictured: BTreeMap::new(),
+            opened: None,
             looked_again: None,
             names: BTreeMap::new(),
             name_limit: MAX_NAMES,
@@ -213,12 +279,26 @@ impl Core {
             checks: 0,
             uncertain: VecDeque::new(),
             denied: VecDeque::new(),
+            cut_off: None,
+            last_spoken: None,
+            unsure_until: None,
+            judged: VecDeque::new(),
+            permits: BTreeMap::new(),
+            has_a_past: false,
+            has_met: false,
             ask_again: false,
+            typed: Vec::new(),
+            has_unheard: true,
+            sent: sent::Sent::default(),
+            own_text: own_text::OwnText::default(),
+            protects_messages: settings::protects_messages(&given),
             silent_ms: 0,
             unreachable: false,
             live: Live::default(),
             names_of_controls: Names::default(),
             wishes: Wishes::new(&given),
+            keeping: Keeping::default(),
+            unasked: unasked::Unasked::default(),
             last_input: None,
             takeover_sent: false,
             last_escape: None,
@@ -259,6 +339,8 @@ impl Core {
                 self.told_epoch = Some(self.epoch);
             }
             self.advance();
+            self.end_old_questions();
+            self.show_a_question();
             if !self.asks.is_open() {
                 self.denied.clear();
             }

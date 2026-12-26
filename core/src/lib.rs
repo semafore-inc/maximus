@@ -9,13 +9,18 @@
 mod action;
 mod approval;
 mod apps;
+mod card;
+mod card_words;
 mod controls;
 mod effect;
 #[allow(unsafe_code)]
 mod ffi;
+mod intent;
+mod keep;
 mod keys;
 mod machine;
 mod observed;
+mod permit;
 mod safety;
 mod settings;
 mod text;

@@ -17,6 +17,17 @@ KEEP_EARLY = 20
 
 
 @dataclass(frozen=True)
+class Area:
+    """A part of the screen that changed with picture ``number``, in thousandths of the picture."""
+
+    x: int
+    y: int
+    width: int
+    height: int
+    number: int
+
+
+@dataclass(frozen=True)
 class Frame:
     """One picture. ``at`` is when it was taken, on the device's clock."""
 
@@ -25,6 +36,8 @@ class Frame:
     display: int
     media_type: str
     data: bytes = field(repr=False)
+    areas: tuple[Area, ...] | None = None  #: What changed after picture ``since``, if anybody knows.
+    since: int = 0
 
 
 class Frames:
@@ -79,6 +92,11 @@ class Frames:
         self._early = {**kept, number: controls}
         return False
 
+    @property
+    def oldest(self) -> int | None:
+        """The lowest number that is kept."""
+        return min(self._frames, default=None)
+
     def names(self, number: int) -> tuple[Control, ...] | None:
         """The controls in a picture, if they are known."""
         return self._names.get(number)
@@ -118,6 +136,11 @@ class Frames:
         self._frames = {**self._frames, number: fixed}
         if self.latest is found:
             self.latest = fixed
+
+    def newest_by(self, moment: float) -> Frame | None:
+        """The newest picture that had arrived by then, on the clock of the server."""
+        came = {n: at for n, at in self._came.items() if at <= moment and n in self._frames}
+        return self._frames[max(came, key=came.__getitem__)] if came else None
 
     def keep_for_check(self, numbers: set[int]) -> None:
         """Keeps these pictures until they are no longer named here."""

@@ -3,6 +3,9 @@ import ApplicationServices
 import Carbon.HIToolbox
 import Foundation
 import MaximusKit
+import os
+
+private let log = Logger(subsystem: "inc.semafore.maximus", category: "reading")
 
 /// Finds controls. The real one asks macOS; tests answer with a small tree.
 struct ControlFinder: Sendable {
@@ -180,14 +183,44 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
         // Return in a message can send it, so for the focused control the message counts too.
         let isRead = use == .always || (use == .ifLikely && (isFocus || control.isPressable))
         let held = (try? value.get()) ?? nil
+        // Before the window, so that a slow one does not use up its time.
+        let isField = isRead && isFocus && place.secure == false && ItemWords.fields.contains(control.role)
+        var around = isField ? Self.around(control, isHidden) : nil
         let (title, context) = about(window, control: control, value: held, isRead: isRead, isHidden: isHidden)
         var reading = ControlReading(
             at: place, to: to, window: title, value: held.map { CardText.start($0, CardText.longestValue) },
             browserUI: BrowserParts.isBrowser(place.bundle) ? control.rolesUpward.flatMap(BrowserParts.isOwnPart) : nil,
             identity: control.identity, endIdentity: endIdentity, context: context ?? [])
         reading.isIncomplete = context == nil
+        // For a button, the window is enough if it could be read and names no file that may be from long ago.
+        if isRead, !isFocus, control.isPressable, context?.contains(where: { $0.name == WindowReader.fileName }) ?? true {
+            around = Self.around(control, isHidden)
+        }
+        reading.around = around
         reading.skippedWindow = use == .ifLikely && !isRead
         return reading
+    }
+
+    /// The core waits 5 seconds for the whole look, and the window may take 2 of them.
+    nonisolated private static let longestLookAround: TimeInterval = 0.5
+
+    /// Nothing if it could not be read to its end.
+    nonisolated private static func around(_ control: Element, _ isHidden: @escaping (Owner?) -> Bool) -> [Detail]? {
+        guard !control.node.isSecureInputOn else { return nil }
+        let start = Date()
+        let found = Result { try ItemWords.around(control, until: start.addingTimeInterval(longestLookAround), isHidden: isHidden) }
+        let ms = Int(Date().timeIntervalSince(start) * 1000)
+        // Without this, nobody can find out why a message still asks. It holds nothing of what is on the screen.
+        switch found {
+        case .success(let around):
+            let groups = around.climbed.joined(separator: ", ")
+            log.notice("around a control: \(around.details == nil ? "not found" : "found", privacy: .public), \(groups, privacy: .public), \(ms) ms")
+            return around.details
+        case .failure(let error):
+            let why = (error as? NoAnswer)?.why ?? "\(type(of: error))"
+            log.notice("around a control: not read, \(why, privacy: .public), \(ms) ms")
+            return nil
+        }
     }
 
     /// The title of a window and what is in it. Nothing for `context` if any of it did not answer.
@@ -268,7 +301,10 @@ extension Owner {
     }
 }
 
-struct NoAnswer: Error {}
+struct NoAnswer: Error {
+    /// Which question and which error of macOS, such as `AXHelp -25200`. Never anything that is on the screen.
+    var why = ""
+}
 /// There was not enough time to read everything.
 struct TooLong: Error {}
 struct TooMuch: Error {}
@@ -278,10 +314,19 @@ struct RealNode: AccessibleNode {
 
     func read(_ name: String) throws -> Any? {
         var value: CFTypeRef?
-        switch AXUIElementCopyAttributeValue(ax, name as CFString, &value) {
-        case .success: return Self.readable(value)
-        case .noValue, .attributeUnsupported: return nil
-        default: throw NoAnswer()
+        let answer = AXUIElementCopyAttributeValue(ax, name as CFString, &value)
+        if answer == .success { return Self.readable(value) }
+        guard Self.saysNone(answer, for: name) else { throw NoAnswer(why: "\(name) \(answer.rawValue)") }
+        return nil
+    }
+
+    /// Whether the app answered that there is no such thing. For the text area of a plain document, such as in TextEdit,
+    /// macOS answers `failure` when there is no description. Only there: what tells a password field has to be certain.
+    static func saysNone(_ answer: AXError, for name: String) -> Bool {
+        switch answer {
+        case .noValue, .attributeUnsupported: true
+        case .failure: name == kAXDescriptionAttribute
+        default: false
         }
     }
 
@@ -351,7 +396,8 @@ struct KnownNode: AccessibleNode {
             var error = AXError.success
             if CFGetTypeID(value) == AXValueGetTypeID(), AXValueGetType(value as! AXValue) == .axError {
                 AXValueGetValue(value as! AXValue, .axError, &error)
-                known[name] = [.noValue, .attributeUnsupported].contains(error) ? .success(nil) : .failure(NoAnswer())
+                let none = RealNode.saysNone(error, for: name)
+                known[name] = none ? .success(nil) : .failure(NoAnswer(why: "\(name) \(error.rawValue)"))
             } else {
                 known[name] = .success(RealNode.readable(value))
             }
@@ -484,34 +530,54 @@ struct Element {
         if let title = try text(kAXTitleAttribute) ?? text(kAXDescriptionAttribute) { return title }
         if let title = try (read(kAXTitleUIElementAttribute) as? Element)?.text(kAXValueAttribute) { return title }
         if role == "AXStaticText", let text = try text(kAXValueAttribute) { return text }
-        if isPressable, let inside = try (read(kAXChildrenAttribute) as? [Element])?.first(where: { $0.role == "AXStaticText" })?.text(kAXValueAttribute) {
-            return inside
-        }
+        if isPressable, let inside = try wordsInside() { return inside }
         return try text(kAXPlaceholderValueAttribute) ?? text(kAXHelpAttribute) ?? ""
+    }
+
+    private func wordsInside() throws -> String? {
+        try (read(kAXChildrenAttribute) as? [Element])?.first { $0.role == "AXStaticText" }?.text(kAXValueAttribute)
+    }
+
+    /// The core turns down a control with a much longer name.
+    private static let longestName = 2_000
+    private static let nameAttributes = [
+        kAXRoleAttribute, kAXSubroleAttribute, kAXChildrenAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXTitleUIElementAttribute,
+        kAXPlaceholderValueAttribute, kAXHelpAttribute,
+    ]
+
+    /// Every name besides `label`, each one once. What a person sees on a control is often one of these. Never what a field
+    /// holds. One that does not answer is left out, because some apps never answer for all of them.
+    var otherNames: [String] {
+        let all: [() throws -> String?] = [
+            { try text(kAXTitleAttribute) }, { try text(kAXDescriptionAttribute) },
+            { try (read(kAXTitleUIElementAttribute) as? Element)?.text(kAXValueAttribute) },
+            { role == "AXStaticText" ? try text(kAXValueAttribute) : nil }, { isPressable ? try wordsInside() : nil },
+            { try text(kAXPlaceholderValueAttribute) }, { try text(kAXHelpAttribute) },
+        ]
+        let found = all.compactMap { (try? $0()) ?? nil }
+        return found.reduce(into: [label]) { if !$0.contains($1) { $0.append($1) } }.dropFirst().map { CardText.start($0, Self.longestName) }
     }
 
     var openText: String? { try? readOpenText() }
 
     /// What a text field holds, unless it hides it.
     func readOpenText() throws -> String? {
-        guard role.contains("Text") || role == "AXComboBox", role != "AXStaticText", place.secure == false else { return nil }
+        guard role.contains("Text") || role == "AXComboBox", role != "AXStaticText", node.owner != nil, isSecret == false else { return nil }
         return try text(kAXValueAttribute)
     }
 
-    /// Nothing when the app did not answer, which the core treats as a yes.
-    private func hidesText(_ isText: Bool) -> Bool? {
-        guard !role.isEmpty, let kind = try? read(kAXSubroleAttribute) as? String? else { return nil }
-        return kind == "AXSecureTextField" || (isText && node.isSecureInputOn)
+    /// Whether it hides what is typed. Nothing when the app did not answer, which the core treats as a yes: a name that could
+    /// not be read could have been "Password".
+    private var isSecret: Bool? {
+        guard (try? readLabel()) != nil, !role.isEmpty, let kind = try? read(kAXSubroleAttribute) as? String? else { return nil }
+        return kind == "AXSecureTextField" || ((role.contains("Text") || role == "AXComboBox") && node.isSecureInputOn)
     }
 
     var place: Place {
         guard let owner = node.owner else { return Place(found: false, secure: nil) }
-        let isText = role.contains("Text") || role == "AXComboBox"
-        // A name that could not be read could have been "Password".
-        let label = try? readLabel()
+        let known = asked(Self.nameAttributes)
         return Place(
-            found: true, label: label ?? "", role: Roles.words(role: role, subrole: subrole),
-            secure: label == nil ? nil : hidesText(isText),
-            app: owner.name, bundle: owner.bundle, own: owner.isMaximus)
+            found: true, label: known.label, names: known.otherNames, role: Roles.words(role: known.role, subrole: known.subrole),
+            secure: known.isSecret, app: owner.name, bundle: owner.bundle, own: owner.isMaximus)
     }
 }

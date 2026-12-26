@@ -17,8 +17,12 @@ to the model. Both must change together with this page.
 1. Words are separated by spaces or tabs. A line ends with a newline, or when the model ends its answer by itself.
 2. Texts and labels are JSON strings in double quotes. A newline inside a text is written `\n`.
 3. Places run from 0 to 1000 across the picture, from the top left corner. They are whole numbers.
-4. **A line is exactly right or it is dropped.** The server never repairs a line, fills in a missing part or guesses.
-   It counts dropped lines by reason and tells the model how many there were.
+4. **A line is exactly right or it is dropped.** The server never fills in a missing part or guesses. It counts
+   dropped lines by reason, and tells the model how many there were and what was wrong with them. Only one thing is put
+   back: the line break after a LABEL, if what follows is a whole line itself, as in `field "Name"type field "Name" "Eve"`.
+   After another text only if a step with a place or a LABEL of its own follows, as in `type field "Title" "Lunch"click 7 2
+   field "Day"`. A word such as `wait` or `key enter` there can be the middle of a text with quotes in it.
+   After a dropped step, Return and other keys and texts for whatever has the focus wait for a new look.
 5. A line that was cut off, because the answer was stopped or reached its limit, is dropped.
 
 ## Steps
@@ -26,11 +30,11 @@ to the model. Both must change together with this page.
 | Line | Contract action |
 |---|---|
 | `click X Y ROLE "LABEL"` | `click` |
-| `double X Y ROLE "LABEL"` | `double_click` |
+| `double X Y ROLE "LABEL"` | `double_click`. `double click X Y ...` counts as the same, and so does `right click X Y ...` |
 | `right X Y ROLE "LABEL"` | `right_click` |
 | `drag X Y X2 Y2 ROLE "LABEL"` | `drag`. The role and label are those of the control at the start |
 | `scroll X Y DX DY` | `scroll`. Positive `DY` moves down the page, positive `DX` moves right. -1000 to 1000, not both 0 |
-| `type ROLE "LABEL" "TEXT"` | `type`, into the field with that label |
+| `type ROLE "LABEL" "TEXT"` | `type`, into the field with that label. TEXT may be only spaces |
 | `key cmd+shift+s` | `key`. Any of `cmd`, `ctrl`, `alt`, `shift`, `fn`, then one key |
 | `open "APP"` | `open_app` |
 | `point X Y "TEXT"` | `point`. Also `highlight` and `circle`. A size may follow the place: `X Y W H`. The text is optional |
@@ -52,7 +56,10 @@ to the model. Both must change together with this page.
 | `wait "TEXT"` | The request is clear, and `TEXT` is what has to happen on the screen first. In the live view the server then watches for it. Without the live view it is the same as `wait` | Yes |
 | `ignore` | The newest words were not for Maximus | No. Unfinished work may follow |
 | `say "TEXT"` | A short reply on the screen | No |
+| `remember "TEXT"` | What the model will need from this screen later. Older pictures are taken away, and this stays | No |
+| `keep` | The person asks for something to be remembered for good, or for the last such line to be taken back. The line has no text: a [separate question](src/maximus_server/keeping.py) that sees only the person's own words decides that, and what is kept. The model is told about this line only if the device has a lasting memory | No |
 | `title "TEXT"` | A few words for the bar | No |
+| `message "TO" "TEXT"` | The next step sends a message that the person asked for: who gets it, and all of its text. With it, the same message never goes out twice, or again after a no. With `MAXIMUS_DIRECT_MESSAGES=yes` the server also passes it on as `requested`, if both stand in the person's own words | No |
 | `ask "TEXT"` | A question that must be answered first | Yes |
 | `change "TEXT"` | The person changed the request. `TEXT` is the new one. The server raises `rev` | Yes |
 | `done` or `done "TEXT"` | Everything asked for is finished. The server checks this before it says so. `done ""` counts as `done`; every other empty text is dropped | Yes |

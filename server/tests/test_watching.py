@@ -145,7 +145,7 @@ def test_the_first_change_is_asked_at_once_and_later_ones_less_and_less_often():
         await ask(s)
         await asyncio.sleep(60)
         s.began = asyncio.get_running_loop().time()
-        await feed(s, 300)
+        await feed(s, 200)
 
     s = watch(scene, then=WAIT, seconds=0)
     asked = times(s, s.began)
@@ -396,7 +396,7 @@ def test_without_the_live_view_nothing_is_watched(view):
         await feed(s, 10)
 
     s = watch(scene, then=WAIT)
-    assert s.states[-1][0] == "failed"
+    assert s.states[-1][0] == "asking"
     assert s.model.asked[0].messages[0].text == ACTION_PROMPT
 
 
@@ -405,7 +405,7 @@ def test_it_can_be_switched_off():
         await ask(s)
 
     s = watch(scene, then=WAIT, options=Options(watch=0), seconds=10)
-    assert s.states[-1][0] == "failed"
+    assert s.states[-1][0] == "asking"
     assert s.model.asked[0].messages[0].text == ACTION_PROMPT
 
 
@@ -428,7 +428,7 @@ def test_words_that_nobody_understands_are_no_watch():
         await feed(s, 30)
 
     s = watch(scene, then="wait")
-    assert s.states[-1][0] == "failed"
+    assert s.states[-1][0] == "asking"
     assert not any("Waiting" in t["title"] for t in s.of(m.TASK))
 
 
@@ -525,7 +525,8 @@ def test_the_conversation_does_not_grow():
         await feed(s, 1700, 1)
 
     s = watch(scene, then=WAIT, seconds=0)
-    assert len(s.model.asked) > 100
+    assert 40 < len(s.model.asked) <= Options().max_alone  # however long it lasts
+    assert s.said == []
     assert max(talk.pictures for talk in s.model.asked) <= 4
     assert max(len(talk.messages) for talk in s.model.asked) <= 5
     assert len({talk.messages[:3] for talk in s.model.asked[1:]}) == 1  # the same beginning: read once
@@ -604,7 +605,9 @@ def test_looking_does_not_keep_a_step_from_being_checked():
         await ask(s, "press start and tell me when it is finished")
         await feed(s, 30)
 
-    s = watch(scene, ['click 5 5 button "Start"\n'], then=WAIT, seconds=0)
+    s = watch(
+        scene, ['click 5 5 button "Start"\n'], then=WAIT, options=Options(check_each_step=True), seconds=0
+    )
     assert s.session.counters["checks_put_off"] <= 1  # by the question about the result
     assert s.session.counters["checks"] == 1
 

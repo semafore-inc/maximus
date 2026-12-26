@@ -20,16 +20,16 @@ from .joining import Joined, Part, alone_if_it_stops
 from .listener import UNHEARD
 from .once import one_message
 from .refusals import named_verbs, negated_verbs
+from .remembering import Rememberer
 from .rules import may_limit, plain
 from .runtime import Runtime
 from .tasks import Task
-from .watching import Watcher
 
 #: How soon after a new connection the device repeats the numbers that are still open.
 AGAIN_S = 0.5
 
 
-class LiveSession(Watcher):
+class LiveSession(Rememberer):
     """See the module text."""
 
     _stopped: bool = False  # until the device numbers a new request
@@ -47,6 +47,10 @@ class LiveSession(Watcher):
     @one_message()
     def heard(self, update: m.WordUpdate) -> None:
         """Speech that the device recognised, finished or not."""
+        if update.cut:  # words that go on, and then an end of which nothing was heard
+            self.heard(replace(update, final=False, cut=False))
+            self.heard(replace(update, text="", words=(), cut=False))
+            return
         speech, name, said = self._speech, update.utterance, update.text
         warned = False
         if update.epoch is not None:
@@ -211,6 +215,7 @@ class LiveSession(Watcher):
             self.adopt_epoch(typed.epoch)
             self._stopped = False
             self._asks.complete(typed.ask)
+            self._typed_as = {**dict(list(self._typed_as.items())[-20:]), name: typed.ask}
         self._take_words(m.WordUpdate(name, typed.text, True, epoch=typed.epoch), typed=True)
 
     def pointer(self, point: m.Pointer) -> None:
@@ -281,6 +286,7 @@ class LiveSession(Watcher):
         """The person pressed Stop. The device has already dropped everything; so do we."""
         self.epoch = max(self.epoch, epoch)
         busy = self.task is not None
+        self._stop_keeping()
         if busy:
             self._refuse_the_rest()
         self._close_request()
@@ -314,6 +320,7 @@ class LiveSession(Watcher):
         self._drop_request()
         if speech is not None and self._speech.name not in (None, speech):
             self._asks.inherit(speech, self._speech.name)  # its number is still open
+        self._forget_kept()
         self._gate.forget()
         self._speech.forget()
         self._noes.forget()
@@ -344,6 +351,7 @@ class LiveSession(Watcher):
                 ended = step.ends("unknown", self.frames.arrivals, self._now())
                 self.steps[step.id] = replace(ended, assumed=True)
                 self._note_result(self.steps[step.id])
+        self._send_lines_again()
         self._look_again()
         self._briefing.note("The connection was lost and is back. Look at the newest picture first.")
         self._go_on = self.task is not None
@@ -381,6 +389,7 @@ class LiveSession(Watcher):
         self._stop_timers()
         self._listen_until(None)
         self._leave_view()
+        self._leave_keeping()
         self._working = self._checking = self._tidying = False
         self._drop_queue("the connection was lost")
         self._pin()
@@ -643,6 +652,7 @@ class LiveSession(Watcher):
             self._answer_asks()
         self._notice()
         self._poke()
+        self._do_not_wait()
 
     def _notice_cut(self, utterance: str) -> None:
         """The end can go missing in an update that has no new words."""
@@ -737,12 +747,25 @@ class LiveSession(Watcher):
         self.log.add("abandoned", self.task.id, self.task.rev)
         cut = [name for name in self.task.utterances if self._way_out.was_cut(name)]
         self._refuse_the_rest()
+        self._withdraw_lines()
         self.task = replace(self.task, rev=self.task.rev + 1)
         self._dismiss()
         self._drop_request()
         for name in cut:
             self._unlearn(name)
         self._briefing.note("The person gave up the earlier request.")
+
+    def _question_runs_out(self) -> bool:
+        """After that, a "yes" cannot be the answer any more, and another order has nothing to do with it."""
+        if self.task is None:
+            return False
+        if self._speaking or self._turn is not None:
+            return True
+        self.log.add("unanswered", self.task.id, self.task.rev)
+        self._dismiss()
+        self._drop_request()
+        self._briefing.note("Nobody answered the question. That request is over.")
+        return False
 
     def _put_away_steps(self) -> None:
         """The person may still be looking at a question about one of them."""

@@ -4,26 +4,39 @@ import asyncio
 
 from maximus_server import messages as m
 from maximus_server.checker import Checker
+from maximus_server.keeping import Judge
 from maximus_server.models.scripted import ScriptedModel
+from maximus_server.proof import CHECKING
 from maximus_server.runtime import Options
 from maximus_server.seeing import Frame
 from maximus_server.session import LiveSession
 from maximus_server.testing.direct import DirectRuntime
 from maximus_server.testing.virtual import run_virtual
 
+#: A check that finds nothing wrong, however many steps there are.
+WORKS = "\n".join([*(f"yes a{n}" for n in range(1, 100)), "yes goal"])
+
 
 class Stage:
     def __init__(self, answers=(), checks=(), *, obey=True, first=0.05, per_piece=0.005, options=None,
-                 then="wait", then_check="yes a1\nyes a2\nyes a3\nyes goal"):  # fmt: skip
+                 then="wait", then_check=WORKS, keeps=(), core=None):  # fmt: skip
         self.model = ScriptedModel(answers, first=first, per_piece=per_piece, then=then)
         self.check_model = ScriptedModel(checks, first=0.05, then=then_check)
+        self.judge_model = ScriptedModel(keeps, first=0.05, then="none")
+        self.core = (
+            core or {}
+        )  #: What the device answers to a line for the lasting memory: status and reason.
         self.events = []
         self.obey = obey
         self.drops = True  #: Says at once that a change made it drop the steps that it had not begun.
         self.out = {}  #: Steps without a result, and their ``rev``.
         self.runtime = DirectRuntime(self.on_event)
         self.session = LiveSession(
-            self.model, self.runtime, checker=Checker(self.check_model), options=options or Options()
+            self.model,
+            self.runtime,
+            checker=Checker(self.check_model),
+            judge=Judge(self.judge_model),
+            options=options or Options(),
         )
         self.runtime.session = self.session
         self.shows_again = True  #: Sends a picture on a new connection, as the contract asks.
@@ -46,6 +59,10 @@ class Stage:
         if topic == m.TASK and self.drops and not self.obey:
             for name in [name for name, rev in self.out.items() if rev < data["rev"]]:
                 asyncio.get_running_loop().call_soon(self.finish, name, "cancelled", False)
+        if topic == m.KEEP and self.core is not None:
+            status = "undone" if data.get("undo") else self.core.get("status", "saved")
+            if status is not None:
+                asyncio.get_running_loop().call_later(0.03, self.kept, data["id"], status)
         if topic == m.ACTION and self.obey and data["kind"] in m.INPUT_KINDS:
             asyncio.get_running_loop().call_later(0.03, self.finish, data["id"])
 
@@ -54,6 +71,10 @@ class Stage:
         self.session.result(m.Result(self.session.epoch, action_id, status, self.shown or None))
         if picture:
             self.show()
+
+    def kept(self, line, status="saved"):
+        reason = "" if status in ("saved", "undone") else self.core.get("reason", "")
+        self.session.kept(m.Kept(self.session.epoch, line, status, reason))
 
     def show(self, data=None):
         self.shown += 1
@@ -91,8 +112,13 @@ class Stage:
         return [(t["state"], t["rev"]) for t in self.of(m.TASK)]
 
     @property
-    def said(self):
+    def every_reply(self):
         return [s["text"] for s in self.of(m.SAY)]
+
+    @property
+    def said(self):
+        """The same without what is only said while a check is out."""
+        return [text for text in self.every_reply if not text.endswith(CHECKING)]
 
     def heard_by_model(self, index=-1):
         return self.model.asked[index].messages[-1].text
@@ -142,12 +168,13 @@ def rule_breaks(events):
     return breaks
 
 
-def play(scene, *args, seconds=5.0, breaks=0, stage=None, faults=False, **kwargs):
+def play(scene, *args, seconds=5.0, breaks=0, stage=None, faults=False, sees=True, **kwargs):
     """Runs ``scene(stage)`` and lets things settle; fails if any background work raised, but for ``faults``."""
 
     async def main():
         s = (stage or Stage)(*args, **kwargs)
-        s.show()
+        if sees:
+            s.show()
         await scene(s)
         await asyncio.sleep(seconds)
         s.runtime.close()

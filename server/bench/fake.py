@@ -17,6 +17,8 @@ from maximus_server.prompt import CHECK_PROMPT
 from .cases import Case, Move
 from .world import State, at
 
+#: In a shorter conversation, which begins once there are too many pictures.
+_NOW = re.compile(r'^The request now \((finished|still speaking)\): (".*")$', re.M)
 _WORDS = re.compile(r'^(heard more|heard instead|heard) \((finished|still speaking)\): (".*"|nothing more)$')
 _POINTED = re.compile(r'^"(\w+)" was said while the person pointed at (\d+) (\d+) in picture (\d+)$')
 
@@ -154,6 +156,8 @@ def _read(conversation: Conversation) -> _Known:
             elif words := _WORDS.match(part):
                 said = _hear(said, words[1], words[3])
                 finished = words[2] == "finished"
+            elif now := _NOW.search(part):
+                said, finished = (json.loads(now[2]),), now[1] == "finished"
             elif point := _POINTED.match(part):
                 pointed[point[1]] = (int(point[2]), int(point[3]), int(point[4]))
     return _Known(said, finished, picture, pointed, sent)

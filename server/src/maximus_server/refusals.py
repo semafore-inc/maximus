@@ -589,6 +589,11 @@ def _only_says_again(text: str) -> bool:
     return any(_AGAIN.search(one) and set(one.split()) <= _NOTHING_NAMED for one in said)
 
 
+def names_nothing(text: str) -> bool:
+    """Whether this says yes, "send it" or "again", and names nobody and nothing else."""
+    return set(plain(text).split()) <= _NOTHING_NAMED | _YES_WORDS | {"send", "message"}
+
+
 def _is_about(question: str, action: Action, *, latest: bool) -> bool:
     """Whether a yes to this question is a yes to this step."""
     named = _is_named(action, plain(question)) or does(action) & _taken_back(offered(question))

@@ -3,6 +3,7 @@
 use serde_json::{Map, Value, json};
 
 use crate::apps;
+use crate::intent::{Effect, Given};
 use crate::keys::Chord;
 use crate::text;
 
@@ -113,6 +114,12 @@ pub struct Action {
     pub from_partial: bool,
     /// The server says this part of the request is clear, although the person is still speaking.
     pub clause_clear: bool,
+    /// What the server judged it to do.
+    pub intent: Option<Given>,
+    /// What the step says that it does.
+    pub effect: Option<Effect>,
+    /// The name of the permit that it uses.
+    pub permit: Option<String>,
     /// What it does.
     pub kind: Kind,
 }
@@ -258,6 +265,13 @@ impl Action {
             // Anything but a clear "no" counts as unfinished speech.
             from_partial: fields.get("from_partial").is_some_and(|v| v != &Value::Bool(false)),
             clause_clear: fields.get("clause_clear") == Some(&Value::Bool(true)),
+            intent: Given::parse(fields.get("intent")),
+            // One that is not known is not harmless.
+            effect: fields
+                .get("effect")
+                .filter(|v| !v.is_null())
+                .map(|v| v.as_str().and_then(Effect::parse).unwrap_or(Effect::Unclear)),
+            permit: name(fields.get("permit")),
             kind: kind(kind_name, fields).map_err(bad)?,
             id,
         })

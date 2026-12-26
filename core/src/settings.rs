@@ -28,6 +28,16 @@ pub struct Settings {
     pub live_wait_ms: u64,
 }
 
+/// What the app must do before anything that matters runs without a question: say that words broke off, which app is in
+/// front, and which text and files go out.
+const PROTECTIONS: [&str; 4] = ["cut", "front", "fields", "files"];
+
+/// The app named all of them in `tells` when it made the core. One that does not know them gets a question instead.
+pub(crate) fn protects_messages(given: &Value) -> bool {
+    let told = given.get("tells").and_then(Value::as_array);
+    told.is_some_and(|told| PROTECTIONS.iter().all(|name| told.iter().any(|t| t == name)))
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {

@@ -20,6 +20,8 @@ ACTION = "maximus.action"
 SAY = "maximus.say"
 READY = "maximus.ready"
 SEEN = "maximus.seen"
+KEEP = "maximus.keep"
+PERMIT = "maximus.permit"
 
 RESULT_TRACK = "maximus.result"
 CONTROL_TRACK = "maximus.control"
@@ -31,6 +33,7 @@ NAMES_TRACK = "maximus.names"
 WORDS_TRACK = "maximus.words"
 HELLO_TRACK = "maximus.hello"
 INSTRUCTIONS_TRACK = "maximus.instructions"
+KEPT_TRACK = "maximus.kept"
 SCREEN_TRACK = "screen"
 
 TaskState = Literal["listening", "working", "asking", "done", "failed", "ignored"]
@@ -38,6 +41,7 @@ TaskState = Literal["listening", "working", "asking", "done", "failed", "ignored
 DRAW_KINDS = frozenset({"point", "highlight", "circle", "arrow", "note", "clear"})
 INPUT_KINDS = frozenset({"click", "double_click", "right_click", "drag", "scroll", "type", "key", "open_app"})
 STATUSES = frozenset({"done", "denied", "refused", "stale", "cancelled", "failed", "unknown"})
+KEPT = frozenset({"saved", "failed", "undone", "denied", "refused"})
 CONTROLS = frozenset({"stop", "takeover", "resume", "clear_memory", "asked"})
 
 #: What the device sends pictures for.
@@ -46,7 +50,10 @@ VIEWS = frozenset({LIVE, REQUEST, OFF})
 
 MAX_TYPED_CHARS = 8000
 MAX_INSTRUCTIONS_CHARS = 2000
+MAX_FACTS = 50
+MAX_FACT_CHARS = 160
 MAX_ID_CHARS = 128
+MAX_REAL_NAME = 200  #: The contract says 80 characters. A longer one is left out.
 MAX_NAMED, MAX_LABEL_CHARS, MAX_NAMES_BYTES = 200, 80, 15_000
 _ROLE = re.compile(r"(?=.{1,40}\Z)[a-z]+(?: [a-z]+)*")
 
@@ -61,6 +68,14 @@ class Target:
 
     label: str
     role: str
+
+
+@dataclass(frozen=True)
+class Requested:
+    """A message in the person's own words: who gets it, and all of its text."""
+
+    to: str
+    text: str
 
 
 @dataclass(frozen=True)
@@ -81,6 +96,9 @@ class Action:
     keys: tuple[str, ...] | None = None
     app: str | None = None
     ids: tuple[str, ...] | None = None
+    requested: Requested | None = None  #: Set if this step sends a message that the person asked for.
+    #: The message that this step sends, as the model says. It stays here: it only prevents a second one.
+    message: Requested | None = field(default=None, compare=False)
 
     @property
     def draws(self) -> bool:
@@ -101,6 +119,8 @@ class Action:
             out["app"] = self.app
         if self.ids is not None:
             out["ids"] = list(self.ids)
+        if self.requested is not None:
+            out["requested"] = {"to": self.requested.to, "text": self.requested.text}
         return out
 
 
@@ -121,6 +141,9 @@ class Result:
     status: str
     frame: int | None
     reason: str | None = None
+    #: The control that the step really hit, or that was there instead. Without a name, its label is empty.
+    target: Target | None = None
+    no_field: bool = False  #: A text or a key had no text field to go to.
 
 
 @dataclass(frozen=True)
@@ -199,6 +222,7 @@ class WordUpdate:
     final: bool
     words: tuple[Word, ...] = ()
     epoch: int | None = None
+    cut: bool = False  #: With ``final``: the end is missing. The rest could mean the opposite.
 
 
 @dataclass(frozen=True)
@@ -216,6 +240,18 @@ class Instructions:
 
     epoch: int
     text: str = field(repr=False)
+    #: What they had remembered for good. ``None`` if there is no such memory, or it is switched off.
+    facts: tuple[str, ...] | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
+class Kept:
+    """What became of a line for the lasting memory. ``reason`` is only looked up, never shown to a model."""
+
+    epoch: int
+    id: str
+    status: str
+    reason: str = ""
 
 
 class Ids:
@@ -225,6 +261,8 @@ class Ids:
         self._prefix = secrets.token_hex(4)
         self._actions = count(1)
         self._tasks = count(1)
+        self._lines = count(1)
+        self._permits = count(1)
 
     def action(self) -> str:
         """A new action id."""
@@ -233,6 +271,14 @@ class Ids:
     def task(self) -> str:
         """A new task id."""
         return f"{self._prefix}-t{next(self._tasks)}"
+
+    def line(self) -> str:
+        """A new name for a line of the lasting memory."""
+        return f"{self._prefix}-k{next(self._lines)}"
+
+    def permit(self) -> str:
+        """A new name for a permit."""
+        return f"{self._prefix}-p{next(self._permits)}"
 
     @staticmethod
     def short(full: str) -> str:
@@ -289,19 +335,43 @@ def say_message(epoch: int, task: str, reply: Reply) -> dict[str, Any]:
     return message if reply.spoken is None else {**message, "speech": reply.spoken}
 
 
-def ready_message(epoch: int, resume: str, resumed: bool, *, voice: bool, rate: int) -> dict[str, Any]:
+def ready_message(
+    epoch: int, resume: str, resumed: bool, *, voice: bool, rate: int, hosted: str | None = None
+) -> dict[str, Any]:
     """``maximus.ready``. ``voice`` says whether the server turns the microphone into words.
 
     ``live`` promises the rules of the live view, and ``rate`` is the most pictures a second to send there.
-    ``names`` asks for the names of the controls in a picture.
+    ``names`` asks for the names of the controls in a picture. ``hosted`` names the
+    service that gets the pictures.
     """
     known = {"v": VERSION, "epoch": epoch, "resume": resume, "resumed": resumed, "voice": voice}
-    return {**known, "live": True, "rate": rate, "names": True}
+    ready = {**known, "live": True, "rate": rate, "names": True}
+    return ready if hosted is None else {**ready, "hosted": hosted}
 
 
 def seen_message(epoch: int, frame: int) -> dict[str, Any]:
     """``maximus.seen``: the newest picture that arrived in the live view."""
     return {"v": VERSION, "epoch": epoch, "frame": frame}
+
+
+def keep_permit_message(epoch: int, ask: int, words: int, permit: str, text: str) -> dict[str, Any]:
+    """``maximus.permit`` for a line of the lasting memory: the person's own words ask to have it kept.
+
+    ``ask`` is the newest request, and ``words`` the one whose words these are.
+    """
+    ids = {"v": VERSION, "epoch": epoch, "ask": ask, "from": words, "id": permit}
+    return {**ids, "effect": "keep", "text": text}
+
+
+def keep_message(epoch: int, words: int, line: str, text: str, permit: str | None) -> dict[str, Any]:
+    """``maximus.keep``: a line for the lasting memory. Without a ``permit``, the device asks the person."""
+    message = {"v": VERSION, "epoch": epoch, "from": words, "id": line, "text": text}
+    return message if permit is None else {**message, "permit": permit}
+
+
+def keep_undo_message(epoch: int, words: int, line: str) -> dict[str, Any]:
+    """``maximus.keep`` that takes a line back, or the question about it."""
+    return {"v": VERSION, "epoch": epoch, "from": words, "id": line, "undo": True}
 
 
 # ---- device to server ------------------------------------------------------------------------
@@ -361,7 +431,19 @@ def parse_result(value: Any) -> Result:
     frame = None if body.get("frame") is None else _whole(body, "frame")
     reason = body.get("reason")  # only a help, so an odd one is no reason to refuse the result
     known = reason if isinstance(reason, str) and len(reason) <= MAX_ID_CHARS else None
-    return Result(epoch, _name(body, "id"), _one_of(body, "status", STATUSES), frame, known)
+    target = _real_control(body.get("target"))
+    status, no_field = _one_of(body, "status", STATUSES), body.get("no_field") is True
+    return Result(epoch, _name(body, "id"), status, frame, known, target, no_field)
+
+
+def _real_control(value: Any) -> Target | None:
+    """The control that the device found instead. Only a help too, so an odd one is left out."""
+    if not isinstance(value, Mapping):
+        return None
+    label, role = value.get("label"), value.get("role")
+    if not isinstance(label, str) or not isinstance(role, str):
+        return None
+    return Target(label, role) if len(label) <= MAX_REAL_NAME and len(role) <= MAX_ID_CHARS else None
 
 
 def parse_control(value: Any) -> Control:
@@ -386,7 +468,22 @@ def parse_typed(value: Any) -> Typed:
 def parse_instructions(value: Any) -> Instructions:
     """``maximus.instructions``."""
     body, epoch = _envelope(value)
-    return Instructions(epoch, _text(body, MAX_INSTRUCTIONS_CHARS))
+    facts = None if body.get("facts") is None else tuple(map(_fact, _list(body, "facts", MAX_FACTS)))
+    return Instructions(epoch, _text(body, MAX_INSTRUCTIONS_CHARS), facts)
+
+
+def _fact(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > MAX_FACT_CHARS:
+        raise BadMessage("one of facts is not a short text")
+    return value.strip()
+
+
+def parse_kept(value: Any) -> Kept:
+    """``maximus.kept``."""
+    body, epoch = _envelope(value)
+    reason = body.get("reason")
+    known = reason if isinstance(reason, str) and len(reason) <= MAX_ID_CHARS else ""
+    return Kept(epoch, _name(body, "id"), _one_of(body, "status", KEPT), known)
 
 
 def parse_pointer(value: Any) -> Pointer:
@@ -445,7 +542,9 @@ def parse_words(value: Any) -> WordUpdate:
             raise BadMessage("words holds something else")
         at = None if item.get("at") is None else _whole(item, "at")
         words.append(Word(_name(item, "w"), at))
-    return WordUpdate(_name(body, "utterance"), _text(body), body.get("final") is True, tuple(words), epoch)
+    final = body.get("final") is True
+    cut = final and body.get("cut") is True
+    return WordUpdate(_name(body, "utterance"), _text(body), final, tuple(words), epoch, cut)
 
 
 def parse_hello(value: Any) -> Hello:

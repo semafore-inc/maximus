@@ -25,6 +25,7 @@ from .openrouter import (
     FAILED_USD,
     FREE,
     Fault,
+    NoCredit,
     Offer,
     Reads,
     Rules,
@@ -42,6 +43,8 @@ log = logging.getLogger("maximus.hosted")
 
 _MOST_BYTES = 4_000_000  #: Of one line, or of an answer without lines.
 _HOUR = 3600.0
+#: How an answer can end. The log names nothing else that the service writes.
+REASONS = frozenset({"stop", "length", "error", "content_filter", "tool_calls"})
 NEEDS_LIMIT = (
     "The key for the model service needs a credit limit that never resets, so I do not ask it. "
     "Please set one there and try again."
@@ -148,8 +151,11 @@ class Service:
         """Whether the key and the model are good. Asks no question and costs nothing."""
         try:
             await self.offers()
-        except NeedsLimit as error:  # the server starts all the same, so that the person can be told
-            log.error("%s. Nothing is asked until it has one", error)
+        except (
+            NeedsLimit,
+            NoCredit,
+        ) as error:  # the server starts all the same, so that the person can be told
+            log.error("%s. %s", error, error.tell)
             return
         if not self._limited:
             log.warning(
@@ -515,6 +521,7 @@ class _Question:
         if (end.prompt_tokens or 0) > self._most_read:
             self._service.learn(self._size, end.prompt_tokens or 0)
         if self._empty:  # some providers do that with 200, or put all of it into the thoughts
+            self._tell_empty(reason, usage)
             self._failed = reason in ("stop", "error")  # with ``length``, it has used all its room
             raise Fault("the model service sent an empty answer")
         return end
@@ -546,6 +553,18 @@ class _Question:
             self._began = self._began or time.monotonic()
             self._empty = self._empty and not text.strip()
             self._found.put_nowait(text)
+
+    @staticmethod
+    def _tell_empty(reason: str | None, usage: Mapping[str, Any]) -> None:
+        """Why there may have been no text: how it ended, and how much was thinking. Only known words."""
+        known = reason if reason in REASONS else "none" if reason is None else "other"
+        more = usage.get("completion_tokens_details")
+        thinking = _tokens(more.get("reasoning_tokens")) if isinstance(more, dict) else None
+        written = _tokens(usage.get("completion_tokens"))
+        log.warning(
+            "an answer without text: finish reason %s, %s tokens written, %s of them thinking",
+            known, written, thinking,
+        )  # fmt: skip
 
     def _tell(self, end: End) -> None:
         """How fast it was and what it did cost, without a word of it."""

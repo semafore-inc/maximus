@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::action::{Action, Kind};
-use crate::observed::Observed;
+use crate::card::Card;
+use crate::observed::{MAX_CONTEXT_CHARS, Observed, running_words};
 use crate::text::{shortened, visible};
 
 /// A question that is on the screen now.
@@ -16,17 +17,29 @@ pub(crate) struct Approval {
     pub shown: String,
 }
 
-/// Object keys are sorted, so the same content always gives the same digest.
+/// Covers the controls and what the card is about. Object keys are sorted, so the same content always gives the same digest.
 pub(crate) fn digest(action: &Action, seen: &Observed) -> String {
-    hashed(&json!({"purpose": "maximus.approval.v1", "action": action.to_json(), "seen": seen.to_json()}))
+    hashed(&json!({
+        "purpose": "maximus.approval.v2", "action": action.to_json(), "controls": seen.controls(),
+        "about": Card::new(action, seen, false).about,
+    }))
+}
+
+/// For a line of the lasting memory.
+pub(crate) fn digest_of_a_line(line: &str) -> String {
+    hashed(&json!({"purpose": "maximus.keep.v1", "line": line}))
 }
 
 fn hashed(content: &Value) -> String {
     Sha256::digest(content.to_string().as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Stands for all that the person would see, without the warning that it may repeat something.
+/// Stands for what the person would say no to, without the warning that it may repeat something.
 pub(crate) fn shown(action: &Action, seen: &Observed) -> String {
+    let card = Card::new(action, seen, false);
+    if card.is_certain {
+        return hashed(&json!(["card", card.about]));
+    }
     hashed(&json!([summary(action, seen), details(action, seen, false)]))
 }
 
@@ -55,7 +68,7 @@ fn real_name<'a>(asked_for: &'a str, seen: &'a Observed) -> &'a str {
     if seen.at.app.trim().is_empty() { asked_for } else { &seen.at.app }
 }
 
-fn summary(action: &Action, seen: &Observed) -> String {
+pub(crate) fn summary(action: &Action, seen: &Observed) -> String {
     let place = &seen.at;
     let control = named(&place.label);
     let what = match &action.kind {
@@ -91,6 +104,7 @@ fn details(action: &Action, seen: &Observed, may_repeat: bool) -> Vec<Value> {
         rows.push(row("Identifier", place.bundle.as_deref().unwrap_or("It has none")));
     } else {
         rows.extend([row("App", &place.app), row("Control", &place.label)]);
+        rows.extend(place.names.iter().map(|name| row("Also called", name)));
     }
     if let Some(window) = &seen.window {
         rows.push(row("Window", window));
@@ -100,13 +114,36 @@ fn details(action: &Action, seen: &Observed, may_repeat: bool) -> Vec<Value> {
     }
     if let Some(to) = &seen.to {
         rows.push(row("Drop on", &format!("{} ({})", to.label, to.app)));
+        rows.extend(to.names.iter().map(|name| row("Drop on, also called", name)));
     }
     if let Some(value) = seen.value.as_ref().filter(|v| !v.is_empty()) {
         rows.push(row("Contains", value));
     }
     match seen.context.as_deref() {
         None | Some([]) => rows.push(row("Not read", "What this would affect could not be read. Look at it first.")),
+        Some(context) if seen.too_much_context => {
+            rows.push(row("Not read", "Not all of this window is listed here. Look at it first."));
+            rows.extend(fitted(context, seen.value.as_deref()).iter().map(|(name, value)| row(name, value)));
+        }
+        Some(_) if seen.incomplete => {
+            rows.push(row("Not read", "Not all of this window could be read. Look at it first."));
+            rows.extend(seen.context.iter().flatten().map(|(name, value)| row(name, value)));
+        }
         Some(context) => rows.extend(context.iter().map(|(name, value)| row(name, value))),
+    }
+    rows
+}
+
+/// The fields, which are few enough for a question, and as many of the other words as there is room for.
+fn fitted(context: &[(String, String)], value: Option<&str>) -> Vec<(String, String)> {
+    let words = running_words(context);
+    let is_field = |at: usize| Some(at) != words;
+    let fields = context.iter().enumerate().filter(|(at, _)| is_field(*at)).map(|(_, row)| row.clone());
+    let mut rows: Vec<_> = fields.collect();
+    let used = rows.iter().map(|(name, value)| name.chars().count().saturating_add(value.chars().count()));
+    let used = used.fold(value.map_or(0, |value| value.chars().count()), usize::saturating_add);
+    if let Some((name, value)) = words.and_then(|at| context.get(at)) {
+        rows.push((name.clone(), shortened(value, MAX_CONTEXT_CHARS.saturating_sub(used))));
     }
     rows
 }
@@ -121,10 +158,14 @@ impl Approval {
         }
     }
 
-    pub(crate) fn show(&self, action: &Action, seen: &Observed, may_repeat: bool) -> Value {
-        json!({
+    pub(crate) fn show(&self, action: &Action, seen: &Observed, may_repeat: bool, why: Option<&str>) -> Value {
+        let mut effect = json!({
             "effect": "approval_show", "approval": self.name, "digest": self.digest, "summary": self.summary,
-            "details": details(action, seen, may_repeat),
-        })
+            "details": details(action, seen, may_repeat), "card": Card::new(action, seen, may_repeat).to_json(),
+        });
+        if let (Some(why), Some(fields)) = (why, effect.as_object_mut()) {
+            fields.insert("not_as_requested".to_owned(), json!(why));
+        }
+        effect
     }
 }
