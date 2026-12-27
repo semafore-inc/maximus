@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from maximus_server.testing.virtual import run_virtual
@@ -17,19 +17,20 @@ from maximus_server.testing.virtual import run_virtual
 from .conditions import CONDITIONS
 from .play import Try, play
 from .requests import REQUESTS, STOPPED
-from .results import compared, ranges, table
+from .results import compared, ranges, sooner, table
 
-FORMAT = 1
+FORMAT = 2
 TRIES = 30  #: Of each request.
 #: Only one request is stopped, so it is made more often. Below 72 times, the slow end is not known at all.
 STOPS = 3
 
 
-def run(names: Sequence[str], tries: int) -> dict[str, list[Try]]:
+def run(names: Sequence[str], tries: int, voice_hold: float = 0.0) -> dict[str, list[Try]]:
     """Every request ``tries`` times under each of these conditions."""
+    held = {name: replace(CONDITIONS[name], voice_hold=voice_hold) for name in names}
     return {
         name: [
-            run_virtual(play(request, CONDITIONS[name], seed, name))
+            run_virtual(play(request, held[name], seed, name))
             for request in (*REQUESTS, STOPPED)
             for seed in range(tries * STOPS if request is STOPPED else tries)
         ]
@@ -60,12 +61,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--tries", type=int, default=TRIES, help="how often each request is made")
     parser.add_argument("--out", type=Path, help="keep every try in this file")
     parser.add_argument("--against", type=Path, help="compare with the tries in this file")
+    parser.add_argument(
+        "--voice-hold", type=float, default=0.0, metavar="S",
+        help="the made-up device holds a step for so many seconds after a new voice began",
+    )  # fmt: skip
     args = parser.parse_args(argv)
     before = _kept(args.against) if args.against else None
-    groups = run(args.only or list(CONDITIONS), max(1, args.tries))
+    groups = run(args.only or list(CONDITIONS), max(1, args.tries), max(0.0, args.voice_hold))
     print(f"{table(groups)}\n\n{ranges(groups)}")
     if before is not None:
-        print(f"\n{compared(before, groups)}")
+        print(f"\n{compared(before, groups)}\n\n{sooner(before, groups)}")
     if args.out is not None:
         _keep(args.out, groups)
 

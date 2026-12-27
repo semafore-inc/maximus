@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import random
+import statistics
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -125,6 +127,7 @@ _COUNTS = {
     "unwanted": "Unwanted steps",
     "early": "Done, then taken back",
     "late": "Done though taken back",
+    "after_stop": "After “stop”",
     "finished": "Finished as asked",
 }
 
@@ -152,11 +155,11 @@ def _ms(value: float | None) -> str:
 
 def _counts(found: Mapping[str, Found]) -> str:
     head = (
-        "| Count | Finished as asked | Unwanted steps | Done though taken back | After “stop” "
-        "| Questions a step | Without a step | Cut short | Checks |\n|---|" + "---:|" * 8
+        "| Count | Finished as asked | Unwanted steps | Done, then taken back | Done though taken back "
+        "| After “stop” | Questions a step | Without a step | Cut short | Checks |\n|---|" + "---:|" * 9
     )
     lines = [
-        f"| {name} | {one.finished} of {one.tries}{_sure(one)} | {one.unwanted} | {one.late} "
+        f"| {name} | {one.finished} of {one.tries}{_sure(one)} | {one.unwanted} | {one.early} | {one.late} "
         f"| {one.after_stop} | {one.questions / max(1, one.steps):.2f} | {one.empty} | {one.dropped} "
         f"| {one.checks} |"
         for name, one in found.items()
@@ -198,3 +201,39 @@ def compared(before: Mapping[str, Sequence[Try]], after: Mapping[str, Sequence[T
         counts = [f"{getattr(old, key)} → {getattr(new, key)}" for key in _COUNTS]
         lines.append(f"| {name} | " + " | ".join([*times, *counts]) + " |")
     return "\n".join(lines)
+
+
+#: The times that every try has once, so that two servers can be compared try by try.
+_PAIRED = (_TIMES["first"], _TIMES["total"])
+_AGAIN = 2000  #: How often the pairs are drawn again to find the range.
+
+
+def sooner(before: Mapping[str, Sequence[Try]], after: Mapping[str, Sequence[Try]]) -> str:
+    """How many ms sooner the same try went on average, and how sure that is (95 % range).
+
+    Both servers met the same speech and the same programs in a pair. The range is about these draws alone.
+    Other requests, another model or a real computer can give something else. A server that ends too early
+    gains nothing here: the time until the end counts only if both finished as asked.
+    """
+    lines = ["| ms sooner, mean (95 % range), pairs | " + " | ".join(_PAIRED) + " |"]
+    lines.append("|---|" + "---:|" * len(_PAIRED))
+    for name in [name for name in after if name in before]:
+        old = {(t.request, t.seed): t for t in before[name] if t.request != "stopped"}
+        pairs = [(old[key], t) for t in after[name] if (key := (t.request, t.seed)) in old]
+        ended = [(a, b) for a, b in pairs if a.finished and b.finished]
+        cells = [
+            _gain([(a.first_ms, b.first_ms) for a, b in pairs]),
+            _gain([(a.total_ms, b.total_ms) for a, b in ended]),
+        ]
+        lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def _gain(pairs: Sequence[tuple[float | None, float | None]]) -> str:
+    gains = [a - b for a, b in pairs if a is not None and b is not None]
+    if not gains:
+        return "–"
+    rng = random.Random(1)
+    means = sorted(statistics.fmean(rng.choices(gains, k=len(gains))) for _ in range(_AGAIN))
+    low, high = means[round(_AGAIN * 0.025)], means[round(_AGAIN * 0.975) - 1]
+    return f"{statistics.fmean(gains):.0f} ({low:.0f} to {high:.0f}), {len(gains)}"

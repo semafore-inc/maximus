@@ -12,7 +12,7 @@ from maximus_server.lines import parse_line
 from maximus_server.seeing import Area, Frame
 from maximus_server.session import LiveSession
 
-from .conditions import Conditions, Draws
+from .conditions import Conditions, Draws, Spread
 from .requests import Request, Step
 
 CLOCK = (960, 0, 30, 10)  #: Where a clock stands in the menu bar.
@@ -57,6 +57,11 @@ class Computer:
     _queue: tuple[dict[str, Any], ...] = ()
     _rev: int = 0
     _busy: bool = False
+    _came: dict[str, float] = field(default_factory=dict)  #: When each step came.
+    _voice: tuple[int, float] = (0, float("-inf"))  #: The number of the newest words, and when they began.
+    _until: float = 0.0  #: The first step waits until then, because its sentence may go on.
+    _timer: asyncio.TimerHandle | None = None  #: When to look at the first step again.
+    _doing: asyncio.TimerHandle | None = None  #: The end of what the device does with the first step now.
     _due: asyncio.TimerHandle | None = None
     _sent: float = float("-inf")
     _up: float = 0.0  #: Nothing overtakes on the way to the server, and nothing on the way back.
@@ -93,12 +98,16 @@ class Computer:
                 self._drop()
         elif topic == m.ACTION and data["kind"] in m.INPUT_KINDS:
             self._queue = (*self._queue, data)
+            self._came[data["id"]] = _now()
             self._next()
         self.news.set()
 
     def _drop(self) -> None:
         self.dropped_at.append(asyncio.get_running_loop().time())
-        waiting, self._queue = self._queue, ()
+        waiting, self._queue, self._until = self._queue, (), 0.0
+        if self._doing is not None:
+            self._doing.cancel()
+        self._doing, self._busy = None, False
         for data in waiting:
             self._answer(data, "cancelled")
 
@@ -109,26 +118,58 @@ class Computer:
     # ---- the steps -----------------------------------------------------------------------------
 
     def _next(self) -> None:
+        """Reads the control of the first step, once nothing holds that (the core's ``check_first``)."""
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
         if self._busy or not self._queue:
             return
+        loop, data = asyncio.get_running_loop(), self._queue[0]
+        until = max(self._until, self._voice_holds(data))
+        if until > loop.time():
+            self._timer = loop.call_at(until, self._next)
+            return
         self._busy = True
-        data, times = self._queue[0], self.conditions
-        known = next((s for s in self._all() if _is(data, s.line)), None)
-        hold = times.hold if self.speaking and known is not None and known.held else 0.0
-        travel = times.travel if data.get("x") is not None else 0.0
-        wait = hold + travel + self.draws.time("act", times.act)
-        asyncio.get_running_loop().call_later(wait, self._do, data)
+        self._doing = loop.call_later(self._time("act", data, self.conditions.act), self._decide, data)
+
+    def _decide(self, data: dict[str, Any]) -> None:
+        """The control is known. What holds the step now has it read again (the core's ``decide``)."""
+        self._busy, now = False, _now()
+        if self._voice_holds(data) <= now:
+            known = next((s for s in self._all() if _is(data, s.line)), None)
+            is_clear = data.get("clause_clear", False) and not (known is not None and known.held)
+            until = self._came[data["id"]] + self.conditions.hold
+            if is_clear or not (data["from_partial"] or self.speaking) or until <= now:
+                self._busy = True
+                travel = self.conditions.travel if data.get("x") is not None else 0.0
+                self._doing = asyncio.get_running_loop().call_later(travel, self._do, data)
+                return
+            self._until = until
+        self._next()
+
+    def _voice_holds(self, data: dict[str, Any]) -> float:
+        """Until when it waits because of a newer voice. A step for those words shows that they were heard."""
+        words, began = self._voice
+        is_older = all(one["ask"] < words for one in (data, *self._queue))
+        return began + self.conditions.voice_hold if self.conditions.voice_hold and is_older else 0.0
+
+    def hears_voice(self, number: int) -> None:
+        """The person begins to say something new."""
+        self.speaking, self._voice = True, (number, _now())
 
     def _all(self) -> tuple[Step, ...]:
         wrong = (self.request.wrong,) if self.request.wrong is not None else ()
         return (*self.request.steps, *wrong)
 
     def _do(self, data: dict[str, Any]) -> None:
-        self._busy = False
-        if data in self._queue:
-            self._queue = tuple(one for one in self._queue if one is not data)
-            self._act(data)
+        self._busy, self._until = False, 0.0
+        self._queue = self._queue[1:]
+        self._act(data)
         self._next()
+
+    def _time(self, kind: str, data: dict[str, Any], spread: Spread) -> float:
+        """The same step takes as long in every run, however many others a server sends."""
+        return self.draws.time(f"{kind} {data['kind']} {data.get('x')} {data.get('y')}", spread)
 
     def _act(self, data: dict[str, Any]) -> None:
         now, steps, wrong = asyncio.get_running_loop().time(), self.request.steps, self.request.wrong
@@ -143,19 +184,19 @@ class Computer:
             self.unwanted += 1
         self.after[m.Ids.short(data["id"])] = self.right
         self._answer(data, "done")
-        self._show_effect((data.get("x") or 500, data.get("y") or 500))
+        self._show_effect(data)
         self.news.set()
 
     # ---- the screen ----------------------------------------------------------------------------
 
-    def _show_effect(self, at: tuple[int, int]) -> None:
+    def _show_effect(self, data: dict[str, Any]) -> None:
         loop, times = asyncio.get_running_loop(), self.conditions
-        place = (max(0, at[0] - 60), max(0, at[1] - 20), 300, 200)
-        others, after = self.early + self.late + self.unwanted, self.draws.time("effect", times.effect)
+        place = (max(0, (data.get("x") or 500) - 60), max(0, (data.get("y") or 500) - 20), 300, 200)
+        others, after = self.early + self.late + self.unwanted, self._time("effect", data, times.effect)
         whole = Look(self.right, True, others)
         if times.settle is not None:
             loop.call_later(after, self._change, Look(self.right, False, others), place)
-            after += self.draws.time("settle", times.settle)
+            after += self._time("settle", data, times.settle)
         loop.call_later(after, self._change, whole, place)
 
     def _change(self, look: Look, place: tuple[int, int, int, int]) -> None:
@@ -192,6 +233,11 @@ class Computer:
         data = repr(self._look).encode()
         frame = Frame(number, int(now * 1000), 1, "image/png", data, self._changes)
         self.tell(lambda session: session.picture(frame))
+
+
+def _now() -> float:
+    """The time of the made-up clock."""
+    return asyncio.get_running_loop().time()
 
 
 def _is(data: dict[str, Any], line: str) -> bool:

@@ -55,7 +55,7 @@ class Try:
         """Whether all of it was done, nothing else, and the server said so. Or, if stopped, not all of it."""
         if self.said_stop:
             return self.stop_ms is not None and not self.unwanted and self.right < self.needed
-        return self.right == self.needed and not self.unwanted and self.ended == "done"
+        return self.right == self.needed and not (self.unwanted or self.late) and self.ended == "done"
 
 
 async def play(request: Request, conditions: Conditions, seed: int, name: str = "") -> Try:
@@ -121,7 +121,7 @@ def _speak(
 
 
 def _begins(computer: Computer, number: int) -> None:
-    computer.speaking = True
+    computer.hears_voice(number)
     computer.tell(lambda session: session.control(m.Control(session.epoch, "asked", number, "speech")))
 
 

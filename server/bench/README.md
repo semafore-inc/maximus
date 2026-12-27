@@ -201,24 +201,44 @@ all of it takes about ten seconds, costs nothing, and gives the same numbers eve
 | “Stop” to stopped | the end of the word “stop” | the device drops the steps that are left |
 
 All of these are on one clock, the one of the simulated computer, so nothing has to be aligned. Next to them stand the tries
-that went as asked, the steps that nobody wanted, the steps after “stop”, and the questions for each step. The last table
-says how sure each time is. The slow end (p95) cannot be bounded at all with fewer than 72 times, and 200 bound it only
+that went as asked, the steps that nobody wanted, and the questions for each step. Three counts show what a person may dislike
+most:
+
+- **Done, then taken back**: the first request was carried out before the person changed their mind.
+- **Done though taken back**: it ran after they had said the word that takes it back. Such a try does not count as finished.
+- **After “stop”**: steps that ran after the end of the word “stop”.
+
+The last two happen because a word reaches the server only some time after it was said. The made-up device can hold a step from
+the first sound of a new voice: `--voice-hold 1` does that for a second. A correction inside one sentence has no new voice, so
+this does not help there.
+
+The last table says how sure each time is. The slow end (p95) cannot be bounded at all with fewer than 72 times, and 200 bound it only
 roughly. The middle needs far fewer.
 
-To compare two servers, keep the tries of the first one. The second one then meets the same speech, programs and connection:
+To compare two servers, keep the tries of the first one. The second one then meets the same speech and programs:
 
 ```bash
 .venv/bin/python -m bench.moments --out before.json
 .venv/bin/python -m bench.moments --against before.json
 ```
 
-A step that goes out sooner also runs more often before the person takes it back ("the downloads … sorry, the documents").
-The comparison counts those as well. How often that happens for real depends on how people pause, and that is made up here.
+The comparison shows the counts as well, because a step that goes out sooner also runs more often before the person takes it
+back ("the downloads … sorry, the documents"). How often that happens for real depends on how people pause, and that is made up
+here. Below that it compares try by try: how much sooner the same try went on average, with a 95 % range and the number of
+pairs. The time until the end counts only if both servers finished as asked. The range is about the random draws alone, over
+eight chosen requests. Other requests can give something else.
 
 **What it cannot say.** The times of the recogniser and of a hosted model were measured, and those of the programs are
 assumed; [`conditions.py`](moments/conditions.py) says which is which. So it compares servers and conditions, and is no
 promise for a real computer. A real model is also wrong at times, and a real screen turns steps down because their place has
-changed. Neither happens here. How soon a word shows is an input here, not a result. With a recogniser that runs already, this
+changed. Neither happens here. Some more things are simpler than in life:
+
+- The whole answer of the model arrives at once. A real one writes the first step sooner than the last.
+- The times of two questions do not depend on each other, and taking a question back costs nothing.
+- A wrong click does no harm to the made-up screen, and the way back from it costs no step.
+- The device never asks the person for a yes. Its safety rules are tested elsewhere.
+
+How soon a word shows is an input here, not a result. With a recogniser that runs already, this
 measures it, from the first sound to the first text and from the last sound to the final text:
 
 ```bash
