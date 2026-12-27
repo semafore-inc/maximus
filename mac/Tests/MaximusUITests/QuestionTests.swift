@@ -53,23 +53,27 @@ import Testing
         bar.settle()
         let screen = try #require(NSScreen.screens.first).frame, leave = try #require(desk.model.session.onField)
         func type(at place: NSRect) { leave(BarSpot.turned(place.insetBy(dx: 40, dy: 10), under: screen)) }
-        func corner() -> NSPoint { NSPoint(x: bar.panel.frame.minX, y: bar.panel.frame.maxY) }
-        let home = corner()
-        type(at: bar.panel.frame)
-        let away = corner()
-        #expect(away != home)
+        // At the top of the screen the bar grows downwards. On a small screen it can only leave the field for the bottom, and grows upwards there.
+        func hasStayed(at place: NSRect) -> Bool {
+            let now = bar.panel.frame
+            return now.minX == place.minX && (now.maxY == place.maxY || now.minY == place.minY)
+        }
+        let home = bar.panel.frame
+        type(at: home)
+        let away = bar.panel.frame
+        #expect(!hasStayed(at: home))
         desk.ask("d1")
         #expect(desk.model.session.approval != nil)
-        type(at: bar.panel.frame)
-        #expect(corner() == away, "the field is looked at again")
-        bar.panel.setContentSize(NSSize(width: bar.panel.frame.width, height: bar.panel.frame.height + 200))
-        #expect(corner() == away, "the card makes the bar larger")
+        type(at: away)
+        #expect(hasStayed(at: away), "the field is looked at again")
+        bar.panel.setContentSize(NSSize(width: away.width, height: away.height + 200))
+        #expect(hasStayed(at: away), "the card makes the bar larger")
         desk.core.next = [["effect": "approval_hide", "approval": "d1"]]
         desk.link.onEvent?(.say([:]))
         desk.clock.advance(by: 10)
         #expect(desk.model.session.approval == nil)
         bar.settle()
-        #expect(corner() != away, "now it may leave the field")
+        #expect(!hasStayed(at: away), "now it may leave the field")
     }
 
     @Test func theCardSaysWhatTheCoreSays() throws {
