@@ -5,30 +5,18 @@ import SwiftUI
 extension SetupStep {
     var name: String {
         switch self {
-        case .welcome: "Welcome"
-        case .screen: "Seeing"
-        case .accessibility: "Clicking"
-        case .microphone: "Listening"
-        case .data: "What is sent"
-        case .stop: "Stopping"
-        case .server: "Where it runs"
-        case .hiddenApps: "Hidden apps"
-        case .view: "When it looks"
-        case .firstTask: "First request"
+        case .connect: "Connect"
+        case .screen: "Screen"
+        case .accessibility: "Control"
+        case .microphone: "Voice"
         }
     }
     var title: String {
         switch self {
-        case .welcome: "Welcome to Maximus"
+        case .connect: "Connect Maximus"
         case .screen: "Let Maximus see your screen"
         case .accessibility: "Let Maximus click and type"
         case .microphone: "Talk to it, if you like"
-        case .data: "What is sent, and when"
-        case .stop: "How to stop it"
-        case .server: "Where should Maximus run?"
-        case .hiddenApps: "Which apps should it never see?"
-        case .view: "When may Maximus see your screen?"
-        case .firstTask: "Your first request"
         }
     }
 }
@@ -49,7 +37,7 @@ struct SetupView: View {
                 // Larger text makes a page longer than the window. It scrolls then, and nothing is cut off.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        Text(model.step.title).words(23, .bold).accessibilityAddTraits(.isHeader).accessibilityFocused($onTitle)
+                        Text(model.isQuestion ? "When may Maximus see your screen?" : model.step.title).words(23, .bold).accessibilityAddTraits(.isHeader).accessibilityFocused($onTitle)
                         SetupPage(model: model)
                     }
                     .padding(26).frame(maxWidth: .infinity, alignment: .topLeading)
@@ -99,17 +87,17 @@ struct SetupView: View {
 
     private func icon(_ item: SetupStep) -> String {
         if let permission = item.permission { return model.states[permission] == .allowed ? "checkmark.circle.fill" : "circle" }
-        guard let here = SetupStep.allCases.firstIndex(of: model.step), let there = SetupStep.allCases.firstIndex(of: item) else { return "circle" }
-        return there < here ? "checkmark.circle" : "circle"
+        return model.host.settings.destination == .notChosen ? "circle" : "checkmark.circle.fill"
     }
 
     private func status(_ item: SetupStep) -> String {
-        item.permission.map { model.states[$0] == .allowed ? ", allowed" : ", not allowed" } ?? ""
+        item.permission.map { model.states[$0] == .allowed ? ", allowed" : ", not allowed" }
+            ?? (model.host.settings.destination == .notChosen ? ", no server chosen" : ", server chosen")
     }
 
     private var buttons: some View {
         HStack(spacing: 10) {
-            if model.step != .welcome, !model.isQuestion {
+            if model.step != .connect, !model.isQuestion {
                 SetupButton("Back") { model.goBack() }.keyboardShortcut("[", modifiers: .command)
             }
             Spacer()
@@ -119,9 +107,9 @@ struct SetupView: View {
     }
 
     private var nextWords: String {
-        if model.step == .firstTask { return "Finish" }
         if model.isQuestion { return "Save" }
+        let last = model.step == SetupStep.allCases.last
         guard let permission = model.step.permission else { return "Continue" }
-        return model.states[permission] == .allowed ? "Continue" : "Continue without it"
+        return (last ? "Finish" : "Continue") + (model.states[permission] == .allowed ? "" : " without it")
     }
 }
