@@ -272,14 +272,15 @@ import Testing
 
     @Test func aNewQuestionMaySayItAgainAndWorkOnlyAfterAMinute() {
         var unheard = Unheard()
-        #expect(unheard.isNews(card: "a", nowMs: 0))
-        #expect(!unheard.isNews(card: "a", nowMs: 100_000))
-        #expect(unheard.isNews(card: "b", nowMs: 100_001))
-        #expect(!unheard.isNews(card: nil, nowMs: 160_000))
-        #expect(unheard.isNews(card: nil, nowMs: 160_001))
-        #expect(!unheard.isNews(card: nil, nowMs: 300_000))
+        func isNews(_ card: String?, _ ms: UInt64) -> Bool { unheard.isNews(card: card, nowMs: ms) }
+        #expect(isNews("a", 0))
+        #expect(!isNews("a", 100_000))
+        #expect(isNews("b", 100_001))
+        #expect(!isNews(nil, 160_000))
+        #expect(isNews(nil, 160_001))
+        #expect(!isNews(nil, 300_000), "the work is still the same")
         unheard.workIsOver()
-        #expect(!unheard.isNews(card: nil, nowMs: 220_000))
-        #expect(unheard.isNews(card: nil, nowMs: 220_001))
+        #expect(!isNews(nil, 220_000))
+        #expect(isNews(nil, 220_001))
     }
 }
