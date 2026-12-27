@@ -16,8 +16,8 @@ from maximus_server.rules import needs_finished_speech
 from maximus_server.runtime import Options
 from maximus_server.testing.virtual import run_virtual
 
-BAR = 'click 500 300 button "Bar"\n'
-BLUE = 'click 100 300 button "Blue"\n'
+BAR = 'click 500 300 tab "Bar"\n'
+BLUE = 'click 100 300 tab "Blue"\n'
 SEND = 'click 5 5 button "Send"\n'
 
 
@@ -438,7 +438,7 @@ def test_only_another_number_is_a_change(before, after, relation):
 
 
 @pytest.mark.parametrize("line", ["key enter", "key space", "key shift+enter", 'type field "To" "yes\\n"'])
-def test_what_could_send_something_waits_for_the_end_of_the_sentence(line):
+def test_what_could_send_something_needs_finished_speech(line):
     assert needs_finished_speech(parse_line(line).action)
 
 
@@ -701,7 +701,7 @@ def test_no_step_is_repeated_on_a_screen_that_stands_still():
         assert len(s.actions) == 1
         await asyncio.sleep(2)
 
-    s = play(scene, ['click 5 5 button "Next"\n'] * 3, obey=False, seconds=1)
+    s = play(scene, ['click 5 5 tab "Next"\n'] * 3, obey=False, seconds=1)
     assert s.labels == ["Next"]
 
 

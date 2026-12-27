@@ -18,8 +18,8 @@ from maximus_server.runtime import Options
 from maximus_server.testing.speech import speak
 
 NEEDS = ("text.control", "app.events", "video.input")
-BAR = 'click 500 300 button "Bar"\n'
-PIE = 'click 700 300 button "Pie"\n'
+BAR = 'click 500 300 tab "Bar"\n'
+PIE = 'click 700 300 tab "Pie"\n'
 YES = "yes a1\nyes a2\nyes a3\nyes goal"
 
 
@@ -223,7 +223,7 @@ def count_on(camera, last):
 
 
 def test_a_lost_connection_is_continued_without_repeating_anything():
-    server, model = serve(['click 5 5 button "Add row"\n', 'click 5 5 button "Add row"\ndone', "done"],
+    server, model = serve(['click 5 5 tab "Add row"\n', 'click 5 5 tab "Add row"\ndone', "done"],
                           checks=["yes a1"])  # fmt: skip
 
     async def scene(url):

@@ -8,9 +8,10 @@ from itertools import pairwise
 from . import messages as m
 from .changes import has_changed, moved_by_itself
 from .gate import NO_PICTURE
+from .harmless import only_moves_around
 from .moved import has_moved
 from .proof import Prover
-from .rules import may_limit, needs_finished_speech, plain
+from .rules import may_limit
 from .runtime import Publish
 from .seeing import Frame
 from .state import Turn
@@ -47,17 +48,19 @@ class Holder(Prover):
 
     # ---- what is still being said ------------------------------------------------------------
 
-    def _must_hear_all(self, action: m.Action) -> bool:
-        """Whether a step must not start from half a sentence."""
-        return needs_finished_speech(action) or (
-            action.kind == "type" and self._is_being_said(action.text or "")
-        )
+    @property
+    def _from_half(self) -> bool:
+        """Whether the model knows a sentence of this request only in part.
 
-    def _is_being_said(self, text: str) -> bool:
-        """Whether an unfinished sentence ends with this text, so that more of it may follow."""
-        words = plain(text).split()
-        said = (plain(self._transcript.text(name)).split() for name in self._open)
-        return bool(words) and any(one[-len(words) :] == words for one in said)
+        A voice that it has not read yet cannot be the reason for a step, and the device holds the step for a
+        moment then. Words that it said are not for us do not belong to the request any more.
+        """
+        ours = self.task.utterances if self.task is not None else ()
+        return self._speech.cut or any(u in self._open and self._briefing.knows(u) for u in ours)
+
+    def _must_hear_all(self, action: m.Action, frame: Frame) -> bool:
+        """Whether a step has to wait, because the end of its sentence may change what it means."""
+        return self._from_half and not only_moves_around(action, self.frames.names(frame.number))
 
     # ---- a screen that may have changed ---------------------------------------------------------
 

@@ -11,7 +11,7 @@ import maximus_server
 from maximus_server import messages as m
 from maximus_server.joining import REACT_S, Part
 
-CLICK = 'click 5 5 button "General"\nwait'
+CLICK = 'click 5 5 tab "General"\nwait'
 CUT = "open the settings and click general"
 
 
@@ -233,7 +233,7 @@ def test_a_done_that_was_being_checked_waits_too():
         marks.append(len(s.events))
         await break_off(s)
 
-    s = play(scene, ['click 5 5 button "Sort"\ndone "Sorted."'], then='done "Sorted."', seconds=60)
+    s = play(scene, ['click 5 5 tab "Sort"\ndone "Sorted."'], then='done "Sorted."', seconds=60)
     check_only_asks(s, marks[0], 2)
 
 

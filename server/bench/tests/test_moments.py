@@ -114,7 +114,7 @@ def test_a_step_that_ran_though_it_was_taken_back_is_not_finished_as_asked() -> 
 
     It needs an answer at just the wrong moment, and when that is depends on the server.
     """
-    request, times = _one("taken back later"), [0.9 + n / 20 for n in range(20)]
+    request, times = _one("taken back later"), [0.5 + n / 20 for n in range(30)]
     tries = [
         [
             run_virtual(play(request, replace(_exact(CALM), answer=Spread(t, t), voice_hold=hold), seed=0))

@@ -11,7 +11,9 @@ class Step:
 
     line: str
     after: str  #: The last word that is needed to know it. No other word of the request is the same.
-    held: bool = False  #: It changes something, so the app holds it a little while the person speaks.
+    held: bool = (
+        False  #: It changes something. While the person speaks, the app holds what the server still sends.
+    )
     same_look: bool = False  #: It needs no new picture after the step before it.
 
 
@@ -26,6 +28,7 @@ class Request:
     wrong: Step | None = None  #: What was asked for first, and then taken back.
     until: str | None = None  #: The word that takes it back.
     stops_after: int | None = None  #: The person says "stop" once so many steps are done.
+    beside: tuple[str, ...] = ()  #: What somebody else in the room says after that, such as a television.
 
 
 def _button(label: str, after: str, x: int, y: int, *, same_look: bool = False) -> Step:
@@ -53,7 +56,7 @@ REQUESTS = (
     Request(
         "deep in a menu", "many steps", ("save a copy in my projects",),
         (
-            _go("File", "copy", 60, 12, "menu"), _go("Save a copy", "copy", 80, 120, "menu_item"),
+            _go("File", "copy", 60, 12, "menu_bar_item"), _go("Save a copy", "copy", 80, 120, "menu_item"),
             _go("Projects", "projects", 200, 420), _button("Save", "projects", 850, 900),
         ),
     ),
@@ -81,6 +84,17 @@ REQUESTS = (
         "taken back later", "correction", ("open the downloads folder", "sorry I mean the documents"),
         (_go("Documents", "documents", 200, 300),),
         wrong=_go("Downloads", "downloads", 200, 400), until="sorry",
+    ),
+    Request(
+        "beside a television", "second voice", ("make this chart bold and blue then save it",),
+        (
+            _button("Bold", "bold", 300, 200), _button("Blue", "blue", 400, 200),
+            _button("Save", "save", 850, 900), _button("OK", "save", 500, 500),
+        ),
+        beside=(
+            "and in other news the harbour has reopened after a storm that lasted for three days while "
+            "ferries to the islands will not run before tomorrow and travellers are told to wait for more",
+        ),
     ),
 )  # fmt: skip
 
