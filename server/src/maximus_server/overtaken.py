@@ -1,9 +1,10 @@
-"""New words come while the model still works on a question about the older ones."""
+"""Something new comes while the model still works on a question about what was before."""
 
 from __future__ import annotations
 
 import asyncio
 
+from .changes import moved_by_itself
 from .state import Turn
 from .work import Worker
 
@@ -28,6 +29,24 @@ class Overtaken(Worker):
             return
         if self._briefing.has_new_text(self._transcript, self.task.utterances):
             self._ask_anew("silent")
+
+    def _note_effects(self) -> None:
+        """A new picture. If it shows the steps that still ran when the model was asked, it is asked again.
+
+        Its answer could only have been to wait for them. This happens once for the same steps, so neither a
+        clock on the screen nor a slow model can keep it from answering.
+        """
+        super()._note_effects()
+        turn, latest = self._turn, self.frames.latest
+        if turn is None or not (turn.silent and turn.unseen) or turn.unseen & self._unseen():
+            return
+        if turn.reread or self._finishing is not None or self._undecided():
+            return  # what it says still counts: about steps that wait, or because it would not be asked again
+        sent = min((s.frame or 0 for s in self._mine() if s.id in turn.unseen), default=0)
+        if turn.frame and latest and moved_by_itself(turn.frame, latest, len(turn.unseen), since=sent):
+            return  # only a clock or a film. The effect is still to come
+        self._go_on = True  # there may be no new words
+        self._ask_anew("outrun")
 
     def _knows_half_a_sentence(self) -> bool:
         """Whether a sentence is finished now, and the model was asked with only a part of its words.
