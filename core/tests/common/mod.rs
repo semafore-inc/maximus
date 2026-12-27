@@ -162,7 +162,7 @@ pub fn typing() -> App {
 }
 
 /// Steps wait for so long after somebody spoke up.
-pub const VOICE_HOLD_MS: u64 = 1_000;
+pub const VOICE_HOLD_MS: u64 = 1_500;
 
 /// Speech that was not meant for Maximus.
 pub fn noise(app: &mut App) {

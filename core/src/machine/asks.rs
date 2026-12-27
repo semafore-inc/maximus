@@ -4,9 +4,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Whoever speaks up while a step waits may want something else. The first words are at the server after about 0.6 s, and
-/// it takes the step back then. So the step waits for this long from the first sound, and goes on if nothing came.
-const VOICE_HOLD_MS: u64 = 1_000;
+/// Whoever speaks up while a step waits may want something else. The first words are at the server after about 0.6 s, in
+/// noise after more than a second, and it takes the step back then. So the step waits for this long from the first sound,
+/// and goes on if nothing came.
+const VOICE_HOLD_MS: u64 = 1_500;
 
 /// How the person asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

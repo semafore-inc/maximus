@@ -36,9 +36,9 @@ approval goes away, and the core interrupts it with `release_all` if it is under
 
 **A new voice holds an older step.** Somebody who speaks up while a step waits may want something else, and the server hears
 the words later than the device. So a step whose `ask` is older than what the person began to say is not checked, asked about
-or run for a second from the first sound. A higher `rev` in that time takes it back as always. The step goes on at
+or run for 1.5 seconds from the first sound. A higher `rev` in that time takes it back as always. The step goes on at
 once if the server says `ignored` for all the newer words, or sends a step for the newest of them. `working` alone does not
-end the wait, because the server also says that while it thinks. Each new sound starts the second again. Drawings do not
+end the wait, because the server also says that while it thinks. Each new sound starts that time again. Drawings do not
 wait, and neither does a step that the person was already asked about, because the words may be their yes.
 
 Every `maximus.task` and `maximus.action` repeats the newest `ask` it belongs to, even if the person is still speaking.
