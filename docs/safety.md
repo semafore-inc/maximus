@@ -1,6 +1,7 @@
 # Safety and privacy
 
-This is the design that the code must meet. None of it is built yet.
+This is the design that the code must meet. Parts of it are built. [The roadmap](roadmap.md#where-it-stands) says
+what works today.
 
 ## Who decides
 
