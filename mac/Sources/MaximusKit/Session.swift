@@ -788,17 +788,18 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .answer(let approval, let yes):
             clearUnheard()
             answerAloud(approval, yes: yes)
-        case .noWords(let since): sayUnheard(since: since)
+        case .noWords(let since, let wasAnswer): sayUnheard(since: since, wasAnswer: wasAnswer)
         }
     }
 
     /// Only for a question that shows, or while Maximus works. Then the person may have said no or stop, and silence would look like a yes.
     /// Nothing leaves this Mac for it, the question stays, and the work goes on.
-    private func sayUnheard(since: UInt64) {
+    /// - Parameter wasAnswer: it began while a question showed. If that is gone, it was answered in another way.
+    private func sayUnheard(since: UInt64, wasAnswer: Bool) {
         let card = approval.map { asked?.id ?? $0.id }
-        guard card != nil ? isCardSeen : speechGoesOn && bar == .working else { return }
+        guard card != nil ? isCardSeen : !wasAnswer && speechGoesOn && bar == .working else { return }
         // Another line says more, and what this Mac plays is not the person.
-        guard problem == nil, !played.wasAloud(since: since), unheard.isNews(card: card, request: epoch, nowMs: clock.nowMs) else { return }
+        guard problem == nil, !played.wasAloud(since: since), unheard.isNews(card: card, nowMs: clock.nowMs) else { return }
         problem = Unheard.words
         guard card == nil else { return }
         clock.at(clock.nowMs + Unheard.showsForMs) { [weak self] in if self?.approval == nil { self?.clearUnheard() } }
@@ -1326,10 +1327,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func show(_ next: Approval) {
         guard next != approval else { return }
         let isSameStep = lastQuestion?.step == asked?.id && asked != nil
-        if !isSameStep {
-            changesInARow = 0
-            clearUnheard()
-        }
+        if !isSameStep { changesInARow = 0 }
+        // It was about something from before this question.
+        if approval == nil || !isSameStep { clearUnheard() }
         let isSame = isSameStep && lastQuestion.map { next.asksTheSame(as: $0.approval) } == true
         let isLostYes = isSameStep && saidYes == asked?.id
         approvalChanged = isSameStep && (!isSame || isLostYes)
@@ -1386,8 +1386,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         }
         bar = state
         barText = text
-        if !isBusy { clearUnheard() }
         if state == .idle || state == .offline || state == .failed {
+            unheard.workIsOver()
+            clearUnheard()
             cursor = nil
             _ = onAim?([], 1)
         }

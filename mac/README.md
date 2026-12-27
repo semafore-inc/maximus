@@ -287,7 +287,7 @@ What you say leaves this Mac in one of two ways, and Settings says under Privacy
 - **Any voice in the room counts.** Maximus cannot tell yours from that of somebody else who says yes to the card.
 - **If Maximus heard a voice but no word**, it says "I didn't catch that. Say it again, or press a button." The question stays, and nothing leaves this
   Mac for an answer to it. While Maximus works, the same line shows for ten seconds, and the work goes on: to stop it for certain, use Stop or
-  Escape twice. The line comes once for each question, and while Maximus works once for each request and at most once a minute, so a
+  Escape twice. The line comes once for each question, and while Maximus works once until it is done and at most once a minute, so a
   television does not bring it back all the time. It does not come for a knock, for a noise of more than four seconds, or while this Mac plays sound.
 - **"Yes ... but change the time."** If you go on before the step has begun, the yes is taken back, and Maximus asks again. A yes counts after half a
   second of quiet, and the step often begins less than half a second after that. What you say later is a new request, and the step has happened.

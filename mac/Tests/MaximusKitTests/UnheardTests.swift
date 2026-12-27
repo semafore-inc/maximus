@@ -140,14 +140,30 @@ import Testing
         #expect(session.problem == nil)
     }
 
-    /// The person pressed the button while the recogniser was still at it.
+    /// The person pressed the button while the recogniser was still at it, and the work goes on.
     @Test func anAnswerByButtonMeanwhileIsEnough() throws {
-        ask()
+        work()
+        say("send it to Priya")
+        server.task(rev: 2)
+        world.press("tab-Draft")
+        world.set("priya@example.com", for: "to")
+        server.click("a", on: "Send", rev: 2)
+        quiet(ms: 1500)
         sound(0.2, ms: 300)
-        session.answer(try #require(session.approval), yes: false)
+        session.answer(try #require(session.approval), yes: true)
         quiet(ms: 520)
         ear.end("")
         #expect(session.approval == nil && session.problem == nil)
+    }
+
+    @Test func itIsAlsoSaidIfTheQuestionChangedMeanwhile() {
+        ask()
+        sound(0.2, ms: 300)
+        world.set("someone.else@example.com", for: "to")
+        quiet(ms: 1500)
+        #expect(session.approval != nil && session.approvalChanged)
+        ear.end("")
+        #expect(isTold && core.count("approval") == 0)
     }
 
     @Test func theLineGoesWithTheQuestion() throws {
@@ -188,7 +204,21 @@ import Testing
         #expect(session.problem == nil && session.bar == .working)
     }
 
-    @Test func itComesOnceForARequest() {
+    @Test func theNextRequestMaySayItAgain() {
+        work()
+        say()
+        server.task(state: "done")
+        quiet(ms: 70_000)
+        #expect(session.bar != .working && session.problem == nil)
+        session.submit("Please start again")
+        server.task(ask: 2)
+        quiet(ms: 200)
+        #expect(session.bar == .working)
+        say()
+        #expect(isTold)
+    }
+
+    @Test func itComesOnceUntilTheWorkIsDone() {
         work()
         say()
         quiet(ms: 11_000)
@@ -242,13 +272,14 @@ import Testing
 
     @Test func aNewQuestionMaySayItAgainAndWorkOnlyAfterAMinute() {
         var unheard = Unheard()
-        #expect(unheard.isNews(card: "a", request: 1, nowMs: 0))
-        #expect(!unheard.isNews(card: "a", request: 1, nowMs: 100_000))
-        #expect(unheard.isNews(card: "b", request: 1, nowMs: 100_001))
-        #expect(!unheard.isNews(card: nil, request: 1, nowMs: 160_000))
-        #expect(unheard.isNews(card: nil, request: 1, nowMs: 160_001))
-        #expect(!unheard.isNews(card: nil, request: 1, nowMs: 300_000))
-        #expect(!unheard.isNews(card: nil, request: 2, nowMs: 220_000))
-        #expect(unheard.isNews(card: nil, request: 2, nowMs: 220_001))
+        #expect(unheard.isNews(card: "a", nowMs: 0))
+        #expect(!unheard.isNews(card: "a", nowMs: 100_000))
+        #expect(unheard.isNews(card: "b", nowMs: 100_001))
+        #expect(!unheard.isNews(card: nil, nowMs: 160_000))
+        #expect(unheard.isNews(card: nil, nowMs: 160_001))
+        #expect(!unheard.isNews(card: nil, nowMs: 300_000))
+        unheard.workIsOver()
+        #expect(!unheard.isNews(card: nil, nowMs: 220_000))
+        #expect(unheard.isNews(card: nil, nowMs: 220_001))
     }
 }

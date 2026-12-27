@@ -1,5 +1,5 @@
 /// Somebody spoke, and the recogniser gave no word of it. That happens to one short word more than to anything else, and then nothing would
-/// show that it did not count. This says when the bar tells the person: once for each question and once for each request, so that a
+/// show that it did not count. This says when the bar tells the person: once for each question and once for each time that Maximus works, so that a
 /// television in the room does not bring the line back again and again.
 struct Unheard {
     static let words = "I didn't catch that. Say it again, or press a button."
@@ -9,20 +9,23 @@ struct Unheard {
     static let apartMs: UInt64 = 60_000
 
     private var card: String?
-    private var request: Int?
+    private var isWorkTold = false
     private var lastAt: UInt64?
 
     /// Whether to say it now. If so, it counts as said.
     /// - Parameter card: the step that a question is about. Nothing while Maximus works.
-    mutating func isNews(card: String?, request: Int, nowMs: UInt64) -> Bool {
+    mutating func isNews(card: String?, nowMs: UInt64) -> Bool {
         if let card {
             guard card != self.card else { return false }
             self.card = card
         } else {
-            guard request != self.request, lastAt.map({ nowMs >= $0 + Self.apartMs }) ?? true else { return false }
-            self.request = request
+            guard !isWorkTold, lastAt.map({ nowMs >= $0 + Self.apartMs }) ?? true else { return false }
+            isWorkTold = true
         }
         lastAt = nowMs
         return true
     }
+
+    /// Nothing is under way any more. What comes next is another request.
+    mutating func workIsOver() { isWorkTold = false }
 }

@@ -28,8 +28,8 @@ import Foundation
         case answer(Approval, yes: Bool)
         /// Somebody spoke while a question could be answered, and no word of it was recognised. Nobody else was told.
         case lost
-        /// Somebody spoke, and the recogniser found no word in it. It comes after `over`, or alone if a question held the sentence back.
-        case noWords(since: UInt64)
+        /// Somebody spoke, and the recogniser found no word in it. It comes after `over`, or alone if the sentence began as an answer.
+        case noWords(since: UInt64, wasAnswer: Bool)
     }
 
     /// From before the first loud moment, 200 ms.
@@ -294,11 +294,10 @@ import Foundation
         if sentence?.name == now.name { goOn() }
     }
 
-    /// Not if the question that it may have been meant for is gone, or if it may not have been the person at all.
+    /// Not if it may not have been the person at all.
     private func tellNoWords(_ words: HeardWords, in now: Sentence) {
         guard words.text.isEmpty, !words.isCut, now.isVoice, now.count <= Self.longestUnheard, !now.isDoubtful else { return }
-        guard now.question == nil || !now.isTooOld else { return }
-        tell(.noWords(since: now.beganAt))
+        tell(.noWords(since: now.beganAt, wasAnswer: now.question != nil))
     }
 
     private func goOn() {
