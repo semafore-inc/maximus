@@ -87,6 +87,11 @@ class Asks:
         return max((n for n in ours - self._ignored if n > self._ended), default=None)
 
     @property
+    def newest_of_all(self) -> int:
+        """The newest number that the device gave to anything, or 0."""
+        return max(self._numbers, default=0)
+
+    @property
     def newest(self) -> int | None:
         """The newest number that the device still wants news of, whoever its words are for."""
         return max((n for n in self._numbers if not self.is_settled(n)), default=None)

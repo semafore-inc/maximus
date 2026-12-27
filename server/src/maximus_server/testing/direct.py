@@ -40,6 +40,10 @@ class DirectRuntime:
         """See :class:`~maximus_server.session.Runtime`."""
         self._spawn(self._get().check(turn, self._fenced()))
 
+    def start_keeping(self) -> None:
+        """See :class:`~maximus_server.session.Runtime`."""
+        self._spawn(self._get().keep(), fenced=False)
+
     def start_tidy(self) -> None:
         """See :class:`~maximus_server.session.Runtime`."""
         self._spawn(self._get().tidy(), fenced=False)

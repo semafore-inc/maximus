@@ -49,11 +49,23 @@ pub(super) struct Asks {
     unseen: BTreeSet<u64>,
     /// The server finished that request already. It counts once the person has said it to the end.
     finished: Option<u64>,
+    /// Giving the computer back is a request without words. Only the newest ones are kept.
+    wordless: BTreeSet<u64>,
 }
+
+/// More than one connection can ask about.
+const MOST_WORDLESS: usize = 256;
 
 impl Asks {
     pub(super) fn newest(&self) -> u64 {
         self.newest
+    }
+
+    /// The person said or typed something with this number.
+    pub(super) fn has_words(&self, ask: u64) -> bool {
+        let is_too_old =
+            self.wordless.len() >= MOST_WORDLESS && self.wordless.first().is_some_and(|oldest| ask < *oldest);
+        self.was_made(ask) && !self.wordless.contains(&ask) && !is_too_old
     }
 
     pub(super) fn is_open(&self) -> bool {
@@ -120,6 +132,10 @@ impl Asks {
     /// The person gave the computer back, which is a request to go on.
     pub(super) fn resumed(&mut self, now: u64, carried: bool) {
         self.add(Ask { said: Some(now), answered: false, source: Source::Resume, since: now, carried, spared: 0 });
+        self.wordless.insert(self.newest);
+        if self.wordless.len() > MOST_WORDLESS {
+            self.wordless.pop_first();
+        }
     }
 
     /// The person started to speak. Whatever they were saying before is complete.

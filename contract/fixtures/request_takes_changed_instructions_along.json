@@ -1,0 +1,64 @@
+{
+ "name": "request_takes_changed_instructions_along",
+ "why": "What the person writes in Settings right before they ask counts for what they ask.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "connection",
+    "up": true
+   }
+  },
+  {
+   "at": 1000,
+   "in": {
+    "event": "settings",
+    "settings": {
+     "instructions": "Use British spelling."
+    }
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions"
+    }
+   ]
+  },
+  {
+   "at": 1200,
+   "in": {
+    "event": "typed",
+    "text": "make a title"
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions",
+     "payload": {
+      "v": 1,
+      "text": "Use British spelling."
+     }
+    },
+    {
+     "effect": "send",
+     "track": "maximus.typed",
+     "payload": {
+      "text": "make a title"
+     }
+    }
+   ]
+  },
+  {
+   "at": 9000,
+   "in": {
+    "event": "tick"
+   },
+   "never": [
+    {
+     "effect": "send",
+     "track": "maximus.instructions"
+    }
+   ]
+  }
+ ]
+}

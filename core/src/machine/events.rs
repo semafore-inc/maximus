@@ -14,7 +14,7 @@ use crate::text::shortened;
 const MAX_TITLE: usize = 200;
 const MAX_REPLY: usize = 2_000;
 
-const EVENTS: [&str; 22] = [
+const EVENTS: [&str; 24] = [
     "stop",
     "escape",
     "user_input",
@@ -25,6 +25,8 @@ const EVENTS: [&str; 22] = [
     "task",
     "action",
     "say",
+    "keep",
+    "kept",
     "target_checked",
     "performed",
     "frame",
@@ -69,6 +71,8 @@ impl Core {
             "task" => self.task_message(message),
             "action" => self.action_message(message),
             "say" => self.say_message(message),
+            "keep" => self.keep_message(message),
+            "kept" => self.kept(event),
             "target_checked" => self.target_checked(event),
             "performed" => self.performed(event),
             "frame" => self.frame(event),

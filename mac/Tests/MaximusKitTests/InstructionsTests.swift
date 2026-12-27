@@ -34,7 +34,10 @@ struct InstructionsTests {
     }
 
     @Test func thePersonIsToldWhatBecomesOfThem() {
-        #expect(Instructions.note("").contains("asks you before"))
+        let note = Instructions.note("")
+        #expect(note.contains("asks you before"))
+        #expect(note.contains("An older server ignores them"))
+        #expect(note.contains("the model that it uses"))
         let long = String(repeating: "a", count: Instructions.most + 1)
         #expect(Instructions.note(long) == "This is 1 character too long. Until it is shorter, Maximus uses none of it.")
         #expect(Instructions.note(long + "a").hasPrefix("This is 2 characters too long."))

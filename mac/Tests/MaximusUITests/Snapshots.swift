@@ -146,6 +146,15 @@ import SwiftUI
         let hearing = Self.hearing.map { name, state in
             (name, draw(SettingsView(model: Self.pretendServer(hearing: FakeHearingFiles(state)).model), NSSize(width: 560, height: 1650), dark))
         }
+        let lines = Memory(FakeLines())
+        _ = lines.add("Mom is Mama in WhatsApp", as: "a")
+        _ = lines.add("I like short mails, without a greeting, and always signed with my first name only", as: "b")
+        let keeping = Self.pretendServer(core: Keeping(["Mom is Mama in WhatsApp", "I like short mails"]), memory: Memory(FakeLines()))
+        keeping.link.onEvent?(.keep([:]))
+        let remembered = [
+            ("bar-remembered", bar(keeping.model, dark)),
+            ("settings-memory", draw(SettingsView(model: Self.pretendServer(memory: lines).model), NSSize(width: 560, height: 1750), dark)),
+        ]
         let reminder = [("bar-key-runs-out", bar(Self.pretendServer(ownApp: .pretend(endsIn: 4)).model, dark))]
         let gaps: [(String, Missing)] = [
             ("paused", .paused),
@@ -160,7 +169,7 @@ import SwiftUI
         ]
         let overlay = [("drawings", draw(
             OverlayView(session: Self.model(in: "drawings") { $0.drawings.count == 4 }.session).background(Color(nsColor: .windowBackgroundColor)), NSSize(width: 980, height: 600), dark))]
-        return (bars + questions + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + hearing + reminder + missing + listening + overlay).map { ($0.0, $0.1) }
+        return (bars + questions + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + hearing + remembered + reminder + missing + listening + overlay).map { ($0.0, $0.1) }
     }
 
     static var accounts: [(name: String, account: Account, state: LinkState)] {
@@ -265,7 +274,7 @@ import SwiftUI
     }
 
     /// Looks as if it was connected to a server. The link in it reaches nothing.
-    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, ownApp: OwnApp? = nil, hearing: (any HearingFilesLoading)? = nil, state: LinkState = .connected, isLive: Bool = false,
+    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, ownApp: OwnApp? = nil, hearing: (any HearingFilesLoading)? = nil, memory: Memory? = nil, state: LinkState = .connected, isLive: Bool = false,
         destination: Destination = .server(address: "maximus.example.com"), canConnect: Bool = true, refused: [Permission] = []
     ) -> (model: AppModel, link: NoLink, clock: ManualClock) {
         let clock = ManualClock(), link = NoLink()
@@ -274,7 +283,7 @@ import SwiftUI
         settings.textSize = size
         (settings.finishedSetup, settings.askedLiveScreen, settings.liveScreen) = (true, true, isLive)
         let model = AppModel(
-            store: MemorySettings(settings), permissions: FakePermissions(.all(but: refused)), clock: clock, canConnect: canConnect, account: account, ownApp: ownApp, hearing: hearing
+            store: MemorySettings(settings), permissions: FakePermissions(.all(but: refused)), clock: clock, canConnect: canConnect, account: account, ownApp: ownApp, hearing: hearing, memory: memory
         ) { wish in
             let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
             return LiveComputer(
@@ -295,6 +304,26 @@ import SwiftUI
         link.onEvent?(.task(.object(task.merging(["state": "working", "title": "Working"]) { $1 })))
         link.onEvent?(.say(.object(task.merging(["text": "It did not work. Please have a look."]) { $1 })))
         link.onEvent?(.task(.object(task.merging(["state": "failed"]) { $1 })))
+    }
+
+    /// Has a line saved, whatever it hears from the server about it.
+    final class Keeping: Core {
+        private let lines: [String]
+        private(set) var events: [String] = []
+        init(_ lines: [String] = ["Mom is Mama in WhatsApp"]) { self.lines = lines }
+        func handle(_ eventJSON: String, nowMs: UInt64) -> String {
+            events.append(eventJSON)
+            guard eventJSON.contains(#""event":"keep""#) else { return "[]" }
+            let kept = lines.enumerated().map { #"{"effect":"keep","id":"k\#($0)","text":"\#($1)"}"# }
+            return "[" + ([#"{"effect":"bar","state":"idle","text":""}"#] + kept).joined(separator: ",") + "]"
+        }
+    }
+
+    /// Stands for the file of the memory.
+    final class FakeLines: MemoryFiling, @unchecked Sendable {
+        private var data: Data?
+        func read() throws -> Data? { data }
+        func write(_ data: Data) throws { self.data = data }
     }
 
     final class NoLink: ServerLink {

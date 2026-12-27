@@ -218,7 +218,7 @@ import Testing
         #expect(missing.isEmpty, "every state could be drawn")
         #expect(files.count == names.count && Set(names).count == names.count, "every state has a name of its own")
         // A new state needs no change here. Fewer means that one fell out of the list.
-        #expect(names.count >= 142)
+        #expect(names.count >= 144)
         let different = try Set(files.map { try Data(contentsOf: $0) })
         #expect(different.count == files.count, "every state looks different")
     }

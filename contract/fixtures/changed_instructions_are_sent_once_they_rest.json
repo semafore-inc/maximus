@@ -1,6 +1,6 @@
 {
  "name": "changed_instructions_are_sent_once_they_rest",
- "why": "Nobody has finished writing after one letter, and each change makes the model read everything again.",
+ "why": "Nobody has finished writing after one letter or a short pause, and each change makes the model read everything again.",
  "steps": [
   {
    "at": 0,
@@ -32,7 +32,7 @@
    "expect": [
     {
      "effect": "wake",
-     "at_ms": 2000
+     "at_ms": 6000
     }
    ],
    "never": [
@@ -43,7 +43,7 @@
    ]
   },
   {
-   "at": 1500,
+   "at": 4000,
    "in": {
     "event": "settings",
     "settings": {
@@ -58,14 +58,14 @@
    ]
   },
   {
-   "at": 2000,
+   "at": 6000,
    "in": {
     "event": "tick"
    },
    "expect": [
     {
      "effect": "wake",
-     "at_ms": 2500
+     "at_ms": 9000
     }
    ],
    "never": [
@@ -76,7 +76,7 @@
    ]
   },
   {
-   "at": 2500,
+   "at": 9000,
    "in": {
     "event": "tick"
    },
@@ -92,7 +92,7 @@
    ]
   },
   {
-   "at": 9000,
+   "at": 12000,
    "in": {
     "event": "settings",
     "settings": {
@@ -107,7 +107,7 @@
    ]
   },
   {
-   "at": 11000,
+   "at": 18000,
    "in": {
     "event": "tick"
    },
