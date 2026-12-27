@@ -560,6 +560,10 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
 - `hosted` is optional. A text such as `"models.example.com"` names a service outside the server that gets pictures of the
   screen, for example because the model runs there. `false` says that no picture leaves the server. It counts for this
   connection. The app says it next to the words of `capture`. Without the field, the app does not claim either.
+- `runtime` is optional, and only for whoever looks into a slow session: nothing may depend on it. An object such as
+  `{"semafore": "0.1.1", "rate": 1, "bytes": 262144, "areas": false}` names the runtime of the server, the most pictures
+  a second and the most bytes of one picture that it lets through from a device, and whether it takes only the changed
+  areas of a picture. The app writes it to its log and does not hand it to the core.
 - `resume` lets a new connection continue the same task for a short time. Treat it like a password: keep it in memory
   and never log it.
 - `voice` is false if the server cannot turn `mic` into words. It counts for this connection. The app then sends no

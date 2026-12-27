@@ -2,21 +2,70 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from importlib.metadata import version
 from typing import Any, Literal
 
 import semafore as sf
 
+log = logging.getLogger("maximus.runtime")
+
 #: Pictures from one device. An older semafore takes one a second, of 256 KiB at most.
 PICTURES_PER_SECOND = 4
 PICTURE_BYTES = 1024 * 1024
+OLDER_PICTURE_BYTES = 256 * 1024
 
 HAS_LIVE_SPEECH = hasattr(sf.models, "StreamingTranscriber")
 HAS_LIMITS = hasattr(sf, "InputLimits")
 HAS_AREAS = hasattr(sf.Context, "picture")
 #: How many pictures a second the installed semafore hands on. It drops the others.
 RATE = PICTURES_PER_SECOND if HAS_LIMITS else 1
+
+
+@dataclass(frozen=True)
+class Runtime:
+    """The semafore that runs, and what it lets through from one device."""
+
+    semafore: str
+    rate: int  #: Pictures a second.
+    picture_bytes: int  #: The most for one picture.
+    areas: bool  #: Whether a device may send only what changed of a picture.
+    live_speech: bool
+
+    def told(self) -> dict[str, str | int | bool]:
+        """For ``runtime`` in ``maximus.ready``."""
+        return {
+            "semafore": self.semafore,
+            "rate": self.rate,
+            "bytes": self.picture_bytes,
+            "areas": self.areas,
+        }
+
+    def tell(self) -> None:
+        """Writes it to the log, with a warning if it is the older one."""
+        areas = "only what changed" if self.areas else "always whole"
+        say = log.info if self.rate == PICTURES_PER_SECOND else log.warning
+        say(
+            "semafore %s: pictures %d a second, of at most %d KiB, %s%s",
+            self.semafore, self.rate, self.picture_bytes // 1024, areas,
+            "" if self.rate == PICTURES_PER_SECOND else f". A newer one takes {PICTURES_PER_SECOND} a second",
+        )  # fmt: skip
+
+
+#: The semafore that all lock files name: the newest release. ``tests/test_which_runtime.py`` holds them to it
+LOCKED = "0.1.1"
+#: What a build from the lock files runs with. Raise both when the lock files name a newer semafore.
+FROM_LOCKS = Runtime(LOCKED, rate=1, picture_bytes=OLDER_PICTURE_BYTES, areas=False, live_speech=False)
+
+
+def runtime() -> Runtime:
+    """What the installed semafore gives."""
+    size = PICTURE_BYTES if HAS_LIMITS else OLDER_PICTURE_BYTES
+    return Runtime(
+        version("semafore"), RATE, size, areas=HAS_LIMITS and HAS_AREAS, live_speech=HAS_LIVE_SPEECH
+    )
 
 
 class NeedsNewerSemafore(RuntimeError):
