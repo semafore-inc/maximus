@@ -45,6 +45,7 @@ class Holder(Prover):
     _asked_whether: frozenset[str] = frozenset()  #: Steps that the person was asked about.
     _wants_again: frozenset[str] = frozenset()  #: Those that they want once more.
     _looked: bool = False  #: Whether a step was held for a newer picture since the last one went out.
+    _came_late: frozenset[str] = frozenset()  #: Steps whose effect came after the model wrote them again.
 
     # ---- what is still being said ------------------------------------------------------------
 
@@ -80,7 +81,9 @@ class Holder(Prover):
         elif not is_named(action) and self._may_be_astray(frame):
             why = "nobody knows whether the text before it is in the right field"
             self._blind = max(1, self._blind)  # so the next question waits for a picture of that text
-        elif not self._looked and self._is_for_another_screen(action, frame):
+        elif self._is_for_another_screen(action, frame) and (
+            not self._looked or self._saw_only_a_part(frame)
+        ):
             self._looked, why = True, "the screen has changed since you were asked"
         else:
             return False
@@ -103,6 +106,28 @@ class Holder(Prover):
         """
         texts = [s for s in self._mine() if s.astray and s.verdict != "yes" and self._has_time(s)]
         return any(frame.number <= (s.after or s.frame) for s in texts)
+
+    def _saw_only_a_part(self, frame: Frame) -> bool:
+        """Whether the model's picture is from the middle of what the steps of an earlier answer did.
+
+        Several went out at once, and fewer pictures had brought a change by then than steps ran. A slow
+        program shows them one after the other, so what the model writes from such a picture comes once more.
+        A film brings more changes than steps, and the wait ends when the steps have had their time.
+        """
+        ran = [s for s in self._mine() if s.status == "done" and not s.action.draws]
+        earlier = [s for s in ran if s.frame != frame.number]
+        if not earlier:
+            return False
+        last = max(earlier, key=lambda s: s.ended)
+        together = [s for s in earlier if s.frame == last.frame]
+        if len(together) < MOVES or not self._has_time(last):
+            return False
+        first = min(together, key=lambda s: s.ended)
+        pictures = [p for p in self.frames.after(first.after or 0) if p.number <= frame.number]
+        changes = [
+            now for was, now in pairwise(pictures) if any(has_changed(was, now, s.action) for s in together)
+        ]
+        return len(changes) < len(together)
 
     @staticmethod
     def _goes_with(action: m.Action, before: m.Action) -> bool:
@@ -275,6 +300,11 @@ class Holder(Prover):
             return False
         self._wanted_again |= {last.id}  # so somebody looks what it did
         came = early and (last.verdict == "yes" or self._shows_more(saw, latest, last, action))
+        if not (waits or came) and last.id not in self._came_late:
+            # It had its time and showed nothing, and now something is there: the model wrote this before
+            # it could see that. Once for each step, since a film beside the button never ends.
+            came = self._shows_more(saw, latest, last, action)
+            self._came_late |= {last.id} if came else frozenset()
         if waits or came:
             self._wait_for_effect(action, 0.0 if came else until, turn)
             self._awaited = None if came else (action, saw)
@@ -336,7 +366,7 @@ class Holder(Prover):
     def _start_clean(self) -> None:
         super()._start_clean()
         self._looked = False
-        self._asked_whether = self._wants_again = frozenset()
+        self._asked_whether = self._wants_again = self._came_late = frozenset()
 
     # ---- a step that changes nothing ----------------------------------------------------------
 
