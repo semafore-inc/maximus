@@ -18,7 +18,7 @@ import MaximusSignIn
     var connection: LinkState?
     var looksForUpdates: Bool? = true
     var hearing: (any HearingFilesLoading)?
-    var heardHere = HeardHere.answers
+    var heardHere = HeardHere.later
 
     func change(_ change: (inout AppSettings) -> Void) { change(&settings) }
     func useServer(_ destination: Destination, token: String) -> String? {

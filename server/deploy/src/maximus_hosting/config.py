@@ -32,6 +32,11 @@ class ModelService:
     key: str = field(repr=False)
     reads_ahead: bool = False
 
+    @property
+    def pictures_go_to(self) -> str:
+        """The host name of the service. The app tells it to the person."""
+        return self.hosted.host_of(self.url)
+
     @classmethod
     def from_env(cls, env: Mapping[str, str], model: str, profile: Profile) -> ModelService | None:
         """``None`` if ``MAXIMUS_MODEL_SERVICE`` is not set."""

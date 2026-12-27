@@ -52,6 +52,9 @@ public struct SettingsView: View {
                 Toggle("Listen while Maximus is open", isOn: Binding(get: { model.settings.microphoneOn }, set: { model.chooseMicrophone($0) }))
                 Text("The bar shows that the microphone is on, and one press there turns it off. It pauses at password fields and while the Mac is locked or asleep.")
                     .font(.callout).foregroundStyle(.secondary)
+                LabeledContent("What you say", value: model.heardHere.inUse)
+                Text(model.heardHere.inUseText).font(.callout).foregroundStyle(.secondary)
+                if let title = model.heardHere.sendsSoundInstead { Button(title) { model.sendSoundInstead() } }
                 Picker("Maximus sees your screen", selection: Binding(get: { model.settings.isLive }, set: { model.chooseLive($0) })) {
                     Text("All the time while it is open").tag(true)
                     Text("Only while it works on a request").tag(false)

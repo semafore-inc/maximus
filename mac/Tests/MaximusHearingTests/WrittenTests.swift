@@ -38,9 +38,21 @@ struct WrittenTests {
     }
 
     @Test func thePartsBetweenPausesAreOneSentence() {
-        let written = written([("delta", "no", 0.5), ("completed", "No.", 1), ("delta", "wait", 3), ("delta", "Wait, stop", 4)])
-        #expect(written.text == "No. Wait, stop")
-        #expect(begins(written) == ["No. 0.5", "Wait, 3.0", "stop 4.0"])
+        let written = written([("delta", "no", 0.5), ("completed", "No.", 1), ("delta", "wait", 3), ("delta", " stop", 4)])
+        #expect(written.text == "No. wait stop")
+        #expect(begins(written) == ["No. 0.5", "wait 3.0", "stop 4.0"])
         #expect(self.written([("delta", "yes", 1), ("completed", "", 2)]).heard == HeardWords(""))
+    }
+
+    /// While a person speaks, each piece only adds to the text, even if it looks like what is there already.
+    @Test func aPieceThatRepeatsTheBeginningIsStillAPiece() {
+        #expect(written([("delta", "1.", 0.5), ("delta", "1 million", 1)]).text == "1.1 million")
+        #expect(written([("delta", "no", 0.5), ("delta", "no", 1)]).text == "nono")
+        #expect(written([("delta", "no", 0.5), ("delta", " no", 1)]).text == "no no")
+    }
+
+    /// The program takes the mark of a language out of the text, and the space before it. Then it says the whole part again.
+    @Test func thePartThatComesAgainWithoutItsSpaceIsNotDoubled() {
+        #expect(written([("delta", "make this ", 0.5), ("delta", "make this blue", 1)]).text == "make this blue")
     }
 }

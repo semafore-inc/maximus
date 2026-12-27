@@ -105,6 +105,73 @@ def test_the_most_counts_only_until_the_service_names_the_cost(ends, cost):
     assert after == pytest.approx(cost)
 
 
+class Late(Inside):
+    """Healthy, but it takes a while until it gives a question its name."""
+
+    def __init__(self, service, wait):
+        super().__init__(service)
+        self.wait = wait
+
+    async def handle_async_request(self, request):
+        """See :class:`httpx.AsyncBaseTransport`."""
+        if request.method == "POST":
+            await asyncio.sleep(self.wait)
+        return await super().handle_async_request(request)
+
+
+@pytest.mark.parametrize(("wait", "counts"), [(1.0, True), (4.0, True), (15.0, True), (60.0, False)])
+def test_a_question_that_was_left_early_counts_what_it_did_cost(wait, counts):
+    """People who interrupt often must not use up their session with what nobody knows. Nobody waits for it."""
+    service = MadeUpService(then=Says("done", first=30, cost=0.0002))
+
+    async def main():
+        spending = Spending(Limits(5, 5))
+        model = HostedModel(Service(URL, KEY, RULES, transport=Late(service, wait)), spending)
+        most = await most_of(model)
+        began = asyncio.get_running_loop().time()
+        await leaves(model)
+        took = asyncio.get_running_loop().time() - began
+        await asyncio.sleep(3)
+        doubtful = model.account.doubtful
+        await asyncio.sleep(LATER)
+        return took, doubtful, most, model.account.spent
+
+    took, doubtful, most, spent = run_virtual(main())
+    assert took < 0.2
+    assert doubtful in (0, pytest.approx(most))
+    assert spent == pytest.approx(0.0002 if counts else most)
+    assert service.hung_up == (1 if counts else 0)
+
+
+def test_after_its_name_a_question_that_nobody_needs_is_not_read_for_long():
+    service = MadeUpService(then=Says("word " * 200, first=0.1, between=1))
+
+    async def main():
+        spending = Spending(Limits(5, 5))
+        model = HostedModel(Service(URL, KEY, RULES, transport=Late(service, 4)), spending)
+        await leaves(model)
+        await asyncio.sleep(5)
+        early = service.hung_up
+        await asyncio.sleep(1)
+        return early, service.hung_up
+
+    assert run_virtual(main()) == (0, 1)
+
+
+def test_a_session_that_waits_for_costs_is_not_called_used_up():
+    service = MadeUpService(then=Says("done", first=30))
+
+    async def main():
+        spending = Spending(Limits(5, 0.05))
+        model = HostedModel(Service(URL, KEY, RULES, transport=Late(service, 10)), spending)
+        most = await most_of(model)
+        for _ in range(int(0.05 / most)):
+            await leaves(model)
+        return await fails(model)
+
+    assert "not known yet" in str(run_virtual(main()))
+
+
 def test_a_question_without_a_name_counts_in_full_for_good():
     """Nobody can ask what it did cost. The session ends there, and the next one can go on."""
     service = MadeUpService()

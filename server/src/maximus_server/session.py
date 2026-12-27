@@ -654,6 +654,7 @@ class LiveSession(Watcher):
             self._asks.finished(update.utterance)
         self._listen_until(self.options.silence)
         self._respond(judged, update)
+        self._take_back_at_once(judged.relation, update.text, before.text if before is not None else "")
         self._release()
         if update.final:
             self._settle()

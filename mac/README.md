@@ -151,10 +151,15 @@ Nobody has to sign in for "This Mac" or for a server of their own. `Sources/Maxi
 - **A server that is starting.** With a large model the first start can take more than half an hour. The bar says "Maximus is starting", with the rough
   time if the service knows it, and asks again as often as the service says. None of this counts as a failure, and it uses up nothing of the day. It
   goes on until the server is there, the screen is locked, or you press Stop or Pause. If you only opened the bar and asked for nothing, it ends after five
-  minutes, because a start costs whoever runs the server. With the live view on, it goes on. The microphone goes off meanwhile and comes back by itself. What you typed more than a
-  minute before the server is ready is not sent: the bar asks you to say it again, since you may be doing something else by then.
+  minutes, because a start costs whoever runs the server. With the live view on, it goes on. The microphone goes off meanwhile and comes back by itself. What you typed is sent
+  once the server is ready. If that takes three minutes or longer, it is not sent, since you may be doing something else by then, and its words are back in
+  the field. What you said aloud is not kept: the bar asks you to say it again.
   The bar also says when all places are taken, when the server cannot start, and when somebody else needed your place. The last one comes back when
   you use Maximus, or after five minutes. The section "Before a session is open" of the contract has the messages.
+- **A machine that has to start first.** After a quiet time no machine runs for your own app at Semafore, and starting one took 80 to 100 seconds. Semafore
+  holds the call meanwhile, and the app waits up to two and a half minutes for it. The bar says "Waiting for Semafore. If Maximus has to start there, this can
+  take up to 2 minutes", and Stop ends the wait. Then the app calls once more, and four minutes after the start it stops and offers Retry. A wrong key, a missing app
+  or no free place shows at once. A server on this Mac or one of your own has 10 seconds to answer, as before.
 - **Settings** shows the Macs that are signed in, removes them, signs out, and deletes everything at the service. Signing out works without the
   service too. Deleting does not, so the key stays until it has worked.
 
@@ -240,7 +245,29 @@ has the rules, and the core keeps them. This is what the app adds:
   Settings under Privacy. That choice stays when Maximus starts again.
 - **It pauses** while a password field has the focus and while the Mac is locked or asleep, and comes back by itself. The rest of a sentence that was
   cut off is not sent.
-- **If the server cannot hear**, the bar says so once. The microphone comes on by itself with the first connection to a server that can.
+- **If nobody turns your speech into text**, the bar says so once, and what would help: the download, or a newer Mac. The microphone comes on by itself
+  with the first connection to a server that can.
+
+### Sound or words
+
+What you say leaves this Mac in one of two ways, and Settings says under Privacy which one is in use:
+
+| | What leaves this Mac | What the server needs |
+|---|---|---|
+| With [the download for speech](#the-download-for-speech) | Only text (`maximus.words`), while you speak. Never sound, also not if something fails | `"words": true` in `maximus.ready` |
+| Before you get it, or on a Mac that cannot use it | The sound of your voice (`mic`) | Speech recognition of its own |
+
+- **This Mac decides, and no server does.** Once the download is there, Maximus changes over as soon as no task is going on, with a new connection.
+- **It never goes back to sound by itself.** If the files of the download are gone or damaged, or cannot be read, the microphone goes off, the bar asks you
+  to type, and Settings says what is wrong. Changed files are loaded again by themselves, once each time that Maximus runs. After that, and if you deleted
+  them, it takes a press. Files that could not be read are kept, and "Try again" only looks again. The microphone comes back once they are fine.
+  To send the sound meanwhile, press "Send the sound to my server instead" in Settings under Privacy. That holds until your Mac can do it again.
+- **A server that does not take words** gets no sound instead. The bar then asks you to type.
+- **Each word has its time**, so that "this one" means what the pointer was on when you said it. A sentence of more than about 350 words goes without
+  the times, because one message has room for only 16 KB.
+- **A sentence ends after half a second of quiet.** One that is broken off says so to the server, with only the words from before. After Stop, nothing of it follows.
+  After a minute without a pause, a new one begins. A yes at its start does not count, because it may be the rest of something else.
+- **In English only.** For another language, use a server that hears, without the download.
 
 ### Answering a question
 
@@ -270,9 +297,8 @@ has the rules, and the core keeps them. This is what the app adds:
 - **It belongs to the app**, not to a window: it goes on when setup is closed. After a break, "Go on" loads only what is left.
 - A Mac that cannot use it is offered nothing.
 - **If you quit Maximus while it loads**, it goes on at the next start. After "Pause", or "Later" when it had failed, it does not.
-- **What it is for** depends on what the app hands to `AppModel(heardHere:)`. With `.answers`, the default, the Mac recognises only a yes or no to a
-  question, and requests leave as sound. With `.everything`, no request may leave as sound any more. The offer, the page "What is sent", the server
-  choices and the last page of setup all follow it.
+- **What it is for:** your requests leave as text and no longer as sound, and you can answer a question by voice. The page "What is sent" and the
+  server choices say what is true at the moment. See [Sound or words](#sound-or-words).
 - **Licences:** the model is under the [NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/),
   and NeMo-Speech.cpp under Apache 2.0. Neither is part of the app.
 
@@ -313,8 +339,8 @@ has the rules, and the core keeps them. This is what the app adds:
 - **What a step did** only shows in a picture that was taken after the step's last input. Maximus compares the times that macOS gives for both, and
   tells the core with `performed` which picture was the last one before. A picture from before the end that comes late waits for 150 ms, and
   leaves only if no newer one comes, because then nothing has changed. A core that does not know this field yet ignores it.
-- **A server that cannot hear** can say so with `"voice": false` in `maximus.ready`. The microphone then goes off, the bar says it
-  once, and it comes on by itself when a later connection can hear.
+- **A server that cannot hear** can say so with `"voice": false` in `maximus.ready`. That matters only without the download for speech. The microphone then
+  goes off, the bar says it once, and it comes on by itself when a later connection can hear.
 - **Stop always arrives.** If Maximus ends a connection itself, the server might miss what the core said just before. So the next connection
   begins with the results of steps, `stop` and "clear memory" that may not have arrived, in their order and once each. They say what happened, and hearing them twice
   changes nothing. If that connection ends as well, they go along to the one after it, up to ten times. It is the same if the client library ends a connection,
@@ -351,13 +377,13 @@ uses the same files. Without them, `LocalHearing.isPossible()` is false, and peo
   have it any more, the program is not started.
 - **Its files are compared with known checksums before each start,** because other programs of the same person can write into that
   folder. Once the program runs, the app looks whether it has loaded exactly these files, and whether none of them was changed in the
-  meantime. If not, it is ended, and all of it is compared again. Another program could still change the model later, while it runs.
+  meantime. If not, it is ended, and all of it is compared again. A file that cannot be read is read once more after a second, and does not count as changed. Another program could still change the model later, while it runs.
 - **The app only believes its own program.** The program shares its port, so another program of the same person could listen there
   too, take the sound and answer "yes". So for each sentence, the app checks that the program that it has started has the other end
   of the connection. Before that, no sound goes out and no word counts. If somebody else has it, the app starts its program again on
   another port.
-- **It ends with the app,** also if that crashes. If it ends by itself, it is started again. If it keeps failing, each start waits
-  longer, up to 10 minutes.
+- **It ends with the app,** also if that crashes. If it ends by itself, or leaves two sentences in a row without an answer for 4 seconds
+  each, it is started again. If it keeps failing, each start waits longer, up to 10 minutes.
 
 The tests use a made-up program. Only this one starts the real one, which takes about 420 MB of memory. It needs a sound file of
 16 kHz, and prints how long the words take:
@@ -467,7 +493,7 @@ Nothing here happens by itself, and no automated test covers it. Without a serve
 4. Under "Try each part", press the buttons from top to bottom:
    - **Take pictures for 3 seconds:** a small picture of your screen appears, without Maximus's own windows. Hide an app in Settings and look
      again: that app must be missing.
-   - **Listen for 5 seconds:** speak for five seconds. About 80,000 samples is right.
+   - **Listen for 5 seconds:** speak for five seconds. About 80,000 samples is right. With the download for speech, it says how many words your Mac understood.
    - **Name the control under my pointer:** put the pointer over a button in another app and wait three seconds. Check its name.
      Then try a browser's address bar, which should be called part of the browser itself, and a text field on a web page,
      which should not.

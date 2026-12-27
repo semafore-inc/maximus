@@ -65,13 +65,15 @@ In place of `--demo`, it takes a script of yours that starts the server with `$P
   `python/` makes one. It is needed the first time only. If something for the voice is missing, the server starts without it
   and says why.
 - **Typing does not wait for the recogniser.** It starts beside the server, and what a person says meanwhile is heard once
-  it is there. If it cannot start, the server says why and goes on trying. Who connects until then is told to type.
+  it is there. If it cannot start, the server says why and goes on trying. Until then, people are told to type.
 - **The recogniser ends with the server,** also if that is killed. If it ends by itself, or leaves two sentences in a row
   without an answer, it is started again. It listens on this computer only, and asks for a key that is new each time.
 - **The server only believes its own recogniser.** NeMo-Speech.cpp shares its port, so another program of the same person
   could listen there too, get the sound and make up words. So for each sentence, the server checks that the program that it
-  has started has the other end of the connection. Before that, no sound goes out and no word counts. This works on macOS
-  and Linux. Elsewhere, `MAXIMUS_SPEECH_PROGRAM` hears nothing.
+  has started has the other end of the connection. Before that, no sound goes out and no word counts. Another program that
+  has it, refuses the connection or hangs up may have seen the key, so the recogniser is started again with a new key and on
+  another port. Each start is checked before anybody speaks. While the check fails, people are told to type. This works on
+  macOS and Linux. Elsewhere, `MAXIMUS_SPEECH_PROGRAM` hears nothing.
 - **The log `maximus.speed` has the time to the finished text,** from the end of the sound and from the last word. The
   second one includes the silence that ends the speech.
 
@@ -199,8 +201,10 @@ Messages between the server and the device follow the [contract](../contract/REA
 - **The device alone decides which step needs a yes.** It reads the real control, and its rules do not depend on the
   language. The server has no list of its own for that, and does not ask in its place.
 - **The work goes on while the person speaks.** More words alone stop nothing. Words that may limit or change the request,
-  such as "but not" or "wait", hold every step until the model has read them. That first look goes by a list of English
-  words. Once the person has finished, the model reads whatever is new before any other step goes out, in every language.
+  such as "but not" or "wait", hold every step until the model has read them. After a "no, wait" or a "don't", a step that
+  the device cannot have begun is taken back at once. A text that is being typed goes on. If the step had run all the
+  same, the person hears that. That first look goes by a list of English words. Once the person has finished, the model
+  reads whatever is new before any other step goes out, in every language.
   Only an "um" or a cough does not count.
 - **Text and keys are for the screen that the model saw.** They go to whatever has the focus. If the screen changed while
   the model was writing, they are held once, and the model gets the newest picture. A click with a label never waits for
@@ -208,17 +212,30 @@ Messages between the server and the device follow the [contract](../contract/REA
   answer, a key needs a new look too, because nobody knows yet what has opened. Return right after a text does not, nor
   does a key that only moves the caret or selects, or the same key once more.
   Where the device sends only the areas that changed, a clock or a blinking caret does not count.
-- **A step goes out as often as the task needs, if the one before had an effect.** Three buttons "Remove" are three
+- **A step that cannot be taken back runs once.** The device says in `serious` whether the real control sends, pays,
+  publishes or deletes for good. After that, no picture lets the step out again, however long its effect takes. The
+  model looks once more, and then the person is asked. Only their clear yes, or their own new request, lets it out,
+  once. It has to come after the question. The yes to the card for the first time is none. A model that reads nothing
+  but their words decides on that, in every language, so "um", half a sentence and "no, leave it" are no yes. Return
+  after a serious click counts as the same step. Another text makes it a new one, but not the same form filled in
+  again. So does another control once the check has seen the first one work, or one of the same name that came up after
+  it, as in a dialog that asks once more. For that, the names of the controls have to be known, and all others have to
+  be where they were. That happens once after a step, so a list that grows does not go on for ever. For an app that
+  does not send `serious`, words such as "Send" on the control have to do. If a result got lost with the connection,
+  the step counts as serious.
+- **Any other step goes out as often as the task needs, if the one before had an effect.** Three buttons "Remove" are three
   steps, because they are in three places. "+" may be clicked ten times, each time as soon as the last one shows, and
   nobody is asked. What counts is the picture that the model saw when it wrote the step again. If the effect came later,
   the model gets the newer picture first. A clock or a film that moves is no effect: a click has to show close to it or
   change much, and a key has no place, so the check has to see it. Without either, the step goes out again after
   3 seconds. After two that changed nothing the model has to look, and then the person is asked, once for a request.
+  What they answer is read in the same way. After a no, the step stays out.
 - **Several keys in one answer are on purpose**, and so is a button with other steps in between, as in "5 + 5 =". The same
   click twice in a row may be a slip, so the model has to look after the first one.
 - **The model hears that a step is done together with a picture of it.** Without one, it cannot know whether the
   step worked. So also new words wait for that picture, but 0.6 seconds at most; then the model is told that nothing shows
-  the step yet. If it wrote steps again that were still under way, it waits up to 3 seconds, and new words do not.
+  the step yet. After several steps in one answer, an early picture may show only the first ones, so it waits until as
+  many pictures brought a change. If it wrote steps again that were still under way, it waits up to 3 seconds, and new words do not.
 - **A button that moved is still the same button.** If a banner pushes the page down, the names of the controls in both
   pictures tell it from a second one of that name. It is not pressed again until its effect shows, the check says that it
   worked, or 3 seconds have passed. Without the names, it counts as another button.
@@ -227,14 +244,27 @@ Messages between the server and the device follow the [contract](../contract/REA
   field to go to. If the device cannot tell whether a text went into the right field (`field_unknown`), the check looks
   where it is, and Return and other steps for the keyboard that are not out yet wait for a picture of it. If the
   device holds such a key back itself, that is no failed try.
+  As long as the screen is unchanged at a place, no other name for it goes out, except the real one.
+- **A spot that changed is no failed try.** If the device turns a click back with `screen_moved`, the model looks at the new
+  picture and decides again. It counts only from the third in a row on, with no step done in between, so that a film
+  cannot keep it going for ever.
 - **A step that led nowhere twice at the same place is not sent a third time.** The model has to choose another way, unless
   another step opened something in between or the person has spoken since.
+- **The model hears if the screen looks the same 3 seconds after a step**, since "done" only says that the step ran. The
+  same step, or a click at the same place, then does not go out again, and the model has to take another way. Sooner it
+  hears nothing, because a slow program would then do the same thing twice. Only for a step that may have sent something
+  it hears at once not to send it again, and that never counts as a step that failed. All this needs a picture
+  that is exactly as before, so a clock or a blinking caret hides it. A shortcut, a click into a field and an app that is
+  opened may work without showing it, so nothing is said about them. If something moved on the screen before the step and
+  stands still after it, the model hears that this may be what the step did, as with "Stop".
 - **A click that changed nothing may aim anew.** If no picture shows a change 3 seconds after it, the same control may
   be clicked at another place, four times in all.
-- **If nothing works, the model looks at the request afresh, once.** That happens after four failed steps in a row, eight
-  that did not fit, or if it insists on a step that led nowhere. It gets the request, a list of what failed and the newest
+- **After two answers in a row that missed, the model makes a new plan.** It does not matter why they missed: a wrong name,
+  a click that did nothing, a text without a field. The same happens if it insists on a step that led nowhere. It
+  gets the request, a list of what failed and the newest
   picture, and is told to put right first what its steps changed and nobody asked for. This takes the place of the next
-  question to the model, so it costs no extra one.
+  question to the model, so it costs no extra one. There are three new plans for a request at most, and another one only
+  if a step has done something since the last.
 - **Then the person is asked once** whether to try something else. If that does not help either, the request ends, and the
   reply says how far it got and what was in the way.
 - **A request that the model cannot begin leads to one question** and not to its end.

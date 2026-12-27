@@ -102,7 +102,7 @@ def check(key: str, day: float, *, needs_limit: bool = True) -> int:
     try:
         account = ask("/credits", key)
     except Refused as refused:
-        if refused.status != 403:
+        if refused.status not in (401, 403):  # it has just accepted this key, so it only may not see that
             raise
         account = {}
     bought, used = _amount(account.get("total_credits")), _amount(account.get("total_usage"))

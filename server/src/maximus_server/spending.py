@@ -137,7 +137,9 @@ class Spending:
     def at_least(self, usd: float, day: str | None = None) -> None:
         """What the service has counted on that day. A new copy of the server has not seen all of it.
 
-        It does not know the questions that are still open, so what is set aside for them comes on top.
+        It does not know the questions that are still open, so what is set aside for them comes on top. If it
+        has seen one of them already, the cost of that one counts twice for the rest of the day. That does
+        not add up: the next time, the higher of the two counts stays, not their sum.
         """
         if day is not None and day != self.day():
             return  # asked before midnight and answered after it: that is about yesterday

@@ -151,7 +151,7 @@ public struct BarView: View {
 
     private func help(_ button: BarButton) -> String {
         switch button {
-        case .talk where hasNoVoice: Session.cannotHear
+        case .talk where hasNoVoice: session.cannotHear
         case .talk: "Talk. The microphone stays on until you mute it"
         case .mute: "Mute the microphone"
         case .stop: "Stop. Escape twice does the same"

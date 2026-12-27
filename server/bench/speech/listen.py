@@ -11,7 +11,7 @@ from pathlib import Path
 from . import sound
 from .hear import Heard, HearingError, Recogniser
 from .score import compare, lost, places, words
-from .voices import Clip
+from .voices import LEAD_MS, Clip
 
 PACKET_MS = 80
 LATE_S = 20.0  #: A clip has failed when it is still going on this long after its end.
@@ -40,6 +40,8 @@ class ListenResult:
     changed: int
     heard: str
     error: str = ""
+    #: From the first sound of the voice until any text was shown. ``None`` if none was, or nobody spoke.
+    first_ms: float | None = None
 
 
 async def _packets(data: bytes, began: float) -> AsyncGenerator[bytes, None]:
@@ -100,7 +102,13 @@ def judge(
         changed=_changes([text for _, text in texts]),
         heard=" ".join(end),
         error=error,
+        first_ms=_first(clip, texts),
     )
+
+
+def _first(clip: Clip, texts: Sequence[tuple[float, tuple[str, ...]]]) -> float | None:
+    first = next((at for at, text in texts if text), None)
+    return None if first is None or not clip.text else round(first - LEAD_MS, 1)
 
 
 def _word_times(

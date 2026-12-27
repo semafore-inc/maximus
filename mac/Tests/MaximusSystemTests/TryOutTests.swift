@@ -57,6 +57,30 @@ import Testing
         #expect(!microphone.isOn && !link.isBusy)
     }
 
+    private final class Hearing: WordHearing {
+        var onWords: ((HeardWords) -> Void)?
+        let isReady = true
+        func start() {}
+        func hear(_ samples: [Float]) { onWords?(HeardWords("open my notes")) }
+        func finish(_ reply: @escaping @MainActor (HeardWords) -> Void) {}
+        func stop() {}
+    }
+
+    /// With the download for speech, there is no sound to count.
+    @Test func listeningCountsTheWordsOfThisMac() {
+        let microphone = FakeMicrophone(), link = TryOutLink(reader: computer, clock: clock) { nil }
+        let session = Session(
+            core: RustCore(), screen: FakeScreen(), microphone: microphone, targets: computer, input: computer, link: link, clock: clock,
+            destination: "test", hearing: Hearing())
+        link.session = session
+        session.connect()
+        session.submit(TryOutStep.listen.words)
+        microphone.hear()
+        clock.advance(by: 5100)
+        #expect(link.outcome == "Your Mac understood 3 words. No sound was sent.")
+        #expect(!microphone.isOn && !link.isBusy)
+    }
+
     @Test func namingPressesNothing() {
         press(.read)
         press(.press)

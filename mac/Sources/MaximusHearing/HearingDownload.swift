@@ -55,6 +55,7 @@ import Observation
     @ObservationIgnored private var run: Task<Void, Never>?
     @ObservationIgnored private var isLoading = false
     @ObservationIgnored private var areDamaged = false
+    @ObservationIgnored private var hasReplaced = false
     @ObservationIgnored private var shownAt = ContinuousClock.now
 
     public convenience init(folder: URL? = nil) {
@@ -83,7 +84,7 @@ import Observation
         settings.set(true, forKey: Self.wanted)
         let (plan, all) = (plan, plan.all)
         let removes = areDamaged
-        state = removes ? .checking : .loading(done: plan.begun, of: all)
+        state = removes || plan.missing.isEmpty ? .checking : .loading(done: plan.begun, of: all)
         run = Task { [weak self, before = run] in
             await before?.value  // never two on the same file
             var outcome: HearingFilesState?
@@ -115,8 +116,24 @@ import Observation
     /// The files on this Mac are not the published ones any more, so `load` begins from nothing. `LocalHearing` finds that out.
     public func areNotGenuine() {
         guard state == .ready else { return }
+        // Somebody has deleted them, and may want the space.
+        guard plan.missing.isEmpty else { return state = Self.resting(plan) }
         areDamaged = true
         state = .failed(.damaged, left: plan.archive.size + plan.model.size)
+    }
+
+    /// The same for the app, where they come again by themselves, because the person has asked for them before. Only once each time that
+    /// the app runs, because whatever changes them may do it again, and each time is 700 MB.
+    public func replaceIfNotGenuine() {
+        areNotGenuine()
+        guard areDamaged, !hasReplaced else { return }
+        hasReplaced = true
+        load()
+    }
+
+    /// They are there, but could not be read. That says nothing about what is in them, so they are kept, and `load` only looks again.
+    public func areUnreadable() {
+        if state == .ready { state = .failed(.unreadable, left: 0) }
     }
 
     // MARK: Loading
@@ -124,6 +141,7 @@ import Observation
     private func loadAll(_ plan: Plan) async throws {
         try FileManager.default.createDirectory(at: plan.folder, withIntermediateDirectories: true)
         let (missing, all) = (plan.missing, plan.all)
+        guard !missing.isEmpty else { return }
         state = .loading(done: plan.begun, of: all)
         let free = try plan.folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
         if let free, free < plan.needed { throw LoadFailure(.noSpace) }  // a full disk is trouble for everybody

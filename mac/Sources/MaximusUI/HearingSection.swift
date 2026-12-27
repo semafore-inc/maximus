@@ -8,8 +8,8 @@ struct HearingSection: View {
     @Environment(\.controlActiveState) private var activity
 
     var body: some View {
-        if let files, let words = HearingWords(files.state, here) {
-            Section(here.name) {
+        if let files, let words = HearingWords(files.state, here: here) {
+            Section(HeardHere.name) {
                 VStack(alignment: .leading, spacing: 8) {
                     if let fraction = words.fraction {
                         HStack {
