@@ -401,7 +401,7 @@ public struct ApprovalCard: View {
     static func hint(hearsYes: Bool, returnIsYes: Bool) -> String? {
         switch (hearsYes, returnIsYes) {
         case (true, true): "Say “yes” or press Return"
-        case (true, false): "Say “yes” or “no”"
+        case (true, false): "Say “yes” or “cancel”"
         case (false, true): "Return is yes, Escape is no"
         case (false, false): nil
         }

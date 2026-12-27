@@ -152,6 +152,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var request = RequestWords()
     /// Maximus was still at work when the person began to speak.
     @ObservationIgnored private var speechGoesOn = false
+    @ObservationIgnored private var unheard = Unheard()
     /// After that time, whoever presses Talk begins something new.
     static let sentenceMs: UInt64 = 10_000
     @ObservationIgnored private var waiting: [CoreEvent] = []
@@ -767,22 +768,43 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .began(let name):
             (spoken, agreedAloud) = ((name, epoch, nil), nil)
             beginSpeech()
+            // Whether this Mac plays something matters for this sentence, too.
+            followEar()
             tell(.speech(.started))
         case .words(let words):
             guard isSpeaking else { return }
+            clearUnheard()
             send(words, isLast: false)
             transcript = words.text
             tell(.speech(.partial))
         case .over(let words):
             guard isSpeaking else { return }
+            if !words.text.isEmpty { clearUnheard() }
             spoken?.last = words
             transcript = words.text
             endSpeech(isCut: words.isCut)
             if words.isCut { brokeOff(isLost: words.text.isEmpty) }
         case .lost: brokeOff(isLost: true)
-        case .answer(let approval, let yes): answerAloud(approval, yes: yes)
+        case .answer(let approval, let yes):
+            clearUnheard()
+            answerAloud(approval, yes: yes)
+        case .noWords(let since): sayUnheard(since: since)
         }
     }
+
+    /// Only for a question that shows, or while Maximus works. Then the person may have said no or stop, and silence would look like a yes.
+    /// Nothing leaves this Mac for it, the question stays, and the work goes on.
+    private func sayUnheard(since: UInt64) {
+        let card = approval.map { asked?.id ?? $0.id }
+        guard card != nil ? isCardSeen : speechGoesOn && bar == .working else { return }
+        // Another line says more, and what this Mac plays is not the person.
+        guard problem == nil, !played.wasAloud(since: since), unheard.isNews(card: card, request: epoch, nowMs: clock.nowMs) else { return }
+        problem = Unheard.words
+        guard card == nil else { return }
+        clock.at(clock.nowMs + Unheard.showsForMs) { [weak self] in if self?.approval == nil { self?.clearUnheard() } }
+    }
+
+    private func clearUnheard() { if problem == Unheard.words { problem = nil } }
 
     /// The recogniser gave up. What is still being said is the rest of a sentence, and could mean the opposite of the whole one.
     private func brokeOff(isLost: Bool) {
@@ -1099,7 +1121,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             // "Yes ... but change the time." The step begins in a moment, so nobody waits until it is surely no knock. If it is one, the
             // person is asked once more.
             let isSure = voice.isSurelySpeaking || agreedAloud != nil && voice.isSpeaking
-            ear.take(allowed, isSpeaking: voice.isSpeaking, isSure: isSure)
+            ear.take(allowed, isSpeaking: voice.isSpeaking, isSure: isSure, isVoice: voice.isVoice)
         } else {
             link.send(samples: allowed)
         }
@@ -1288,6 +1310,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     private func noQuestion() {
         (approval, read) = (nil, nil)
+        clearUnheard()
         ear?.ask(nil)
         followEar()
     }
@@ -1295,7 +1318,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// The card says that a yes can be said only as long as that is so. The recogniser can end and come back meanwhile, and a video
     /// can begin.
     private func followEar() {
-        played.watch(ear != nil && microphone == .on && (approval != nil || agreedAloud != nil))
+        played.watch(ear != nil && microphone == .on && (approval != nil || agreedAloud != nil || isSpeaking && speechGoesOn))
         let can = ear?.canBeOffered == true && !played.isAloud && isCardSeen
         if can != canHearYes { canHearYes = can }
     }
@@ -1303,7 +1326,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func show(_ next: Approval) {
         guard next != approval else { return }
         let isSameStep = lastQuestion?.step == asked?.id && asked != nil
-        if !isSameStep { changesInARow = 0 }
+        if !isSameStep {
+            changesInARow = 0
+            clearUnheard()
+        }
         let isSame = isSameStep && lastQuestion.map { next.asksTheSame(as: $0.approval) } == true
         let isLostYes = isSameStep && saidYes == asked?.id
         approvalChanged = isSameStep && (!isSame || isLostYes)
@@ -1360,6 +1386,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         }
         bar = state
         barText = text
+        if !isBusy { clearUnheard() }
         if state == .idle || state == .offline || state == .failed {
             cursor = nil
             _ = onAim?([], 1)

@@ -154,7 +154,7 @@ import Testing
     /// The words on the card never promise what does not work now.
     @Test func theCardSaysHowItCanBeAnswered() {
         #expect(ApprovalCard.hint(hearsYes: true, returnIsYes: true) == "Say “yes” or press Return")
-        #expect(ApprovalCard.hint(hearsYes: true, returnIsYes: false) == "Say “yes” or “no”")
+        #expect(ApprovalCard.hint(hearsYes: true, returnIsYes: false) == "Say “yes” or “cancel”")
         #expect(ApprovalCard.hint(hearsYes: false, returnIsYes: true) == "Return is yes, Escape is no")
         #expect(ApprovalCard.hint(hearsYes: false, returnIsYes: false) == nil)
     }
