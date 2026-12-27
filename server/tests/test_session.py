@@ -647,14 +647,18 @@ def test_words_that_turn_out_not_to_be_for_us_end_the_request():
 
 
 def test_an_answer_from_an_old_picture_does_not_repeat_a_finished_step():
-    """The model is slow: when it repeats the step, the first one is done, but it had not seen that."""
+    """The model has begun to repeat the step when the first one is done, but it had not seen that."""
 
     async def scene(stage):
+        stage.obey = False
         stage.type("make this a bar")
-        await asyncio.sleep(0.31)
+        await asyncio.sleep(0.6)
         await stage.say("and blue", utterance="u2", gap=0, final=False)
+        await asyncio.sleep(0.4)  # the first word of the answer has come, and not yet the whole line
+        stage.obey = True
+        stage.finish(stage.actions[0]["id"])
 
-    s = play(scene, [BAR, BAR, "done"], first=0.3, per_piece=0.0)
+    s = play(scene, [BAR, BAR, "done"], first=0.3, per_piece=0.02)
     assert s.labels == ["Bar"]
     assert s.session.counters["blocked_repeat"] == 1
     assert s.session.task is None or len(s.model.asked) >= 3  # it is asked again with a new picture
