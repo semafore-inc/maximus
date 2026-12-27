@@ -110,7 +110,9 @@ struct PictureGate {
         do {
             let (filter, privacy, size) = try await makeFilter()
             guard turn == mine, stream == nil else { return }
-            let receiver = Receiver { [weak self] image, changed, taken in self?.received(image, changed, taken, mine) }
+            let receiver = Receiver { [weak self] image, changed, taken, sketch in
+                self?.received(image, changed, taken, mine, sketch)
+            }
                 failed: { [weak self] in self?.fail($0, mine) }
                 missed: { [weak self] in if self?.turn == mine { self?.onMissing?() } }
             let stream = SCStream(filter: filter, configuration: Self.settings(for: size), delegate: receiver)
@@ -139,13 +141,14 @@ struct PictureGate {
         )
     }
 
-    func received(_ image: CGImage, _ changed: [CGRect], _ takenAt: UInt64?, _ mine: Int) {
+    func received(_ image: CGImage, _ changed: [CGRect], _ takenAt: UInt64?, _ mine: Int, _ sketch: ScreenSketch? = nil) {
         guard turn == mine else { return }
         let running = NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0.bundleIdentifier) }
         switch gate.judge(running: running, hidden: hidden(), own: ProcessInfo.processInfo.processIdentifier) {
         case .send(let number, let isFull):
             onFrame?(CapturedFrame(
-                number: number, display: 1, image: image, changed: isFull ? [] : changed, isFull: isFull, takenAt: takenAt))
+                number: number, display: 1, image: image, changed: isFull ? [] : changed, isFull: isFull, takenAt: takenAt,
+                sketch: sketch))
         case .lookAgain:
             onMissing?()
             refresh()
@@ -189,14 +192,14 @@ extension CaptureFailure {
 
 final class Receiver: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     let queue = DispatchQueue(label: "maximus.screen", qos: .userInitiated)
-    private let received: @MainActor (CGImage, [CGRect], UInt64?) -> Void
+    private let received: @MainActor (CGImage, [CGRect], UInt64?, ScreenSketch?) -> Void
     private let failed: @MainActor (CaptureFailure) -> Void
     private let missed: @MainActor () -> Void
     /// Keeps nothing of a picture once it is made.
     private let context = CIContext(options: [.cacheIntermediates: false])
 
     init(
-        received: @escaping @MainActor (CGImage, [CGRect], UInt64?) -> Void, failed: @escaping @MainActor (CaptureFailure) -> Void,
+        received: @escaping @MainActor (CGImage, [CGRect], UInt64?, ScreenSketch?) -> Void, failed: @escaping @MainActor (CaptureFailure) -> Void,
         missed: @escaping @MainActor () -> Void = {}
     ) {
         self.received = received
@@ -224,7 +227,8 @@ final class Receiver: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sen
             CGRect(dictionaryRepresentation: item as! CFDictionary)
         }
         let taken = Self.time(of: buffer)
-        Task { @MainActor in received(image, changed, taken) }
+        let sketch = ScreenSketch(image)
+        Task { @MainActor in received(image, changed, taken, sketch) }
     }
 
     /// The system's clock for media stands still during sleep, and the device's clock goes on. A time that cannot be right is none.

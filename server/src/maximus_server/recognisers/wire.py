@@ -18,7 +18,7 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
 
 from . import RecogniserError, Spoken
-from .beside import Beside
+from .beside import Beside, Door
 
 SAMPLE_RATE = 16_000
 OPEN_SECONDS = 3.0
@@ -102,12 +102,9 @@ class Realtime(ABC):
     def __init__(
         self, name: str, base_url: str, *, key: str | None = None, beside: Beside | None = None
     ) -> None:
-        """``beside`` is the program at that address, if this server started it."""
+        """``beside`` is a program that this server started. Each start of it has its own address and key."""
         self.name = name
-        self._beside = beside
-        scheme, _, rest = base_url.rstrip("/").partition("://")
-        self.url = f"{'wss' if scheme.lower() in ('https', 'wss') else 'ws'}://{rest}{self.path}"
-        self._headers = {"Authorization": f"Bearer {key}"} if key else {}
+        self._beside, self._url, self._key = beside, base_url, key
         self._closing: frozenset[asyncio.Task[None]] = frozenset()
 
     @abstractmethod
@@ -174,32 +171,44 @@ class Realtime(ABC):
             await asyncio.gather(sending, leaving, return_exceptions=True)
 
     async def _open(self) -> ClientConnection:
-        if self._beside is not None:
-            await self._beside.ready()
+        door = await self._beside.ready() if self._beside is not None else None
+        url, key = (door.url, door.key) if door is not None else (self._url, self._key)
         try:
             connection = await _Connect(
-                self.url,
-                additional_headers=self._headers,
+                self.address(url),
+                additional_headers={"Authorization": f"Bearer {key}"} if key else {},
                 proxy=None,  # one that is set for something else must not get the sound or the key
                 compression=None,
                 logger=_WIRE,
                 open_timeout=OPEN_SECONDS,
                 close_timeout=CLOSE_SECONDS,
             )
-        except InvalidStatus as refused:
-            raise RecogniserError(f"the recogniser answered {refused.response.status_code}") from None
         except TimeoutError:
             raise Stuck("the recogniser does not answer") from None
         except (OSError, WebSocketException) as error:
+            if door is not None and self._beside is not None:
+                self._beside.give_up(door)  # ours would have let us in, and whoever it was may have the key
+            if isinstance(error, InvalidStatus):
+                raise RecogniserError(f"the recogniser answered {error.response.status_code}") from None
             raise RecogniserError(f"cannot reach the recogniser: {type(error).__name__}") from None
         try:
             # Before any sound goes out and any word counts.
-            if self._beside and not await asyncio.to_thread(self._beside.holds, connection.local_address[1]):
+            if door is not None and not await self._is_ours(door, connection):
                 raise RecogniserError("another program answered in the place of the recogniser")
         except BaseException:  # also if the person presses Stop just now
             connection.transport.abort()
             raise
         return connection
+
+    def address(self, base_url: str) -> str:
+        """Where to connect to."""
+        scheme, _, rest = base_url.rstrip("/").partition("://")
+        return f"{'wss' if scheme.lower() in ('https', 'wss') else 'ws'}://{rest}{self.path}"
+
+    async def _is_ours(self, door: Door, connection: ClientConnection) -> bool:
+        return self._beside is not None and await asyncio.to_thread(
+            self._beside.holds, door, connection.local_address[1]
+        )
 
     async def _send(
         self,

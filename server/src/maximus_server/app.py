@@ -43,6 +43,8 @@ KEEP_SESSIONS = 50
 MARK = "maximus.mark"
 MARK_SECONDS = 5.0
 MARK_LOOK = 0.005
+#: How often to look whether the server can still hear people, in seconds.
+VOICE_LOOK = 0.5
 
 
 class _NoChat(ChatProvider):
@@ -69,6 +71,7 @@ class _Connection:
     assembler: Assembler = field(default_factory=Assembler)
     mark: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     marked: bool = False
+    voice: bool | None = None  #: What the device was told last, once it was told.
 
 
 @dataclass
@@ -208,6 +211,15 @@ class Connections:
             voice=self._voice(), rate=newer.RATE, hosted=self._hosted,
         )  # fmt: skip
         connection.live.runtime.publish(m.READY, ready)
+        connection.voice = ready["voice"]
+
+    def tell_voice(self, session_id: str) -> None:
+        """Tells the device if the server can hear people again, or no longer."""
+        connection, voice = self._open.get(session_id), self._voice()
+        if connection is None or connection.voice in (None, voice):
+            return
+        connection.voice = voice
+        connection.live.runtime.publish(m.VOICE, m.voice_message(connection.live.epoch, voice))
 
     def _still_open(self, token: str) -> str | None:
         """The name of the open session that a device calls its own."""
@@ -351,7 +363,9 @@ def build_agent(
         # The runtime does not say when a session ends, but it cancels the session's tasks.
         try:
             await connections.wait_for_mark(ctx)
-            await asyncio.Event().wait()
+            while True:
+                await asyncio.sleep(VOICE_LOOK)
+                connections.tell_voice(ctx.session_id)
         finally:
             connections.ended(ctx.session_id)
 
