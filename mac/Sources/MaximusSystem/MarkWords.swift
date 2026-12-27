@@ -9,6 +9,8 @@ struct MarkWords: Equatable {
     let text: String
     /// From their start to the end of the whole text.
     let after: Int
+    /// Tells whether the whole text is still the same one, without keeping it.
+    let print: Int
 
     /// So many places of the same words are looked at. Each one is a question to the app.
     static let mostPlaces = 40
@@ -17,26 +19,10 @@ struct MarkWords: Equatable {
 
     // MARK: What is looked for
 
-    /// Said about a word, and no part of it.
-    private static let about: Set<String> = [
-        "the", "a", "an", "word", "words", "text", "sentence", "line", "here", "this", "is", "das", "der", "die", "wort", "satz", "zeile", "hier", "ist",
-    ]
-
-    /// What a mark's text can mean, the most certain first: what is in quotation marks, all of it, and all without "the word".
+    /// What a mark's text can mean, the most certain first: what is in quotation marks, and all of it.
     static func terms(_ name: String) -> [String] {
-        var terms: [String] = []
-        for (open, close) in [("\"", "\""), ("“", "”"), ("„", "“"), ("«", "»")] {
-            guard let start = name.range(of: open), let end = name.range(of: close, range: start.upperBound..<name.endIndex) else { continue }
-            terms.append(String(name[start.upperBound..<end.lowerBound]))
-        }
-        terms.append(name)
-        var words = name.split(whereSeparator: \.isWhitespace).map(String.init)
-        func isAbout(_ word: String?) -> Bool { word.map { about.contains($0.lowercased().trimmingCharacters(in: .punctuationCharacters)) } ?? false }
-        while words.count > 1, isAbout(words.first) { words.removeFirst() }
-        while words.count > 1, isAbout(words.last) { words.removeLast() }
-        terms.append(words.joined(separator: " "))
         let edges = CharacterSet(charactersIn: "\"“”„«».,:;!?…").union(.whitespacesAndNewlines)
-        return terms.map { $0.trimmingCharacters(in: edges) }.reduce(into: []) { if $1.count > 1, !$0.contains($1) { $0.append($1) } }
+        return (NameFit.quoted(name) + [name]).map { $0.trimmingCharacters(in: edges) }.reduce(into: []) { if $1.count > 1, !$0.contains($1) { $0.append($1) } }
     }
 
     /// Every place where one of the terms stands as whole words. A later term counts only if an earlier one is nowhere.
@@ -87,7 +73,8 @@ struct MarkWords: Equatable {
         places(of: terms, in: read.text).map { place in
             let start = read.start + place.location
             return MarkWords(
-                range: NSRange(location: start, length: place.length), text: (read.text as NSString).substring(with: place), after: read.count - start)
+                range: NSRange(location: start, length: place.length), text: (read.text as NSString).substring(with: place), after: read.count - start,
+                print: read.text.hashValue)
         }
     }
 

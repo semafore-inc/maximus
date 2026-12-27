@@ -351,6 +351,9 @@ with `ignored` or `failed`, without a reply. Words that come later are a new req
 - For `highlight` and `circle`, `x` and `y` are the centre, and `w` and `h` the full size.
 - With `point`, `highlight`, `circle` and `arrow`, `text` should be the name of the control, as it is on the screen. The app looks
   near the place for a control with that name, and marks it exactly. Without one, it draws at the place that the server gave.
+  It compares the full names: "Copy Link" is not "Copy Image". What macOS calls such a control may stand beside the name, as in
+  "Save button", and quotation marks say which words are the name. With any other words around it, no control
+  is marked. If two fit equally well and the place does not decide, the app marks neither, and draws at the place.
   The same goes for the exact words in a text or a cell, and for the description of a picture. A `highlight` about as wide as a
   whole row marks the row and not only the cell. For something that has to be scrolled to first, the app shows an arrow, and
   marks it once it shows. The app never scrolls on its own for a mark.

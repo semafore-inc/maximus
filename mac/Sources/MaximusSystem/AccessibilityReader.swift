@@ -546,6 +546,11 @@ struct Element {
 
     var label: String { (try? readLabel()) ?? "" }
 
+    /// What macOS calls this kind of thing, in its own words and in those of the person's language, such as "row" and "Zeile".
+    var kinds: [String] {
+        [Roles.words(role: role, subrole: string(kAXSubroleAttribute) ?? ""), string(kAXRoleDescriptionAttribute)].compactMap { $0 }
+    }
+
     /// From the first place that has one. An error if a better place did not answer: "Opens a list" is no name for a
     /// button that may be called "Delete".
     func readLabel() throws -> String {

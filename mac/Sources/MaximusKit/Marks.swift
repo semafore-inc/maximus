@@ -44,7 +44,8 @@ public enum MarkSide: String, Sendable { case up, down, left, right }
     /// Where the marks are that were found before. One that is missing in the answer could not be asked, and stays as it is.
     func follow(_ ids: [String], reply: @escaping @MainActor ([String: MarkPlace]) -> Void)
     func forget(_ ids: [String])
-    /// A step reads its control or happens now, and the other apps should answer nothing else. A look waits until that is over.
+    /// A step reads its control or happens now, and the other apps should answer nothing else. A look waits until that is over, and
+    /// marks stay where they are.
     func hold(_ on: Bool)
 }
 
@@ -226,41 +227,4 @@ extension MarkWish {
     /// Marks no control, however close one is.
     public static let nothing = "\u{0}"
     public var isForControl: Bool { name != Self.nothing }
-}
-
-/// Whether the words beside a mark mean a control with this name.
-public enum NameFit: Int, Sendable, Comparable {
-    case no, partly, whole
-    public static func < (one: NameFit, other: NameFit) -> Bool { one.rawValue < other.rawValue }
-
-    /// Said about a control, and no part of its name.
-    private static let about: Set<String> = [
-        "the", "a", "here", "this", "click", "press", "choose", "open", "button", "menu", "tab", "field", "icon", "link", "checkbox", "row", "box",
-        "cell", "picture", "image", "photo", "word", "zeile", "zelle", "bild", "wort",
-        "der", "die", "das", "hier", "klicken", "knopf", "taste", "feld", "symbol", "menü",
-    ]
-    /// Shorter words are in everything.
-    private static let fewestLetters = 3
-
-    public static func of(_ label: String, in words: String) -> NameFit {
-        let (one, other) = (split(label), split(words))
-        guard !one.isEmpty, !other.isEmpty else {
-            // Only signs, such as "+".
-            let (a, b) = (label.trimmingCharacters(in: .whitespacesAndNewlines), words.trimmingCharacters(in: .whitespacesAndNewlines))
-            return !a.isEmpty && a == b ? .whole : .no
-        }
-        if one == other { return .whole }
-        let (bareOne, bareOther) = (one.filter { !about.contains($0) }, other.filter { !about.contains($0) })
-        if !bareOne.isEmpty, bareOne == bareOther { return .whole }
-        let (short, long) = one.count < other.count ? (one, other) : (other, one)
-        guard short.contains(where: { !about.contains($0) }), short.reduce(0, { $0 + $1.count }) >= fewestLetters else { return .no }
-        return long.indices.dropLast(short.count - 1).contains { long[$0...].starts(with: short) } ? .partly : .no
-    }
-
-    /// Whether the words are about a whole row.
-    public static func saysRow(_ words: String) -> Bool { split(words).contains { ["row", "zeile"].contains($0) } }
-
-    private static func split(_ text: String) -> [String] {
-        text.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil).split { !$0.isLetter && !$0.isNumber }.map(String.init)
-    }
 }

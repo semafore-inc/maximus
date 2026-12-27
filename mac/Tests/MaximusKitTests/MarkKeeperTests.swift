@@ -123,12 +123,4 @@ import Testing
         try draw("d", display: 2)
         #expect(finder.finds.count == 4)
     }
-
-    @Test(arguments: [
-        ("Save", "Save", NameFit.whole), ("Save", "the SAVE button", .whole), ("Save As…", "Save as", .whole), ("Save", "Save As…", .partly), ("Send", "Save", .no),
-        ("OK", "Look here", .no), ("Button", "The button", .no), ("OK", "Click OK", .whole), ("Tab", "Click this tab bar", .no), ("+", "+", .whole), ("+", "-", .no), ("", "Save", .no), ("Über uns", "über uns", .whole),
-        ("Weekly report", "Open Weekly report from Monday", .partly), ("art", "Start", .no),
-    ]) func namesFit(_ label: String, _ words: String, _ fit: NameFit) {
-        #expect(NameFit.of(label, in: words) == fit)
-    }
 }

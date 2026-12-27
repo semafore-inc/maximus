@@ -146,12 +146,14 @@ extension MarkSearch {
         guard var frame = try hit.element.frame() else { throw NoAnswer() }
         // Lists and pages use the same part again for something else.
         if let typed = hit.typed {
-            guard case .here(let words) = try typed.words.now(in: typed.field) else { return .gone }
-            hit.typed = (typed.field, words)
+            guard try typed.words.now(in: typed.field) == .here(typed.words) else { return .gone }
         }
         if let words = hit.words {
+            // Somebody writes in a field. Any other text is a new one if it changes, such as the next row of a list.
+            let isWritten = hit.element.role != "AXStaticText"
             switch try words.now(in: hit.element) {
             case .gone: return .gone
+            case .here(let now) where !isWritten && now != words: return .gone
             case .unseen: return .covered
             case .here(let now):
                 hit.words = now
@@ -164,7 +166,8 @@ extension MarkSearch {
             let named = Self.name(hit.namer, role), label = named.isEmpty ? hit.namer.string(kAXHelpAttribute) ?? "" : named
             // A row that a list uses again, or an app that does not answer. The first stays like that.
             if label.isEmpty, !hit.label.isEmpty { throw NoAnswer() }
-            if !hit.label.isEmpty, NameFit.of(label, in: hit.label) != .whole { return .gone }
+            // The full names, because "Copy Link" can become "Copy Image".
+            if !hit.label.isEmpty, label != hit.label { return .gone }
         }
         guard let pane = panes.first(where: { $0.number == hit.pane }) else { return .covered }
         guard let inside = visible(frame, hit.clips, pane) else { return hit.isAway ? away(frame, hit, pane, panes) ?? .covered : .covered }

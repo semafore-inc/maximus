@@ -29,7 +29,7 @@ import Testing
         #expect(await rig.wait { Self.isAt(rig.mark, 200, 200) })
     }
 
-    @Test(arguments: ["Click the Save button", "save", "Save.", "Here: Save"]) func wordsAroundTheNameDoNotMatter(_ words: String) async {
+    @Test(arguments: ["save", "Save.", "Save button", "Click the button \"Save\"", "Here: “Save”"]) func theNameCanBeWrittenInManyWays(_ words: String) async {
         let rig = MarkRig(window([Self.button("Save", 200, 200), Self.button("Send", 300, 200)]))
         rig.point(250, 240, words)
         #expect(await rig.wait { Self.isAt(rig.mark, 200, 200) })
@@ -59,14 +59,15 @@ import Testing
     }
 
     /// The app does not say that there is "Clear", and "Clear all" does something else.
-    @Test func aPartOfANameCountsOnlyRightThere() async {
+    @Test func aPartOfANameIsNoName() async {
         let rig = MarkRig(window([Self.button("Clear all", 300, 200)]))
         rig.point(240, 215, "Clear", id: "a")
         #expect(await rig.wait { rig.mark?.place != nil })
         #expect(rig.mark?.frame == nil)
         rig.session.clearDrawings()
         rig.point(310, 215, "Clear", id: "b")
-        #expect(await rig.wait { Self.isAt(rig.mark, 300, 200) })
+        #expect(await rig.wait { rig.mark?.place != nil })
+        #expect(rig.mark?.frame == nil)
     }
 
     @Test func aNamelessControlCountsOnlyRightThere() async {
@@ -321,11 +322,11 @@ import Testing
 
     // MARK: Where no app says what is there
 
-    private func guessed(longestGuess: TimeInterval = MarkFinder.longestGuess) async -> MarkRig {
+    private func guessed(longestGuess: TimeInterval = MarkFinder.longestGuess, kind: String = "point") async -> MarkRig {
         let made = MadeUpScreen()
         made.pane(10, CGRect(x: 100, y: 100, width: 600, height: 500))
         let rig = MarkRig(made, longestGuess: longestGuess)
-        rig.point(300, 300, "The red roof")
+        rig.point(300, 300, "The red roof", kind: kind)
         #expect(await rig.wait { rig.mark?.place != nil })
         return rig
     }
@@ -352,6 +353,20 @@ import Testing
         #expect(await rig.wait { rig.session.drawings.isEmpty })
     }
 
+    /// It says something of its own, and the person may still be reading it.
+    @Test func aNoteStaysUntilItsWindowChanges() async throws {
+        let made = window([MadeUpScreen.part("AXScrollArea", CGRect(x: 100, y: 100, width: 600, height: 500))])
+        let page = MarkRig(made, longestGuess: 0.2)
+        page.point(300, 300, "Nothing is due this week.", kind: "note")
+        for rig in [await guessed(longestGuess: 0.2, kind: "note"), page] {
+            #expect(await rig.wait { rig.mark?.place != nil })
+            try await Task.sleep(for: .milliseconds(900))
+            #expect(rig.session.drawings.count == 1)
+            rig.change { rig.made.panes = [] }
+            #expect(await rig.wait { rig.mark?.isVisible != true })
+        }
+    }
+
     @Test func anAnswerForARemovedMarkBringsNothingBack() async throws {
         let rig = MarkRig(window([Self.button("Save", 200, 200)]))
         rig.point(210, 210, "Save")
@@ -376,7 +391,7 @@ import Testing
 
     @Test func aLongTextIsNotReadOutAsAName() async {
         let rig = MarkRig(window([Self.button("Save", 200, 200)]))
-        rig.point(210, 210, "Press Save here once you have written everything that you wanted to write")
+        rig.point(210, 210, "Press \"Save\" here once you have written everything that you wanted to write")
         #expect(await rig.wait { rig.session.reply == "Here: Save." })
     }
 

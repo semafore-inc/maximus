@@ -50,6 +50,17 @@ import Testing
         #expect(place([NSPoint(x: 720, y: 435)], size: NSSize(width: 1400, height: 860)) == BarSpot(corner: .centre))
     }
 
+    /// The first point is the one of the step. A covered mark is a pity, and a covered control stops the step.
+    @Test func ifMarksAreEverywhereItStillLeavesTheControl() {
+        let step = NSPoint(x: 720, y: 840)
+        let marks = [200, 720, 1240].flatMap { x in [NSPoint(x: x, y: 830), NSPoint(x: x, y: 40)] }
+        for home in BarCorner.allCases {
+            let spot = place([step] + marks, home: home)
+            #expect(!spot.frame(of: size, in: area).insetBy(dx: -BarSpot.margin, dy: -BarSpot.margin).contains(step))
+        }
+        #expect(place([step, NSPoint(x: 100, y: 830)] + marks).corner == .right, "as many of the marks as it can")
+    }
+
     // MARK: A field that Maximus types into
 
     private func covers(_ spot: BarSpot, _ field: NSRect, in area: NSRect) -> Bool { spot.frame(of: size, in: area).intersects(field) }

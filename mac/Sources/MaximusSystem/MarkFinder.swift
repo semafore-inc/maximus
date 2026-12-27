@@ -57,7 +57,8 @@ public final class MarkFinder: MarkPlacing, @unchecked Sendable {
             let isWanted: @Sendable () -> Bool = { [wanted] in wanted.withLock { $0.looks[wish.id] == look } }
             let point = DisplaySpace.point(wish.point, on: area), pane = window(at: point, in: area, among: screen.panes() ?? [])
             let (place, found) = findNow(wish, in: area, isWanted: isWanted)
-            let until = Date().addingTimeInterval(longestGuess)
+            // A note names nothing that could be gone, and the person may still be reading it.
+            let until = wish.isForControl ? Date().addingTimeInterval(longestGuess) : .distantFuture
             // Handed over to the other queue, and not used here any more.
             nonisolated(unsafe) let hit = found
             queue.async { [self] in
@@ -125,14 +126,18 @@ public final class MarkFinder: MarkPlacing, @unchecked Sendable {
         return now?.number != guess.pane?.number || now?.frame != guess.pane?.frame
     }
 
+    /// Nothing while a step reads or presses: the app under it answers one question after the other. A mark that is missing in
+    /// the answer stays as it is.
     private nonisolated func followNow(_ ids: [String]) -> [String: MarkPlace] {
+        let isHeld = { [isHeld] in isHeld.withLock { $0 } }
+        guard !isHeld() else { return [:] }
         let known = screen.panes()
         var places: [String: MarkPlace] = [:]
         for id in ids {
             if let guess = guesses[id], isOver(guess, among: known) { (places[id], guesses[id]) = (.gone, nil) }
         }
         guard let panes = known else { return places }
-        for id in ids {
+        for id in ids where !isHeld() {
             guard var one = kept[id] else { continue }
             let view = MarkSearch(
                 screen: screen, area: one.area, hidden: hidden.now, own: ProcessInfo.processInfo.processIdentifier,
