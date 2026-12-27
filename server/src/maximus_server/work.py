@@ -724,7 +724,7 @@ class Worker(Tidier):
                 turn.wrote = (*turn.wrote, action)
                 self._told_no = False
             held = not action.draws and self._older_runs()
-            if held or self._gate.queue or (self._unfinished and self._must_hear_all(action)):
+            if held or self._gate.queue or self._must_hear_all(action, frame):
                 self._gate.queue.append((action, frame))
             else:
                 self._send(action, frame, publish)
@@ -751,7 +751,7 @@ class Worker(Tidier):
             return
         if self._older_runs():
             return
-        while self._gate.queue and not (self._unfinished and self._must_hear_all(self._gate.queue[0][0])):
+        while self._gate.queue and not self._must_hear_all(*self._gate.queue[0]):
             action, frame = self._gate.take()
             objection = self._gate.objection(action, frame, self._refused_verbs())
             if objection is not None:
@@ -786,7 +786,7 @@ class Worker(Tidier):
         ask = self._asks.current
         message = m.action_message(
             self.epoch, self.task.id, self.task.rev, name, frame.number, frame.display, action,
-            from_partial=step.partial, ask=ask,
+            from_partial=self._from_half, ask=ask,
         )  # fmt: skip
         self._asks.sent(ask)
         self._gate.sent(action)

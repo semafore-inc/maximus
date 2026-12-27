@@ -48,9 +48,19 @@ class Holder(Prover):
 
     # ---- what is still being said ------------------------------------------------------------
 
-    def _must_hear_all(self, action: m.Action) -> bool:
-        """Whether a step must not start from half a sentence."""
-        return not only_moves_around(action)
+    @property
+    def _from_half(self) -> bool:
+        """Whether the model knows a sentence of this request only in part.
+
+        A voice that it has not read yet cannot be the reason for a step, and the device holds the step for a
+        moment then. Words that it said are not for us do not belong to the request any more.
+        """
+        ours = self.task.utterances if self.task is not None else ()
+        return self._speech.cut or any(u in self._open and self._briefing.knows(u) for u in ours)
+
+    def _must_hear_all(self, action: m.Action, frame: Frame) -> bool:
+        """Whether a step has to wait, because the end of its sentence may change what it means."""
+        return self._from_half and not only_moves_around(action, self.frames.names(frame.number))
 
     # ---- a screen that may have changed ---------------------------------------------------------
 
