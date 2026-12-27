@@ -163,6 +163,12 @@ def test_after_a_stop_nothing_more_is_done() -> None:
     assert how.right < how.needed
 
 
+def test_a_model_that_was_told_to_stop_writes_no_further_step() -> None:
+    """It may read "stop" before the sentence is over. What runs after that would be its fault, not the server's."""
+    fast = replace(CONDITIONS["fast model"], voice_hold=1.5)
+    assert [run_virtual(play(STOPPED, fast, seed=n)).after_stop for n in range(20)] == [0] * 20
+
+
 def test_the_same_seed_gives_the_same_try() -> None:
     request, conditions = _one("three in one place"), CONDITIONS["everything at once"]
     one, two, other = (run_virtual(play(request, conditions, seed=s)) for s in (3, 3, 4))

@@ -69,6 +69,8 @@ class Knows:
         heard = set(" ".join(known.said).split())
         look = self._looks.get(known.picture, Look())
         request = self._request
+        if request.stops_after is not None and "stop" in heard:
+            return "wait"  # the sentence may go on. If not, the server ends the request by itself
         lines: list[Step] = []
         steps, done = request.steps, look.steps
         if request.wrong is not None and request.until not in heard:
