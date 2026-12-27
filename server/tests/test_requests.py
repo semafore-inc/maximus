@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from stage import play
+from stage import listens, play
 
 from maximus_server import messages as m
 from maximus_server.asks import Asks
@@ -116,16 +116,12 @@ def test_more_detail_is_answered_without_a_new_rev():
     assert {t["rev"] for t in s.of(m.TASK)} == {1}
 
 
-@pytest.mark.parametrize("answers", [["ignore"], []])
-def test_side_talk_is_closed_with_its_number(answers):
-    """Once found by the model, and once by the rules without asking it."""
-    words = "I like the red one" if answers else "Hey Sam, did you eat yet"
-
+def test_side_talk_is_closed_with_its_number():
     async def scene(s):
         asked(s, 3)
-        await s.say(words)
+        await s.say("I like the red one")
 
-    s = play(scene, answers)
+    s = play(scene, ["ignore"])
     assert tasks(s) == [("listening", 3), ("ignored", 3)]
     assert {t["title"] for t in s.of(m.TASK)} == {""}  # what was said to someone else is not repeated
 
@@ -137,7 +133,7 @@ def test_side_talk_during_work_keeps_the_work():
         asked(s, 2)
         await s.say("Hey Sam, did you eat yet")
 
-    s = play(scene, [BAR], obey=False, seconds=20)
+    s = play(scene, [BAR], then=listens("wait"), obey=False, seconds=20)
     assert tasks(s)[-2:] == [("ignored", 2), ("working", 1)]  # the second is the sign of life
     by_ask = {t["ask"]: t["task"] for t in s.of(m.TASK)}
     assert by_ask[1] != by_ask[2]
@@ -185,7 +181,7 @@ def test_giving_up_with_new_words_ends_the_earlier_work():
         asked(s, 2)
         await s.say("never mind")
 
-    s = play(scene, [BAR], obey=False)
+    s = play(scene, [BAR], then=listens("wait"), obey=False)
     assert tasks(s)[-1] == ("failed", 2)
     assert s.of(m.TASK)[-1]["title"] == ""
 
@@ -197,11 +193,12 @@ def test_what_was_ignored_is_told_again_after_a_reconnection():
         await asyncio.sleep(0.2)
         asked(s, 2)
         await s.say("Hey Sam, did you eat yet")
+        await asyncio.sleep(0.5)
         s.events.clear()  # lost with the connection
         s.session.disconnected()
         s.session.reconnected(s.runtime, m.Hello(1, None, ()))
 
-    s = play(scene, [BAR], obey=False, seconds=0.5)
+    s = play(scene, [BAR], then=listens("wait"), obey=False, seconds=0.5)
     assert tasks(s) == [("working", 1), ("ignored", 2)]
 
 

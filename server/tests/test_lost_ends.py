@@ -5,7 +5,7 @@ import pathlib
 import re
 
 import pytest
-from stage import play
+from stage import listens, play
 
 import maximus_server
 from maximus_server import messages as m
@@ -313,7 +313,7 @@ def test_a_settled_sentence_without_an_end_does_not_take_the_next_one_along():
         s.ask = 2
         await s.say("open the settings", utterance="u3")
 
-    s = play(scene, then=CLICK, first=0.1, seconds=2)
+    s = play(scene, then=listens(CLICK), first=0.1, seconds=2)
     assert s.labels[-1] == "General"
     assert s.actions[-1]["ask"] == 3
 

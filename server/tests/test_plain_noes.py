@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from stage import play
+from stage import listens, play
 
 from maximus_server import messages as m
 from maximus_server.joining import Part
@@ -203,16 +203,16 @@ def test_work_that_was_given_up_can_be_asked_for_again():
 
 
 @pytest.mark.parametrize("words", ["stop", "never mind", "no wait stop"])
-def test_a_lone_stop_without_work_starts_nothing(words):
+def test_a_lone_stop_without_work_is_a_question_for_the_model_and_does_nothing(words):
     async def scene(s):
         await s.say("send it to Bob")
         await asyncio.sleep(4)
         await s.say(words, utterance="u2")
 
-    s = play(scene, then=SEND + "done", seconds=10)
+    s = play(scene, then=listens(SEND + "done"), seconds=10)
     assert s.labels == ["Send"]
     last = s.of(m.TASK)[-1]
-    assert (last["state"], last["ask"], s.said) == ("ignored", 2, [])
+    assert (last["state"], last["ask"], s.said) == ("done", 2, [])
 
 
 def test_stop_may_begin_a_request():
@@ -311,7 +311,7 @@ def test_the_answer_never_mind_to_please_say_it_again_ends_the_request():
         number(s, 2)
         s.session.spoken(Part("mic", 2, "never mind", "final"))
 
-    s = play(scene, then=BAR + "done", seconds=30)
+    s = play(scene, then=listens(BAR + "done"), seconds=30)
     assert s.actions == []
     assert s.session.task is None
 

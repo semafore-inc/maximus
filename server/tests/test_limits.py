@@ -6,7 +6,7 @@ A word list may add caution. It never takes any away, and neither does a timer.
 import asyncio
 
 import pytest
-from stage import play
+from stage import listens, play
 
 from maximus_server import messages as m
 from maximus_server.hearing import Relation, Transcript
@@ -190,7 +190,7 @@ def test_a_polite_stop_ends_the_work(words):
         await s.say("make it a bar chart")
         await s.say(words, utterance="u2")
 
-    s = play(scene, first=2.0, then=BAR + "done")
+    s = play(scene, first=2.0, then=listens(BAR + "done"))
     assert s.labels == []
     assert s.session.task is None
 

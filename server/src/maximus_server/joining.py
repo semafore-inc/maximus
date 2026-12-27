@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from .hearing import count_words, gives_up, what_follows
+from .hearing import count_words, halts, what_follows
 from .messages import MAX_TYPED_CHARS, WordUpdate
 from .noises import meaning
 from .rules import limits, open_negation, plain
@@ -228,7 +228,7 @@ class OneSpeech:
         if part.state == "lost" and part.number != speech.lost_in:
             # Another piece is missing. An earlier question was not about that.
             speech = replace(speech, asked=None, lost_in=part.number)
-        stops = part.state == "final" and gives_up(part.text)  # that needs nothing from before it
+        stops = part.state == "final" and halts(part.text)  # that needs nothing from before it
         lost = part.state == "lost" or too_long or (speech.lost and not stops)
         final = part.state == "final" and not lost
         self._open = replace(speech, text=text, lost=lost, cut=part.state != "live")
@@ -397,4 +397,4 @@ def _join(before: str, after: str) -> str:
 
 def alone_if_it_stops(whole: WordUpdate, new: str) -> WordUpdate:
     """ "Never mind" after a cut is about all of it, whatever the words before the cut were."""
-    return replace(whole, text=new) if whole.final and gives_up(new) else whole
+    return replace(whole, text=new) if whole.final and halts(new) else whole

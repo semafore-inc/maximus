@@ -14,7 +14,7 @@ from types import MappingProxyType
 from . import messages as m
 from .announcer import short_title
 from .asking import adds_nothing, asks_for_something, only_warns, says_the_same
-from .hearing import Relation, Utterance, is_side_talk
+from .hearing import Relation, Utterance
 from .joining import Joined, Part
 from .noises import says_nothing_yet
 from .refusals import is_no, is_yes, named_verbs, negated_verbs
@@ -198,11 +198,13 @@ class Listener(Results):
         *,
         ours: bool,
         typed: bool = False,
+        stops: bool = False,
     ) -> None:
-        """Decides whether these are the person's next words. ``new`` is the part that is new, if known."""
+        """Decides whether these are the person's next words. ``new`` is the part that is new, if known.
+
+        ``stops`` if they are only a "stop" or the like. The model hears that too.
+        """
         said = new if new is not None else update.text
-        if new is not None and is_side_talk(new):
-            return
         if before is None:
             self._began = (update.utterance, self._last_words)
         # A sentence that ends with the words we know says nothing new. That only makes up for its own end.
@@ -210,7 +212,7 @@ class Listener(Results):
         if not same:
             self._way_out.sounds(update.utterance)
         ends = update.final and new is None and same and self._way_out.misses(update.utterance)
-        if not ends and not asks_for_something(said, typed=typed):
+        if not ends and not stops and not asks_for_something(said, typed=typed):
             return
         self._notice_silence(update.utterance)
         if not update.final:  # its end may go missing too, or be nothing but a "Thank you."
@@ -221,7 +223,7 @@ class Listener(Results):
             self._asks.inherit(cut, update.utterance)  # the device took the answer for the same speech
         grew = before is None or plain(update.text).startswith(plain(before.text))
         replaced = not grew and self._way_out.misses(update.utterance)
-        self._hear_more(update.utterance, ours=ours, new=not same)
+        self._hear_more(update.utterance, ours=ours, new=not same, stops=stops)
         if replaced and self.task is not None and update.utterance in self.task.utterances:
             self._unlearn(update.utterance)  # other words came in its place
         if ours and self._began[0] == update.utterance:
@@ -275,10 +277,10 @@ class Listener(Results):
         if name in self._open and self._now() - self._open[name] >= self.options.silence - 0.002:
             self._way_out.cut(name)
 
-    def _hear_more(self, utterance: str, *, ours: bool, new: bool) -> None:
+    def _hear_more(self, utterance: str, *, ours: bool, new: bool, stops: bool = False) -> None:
         """Words that are finished make up for an end that is missing."""
         waited = self._way_out.held
-        self._way_out.heard(utterance, ours=ours, new=new)
+        self._way_out.heard(utterance, ours=ours, new=new, stops=stops)
         answered = waited and not self._way_out.held and not self._question
         if answered and self.task is not None and self.task.state == "asking":
             self.task = replace(self.task, state="listening")

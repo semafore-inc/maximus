@@ -83,6 +83,11 @@ class WayOut:
         made_up = any(cut.name == earlier for cut in self._made_up.get(utterance, ()))
         return made_up and not self._is_missing(earlier) and earlier not in self._going_on
 
+    def only_made_up_by(self, utterance: str) -> frozenset[str]:
+        """The sentences whose end is missing, and since when nobody has said anything but this utterance."""
+        others = frozenset[_Cut]().union(*(cuts for name, cuts in self._made_up.items() if name != utterance))
+        return frozenset(cut.name for cut in self._made_up.get(utterance, frozenset()) - others)
+
     def needs_words(self, utterance: str) -> bool:
         """Whether an end is missing, or was until this utterance made up for it. A noise cannot do that."""
         return self.held or bool(self._made_up.get(utterance))
@@ -157,16 +162,21 @@ class WayOut:
             cuts = cuts | self._will_make_up.get(utterance, frozenset())
             self._will_make_up = MappingProxyType({**kept, utterance: cuts})
 
-    def heard(self, utterance: str, *, ours: bool, new: bool = True) -> None:
-        """The person finished a sentence. Without anything ``new``, only what it said before can count."""
+    def heard(self, utterance: str, *, ours: bool, new: bool = True, stops: bool = False) -> None:
+        """The person finished a sentence. Without anything ``new``, only what it said before can count.
+
+        If they only wanted everything to ``stop``, that is not the end that was missing. It makes up for it
+        as later words do, so the end is missing again should the stop be for somebody else.
+        """
         self._asks.found_end(utterance)
         self._going_on = self._going_on - {utterance}
         names = {utterance, *(f"#{number}" for number in self._asks.numbers_of(utterance))}
         own = frozenset(cut for cut in self._missing | self._all_made_up() if cut.name in names)
+        own = own if not stops else frozenset()
         self._made_up = MappingProxyType({u: made - own for u, made in self._made_up.items()})
         self._missing = self._missing - own
         waiting = self._missing | self._all_made_up()
-        waiting = waiting if new else waiting & self._will_make_up.get(utterance, frozenset())
+        waiting = waiting if new or stops else waiting & self._will_make_up.get(utterance, frozenset())
         self._will_make_up = _without(self._will_make_up, utterance)
         if ours:  # later words count too, should the first ones be for somebody else
             self._make_up(utterance, waiting)

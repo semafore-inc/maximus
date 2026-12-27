@@ -15,7 +15,8 @@ from . import messages as m
 from .announcer import short_title
 from .asking import asks_for_something
 from .conversation import Conversation
-from .hearing import KEEP, Judgement, Relation, Utterance, wants_nothing
+from .halting import Halting
+from .hearing import KEEP, Judgement, Relation, Utterance, halts
 from .joining import Joined, Part, alone_if_it_stops
 from .listener import UNHEARD
 from .once import one_message
@@ -23,13 +24,12 @@ from .refusals import named_verbs, negated_verbs
 from .rules import may_limit, plain
 from .runtime import Runtime
 from .tasks import Task
-from .watching import Watcher
 
 #: How soon after a new connection the device repeats the numbers that are still open.
 AGAIN_S = 0.5
 
 
-class LiveSession(Watcher):
+class LiveSession(Halting):
     """See the module text."""
 
     _stopped: bool = False  # until the device numbers a new request
@@ -380,6 +380,7 @@ class LiveSession(Watcher):
         else:
             self._listen_until(self.options.silence if self._speech.cut else self.options.patience)
         self._unheard = False
+        self._limit_again()
         self._maybe_check()
         self._poke()
 
@@ -481,7 +482,7 @@ class LiveSession(Watcher):
         said = self._transcript.get(name)
         self._others = {other: at for other, at in self._others.items() if other != name}
         self._lose_end(name)
-        if said is None or said.aside or (self.task is None and wants_nothing(said.text)):
+        if said is None or said.aside:
             self._shut(name)
             if self.task is not None and said is None and self._speech.was_asked():
                 self._announce(state="asking")  # one more noise, and the question is still there
@@ -643,7 +644,8 @@ class LiveSession(Watcher):
         if not typed:
             self._asks.words(update.utterance, self._last_words)
         joined = new is not None and plain(new) != plain(update.text)
-        self._hear(update, before, new if joined else None, ours=ours, typed=typed)
+        stops = update.final and (judged.relation is Relation.HALTED or halts(update.text))
+        self._hear(update, before, new if joined else None, ours=ours, typed=typed, stops=stops)
         self._notice_cut(update.utterance)  # before anything is sent because of these words
         self._note_side_talk(update, ours=ours)
         if update.final:
@@ -706,9 +708,6 @@ class LiveSession(Watcher):
         if relation is Relation.ASIDE:
             self._leave_out(update.utterance)
             return
-        if relation is Relation.ABANDONED:
-            self._abandon()
-            return
         if relation is Relation.SAME and not update.final:
             return
         self._ready = self._ready - {update.utterance} | ({update.utterance} if judged.ready else set())
@@ -722,6 +721,8 @@ class LiveSession(Watcher):
         if relation is Relation.CHANGED:
             self._asks.accept((update.utterance,))
             self._change(update.text)
+        elif relation is Relation.HALTED:
+            self._stop_all(update.utterance)
         elif relation is not Relation.SAME:
             self._doubt_done()
         elif self._last_end != "wait" and self._turn is None:
@@ -750,19 +751,6 @@ class LiveSession(Watcher):
         self._pin()
         self.log.add("request", self.task.id, self.task.rev, text=update.text)
         self._replace_work("request")
-
-    def _abandon(self) -> None:
-        if self.task is None:
-            return
-        self.log.add("abandoned", self.task.id, self.task.rev)
-        cut = [name for name in self.task.utterances if self._way_out.was_cut(name)]
-        self._refuse_the_rest()
-        self.task = replace(self.task, rev=self.task.rev + 1)
-        self._dismiss()
-        self._drop_request()
-        for name in cut:
-            self._unlearn(name)
-        self._briefing.note("The person gave up the earlier request.")
 
     def _question_runs_out(self) -> bool:
         """After that, a "yes" cannot be the answer any more, and another order has nothing to do with it."""

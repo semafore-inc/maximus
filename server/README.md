@@ -302,6 +302,21 @@ Messages between the server and the device follow the [contract](../contract/REA
   be done because of it. What was really done stays. So it does no harm if words that say no in a language without a list let
   the work go on: "ne fais pas ça" has nothing before it that could be carried out. "And click General" has to be said again
   in full, too. Only if the device itself sends the rest of the same utterance is the sentence whole after all.
+- **"Stop" stops at once, and the model says what it means.** Words that are only a "stop", a "never mind" or the like make
+  the device drop every step that it has not finished, in the same moment and without a question to the model. Then the
+  model reads them. If the person gave the request up, it ends without a check.
+  From then on, everything that goes wrong leaves the work stopped. A step runs again only if the model wrote it in two
+  answers that had read the stop. That alone is not enough, because a model may have missed the stop. The model must also
+  have said in an earlier answer what the stop meant: `ignore` for talk with somebody else, or `change` for another wish.
+  Or the person must have said something new, or that very word was offered in a question, as in "Save it or cancel?".
+  If the model misses the stop twice, nothing runs and the person gets one short question. If nobody answers that within 10
+  seconds, or the model does not say within 5 what was meant, the request ends without a word (`halted_ask` and `halted` in
+  [`runtime.py`](src/maximus_server/runtime.py)).
+  Only these few English words stop without a model. "Hör auf" or "arrête" hold the next steps like all new words, but a step
+  that is at the device already still runs, until the model has read them.
+- **No words tell the server whom they are for.** "Hi Anna, open the settings" may be a request. Only the model says that
+  something was meant for somebody else. If the end of such a sentence gets lost before the model has read it, the server
+  asks for it again.
 - **Side talk covers only what the model has read.** If the sentence goes on, or gets a "wait", it is read again as a
   whole.
 - **Some steps wait for the end of the sentence,** such as sending, closing or deleting, and everything that presses

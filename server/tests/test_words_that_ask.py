@@ -5,7 +5,7 @@ import random
 import unicodedata
 
 import pytest
-from stage import play
+from stage import listens, play
 from test_lost_ends import CLICK, CUT, break_off, fall_silent, lose_connection, lose_the_words, until_asked
 from test_noise_after_a_cut import held_after
 
@@ -139,7 +139,7 @@ def test_a_stop_at_the_end_of_the_cut_sentence_ends_the_work(said, more, name, t
         await asyncio.sleep(1)
         s.task = s.session.task
 
-    s = play(scene, [], then=CLICK, first=0.2, seconds=30)
+    s = play(scene, [], then=listens(CLICK), first=0.2, seconds=30)
     assert s.task is None
     assert len(s.actions) == s.before
 
@@ -147,7 +147,7 @@ def test_a_stop_at_the_end_of_the_cut_sentence_ends_the_work(said, more, name, t
 @pytest.mark.parametrize("cut", CUTS)
 @pytest.mark.parametrize("final", [False, True])
 @pytest.mark.parametrize("name", ["u1", "u2"])
-@pytest.mark.parametrize("text", [*NOTHING, *made_up_words(8, seed=3), "stop it", "no", "Hold on."])
+@pytest.mark.parametrize("text", [*NOTHING, *made_up_words(8, seed=3), "no", "Hold on."])
 def test_they_release_nothing(text, name, final, cut):
     held_after(lambda s: s.say(text, utterance=name, final=final), cut)
 
@@ -256,17 +256,45 @@ def test_the_model_forgets_it_too_when_the_person_gives_up(cut):
 
 @pytest.mark.parametrize("cut", CUTS)
 @pytest.mark.parametrize("texts", [("Never mind.",), ("cancel",), ("stop", "Stop."), ("no wait stop",)])
-def test_giving_up_still_ends_the_work_at_once(texts, cut):
+def test_giving_up_still_ends_the_work(texts, cut):
     async def scene(s):
         await s.say(CUT, final=False, gap=0.05)
         await cut(s, "u1")
         await asyncio.sleep(1)
         s.before = len(s.actions)
         await s.say(*texts, utterance="u2")
+        await asyncio.sleep(1)
         assert s.session.task is None
 
-    s = play(scene, [], then=CLICK, first=0.2, seconds=30)
+    s = play(scene, [], then=listens(CLICK), first=0.2, seconds=30)
     assert len(s.actions) == s.before
+
+
+@pytest.mark.parametrize("cut", CUTS)
+@pytest.mark.parametrize("whole", [True, False])
+@pytest.mark.parametrize("text", ["stop it", "Never mind.", "no wait stop"])
+def test_a_stop_is_not_the_end_that_was_missing(text, whole, cut):
+    """Nobody reads the half sentence as a request, not even a model that does not understand the stop."""
+
+    def then(talk):
+        return CLICK if any("general" in one.text for one in talk.messages) else "wait"
+
+    async def scene(s):
+        if whole:
+            await s.say("sort the list by name", utterance="u0", gap=0.05)
+            await asyncio.sleep(1)
+        await s.say(CUT, final=False, gap=0.05)
+        await cut(s, "u1")
+        await asyncio.sleep(1)
+        s.before, s.asked = len(s.actions), len(s.model.asked)
+        await s.say(text, utterance="u2")
+
+    s = play(scene, [], then=then, first=0.2, seconds=30)
+    assert len(s.actions) == s.before
+    assert len(s.model.asked) > s.asked
+    read = " ".join(one.text for one in s.model.asked[-1].messages)
+    assert "general" not in read
+    assert ("sort the list" in read) is whole
 
 
 @pytest.mark.parametrize("track", ["mic", "words"])

@@ -460,9 +460,11 @@ def test_talk_with_somebody_else_is_not_asked_for_again():
     async def scene(s):
         number(s, 1)
         await asyncio.sleep(0.3)
+        s.session.spoken(Part("mic", 1, "Hey Sam are you there", "live"))
+        await asyncio.sleep(2)
         s.session.spoken(Part("mic", 1, "Hey Sam are you there", "lost"))
 
-    assert play(scene, seconds=60).said == []
+    assert play(scene, then="ignore", seconds=60).said == []
 
 
 def test_words_behind_ignored_microphone_speech_are_asked_for():
