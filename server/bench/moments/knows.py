@@ -38,6 +38,7 @@ class Knows:
         self.checks = 0
         self.dropped = 0  #: Questions that the server took back before they were answered.
         self.empty = 0  #: Answers without a step, and not the end either.
+        self._warm_at = 0.0  #: A cold model warms up from its first question, also if that is taken back.
 
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """See :class:`~maximus_server.models.ActionModel`."""
@@ -47,9 +48,12 @@ class Knows:
             yield self._check(conversation)
         else:
             self.asked += 1
-            cold = self._times.cold if self.asked == 1 else 0.0
+            now = asyncio.get_running_loop().time()
+            if self.asked == 1:
+                self._warm_at = now + self._times.cold
+            wait = max(0.0, self._warm_at - now)
             try:
-                await asyncio.sleep(cold + self._draws.time("answer", self._times.answer))
+                await asyncio.sleep(wait + self._draws.time("answer", self._times.answer))
             except asyncio.CancelledError:
                 self.dropped += 1
                 raise
@@ -65,6 +69,8 @@ class Knows:
         heard = set(" ".join(known.said).split())
         look = self._looks.get(known.picture, Look())
         request = self._request
+        if request.stops_after is not None and "stop" in heard:
+            return "wait"  # the sentence may go on. If not, the server ends the request by itself
         lines: list[Step] = []
         steps, done = request.steps, look.steps
         if request.wrong is not None and request.until not in heard:

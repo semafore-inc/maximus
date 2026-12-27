@@ -7,6 +7,7 @@ import asyncio
 
 import pytest
 from stage import play
+from test_live_view import looks
 
 from maximus_server.work import DECIDE
 
@@ -23,6 +24,7 @@ def shown(call):
 def by_sight(call):
     """Clicks one after the other, each only once the picture shows the one before it."""
     wrote = sum("click" in one.text for one in call.messages if one.role == "assistant")
+    wrote -= sum("not sent, because more was said" in one.text for one in call.messages)
     if shown(call) < wrote:
         return "wait"
     return [BAR, PIE, "done"][min(wrote, 2)]
@@ -195,3 +197,31 @@ def test_new_words_do_not_wait_for_the_picture():
 
     s = play(scene, then=by_sight, first=0.3, seconds=8, sees=False)
     assert s.then > s.asked
+
+
+def test_new_words_still_count_as_new_if_their_question_was_taken_back():
+    """They ask to wait for something more. That holds although the model is asked about them twice."""
+
+    def waits(call):
+        said = " ".join(one.text for one in call.messages if one.role == "user")
+        wrote = any("click" in one.text for one in call.messages if one.role == "assistant")
+        what = "upload" if "upload" in said else "download"
+        return f'wait "the {what} is finished"' if wrote else BAR
+
+    async def scene(s):
+        s.obey = False
+        await looks(s, "live")
+        s.show(b"0")
+        s.type("click bar and tell me when the download is finished")
+        await asyncio.sleep(0.7)
+        s.finish(s.actions[0]["id"], picture=False)
+        await asyncio.sleep(1.8)
+        s.waited = s.of("maximus.task")[-1]["title"]
+        s.type("and tell me when the upload is finished")
+        await asyncio.sleep(0.2)
+        s.show(b"1")  # the step from before shows now
+
+    s = play(scene, then=waits, first=0.5, seconds=5, sees=False)
+    assert s.waited == "Waiting: the download is finished"
+    assert s.session.counters["outrun"] == 1
+    assert s.of("maximus.task")[-1]["title"] == "Waiting: the upload is finished"

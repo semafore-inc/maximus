@@ -33,8 +33,9 @@ class Overtaken(Worker):
     def _note_effects(self) -> None:
         """A new picture. If it shows the steps that still ran when the model was asked, it is asked again.
 
-        Its answer could only have been to wait for them. This happens once for the same steps, so neither a
-        clock on the screen nor a slow model can keep it from answering.
+        It cannot know from the older picture what came of them, so it would most likely wait. New words that
+        it was asked about are not lost: they stay in the conversation, and still count as new. This happens
+        once for the same steps, so neither a clock on the screen nor a slow model can keep it from answering.
         """
         super()._note_effects()
         turn, latest = self._turn, self.frames.latest
@@ -61,6 +62,7 @@ class Overtaken(Worker):
     def _ask_anew(self, why: str) -> None:
         """What the model was told stays in the conversation. It reads only what is new."""
         self.counters[why] += 1
+        self._alone -= 1  # nobody has answered this one, so the next one takes its place
         self._replace_work(why)
         self._poke()
         self._maybe_check()  # that has ended a check beside it, too
