@@ -27,6 +27,8 @@ import Observation
     @ObservationIgnored private var pictures = 0
     @ObservationIgnored private var areas = 0
     @ObservationIgnored private var samples = 0
+    /// How many words each sentence had. The words themselves are not kept.
+    @ObservationIgnored private var words: [String: Int] = [:]
     @ObservationIgnored private var peak: Float = 0
     @ObservationIgnored private var lastFrame = 0
     /// Nothing while the controls are not being counted.
@@ -42,7 +44,13 @@ import Observation
         self.pointer = pointer
     }
 
-    public func connect() { onEvent?(.connection(up: true)) }
+    public func connect() {
+        onEvent?(.connection(up: true))
+        onEvent?(.ready(ready([:])))
+    }
+    private func ready(_ fields: [String: JSONValue]) -> JSONValue {
+        .object(fields.merging(["v": 1, "epoch": .number(Double(max(epoch, 1))), "resumed": true, "words": true]) { $1 })
+    }
     public func disconnect() {
         count = nil
         isBusy = false
@@ -87,10 +95,12 @@ import Observation
 
     private func listen() {
         samples = 0
+        words = [:]
         peak = 0
         session?.setMicrophone(on: true)
         after(5000) { link in
             link.session?.setMicrophone(on: false)
+            if link.session?.sendsWords == true { return link.end("Your Mac understood \(link.words.values.reduce(0, +)) words. No sound was sent.") }
             link.end("\(link.samples) samples, loudest \(Int(link.peak * 100))%. About 80000 is right for 5 seconds.")
         }
     }
@@ -104,7 +114,7 @@ import Observation
     }
 
     private func askForNames(_ on: Bool) {
-        onEvent?(.ready(["v": 1, "epoch": .number(Double(max(epoch, 1))), "resumed": true, "names": .bool(on)]))
+        onEvent?(.ready(ready(["names": .bool(on)])))
     }
 
     /// Hears how each reading of the controls ended, and keeps only numbers.
@@ -192,6 +202,7 @@ import Observation
             forgetPicture()
             end("Stopped.")
         case "maximus.control" where payload["event"] == "asked": ask = payload["ask"]?.int ?? ask
+        case "maximus.words": words[payload["utterance"]?.string ?? ""] = (payload["text"]?.string ?? "").split(separator: " ").count
         case "maximus.names": count?.addFitting()
         case "maximus.typed":
             ask = payload["ask"]?.int ?? ask

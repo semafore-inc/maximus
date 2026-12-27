@@ -22,13 +22,26 @@ struct HearingFiles: Sendable {
     }
 
     /// Any program of this person can write into the folder, so the files are compared before each start. Nil if they are not the
-    /// published ones. Otherwise this can tell later whether the program that was started runs with them.
-    func compared() -> Helper.Look? {
-        let code = (try? Self.code(in: release)) ?? []
-        let known = KnownFiles(code + [model], needed: [release.appending(path: "bin/nemo-speech"), model])
-        let areGenuine = (try? Self.digest(ofCodeIn: release)) == Self.code && (try? Self.digest(of: model)) == Self.modelSum
-        guard areGenuine else { return nil }
-        return { pid in known.areAll(of: pid) }
+    /// published ones. Otherwise this can tell later whether the program that was started runs with them. Throws if one is there but
+    /// cannot be read, which says nothing about what is in it.
+    func compared() throws -> Helper.Look? {
+        do {
+            let known = KnownFiles(try Self.code(in: release) + [model], needed: [release.appending(path: "bin/nemo-speech"), model])
+            guard try Self.digest(ofCodeIn: release) == Self.code, try Self.digest(of: model) == Self.modelSum else { return nil }
+            return { pid in known.areAll(of: pid) }
+        } catch where Self.isGone(error) { return nil }
+    }
+
+    /// Foundation wraps what the system said, sometimes more than once.
+    private static func isGone(_ error: any Error) -> Bool {
+        let all = sequence(first: error as NSError) { $0.userInfo[NSUnderlyingErrorKey] as? NSError }
+        return all.contains { error in
+            switch error.domain {
+            case NSCocoaErrorDomain: [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code)
+            case NSPOSIXErrorDomain: [Int(ENOENT), Int(ENOTDIR)].contains(error.code)
+            default: false
+            }
+        }
     }
 
     private static func code(in release: URL) throws -> [URL] {

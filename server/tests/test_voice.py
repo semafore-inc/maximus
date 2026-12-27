@@ -43,6 +43,29 @@ def test_the_app_is_told_that_it_can_send_sound():
     assert ready(FinishedSpeech(transcribe))["voice"] is True
 
 
+def test_the_app_is_told_when_hearing_stops_and_starts():
+    async def transcribe(_utterance):
+        return ""
+
+    source = FinishedSpeech(transcribe)
+
+    async def main(url):
+        async with device(url) as d:
+            await d.until(m.READY)
+            source.works = False
+            await d.until(m.VOICE)
+            source.works = True
+            await d.until(m.VOICE, 2)
+            await asyncio.sleep(1.2)  # and then nothing more
+            return d.of(m.VOICE), len(d.of(m.READY))
+
+    with serve_in_thread(build_agent(demo_model(), speech=source)) as url:
+        told, readies = asyncio.run(main(url))
+    assert [t["voice"] for t in told] == [False, True]
+    assert all(t["v"] == 1 and isinstance(t["epoch"], int) for t in told)
+    assert readies == 1
+
+
 @pytest.fixture
 def built(monkeypatch, started):  # noqa: F811
     """The speech source that the command gave to the agent."""

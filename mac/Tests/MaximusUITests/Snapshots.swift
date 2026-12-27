@@ -34,11 +34,18 @@ import SwiftUI
     // MARK: Without showing anything
 
     /// Draws every window's states, in light and dark.
-    func renderAll() {
-        for dark in [false, true] { drawings(dark).forEach { name, image in save(image, as: name + (dark ? "-dark" : "")) } }
+    /// - Returns: the names of all that should be there now, also of those that could not be drawn.
+    func renderAll() -> [String] {
+        [false, true].flatMap { dark in
+            drawings(dark).map { name, image in
+                let name = name + (dark ? "-dark" : "")
+                if let image { save(image, as: name) }
+                return name
+            }
+        }
     }
 
-    private func drawings(_ dark: Bool) -> [(name: String, image: NSImage)] {
+    private func drawings(_ dark: Bool) -> [(name: String, image: NSImage?)] {
         let bars = Self.moments.map { ("bar-\($0.state)", bar(Self.model(at: $0.state, in: $0.chapter), dark)) }
         let chat = [
             Detail("App", "WhatsApp"), Detail("Control", "Send"), Detail("Type a message to Mom", "Hi"),
@@ -85,7 +92,8 @@ import SwiftUI
             ("connected", .connected, true), ("resting", .resting, false), ("connecting", .connecting, false),
             ("trying-again", .tryingAgain("The server does not answer"), false),
             ("refused", .refused("The token was not accepted."), false),
-            ("starting", .waiting(.starting(minutes: 12)), false), ("full", .waiting(.full), false), ("cannot-start", .waiting(.cannotStart), false),
+            ("starting", .waiting(.starting(minutes: 12)), false), ("held", .waiting(.held(isLong: false)), false),
+            ("full", .waiting(.full), false), ("cannot-start", .waiting(.cannotStart), false),
             ("made-room", .waiting(.madeRoom), false),
         ]
         let connections = links.map { name, state, isUp in
@@ -139,8 +147,6 @@ import SwiftUI
         let hearing = Self.hearing.map { name, state in
             (name, draw(SettingsView(model: Self.pretendServer(hearing: FakeHearingFiles(state)).model), NSSize(width: 560, height: 1650), dark))
         }
-        let hearsAll = [("settings-hears-everything", draw(
-            SettingsView(model: Self.pretendServer(hearing: FakeHearingFiles(Self.hearing[0].state), heardHere: .everything).model), NSSize(width: 560, height: 1650), dark))]
         let lines = Memory(FakeLines())
         _ = lines.add("Mom is Mama in WhatsApp", as: "a")
         _ = lines.add("I like short mails, without a greeting, and always signed with my first name only", as: "b")
@@ -164,7 +170,7 @@ import SwiftUI
         ]
         let overlay = [("drawings", draw(
             OverlayView(session: Self.model(in: "drawings") { $0.drawings.count == 4 }.session).background(Color(nsColor: .windowBackgroundColor)), NSSize(width: 980, height: 600), dark))]
-        return (bars + questions + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + hearing + hearsAll + remembered + reminder + missing + listening + overlay).compactMap { name, image in image.map { (name, $0) } }
+        return (bars + questions + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + hearing + remembered + reminder + missing + listening + overlay).map { ($0.0, $0.1) }
     }
 
     static var accounts: [(name: String, account: Account, state: LinkState)] {
@@ -269,7 +275,7 @@ import SwiftUI
     }
 
     /// Looks as if it was connected to a server. The link in it reaches nothing.
-    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, ownApp: OwnApp? = nil, hearing: (any HearingFilesLoading)? = nil, heardHere: HeardHere = .answers, memory: Memory? = nil, state: LinkState = .connected, isLive: Bool = false,
+    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, ownApp: OwnApp? = nil, hearing: (any HearingFilesLoading)? = nil, memory: Memory? = nil, state: LinkState = .connected, isLive: Bool = false,
         destination: Destination = .server(address: "maximus.example.com"), canConnect: Bool = true, refused: [Permission] = []
     ) -> (model: AppModel, link: NoLink, clock: ManualClock) {
         let clock = ManualClock(), link = NoLink()
@@ -278,7 +284,7 @@ import SwiftUI
         settings.textSize = size
         (settings.finishedSetup, settings.askedLiveScreen, settings.liveScreen) = (true, true, isLive)
         let model = AppModel(
-            store: MemorySettings(settings), permissions: FakePermissions(.all(but: refused)), clock: clock, canConnect: canConnect, account: account, ownApp: ownApp, hearing: hearing, heardHere: { heardHere }, memory: memory
+            store: MemorySettings(settings), permissions: FakePermissions(.all(but: refused)), clock: clock, canConnect: canConnect, account: account, ownApp: ownApp, hearing: hearing, memory: memory
         ) { wish in
             let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
             return LiveComputer(

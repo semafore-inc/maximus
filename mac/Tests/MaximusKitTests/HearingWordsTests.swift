@@ -5,13 +5,13 @@ import Testing
 @Suite struct HearingWordsTests {
     static let all: Int64 = 707_000_000
 
-    private func words(_ state: HearingFilesState, _ here: HeardHere = .answers) throws -> HearingWords { try #require(HearingWords(state, here)) }
+    private func words(_ state: HearingFilesState, _ here: HeardHere = .later) throws -> HearingWords { try #require(HearingWords(state, here: here)) }
 
-    @Test(arguments: HeardHere.allCases) func aMacThatCannotDoItOffersNothing(here: HeardHere) { #expect(HearingWords(.impossible, here) == nil) }
+    @Test func aMacThatCannotDoItOffersNothing() { #expect(HearingWords(.impossible, here: .never) == nil) }
 
     /// Nobody should press it without knowing how much it is, where it comes from and on which terms.
-    @Test(arguments: HeardHere.allCases) func theSizeIsThereBeforeTheFirstPress(here: HeardHere) throws {
-        let words = try words(.missing(left: Self.all, of: Self.all), here)
+    @Test func theSizeIsThereBeforeTheFirstPress() throws {
+        let words = try words(.missing(left: Self.all, of: Self.all))
         #expect(words.button == .init("Download 707 MB", .load))
         #expect(words.text.contains("707 MB") && words.text.contains("English only"))
         let more = try #require(words.more)
@@ -20,21 +20,33 @@ import Testing
         #expect(words.fraction == nil && words.canWait)
     }
 
-    /// Nobody may believe that their requests stay on the Mac, or that they cannot speak yet.
-    @Test func forAnswersItPromisesNoMoreThanAYesOrNo() throws {
-        for state in [HearingFilesState.missing(left: Self.all, of: Self.all), .ready] {
-            let text = try words(state).text
-            #expect(text.contains("“yes” or “no”") && text.contains("Everything else you say still goes to the server"))
-            #expect(!text.contains("speech into text") && !text.contains("you can type"))
+    /// Nobody may believe that the sound stays on the Mac already, or that they cannot speak yet.
+    @Test func theOfferSaysWhatChangesAndWhatHappensUntilThen() throws {
+        for left in [1, Self.all] {
+            let text = try words(.missing(left: left, of: Self.all)).text
+            #expect(text.contains("Until then, what you say goes to your server as sound") && !text.contains("you can type"))
         }
-        #expect(!(try words(.missing(left: 1, of: Self.all)).text.contains("you can type")))
+        let offer = try words(.missing(left: Self.all, of: Self.all)).text
+        #expect(offer.contains("the sound never leaves it") && offer.contains("“yes” or “no”"))
+        let ready = try words(.ready, .everything).text
+        let soon = try words(.ready).text
+        #expect(soon.contains("Until then, it leaves as sound") && !soon.contains("never"))
+        #expect(ready.contains("the sound never leaves it") && ready.contains("“yes” or “no”") && !ready.contains("Until then"))
     }
 
-    @Test func forEverythingItSaysThatThisMacDoesItAndThatOneTypesUntilThen() throws {
-        let offer = try words(.missing(left: Self.all, of: Self.all), .everything).text
-        #expect(offer.contains("speech into text itself") && offer.contains("Until then, you can type") && !offer.contains("server"))
-        #expect(try words(.missing(left: 1, of: Self.all), .everything).text.contains("Until then, you can type"))
-        #expect(try words(.ready, .everything).text.contains("speech into text itself"))
+    /// Whoever had it before was told that no sound leaves. That stays true while it is loaded again.
+    @Test func whileItIsLoadedAgainNothingSpeaksOfSoundThatLeaves() throws {
+        for state in [.missing(left: 1, of: Self.all), .missing(left: Self.all, of: Self.all), .ready] as [HearingFilesState] {
+            let text = try words(state, .notNow).text
+            #expect(!text.contains("as sound") && text.contains("microphone"), "\(text)")
+        }
+    }
+
+    /// Nobody has to load 700 MB again because a disk was busy.
+    @Test func filesThatCannotBeReadAreNotDamaged() throws {
+        let words = try words(.failed(.unreadable, left: 0), .notNow)
+        #expect(words.button == .init("Try again", .load) && words.canWait && words.kind == .care)
+        #expect(words.text.contains("nothing has to be downloaded") && !words.text.contains("MB"))
     }
 
     @Test func itSaysWhatHappensAfterQuitting() throws {
@@ -85,6 +97,7 @@ import Testing
         // They may have been in use before, and be there still. And often only a part has to come again.
         case .damaged: #expect(words.text.contains("does not use them. 300 MB have to be downloaded again") && !words.text.contains("deleted"))
         case .offline, .other: #expect(words.text.contains("300 MB"))
+        case .unreadable: Issue.record("this has a test of its own")
         }
     }
 

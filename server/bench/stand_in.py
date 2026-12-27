@@ -35,7 +35,7 @@ from . import checks, live
 from .cases import Case, clean
 from .exam.cases import EXAM
 from .exam.live_cases import EXAM_LIVE
-from .fake import FAKES, FakeModel, _read
+from .fake import FAKES, FakeModel, read_back
 from .live_cases import LIVE
 from .looks import LOOKS, placed
 from .more_cases import FULL
@@ -263,7 +263,7 @@ class Actor:
         return f'click {item.center[0]} {item.center[1]} {item.role} "{item.label}"\n'
 
     def _case(self, talk: Conversation, pictures: list[Picture]) -> Case | None:
-        said = [plain(s) for s in _read(talk).said]
+        said = [plain(s) for s in read_back(talk).said]
         for picture in pictures[:1]:
             for case, _ in self._known.cases.get(self._name(picture), []):
                 whole = " ".join(plain(clean(s).replace("|", " ")) for s in case.speech)

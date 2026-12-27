@@ -210,9 +210,15 @@ import Testing
         let wanted = ProcessInfo.processInfo.environment["MAXIMUS_PICTURES"].map { URL(fileURLWithPath: $0).appendingPathComponent("app") }
         let folder = wanted ?? FileManager.default.temporaryDirectory.appendingPathComponent("maximus-\(UUID().uuidString)")
         defer { if wanted == nil { try? FileManager.default.removeItem(at: folder) } }
-        Snapshots(folder: folder).renderAll()
+        let names = Snapshots(folder: folder).renderAll()
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-        #expect(files.count == 2 * (Snapshots.moments.count + 25 + 15 + Snapshots.accounts.count + Snapshots.ownApps.count + Snapshots.hearing.count + 1 + 2 + 1 + 7 + 2 + 1))
+        // Each file is called "07-bar-idle.png".
+        let drawn = files.map { String($0.deletingPathExtension().lastPathComponent.drop { $0 != "-" }.dropFirst()) }
+        let missing = Set(names).subtracting(drawn)
+        #expect(missing.isEmpty, "every state could be drawn")
+        #expect(files.count == names.count && Set(names).count == names.count, "every state has a name of its own")
+        // A new state needs no change here. Fewer means that one fell out of the list.
+        #expect(names.count >= 144)
         let different = try Set(files.map { try Data(contentsOf: $0) })
         #expect(different.count == files.count, "every state looks different")
     }
@@ -311,7 +317,7 @@ import Testing
     /// The offer has a place of its own there, and a Mac that cannot do it shows nothing.
     @Test func settingsOfferTheDownloadOnlyWhereItWorks() {
         func height(_ state: HearingFilesState?) -> CGFloat {
-            let host = NSHostingView(rootView: HearingSection(files: state.map(FakeHearingFiles.init), here: .answers).frame(width: 500))
+            let host = NSHostingView(rootView: HearingSection(files: state.map(FakeHearingFiles.init), here: .later).frame(width: 500))
             host.layoutSubtreeIfNeeded()
             return host.fittingSize.height
         }

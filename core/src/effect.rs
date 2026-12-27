@@ -106,7 +106,7 @@ impl Pictures {
 
 pub(crate) fn check_target(action: &Action, number: u64) -> Value {
     let mut effect = json!({
-        "effect": "check_target", "id": action.id, "check": number, "display": action.display,
+        "effect": "check_target", "id": action.id, "check": number, "frame": action.frame, "display": action.display,
         "target": action.target().map(crate::action::Target::to_json),
     });
     let points = match &action.kind {

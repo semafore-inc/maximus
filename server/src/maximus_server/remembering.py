@@ -426,7 +426,7 @@ class Rememberer(Watcher):
         self._drop_judging()
         for line in self._sent_lines:
             if self._is_now(line.task) and not line.status and line.undo is None:
-                changed = replace(line, undo=max(line.ask, self._asks.newest))
+                changed = replace(line, undo=max(line.ask, self._asks.newest_of_all))
                 self._put_line(changed)
                 self._send_line(changed)
 

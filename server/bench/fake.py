@@ -41,7 +41,7 @@ FAKES: Mapping[str, Habits] = {
 
 
 @dataclass(frozen=True)
-class _Known:
+class Known:
     """What the conversation says, read back from it."""
 
     said: tuple[str, ...]
@@ -64,7 +64,7 @@ class FakeModel:
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """See :class:`~maximus_server.models.ActionModel`."""
         checking = conversation.messages[0].text == CHECK_PROMPT
-        text = self._check(conversation) if checking else self._spoil(self._answer(_read(conversation)))
+        text = self._check(conversation) if checking else self._spoil(self._answer(read_back(conversation)))
         await asyncio.sleep(self._habits.first)
         for start in range(0, len(text), 4):
             await asyncio.sleep(self._habits.per_piece)
@@ -74,7 +74,7 @@ class FakeModel:
     async def warm(self, conversation: Conversation) -> None:
         """Nothing to prepare."""
 
-    def _answer(self, known: _Known) -> str:
+    def _answer(self, known: Known) -> str:
         if known.said and re.search(self._case.side, known.said[-1]):
             return "ignore"
         text = ". ".join(known.said).lower()
@@ -93,7 +93,7 @@ class FakeModel:
                 return "done"
         return "\n".join(lines) or "wait"
 
-    def _place(self, move: Move, known: _Known) -> str:
+    def _place(self, move: Move, known: Known) -> str:
         if "@" not in move.line:
             return move.line
         verb, word = move.line.split(" @")
@@ -136,7 +136,8 @@ class FakeModel:
         return line
 
 
-def _read(conversation: Conversation) -> _Known:
+def read_back(conversation: Conversation) -> Known:
+    """What was said, and which picture is the newest, as a model finds it in its question."""
     said: tuple[str, ...] = ()
     finished, picture, sent = False, 1, ""
     pointed: dict[str, tuple[int, int, int]] = {}
@@ -149,7 +150,7 @@ def _read(conversation: Conversation) -> _Known:
                 picture, sent = part.number, ""
             elif isinstance(part, Controls):
                 continue  # it knows the screen already
-            elif part.startswith("not sent"):
+            elif part.startswith(("not sent", "The request changed")):
                 sent = ""  # it did not happen, so it has to be written again
             elif part.startswith("The person has finished speaking"):
                 finished = True
@@ -160,7 +161,7 @@ def _read(conversation: Conversation) -> _Known:
                 said, finished = (json.loads(now[2]),), now[1] == "finished"
             elif point := _POINTED.match(part):
                 pointed[point[1]] = (int(point[2]), int(point[3]), int(point[4]))
-    return _Known(said, finished, picture, pointed, sent)
+    return Known(said, finished, picture, pointed, sent)
 
 
 def _hear(said: tuple[str, ...], how: str, words: str) -> tuple[str, ...]:

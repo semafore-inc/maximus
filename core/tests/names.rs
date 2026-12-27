@@ -344,9 +344,9 @@ proptest! {
     #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
 
     #[test]
-    fn whatever_a_list_calls_a_control_fits_it(real in odd_label()) {
+    fn whatever_a_list_calls_a_control_it_is_judged(real in odd_label()) {
         let effects = repeats(&real);
-        prop_assert!(!effects.iter().any(|e| e["payload"]["reason"] == "target_changed"), "{:?}: {:?}", real, effects);
+        prop_assert!(has(&effects, "approval_show") || has(&effects, "perform"), "{:?}: {:?}", real, effects);
     }
 }
 

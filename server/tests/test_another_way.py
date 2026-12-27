@@ -91,16 +91,23 @@ def test_a_result_says_what_was_hit():
 # ---- another way
 
 
-@pytest.mark.parametrize("how", [("stale", "target_changed", CHAT), ("failed", "input_failed")])
-def test_a_step_goes_out_twice_at_most_at_the_same_place(how):
+@pytest.mark.parametrize(
+    ("how", "times", "why"),
+    [
+        (("stale", "target_changed", CHAT), 1, 'is still called "Type a message"'),
+        (("stale", "target_changed"), 2, "led nowhere 2 times"),  # an older app does not say what is there
+        (("failed", "input_failed"), 2, "led nowhere 2 times"),
+    ],
+)
+def test_a_step_goes_out_twice_at_most_at_the_same_place(how, times, why):
     async def scene(s):
         s.obey = False
         s.type("change the message")
         await answers(s, lambda a: how if a["target"]["label"] == "Edit message" else "done", seconds=8)
 
     s = play(scene, [EDIT, EDIT, EDIT], then='click 900 700 button "More"\ndone')
-    assert s.labels == ["Edit message", "Edit message", "More"]
-    assert "led nowhere 2 times" in "\n".join(q.messages[-1].text for q in s.model.asked)
+    assert s.labels == [*["Edit message"] * times, "More"]
+    assert why in "\n".join(q.messages[-1].text for q in s.model.asked)
     assert s.states[-1][0] == "done"
     assert "asking" not in [state for state, _ in s.states]
 
@@ -144,7 +151,7 @@ def test_one_fresh_look_then_a_question_then_an_end_that_says_how_far_it_got():
 
 def test_a_fresh_look_can_put_a_mistake_right_and_finish():
     """A double click opened a reply. The model closes it, and gets there by the menu."""
-    wrong = [f'double 300 {y} text "See you"\n' for y in (100, 200, 300, 400)]
+    wrong = [f'double 300 {y} text "See you"\n' for y in (100, 200)]
     right = 'key esc\nright 300 100 text "See you"\nclick 320 180 row "Edit"\ndone "Changed."'
 
     async def scene(s):
@@ -155,7 +162,7 @@ def test_a_fresh_look_can_put_a_mistake_right_and_finish():
     s = play(scene, [*wrong, right], then="done", then_check=WORKS)
     assert s.states[-1][0] == "done"
     assert s.said == ["Changed."]
-    assert "look at the request afresh" in s.model.asked[4].messages[-1].text
+    assert "look at the request afresh" in s.model.asked[2].messages[-1].text
 
 
 def test_nothing_changes_for_a_request_without_trouble():
@@ -355,7 +362,7 @@ def test_it_waits_first_whether_the_click_shows_after_all():
 def test_nobody_aims_for_ever():
     s = aim(*[y for y in range(100, 900, 40) for _ in range(2)])
     assert len(s.actions) <= 4
-    assert "The screen shows no change" in s.said[-1]
+    assert s.said[-1] == 'I clicked "Hello", but I see no change. Shall I try something else?'
 
 
 @pytest.mark.parametrize(
