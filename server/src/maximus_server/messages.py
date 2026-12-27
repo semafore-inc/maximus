@@ -304,18 +304,27 @@ def say_message(epoch: int, task: str, reply: Reply) -> dict[str, Any]:
 
 
 def ready_message(
-    epoch: int, resume: str, resumed: bool, *, voice: bool, rate: int, hosted: str | None = None
+    epoch: int,
+    resume: str,
+    resumed: bool,
+    *,
+    voice: bool,
+    rate: int,
+    hosted: str | None = None,
+    runtime: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """``maximus.ready``. ``voice`` says whether the server turns the microphone into words.
 
     ``live`` promises the rules of the live view, and ``rate`` is the most pictures a second to send there.
     ``names`` asks for the names of the controls in a picture. ``words`` says that the device may turn speech
     into words itself, and that ``cut`` is known. ``field_unknown`` says that the server knows it in a result:
-    the core sends it to no other. ``hosted`` names the service that gets the pictures.
+    the core sends it to no other. ``hosted`` names the service that gets the pictures. ``runtime`` says which
+    semafore runs and what it lets through, for whoever looks into a slow session.
     """
     known = {"v": VERSION, "epoch": epoch, "resume": resume, "resumed": resumed, "voice": voice}
     knows = {"words": True, "field_unknown": True}
     ready = {**known, "live": True, "rate": rate, "names": True, **knows}
+    ready = ready if runtime is None else {**ready, "runtime": runtime}
     return ready if hosted is None else {**ready, "hosted": hosted}
 
 

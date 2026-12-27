@@ -910,6 +910,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             isHeard = mayBeHeard && (ear == nil ? hears : takesWords)
             (isReady, canHear) = (true, isHeard)
             onward = Onward(fields.removeValue(forKey: "hosted"))
+            if let runtime = fields.removeValue(forKey: "runtime")?.object { logger.notice("the server runs semafore \(runtime["semafore"]?.string ?? "?", privacy: .public): \(runtime["rate"]?.int ?? 0) pictures a second, of at most \(runtime["bytes"]?.int ?? 0) bytes, changed areas \(runtime["areas"]?.bool ?? false)") }
             // For the connection, which makes the pictures ready.
             fields["picture"] = nil
             if !isHeard {

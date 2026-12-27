@@ -385,6 +385,9 @@ Messages between the server and the device follow the [contract](../contract/REA
   takes 4 a second, of 1 MiB at most. The device reads the limits when it connects.
 - **Only the changed areas of a picture with semafore 0.1.1.** The device then sends whole pictures. A newer one also
   takes just the areas, and tells the device so when it connects. The model always gets the whole screen.
+- **The lock files name semafore 0.1.1,** because no newer one is released. So CI, the image and every build from them
+  run with one picture a second. [Which semafore runs](#which-semafore-runs) says how to see that, and what to do
+  once a newer one is out.
 
 ## Privacy
 
@@ -429,6 +432,26 @@ what must hold in all of them.
 
 Most tests run on a clock that jumps ahead, so they are quick and give the same result every time. The ones in
 `tests/test_end_to_end.py` use the real runtime over a real connection.
+
+### Which semafore runs
+
+The server says it in three places, so nobody has to guess:
+
+- **In its log, once at the start:** `semafore 0.1.1: pictures 1 a second, of at most 256 KiB, always whole`. With the
+  older one this is a warning.
+- **In `maximus.ready`, as `runtime`,** for each connection. The Mac app writes it to its log:
+  `log stream --predicate 'subsystem == "inc.semafore.maximus"'` shows `the server runs semafore ...` when it connects.
+  This also works where nobody can read the log of the server.
+- **In the log `maximus.speed`, for each request, as `picture age`:** how long ago the newest picture had come when the
+  model was asked. If there were several questions, it is the oldest. The line at the end of a session has the middle
+  and the slowest.
+
+All four lock files name the same semafore, and [`newer.py`](src/maximus_server/newer.py) says which one, as `LOCKED`,
+and what a build from them gets, as `FROM_LOCKS`. `tests/test_which_runtime.py` fails if they differ. **0.1.1 is named
+because it is the only release on the package index.** The newer one, 0.2.0, exists only as source: to try it, build a
+file from it as [above](#on-a-mac) and install that into your environment. Once it is released, CI fails until the lock
+files name it. Then write them again as below, with `--upgrade-package semafore`, and the two in `deploy/`
+([its README](deploy/README.md#tests) has the commands), and set `LOCKED` and `FROM_LOCKS` to what the tests then show.
 
 After you change the dependencies in `pyproject.toml`, write both lock files again:
 
