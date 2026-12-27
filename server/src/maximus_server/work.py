@@ -741,7 +741,7 @@ class Worker(Tidier):
             return
         if self._turn is not None and self._turn.reread:
             return  # the model is reading newer words, and may drop them
-        if self._briefing.has_new_text(self._transcript, self.task.utterances):
+        if self._briefing.has_new_text(self._transcript, self.task.utterances) and not self._only_waited():
             if not self._speaking:
                 self._drop_queue()
             return
@@ -758,6 +758,10 @@ class Worker(Tidier):
                 self._not_done()
             else:
                 self._send(action, frame, self.runtime.publish)
+
+    def _only_waited(self) -> bool:
+        """Whether new words do not hold the first step that waits. :class:`.halting.Halter` knows."""
+        return False
 
     def _send(self, action: m.Action, frame: Frame, publish: Publish) -> None:
         if self.task is None:

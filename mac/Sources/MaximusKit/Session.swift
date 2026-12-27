@@ -154,6 +154,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var request = RequestWords()
     /// Maximus was still at work when the person began to speak.
     @ObservationIgnored private var speechGoesOn = false
+    @ObservationIgnored private lazy var stopWord = StopWord(clock: clock) { [weak self] in self?.stop() }
     /// After that time, whoever presses Talk begins something new.
     static let sentenceMs: UInt64 = 10_000
     @ObservationIgnored private var waiting: [CoreEvent] = []
@@ -784,8 +785,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             send(words, isLast: false)
             transcript = words.text
             tell(.speech(.partial))
+            _ = stopsAloud(words, isOver: false)
         case .over(let words):
-            guard isSpeaking else { return }
+            guard isSpeaking, !stopsAloud(words, isOver: true) else { return }
             spoken?.last = words
             transcript = words.text
             endSpeech(isCut: words.isCut)
@@ -793,6 +795,11 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .lost: brokeOff(isLost: true)
         case .answer(let approval, let yes): answerAloud(approval, yes: yes)
         }
+    }
+
+    /// Whether the person said "stop" and nothing else while there was work, so that all is stopped now. See `StopWord`.
+    private func stopsAloud(_ words: Listener.Words, isOver: Bool) -> Bool {
+        stopWord.heard(words.text, isOver: isOver, atWork: speechGoesOn) { [weak self] in self?.spoken?.name == words.sentence }
     }
 
     /// The recogniser gave up. What is still being said is the rest of a sentence, and could mean the opposite of the whole one.

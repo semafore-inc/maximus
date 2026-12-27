@@ -10,7 +10,7 @@ import asyncio
 from dataclasses import replace
 
 from . import messages as m
-from .listener import Listener
+from .halting import Halter
 from .seeing import Frame
 
 #: The device wants to hear at least this often that its pictures arrive.
@@ -32,7 +32,7 @@ LATE_S = 0.3
 EARLY_S = 5.0
 
 
-class Feed(Listener):
+class Feed(Halter):
     """The part of a session that looks at the screen."""
 
     #: What the device sends pictures for: ``live``, ``request`` or ``off``. ``None`` if it does not tell.
