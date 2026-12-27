@@ -98,6 +98,18 @@ class Asks:
         """
         return any(ask.opened > since and not self.is_settled(n) for n, ask in self._numbers.items())
 
+    def began(self, utterance: str) -> float | None:
+        """When the speech of this utterance began, if the device has numbered it."""
+        return min((self._numbers[n].opened for n in self.numbers_of(utterance)), default=None)
+
+    def wordless_since(self, after: float) -> float | None:
+        """When the newest speech began that has said nothing yet, if that was after ``after``.
+
+        Not speech that the person typed over: it may have been a noise.
+        """
+        silent = (ask for n, ask in self._numbers.items() if ask.silent and not self.is_settled(n))
+        return max((ask.opened for ask in silent if not ask.late and ask.opened > after), default=None)
+
     @property
     def heard(self) -> int | None:
         """The newest number that was heard to its end, and that is or may be for us."""
