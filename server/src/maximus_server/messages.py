@@ -265,6 +265,14 @@ def task_message(
     return message if ask is None else {**message, "ask": ask}
 
 
+@dataclass(frozen=True)
+class Requested:
+    """A message that the person asked for: who gets it, and all of its text. It is not for the log."""
+
+    to: str = field(repr=False)
+    text: str = field(repr=False)
+
+
 def action_message(
     epoch: int,
     task: str,
@@ -276,10 +284,12 @@ def action_message(
     *,
     from_partial: bool,
     ask: int | None = None,
+    requested: Requested | None = None,
 ) -> dict[str, Any]:
     """``maximus.action``.
 
     A step from unfinished speech is sent only once its part of the request is clear, and says so.
+    ``requested`` is the message that the step sends, if the person asked for just that.
     """
     return {
         "v": VERSION,
@@ -294,6 +304,7 @@ def action_message(
         "from_partial": from_partial,
         **({"clause_clear": True} if from_partial else {}),
         **({} if ask is None else {"ask": ask}),
+        **({} if requested is None else {"requested": {"to": requested.to, "text": requested.text}}),
     }
 
 

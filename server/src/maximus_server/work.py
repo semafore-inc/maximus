@@ -747,6 +747,10 @@ class Worker(Tidier):
             else:
                 self._send(action, frame, self.runtime.publish)
 
+    def _requested(self, step: str, action: m.Action, frame: Frame) -> m.Requested | None:
+        """The message that this step sends, if the person asked for just that. ``permits`` finds that out."""
+        return None
+
     def _send(self, action: m.Action, frame: Frame, publish: Publish) -> None:
         if self.task is None:
             return
@@ -770,7 +774,7 @@ class Worker(Tidier):
         ask = self._asks.current
         message = m.action_message(
             self.epoch, self.task.id, self.task.rev, name, frame.number, frame.display, action,
-            from_partial=self._from_half, ask=ask,
+            from_partial=self._from_half, ask=ask, requested=self._requested(name, action, frame),
         )  # fmt: skip
         self._asks.sent(ask)
         self._gate.sent(action)

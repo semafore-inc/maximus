@@ -112,6 +112,7 @@ def agent_from(settings: Settings, speech: SpeechSource | None = None) -> Maximu
         )
     options = Options(
         read_ahead=settings.read_ahead,
+        direct_messages=settings.direct_messages,
         watch=settings.watch_minutes * 60.0,
         watch_quick=QUICK_LOOKS,
     )

@@ -10,8 +10,10 @@ from contextlib import aclosing
 from dataclasses import dataclass
 
 from .conversation import Conversation, Picture
+from .lines import BadLine, parse_line
+from .messages import Requested
 from .models import ActionModel, End, ModelError, TakesPattern
-from .prompt import AGAIN_PROMPT, CHECK_PROMPT, quoted
+from .prompt import AGAIN_PROMPT, CHECK_PROMPT, PERMIT_PROMPT, quoted
 from .seeing import Frame
 
 log = logging.getLogger("maximus.check")
@@ -26,6 +28,8 @@ MAX_REASON = 300
 TOKENS_PER_LINE = 60
 #: An answer that was not understood is shown to the model once more. It may have gone on for ever.
 KEEP_CHARS = 600
+#: Room for a few messages in the person's own words.
+PERMIT_TOKENS = 400
 AGAIN = "again"  #: The label of the only item of :meth:`Checker.wants_again`.
 #: So much sooner than the time is up, the second question ends, so that the first answer still counts.
 SPARE_S = 0.25
@@ -134,6 +138,16 @@ class Checker:
         answer = await self._ask(talk, (AGAIN,))
         return answer.found.get(AGAIN, UNSURE).answer == "yes" and AGAIN not in answer.doubted
 
+    async def messages_asked_for(self, words: tuple[str, ...]) -> tuple[Requested, ...]:
+        """The messages that the person tells us to send, going by their words alone.
+
+        None if the answer holds anything else, or did not come to its end. Raises :class:`ModelError`.
+        """
+        said = "\n".join(("What they said:", *map(quoted, words)))
+        talk = Conversation().add("system", PERMIT_PROMPT).add("user", said)
+        answer, complete = await self._text(self._model.stream(talk, max_tokens=PERMIT_TOKENS))
+        return _messages(answer) if complete else ()
+
     async def _answers(
         self,
         before: Frame,
@@ -184,13 +198,7 @@ class Checker:
         return _doubt(second.found, doubted)
 
     async def _ask(self, talk: Conversation, labels: tuple[str, ...]) -> _Answer:
-        said, complete = "", False
-        async with aclosing(self._stream(talk, labels)) as stream:
-            async for piece in stream:
-                if isinstance(piece, End):
-                    complete = piece.complete
-                else:
-                    said += piece
+        said, complete = await self._text(self._stream(talk, labels))
         answer = _understand(said, labels, complete=complete)
         if len(answer.found) < len(labels):
             log.warning("an answer lacks %d of %d items", len(labels) - len(answer.found), len(labels))
@@ -198,11 +206,32 @@ class Checker:
                 self._on_misread(said)
         return answer
 
+    @staticmethod
+    async def _text(stream: AsyncGenerator[str | End, None]) -> tuple[str, bool]:
+        """All of an answer, and whether it came to its end."""
+        said, complete = "", False
+        async with aclosing(stream) as pieces:
+            async for piece in pieces:
+                if isinstance(piece, End):
+                    complete = piece.complete
+                else:
+                    said += piece
+        return said, complete
+
     def _stream(self, talk: Conversation, labels: tuple[str, ...]) -> AsyncGenerator[str | End, None]:
         room = max(self._max_tokens, TOKENS_PER_LINE * len(labels))
         if isinstance(self._model, TakesPattern):
             return self._model.stream_matching(talk, max_tokens=room, pattern=pattern_for(labels))
         return self._model.stream(talk, max_tokens=room)
+
+
+def _messages(answer: str) -> tuple[Requested, ...]:
+    """The messages in an answer that names nothing else."""
+    try:
+        found = [parse_line(line).message for line in answer.splitlines() if line.strip()]
+    except BadLine:
+        return ()
+    return tuple(one for one in found if one is not None) if all(found) else ()
 
 
 def _left(frames: tuple[Frame, ...]) -> tuple[str | Picture, ...]:

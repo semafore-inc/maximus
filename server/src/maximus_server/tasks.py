@@ -16,6 +16,8 @@ _MOVES = frozenset({"up", "down", "left", "right", "tab", "pageup", "pagedown", 
 _ARROWS = frozenset({"up", "down", "left", "right"})
 _CARET = _ARROWS | {"home", "end"}
 TABS = frozenset({("tab",), ("shift", "tab")})
+#: The device says so only of a step that did nothing.
+DID_NOTHING = frozenset({"cancelled", "stale", "refused", "denied"})
 CELL = "cell"  #: The role of a cell in a table, as the device names it.
 #: Shortcuts that work on what is selected, and open nothing.
 _STAYS = frozenset(("cmd", key) for key in "acvxzbiu")

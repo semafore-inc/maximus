@@ -10,7 +10,8 @@ use super::{
     CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_SENT, MAX_TURNED_BACK, MAX_UNCERTAIN, MOST_TURNED_BACK,
     PERFORM_LIMIT_MS,
 };
-use super::{LONGEST_HOLD_MS, PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState, TurnedBack};
+use super::{LONGEST_HOLD_MS, LONGEST_NEWER_WORDS_MS, NEWER_WORDS_MS};
+use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState, TurnedBack};
 use crate::action::{Action, Kind};
 use crate::approval::{self, Approval};
 use crate::controls;
@@ -123,6 +124,7 @@ impl Core {
         let not_yet = until > self.now
             || (for_silence && self.asks.is_speaking())
             || self.held_by_voice().is_some()
+            || self.held_by_newer_words().is_some()
             || self.last_input.is_some();
         if not_yet || self.running.is_some() {
             return;
@@ -158,6 +160,19 @@ impl Core {
         Some(until.min(longest)).filter(|until| *until > self.now && !is_known)
     }
 
+    /// Until when a message that was asked for waits, because the person has said or typed something since. It may be a "no,
+    /// wait", so the server has to say first what became of it. It also waits for news of whether a sentence was heard to its
+    /// end. After that time, the person is asked.
+    pub(super) fn held_by_newer_words(&self) -> Option<u64> {
+        let item = self.queue.front().filter(|item| item.asked.is_none())?;
+        let requested = item.action.requested.as_ref()?;
+        let longest = item.arrived.saturating_add(LONGEST_NEWER_WORDS_MS);
+        let answered = self.asks.open_after(item.action.ask).flatten().map(|said| said.saturating_add(NEWER_WORDS_MS));
+        // The app may still find out whether their words were heard to the end.
+        let known = self.ends.known_at().filter(|_| self.is_cut_off(item.action.ask, requested));
+        answered.max(known).map(|until| until.min(longest)).filter(|until| *until > self.now)
+    }
+
     pub(super) fn set_stage(&mut self, stage: Stage) {
         if let Some(item) = self.queue.front_mut() {
             item.stage = stage;
@@ -166,7 +181,7 @@ impl Core {
 
     /// Applies the safety rules to the first action, now that its real control is known.
     pub(super) fn decide(&mut self, seen: Observed) {
-        if self.held_by_voice().is_some() {
+        if self.held_by_voice().is_some() || self.held_by_newer_words().is_some() {
             return self.set_stage(READY); // its control is read again after that
         }
         let Some(item) = self.queue.front_mut() else { return };
@@ -260,6 +275,9 @@ impl Core {
         if self.is_cut_off(action.ask, requested) {
             return Err(Some("unfinished"));
         }
+        if self.asks.open_after(action.ask).is_some() {
+            return Err(Some("newer_words"));
+        }
         requested.check(action, seen).map_err(Some)?;
         if !self.has_unheard && !requested.is_named_in(&self.typed_after(0)) {
             return Err(Some("request"));
@@ -284,7 +302,7 @@ impl Core {
     /// Nobody heard how the request ended, and it may have been a "don't". A newer one does not help while that one is open,
     /// because it may be a noise, unless its typed words ask for this message.
     fn is_cut_off(&self, ask: Option<u64>, requested: &Requested) -> bool {
-        self.cut_off.is_some_and(|cut| {
+        self.ends.cut().is_some_and(|cut| {
             let is_new = || requested.is_all_in(&self.typed_after(cut));
             ask <= Some(cut) || (self.asks.has_unsettled_up_to(cut) && !is_new())
         })

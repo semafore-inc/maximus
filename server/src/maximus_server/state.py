@@ -17,7 +17,7 @@ from .gate import Gate
 from .joining import OneSpeech
 from .leftovers import Leftovers
 from .models import ActionModel, PerSession
-from .prompt import ACTION_PROMPT, with_wishes
+from .prompt import ACTION_PROMPT, MESSAGE_RULE, with_wishes
 from .runtime import Options, Runtime
 from .seeing import DeviceClock, Frame, Frames, PointerTrail
 from .tasks import Step
@@ -153,7 +153,8 @@ class State(Announcer):
     @property
     def _prompt(self) -> str:
         """What the model is told first."""
-        return with_wishes(self._rules, self._wishes)
+        rules = self._rules + MESSAGE_RULE if self.options.direct_messages else self._rules
+        return with_wishes(rules, self._wishes)
 
     def _tell_rules(self) -> None:
         """Puts the rules as they are now before the conversation, unless they are there already."""

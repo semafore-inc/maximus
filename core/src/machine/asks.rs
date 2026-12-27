@@ -87,6 +87,13 @@ impl Asks {
         Some((*number, ask.since.saturating_add(VOICE_HOLD_MS)))
     }
 
+    /// When the person had finished the newest words after this step, if the server has not said yet what became of them.
+    /// Nothing inside if they still speak.
+    pub(super) fn open_after(&self, step: Option<u64>) -> Option<Option<u64>> {
+        let (number, ask) = self.unsettled.iter().next_back()?;
+        (Some(*number) > step).then_some(ask.said)
+    }
+
     pub(super) fn is_unsettled(&self, ask: Option<u64>) -> bool {
         ask.is_some_and(|ask| self.unsettled.contains_key(&ask))
     }

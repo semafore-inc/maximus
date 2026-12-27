@@ -58,6 +58,7 @@ to the model. Both must change together with this page.
 | `say "TEXT"` | A short reply on the screen | No |
 | `remember "TEXT"` | What the model will need from this screen later. Older pictures are taken away, and this stays | No |
 | `title "TEXT"` | A few words for the bar | No |
+| `message "TO" "TEXT"` | The person told us to send just this. It is no step, and comes before the first one for it. The model knows this line only with [`MAXIMUS_DIRECT_MESSAGES`](README.md#messages-without-a-question). Without it, the line is read and does nothing | No |
 | `ask "TEXT"` | A question that must be answered first | Yes |
 | `change "TEXT"` | The person changed the request. `TEXT` is the new one. The server raises `rev` | Yes |
 | `done` or `done "TEXT"` | Everything asked for is finished. The server checks this before it says so. `done ""` counts as `done`; every other empty text is dropped | Yes |
@@ -136,3 +137,10 @@ be filled in. Where the model server takes a pattern, the answer can only be one
 one, a line that repeats the text of an item and not its label says nothing. What is missing is asked for once more, and
 then it is `unsure`. When both pictures are identical, the model is not asked and the answer is `unsure`.
 Requests that only show something need no check.
+
+## The question about messages
+
+With `MAXIMUS_DIRECT_MESSAGES`, the first `message` line of a request leads to a question to the same model as the check. It
+holds what the person said for this request, one JSON string for each sentence, and no picture, step or name from the screen. The
+answer is one `message "TO" "TEXT"` for each message that is to go out now, or `none`. If it holds anything else, or did
+not come to its end, it counts as `none`.

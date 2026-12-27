@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 use super::asks::{Asks, Source};
+use super::ends::End;
 use super::report::Known;
 use super::{ANEW_LIMIT_MS, MAX_WAITING, Pointer, READY, Stage, Task, TaskState};
 use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DENIED, MAX_DISPLAYS, MAX_PAST_TASKS, MAX_PICTURED};
@@ -63,8 +64,18 @@ impl Core {
             "approval" => self.answer(event),
             "connection" => self.connection(event),
             "speech" => {
-                let is_cut = event.get("cut").is_some_and(|cut| !matches!(cut, Value::Null | Value::Bool(false)));
-                self.speech(event.get("state").and_then(Value::as_str).unwrap_or_default(), is_cut);
+                let is_said =
+                    |name: &str| event.get(name).is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)));
+                let end = match (is_said("cut"), is_said("unsure")) {
+                    (true, _) => End::Cut,
+                    (false, true) => End::Unsure,
+                    (false, false) => End::Whole,
+                };
+                match event.get("state").and_then(Value::as_str).unwrap_or_default() {
+                    // Only a plain "no" says that nothing is missing.
+                    "complete" => self.ends.found_out(event.get("cut") != Some(&Value::Bool(false))),
+                    state => self.speech(state, end),
+                }
             }
             "task" => self.task_message(message),
             "action" => self.action_message(message),
@@ -292,8 +303,8 @@ impl Core {
         self.looked_again = Some(std::collections::BTreeMap::new());
     }
 
-    /// `is_cut` says that nobody heard how the sentence ended, so it may have been a "don't".
-    fn speech(&mut self, state: &str, is_cut: bool) {
+    /// If nobody heard how the sentence ended, that may have been a "don't".
+    fn speech(&mut self, state: &str, end: End) {
         match state {
             "started" => {
                 self.before_asking(false);
@@ -304,8 +315,8 @@ impl Core {
             }
             // `partial` says nothing new: the speech either started before, or it is over.
             "ended" => {
-                if is_cut && self.asks.is_speaking() {
-                    self.cut_off = Some(self.asks.newest());
+                if self.asks.is_speaking() {
+                    self.ends.ended(self.asks.newest(), end, self.now);
                 }
                 self.asks.stop_speaking(self.now);
                 self.drop_settled("task_finished");

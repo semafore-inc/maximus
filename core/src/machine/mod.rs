@@ -7,6 +7,7 @@
 
 mod advance;
 mod asks;
+mod ends;
 mod events;
 mod live;
 mod names;
@@ -20,6 +21,7 @@ use std::collections::{BTreeMap, VecDeque};
 use serde_json::Value;
 
 use self::asks::Asks;
+use self::ends::Ends;
 use self::live::Live;
 use self::names::Names;
 use self::report::Known;
@@ -103,6 +105,12 @@ const READY: Stage = Stage::Waiting { until: 0, for_silence: false };
 /// would never run. A correction that begins up to 2.5 s after the first sound still has the 1.5 s that its words need to
 /// reach the server, also in noise. In a room that is never quiet, every step can wait this long, so it is no longer.
 const LONGEST_HOLD_MS: u64 = 4_000;
+
+/// How long the server has, once the person has finished, to say what their words were, before a message that they asked for
+/// earlier leads to a question. It hears the end of a sentence later than the app does, and then the model has to read it.
+const NEWER_WORDS_MS: u64 = 1_500;
+/// A message waits for that no longer than this after it came. Otherwise it would never go out beside a television.
+const LONGEST_NEWER_WORDS_MS: u64 = 10_000;
 
 #[derive(Clone, Debug)]
 struct Item {
@@ -242,8 +250,8 @@ pub struct Core {
     uncertain: VecDeque<String>,
     /// What the approvals showed that got a no, and the newest request at that time. The same is not asked about again.
     denied: VecDeque<(u64, String)>,
-    /// The newest request when speech broke off. No message goes out without a question for it or an earlier one.
-    cut_off: Option<u64>,
+    /// Which speech broke off. No message goes out without a question for that request or an earlier one.
+    ends: Ends,
 
     /// The request was lost with the connection, and the person has to repeat it.
     ask_again: bool,
@@ -325,7 +333,7 @@ impl Core {
             checks: 0,
             uncertain: VecDeque::new(),
             denied: VecDeque::new(),
-            cut_off: None,
+            ends: Ends::default(),
             ask_again: false,
             typed: Vec::new(),
             has_unheard: true,

@@ -9,14 +9,12 @@ from . import messages as m
 from .runtime import Publish
 from .seeing import Frame
 from .stuck import Stuck
-from .tasks import Step, could_not, describe, told
+from .tasks import DID_NOTHING, Step, could_not, describe, told
 from .trying import FIELD_UNKNOWN, SCREEN_MOVED, needs_a_field
 from .turned_back import note_turned_back
 
 #: How often to look whether the person has finished speaking, before they are told something.
 LISTENS_S = 0.25
-#: The device says so only of a step that did nothing.
-DID_NOTHING = frozenset({"cancelled", "stale", "refused", "denied"})
 
 
 class Results(Stuck):

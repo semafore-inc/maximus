@@ -78,6 +78,10 @@ class Options:
     #: only the end of a request is checked, a step that may not have run, and one that it wants to repeat.
     check_each_step: bool = False
     max_failed_checks: int = 3
+    #: Lets the device send a message without a question if the person asked for just that. Costs a short
+    #: question of words only for each request with a message. The device still compares it with the window.
+    direct_messages: bool = False
+    permit: float = 1.5  #: How long that question may take. Without an answer, the device asks the person.
     check: float = 8.0  #: How long the checker has to answer.
     check_late: float = 2.0  #: How much longer until a check counts as stuck.
     max_silent_checks: int = 2  #: Checks in a row without an answer before giving up.

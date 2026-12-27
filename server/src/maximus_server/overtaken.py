@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 
 from .changes import moved_by_itself
+from .permits import Permits
 from .state import Turn
-from .work import Worker
 
 
-class Overtaken(Worker):
+class Overtaken(Permits):
     """Takes back a question that is of no use any more, instead of waiting for its answer."""
 
     def _do_not_wait(self) -> None:

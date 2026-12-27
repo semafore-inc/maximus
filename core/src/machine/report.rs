@@ -256,6 +256,7 @@ impl Core {
         let due = [
             first,
             self.held_by_voice(),
+            self.held_by_newer_words(),
             carries_on,
             self.asks.next_due(self.settings.request_wait_ms, self.is_silent()),
             self.silence_counts().then(|| self.now.saturating_add(left)),

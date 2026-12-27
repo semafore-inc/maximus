@@ -122,6 +122,8 @@ public struct AppSettings: Codable, Sendable, Equatable {
             "request_wait_ms": .number(Double(requestWaitMs)), "request_idle_ms": .number(Double(requestIdleMs)),
             "view": .string((isLive ? Sending.View.live : .request).rawValue),
             "instructions": .string(Instructions.usable(instructions)),
+            // What the app does to protect a message that goes out without a question. Without all three, the core always asks.
+            "tells": ["cut", "front", "around"],
         ]
     }
 

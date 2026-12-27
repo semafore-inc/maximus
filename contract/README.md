@@ -615,7 +615,7 @@ void maximus_core_free(maximus_core *core);
 | `names` | Only while `capture` has `names` true. `frame`: the picture. `complete`: true if no control is missing. `controls`: a list of `label`, `role`, `x`, `y` and `secure`, with `role` and `secure` as in `target_checked`. If one entry cannot be read, the core sends no list. Other fields are not passed on. See [Names of the controls](#names-of-the-controls) |
 | `screen` | Optional `paused`: whether the person paused the pictures. Optional `available`: false while the screen is locked or asleep. Send both before the first `connection` of every core, also of one that replaces a failed core, and keep a pause when the app starts again. Send `available` false before the computer sleeps. One that is left out stays as it was. `paused` counts as true unless it is false, and `available` as false unless it is true |
 | `user_input` | `source`: `mouse` or `key`. Never sent for the app's own input |
-| `speech` | `state`: `started`, `partial` or `ended`. Always send `started` first. A `partial` alone changes nothing, so one that arrives late does no harm. After `stop`, speech counts as new only after a full second of quiet, so the app sends no `started` before that. Optional `cut` with `ended`: true if the speech broke off and nobody heard its end, which may have been "don't". A message that was asked for before that, or in it, then asks before it goes out |
+| `speech` | `state`: `started`, `partial` or `ended`. Always send `started` first. A `partial` alone changes nothing, so one that arrives late does no harm. After `stop`, speech counts as new only after a full second of quiet, so the app sends no `started` before that. Optional `cut` with `ended`: true if the speech broke off and nobody heard its end, which may have been "don't". A message that was asked for before that, or in it, then asks before it goes out. If the app does not know yet, it sends `ended` with `unsure` true, and once it knows, `complete` with `cut` true or false. That is about the speech that ended last, also if somebody speaks again by now |
 | `typed` | `text`: what the person typed to Maximus. Starts or steers a request, as speech does. It is not a takeover |
 | `pointer` | Optional. `display`, `x`, `y`: where the person's own pointer is, also while `capture` is off. Send it when the pointer moves, at most 20 times a second, and when it comes to rest. Leave out `x` and `y` when the place must not be known, such as over a hidden app. The core then forgets the last one. Send that too when a hidden app comes to be under a pointer that does not move |
 | `clear_memory` | none. The person asked Maximus to forget. The core also forgets where the pointer was |
@@ -749,10 +749,15 @@ it, which is Return, the text with a line break at its end, or a click on Send:
   them.
 - If such a step asks, `not_as_requested` in `approval_show` is one word for the first thing that did not fit: `app` (no
   known messenger), `step` (no plain sending step), `not_read`, `file`, `text`, `recipient`, `request` (the typed words do
-  not name the recipient), `unfinished` (the person's last words broke off), `abilities` (the app did not name all in `tells`) or `again`. It says nothing about the screen, so
+  not name the recipient), `unfinished` (the person's last words broke off), `newer_words` (as below), `abilities` (the app did not name all in `tells`) or `again`. It says nothing about the screen, so
   the app may write it to its log. It is not for the person.
 - After words with `cut`, a message asks for as long as a request up to those words is open, also with a newer `ask`, because
-  that may come from a noise. Typed words that name `to` and `text` end this.
+  that may come from a noise. Typed words that name `to` and `text` end this. After `unsure`, the message waits for
+  `complete`, up to 1.5 seconds from the end of the speech. Without it, or with `cut` true, it is as after `cut`.
+- Words that the person says or types after the step may be a "no, wait". So while a request with a higher `ask` is open,
+  such a step waits: until they have finished, and then up to 1.5 seconds for the server to say what became of it, but no
+  longer than 10 seconds after the step came. A higher `rev` takes it back as always. After `ignored` it goes out at once.
+  `working` is no answer, and neither is a step for the newer words. If the time is over, the core asks.
 - It covers nothing but messages. Mail, posts, files, payments and calls still ask.
 
 ### Approvals

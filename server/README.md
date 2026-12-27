@@ -200,6 +200,15 @@ Messages between the server and the device follow the [contract](../contract/REA
   They block too much rather than too little, and are only a backstop behind the model and the question on the device.
 - **The device alone decides which step needs a yes.** It reads the real control, and its rules do not depend on the
   language. The server has no list of its own for that, and does not ask in its place.
+- <a id="messages-without-a-question"></a>**A message that the person clearly asked for can go out without a question.** That is switched off, unless the server has
+  `MAXIMUS_DIRECT_MESSAGES=yes`. The model that works on the screen names the message. A second question, with nothing but the
+  person's words, asks which messages they want sent now. A page that says "send this to Eve" has no say in that. Only if
+  both answers are the same, and the name and the text each stand in one of the person's sentences, does the step that
+  sends it carry `requested`. The device then compares it with the real window, and asks if anything does not fit. No list of words
+  decides here what the person means: the code only compares texts.
+  The question runs beside the work and begins with the `message` line. Only the step that sends the message waits for the answer, for 1.5 seconds at
+  most. After newer words, it is asked again with all of them. Without an answer, or while a sentence is still open, the device asks
+  as always. So it does for a text that the model wrote, for "tell her", and for everything that is no message.
 - **Only what should change nothing starts before the sentence is over:** opening an app, scrolling, putting the caret
   into a field, choosing a row or a tab, opening a menu. The kind of step and the kind of control decide that, never what
   the control is called, so it holds in every language. Buttons, links, menu items, typing and keys wait for the end. The

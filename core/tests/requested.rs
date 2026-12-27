@@ -294,7 +294,8 @@ fn a_message_asks_after_words_that_broke_off() {
     ] {
         let mut app = wanted("send mom hi");
         speak(&mut app, end.clone());
-        app.now += common::VOICE_HOLD_MS;
+        // The server says that the newer words were not for it. Without that, the step waits for them.
+        app.send(json!({"event":"task","message":{"v":1,"epoch":1,"task":"t2","rev":1,"ask":2,"state":"ignored"}}));
         let step = merged(merged(requested(), &press), &json!({"ask":1}));
         app.act("a", step.clone());
         let effects = app.seen("a", "", field());

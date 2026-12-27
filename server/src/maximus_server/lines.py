@@ -11,7 +11,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .messages import Action, Target
+from .messages import Action, Requested, Target
 
 MAX_LINE_CHARS = 16_000
 MAX_LABEL_CHARS = 200
@@ -59,6 +59,7 @@ class Line:
     verb: str
     action: Action | None = None
     text: str | None = None
+    message: Requested | None = None
 
 
 def _number(token: str, low: int = 0, high: int = 1000) -> int:
@@ -206,6 +207,7 @@ _WORDS: dict[str, tuple[int, ...]] = {
     "title": (1,),
     "change": (1,),
     "fail": (1,),
+    "message": (2,),
 }
 
 
@@ -225,7 +227,7 @@ _LABEL_AND_MORE = re.compile(
 )
 #: Only before a step that says where: "wait" or "key enter" can be the middle of a text with quotes in it.
 _TEXT_AND_MORE = re.compile(
-    rf"(?:type\s[^\"]*{_STRING.pattern}|remember|say|title)\s+{_STRING.pattern}"
+    rf"(?:type\s[^\"]*{_STRING.pattern}|message\s+{_STRING.pattern}|remember|say|title)\s+{_STRING.pattern}"
     r"(?=(?:click|double|right|drag|scroll|type|open)\s)"
 )
 
@@ -275,6 +277,8 @@ def parse_line(line: str) -> Line:
     if verb in ("done", "wait") and fields == ['""']:
         fields = []  # an empty reply is one that was left out
     _need(fields, *_WORDS[verb])
+    if verb == "message":
+        return Line(verb, message=Requested(_target("field", fields[0]).label, _string(fields[1])))
     return Line(verb, text=_string(fields[0]) if fields else None)
 
 
