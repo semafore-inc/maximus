@@ -41,7 +41,7 @@ TaskState = Literal["listening", "working", "asking", "done", "failed", "ignored
 DRAW_KINDS = frozenset({"point", "highlight", "circle", "arrow", "note", "clear"})
 INPUT_KINDS = frozenset({"click", "double_click", "right_click", "drag", "scroll", "type", "key", "open_app"})
 STATUSES = frozenset({"done", "denied", "refused", "stale", "cancelled", "failed", "unknown"})
-KEPT = frozenset({"saved", "failed", "undone", "denied", "refused"})
+KEPT = frozenset({"saved", "failed", "undone", "refused"})
 #: How the device finds out that another control is there. Any other word is left out, for the log.
 CHECKS = frozenset({"kind", "name", "beside", "no_text", "question"})
 CONTROLS = frozenset({"stop", "takeover", "resume", "clear_memory", "asked"})
@@ -352,12 +352,12 @@ def seen_message(epoch: int, frame: int) -> dict[str, Any]:
 
 
 def keep_message(epoch: int, words: int, line: str, text: str) -> dict[str, Any]:
-    """``maximus.keep``: a line for the lasting memory. The device asks the person before it saves it."""
+    """``maximus.keep``: a line for the lasting memory. The device saves it and shows it with Undo."""
     return {"v": VERSION, "epoch": epoch, "from": words, "id": line, "text": text}
 
 
 def keep_undo_message(epoch: int, words: int, line: str) -> dict[str, Any]:
-    """``maximus.keep`` that takes a line back, or the question about it."""
+    """``maximus.keep`` that takes a line back."""
     return {"v": VERSION, "epoch": epoch, "from": words, "id": line, "undo": True}
 
 

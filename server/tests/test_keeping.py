@@ -75,7 +75,7 @@ def test_how_it_ended_is_read():
     assert m.parse_kept(given) == m.Kept(3, "k1", "refused", "full")
     assert m.parse_kept({**given, "status": "saved", "reason": None}).reason == ""
     assert m.parse_kept({**given, "reason": 7}).reason == ""
-    for bad in ({"status": "maybe"}, {"id": ""}):
+    for bad in ({"status": "maybe"}, {"status": "denied"}, {"id": ""}):
         with pytest.raises(m.BadMessage):
             m.parse_kept({**given, **bad})
 
@@ -84,8 +84,8 @@ def test_how_it_ended_is_read():
 
 
 def test_an_answer_is_read():
-    found = read_lines(f'{KEEP}\nunsure "Uses Mail"\nalso\n')
-    assert [(line.kind, line.text) for line in found.lines] == [("remember", MOM), ("unsure", "Uses Mail")]
+    found = read_lines(f'{KEEP}\nremember "Uses Mail"\nalso\n')
+    assert [(line.kind, line.text) for line in found.lines] == [("remember", MOM), ("remember", "Uses Mail")]
     assert found.also
     assert read_lines("undo").lines[0].kind == "undo"
     assert read_lines("none").lines == ()
@@ -95,7 +95,7 @@ def test_an_answer_is_read():
 @pytest.mark.parametrize(
     "answer",
     ["", "yes", f"remember {MOM}", f'{KEEP}\nof course', 'remember ""', 'remember "a" "b"', "also",
-     f"none\n{KEEP}", "\n".join(f'remember "{n}"' for n in range(6))],
+     f"none\n{KEEP}", f'unsure "{MOM}"', "\n".join(f'remember "{n}"' for n in range(6))],
 )  # fmt: skip
 def test_what_is_not_in_the_form_counts_for_nothing(answer):
     assert read_lines(answer) is None
@@ -180,26 +180,29 @@ def test_a_line_alone_is_enough():
     assert s.states[-1][0] == "done"
 
 
-def test_what_is_not_certain_goes_to_the_device_too_because_it_asks():
-    s = play(ask("Mom is Mama in WhatsApp by the way"), ["keep\ndone"], keeps=[f'unsure "{MOM}"'])
-    assert [d["text"] for d in keeps(s)] == [MOM]
+def test_what_is_only_mentioned_is_not_saved():
+    said = "Mom is Mama in WhatsApp by the way"
+    s = play(ask(said), ["keep\ndone", 'done "Good to know."'], keeps=["none"])
+    assert said in judged(s)
+    assert not keeps(s)
+    assert s.said == ["Good to know."]
 
 
 def test_nothing_is_done_before_the_device_has_answered():
     async def scene(s):
         memory(s)
         await s.say(SAID)
-        await asyncio.sleep(20)
+        await asyncio.sleep(5)
         assert keeps(s)
         assert s.states[-1][0] != "done"
         s.kept(keeps(s)[0]["id"])
 
-    s = play(scene, ["keep\ndone"], keeps=[f'unsure "{MOM}"'], core={"status": None})
+    s = play(scene, ["keep\ndone"], keeps=[KEEP], core={"status": None})
     assert s.states[-1][0] == "done"
 
 
 def test_nobody_waits_for_ever():
-    s = play(ask(), ['keep\ndone "All right."'], keeps=[KEEP], core={"status": None}, seconds=90)
+    s = play(ask(), ['keep\ndone "All right."'], keeps=[KEEP], core={"status": None}, seconds=20)
     assert s.states[-1][0] == "failed"
     [said] = s.said
     assert "did not say whether it was saved" in said
@@ -322,8 +325,7 @@ def test_a_request_with_more_in_it_is_checked_even_without_a_step():
 
 @pytest.mark.parametrize(
     ("core", "word"),
-    [({"status": "refused", "reason": "full"}, "full"), ({"status": "failed"}, "could not be saved"),
-     ({"status": "denied", "reason": "no_answer"}, "nobody answered")],
+    [({"status": "refused", "reason": "full"}, "full"), ({"status": "failed"}, "could not be saved")],
 )  # fmt: skip
 def test_a_request_does_not_end_well_if_nothing_was_saved(core, word):
     s = play(ask(), ['keep\ndone "I will remember that."'], keeps=[KEEP], core=core)
@@ -333,17 +335,11 @@ def test_a_request_does_not_end_well_if_nothing_was_saved(core, word):
     assert MOM in said
 
 
-@pytest.mark.parametrize(
-    ("core", "said"),
-    [
-        ({"status": "refused", "reason": "known"}, ["That is in the memory already."]),
-        ({"status": "denied"}, []),
-    ],
-)
-def test_a_no_and_a_line_that_was_there_end_it_without_a_false_word(core, said):
+def test_a_line_that_was_there_ends_it_without_a_false_word():
+    core = {"status": "refused", "reason": "known"}
     s = play(ask(), ['keep\ndone "I will remember that."'], keeps=[KEEP], core=core)
     assert s.states[-1][0] == "done"
-    assert s.said == said
+    assert s.said == ["That is in the memory already."]
 
 
 def test_beside_other_work_the_model_hears_that_nothing_was_saved():
@@ -418,7 +414,7 @@ def test_after_clear_memory_nothing_of_it_is_known():
     assert "nothing in the memory" in s.said[-1]
 
 
-def test_a_question_that_is_still_open_can_be_taken_back():
+def test_a_line_that_is_not_saved_yet_can_be_taken_back():
     async def scene(s):
         memory(s)
         await s.say(SAID)
@@ -426,22 +422,22 @@ def test_a_question_that_is_still_open_can_be_taken_back():
         assert len(keeps(s)) == 1
         await s.say("no undo that", utterance="u2")
         await asyncio.sleep(2)
-        s.kept(keeps(s)[0]["id"], "denied")
+        s.kept(keeps(s)[0]["id"], "undone")
 
-    s = play(scene, then="keep\ndone", keeps=[f'unsure "{MOM}"', "undo"], core={"status": None})
+    s = play(scene, then="keep\ndone", keeps=[KEEP, "undo"], core={"status": None})
     assert MOM in judged(s)
     assert keeps(s)[1] == {"from": 2, "id": keeps(s)[0]["id"], "undo": True}
     assert s.states[-1][0] == "done"
 
 
-def test_giving_the_request_up_takes_the_question_away_and_saves_nothing_more():
+def test_giving_the_request_up_takes_back_what_is_not_saved_yet():
     async def scene(s):
         memory(s)
         await s.say(SAID)
         await asyncio.sleep(2)
         await s.say("never mind", utterance="u2")
 
-    s = play(scene, ["keep\ndone", "wait"], keeps=[f'unsure "{MOM}"'], core={"status": None}, then="done")
+    s = play(scene, ["keep\ndone", "wait"], keeps=[KEEP], core={"status": None}, then="done")
     first, second = keeps(s)
     assert second == {"from": 2, "id": first["id"], "undo": True}
 

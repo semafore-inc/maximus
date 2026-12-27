@@ -292,8 +292,8 @@ What you say leaves this Mac in one of two ways, and Settings says under Privacy
 
 ### What it remembers
 
-- **Only what you ask for.** Say or type "remember that Mom is Mama in WhatsApp". A card shows the whole line and asks once. After your
-  yes, the bar shows that it is saved, with Undo. "Undo that" works as well.
+- **Only what you ask for.** Say or type "remember that Mom is Mama in WhatsApp". It is saved without a question, and the
+  bar shows the whole line with Undo, for at least 8 seconds. "Undo that" works as well.
 - **Where it is.** In one file, `~/Library/Application Support/Maximus/Memory/memory.json`, which only you can read. It goes to your server with each
   connection, and from there to the model that it uses. So keep passwords out of it.
 - **Settings** shows every line, with Delete, "Delete all" and a switch. While it is off, nothing is added and the server gets no line.

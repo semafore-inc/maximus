@@ -69,7 +69,6 @@ import SwiftUI
             ("lines", question("Run “cd garden && ⏎ rm -rf build” in Terminal?", [Detail("Runs", "Each of its 2 lines by itself")], chat), false),
             ("middle", question("Type “tmp/” into “shell” in Terminal, together with “$ rm -rf build”?", [Detail("Not certain", "The whole command. Look at the window first")], chat), false),
             ("pay", question("Click “Place your order” in Safari?", [Detail("Total", "$12.99"), Detail("Window", "Garden shop")], chat), false),
-            ("memory", Approval(id: "a", digest: "d", summary: "Remember this?", lines: [Detail("Remember", "Mom is Mama in WhatsApp")], details: [], isAboutMemory: true), false),
             ("not-read", question("Send in Mail?", [Detail("Not read", "A part of this window. Look at it first"), Detail("Not certain", "Whom it goes to. Look at the window first")], [cut]), false),
         ].map { name, asked, isOpen in
             ("approval-\(name)", draw(ApprovalCard(approval: asked, showsDetails: isOpen) { _ in }.frame(width: 420).background(Look.card), nil, dark))
@@ -150,7 +149,7 @@ import SwiftUI
         let lines = Memory(FakeLines())
         _ = lines.add("Mom is Mama in WhatsApp", as: "a")
         _ = lines.add("I like short mails, without a greeting, and always signed with my first name only", as: "b")
-        let keeping = Self.pretendServer(core: Keeping(), memory: Memory(FakeLines()))
+        let keeping = Self.pretendServer(core: Keeping(["Mom is Mama in WhatsApp", "I like short mails"]), memory: Memory(FakeLines()))
         keeping.link.onEvent?(.keep([:]))
         let remembered = [
             ("bar-remembered", bar(keeping.model, dark)),
@@ -308,10 +307,15 @@ import SwiftUI
     }
 
     /// Has a line saved, whatever it hears from the server about it.
-    private final class Keeping: Core {
+    final class Keeping: Core {
+        private let lines: [String]
+        private(set) var events: [String] = []
+        init(_ lines: [String] = ["Mom is Mama in WhatsApp"]) { self.lines = lines }
         func handle(_ eventJSON: String, nowMs: UInt64) -> String {
+            events.append(eventJSON)
             guard eventJSON.contains(#""event":"keep""#) else { return "[]" }
-            return #"[{"effect":"bar","state":"idle","text":""},{"effect":"keep","id":"k1","text":"Mom is Mama in WhatsApp"}]"#
+            let kept = lines.enumerated().map { #"{"effect":"keep","id":"k\#($0)","text":"\#($1)"}"# }
+            return "[" + ([#"{"effect":"bar","state":"idle","text":""}"#] + kept).joined(separator: ",") + "]"
         }
     }
 

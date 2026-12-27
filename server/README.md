@@ -356,8 +356,8 @@ Messages between the server and the device follow the [contract](../contract/REA
 - **Only the person's own words get into the lasting memory.** The model that sees the screen can only say that something
   may have to be kept. What it is, and whether the person asked for it, a second short question decides that is given
   their words of this request, the two sentences before, and what was remembered a moment ago: no picture, no page and
-  nothing that the other model wrote. The device asks the person before it saves a line. If the answer cannot be read,
-  nothing is kept. A request that asked for nothing else ends when the device says that the line is saved, without a
+  nothing that the other model wrote. The device saves the line and shows it with Undo, so nobody has to
+  confirm it. If it is not certain, or the answer cannot be read, nothing is kept. A request that asked for nothing else ends when the device says that the line is saved, without a
   check, because no picture shows it. This question has not been tried with a real model yet.
 - **"Tell me when the download is finished" stays open.** This works in the live view only. The model says what it waits
   for, and the bar shows it. The model is asked again only when the screen has changed. The first 20 questions come soon

@@ -56,18 +56,13 @@ impl Core {
         if name != "connection" {
             // What ran out of time before this event is over, even if the tick for it is late.
             self.expire();
-            self.end_old_questions();
         }
         match name {
             "stop" => self.stop(),
             "escape" => self.escape(),
             "user_input" => self.user_input(),
             "resume" => self.resume(),
-            "approval" => {
-                if !self.answer_about_a_line(event) {
-                    self.answer(event);
-                }
-            }
+            "approval" => self.answer(event),
             "connection" => self.connection(event),
             "speech" => {
                 let is_cut = event.get("cut").is_some_and(|cut| !matches!(cut, Value::Null | Value::Bool(false)));
@@ -110,7 +105,6 @@ impl Core {
             self.settle_with(&running.action.id, Ending::Unknown, "stopped", &running.known);
         }
         self.cancel_waiting("stopped");
-        self.drop_questions();
         self.turned_back = None;
         self.all_turned_back.clear();
         self.epoch = self.epoch.saturating_add(1);

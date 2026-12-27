@@ -22,7 +22,7 @@ import SwiftUI
     private var status: StatusItem?
     private var escapeMonitor: Any?
     private var hadApproval = false
-    private var hadRemembered = false
+    private var hadRemembered: [String] = []
     private var away: Away?
     private let download: HearingDownload
     private let hearing: HearingKeeper
@@ -123,9 +123,9 @@ import SwiftUI
             if isAsking, !hadApproval, model.isMinimised { model.isMinimised = false }
             hadApproval = isAsking
             // Nothing is saved for good without the person seeing it.
-            let hasRemembered = model.session.remembered != nil
-            if hasRemembered, !hadRemembered, model.isMinimised { model.isMinimised = false }
-            hadRemembered = hasRemembered
+            let remembered = model.session.remembered.map(\.id)
+            if !Set(remembered).isSubset(of: hadRemembered), model.isMinimised { model.isMinimised = false }
+            hadRemembered = remembered
             _ = (model.settings.corner, model.settings.textSize, model.session.reply, model.session.problem, model.notice, model.missing, model.session.drawings.count)
             if model.isMinimised, !model.needsStrip { bar?.hide() } else { bar?.show(takingKeyboard: false) }
             _ = (model.fieldRequests, model.reviewRequests)

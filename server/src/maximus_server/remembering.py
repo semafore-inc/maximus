@@ -23,9 +23,8 @@ from .watching import Watcher
 
 log = logging.getLogger("maximus.keeping")
 
-#: How long the device may take to say what became of a line. It may ask the person first, for 60 s.
-ANSWER_S = 75.0
-UNDO_S = 10.0
+#: How long the device may take to say what became of a line. It writes a small file.
+ANSWER_S = 10.0
 #: Lines of which "undo that" can still mean one.
 RECENT = 5
 OFF = (
@@ -47,7 +46,6 @@ WHY = {
     "too_long": "it was too long for one line",
     "digits": "it holds a long number, and those are never kept",
     "too_many": "that was too much at once",
-    "no_answer": "nobody answered the question about it",
 }
 
 
@@ -72,14 +70,12 @@ class _Sent:
 
     @property
     def may_be_there(self) -> bool:
-        """Whether it can be taken back. A question about it can be, too."""
+        """Whether it can be taken back."""
         return self.undo is None and self.status in ("", "saved", "lost")
 
     @property
     def is_unsaved(self) -> bool:
-        """Whether the person has to hear that it was not saved. Not if they said no, or if it was there."""
-        if self.status == "denied":
-            return self.reason == "no_answer"
+        """Whether the person has to hear that it was not saved. Not if it was there."""
         return self.status in ("failed", "lost") or (self.status == "refused" and self.reason != "known")
 
     def says(self, text: str) -> bool:
@@ -246,7 +242,7 @@ class Rememberer(Watcher):
         return any(one.says(text) and one.task == task and one.may_be_there for one in self._sent_lines)
 
     def _undo_line(self, asked: _Asked) -> None:
-        """The newest one that is still there, or that the person is being asked about."""
+        """The newest one that is still there."""
         there = [line for line in self._sent_lines if line.may_be_there]
         if there:
             changed = replace(there[-1], undo=asked.ask, task=asked.task)
@@ -259,7 +255,7 @@ class Rememberer(Watcher):
         self._sent_lines = tuple(changed if line.id == changed.id else line for line in self._sent_lines)
 
     def _send_line(self, line: _Sent) -> None:
-        """The device asks the person before it saves it."""
+        """The device saves it, or takes it out, and says so."""
         if line.undo is not None:
             self.counters["kept_undone"] += 1
             self.runtime.publish(m.KEEP, m.keep_undo_message(self.epoch, line.undo, line.id))
@@ -270,8 +266,7 @@ class Rememberer(Watcher):
 
     def _wait_for(self, line: _Sent) -> None:
         self._wait_no_more(line.id)
-        wait = ANSWER_S if line.undo is None else UNDO_S
-        timer = asyncio.get_running_loop().call_later(wait, self._no_news, line.id)
+        timer = asyncio.get_running_loop().call_later(ANSWER_S, self._no_news, line.id)
         self._line_timers = MappingProxyType({**self._line_timers, line.id: timer})
 
     def _wait_no_more(self, *names: str) -> None:
@@ -344,8 +339,6 @@ class Rememberer(Watcher):
             self._end_or_tell(f"I did not remember {quoted(unsaved[0].text)}: {_why(unsaved[0])}.")
         elif any(line.status == "refused" for line in mine):
             self._end_well(m.Reply(KNOWN))
-        elif any(line.status == "denied" for line in mine):
-            self._end_well(m.Reply(""))
         else:
             self._maybe_check()
             self._poke()
@@ -422,7 +415,7 @@ class Rememberer(Watcher):
         self._subject = None
 
     def _withdraw_lines(self) -> None:
-        """The person gave the request up: nothing more of it is judged, and nobody asks about it."""
+        """The person gave the request up: nothing more of it is judged or saved."""
         self._drop_judging()
         for line in self._sent_lines:
             if self._is_now(line.task) and not line.status and line.undo is None:
@@ -431,7 +424,7 @@ class Rememberer(Watcher):
                 self._send_line(changed)
 
     def _stop_keeping(self) -> None:
-        """Stop. The device has dropped its questions. A line that it is saving now may still be saved."""
+        """Stop. A line that the device is saving now may still be saved, and the person sees that."""
         self._drop_judging()
         self._wait_no_more(*self._line_timers)
         self._sent_lines = tuple(
@@ -478,8 +471,6 @@ class Rememberer(Watcher):
 def _why(line: _Sent) -> str:
     if line.status == "lost":
         return "the app did not say whether it was saved"
-    if line.status == "denied":
-        return WHY["no_answer"] if line.reason == "no_answer" else "the person said no"
     return WHY.get(line.reason, "it could not be saved")
 
 

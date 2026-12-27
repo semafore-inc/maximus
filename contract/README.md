@@ -625,7 +625,7 @@ void maximus_core_free(maximus_core *core);
 | `perform` | `id`, `action`. Carry it out now. For `open_app`, `action` also has `bundle` when it is known: open exactly that app |
 | `draw`, `clear` | `action`, or `ids` |
 | `release_all` | none. Let go of every key and button, and abandon the action being carried out, including the rest of a long `type`. Then report `performed` with `ok` false |
-| `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs, and `card`: what the person reads, see [Approvals](#approvals). Optional `not_as_requested`: why a step with `requested` still asks. See [Messages that were asked for](#messages-that-were-asked-for). Optional `kind`: `memory` if it is no step but a line for the [lasting memory](#lasting-memory) |
+| `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs, and `card`: what the person reads, see [Approvals](#approvals). Optional `not_as_requested`: why a step with `requested` still asks. See [Messages that were asked for](#messages-that-were-asked-for). |
 | `approval_hide` | `approval` |
 | `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused`, `offline` or `failed`, and `text` |
 | `capture` | `on`. With `on` true also `view`: `live` or `request`, and what to show while it is on: `text`, and `to` if the app named the place. With `view` `live` also `rate`. `names` true, only while the app should read the [names of the controls](#names-of-the-controls). Optional `why`, only if the person chose `live` and it does not run: `offline`, `not_ready`, `unsupported`, `paused`, `unavailable` or `silent`. With `on` false, `text` then says why nothing is sent. `not_ready` lasts until the server sent `maximus.ready` and the app sent both fields of `screen`. The effect comes again when any of these changes, also with the same `on` |
@@ -922,12 +922,10 @@ without the screen, the page or the plan of the model, and sends the app event `
 
 - `from` is the request whose words asked for it. One without words, such as `resume`, does not count. Newer words
   change nothing, because a fact stays true.
-- The core always asks once before a line is saved, whatever the server says, with `approval_show` and `"kind": "memory"`.
-  [Who can say yes](#who-can-say-yes) holds as for a step. The card shows the whole line. The question waits while a step has
-  one, stays while the person speaks, and ends after 60 seconds or with Stop. A yes to it says nothing about the steps: if
-  the person has taken over, the work stays paused until they let go.
-- After a yes, the core answers with the effect `keep`, and the bar shows one line with the whole text, "Remembered: Mom is
-  Mama in WhatsApp", with Undo.
+- Nobody is asked before a line is saved, because the person asked for it. The core checks the rules below and answers with
+  the effect `keep`. The bar comes back if it was hidden and shows the whole text, "Remembered: Mom is Mama in WhatsApp",
+  with Undo. Every line has a row of its own, and stays there for at least 8 seconds, also if the next request comes sooner.
+- If it is not certain that the person wants it, the server sends nothing.
 - No line ever makes a step ask less. A line is not the person's words: it does not count as a request, no `requested`
   may be taken from it, and it allows no step.
 - A line has at most 160 characters and nothing that a person cannot see, and there are at most 50. A row of 13 or more
@@ -948,7 +946,6 @@ takes no line from the list that breaks the rules above.
 | `status` | `reason` |
 |---|---|
 | `saved`, `failed`, `undone` | |
-| `denied` | Empty after a no or if the question was taken back, `no_answer` after 60 seconds |
 | `refused` | `off`, `full`, `known`, `too_long`, `digits`, `unreadable` or `too_many` for one request |
 
 The list goes out as `facts` in `maximus.instructions`, whole each time, at the same moments as the [lasting

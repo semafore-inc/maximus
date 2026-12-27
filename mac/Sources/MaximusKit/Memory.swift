@@ -2,9 +2,11 @@ import Foundation
 import Observation
 
 /// A line that was just saved, until the person takes it back or puts it away.
-public struct Remembered: Sendable, Equatable {
+public struct Remembered: Sendable, Equatable, Identifiable {
     public let id: String
     public let line: String
+    /// When it was saved.
+    let since: UInt64
     public var words: String { "Remembered: \(line)" }
 }
 

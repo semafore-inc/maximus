@@ -152,13 +152,7 @@ public struct Approval: Sendable, Equatable, Identifiable {
     public let parts: [[PartRow]]
     /// Why it asks although the server says that the person asked for just this message. One word, and only for the log.
     public let notAsRequested: String?
-    /// It is no step, but a line for the lasting memory.
-    public let isAboutMemory: Bool
-    public init(
-        id: String, digest: String, summary: String, lines: [Detail] = [], about: String = "", details: [Detail], notAsRequested: String? = nil,
-        isAboutMemory: Bool = false
-    ) {
-        self.isAboutMemory = isAboutMemory
+    public init(id: String, digest: String, summary: String, lines: [Detail] = [], about: String = "", details: [Detail], notAsRequested: String? = nil) {
         self.notAsRequested = notAsRequested
         self.id = id
         self.digest = digest
@@ -260,8 +254,7 @@ public enum CoreEffect: Sendable, Equatable {
                     id: try need("approval"), digest: try need("digest"),
                     summary: try json["card"]?["sentence"]?.string ?? need("summary"), lines: Self.details(json["card"]?["lines"]),
                     about: json["card"]?["about"]?.string ?? "",
-                    details: Self.details(json["details"]), notAsRequested: json["not_as_requested"]?.string,
-                    isAboutMemory: json["kind"]?.string == "memory"))
+                    details: Self.details(json["details"]), notAsRequested: json["not_as_requested"]?.string))
         case "approval_hide": self = .approvalHide(id: try need("approval"))
         case "bar":
             guard let state = BarState(rawValue: try need("state")) else { throw ContractError.missing("state") }
@@ -304,8 +297,7 @@ public enum CoreEffect: Sendable, Equatable {
         }
     }
 
-    /// About a step, whose control was looked at.
-    var isQuestion: Bool { if case .approvalShow(let approval) = self { !approval.isAboutMemory } else { false } }
+    var isQuestion: Bool { if case .approvalShow = self { true } else { false } }
 
     /// Accepts a list of name and value pairs, or an object, whose names are then sorted.
     private static func details(_ json: JSONValue?) -> [Detail] {

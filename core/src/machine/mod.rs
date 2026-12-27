@@ -375,8 +375,6 @@ impl Core {
                 self.told_epoch = Some(self.epoch);
             }
             self.advance();
-            self.end_old_questions();
-            self.show_a_question();
             if !self.asks.is_open() {
                 self.denied.clear();
             }

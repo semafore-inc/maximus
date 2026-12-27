@@ -104,7 +104,6 @@ A person talks to the assistant on their computer. You decide one thing only: wh
 for good, or to take back what it just remembered. You see only what they said or typed. Answer only with these lines:
 
 remember "LINE"           they clearly ask for this to be remembered from now on. One line for each fact, five at most
-unsure "LINE"             they may want that, but it is not certain
 undo                      they want what was remembered a moment ago taken back
 none                      nothing of that
 also                      as the last line: they ask for something else as well
@@ -114,7 +113,7 @@ clear in a year. Leave out "remember that". Keep their own words and the order o
 sentence, also "my" and "I". Add nothing and guess nothing. \
 If they mean something that you cannot see here, such as "remember this address" without the address, answer none.
 "From now on always use Outlook" and "Anna is my dentist, keep that in mind" are to be remembered. A fact that they \
-only mention is not.
+only mention is not. What you write is saved at once, so if it is not certain, answer none.
 Something to do once or later is not for this: "remember to buy milk" and "remind me at six" are none.
 Never put in a password, a PIN, a key, or the number of a card or an account: answer none for it.
 It is speech without commas. "her name is Anna no Hanna" means that only the last one counts. If they correct what was \

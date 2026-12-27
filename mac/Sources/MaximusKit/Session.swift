@@ -56,8 +56,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public private(set) var problem: String?
     /// What the person asked for, if the server gave it up. Stays until they ask for something else or put it away.
     public private(set) var unfinished: String?
-    /// What was just saved for good.
-    public private(set) var remembered: Remembered?
+    /// What was just saved for good, the oldest first. Nobody was asked about it, so the bar shows each line, with Undo.
+    public private(set) var remembered: [Remembered] = []
+    /// Long enough to read a line, also if the next request follows at once.
+    private static let rememberedMs: UInt64 = 8_000
     /// Whether the last server that answered can turn sound into words. If not, the bar offers no microphone.
     public private(set) var canHear = true
     /// How it stands with the server, if there is one.
@@ -378,7 +380,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case "clear", "clear that", "clear the drawings": clearDrawings()
         default:
             clearReply()
-            clearRemembered()
+            passRemembered()
             hasStoppedStart = false
             // What was said during a wait that is over is no reason to ask again for what comes now.
             if case .refused = linkState { hasTalked = false }
@@ -419,8 +421,6 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     }
 
     private func answerAloud(_ approval: Approval, yes: Bool) {
-        // It belongs to no step, and it can be undone in the bar.
-        if approval.isAboutMemory { return answer(approval, yes: yes) }
         // Before the core hears of it, because the step may begin at once.
         agreedAloud = yes ? asked?.id : nil
         answer(approval, yes: yes)
@@ -441,10 +441,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         guard self.approval == approval else { return }
         // Without the question, because that can hold a message and a name.
         note(yes ? "You said yes" : "You said no")
-        if !approval.isAboutMemory {
-            saidYes = yes ? asked?.id : nil
-            if yes { agreed = (asked?.id, approval.digest, asked.flatMap { readings[$0.id] }) }
-        }
+        saidYes = yes ? asked?.id : nil
+        if yes { agreed = (asked?.id, approval.digest, asked.flatMap { readings[$0.id] }) }
         tell(.approval(id: approval.id, digest: approval.digest, yes: yes))
     }
 
@@ -722,7 +720,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         sayEnd(isCut: isCut)
         if !transcript.isEmpty {
             request.add(transcript, goesOn: speechGoesOn)
-            clearRemembered()
+            passRemembered()
         }
         transcript = ""
         let end = ends.end(isCut: isCut)
@@ -828,12 +826,20 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// - Parameter names: what the core called the lines that are gone.
     public func forgot(_ names: [String]) {
         tellFacts()
-        if let remembered, names.contains(remembered.id) { clearRemembered() }
+        remembered.removeAll { names.contains($0.id) }
         for name in names { tell(.kept(id: name, saved: false)) }
     }
-    /// The button next to the line in the bar.
-    public func undoRemembered() { if let remembered { takeOut(remembered.id) } }
-    public func clearRemembered() { remembered = nil }
+    /// The button below a line in the bar.
+    public func undoRemembered(_ id: String) { if remembered.contains(where: { $0.id == id }) { takeOut(id) } }
+    public func clearRemembered(_ id: String) { remembered.removeAll { $0.id == id } }
+
+    /// The next request takes the lines out of the bar, but not before they could be read.
+    private func passRemembered() {
+        remembered.removeAll { $0.since + Self.rememberedMs <= clock.nowMs }
+        for one in remembered {
+            clock.at(one.since + Self.rememberedMs) { [weak self] in self?.remembered.removeAll { $0 == one } }
+        }
+    }
 
     public func clearUnfinished() {
         unfinished = nil
@@ -1237,7 +1243,6 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .releaseAll:
             isWaiting = false
             letGo()
-        case .approvalShow(let approval) where approval.isAboutMemory: ask(aboutLine: approval)
         case .approvalShow(let approval):
             guard wasWindowRead(), !asksForEver(approval) else { return }
             if let why = approval.notAsRequested { logger.notice("a message that was asked for needs a yes: \(why, privacy: .public)") }
@@ -1279,7 +1284,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let isSaved = memory?.add(line, as: id) == true
         if isSaved {
             tellFacts()
-            remembered = Remembered(id: id, line: line)
+            remembered.append(Remembered(id: id, line: line, since: clock.nowMs))
         } else {
             problem = memory?.problem ?? "That could not be remembered."
         }
@@ -1291,22 +1296,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             problem = memory.problem
             return tell(.kept(id: id, saved: true))
         }
-        if remembered?.id == id { clearRemembered() }
+        clearRemembered(id)
         tellFacts()
         tell(.kept(id: id, saved: false))
     }
 
     private func tellFacts() { if let memory { tell(.settings(["facts": memory.facts])) } }
-
-    /// It belongs to no step, so no control is read for it, and nothing that is known of a step changes.
-    private func ask(aboutLine next: Approval) {
-        guard next != approval else { return }
-        watching += 1
-        approvalChanged = false
-        approval = next
-        followEar()
-        waitForYes()
-    }
 
     private func noQuestion() {
         (approval, read) = (nil, nil)
@@ -1330,15 +1325,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let isLostYes = isSameStep && saidYes == asked?.id
         approvalChanged = isSameStep && (!isSame || isLostYes)
         (saidYes, agreedAloud) = (nil, nil)
-        // One about the memory can have come in between.
-        let isThere = approval != nil && approval == lastQuestion?.approval
         lastQuestion = (asked?.id, next)
         questions += 1
         let kind = !isSameStep ? "new" : isLostYes ? "again after a yes" : isSame ? "same words" : "changed"
         logger.notice("question \(self.questions): \(kind, privacy: .public), with \(next.lines.map(\.name).joined(separator: ", "), privacy: .public)")
         // Something else in the window changed. The person reads the same as a moment ago, so nothing has to begin again. If it
         // was gone, a click can be meant for what was behind it.
-        let goesOn = isSame && !isLostYes && canSayYes && isThere
+        let goesOn = isSame && !isLostYes && canSayYes && approval != nil
         read = goesOn && isRead ? next : nil
         approval = next
         followEar()
