@@ -73,6 +73,11 @@ public enum HeardHere: Sendable, Equatable, CaseIterable {
     /// For Settings: the button that sends the sound after all. Only where it would change something.
     public var sendsSoundInstead: String? { self == .notNow ? "Send the sound to my server instead" : nil }
 
+    /// The recogniser of the server failed. It can come back, but nobody knows whether it will.
+    public static let stoppedHearing = "Maximus cannot hear you right now, so please type."
+    /// For VoiceOver. Everybody else sees that the microphone is on.
+    public static let hearsAgain = "Maximus can hear you again."
+
     /// What the bar says if nobody takes what the person says.
     public var cannotHear: String {
         switch self {

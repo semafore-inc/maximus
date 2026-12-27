@@ -247,6 +247,56 @@ import Testing
         #expect(desk.model.session.problem == nil)
     }
 
+    /// From the beginning, or in the middle of a connection.
+    private func loseHearing(_ how: String, _ desk: Desk) {
+        desk.ready(voice: how != "ready")
+        if how != "ready" { desk.links.last?.onEvent?(.voice(false)) }
+        #expect(!desk.isOn && desk.model.session.voiceWords == "No voice")
+    }
+    private func hearAgain(_ how: String, _ desk: Desk) {
+        if how == "ready" { desk.lose(.tryingAgain("")) }
+        if how == "ready" { desk.ready() } else { desk.links.last?.onEvent?(.voice(true)) }
+        #expect(desk.model.session.canHear)
+    }
+
+    /// Whoever wants it off must not find it on again as soon as the server can hear.
+    @Test(arguments: ["ready", "voice"], ["the button above", "the button below", "the keys"])
+    func whileTheServerDoesNotHearItCanBeTurnedOffForGood(how: String, press: String) {
+        let desk = Desk()
+        loseHearing(how, desk)
+        let button = desk.model.session.words.buttons.first
+        #expect(button == .mute, "the button above says what it does")
+        switch press {
+        case "the button above": desk.model.press(button ?? .talk)
+        case "the button below": desk.model.toggleMicrophone()
+        default: desk.model.switchVoiceAndTyping()
+        }
+        #expect(desk.model.session.voiceWords == "Mic off" && !desk.store.load().microphoneOn)
+        #expect(desk.model.session.problem == nil && desk.model.session.words.buttons.first == .talk)
+        hearAgain(how, desk)
+        #expect(!desk.isOn && desk.microphones.last?.isOn == false, "it stays off")
+        #expect(desk.model.session.voiceWords == "Mic off" && desk.model.session.problem == nil)
+    }
+
+    @Test(arguments: ["ready", "voice"]) func aSecondPressWhileTheServerDoesNotHearWantsItAgain(how: String) {
+        let desk = Desk()
+        loseHearing(how, desk)
+        desk.model.toggleMicrophone()
+        desk.model.toggleMicrophone()
+        #expect(!desk.isOn && desk.model.session.voiceWords == "No voice" && desk.store.load().microphoneOn)
+        #expect(desk.model.session.problem == desk.model.session.cannotHear, "and the bar says why nothing happens")
+        hearAgain(how, desk)
+        #expect(desk.isOn && desk.model.session.problem == nil)
+    }
+
+    /// Nothing is in use, so nobody asks the server. Without a press it comes back.
+    @Test(arguments: ["ready", "voice"]) func whoeverDoesNothingIsHeardAgain(how: String) {
+        let desk = Desk()
+        loseHearing(how, desk)
+        hearAgain(how, desk)
+        #expect(desk.isOn)
+    }
+
     @Test func aSecondPressWhileTheServerIsAwayTurnsItOnAgain() {
         let desk = Desk()
         desk.ready()

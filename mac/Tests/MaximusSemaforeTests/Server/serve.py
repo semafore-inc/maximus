@@ -130,7 +130,20 @@ def speech():
         return None
     from maximus_server.speech import LiveSpeech
 
-    return LiveSpeech(sf.models.fake_streaming_transcriber(given["speech"]))
+    named = {"works": lambda: hearing[0]} if CAN_STOP_HEARING else {}
+    return LiveSpeech(sf.models.fake_streaming_transcriber(given["speech"]), **named)
+
+
+#: Whether this server tells the app when its recogniser stops and works again.
+CAN_STOP_HEARING = hasattr(messages, "VOICE")
+#: A test says otherwise with a line of its own.
+hearing = [True]
+
+
+def listen_to_the_test():
+    """Ends when the input closes."""
+    for line in sys.stdin:
+        hearing[0] = json.loads(line)["hearing"]
 
 
 async def main():
@@ -140,9 +153,9 @@ async def main():
         speech=speech(),
     )
     serving = asyncio.create_task(
-        door.serve(agent, "127.0.0.1", given.get("port", 0), Door(given.get("token")), ready=lambda port: tell(port=port, live=newer.HAS_LIVE_SPEECH, areas=HAS_AREAS, voice=SAYS_VOICE, liveView=HAS_LIVE_VIEW))
+        door.serve(agent, "127.0.0.1", given.get("port", 0), Door(given.get("token")), ready=lambda port: tell(port=port, live=newer.HAS_LIVE_SPEECH, areas=HAS_AREAS, voice=SAYS_VOICE, stops=CAN_STOP_HEARING, liveView=HAS_LIVE_VIEW))
     )
-    closed = asyncio.get_running_loop().run_in_executor(None, sys.stdin.read)
+    closed = asyncio.get_running_loop().run_in_executor(None, listen_to_the_test)
     await asyncio.wait([serving, closed], return_when=asyncio.FIRST_COMPLETED)
     if serving.done():
         serving.result()

@@ -124,7 +124,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// The person pressed Talk to begin something new, and none of it was sent yet.
     @ObservationIgnored private var early: EarlyWords?
     /// What the bar says if nobody turns speech into words.
-    @ObservationIgnored public private(set) var cannotHear: String
+    public var cannotHear: String { hasStoppedHearing ? HeardHere.stoppedHearing : heardHere.cannotHear }
+    @ObservationIgnored private var heardHere: HeardHere
+    /// The server could hear on this connection, and cannot now.
+    private var hasStoppedHearing = false
+    /// They have spoken or pressed Talk since the last time that they turned the microphone off. It is on by itself, so without this nobody
+    /// knows whether they only type.
+    @ObservationIgnored private var hasSpoken = false
     /// False where the sound has to stay on this Mac and nothing here turns it into words. Then the microphone never opens.
     @ObservationIgnored private var mayBeHeard: Bool
     /// The same for this connection only. The next one may lead to another server.
@@ -231,8 +237,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         isTypingPassword: @escaping @MainActor () -> Bool = { false }, hearing: (any WordHearing)? = nil, heardHere: HeardHere? = nil,
         sound: (any SoundLooking)? = nil
     ) {
-        cannotHear = (hearing != nil ? .everything : heardHere ?? .never).cannotHear
-        mayBeHeard = hearing != nil || heardHere != .notNow
+        let way = hearing != nil ? .everything : heardHere ?? .never
+        (self.heardHere, mayBeHeard) = (way, way != .notNow)
         (isHeard, canHear) = (mayBeHeard, mayBeHeard)
         played = PlayedSound(sound, clock: clock)
         self.keyboard = keyboard
@@ -273,7 +279,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         // An answer has a place of its own below the bar.
         let isAnswer = (bar == .idle || bar == .listening) && (barText == reply || barText == oldAnswer)
         return BarWords(
-            state: bar, text: isAnswer ? "" : barText, transcript: transcript, microphone: microphone, approval: approval,
+            state: bar, text: isAnswer ? "" : barText, transcript: transcript, microphone: microphone, isUnheard: isUnheard, approval: approval,
             atPassword: atPassword, link: linkState, hasAsked: askedAt != nil, isUnfinished: unfinished != nil)
     }
 
@@ -292,7 +298,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         return .sending(onward.words(core: text, view: sending.view, isHere: destination == Destination.thisMac.name))
     }
 
-    public var voiceWords: String { microphone == .off && !canHear ? "No voice" : shownMicrophone.words }
+    public var voiceWords: String { isUnheard ? "No voice" : shownMicrophone.words }
+
+    /// The person wants the microphone on, but it is closed, because the server hears nobody.
+    public var isUnheard: Bool { microphone == .off && wantsVoice && !canHear && !hasStoppedStart && !hasFailed }
 
     /// What the bar shows and switches: what the person chose, also while the server is away and the microphone is closed.
     public var shownMicrophone: MicrophoneState {
@@ -304,7 +313,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         }
     }
     /// A press on it turns it off.
-    public var isVoiceOn: Bool { [.on, .resting, .waiting].contains(shownMicrophone) }
+    public var isVoiceOn: Bool { isUnheard || [.on, .resting, .waiting].contains(shownMicrophone) }
 
     /// Pictures leave, or will again without the person.
     public var canPause: Bool {
@@ -455,9 +464,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// The person's own press.
     public func setMicrophone(on: Bool) {
-        (wantsVoice, cameByItself, hasStoppedStart) = (on, false, false)
+        (wantsVoice, cameByItself, hasStoppedStart, hasSpoken) = (on, false, false, on)
         // Nobody asks the person to say something again that they no longer want to say.
-        if !on { (hasTalked, hasMissedWords) = (false, false) }
+        if !on {
+            (hasTalked, hasMissedWords) = (false, false)
+            clearCannotHear()
+        }
         // It would be open for nobody, and the bar would say that Maximus is listening.
         if on, !isHeard { return sayCannotHear() }
         if on, case .waiting(let wait) = linkState, wait.isForAll {
@@ -491,13 +503,43 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         guard mayBeHeard else { return }
         // First, because the server has to know that the sentence is cut.
         closeMicrophone()
-        (mayBeHeard, isHeard, canHear, cannotHear) = (false, false, false, HeardHere.notNow.cannotHear)
+        (mayBeHeard, isHeard, canHear, heardHere, hasStoppedHearing) = (false, false, false, .notNow, false)
         if wantsVoice { sayCannotHear() }
+    }
+
+    /// The recogniser of the server failed, or works again. The microphone shows it to everybody. Only who speaks is told in words, because
+    /// to somebody who types it would look like an error.
+    private func serverHears(_ works: Bool) {
+        // It is about the sound only, and there is none if this Mac recognises the words.
+        guard ear == nil, isReady, mayBeHeard, works != isHeard else { return }
+        note(works ? "The server can hear again" : "The server cannot hear right now")
+        // The sentence under way is cut before anything else. When the microphone comes back, the rest of it is not sent either.
+        if !works { closeMicrophone() }
+        (isHeard, canHear, hasStoppedHearing) = (works, works, !works)
+        if works { heardAgain() } else if wantsVoice, hasSpoken { sayCannotHear() }
+    }
+
+    /// Whatever the server said about hearing was for this connection.
+    private func forgetHearing() {
+        isHeard = mayBeHeard
+        guard hasStoppedHearing else { return }
+        (hasStoppedHearing, canHear, saidCannotHear) = (false, mayBeHeard, false)
+        if problem == HeardHere.stoppedHearing { problem = nil }
     }
 
     private func sayCannotHear() {
         saidCannotHear = true
         problem = cannotHear
+    }
+
+    private func clearCannotHear() {
+        if problem == heardHere.cannotHear || problem == HeardHere.stoppedHearing { problem = nil }
+    }
+
+    /// Whether the end of the notice `old` means that somebody hears the person again. It also goes when the connection ends, and then the
+    /// microphone only waits for the first word of the next one.
+    public func isHeardAgain(after old: String?) -> Bool {
+        old == HeardHere.stoppedHearing && problem == nil && microphone == .on && isReady && isHeard
     }
 
     /// Something other than the person turns it off. It comes back once that is over.
@@ -843,7 +885,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             // What is said meanwhile is lost. The rest of that sentence could mean the opposite of the whole one.
             isReady = false
             if !up {
-                isHeard = mayBeHeard
+                forgetHearing()
                 onward = .notSaid
                 endSpeech()
                 ear?.forget()
@@ -864,6 +906,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             guard var fields = message.object else { return }
             resumeToken = fields.removeValue(forKey: "resume")
             let (hears, takesWords) = (fields.removeValue(forKey: "voice")?.bool ?? true, fields.removeValue(forKey: "words")?.bool ?? false)
+            forgetHearing()
             isHeard = mayBeHeard && (ear == nil ? hears : takesWords)
             (isReady, canHear) = (true, isHeard)
             onward = Onward(fields.removeValue(forKey: "hosted"))
@@ -886,6 +929,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .action(let message): tell(.action(message))
         case .say(let message): tell(.say(message))
         case .seen(let message): tell(.seen(message))
+        case .voice(let works): serverHears(works)
         case .link(let state): if !hasFailed { show(state) }
         case .problem(let words): problem = words
         case .sentenceOver where ear != nil, .speech where ear != nil: break
@@ -908,13 +952,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         clearReply()
         unfinished = nil
         speechGoesOn = isBusy
-        isSpeaking = true
+        (isSpeaking, hasSpoken) = (true, true)
         ends.begin()
     }
 
     private func heardAgain() {
         saidCannotHear = false
-        if problem == cannotHear { problem = nil }
+        clearCannotHear()
         if hasMissedWords, wantsVoice { problem = "Maximus is connected now. Please say that again." }
         hasMissedWords = false
         listenAgain()
