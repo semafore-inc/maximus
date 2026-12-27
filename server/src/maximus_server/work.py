@@ -711,7 +711,8 @@ class Worker(Tidier):
                 turn.wrote = (*turn.wrote, action)
                 self._told_no = False
             held = not action.draws and self._older_runs()
-            if held or self._gate.queue or self._must_hear_all(action, frame):
+            # It is asked first, because it notes which words the model knew when it wrote the step.
+            if self._must_hear_all(action, frame) or held or self._gate.queue:
                 self._gate.queue.append((action, frame))
             else:
                 self._send(action, frame, publish)
@@ -741,13 +742,13 @@ class Worker(Tidier):
             return
         if self._turn is not None and self._turn.reread:
             return  # the model is reading newer words, and may drop them
-        if self._briefing.has_new_text(self._transcript, self.task.utterances) and not self._only_waited():
-            if not self._speaking:
-                self._drop_queue()
-            return
+        unread = self._briefing.has_new_text(self._transcript, self.task.utterances)
+        unread = unread and not self._only_waited()
+        if unread and not self._speaking:
+            self._drop_queue()
         if self._older_runs():
             return
-        while self._gate.queue and not self._must_hear_all(*self._gate.queue[0]):
+        while self._gate.queue and not self._stays(*self._gate.queue[0], unread):
             action, frame = self._gate.take()
             objection = self._gate.objection(action, frame, self._refused_verbs())
             if objection is not None:

@@ -89,6 +89,10 @@ class Briefing:
         """Whether the model was told any of this utterance."""
         return utterance in self._told
 
+    def told(self, utterances: tuple[str, ...]) -> dict[str, str]:
+        """The words of these utterances that the model was told."""
+        return {name: self._told[name][0] for name in utterances if name in self._told}
+
     def know_finished(self, utterance: str) -> None:
         """Takes the end of a sentence as told, when it adds nothing the model needs."""
         if utterance in self._told:

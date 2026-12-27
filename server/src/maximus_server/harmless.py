@@ -1,8 +1,9 @@
 """Which steps may start while the person is still speaking.
 
-Only those that should change nothing, going by the kind of step and the kind of control. What a control is
-called makes no difference, so this holds in every language. Everything else waits for the end of the
-sentence, because its last words may change it.
+At once, only those that should change nothing, going by the kind of step and the kind of control. What a
+control is called makes no difference, so this holds in every language. A switch may start once its part of
+the sentence is over (``clear.py``), because one more click takes it back. Everything else waits for the end
+of the sentence, because its last words may change it: every button, link, text and key, whatever it is for.
 
 The model says what kind of control it is, and may be wrong. If the device sent a list of the controls in the
 picture, what is there has to be harmless too. The device sorts the real one, by names like these
@@ -26,6 +27,11 @@ _MOVES_AROUND = frozenset(
     | {"pop up button", "popup button", "menu button", "menu bar item", "disclosure triangle"}
 )
 
+#: A click there turns one thing on or off, and the same click, or one on its neighbour, turns it back. The
+#: core has the same names (``press_is_serious`` in ``core/src/safety.rs``) and never lets one run from an
+#: unfinished sentence if its name says that it agrees to something.
+_TURNS_BACK = frozenset({"check box", "checkbox", "radio button", "radio", "switch", "toggle"})
+
 
 def only_moves_around(action: Action, controls: tuple[Control, ...] | None = None) -> bool:
     """Whether a step should change nothing. In doubt, it does not count as one.
@@ -35,7 +41,20 @@ def only_moves_around(action: Action, controls: tuple[Control, ...] | None = Non
     """
     if action.draws or action.kind in ("scroll", "open_app"):
         return True
+    return _hits_only(action, controls, _MOVES_AROUND)
+
+
+def is_taken_back_at_once(action: Action, controls: tuple[Control, ...] | None = None) -> bool:
+    """Whether a step only turns a switch, a box or one of some choices. In doubt, it does not.
+
+    A plain button is in doubt, always: nobody here knows whether it sends, buys or deletes.
+    """
+    return _hits_only(action, controls, _TURNS_BACK)
+
+
+def _hits_only(action: Action, controls: tuple[Control, ...] | None, kinds: frozenset[str]) -> bool:
+    """Whether a single click goes to a control of these kinds, also by the list of its picture."""
     if action.kind != "click" or action.target is None:
         return False
     roles = (action.target.role, *(one.role for one in may_hit(action, controls or ())))
-    return all(role.replace("_", " ").lower() in _MOVES_AROUND for role in roles)
+    return all(role.replace("_", " ").lower() in kinds for role in roles)

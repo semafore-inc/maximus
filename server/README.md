@@ -166,6 +166,7 @@ results ------------------------- -+                                            
 | [`lines.py`](src/maximus_server/lines.py) | Reads the model's answer. See [LINE_FORMAT.md](LINE_FORMAT.md) |
 | [`gate.py`](src/maximus_server/gate.py), [`rules.py`](src/maximus_server/rules.py), [`refusals.py`](src/maximus_server/refusals.py), [`phrases.py`](src/maximus_server/phrases.py) | Hold back or block a proposal, such as closing a window after "don't close it" |
 | [`holding.py`](src/maximus_server/holding.py) | Keeps steps back: until a sentence is over, or until the model has seen a newer picture |
+| [`harmless.py`](src/maximus_server/harmless.py), [`clear.py`](src/maximus_server/clear.py) | Which steps may start while the person still speaks, and when a part of a sentence is over |
 | [`changes.py`](src/maximus_server/changes.py) | Whether the screen has changed since the model saw it, near a step or as a whole |
 | [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after, also when no step ran. Only a line with the exact label of a question counts |
 | [`tidying.py`](src/maximus_server/tidying.py), [`shorten.py`](src/maximus_server/shorten.py) | Keep the conversation with the model short |
@@ -205,6 +206,11 @@ Messages between the server and the device follow the [contract](../contract/REA
   into a field, choosing a row or a tab, opening a menu. The kind of step and the kind of control decide that, never what
   the control is called, so it holds in every language. Buttons, links, menu items, typing and keys wait for the end. The
   model says what kind a control is, and may be wrong. The device knows the real one and judges the step again.
+- **A switch starts once its part of the sentence is over.** A checkbox, a radio button or a switch is taken back with
+  one more click. In "turn on dark mode, and then open the …" it need not wait for the rest. The model says when a part
+  is over: it is shown the step again with the words that came since, and has to name it again after at least two more.
+  Newer words that it has not read hold the step only if they may stop or change the work. A plain button never starts
+  early, because nobody here knows whether it sends, buys or deletes ([`clear.py`](src/maximus_server/clear.py)).
 - **The work goes on while the person speaks.** More words alone stop nothing. Words that may limit or change the request,
   such as "but not" or "wait", hold every step until the model has read them. After a "no, wait" or a "don't", a step that
   the device cannot have begun is taken back at once. A text that is being typed goes on. If the step had run all the
