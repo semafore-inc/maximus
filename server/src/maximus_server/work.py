@@ -339,22 +339,6 @@ class Worker(Tidier):
         self._after(current)
         self._maybe_check()  # one may have waited for this answer
 
-    def _do_not_wait(self) -> None:
-        """New words came. If the model has not answered at all for a while, it is asked again with them."""
-        turn = self._turn
-        if turn is not None and turn.silent:
-            wait = max(0.0, turn.at + self.options.silent - self._now())
-            asyncio.get_running_loop().call_later(wait, self._stop_waiting, turn)
-
-    def _stop_waiting(self, turn: Turn) -> None:
-        if self._turn is not turn or not turn.silent or self.task is None:
-            return
-        if not self._briefing.has_new_text(self._transcript, self.task.utterances):
-            return
-        self.counters["silent"] += 1
-        self._replace_work("silent")
-        self._poke()
-
     @property
     def _decide(self) -> str:
         """What a model is told that waits although nothing more will be said."""
