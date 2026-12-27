@@ -203,7 +203,10 @@ Messages between the server and the device follow the [contract](../contract/REA
 - **Only what should change nothing starts before the sentence is over:** opening an app, scrolling, putting the caret
   into a field, choosing a row or a tab, opening a menu. The kind of step and the kind of control decide that, never what
   the control is called, so it holds in every language. Buttons, links, menu items, typing and keys wait for the end. The
-  model says what kind a control is, and may be wrong. The device knows the real one and judges the step again.
+  model says what kind a control is, and may be wrong. If the device sent a [list of the
+  controls](../contract/README.md#names-of-the-controls) in the picture, a click starts early only if what is there is
+  of such a kind too: the control of that name, and everything at that place. If the list has neither, the click waits.
+  The device knows the real one and judges the step again.
 - **The work goes on while the person speaks.** More words alone stop nothing. Words that may limit or change the request,
   such as "but not" or "wait", hold every step until the model has read them. After a "no, wait" or a "don't", a step that
   the device cannot have begun is taken back at once. A text that is being typed goes on. If the step had run all the
