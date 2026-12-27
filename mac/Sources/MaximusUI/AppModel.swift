@@ -61,7 +61,10 @@ extension LiveWish {
                 session.getReady()
                 questionBefore = session.isRead ? session.approval : nil
             }
-            if oldValue != fieldText { session.personTyped() }
+            if oldValue != fieldText {
+                session.personTyped()
+                session.draft(isEmpty: fieldText.isEmpty)
+            }
         }
     }
     /// The question that could be read when the person began to type.

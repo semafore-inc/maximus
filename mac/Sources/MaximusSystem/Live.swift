@@ -40,6 +40,8 @@ public struct RealInputPermit: Sendable {
         let hidden = HiddenApps(Set(settings.hiddenApps))
         let lister = ControlLister(hidden: hidden, screen: .real, clock: clock, displays: display)
         let finder = ControlFinder.real(isOwnKeyboard: { keyboard.isHeld })
+        // From the first step on, and not only once a setting changes.
+        keyboard.keeps = settings.keepFocus
         let reader = AccessibilityReader(hidden: hidden, finder: finder, displays: display)
         let stand = TryOutLink(reader: reader, clock: clock, checkWindow: { reader.checkWindow(reply: $0) }) {
             guard let point = CGEvent(source: nil)?.location, let area = display(1), area.contains(point) else { return nil }
@@ -65,7 +67,7 @@ public struct RealInputPermit: Sendable {
             password: .real(finder) { [weak session] in session?.passwordField(focused: $0) },
             onNotice: { [weak session] notice in
                 switch notice {
-                case .used(let source): session?.personUsed(source)
+                case .used(let act): session?.personDid(act)
                 case .escape: session?.escape()
                 case .nothing: break
                 }

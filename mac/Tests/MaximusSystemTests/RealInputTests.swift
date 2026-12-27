@@ -353,7 +353,7 @@ final class FakeMac: @unchecked Sendable {
         watcher.saw(try move(102))
         #expect(notices.isEmpty && points.count == 2, "a nudge is not a takeover")
         watcher.saw(try move(140))
-        #expect(notices == [.used(.mouse)])
+        #expect(notices == [.used(.pointer)])
         watcher.saw(try #require(OwnEvents.make(.move(CGPoint(x: 500, y: 0)), source: nil).first))
         #expect(notices.count == 1 && points.count == 3)
         watcher.saw(try #require(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)))

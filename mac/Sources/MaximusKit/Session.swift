@@ -74,6 +74,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private let link: any ServerLink
     @ObservationIgnored private let clock: any SessionClock
     @ObservationIgnored private let keyboard: OwnKeyboard
+    /// How long work waits for the person, and what waits while they write in the bar.
+    @ObservationIgnored private lazy var pause = PersonPause(clock: clock) { [weak self] in self?.tell(.userInput($0)) }
     /// Asked again before every picture and every bit of sound, because a notice may come too late.
     @ObservationIgnored private let isTypingPassword: @MainActor () -> Bool
     /// Shut from a stop, or whatever else pauses the sound, until the person speaks again.
@@ -367,6 +369,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     public func escape() { tell(.escape) }
     public func resume() {
+        pause.carryOn()
         tell(.resume)
         waitForAnswer()
     }
@@ -397,6 +400,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             let goesOn = isBusy && bar != .offline
             unfinished = nil
             tell(.typed(words))
+            pause.sent()
             request.add(words, goesOn: goesOn)
             waitForAnswer()
         }
@@ -455,6 +459,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// The person's own mouse or keyboard in another app. Never called for events Maximus made.
     public func personUsed(_ source: InputSource) { tell(.userInput(source)) }
+    /// The same, with a wait that fits what they did. See `PauseTimes`.
+    public func personDid(_ act: PersonAct) { pause.used(act) }
+    /// The bar's field changed. While it holds words, key and text steps for other apps wait.
+    public func draft(isEmpty: Bool) { pause.draft(isEmpty: isEmpty) }
 
     /// The microphone is on without a press, as soon as somebody can hear it. Asks for no connection.
     public func listen() {
@@ -866,6 +874,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     public func apply(_ settings: AppSettings) {
         (speed, idleMs) = (settings.actionSpeed, settings.requestIdleMs)
+        keyboard.keeps = settings.keepFocus
         tell(.settings(settings.core))
     }
 
@@ -1380,6 +1389,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// The cursor travels first and the control is read on arrival, so the click follows the check at once.
     private func look(at check: TargetCheck) {
+        // The keys would go into the person's draft, or the bar would have to give up the keyboard under their hands.
+        if check.point == nil, check.app == nil, pause.holdsKeys() { return }
         let started = round
         var delay: UInt64 = 0, hasMoved = false
         if let point = check.point {
@@ -1507,6 +1518,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let reading = readings.removeValue(forKey: id)
         if action.point != nil { cursor?.clicks += 1 }
         lists?.hold(true)
+        // They began to write after the look at the control.
+        if action.kind == .type || action.kind == .key, pause.isWriting { return ended(id, .failed("the person is writing to Maximus"), at: nil) }
         // Reported even after everything was let go: the core has to know whether some of it had happened.
         input.perform(action, expecting: reading, reply: StepReply { [weak self] in self?.ended(id, $0, at: $1) })
     }
