@@ -165,7 +165,9 @@ public final class OwnPanel: NSPanel {
     public func settle() {
         guard !dragged, let area = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
         let home = model.settings.corner, size = panel.frame.size
-        let spot = BarSpot.choose(home: home, now: away, size: size, in: area, clearOf: aims, field: field)
+        // A bar that moved off a field while it asks would jump just as the person presses.
+        let staysPut = field != nil && model.session.approval != nil
+        let spot = staysPut ? away ?? BarSpot(corner: home) : BarSpot.choose(home: home, now: away, size: size, in: area, clearOf: aims, field: field)
         away = spot == BarSpot(corner: home) ? nil : spot
         let frame = spot.frame(of: size, in: area)
         panel.setFrameTopLeftPoint(NSPoint(x: frame.minX, y: frame.maxY))

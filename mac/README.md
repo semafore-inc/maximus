@@ -571,6 +571,7 @@ without a mouse.
   request may have been done already. If the server cannot tell whether a step worked, it says so, and the bar goes back to "Ready".
 - The bar moves off the place that Maximus is about to press, and comes back after the work. Before Maximus types,
   it also leaves the field as far as it can. A field as large as the screen stays covered in one corner, and the bar does not know where in it the words appear.
+  While it asks about such a step, it stays where it is.
 - The details of a question list the window's selected rows, fields, choices and all its text, as far as the app tells macOS about them. It says that it
   can miss others: a colour or a picture without a name, for example, is not noticed. A text that is too long is cut. The card then says that a part was not read, and the details say how much. They also get a code made
   from the whole text, so any change asks again.

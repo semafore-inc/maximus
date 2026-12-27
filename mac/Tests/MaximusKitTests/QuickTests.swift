@@ -78,6 +78,13 @@ import Testing
         #expect(bar.reads == 2 && fields == [CGRect(x: 10, y: 20, width: 300, height: 24)])
     }
 
+    @Test func aFieldThatOnlyMovesIsTheSameControl() {
+        let reading = ControlReading(at: Place(found: true, label: "To", role: "AXTextField", app: "Mail"))
+        var moved = reading
+        moved.field = CGRect(x: 10, y: 20, width: 300, height: 24)
+        #expect(moved.withoutWindow == reading.withoutWindow, "or its card would end with \"This control changes all the time\"")
+    }
+
     @Test func aBarThatMovedAwayAtOnceCostsNothing() {
         let (session, computer, bar) = session()
         session.onAim = { points, _ in !points.isEmpty }
