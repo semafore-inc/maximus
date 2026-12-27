@@ -224,8 +224,8 @@ import Testing
     @Test func itComesOnceUntilTheWorkIsDone() {
         work()
         say()
-        // For more than a minute.
-        for _ in 0..<8 {
+        // The core gives up a request without a step after a minute. For longer work, see the test of `Unheard` below.
+        for _ in 0..<4 {
             clock.advance(by: 9000)
             quiet(ms: 1500)
             goOn()
