@@ -343,7 +343,8 @@ with `ignored` or `failed`, without a reply. Words that come later are a new req
 - `x` and `y` run from 0 to 1000 across the display that `frame` shows.
 - `target` says which control is meant, by the name that shows. Apps often call a control something else, and an ordinary
   step runs all the same. See [Names that do not fit](#names-that-do-not-fit).
-- `from_partial` is true when the person had not finished speaking.
+- `from_partial` is true when the model knew a sentence of this request only in part. A voice that it has not read yet
+  does not count, since no step can come from it.
 - `clause_clear` is optional. With `from_partial`, it says this part of the request is already clear, so navigation may
   run at once. Without it, navigation waits as long as an edit does. It never applies to edits.
 - `requested` is optional, for the one step that sends a message. See [Messages that were asked

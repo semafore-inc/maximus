@@ -31,11 +31,14 @@ def only_moves_around(action: Action, controls: tuple[Control, ...] | None = Non
     """Whether a step should change nothing. In doubt, it does not count as one.
 
     No key does: it goes to whatever has the focus, and an arrow key there may move a slider. ``controls`` are
-    those of its picture, if they are known.
+    those of its picture, or None if they are not known. A list has all of them, so a click that fits none is
+    not on what the model says.
     """
     if action.draws or action.kind in ("scroll", "open_app"):
         return True
     if action.kind != "click" or action.target is None:
+        return False
+    if controls is not None and not may_hit(action, controls):
         return False
     roles = (action.target.role, *(one.role for one in may_hit(action, controls or ())))
     return all(role.replace("_", " ").lower() in _MOVES_AROUND for role in roles)

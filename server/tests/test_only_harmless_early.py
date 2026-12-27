@@ -123,12 +123,39 @@ def test_a_button_waits_although_the_model_calls_it_something_else(called, x):
 def test_a_button_of_that_name_somewhere_else_does_not_hold_a_row():
     controls = (Control("Downloads", "outline row", 100, 200), Control("Downloads", "button", 800, 900))
     assert only_moves_around(action('click 104 203 row "Downloads"'), controls)
-    assert only_moves_around(action('click 104 203 row "Downloads"'), ())
 
 
-def test_the_list_of_the_picture_decides_in_the_session():
+@pytest.mark.parametrize(
+    "controls",
+    [
+        (Control("Sign out", "button", 100, 200),),  # so wide that the click is still on it
+        (Control("Downloads", "row", 700, 800),),
+        (Control("", "button", 100, 200),),
+        (),  # a list has every control of its picture, so there is none
+    ],
+)
+def test_a_click_on_nothing_that_the_list_knows_waits(controls):
+    """Neither its name nor its place is in the list. Then only the model's word is left, and it may be wrong."""
+    row = action('click 140 200 row "Log off"')
+    assert not only_moves_around(row, controls)
+    assert only_moves_around(row, None), "without a list, there is nothing to compare"
+
+
+def test_a_row_of_that_name_counts_although_its_middle_is_far_away():
+    controls = (Control("Downloads", "outline row", 500, 200),)
+    assert only_moves_around(action('click 140 200 row "Downloads"'), controls)
+
+
+def test_what_goes_to_no_control_needs_none_in_the_list():
+    assert all(only_moves_around(action(line), ()) for line in ('open "Notes"', "scroll 5 5 0 100"))
+
+
+@pytest.mark.parametrize("there", [("Abmelden", 100), ("Sign out", 60)])
+def test_the_list_of_the_picture_decides_in_the_session(there):
+    name, x = there
+
     async def scene(s):
-        there = {"label": "Abmelden", "role": "button", "x": 100, "y": 200}
+        there = {"label": name, "role": "button", "x": x, "y": 200}
         s.session.controls(m.parse_names({"v": 1, "epoch": 1, "frame": 1, "controls": [there]}))
         await s.say("please do this", gap=0.3, final=False)
         await asyncio.sleep(1)
