@@ -411,7 +411,8 @@ impl Core {
             return;
         };
         let is_known = ["listening", "working", "asking", "done", "failed", "ignored"].contains(&state);
-        if !is_known || !self.is_current(message) {
+        if !is_known || !self.is_current(message) || self.is_for_here(Some(ask)) {
+            // Also what the device does by itself is none of the server's, whatever task it names.
             return;
         }
         if !self.is_wanted(Some(ask)) {
@@ -484,7 +485,9 @@ impl Core {
             task.state = TaskState::Finished;
         }
         // Also those of words that are spared now, because the person is still saying them.
-        self.drop_steps(|asks, action| asks.is_covered(action.ask, ask), "task_finished");
+        // Not the device's own step, which the server neither began nor knows.
+        let here = self.here.as_ref().map(|here| here.ask);
+        self.drop_steps(|asks, action| action.ask != here && asks.is_covered(action.ask, ask), "task_finished");
         self.asks.finish(ask);
     }
 

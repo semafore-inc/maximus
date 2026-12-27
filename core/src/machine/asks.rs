@@ -96,6 +96,11 @@ impl Asks {
         self.here = Some(self.newest);
     }
 
+    /// The person has asked for something else since it was made.
+    pub(super) fn is_here_left_behind(&self) -> bool {
+        self.here.is_some_and(|ask| ask < self.newest)
+    }
+
     pub(super) fn settle_here(&mut self) {
         self.here.take().into_iter().for_each(|ask| self.settle(ask));
     }
@@ -215,7 +220,8 @@ impl Asks {
             words.spared = ask;
             words.answered = false;
         }
-        self.unsettled.retain(|number, other| *number > ask || other.is_spared(*number, ask));
+        let here = self.here;
+        self.unsettled.retain(|number, other| *number > ask || other.is_spared(*number, ask) || Some(*number) == here);
     }
 
     /// The end of the request `ask` ends the steps of this one, unless they came after the same news.

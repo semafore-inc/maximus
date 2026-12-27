@@ -151,6 +151,10 @@ impl Core {
             // It may have run, and the server must not do it a second time without looking.
             self.tell_here(&here, "unknown");
         }
+        if self.asks.is_here_left_behind() {
+            // Sent now, the words would look newer than what the person said after them. They have moved on.
+            return self.asks.settle_here();
+        }
         if self.asks.give_to_server(self.now) {
             let payload = json!({"v": 1, "epoch": self.epoch, "ask": here.ask, "text": here.text});
             self.send("maximus.typed", payload);

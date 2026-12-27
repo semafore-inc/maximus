@@ -244,7 +244,8 @@ fn its_name_cannot_be_used_by_the_server() {
 fn spoken_words_that_just_ended_can_be_it() {
     let mut app = ready();
     app.send(json!({"event":"speech","state":"started"}));
-    let effects = app.send(json!({"event":"simple","text":"scroll down","spoken":true,"action":{"kind":"scroll","dy":500}}));
+    let effects =
+        app.send(json!({"event":"simple","text":"scroll down","spoken":true,"action":{"kind":"scroll","dy":500}}));
     assert_eq!(find(&effects, "check_target").unwrap()["id"], "here-2");
     assert_eq!(find(&effects, "capture").unwrap()["on"], false, "the spoken request is over");
     app.send(json!({"event":"speech","state":"ended"}));
@@ -256,17 +257,20 @@ fn spoken_words_that_just_ended_can_be_it() {
 fn spoken_words_that_are_not_taken_change_nothing() {
     let mut app = App::new();
     app.send(json!({"event":"speech","state":"started"}));
-    let effects = app.send(json!({"event":"simple","text":"scroll down","spoken":true,"action":{"kind":"scroll","dy":500}}));
+    let effects =
+        app.send(json!({"event":"simple","text":"scroll down","spoken":true,"action":{"kind":"scroll","dy":500}}));
     assert!(effects.is_empty(), "the app sends the words as always");
     // With other words open, they may belong together.
     let mut app = ready();
     app.typed("open the report");
     app.send(json!({"event":"speech","state":"started"}));
-    let effects = app.send(json!({"event":"simple","text":"scroll down","spoken":true,"action":{"kind":"scroll","dy":500}}));
+    let effects =
+        app.send(json!({"event":"simple","text":"scroll down","spoken":true,"action":{"kind":"scroll","dy":500}}));
     assert!(effects.is_empty());
     // And nobody is speaking here.
     let mut app = ready();
-    let effects = app.send(json!({"event":"simple","text":"scroll down","spoken":true,"action":{"kind":"scroll","dy":500}}));
+    let effects =
+        app.send(json!({"event":"simple","text":"scroll down","spoken":true,"action":{"kind":"scroll","dy":500}}));
     assert!(effects.is_empty());
 }
 
@@ -280,4 +284,52 @@ fn a_silent_server_is_not_blamed_for_it() {
     assert_eq!(local(&effects).len(), 1);
     let bar = effects.iter().rev().find(|e| e["effect"] == "bar").expect("the bar");
     assert_eq!((&bar["state"], &bar["text"]), (&json!("idle"), &json!("")));
+}
+
+#[test]
+fn the_server_cannot_end_its_request_either() {
+    let mut app = App::working();
+    app.task(1, 1, "done");
+    told(&mut app);
+    scroll(&mut app);
+    // It guesses the number, and names a task that it had.
+    let effects = common::task_for(&mut app, "t", 1, json!(2), "done");
+    assert!(typed(&effects).is_empty() && !has(&effects, "release_all"));
+    assert!(has(&page(&mut app, "here-2"), "perform"));
+    assert_eq!(local(&app.done("here-2")).len(), 1);
+}
+
+#[test]
+fn the_end_of_a_newer_request_leaves_it_alone() {
+    let mut app = ready();
+    scroll(&mut app);
+    page(&mut app, "here-1");
+    app.typed("and open the report");
+    app.task(1, 1, "working");
+    let effects = app.task(1, 1, "done");
+    assert!(!has(&effects, "release_all"), "the step is the person's own, and goes on");
+    assert_eq!(local(&app.done("here-1")).len(), 1);
+}
+
+#[test]
+fn words_that_the_person_has_left_behind_are_not_sent_late() {
+    let mut app = ready();
+    scroll(&mut app);
+    page(&mut app, "here-1");
+    assert_eq!(typed(&app.typed("actually open mail")).len(), 1);
+    let effects = app.send(json!({"event":"performed","id":"here-1","ok":false}));
+    assert!(typed(&effects).is_empty(), "they would look newer than the words that came after them");
+    let effects = app.task(1, 1, "working");
+    assert!(has(&app.act("a", json!({})), "check_target") || !effects.is_empty());
+}
+
+#[test]
+fn a_new_connection_is_not_told_its_name() {
+    let mut app = ready();
+    scroll(&mut app);
+    page(&mut app, "here-1");
+    app.send(json!({"event":"connection","up":false}));
+    let effects = app.send(json!({"event":"connection","up":true}));
+    let hello = sent(&effects, "maximus.hello");
+    assert_eq!(hello[0]["waiting"], json!([]));
 }
