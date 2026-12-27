@@ -11,7 +11,7 @@ from stage import Stage, play, rule_breaks
 from maximus_server.runtime import Options
 from maximus_server.testing.virtual import run_virtual
 
-BAR, PIE = 'click 500 300 button "Bar"', 'click 500 400 button "Pie"'
+BAR, PIE = 'click 500 300 tab "Bar"', 'click 500 400 tab "Pie"'
 SLOW = 2.0  #: How long the model takes here.
 
 
