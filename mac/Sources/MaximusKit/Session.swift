@@ -56,6 +56,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public private(set) var problem: String?
     /// What the person asked for, if the server gave it up. Stays until they ask for something else or put it away.
     public private(set) var unfinished: String?
+    /// The core took the last simple request as a step of its own.
+    @ObservationIgnored private var beganHere = false
     /// Whether the last server that answered can turn sound into words. If not, the bar offers no microphone.
     public private(set) var canHear = true
     /// How it stands with the server, if there is one.
@@ -370,20 +372,20 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// Whether these words are a request. The others are done on this Mac.
     public static func isForServer(_ text: String) -> Bool {
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return !words.isEmpty && !here.contains(words.trimmingCharacters(in: .punctuationCharacters))
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && SimpleRequest(text)?.isDoneByTheApp != true
     }
-    private static let here: Set<String> = ["stop", "cancel", "clear", "clear that", "clear the drawings"]
 
     public func submit(_ text: String) {
         // Whoever presses Return twice sends their words, and says no yes with the second one.
         if approval != nil { waitForYes() }
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }
-        switch words.lowercased().trimmingCharacters(in: .punctuationCharacters) {
-        case "stop", "cancel": stop()
-        case "clear", "clear that", "clear the drawings": clearDrawings()
+        switch SimpleRequest(words)?.step {
+        case .stop: stop()
+        case .clearDrawings: clearDrawings()
         default:
+            // Only with nothing under way that the words could belong to. The core looks at that again.
+            let simple = isSpare ? simple(words) : nil
             clearReply()
             hasStoppedStart = false
             // What was said during a wait that is over is no reason to ask again for what comes now.
@@ -393,10 +395,23 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if bar == .offline { (askedAt, askedWords) = (clock.nowMs, words) }
             let goesOn = isBusy && bar != .offline
             unfinished = nil
-            tell(.typed(words))
+            tell(simple ?? .typed(words))
             request.add(words, goesOn: goesOn)
             waitForAnswer()
         }
+    }
+
+    /// The event for words that are a simple request, with the step that the core may run without the server.
+    private func simple(_ words: String, isSpoken: Bool = false) -> CoreEvent? {
+        SimpleRequest(words)?.action(front: frontApp?(nil)).map { .simple(words, action: $0, isSpoken: isSpoken) }
+    }
+
+    /// The sentence that just ended is a simple request, and the core began it. The server then gets its end without the words.
+    private func ranHere(_ words: Listener.Words) -> Bool {
+        guard !words.isCut, !speechGoesOn, !isHandling, let event = simple(words.text, isSpoken: true) else { return false }
+        beganHere = false
+        tell(event)
+        return beganHere
     }
 
     /// The core gives up sooner, and says so on the bar.
@@ -770,12 +785,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             tell(.speech(.started))
         case .words(let words):
             guard isSpeaking else { return }
-            send(words, isLast: false)
+            // Words that may still be a simple request wait for their end. They leave with the next ones, or at the end.
+            if !speechGoesOn, SimpleRequest.mayBecome(words.text) { spoken?.last = words } else { send(words, isLast: false) }
             transcript = words.text
             tell(.speech(.partial))
         case .over(let words):
             guard isSpeaking else { return }
-            spoken?.last = words
+            spoken?.last = ranHere(words) ? Listener.Words(sentence: words.sentence, text: "", words: [], isCut: false) : words
             transcript = words.text
             endSpeech(isCut: words.isCut)
             if words.isCut { brokeOff(isLost: words.text.isEmpty) }
@@ -1217,6 +1233,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             do {
                 let effects = try core.handle(next, nowMs: clock.nowMs)
                 if case .targetChecked(let id, _, _, _, _, _) = next, effects.contains(where: \.isQuestion) { asked = checks[id] }
+                if case .simple = next { beganHere = effects.contains(where: \.beginsHere) }
                 effects.forEach(carryOut)
                 if case .say(let message) = next { hearAgain(message) }
                 if isFailure(effects) { fail("The safety core stopped working") }
