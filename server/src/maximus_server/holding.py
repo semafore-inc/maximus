@@ -7,8 +7,9 @@ from itertools import pairwise
 
 from . import messages as m
 from .changes import has_changed, moved_by_itself
+from .clear import Waits
 from .gate import NO_PICTURE
-from .harmless import only_moves_around
+from .harmless import is_taken_back_at_once, only_moves_around
 from .moved import has_moved
 from .proof import Prover
 from .rules import may_limit
@@ -45,6 +46,7 @@ class Holder(Prover):
     _asked_whether: frozenset[str] = frozenset()  #: Steps that the person was asked about.
     _wants_again: frozenset[str] = frozenset()  #: Those that they want once more.
     _looked: bool = False  #: Whether a step was held for a newer picture since the last one went out.
+    _waits: tuple[Waits, ...] = ()  #: The steps that wait for the end of a sentence, and what was known then.
 
     # ---- what is still being said ------------------------------------------------------------
 
@@ -59,8 +61,49 @@ class Holder(Prover):
         return self._speech.cut or any(u in self._open and self._briefing.knows(u) for u in ours)
 
     def _must_hear_all(self, action: m.Action, frame: Frame) -> bool:
-        """Whether a step has to wait, because the end of its sentence may change what it means."""
-        return self._from_half and not only_moves_around(action, self.frames.names(frame.number))
+        """Whether a step has to wait, because the end of its sentence may change what it means.
+
+        A switch waits only until its part of the sentence is over. One more click takes it back.
+        """
+        names = self.frames.names(frame.number)
+        if not self._from_half or only_moves_around(action, names):
+            return False
+        return not (self._part_is_over(action) and is_taken_back_at_once(action, names))
+
+    def _part_is_over(self, action: m.Action) -> bool:
+        """Whether the model named this waiting step again after the sentence had gone on.
+
+        The first time, this only notes what the model knew when it wrote the step. Nothing counts after a
+        cut, where nobody knows what was said. Words that the model has not read hold the step only if they
+        may stop or change the work, as they hold every other step.
+        """
+        waiting = tuple(w for w in self._waits if any(w.action is queued for queued, _ in self._gate.queue))
+        found = next((w for w in waiting if w.action is action), None)
+        self._waits = waiting if found is not None else (*waiting, Waits(action, self._told_now()))
+        if found is None or self._speech.cut:
+            return False
+        return found.is_over and not self._overtaken(action)
+
+    def _stays(self, action: m.Action, frame: Frame, unread: bool) -> bool:
+        """Whether a waiting step is not sent now. ``unread``: the model has not read the newest words.
+
+        Then only a switch goes whose part of the sentence is over. All else waits until it has read them.
+        """
+        if self._must_hear_all(action, frame):
+            return True
+        early = self._from_half and not only_moves_around(action, self.frames.names(frame.number))
+        return unread and not early
+
+    def _named_again(self, again: tuple[m.Action, ...]) -> None:
+        """The model has read newer words, and wrote these waiting steps once more."""
+        known = self._told_now()
+        self._waits = tuple(
+            replace(w, named=known) if any(same_place(w.action, one) for one in again) else w
+            for w in self._waits
+        )
+
+    def _told_now(self) -> dict[str, str]:
+        return self._briefing.told(self.task.utterances if self.task is not None else ())
 
     # ---- a screen that may have changed ---------------------------------------------------------
 
@@ -509,6 +552,7 @@ class Holder(Prover):
         self._gate.queue = [q for q in self._gate.queue if not any(q[0] is action for action in dropped)]
         for action in dropped:
             self._briefing.note(f"not sent, because more was said: {describe(action)}.")
+        self._named_again(turn.again)
         if dropped:
             self._not_done()
 

@@ -187,8 +187,8 @@ an effect that shows only after more than 3 seconds counts as none.
 .venv/bin/python -m bench.moments
 ```
 
-It plays nine made-up requests through the real session, with short and long speech, corrections, one step or many and a
-television that talks after one of them, and stops a tenth one. Speech, programs, the connection and the model take times
+It plays ten made-up requests through the real session, with short and long speech, corrections, one step or many and a
+television that talks after one of them, and stops an eleventh one. Speech, programs, the connection and the model take times
 from a spread, not always the same one. The model is always right about the words and the picture it was given, so every
 detour is the server's. The clock jumps ahead: all of it takes about ten seconds, costs nothing, and gives the same numbers
 every time. It measures:
@@ -227,7 +227,7 @@ The comparison shows the counts as well, because a step that goes out sooner als
 back ("the downloads … sorry, the documents"). How often that happens for real depends on how people pause, and that is made up
 here. Below that it compares try by try: how much sooner the same try went on average, with a 95 % range and the number of
 pairs. The time until the end counts only if both servers finished as asked. The range is about the random draws alone, over
-nine chosen requests. Other requests can give something else.
+ten chosen requests. Other requests can give something else.
 
 **What it cannot say.** The times of the recogniser and of a hosted model were measured, and those of the programs are
 assumed; [`conditions.py`](moments/conditions.py) says which is which. So it compares servers and conditions, and is no
