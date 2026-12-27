@@ -158,6 +158,34 @@ import Testing
         #expect(session.microphone == .on && session.canHear && session.problem == nil)
     }
 
+    /// VoiceOver says it, and only the server knows. After a rest the microphone is on without one.
+    @Test func onlyTheServerCanSayThatItHearsAgain() {
+        let session = session()
+        connect()
+        session.setMicrophone(on: true)
+        link.onEvent?(.voice(false))
+        let old = session.problem
+        #expect(old == HeardHere.stoppedHearing && !session.isHeardAgain(after: old))
+        link.onEvent?(.voice(true))
+        #expect(session.isHeardAgain(after: old) && !session.isHeardAgain(after: nil))
+        link.onEvent?(.voice(false))
+        link.onEvent?(.link(.resting))
+        #expect(session.microphone == .on && session.problem == nil)
+        #expect(!session.isHeardAgain(after: old))
+    }
+
+    @Test func whoeverTurnedItOffIsNotToldThatTheyAreHeard() {
+        let session = session()
+        connect()
+        session.setMicrophone(on: true)
+        link.onEvent?(.voice(false))
+        let old = session.problem
+        session.toggleMicrophone()
+        #expect(session.problem == nil && !session.isHeardAgain(after: old))
+        link.onEvent?(.voice(true))
+        #expect(session.microphone == .off && !session.isHeardAgain(after: old))
+    }
+
     /// The new server never hears. That is another matter, and has other words.
     @Test func aNextServerThatHearsNobodySaysItsOwnWords() {
         let session = session()

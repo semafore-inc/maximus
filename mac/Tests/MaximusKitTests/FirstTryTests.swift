@@ -168,7 +168,7 @@ import Testing
         let session = session()
         #expect(session.canHear)
         ready(["voice": false])
-        #expect(!session.canHear && session.voiceWords == "No voice" && session.problem == nil)
+        #expect(!session.canHear && session.voiceWords == "Mic off" && session.problem == nil, "nobody turned it on")
         // It is most likely the same server that comes back.
         server.onEvent?(.connection(up: false))
         #expect(!session.canHear)

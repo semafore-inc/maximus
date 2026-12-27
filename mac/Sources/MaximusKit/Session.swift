@@ -277,7 +277,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         // An answer has a place of its own below the bar.
         let isAnswer = (bar == .idle || bar == .listening) && (barText == reply || barText == oldAnswer)
         return BarWords(
-            state: bar, text: isAnswer ? "" : barText, transcript: transcript, microphone: microphone, approval: approval,
+            state: bar, text: isAnswer ? "" : barText, transcript: transcript, microphone: microphone, isUnheard: isUnheard, approval: approval,
             atPassword: atPassword, link: linkState, hasAsked: askedAt != nil, isUnfinished: unfinished != nil)
     }
 
@@ -296,7 +296,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         return .sending(onward.words(core: text, view: sending.view, isHere: destination == Destination.thisMac.name))
     }
 
-    public var voiceWords: String { microphone == .off && !canHear ? "No voice" : shownMicrophone.words }
+    public var voiceWords: String { isUnheard ? "No voice" : shownMicrophone.words }
+
+    /// The person wants the microphone on, but it is closed, because the server hears nobody.
+    public var isUnheard: Bool { microphone == .off && wantsVoice && !canHear && !hasStoppedStart && !hasFailed }
 
     /// What the bar shows and switches: what the person chose, also while the server is away and the microphone is closed.
     public var shownMicrophone: MicrophoneState {
@@ -308,7 +311,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         }
     }
     /// A press on it turns it off.
-    public var isVoiceOn: Bool { [.on, .resting, .waiting].contains(shownMicrophone) }
+    public var isVoiceOn: Bool { isUnheard || [.on, .resting, .waiting].contains(shownMicrophone) }
 
     /// Pictures leave, or will again without the person.
     public var canPause: Bool {
@@ -461,7 +464,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public func setMicrophone(on: Bool) {
         (wantsVoice, cameByItself, hasStoppedStart, hasSpoken) = (on, false, false, on)
         // Nobody asks the person to say something again that they no longer want to say.
-        if !on { (hasTalked, hasMissedWords) = (false, false) }
+        if !on {
+            (hasTalked, hasMissedWords) = (false, false)
+            clearCannotHear()
+        }
         // It would be open for nobody, and the bar would say that Maximus is listening.
         if on, !isHeard { return sayCannotHear() }
         if on, case .waiting(let wait) = linkState, wait.isForAll {
@@ -522,6 +528,16 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     private func sayCannotHear() {
         saidCannotHear = true
         problem = cannotHear
+    }
+
+    private func clearCannotHear() {
+        if problem == heardHere.cannotHear || problem == HeardHere.stoppedHearing { problem = nil }
+    }
+
+    /// Whether the end of the notice `old` means that somebody hears the person again. It also goes when the connection ends, and then the
+    /// microphone only waits for the first word of the next one.
+    public func isHeardAgain(after old: String?) -> Bool {
+        old == HeardHere.stoppedHearing && problem == nil && microphone == .on && isReady && isHeard
     }
 
     /// Something other than the person turns it off. It comes back once that is over.
@@ -940,7 +956,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     private func heardAgain() {
         saidCannotHear = false
-        if problem == heardHere.cannotHear || problem == HeardHere.stoppedHearing { problem = nil }
+        clearCannotHear()
         if hasMissedWords, wantsVoice { problem = "Maximus is connected now. Please say that again." }
         hasMissedWords = false
         listenAgain()

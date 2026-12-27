@@ -69,35 +69,36 @@ public struct BarWords: Sendable, Equatable {
     /// More than one line can show, in Unicode scalars. A long answer takes long to lay out, and has a row of its own.
     static let longestHeadline = 300
 
+    /// - Parameter isUnheard: the microphone is wanted, but nobody would hear it. It can still be turned off.
     public init(
-        state: BarState, text: String, transcript: String, microphone: MicrophoneState, approval: Approval?,
+        state: BarState, text: String, transcript: String, microphone: MicrophoneState, isUnheard: Bool = false, approval: Approval?,
         atPassword: Bool = false, link: LinkState = .none, hasAsked: Bool = false, isUnfinished: Bool = false
     ) {
         // For the person this is no different from a connection where nothing is running.
         let state = state == .offline && (link == .resting || link == .moving) ? .idle : state
         let text = link == .resting || link == .moving ? "" : String(String.UnicodeScalarView(text.unicodeScalars.prefix(Self.longestHeadline)))
-        let hears = microphone == .on
+        let hears = microphone == .on, voice: BarButton = hears || isUnheard ? .mute : .talk
         switch state {
         case .idle where hears, .listening:
             icon = "waveform"
             self.state = "Listening"
             headline = !transcript.isEmpty ? transcript : text.isEmpty ? "Go ahead, I'm listening" : text
-            buttons = [hears ? .mute : .talk] + (state == .idle ? [.settings] : [.stop])
+            buttons = [voice] + (state == .idle ? [.settings] : [.stop])
         case .idle where isUnfinished && text.isEmpty:
             icon = "exclamationmark.bubble"
             self.state = "Not finished"
             headline = "Check your screen, then ask again"
-            buttons = [.talk, .settings]
+            buttons = [voice, .settings]
         case .idle:
             icon = "circle"
             self.state = "Ready"
             headline = text.isEmpty ? "Ask or show me..." : text
-            buttons = [.talk, .settings]
+            buttons = [voice, .settings]
         case .working:
             icon = "arrow.triangle.2.circlepath"
             self.state = "Working"
             headline = !transcript.isEmpty ? transcript : text.isEmpty ? "Working" : text
-            buttons = [hears ? .mute : .talk, .stop]
+            buttons = [voice, .stop]
         case .review:
             icon = "exclamationmark.circle"
             self.state = "Needs you"
@@ -118,7 +119,7 @@ public struct BarWords: Sendable, Equatable {
             case .tryingAgain:
                 (icon, self.state, headline, buttons) = ("arrow.clockwise", "Trying again", "No connection to your server", [.retry, .settings])
             case .waiting(let wait):
-                (icon, self.state, headline, buttons) = ("hourglass", wait.state, wait.words, [wait.isForAll ? .stop : .talk, .settings])
+                (icon, self.state, headline, buttons) = ("hourglass", wait.state, wait.words, [wait.isForAll ? .stop : voice, .settings])
             case .refused(let why):
                 (icon, self.state, headline, buttons) = ("wifi.slash", "Not connected", why, [.retry, .settings])
             }
