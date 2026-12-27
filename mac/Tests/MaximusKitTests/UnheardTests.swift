@@ -47,6 +47,11 @@ import Testing
         server.task()
         quiet(ms: 200)
     }
+    /// The server goes on with the newest request.
+    private func goOn(rev: Int = 1) {
+        server.task(rev: rev, ask: server.sent.compactMap { $0.payload["ask"]?.int }.last ?? 1)
+        quiet(ms: 200)
+    }
     /// The server wants to send a message, so the core asks.
     private func ask() {
         work()
@@ -95,8 +100,6 @@ import Testing
         say()
         session.clearProblem()
         for _ in 0..<20 { say() }
-        quiet(ms: 70_000)
-        say()
         #expect(session.problem == nil && session.approval != nil)
     }
 
@@ -207,12 +210,12 @@ import Testing
     @Test func theNextRequestMaySayItAgain() {
         work()
         say()
-        server.task(state: "done")
-        quiet(ms: 70_000)
+        server.task(ask: server.sent.compactMap { $0.payload["ask"]?.int }.last ?? 1, state: "done")
+        clock.advance(by: Unheard.apartMs)
+        quiet(ms: 1500)
         #expect(session.bar != .working && session.problem == nil)
         session.submit("Please start again")
-        server.task(ask: 2)
-        quiet(ms: 200)
+        goOn(rev: 2)
         #expect(session.bar == .working)
         say()
         #expect(isTold)
@@ -221,10 +224,14 @@ import Testing
     @Test func itComesOnceUntilTheWorkIsDone() {
         work()
         say()
-        quiet(ms: 11_000)
-        for _ in 0..<20 { say() }
-        quiet(ms: 70_000)
-        say()
+        // For more than a minute.
+        for _ in 0..<8 {
+            clock.advance(by: 9000)
+            quiet(ms: 1500)
+            goOn()
+            say()
+            #expect(session.bar == .working)
+        }
         #expect(session.problem == nil)
     }
 
