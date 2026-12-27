@@ -163,6 +163,8 @@ pub fn typing() -> App {
 
 /// Steps wait for so long after somebody spoke up.
 pub const VOICE_HOLD_MS: u64 = 1_500;
+/// How long new voices can hold one step in all.
+pub const LONGEST_HOLD_MS: u64 = 4_000;
 
 /// Speech that was not meant for Maximus.
 pub fn noise(app: &mut App) {

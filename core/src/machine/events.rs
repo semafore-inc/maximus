@@ -175,7 +175,9 @@ impl Core {
     fn user_input(&mut self) {
         self.last_input = Some(self.now);
         self.interrupt_running();
-        if let Some(Item { stage: Stage::Checking { void, .. }, .. }) = self.queue.front_mut() {
+        let Some(item) = self.queue.front_mut() else { return };
+        item.voice_since = None; // no television moves the mouse, so what is said next is likely theirs
+        if let Stage::Checking { void, .. } = &mut item.stage {
             *void = true;
         }
     }
@@ -647,6 +649,7 @@ impl Core {
             asked: None,
             texts: Vec::new(),
             held: false,
+            voice_since: None,
         });
     }
 
