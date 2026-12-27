@@ -8,6 +8,7 @@
 mod advance;
 mod asks;
 mod events;
+mod here;
 mod live;
 mod names;
 mod own_text;
@@ -268,6 +269,11 @@ pub struct Core {
     takeover_sent: bool,
     last_escape: Option<u64>,
 
+    /// The server said that it knows what `local` means.
+    takes_here: bool,
+    /// The step that the device carries out by itself.
+    here: Option<here::Here>,
+
     unsent: VecDeque<Value>,
     /// Until then, no question comes up, because the person wrote something that the server has not taken up.
     anew: Option<u64>,
@@ -340,6 +346,8 @@ impl Core {
             last_input: None,
             takeover_sent: false,
             last_escape: None,
+            takes_here: false,
+            here: None,
             unsent: VecDeque::new(),
             anew: None,
             ended_offline: VecDeque::new(),

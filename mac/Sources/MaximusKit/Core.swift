@@ -70,6 +70,9 @@ public enum CoreEvent: Sendable, Equatable {
     /// About the speech that ended last, also if somebody speaks again by now.
     case speechComplete(isCut: Bool)
     case typed(String)
+    /// Words that are a simple request, and the step that they ask for. The core runs it here, or takes the words as typed.
+    /// `isSpoken`: they are the speech that is ending now. The core then either takes them or does nothing at all.
+    case simple(String, action: JSONValue, isSpoken: Bool = false)
     case stop, resume, escape
     case approval(id: String, digest: String, yes: Bool)
     /// `to` is what the person calls the place that this connection leads to.
@@ -111,6 +114,8 @@ public enum CoreEvent: Sendable, Equatable {
             .fields(["event": "speech", "state": .string(state.rawValue), "cut": isCut ? true : nil, "unsure": isUnsure ? true : nil])
         case .speechComplete(let isCut): ["event": "speech", "state": "complete", "cut": .bool(isCut)]
         case .typed(let text): ["event": "typed", "text": .string(text)]
+        case .simple(let text, let action, let isSpoken):
+            .fields(["event": "simple", "text": .string(text), "action": action, "spoken": isSpoken ? true : nil])
         case .stop: ["event": "stop"]
         case .resume: ["event": "resume"]
         case .escape: ["event": "escape"]
@@ -286,6 +291,8 @@ public enum CoreEffect: Sendable, Equatable {
     }
 
     var isQuestion: Bool { if case .approvalShow = self { true } else { false } }
+    /// The core began a step of its own for a simple request.
+    var beginsHere: Bool { if case .checkTarget(let check) = self { check.id.hasPrefix("here-") } else { false } }
 
     /// Accepts a list of name and value pairs, or an object, whose names are then sorted.
     private static func details(_ json: JSONValue?) -> [Detail] {

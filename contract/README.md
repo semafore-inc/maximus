@@ -374,6 +374,9 @@ without a step.
 {"v": 1, "epoch": 3, "task": "t1", "text": "The legend is on the right now."}
 ```
 
+`maximus.ready` may have `local` true: the server knows the control `local`, see [Simple requests on the
+device](#simple-requests-on-the-device). It holds for this connection only.
+
 `maximus.seen`: the newest picture that the server has seen, for the [live view](#the-live-view). Optional `rate`: the most
 pictures a second that it wants from now on.
 
@@ -391,6 +394,7 @@ Sent as JSON observations. The track name is in the first column.
 | `maximus.control` | `{"v":1,"epoch":4,"event":"stop"}` | Stop, `takeover`, `resume`, `clear_memory` |
 | `maximus.control` | `{"v":1,"epoch":4,"event":"asked","ask":6,"from":"speech"}` | New speech or `resume`. The request is open. Again after `maximus.hello`. `from` is `speech` or `resume`, and may be left out |
 | `maximus.typed` | `{"v":1,"epoch":3,"ask":5,"text":"use blue"}` | The person typed to Maximus |
+| `maximus.control` | `{"v":1,"epoch":3,"event":"local","text":"scroll down","action":{"kind":"scroll","display":1,"x":400,"y":600,"dx":0,"dy":500},"status":"done"}` | The device carried out a [simple request](#simple-requests-on-the-device) by itself. Only to a server that said `local` true in `maximus.ready` |
 | `maximus.instructions` | `{"v":1,"epoch":3,"text":"Use British spelling."}` | The person's [lasting wishes](#lasting-wishes), after `maximus.hello` and when they change |
 
 Result `status` is one of `done`, `denied`, `refused`, `stale`, `cancelled`, `failed`, `unknown`. `unknown` means it may have
@@ -433,6 +437,43 @@ by them.
 {"v": 1, "epoch": 3, "id": "a17", "status": "done", "frame": 483,
  "times": {"came": 91250, "yes": 93400, "began": 93412, "ended": 93590}}
 ```
+
+### Simple requests on the device
+
+Some requests need no model: "scroll down" says all of it, and what it does can be undone at once. The app knows a short
+table of such sentences. The core decides whether the step runs on the device, and it passes the same checks as a step from
+the server. This can only make a request faster. Whatever is unclear goes to the server as it always did.
+
+- **What.** Only `scroll` and `key`. The app takes only words that are the whole of a sentence in its table, typed or spoken
+  to the end, and names the step. A scroll goes to the place of the person's own pointer, so the core takes none without
+  knowing that place. The core runs the step only if the real control makes it navigation: not an edit, and nothing that
+  [asks](#what-asks).
+- **When.** The connection is up, the server said `local` true in `maximus.ready` on this connection, no request is open,
+  there is no work, no step waits or runs, the pictures are not paused, and the person has not used the computer for
+  `resume_after_ms`. For spoken words, the only open request is the speech that is ending with these words.
+- **At once or not at all.** The step never waits and never asks. If the person uses the computer, speaks, types or presses
+  Resume before it began, if its control is not read in time, or if the core would turn it down or ask about it, the core
+  sends the words as `maximus.typed` instead, with the `ask` that it gave them, and they are a request like any other from
+  then on. The server never gets a `maximus.result` for such a step, because it did not propose it.
+- **Its request.** The core gives the words an `ask` of their own. While the step is under way, that `ask` does not turn
+  `capture` on, does not count as silence of the server, and the server can do nothing with it: a `maximus.task` or
+  `maximus.action` that names it changes nothing, and such an action ends as `stale` with `no_request`. When the step is
+  `done`, the core settles the `ask` itself. The end of a newer request does not end the step. Stop ends the step like any
+  other, and nothing is sent about it. `waiting` in `maximus.hello` never names it.
+- **Words that were left behind.** If the step was under way when the person asked for something else, and then did not
+  run, its words are not sent any more: they would reach the server after the newer ones. With `unknown` the server is
+  still told.
+- **What the server is told.** After the step, one `maximus.control` with `event` `local`: `text` is what the person said or
+  typed, `action` has `kind` and the fields of that kind, with `display` for a scroll, and `status` is `done` or `unknown`.
+  It asks for nothing and gets no answer. The server tells its model with the next request, so that it knows why the screen
+  moved. With `unknown` the step may have run: the words follow as `maximus.typed`, and the server looks at the screen
+  before it does the same again. The message carries no `ask`. It is not sent again on a new connection.
+- **Spoken words.** An app that recognises the words itself holds back the words of a sentence for as long as they may still
+  become one from its table, and nothing is under way. They leave with the first word that goes another way, or at the
+  end. If the core takes the finished sentence, the last `maximus.words` of that utterance has an empty `text`, as for
+  an utterance without any word, and the core settles the `ask` of that speech. Otherwise the words leave as always. A
+  sentence with `cut` is never taken. If the step then does not run, the words reach the server as `maximus.typed`.
+- A server that leaves `local` out never gets this message, and gets every request as before.
 
 **Taking a step back.** The server is not told that a step waits for the person's yes, which can take as long as they are
 away. If it wants to stop waiting, it sends `maximus.task` with a higher `rev`. The core then drops each step that has
@@ -621,6 +662,7 @@ void maximus_core_free(maximus_core *core);
 | `user_input` | `source`: `mouse` or `key`. Never sent for the app's own input |
 | `speech` | `state`: `started`, `partial` or `ended`. Always send `started` first. A `partial` alone changes nothing, so one that arrives late does no harm. After `stop`, speech counts as new only after a full second of quiet, so the app sends no `started` before that. Optional `cut` with `ended`: true if the speech broke off and nobody heard its end, which may have been "don't". A message that was asked for before that, or in it, then asks before it goes out |
 | `typed` | `text`: what the person typed to Maximus. Starts or steers a request, as speech does. It is not a takeover |
+| `simple` | `text`: words that the app took for a [simple request](#simple-requests-on-the-device). `action`: the step, with `kind` `scroll` and `dx`, `dy`, or `kind` `key` and `keys`. Optional `spoken`: true if the words are the speech that is ending now, sent before its `ended`. The core begins the step with `check_target` for an `id` that starts with `here-`. If it does not, it takes typed words as `typed`, and does nothing at all for spoken ones |
 | `pointer` | Optional. `display`, `x`, `y`: where the person's own pointer is, also while `capture` is off. Send it when the pointer moves, at most 20 times a second, and when it comes to rest. Leave out `x` and `y` when the place must not be known, such as over a hidden app. The core then forgets the last one. Send that too when a hidden app comes to be under a pointer that does not move |
 | `clear_memory` | none. The person asked Maximus to forget. The core also forgets where the pointer was |
 | `stop`, `resume`, `escape` | none |

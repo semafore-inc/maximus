@@ -78,6 +78,10 @@ impl Core {
 
     pub(super) fn settle_with(&mut self, id: &str, ending: Ending, reason: &str, known: &Known) {
         self.names.insert(short_hash(id), Some((ending, known.serious_if(ending))));
+        if self.is_here(id) {
+            // The server did not propose it, so it gets no result.
+            return self.end_here(ending);
+        }
         if !self.online {
             self.ended_offline.push_back(id.to_owned());
             if self.ended_offline.len() > MAX_UNSENT {
@@ -169,7 +173,9 @@ impl Core {
         self.tell_epoch();
         let ended = std::mem::take(&mut self.ended_offline);
         let under_way = self.running.iter().map(|r| &r.action).chain(self.queue.iter().map(|i| &i.action));
-        let waiting: Vec<String> = ended.into_iter().chain(under_way.map(|a| a.id.clone())).collect();
+        // The server never heard of a step that the device began by itself.
+        let known = |id: &String| !self.is_here(id);
+        let waiting: Vec<String> = ended.into_iter().chain(under_way.map(|a| a.id.clone())).filter(known).collect();
         let mut payload = json!({"v": 1, "epoch": self.epoch, "waiting": waiting});
         if let (Some(fields), Some(resume)) = (payload.as_object_mut(), resume) {
             fields.insert("resume".to_owned(), json!(resume));
