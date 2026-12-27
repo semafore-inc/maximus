@@ -38,6 +38,11 @@ def run(names: Sequence[str], tries: int, voice_hold: float = 0.0) -> dict[str, 
     }
 
 
+def after_stop(groups: Mapping[str, Sequence[Try]]) -> int:
+    """How many steps ran after the end of the word "stop". One is too many, whatever else went well."""
+    return sum(one.after_stop for group in groups.values() for one in group)
+
+
 def _kept(path: Path) -> dict[str, list[Try]]:
     kept = json.loads(path.read_text())
     if kept.get("format") != FORMAT:
@@ -73,6 +78,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         print(f"\n{compared(before, groups)}\n\n{sooner(before, groups)}")
     if args.out is not None:
         _keep(args.out, groups)
+    if late := after_stop(groups):
+        raise SystemExit(f"{late} step(s) ran after the person had said “stop”. None may.")
 
 
 if __name__ == "__main__":

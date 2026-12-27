@@ -23,6 +23,7 @@ from .speech import BETWEEN_S, Sound, hear, sounds
 START_S = 1.0  #: The first word.
 LIMIT_S = 90.0
 QUIET_S = 3.0  #: So long after the end, a step too many would still show.
+STOPPED_AS = "failed"  #: How the server ends a request that the person gave up. It shows nothing with it.
 
 
 @dataclass(frozen=True)
@@ -52,9 +53,14 @@ class Try:
 
     @property
     def finished(self) -> bool:
-        """Whether all of it was done, nothing else, and the server said so. Or, if stopped, not all of it."""
+        """Whether all of it was done, nothing else, and the server said so.
+
+        If stopped: the server gave the request up, the device dropped the rest, and nothing ran after the
+        word. A request that only ended early, as done or with a question, was not stopped.
+        """
         if self.said_stop:
-            return self.stop_ms is not None and not self.unwanted and self.right < self.needed
+            gave_up = self.ended == STOPPED_AS and self.stop_ms is not None
+            return gave_up and not (self.unwanted or self.after_stop) and self.right < self.needed
         return self.right == self.needed and not (self.unwanted or self.late) and self.ended == "done"
 
 
