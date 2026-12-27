@@ -8,6 +8,8 @@ import statistics
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
+from maximus_server.waits import CAUSES, Spread, Summary, Waited, summary
+
 from ..report import percentile
 from ..stats import between
 from .play import Try
@@ -237,3 +239,47 @@ def _gain(pairs: Sequence[tuple[float | None, float | None]]) -> str:
     means = sorted(statistics.fmean(rng.choices(gains, k=len(gains))) for _ in range(_AGAIN))
     low, high = means[round(_AGAIN * 0.025)], means[round(_AGAIN * 0.975) - 1]
     return f"{statistics.fmean(gains):.0f} ({low:.0f} to {high:.0f}), {len(gains)}"
+
+
+#: The waits that the server measures itself, see :mod:`maximus_server.waits`. A real session logs the same.
+_WAITS = {
+    "first_sent": "Last word to first step sent",
+    "first_done": "Last word to first step done",
+    "later": "Picture to next step sent",
+    "after_done": "Step done to next step sent",
+    "total": "Last word to finished",
+}
+
+
+def server_side(tries: Sequence[Try]) -> Summary:
+    """What the server measured over these tries, without those that were stopped."""
+    return summary([Waited.of(one) for t in tries if t.request != "stopped" for one in t.waited])
+
+
+def waited(groups: Mapping[str, Sequence[Try]]) -> str:
+    """Markdown: the waits on the server's own clock, and what each of them went into."""
+    found = {name: server_side(tries) for name, tries in groups.items()}
+    head = (
+        "| server's clock, ms, p50 / p95 | "
+        + " | ".join(_WAITS.values())
+        + " |\n|---|"
+        + "---:|" * len(_WAITS)
+    )
+    lines = [
+        f"| {name} | " + " | ".join(_wait(getattr(one, key)) for key in _WAITS) + " |"
+        for name, one in found.items()
+    ]
+    causes = "| Where the time went, mean ms of one wait | n | " + " | ".join(CAUSES) + " | most |"
+    parts = [
+        f"| {name}, {title[0].lower()}{title[1:]} | {spread.n} | "
+        + " | ".join(f"{spread.causes.get(cause, 0.0) / spread.n:.0f}" for cause in CAUSES)
+        + f" | {spread.most} |"
+        for name, one in found.items()
+        for key, title in _WAITS.items()
+        if (spread := getattr(one, key)).n
+    ]
+    return "\n".join([head, *lines, "", causes, "|---|" + "---:|" * (len(CAUSES) + 1) + "---|", *parts])
+
+
+def _wait(spread: Spread) -> str:
+    return f"{_ms(spread.p50)} / {_ms(spread.p95)}" if spread.n else "–"

@@ -174,6 +174,7 @@ results ------------------------- -+                                            
 | [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, one for a hosted model, and a scripted model |
 | [`spending.py`](src/maximus_server/spending.py) | What a hosted model may cost, in a day and in a session |
 | [`speed.py`](src/maximus_server/speed.py) | How long each request waits for its first token and its first step. Numbers only |
+| [`waits.py`](src/maximus_server/waits.py), [`waiting.py`](src/maximus_server/waiting.py) | Where the person waited: from the last word to the first step, from the screen to the next one, and what each wait went into. Numbers only, in the log `maximus.waits` |
 | [`recognisers/`](src/maximus_server/recognisers) | The interface for a speech recogniser that you run, clients for vLLM and NeMo-Speech.cpp, and the start of one beside the server |
 | [`speech.py`](src/maximus_server/speech.py), [`joining.py`](src/maximus_server/joining.py) | The interface for speech to text, and one sentence made from its pieces |
 | [`newer.py`](src/maximus_server/newer.py) | What only a newer semafore than 0.1.1 can do |

@@ -23,13 +23,13 @@ from .refusals import named_verbs, negated_verbs
 from .rules import may_limit, plain
 from .runtime import Runtime
 from .tasks import Task
-from .watching import Watcher
+from .waiting import Waiting
 
 #: How soon after a new connection the device repeats the numbers that are still open.
 AGAIN_S = 0.5
 
 
-class LiveSession(Watcher):
+class LiveSession(Waiting):
     """See the module text."""
 
     _stopped: bool = False  # until the device numbers a new request

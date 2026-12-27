@@ -17,7 +17,7 @@ from maximus_server.testing.virtual import run_virtual
 from .conditions import CONDITIONS
 from .play import Try, play
 from .requests import REQUESTS, STOPPED
-from .results import compared, ranges, sooner, table
+from .results import compared, ranges, sooner, table, waited
 
 FORMAT = 2
 TRIES = 30  #: Of each request.
@@ -44,7 +44,7 @@ def _kept(path: Path) -> dict[str, list[Try]]:
         raise SystemExit(f"{path} was written by another version of this benchmark")
     groups: dict[str, list[Try]] = {}
     for one in kept["tries"]:
-        how = Try(**{**one, "react_ms": tuple(one["react_ms"])})
+        how = Try(**{**one, "react_ms": tuple(one["react_ms"]), "waited": tuple(one.get("waited", ()))})
         groups.setdefault(how.conditions, []).append(how)
     return groups
 
@@ -68,7 +68,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parser.parse_args(argv)
     before = _kept(args.against) if args.against else None
     groups = run(args.only or list(CONDITIONS), max(1, args.tries), max(0.0, args.voice_hold))
-    print(f"{table(groups)}\n\n{ranges(groups)}")
+    print(f"{table(groups)}\n\n{ranges(groups)}\n\n{waited(groups)}")
     if before is not None:
         print(f"\n{compared(before, groups)}\n\n{sooner(before, groups)}")
     if args.out is not None:

@@ -256,6 +256,7 @@ class Connections:
         connection.assembler.close()
         connection.live.disconnected()
         log.info("session ended: %s. %s", connection.live.speeds(), dict(connection.live.counters))
+        log.info("session waited: %s", connection.live.waits())
         if connection.token is None:
             return
         while len(self._lost) >= KEEP_SESSIONS:
