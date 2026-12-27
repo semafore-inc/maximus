@@ -11,6 +11,7 @@ from dataclasses import replace
 from . import messages as m
 from .announcer import short_title
 from .gate import NO_PICTURE
+from .guiding import ONLY_SHOWN, may_go, only_shows
 from .hearing import must_finish
 from .lines import FAULTS, BadLine, Line, LineAssembler, parse_line, was_step
 from .models import End, ModelError
@@ -675,6 +676,8 @@ class Worker(Tidier):
         frame, waits = turn.frame or NO_PICTURE, (self._blind, self._rest_until)
         if objection is not None:
             self._block(action, *objection)
+        elif self._only_shown(action):
+            self._block(action, "only_shown", ONLY_SHOWN)
         elif self._hold_doubtful(action):
             turn.held += 1
         elif self._overtaken(action):
@@ -712,6 +715,15 @@ class Worker(Tidier):
                 self._gate.queue.append((action, frame))
             else:
                 self._send(action, frame, publish)
+
+    def _only_shown(self, action: m.Action) -> bool:
+        """Whether a step would change something, though the person only asked to be shown where it is."""
+        if may_go(action) or self.task is None:
+            return False
+        heard = map(self._transcript.get, self._transcript.newest_last(self.task.utterances))
+        said = [u for u in heard if u is not None and not u.aside]
+        agreed = max((at + 1 for at, u in enumerate(said) if u.id in self._yeses), default=0)
+        return only_shows((u.text, u.typed) for u in said[agreed:])  # a yes to our question asks to do it
 
     def _release(self) -> None:
         """Sends steps that waited for the end of a sentence, if they still hold."""
