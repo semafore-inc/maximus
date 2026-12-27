@@ -28,6 +28,7 @@ class Request:
     wrong: Step | None = None  #: What was asked for first, and then taken back.
     until: str | None = None  #: The word that takes it back.
     stops_after: int | None = None  #: The person says "stop" once so many steps are done.
+    beside: tuple[str, ...] = ()  #: What somebody else in the room says after that, such as a television.
 
 
 def _button(label: str, after: str, x: int, y: int, *, same_look: bool = False) -> Step:
@@ -83,6 +84,17 @@ REQUESTS = (
         "taken back later", "correction", ("open the downloads folder", "sorry I mean the documents"),
         (_go("Documents", "documents", 200, 300),),
         wrong=_go("Downloads", "downloads", 200, 400), until="sorry",
+    ),
+    Request(
+        "beside a television", "second voice", ("make this chart bold and blue then save it",),
+        (
+            _button("Bold", "bold", 300, 200), _button("Blue", "blue", 400, 200),
+            _button("Save", "save", 850, 900), _button("OK", "save", 500, 500),
+        ),
+        beside=(
+            "and in other news the harbour has reopened after a storm that lasted for three days while "
+            "ferries to the islands will not run before tomorrow and travellers are told to wait for more",
+        ),
     ),
 )  # fmt: skip
 
