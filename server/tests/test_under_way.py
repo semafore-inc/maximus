@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from stage import m, play
 
-TWO = 'click 300 300 row "Budget 2026"\nclick 900 900 button "Open"\n'
+TWO = 'click 300 300 row "Budget 2026"\nclick 900 900 tab "Open"\n'
 
 
 def twice(run, show, *, then=0.9, changes=True):
@@ -89,7 +89,7 @@ def last_word(show, *, word=0.05):
         await asyncio.sleep(word)
         await s.say("open the budget no the other one", gap=5)
 
-    return play(scene, ['click 900 900 button "Open"\nwait'], then="wait", first=0.4)
+    return play(scene, ['click 900 900 tab "Open"\nwait'], then="wait", first=0.4)
 
 
 @pytest.mark.parametrize(("show", "word"), [(0.3, 0.05), (0.5, 0.2)])

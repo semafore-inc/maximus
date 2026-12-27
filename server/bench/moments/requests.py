@@ -11,7 +11,9 @@ class Step:
 
     line: str
     after: str  #: The last word that is needed to know it. No other word of the request is the same.
-    held: bool = False  #: It changes something, so the app holds it a little while the person speaks.
+    held: bool = (
+        False  #: It changes something. While the person speaks, the app holds what the server still sends.
+    )
     same_look: bool = False  #: It needs no new picture after the step before it.
 
 
@@ -53,7 +55,7 @@ REQUESTS = (
     Request(
         "deep in a menu", "many steps", ("save a copy in my projects",),
         (
-            _go("File", "copy", 60, 12, "menu"), _go("Save a copy", "copy", 80, 120, "menu_item"),
+            _go("File", "copy", 60, 12, "menu_bar_item"), _go("Save a copy", "copy", 80, 120, "menu_item"),
             _go("Projects", "projects", 200, 420), _button("Save", "projects", 850, 900),
         ),
     ),

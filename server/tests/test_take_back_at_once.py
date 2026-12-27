@@ -1,4 +1,8 @@
-"""While somebody speaks, the device waits a moment with an edit. "No wait" has to reach it in that time."""
+"""While somebody speaks, the device waits a moment with an edit. "No wait" has to reach it in that time.
+
+The server itself sends no edit then, going by the role that the model names. The device knows the real one: what
+was called a tab may be a button.
+"""
 
 import asyncio
 import re
@@ -6,7 +10,7 @@ import re
 import pytest
 from stage import m, play
 
-ROW = 'click 300 300 button "Add row"'
+ROW = 'click 300 300 tab "Add row"'
 TEXT = 'type field "Message" "a long text"'
 WAITS = 0.4  #: How long the device holds an edit while somebody speaks.
 
@@ -47,13 +51,16 @@ async def device(s, ran, over, typing):
             s.finish(step["id"], "done" if took <= 0 else "cancelled")
 
 
-def speak(text, answer, *, per_word=0.15, first=0.1, typing=3.0, seconds=5):
+def speak(text, answer, *, per_word=0.15, first=0.1, typing=3.0, seconds=5, before=""):
+    """``before`` is a whole sentence before that one."""
     ran, over = [], []
 
     async def scene(s):
         s.obey = False
         s.drops = False
         works, said = asyncio.create_task(device(s, ran, over, typing)), []
+        if before:
+            await s.say(before, utterance="u0", gap=1.0)
         for word in text.split():
             said.append(word)
             await s.say(" ".join(said), final=False, gap=per_word)
@@ -103,14 +110,26 @@ def test_a_step_that_is_still_wanted_runs_after_the_model_has_read_the_words():
 
 
 def writes_once(call):
-    return "wait" if "type field" in wrote(call) or "hello" not in heard(call) else TEXT
+    """Types, and goes on with a step that the device holds, while the text is still being typed."""
+    if "hello" not in heard(call):
+        return "wait"
+    if "type field" not in wrote(call):
+        return TEXT
+    return ROW if "table" in heard(call) and ROW not in wrote(call) else "wait"
 
 
 @pytest.mark.parametrize("then", ["but do not", "no wait", "wait", "I really am sorry", "actually no"])
 def test_a_text_that_is_being_typed_is_never_broken_off(then):
     """The rules may be wrong about a word. Half a text would be worse than a whole one."""
-    ran, s = speak(f"write hello to her please my dear friend {then}", writes_once, per_word=0.3, typing=2.0)
-    assert ran == [("type", True)]
+    ran, s = speak(
+        f"then show the table {then}",
+        writes_once,
+        before="write hello to her please",
+        per_word=0.3,
+        typing=2.0,
+    )
+    assert ran[0] == ("type", True)
+    assert any(step["from_partial"] for step in s.actions[1:])  # one that could be taken back
     assert "taken_back_at_once" not in s.session.counters
 
 
@@ -227,7 +246,7 @@ def test_the_device_is_told_in_a_state_in_which_it_drops_steps(words):
 
 def test_a_no_about_something_else_leaves_the_step_wanted():
     """The model knows from its rules what "not sent" means. Nothing else tells it to write the step again."""
-    blue = 'click 100 100 button "Blue"'
+    blue = 'click 100 100 tab "Blue"'
 
     def answer(call):
         sent = ""

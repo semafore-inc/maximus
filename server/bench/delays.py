@@ -37,7 +37,7 @@ def _answer(talk: Conversation) -> str:
     asked = " ".join(message.text for message in talk.messages if message.role == "user")
     wanted = "Pie" if "pie" in asked else "Bar"
     did = any(wanted in message.text for message in talk.messages if message.role == "assistant")
-    return "wait" if did else f'click 500 300 button "{wanted}"\n'
+    return "wait" if did else f'click 500 300 tab "{wanted}"\n'
 
 
 class _Device:

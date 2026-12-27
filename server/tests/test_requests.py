@@ -9,8 +9,8 @@ from maximus_server import messages as m
 from maximus_server.asks import Asks
 from maximus_server.runtime import Options
 
-BAR = 'click 500 300 button "Bar"\n'
-BLUE = 'click 100 300 button "Blue"\n'
+BAR = 'click 500 300 tab "Bar"\n'
+BLUE = 'click 100 300 tab "Blue"\n'
 KEEP = Options()
 
 
