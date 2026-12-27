@@ -1,0 +1,96 @@
+{
+ "name": "simple_request_runs_on_the_device",
+ "why": "Words that the app took for a simple request run without the server, which is told afterwards. No picture leaves for them.",
+ "steps": [
+  {
+   "at": 0,
+   "in": {
+    "event": "ready",
+    "message": {
+     "v": 1,
+     "epoch": 1,
+     "resumed": true,
+     "local": true
+    }
+   }
+  },
+  {
+   "at": 10,
+   "in": {
+    "event": "pointer",
+    "display": 1,
+    "x": 400,
+    "y": 600
+   }
+  },
+  {
+   "at": 20,
+   "in": {
+    "event": "simple",
+    "text": "scroll down",
+    "action": {
+     "kind": "scroll",
+     "dy": 500
+    }
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "here-1"
+    }
+   ],
+   "never": [
+    "send",
+    "capture",
+    "perform"
+   ]
+  },
+  {
+   "at": 30,
+   "in": {
+    "event": "target_checked",
+    "id": "here-1",
+    "check": "$check",
+    "found": true,
+    "label": "",
+    "element": "one",
+    "role": "web area",
+    "secure": false,
+    "app": "Safari"
+   },
+   "expect": [
+    {
+     "effect": "perform",
+     "id": "here-1",
+     "action": {
+      "kind": "scroll",
+      "dy": 500.0
+     }
+    }
+   ]
+  },
+  {
+   "at": 40,
+   "in": {
+    "event": "performed",
+    "id": "here-1",
+    "ok": true
+   },
+   "expect": [
+    {
+     "effect": "send",
+     "track": "maximus.control",
+     "payload": {
+      "epoch": 1,
+      "event": "local",
+      "text": "scroll down",
+      "status": "done"
+     }
+    }
+   ],
+   "never": [
+    "capture"
+   ]
+  }
+ ]
+}

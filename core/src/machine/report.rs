@@ -78,6 +78,10 @@ impl Core {
 
     pub(super) fn settle_with(&mut self, id: &str, ending: Ending, reason: &str, known: &Known) {
         self.names.insert(short_hash(id), Some((ending, known.serious_if(ending))));
+        if self.is_here(id) {
+            // The server did not propose it, so it gets no result.
+            return self.end_here(ending);
+        }
         if !self.online {
             self.ended_offline.push_back(id.to_owned());
             if self.ended_offline.len() > MAX_UNSENT {
