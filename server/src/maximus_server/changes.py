@@ -7,7 +7,7 @@ window. Without them, any difference counts.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from itertools import pairwise
 
 from .messages import Action
@@ -51,6 +51,28 @@ def moved_by_itself(before: Frame, now: Frame, steps: int, *, since: int = 0) ->
     earlier |= {_place(a) for a in before.areas or () if a.number > since}
     new = Counter(_place(a) for a in now.areas if a.number > before.number)
     return all(place in earlier or often > MOVES * steps for place, often in new.items())
+
+
+def only_ticks(saw: int, now: Frame, first: Frame, steps: Sequence[int]) -> bool:
+    """Whether all that is new since the picture ``saw`` is a clock or the like, and no effect of a step.
+
+    A clock ticked before the ``first`` step of the request too, and more often than ``steps`` can explain,
+    before it or in all. They are given by their pictures. One change says nothing: a switch that is turned
+    twice changes in the same place both times. In a film that fills much of the screen, no effect stands out.
+    """
+    if now.areas is None or saw < now.since:
+        return False  # nobody knows
+    earlier = {area for area in first.areas or () if area.number <= first.number}
+    before = Counter(map(_place, earlier))
+    often = Counter(map(_place, earlier.union(now.areas)))
+    ran_before = sum(number < first.number for number in steps)
+
+    def ticks(place: tuple[int, int, int, int]) -> bool:
+        by_itself = before[place] > MOVES * (ran_before + 1) or often[place] > MOVES * max(1, len(steps))
+        return before[place] > 0 and by_itself
+
+    new = [area for area in now.areas if area.number > saw]
+    return bool(new) and all(map(ticks, map(_place, new))) and _covered(new) <= SMALL * 1_000_000
 
 
 def _place(area: Area) -> tuple[int, int, int, int]:

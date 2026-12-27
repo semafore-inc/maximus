@@ -6,7 +6,7 @@ from dataclasses import replace
 from itertools import pairwise
 
 from . import messages as m
-from .changes import has_changed, moved_by_itself
+from .changes import has_changed, moved_by_itself, only_ticks
 from .gate import NO_PICTURE
 from .moved import has_moved
 from .proof import Prover
@@ -271,7 +271,8 @@ class Holder(Prover):
         if clear and (last.verdict == "yes" or harmless or not early):
             return False
         self._wanted_again |= {last.id}  # so somebody looks what it did
-        came = early and (last.verdict == "yes" or self._shows_more(saw, latest, last, action))
+        unseen = early or self._only_ticks(last, saw)
+        came = unseen and (last.verdict == "yes" or self._shows_more(saw, latest, last, action))
         if waits or came:
             self._wait_for_effect(action, 0.0 if came else until, turn)
             self._awaited = None if came else (action, saw)
@@ -297,26 +298,43 @@ class Holder(Prover):
         return any(s.id in self._wanted_again and same_label(action, s.action) for s in self._mine())
 
     def _leads_to_nothing(self, action: m.Action, ran: list[Step], turn: Turn) -> bool:
-        """Whether a step went out several times and nothing changed. Then the person decides, once."""
+        """Whether a step went out several times and nothing changed. Then the person decides, once.
+
+        If only a clock ticks beside it, once is enough, as on a screen that stands still.
+        """
         latest = self.frames.latest
         still = latest is not None and self._moves_by_itself(latest)
         idle = [
             s for s in ran if s.verdict != "yes" and (still or s.verdict == "no" or not self._shows_effect(s))
         ]
         wanted = any(s.id in self._wants_again and same_label(action, s.action) for s in self._mine())
-        if len(idle) < MOST or wanted or self.task is None:
+        ticks = latest is not None and bool(ran) and self._only_ticks(ran[-1], latest)
+        slow = ticks and ran[-1].verdict != "yes"
+        if (len(idle) < MOST and not slow) or wanted or self.task is None:
             return False
+        often = "once" if len(ran) == 1 else f"{len(ran)} times"
         if not self.task.insisted:
             self.task = replace(self.task, insisted=1)
             self._briefing.note(
-                f"not sent again: {describe(action)} went out {len(ran)} times. Look whether it worked. If "
+                f"not sent again: {describe(action)} went out {often}. Look whether it worked. If "
                 "not, choose another way: another control, a key, the menu or open."
             )
             turn.ended, self._go_on = "look", True
         else:
             self._asked_whether |= {s.id for s in ran}
-            self._pause(f"I have {told(action)} {len(ran)} times. Shall I do it again?", self.runtime.publish)
+            seen = " and see no change" if slow else ""
+            self._pause(f"I have {told(action)} {often}{seen}. Shall I do it again?", self.runtime.publish)
         return True
+
+    def _only_ticks(self, step: Step, now: Frame) -> bool:
+        """Whether nothing but a clock has changed since this step, so that it had no effect or a slow one."""
+        began = next((s.frame for s in self._that_ran(self._mine()) if not s.action.draws), step.frame)
+        first = self.frames.get(began)
+        if first is None:
+            return False
+        since = min(first.since, now.since)
+        ran = [s.frame for s in self.steps.values() if not s.action.draws and s.frame >= since]
+        return only_ticks(step.frame, now, first, ran)
 
     def _pause(self, question: str, publish: Publish) -> None:
         """Asks the person. :class:`~maximus_server.work.Worker` does it."""
