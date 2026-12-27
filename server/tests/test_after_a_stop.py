@@ -108,9 +108,9 @@ def test_words_that_turn_into_a_stop_stop_everything():
         s.model._first = 100
         s.rev = s.session.task.rev
         await s.say("stop", "stop", utterance="u1")
+        assert s.session.task.rev > s.rev
 
-    s = play(scene, [STEP], obey=False, seconds=1)
-    assert s.states[-1][1] > s.rev
+    play(scene, [STEP], obey=False, seconds=1)
 
 
 @pytest.mark.parametrize("later", ["um", "did you eat yet Sam"])
