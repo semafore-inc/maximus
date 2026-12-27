@@ -110,12 +110,22 @@ def test_every_request_is_carried_out(request_: Request, name: str) -> None:
 
 
 def test_a_step_that_ran_though_it_was_taken_back_is_not_finished_as_asked() -> None:
-    """The words arrive after the voice, so only a device that waits at the voice can stop this one."""
-    request, conditions = _one("taken back later"), _exact(CALM)
-    without = run_virtual(play(request, conditions, seed=0))
-    assert (without.late, without.finished) == (1, False)
-    held = run_virtual(play(request, replace(conditions, voice_hold=1.0), seed=0))
-    assert (held.late, held.finished) == (0, True)
+    """The words arrive after the voice, so only a device that waits at the voice can stop this one.
+
+    It needs an answer at just the wrong moment, and when that is depends on the server.
+    """
+    request, times = _one("taken back later"), [0.9 + n / 20 for n in range(20)]
+    tries = [
+        [
+            run_virtual(play(request, replace(_exact(CALM), answer=Spread(t, t), voice_hold=hold), seed=0))
+            for t in times
+        ]
+        for hold in (0.0, 1.0)
+    ]
+    late = [how for how in tries[0] if how.late]
+    assert late
+    assert not any(how.finished for how in late)
+    assert all(how.finished and not how.late for how in tries[1])
 
 
 def test_a_time_starts_at_the_word_that_was_needed_and_not_at_the_end() -> None:
