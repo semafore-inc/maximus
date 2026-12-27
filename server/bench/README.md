@@ -212,6 +212,9 @@ To compare two servers, keep the tries of the first one. The second one then mee
 .venv/bin/python -m bench.moments --against before.json
 ```
 
+A step that goes out sooner also runs more often before the person takes it back ("the downloads … sorry, the documents").
+The comparison counts those as well. How often that happens for real depends on how people pause, and that is made up here.
+
 **What it cannot say.** The times of the recogniser and of a hosted model were measured, and those of the programs are
 assumed; [`conditions.py`](moments/conditions.py) says which is which. So it compares servers and conditions, and is no
 promise for a real computer. A real model is also wrong at times, and a real screen turns steps down because their place has

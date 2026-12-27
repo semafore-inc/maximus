@@ -79,6 +79,7 @@ class Found:
     stop: Moment
     after_stop: int
     unwanted: int
+    early: int
     late: int
     steps: int
     questions: int
@@ -101,6 +102,7 @@ def moments(tries: Sequence[Try]) -> Found:
         stop=moment(t.stop_ms for t in stopped if t.said_stop),
         after_stop=sum(t.after_stop for t in stopped),
         unwanted=sum(t.unwanted for t in tries),
+        early=sum(t.early for t in tries),
         late=sum(t.late for t in tries),
         steps=sum(t.right for t in whole),
         questions=sum(t.questions for t in whole),
@@ -116,6 +118,14 @@ _TIMES = {
     "react": "Screen to next step",
     "total": "End of speech to finished",
     "stop": "“Stop” to stopped",
+}
+#: What a faster server may pay with: a step that runs sooner more often runs before it is taken back.
+_COUNTS = {
+    "questions": "Questions",
+    "unwanted": "Unwanted steps",
+    "early": "Done, then taken back",
+    "late": "Done though taken back",
+    "finished": "Finished as asked",
 }
 
 
@@ -180,13 +190,11 @@ def _span(low: float | None, high: float | None) -> str:
 
 def compared(before: Mapping[str, Sequence[Try]], after: Mapping[str, Sequence[Try]]) -> str:
     """Two servers under the same conditions, with the same draws."""
-    lines = ["| before → after | " + " | ".join(_TIMES.values()) + " | Questions | Unwanted | Finished |"]
-    lines.append("|---|" + "---:|" * (len(_TIMES) + 3))
+    lines = ["| before → after | " + " | ".join(_TIMES.values()) + " | " + " | ".join(_COUNTS.values()) + " |"]
+    lines.append("|---|" + "---:|" * (len(_TIMES) + len(_COUNTS)))
     for name in [name for name in after if name in before]:
         old, new = moments(before[name]), moments(after[name])
         times = [f"{_cell(getattr(old, key))} → {_cell(getattr(new, key))}" for key in _TIMES]
-        counts = [
-            f"{getattr(old, key)} → {getattr(new, key)}" for key in ("questions", "unwanted", "finished")
-        ]
+        counts = [f"{getattr(old, key)} → {getattr(new, key)}" for key in _COUNTS]
         lines.append(f"| {name} | " + " | ".join([*times, *counts]) + " |")
     return "\n".join(lines)

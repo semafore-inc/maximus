@@ -13,7 +13,7 @@ from bench.moments.__main__ import STOPS, main
 from bench.moments.conditions import CONDITIONS, Conditions, Draws, Spread
 from bench.moments.play import Try, play
 from bench.moments.requests import REQUESTS, STOPPED, Request
-from bench.moments.results import Moment, moment, moments, table
+from bench.moments.results import Moment, compared, moment, moments, table
 from bench.moments.speech import hear, sounds
 from maximus_server.lines import parse_line
 from maximus_server.testing.virtual import run_virtual
@@ -176,6 +176,15 @@ def test_the_table_counts_what_went_wrong() -> None:
     assert (found.tries, found.finished, found.unwanted) == (3, 1, 2)
     assert found.first.never == 1
     assert "1 of 3" in table({"usual": tries})
+
+
+def test_a_comparison_shows_what_speed_was_paid_with() -> None:
+    """A step that goes out sooner more often runs before the person takes it back. That must not stay hidden."""
+    before, after = [_try(), _try(seed=1)], [_try(early=1), _try(seed=1, late=1)]
+    head, _, row = compared({"usual": before}, {"usual": after}).splitlines()
+    shown = dict(zip(head.split(" | "), row.split(" | "), strict=True))
+    assert shown["Done, then taken back"] == "0 → 1"
+    assert shown["Done though taken back"] == "0 → 1"
 
 
 def test_one_command_prints_and_keeps_the_results(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
