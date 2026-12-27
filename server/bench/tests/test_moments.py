@@ -17,7 +17,7 @@ from bench.moments.conditions import CONDITIONS, Conditions, Draws, Spread
 from bench.moments.knows import Knows
 from bench.moments.play import Try, play
 from bench.moments.requests import REQUESTS, STOPPED, Request
-from bench.moments.results import Moment, compared, moment, moments, sooner, table
+from bench.moments.results import Moment, compared, moment, moments, sooner, table, waited
 from bench.moments.speech import hear, sounds
 from maximus_server import messages as m
 from maximus_server.conversation import Conversation
@@ -415,13 +415,41 @@ def test_a_step_does_not_wait_for_the_reading_of_one_that_was_dropped() -> None:
     assert run_virtual(scene()) == [1.55]
 
 
+def test_a_try_keeps_what_the_server_itself_measured() -> None:
+    """The same numbers as a real session logs, so that both can be read side by side."""
+    how = run_virtual(play(_one("two steps"), _exact(CONDITIONS["usual"]), seed=0))
+    [request] = how.waited
+    assert (request["ended"], request["steps"]) == ("done", 2)
+    sent, done = request["first_sent"][0], request["first_done"][0]
+    assert 0 < sent < done
+    [[later, causes]] = request["later"]
+    assert sum(causes.values()) == pytest.approx(later, abs=0.5)
+    # The model of the usual conditions takes 0.93 s. A question that was under way before counts as well.
+    assert causes["model"] >= 930
+    # The simulated computer stops its clock only when the step is done there, which is later still.
+    assert later < how.react_ms[0]
+
+
+def test_the_waits_are_printed_with_what_they_went_into() -> None:
+    tries = [run_virtual(play(_one("two steps"), CONDITIONS["usual"], seed)) for seed in range(3)]
+    text = waited({"usual": [*tries, _try(request="stopped", waited=({"steps": 9},))]})
+    head, _, row = text.splitlines()[:3]
+    assert _cells(head, row)["Picture to next step sent"].count("/") == 1
+    assert "| usual, picture to next step sent | 3 |" in text
+    assert "model" in text.split("Where the time went")[1].splitlines()[0]
+    assert waited({"usual": [_try()]}).count("–") >= 4  # tries from an older file have no such numbers
+
+
 def test_one_command_prints_and_keeps_the_results(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     out = tmp_path / "before.json"
     main(["--only", "usual", "--tries", "2", "--out", str(out)])
     first = capsys.readouterr().out
     assert "usual" in first
     assert "p95" in first
+    assert "Where the time went" in first
     kept = json.loads(out.read_text())
     assert len(kept["tries"]) == 2 * (len(REQUESTS) + STOPS)
     main(["--only", "usual", "--tries", "2", "--against", str(out)])
-    assert "before" in capsys.readouterr().out
+    again = capsys.readouterr().out
+    assert "before" in again
+    assert first in again  # what was kept in the file is all of the first run

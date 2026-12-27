@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from functools import partial
+from typing import Any
 
 from maximus_server import messages as m
 from maximus_server.checker import Checker
@@ -49,6 +50,9 @@ class Try:
     checks: int
     dropped: int  #: Questions that were taken back before they were answered.
     empty: int  #: Answers that led to nothing.
+    #: What the server itself measured for each request of the try, as a real session logs it: the numbers
+    #: of :class:`~maximus_server.waits.Waited`. Its clock starts when a word has arrived there.
+    waited: tuple[Mapping[str, Any], ...] = ()
 
     @property
     def finished(self) -> bool:
@@ -95,7 +99,9 @@ async def play(request: Request, conditions: Conditions, seed: int, name: str = 
     await asyncio.sleep(0)
     if runtime.failures:
         raise runtime.failures[0]
-    return _judge(name, seed, computer, model, spoken, ended, said_stop)
+    session.waits()  # closes a request that is still open
+    how = _judge(name, seed, computer, model, spoken, ended, said_stop)
+    return replace(how, waited=tuple(one.numbers() for one in session.waited))
 
 
 async def _until(computer: Computer, fits: Callable[[], bool]) -> None:
