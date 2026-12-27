@@ -222,6 +222,11 @@ import MaximusKit
         }
     }
 
+    /// That nobody answered one call for long says nothing about a call that is made anew. What a server said itself still counts.
+    private func forgetHold() {
+        if case .held = pause?.why { pause = nil }
+    }
+
     /// Whether to go on by itself. All waits in a row count as one, whatever they were for.
     private func isPatient(_ why: ServerWait) -> Bool {
         guard hasLimit, let ms = why.patienceMs else { return true }
@@ -311,6 +316,7 @@ import MaximusKit
     /// The core told its facts to this connection, and does not say them again.
     public func rest() {
         isWanted = false
+        forgetHold()
         keepFacts(from: arrivedBefore)
         end()
     }
@@ -388,6 +394,7 @@ import MaximusKit
 
     private func lost(_ why: String) {
         stopCounting()
+        forgetHold()
         let wasUp = limits != nil
         let lasted = wasUp && clock.nowMs >= openedAt + Self.shortLifeMs
         end()
@@ -403,6 +410,7 @@ import MaximusKit
     }
 
     private func refused(_ why: String) {
+        forgetHold()
         let wasUp = limits != nil
         end()
         isWanted = false

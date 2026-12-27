@@ -60,10 +60,13 @@ class Conditions:
     cold: float = 0.0  #: How much longer the first answer of a session takes. Assumed.
     link: Spread = Spread(0.001, 0.003)  #: One way between the device and the server.
     travel: float = 0.09  #: The app moves its pointer for so long before a click.
-    #: Reading the control and the click itself. Measured with the travel over the same morning.
+    #: Reading the control before a step. Measured with the travel over the same morning.
     act: Spread = Spread(0.03, 0.4)
-    #: The app holds a click on a button, or a text, for so long while the person still speaks.
+    #: The app holds a step for so long after it came, if the sentence may still go on. What only moves
+    #: around runs at once if its part of the sentence is clear.
     hold: float = 0.4
+    #: The app holds a step for older words for so long after a new voice began. 0: it does not.
+    voice_hold: float = 0.0
     effect: Spread = Spread(0.15, 0.6)  #: Until a program shows what a step did. Assumed.
     settle: Spread | None = None  #: How much longer it then shows only half of it, if it does. Assumed.
     clock: float | None = None  #: How often something else moves on the screen. Assumed.
