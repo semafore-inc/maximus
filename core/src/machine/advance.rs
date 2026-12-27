@@ -10,7 +10,7 @@ use super::{
     CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_SENT, MAX_TURNED_BACK, MAX_UNCERTAIN, MOST_TURNED_BACK,
     PERFORM_LIMIT_MS,
 };
-use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState, TurnedBack};
+use super::{LONGEST_HOLD_MS, PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState, TurnedBack};
 use crate::action::{Action, Kind};
 use crate::approval::{self, Approval};
 use crate::controls;
@@ -26,6 +26,7 @@ impl Core {
         }
         self.expire();
         self.follow_the_person();
+        self.hold_for_a_voice();
         self.check_first();
     }
 
@@ -119,13 +120,42 @@ impl Core {
     fn check_first(&mut self) {
         let Some(item) = self.queue.front() else { return };
         let Stage::Waiting { until, for_silence } = item.stage else { return };
-        let not_yet = until > self.now || (for_silence && self.asks.is_speaking()) || self.last_input.is_some();
+        let not_yet = until > self.now
+            || (for_silence && self.asks.is_speaking())
+            || self.held_by_voice().is_some()
+            || self.last_input.is_some();
         if not_yet || self.running.is_some() {
             return;
         }
         self.checks = self.checks.saturating_add(1);
         self.out.push(effect::check_target(&item.action, self.checks));
         self.set_stage(Stage::Checking { until: self.now.saturating_add(CHECK_LIMIT_MS), void: false });
+    }
+
+    /// Notes since when nothing but a new voice holds the first step.
+    fn hold_for_a_voice(&mut self) {
+        if self.running.is_some() || self.last_input.is_some() || self.held_by_voice().is_none() {
+            return;
+        }
+        let Some(item) = self.queue.front_mut() else { return };
+        match &mut item.stage {
+            Stage::Waiting { until, .. } if *until > self.now => return,
+            // The app may have looked before they spoke, and take a long time to answer.
+            Stage::Checking { void, .. } => *void = true,
+            _ => {}
+        }
+        item.voice_since.get_or_insert(self.now);
+    }
+
+    /// Until when the first step waits, because the person spoke up after it was asked for, and the server may not have
+    /// heard yet what they want. If they were asked about it, their words may be the answer, which has rules of its own.
+    pub(super) fn held_by_voice(&self) -> Option<u64> {
+        let item = self.queue.front().filter(|item| item.asked.is_none())?;
+        let (words, until) = self.asks.voice_after(item.action.ask)?;
+        // A step for those words shows that the server has heard them, and still wants this one before.
+        let is_known = self.queue.iter().any(|later| later.action.ask >= Some(words));
+        let longest = item.voice_since.map_or(u64::MAX, |since| since.saturating_add(LONGEST_HOLD_MS));
+        Some(until.min(longest)).filter(|until| *until > self.now && !is_known)
     }
 
     pub(super) fn set_stage(&mut self, stage: Stage) {
@@ -136,6 +166,9 @@ impl Core {
 
     /// Applies the safety rules to the first action, now that its real control is known.
     pub(super) fn decide(&mut self, seen: Observed) {
+        if self.held_by_voice().is_some() {
+            return self.set_stage(READY); // its control is read again after that
+        }
         let Some(item) = self.queue.front_mut() else { return };
         if seen.has_bad_element() {
             return self.finish_first(Ending::Refused, "bad_element");

@@ -34,6 +34,16 @@ below. The [live view](#the-live-view) is the one other reason, and only the per
 asked about or run only while its own `ask` is unsettled. When that is settled, in any way, the step ends at once: its
 approval goes away, and the core interrupts it with `release_all` if it is under way.
 
+**A new voice holds an older step.** Somebody who speaks up while a step waits may want something else, and the server hears
+the words later than the device. So a step whose `ask` is older than what the person began to say is not checked, asked about
+or run for 1.5 seconds from the first sound. A higher `rev` in that time takes it back as always. The step goes on at
+once if the server says `ignored` for all the newer words, or sends a step for the newest of them. `working` alone does not
+end the wait, because the server also says that while it thinks. Each new sound starts that time again, but new voices hold
+one step for 4 seconds at most in all, whatever still sounds. Otherwise nothing would run beside a television. That time
+begins when nothing else keeps the step waiting, and it goes on when the step is read again. Only input of the person
+starts it anew. What the app read before the voice began does not count after the wait. Drawings do not wait, and neither
+does a step that the person was already asked about, because the words may be their yes.
+
 Every `maximus.task` and `maximus.action` repeats the newest `ask` it belongs to, even if the person is still speaking.
 If that `ask` is settled, missing or was never sent, the message cannot start, allow or prolong anything, and such an
 action ends as `stale`. It can only take permission away, see `done` below. A message changes nothing at all if the core

@@ -105,7 +105,7 @@
    }
   },
   {
-   "at": 2400,
+   "at": 3500,
    "in": {
     "event": "action",
     "message": {
@@ -134,7 +134,7 @@
    ]
   },
   {
-   "at": 2410,
+   "at": 3510,
    "in": {
     "event": "target_checked",
     "id": "a2",
@@ -162,7 +162,7 @@
    ]
   },
   {
-   "at": 2500,
+   "at": 3600,
    "in": {
     "event": "task",
     "message": {
@@ -177,7 +177,7 @@
    }
   },
   {
-   "at": 2600,
+   "at": 3700,
    "in": {
     "event": "action",
     "message": {
@@ -206,7 +206,7 @@
    ]
   },
   {
-   "at": 2610,
+   "at": 3710,
    "in": {
     "event": "target_checked",
     "id": "a3",

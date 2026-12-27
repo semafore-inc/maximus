@@ -99,6 +99,11 @@ enum Stage {
 
 const READY: Stage = Stage::Waiting { until: 0, for_silence: false };
 
+/// How long new voices can hold one step in all. A television or other people begin to speak again and again, and then it
+/// would never run. A correction that begins up to 2.5 s after the first sound still has the 1.5 s that its words need to
+/// reach the server, also in noise. In a room that is never quiet, every step can wait this long, so it is no longer.
+const LONGEST_HOLD_MS: u64 = 4_000;
+
 #[derive(Clone, Debug)]
 struct Item {
     action: Action,
@@ -114,6 +119,8 @@ struct Item {
     texts: Vec<String>,
     /// It waits for news from the server, and goes on as soon as that comes.
     held: bool,
+    /// Since when it waits only because of a new voice. It keeps that when it is read again.
+    voice_since: Option<u64>,
     /// The step before it did not run because the spot had changed, and it means the same one. The model saw it again.
     insists: Option<TurnedBack>,
 }

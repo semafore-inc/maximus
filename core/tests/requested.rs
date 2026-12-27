@@ -294,6 +294,7 @@ fn a_message_asks_after_words_that_broke_off() {
     ] {
         let mut app = wanted("send mom hi");
         speak(&mut app, end.clone());
+        app.now += common::VOICE_HOLD_MS;
         let step = merged(merged(requested(), &press), &json!({"ask":1}));
         app.act("a", step.clone());
         let effects = app.seen("a", "", field());
@@ -311,6 +312,7 @@ fn a_message_asks_after_words_that_broke_off() {
     app.send(json!({"event":"speech","state":"started"}));
     assert_eq!(outcome(&app.seen("a", "", field())), "other");
     app.send(json!({"event":"speech","state":"ended","cut":true}));
+    app.at(app.now + common::VOICE_HOLD_MS, json!({"event":"tick"}));
     assert_eq!(outcome(&app.seen("a", "", field())), "ask");
     // What the person asks for afterwards is a request of its own.
     let mut app = wanted("send mom hi");
