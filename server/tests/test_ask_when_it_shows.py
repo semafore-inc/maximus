@@ -11,7 +11,7 @@ from test_live_view import looks
 
 from maximus_server.work import DECIDE
 
-BAR, PIE = 'click 500 300 button "Bar"', 'click 500 400 button "Pie"'
+BAR, PIE = 'click 500 300 tab "Bar"', 'click 500 400 tab "Pie"'
 CLOCK, CLOSE = (960, 0, 30, 10), (450, 250, 100, 100)
 
 
