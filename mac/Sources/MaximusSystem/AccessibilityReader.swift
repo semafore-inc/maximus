@@ -197,6 +197,7 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
             around = Self.around(control, isHidden)
         }
         reading.around = around
+        if isFocus, ItemWords.fields.contains(control.role) { reading.field = (try? element.frame()) ?? nil }
         reading.skippedWindow = use == .ifLikely && !isRead
         return reading
     }

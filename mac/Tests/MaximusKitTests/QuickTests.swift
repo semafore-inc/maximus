@@ -11,11 +11,18 @@ import Testing
     private let clock: ManualClock
     private let until: UInt64
     private(set) var reads = 0
+    var field: CGRect?
     init(below: PracticeComputer, clock: ManualClock, for ms: UInt64) { (self.below, self.clock, until) = (below, clock, clock.nowMs + ms) }
 
     func read(_ check: TargetCheck, reply: @escaping @MainActor (ControlReading) -> Void) {
         reads += 1
-        guard clock.nowMs < until else { return below.read(check, reply: reply) }
+        guard clock.nowMs < until else {
+            return below.read(check) { [field] reading in
+                var reading = reading
+                reading.field = field
+                reply(reading)
+            }
+        }
         reply(ControlReading(at: Place(found: true, label: "Bar", role: "AXGroup", app: "Maximus", own: true)))
     }
 }
@@ -55,6 +62,20 @@ import Testing
             clock.advance(by: 0)
         }
         #expect(computer.performed.count == 1)
+    }
+
+    /// Before a step on a point, the bar left that point already. The core hears nothing of the place.
+    @Test func theBarHearsWhereMaximusTypes() {
+        let (session, _, bar) = session()
+        var fields: [CGRect] = []
+        session.onField = { fields.append($0) }
+        bar.field = CGRect(x: 10, y: 20, width: 300, height: 24)
+        ask(session)
+        clock.advance(by: 0)
+        #expect(bar.reads == 1 && fields.isEmpty)
+        server.act("b", ["kind": "key", "keys": ["tab"]])
+        clock.advance(by: 0)
+        #expect(bar.reads == 2 && fields == [CGRect(x: 10, y: 20, width: 300, height: 24)])
     }
 
     @Test func aBarThatMovedAwayAtOnceCostsNothing() {
