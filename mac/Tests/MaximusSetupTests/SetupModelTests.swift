@@ -19,7 +19,7 @@ import Testing
         for state in [PermissionState.allowed, .notYet, .refused] {
             host.fakes.states = Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, state) })
             let model = model()
-            model.go(to: .welcome)
+            model.go(to: .connect)
             for step in SetupStep.allCases.dropFirst() {
                 model.goOn()
                 #expect(model.step == step)
@@ -31,13 +31,18 @@ import Testing
         }
     }
 
+    @Test func setupHasFourSteps() {
+        #expect(SetupStep.allCases == [.connect, .screen, .accessibility, .microphone])
+        #expect(SetupStep.allCases.map(\.name) == ["Connect", "Screen", "Control", "Voice"])
+    }
+
     @Test func itOpensWhereItWasLeft() {
         let first = model()
-        first.go(to: .stop)
-        #expect(model().step == .stop)
-        first.go(to: .firstTask)
+        first.go(to: .accessibility)
+        #expect(model().step == .accessibility)
+        first.go(to: .microphone)
         first.goOn()
-        #expect(model().step == .welcome, "after the end, it begins at the front again")
+        #expect(model().step == .connect, "after the end, it begins at the front again")
     }
 
     @Test func backStopsAtTheFirstPage() {
@@ -45,31 +50,47 @@ import Testing
         model.go(to: .screen)
         model.goBack()
         model.goBack()
-        #expect(model.step == .welcome)
+        #expect(model.step == .connect)
     }
 
     // MARK: When it looks
 
     @Test func aNewInstallationGetsTheLiveViewOnlyAfterThePageAndTheEnd() {
+        host.fakes.states[.screen] = .allowed
         let model = model()
         #expect(model.looksAlways && !host.settings.isLive)
-        model.go(to: .view)
-        #expect(!host.settings.askedLiveScreen, "seeing the page is no answer")
+        model.go(to: .screen)
+        #expect(model.showsViewChoice && !host.settings.askedLiveScreen, "seeing the page is no answer")
         model.goOn()
-        #expect(model.step == .firstTask && host.settings.askedLiveScreen && !host.settings.isLive)
+        #expect(model.step == .accessibility && host.settings.askedLiveScreen && !host.settings.isLive)
+        model.goOn()
         model.goOn()
         #expect(host.settings.isLive)
         #expect(!self.model().hasQuestion)
     }
 
     @Test func whoeverSkipsThePageDoesNotGetIt() {
+        host.fakes.states[.screen] = .allowed
         let model = model()
-        model.go(to: .view)
-        model.go(to: .firstTask)
+        model.go(to: .screen)
+        model.go(to: .microphone)
         model.goOn()
         #expect(host.settings.finishedSetup && !host.settings.isLive)
         let next = self.model()
         #expect(next.hasQuestion && !next.looksAlways, "it is asked for the next time")
+    }
+
+    /// The choice is not on the page then, so going on is no answer to it.
+    @Test(arguments: [PermissionState.notYet, .refused]) func withoutThePermissionNothingAboutTheViewIsSaved(_ state: PermissionState) {
+        host.fakes.states[.screen] = state
+        let model = model()
+        model.go(to: .screen)
+        #expect(!model.showsViewChoice)
+        model.goOn()
+        model.goOn()
+        model.goOn()
+        #expect(host.settings.finishedSetup && !host.settings.askedLiveScreen && !host.settings.isLive)
+        #expect(self.model().hasQuestion)
     }
 
     @Test(arguments: [true, false]) func somebodyWhoUsesMaximusIsAskedOnce(_ isYes: Bool) {
@@ -79,7 +100,7 @@ import Testing
         model.onFinish = { finished += 1 }
         #expect(model.hasQuestion && !model.looksAlways && !model.isUnfinished)
         model.askAboutView()
-        #expect(model.step == .view && model.isQuestion && !host.settings.isLive)
+        #expect(model.isQuestion && !host.settings.isLive)
         #expect(!self.model().isUnfinished, "setup itself does not begin again")
         model.looksAlways = isYes
         model.goOn()
@@ -102,8 +123,9 @@ import Testing
     /// Settings can be open next to it. What the person said last counts.
     @Test(arguments: [true, false]) func aChoiceMadeInSettingsMeanwhileIsKept(_ isLive: Bool) {
         host.settings.finishedSetup = isLive
+        host.fakes.states[.screen] = .allowed
         let model = model()
-        if isLive { model.askAboutView() } else { model.go(to: .view) }
+        if isLive { model.askAboutView() } else { model.go(to: .screen) }
         #expect(model.looksAlways == !isLive)
         host.change { ($0.liveScreen, $0.askedLiveScreen) = (isLive, true) }
         model.look()
@@ -113,8 +135,9 @@ import Testing
     }
 
     @Test func aChoiceMadeInSettingsJustBeforeContinueIsKept() {
+        host.fakes.states[.screen] = .allowed
         let model = model()
-        model.go(to: .view)
+        model.go(to: .screen)
         model.looksAlways = true
         host.change { ($0.liveScreen, $0.askedLiveScreen) = (false, true) }
         model.goOn()
@@ -122,8 +145,9 @@ import Testing
     }
 
     @Test func aTickAfterTheChoiceInSettingsCounts() {
+        host.fakes.states[.screen] = .allowed
         let model = model()
-        model.go(to: .view)
+        model.go(to: .screen)
         host.change { ($0.liveScreen, $0.askedLiveScreen) = (false, true) }
         model.look()
         model.looksAlways = true
@@ -255,15 +279,6 @@ import Testing
         #expect(model.apps.map(\.isHidden) == [true, false])
     }
 
-    @Test func aTickCountsAtOnce() {
-        let model = model(apps: PretendApps(installed: ["com.bitwarden.desktop", "com.apple.MobileSMS"]))
-        model.go(to: .hiddenApps)
-        model.hide("com.apple.MobileSMS", true)
-        #expect(host.settings.hiddenApps == ["com.bitwarden.desktop", "com.apple.MobileSMS"])
-        model.hide("com.bitwarden.desktop", false)
-        #expect(host.settings.hiddenApps == ["com.apple.MobileSMS"])
-    }
-
     /// Settings can change the same list while setup is open, or between two times.
     @Test func whatWasHiddenInSettingsStaysHidden() {
         host.settings.finishedSetup = true
@@ -271,7 +286,7 @@ import Testing
         host.settings.hiddenApps = ["com.apple.MobileSMS", "com.example.bank"]
         for step in SetupStep.allCases { model.go(to: step) }
         #expect(host.settings.hiddenApps == ["com.apple.MobileSMS", "com.example.bank"])
-        model.go(to: .hiddenApps)
+        model.go(to: .screen)
         #expect(model.apps.filter(\.isHidden).map(\.id) == ["com.apple.MobileSMS", "com.example.bank"])
     }
 
@@ -279,29 +294,26 @@ import Testing
         host.settings.finishedSetup = true
         let model = model(apps: PretendApps(installed: ["com.bitwarden.desktop"]))
         #expect(host.settings.hiddenApps.isEmpty)
-        model.go(to: .hiddenApps)
-        #expect(host.settings.hiddenApps == ["com.bitwarden.desktop"] && model.apps.map(\.isHidden) == [true], "here it is seen")
+        model.go(to: .screen)
+        #expect(host.settings.hiddenApps.isEmpty && model.hiddenNames.isEmpty, "the list is in Settings now")
     }
 
     @Test func whatThePersonDecidedStays() {
-        host.settings.hiddenApps = ["com.example.bank"]
-        let installed = PretendApps(installed: ["com.bitwarden.desktop"], names: ["com.example.bank": "Bank"])
-        let first = model(apps: installed)
-        #expect(first.apps.map(\.name).contains("Bank"))
-        first.hide("com.bitwarden.desktop", false)
-        first.go(to: .hiddenApps)
-        first.goOn()
-        #expect(host.settings.hiddenApps == ["com.example.bank"])
-        #expect(model(apps: installed).apps.first { $0.id == "com.bitwarden.desktop" }?.isHidden == false, "not ticked again")
+        let installed = PretendApps(installed: ["com.bitwarden.desktop"])
+        _ = model(apps: installed)
+        // In Settings.
+        host.settings.hiddenApps = []
+        let next = model(apps: installed)
+        next.go(to: .screen)
+        #expect(host.settings.hiddenApps.isEmpty && next.hiddenNames.isEmpty, "not hidden again")
     }
 
-    @Test func anotherAppCanBeAdded() {
-        let model = model()
-        model.add(FoundApp(id: "com.example.diary", name: "Diary"))
-        model.add(FoundApp(id: "com.example.diary", name: "Diary"))
-        model.go(to: .hiddenApps)
-        model.goOn()
-        #expect(host.settings.hiddenApps == ["com.example.diary"])
+    /// The list itself is in Settings. The page only says what is hidden already.
+    @Test func thePageAboutTheScreenNamesWhatIsHidden() {
+        host.settings.hiddenApps = ["com.example.bank"]
+        let model = model(apps: PretendApps(installed: ["com.bitwarden.desktop", "com.apple.MobileSMS"], names: ["com.example.bank": "Bank", "com.bitwarden.desktop": "Bitwarden"]))
+        model.go(to: .screen)
+        #expect(model.hiddenNames == ["Bitwarden", "Bank"])
     }
 
     @Test func everySuggestionIsNamedOnce() {
@@ -313,23 +325,41 @@ import Testing
 
     @Test func aServerWithAProblemKeepsThePageOpen() {
         let model = model()
-        model.go(to: .server)
+        model.go(to: .connect)
         model.choice = .mine
         model.address = "ws://not-safe.example"
         host.problem = "Without encryption, others could listen."
         model.goOn()
-        #expect(model.step == .server && model.serverProblem == host.problem)
+        #expect(model.step == .connect && model.serverProblem == host.problem)
         host.problem = nil
         model.address = " maximus.example.com "
         model.token = "secret"
         model.goOn()
-        #expect(model.step == .hiddenApps && host.saved?.address == "maximus.example.com" && host.saved?.token == "secret")
+        #expect(model.step == .screen && host.saved?.address == "maximus.example.com" && host.saved?.token == "secret")
         #expect(model.token.isEmpty, "it is not kept here")
+    }
+
+    /// The committed configuration has no hosted address. A sign-in could not work then.
+    @Test func withoutAHostedAddressOnlySelfHostingIsOffered() {
+        #expect(model().serverChoices == [.mac, .mine, .later])
+        host.settings.destination = .semafore
+        #expect(model().choice == .later, "a saved choice that this copy cannot keep counts as none")
+        host.account = .pretend()
+        #expect(model().serverChoices == [.semafore, .mac, .mine, .later])
+    }
+
+    /// Nothing is sent before the person chose a server and pressed Continue.
+    @Test func noServerIsChosenForThePerson() {
+        host.account = .pretend()
+        let model = model()
+        #expect(model.choice == .later)
+        for _ in SetupStep.allCases { model.goOn() }
+        #expect(host.settings.destination == .notChosen && host.settings.finishedSetup)
     }
 
     @Test func aServerChosenInSettingsStays() {
         let model = model()
-        model.go(to: .server)
+        model.go(to: .connect)
         host.settings.destination = .thisMac
         model.goOn()
         #expect(host.settings.destination == .thisMac, "changed while this page was open")
@@ -339,10 +369,10 @@ import Testing
 
     /// Half an address is often one too, and the token would go there.
     @Test func onlyContinueUsesAServer() {
-        let ways: [(SetupModel) -> Void] = [{ $0.go(to: .firstTask) }, { $0.goBack() }, { $0.closed() }, { $0.reopen() }]
+        let ways: [(SetupModel) -> Void] = [{ $0.go(to: .microphone) }, { $0.goBack() }, { $0.closed() }, { $0.reopen() }]
         for way in ways {
             let model = model()
-            model.go(to: .server)
+            model.go(to: .connect)
             model.choice = .mine
             model.address = "other.exam"
             model.token = "secret"
@@ -353,17 +383,17 @@ import Testing
 
     @Test func whatWasTypedIsStillThereWhileSetupIsOpen() {
         let model = model()
-        model.go(to: .server)
+        model.go(to: .connect)
         #expect(!model.hasServerEdits)
         model.choice = .mine
         model.address = "maximus.example.com"
-        model.go(to: .firstTask)
+        model.go(to: .microphone)
         #expect(model.hasServerEdits, "the last page says that it does not count yet")
-        model.go(to: .server)
+        model.go(to: .connect)
         #expect(model.choice == .mine && model.address == "maximus.example.com")
         model.goOn()
         #expect(!model.hasServerEdits && host.settings.destination == .server(address: "maximus.example.com"))
-        model.go(to: .server)
+        model.go(to: .connect)
         model.token = "secret"
         model.closed()
         #expect(model.token.isEmpty && !model.hasServerEdits)
@@ -371,7 +401,7 @@ import Testing
 
     @Test func aServerChosenInSettingsShowsAtOnce() {
         let model = model()
-        model.go(to: .server)
+        model.go(to: .connect)
         host.settings.destination = .thisMac
         model.look()
         #expect(model.choice == .mac && !model.hasServerEdits)
@@ -383,17 +413,17 @@ import Testing
 
     @Test func decidingLaterIsAnAnswer() {
         let model = model()
-        model.go(to: .server)
+        model.go(to: .connect)
         #expect(model.choice == .later)
         model.goOn()
-        #expect(model.step == .hiddenApps && host.settings.destination == .notChosen)
+        #expect(model.step == .screen && host.settings.destination == .notChosen)
     }
 
     @Test func theSavedServerIsShownAndLeftAlone() {
         host.settings.destination = .server(address: "maximus.example.com")
         let model = model()
         #expect(model.choice == .mine && model.address == "maximus.example.com")
-        model.go(to: .server)
+        model.go(to: .connect)
         model.goOn()
         #expect(host.saved == nil, "nothing changed, so nothing is saved or connected again")
         model.goBack()
@@ -404,24 +434,38 @@ import Testing
 
     @Test func anEmptyAddressIsAsked() {
         let model = model()
-        model.go(to: .server)
+        model.go(to: .connect)
         model.choice = .mine
         model.goOn()
-        #expect(model.step == .server && model.serverProblem != nil)
+        #expect(model.step == .connect && model.serverProblem != nil)
+    }
+
+    // MARK: Stopping and the first step
+
+    @Test func stoppingIsNamedBeforeAnythingIsShown() {
+        #expect(StopWords.points.map(\.title) == ["Press Stop in the bar", "Press Escape twice, quickly", "Just use your mouse or keyboard"])
+        host.fakes.states[.accessibility] = .allowed
+        let model = model()
+        model.go(to: .accessibility)
+        #expect(!model.hasShownClick, "nothing is shown without a press")
+        model.showClick()
+        #expect(model.hasShownClick)
+        model.go(to: .accessibility)
+        #expect(!model.hasShownClick, "the next time it begins again")
     }
 
     // MARK: Updates
 
     @Test func lookingForUpdatesCanBeTurnedOffAndOnAgain() {
         let model = model()
-        model.go(to: .data)
+        model.go(to: .connect)
         #expect(model.looksForUpdates == true)
         model.lookForUpdates(false)
         #expect(model.looksForUpdates == false && host.looksForUpdates == false)
         model.lookForUpdates(true)
         #expect(model.looksForUpdates == true && host.looksForUpdates == true)
         host.looksForUpdates = nil
-        model.go(to: .data)
+        model.go(to: .connect)
         #expect(model.looksForUpdates == nil)
     }
 
@@ -437,6 +481,34 @@ import Testing
 
     // MARK: What is remembered
 
+    /// Somebody who was in the middle of the longer setup that there was before.
+    @Test(arguments: [
+        ("welcome", SetupStep.connect), ("screen", .screen), ("accessibility", .accessibility), ("microphone", .connect), ("data", .connect),
+        ("stop", .connect), ("server", .connect), ("hiddenApps", .screen), ("view", .screen), ("firstTask", .microphone), ("connect", .connect),
+        ("something newer", .connect),
+    ]) func anOlderPageLeadsToAStepOfToday(_ saved: String, _ step: SetupStep) throws {
+        let name = "maximus-setup-test-\(saved.hashValue)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let old = #"{"step":"\#(saved)","asked":["screen"],"allowed":["screen","microphone"],"told":["microphone"],"offered":["com.apple.Passwords"]}"#
+        defaults.set(Data(old.utf8), forKey: "setup")
+        let progress = SavedProgress(defaults).load()
+        #expect(progress.step == step)
+        #expect(progress.asked == [.screen] && progress.allowed == [.screen, .microphone] && progress.told == [.microphone], "the rest is kept")
+        #expect(progress.offered == ["com.apple.Passwords"])
+        let model = SetupModel(host: host, store: SavedProgress(defaults), apps: PretendApps(installed: ["com.apple.Passwords"]), place: .installed)
+        #expect(model.step == step && model.isUnfinished && host.settings.hiddenApps.isEmpty)
+        #expect(model.advice(for: .screen) == .takenBack, "what was allowed before is still known")
+    }
+
+    @Test func progressWithoutAPageStaysWithoutOne() throws {
+        let name = "maximus-setup-test-closed"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(Data(#"{"asked":[],"allowed":["screen"],"told":[],"offered":[]}"#.utf8), forKey: "setup")
+        #expect(SavedProgress(defaults).load().step == nil && SavedProgress(defaults).load().allowed == [.screen])
+    }
+
     @Test func unreadableProgressStartsOver() throws {
         let name = "maximus-setup-test"
         let defaults = try #require(UserDefaults(suiteName: name))
@@ -446,7 +518,7 @@ import Testing
         defaults.set(Data("not json".utf8), forKey: "setup")
         #expect(saved.load() == SetupProgress())
         var progress = SetupProgress()
-        progress.step = .server
+        progress.step = .connect
         progress.asked = [.screen]
         saved.save(progress)
         #expect(saved.load() == progress)

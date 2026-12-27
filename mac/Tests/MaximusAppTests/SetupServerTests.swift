@@ -45,7 +45,7 @@ import Testing
             let updates = Updates(bundle: Bundle(for: MemorySettings.self), clock: clock, giveSignIns: {}) { .nothing }
             connection = SetupConnection(model: model, updates: updates, showSettings: {})
             setup = SetupModel(host: connection, store: MemoryProgress(), apps: NoApps(), place: .installed)
-            setup.go(to: .server)
+            setup.go(to: .connect)
         }
 
         private struct NoApps: AppFinding {
@@ -55,7 +55,7 @@ import Testing
 
         /// As a person does it: choose, type and press Continue.
         func enter(_ address: String, token: String = "") {
-            setup.go(to: .server)
+            setup.go(to: .connect)
             setup.choice = .mine
             setup.address = address
             setup.token = token
@@ -69,7 +69,7 @@ import Testing
         desk.setup.choice = .semafore
         #expect(desk.model.settings.destination == .notChosen, "only Continue counts")
         desk.setup.goOn()
-        #expect(desk.setup.step != .server, "nobody has to sign in to go on")
+        #expect(desk.setup.step != .connect, "nobody has to sign in to go on")
         #expect(desk.model.settings.destination == .semafore)
         #expect(desk.connection.connection != nil)
     }
@@ -78,7 +78,7 @@ import Testing
         let desk = Desk()
         #expect(!desk.setup.serverChoices.contains(.semafore))
         desk.model.choose(.semafore)
-        desk.setup.go(to: .server)
+        desk.setup.go(to: .connect)
         #expect(desk.setup.choice == .later && !desk.setup.hasServerEdits)
         // Looking again does not take back what the person chooses now.
         desk.setup.choice = .mac
@@ -93,7 +93,7 @@ import Testing
         let desk = Desk()
         #expect(!desk.setup.serverChoices.contains(.ownApp))
         desk.model.choose(.ownApp)
-        desk.setup.go(to: .server)
+        desk.setup.go(to: .connect)
         #expect(desk.setup.serverChoices.contains(.ownApp) && desk.setup.choice == .ownApp && !desk.setup.hasServerEdits)
         desk.setup.goOn()
         #expect(desk.model.settings.destination == .ownApp)
@@ -126,7 +126,7 @@ import Testing
     @Test func theServerAndItsTokenReachTheApp() throws {
         let desk = Desk()
         desk.enter(" maximus.example.com ", token: "made-up-token")
-        #expect(desk.setup.step == .hiddenApps && desk.setup.token.isEmpty)
+        #expect(desk.setup.step == .screen && desk.setup.token.isEmpty)
         #expect(desk.model.settings.destination == .server(address: "maximus.example.com"))
         #expect(desk.tokens.token(for: try ServerPlace("maximus.example.com")) == (try ServerToken("made-up-token")))
         #expect(desk.wishes.last?.server?.token != nil && desk.connection.connection != nil)
@@ -136,33 +136,33 @@ import Testing
         let desk = Desk()
         for address in ["ws://maximus.example.com", "http://192.168.1.5:8765", "ws://127.0.0.1.example.com"] {
             desk.enter(address, token: "made-up-token")
-            #expect(desk.setup.step == .server && desk.setup.serverProblem == ServerPlace.Problem.notEncrypted.words, "\(address)")
+            #expect(desk.setup.step == .connect && desk.setup.serverProblem == ServerPlace.Problem.notEncrypted.words, "\(address)")
             #expect(desk.model.settings.destination == .notChosen)
         }
         desk.enter("ws://127.0.0.1:8765")
-        #expect(desk.setup.step == .hiddenApps && desk.setup.serverProblem == nil)
+        #expect(desk.setup.step == .screen && desk.setup.serverProblem == nil)
         #expect(desk.model.server?.isThisComputer == true)
     }
 
     @Test func aTokenThatCannotBeSentIsSaidAndNothingChanges() {
         let desk = Desk()
         desk.enter("maximus.example.com", token: "two words")
-        #expect(desk.setup.step == .server && desk.setup.serverProblem == ServerToken.Unusable.spaces.words)
+        #expect(desk.setup.step == .connect && desk.setup.serverProblem == ServerToken.Unusable.spaces.words)
         #expect(desk.model.settings.destination == .notChosen)
     }
 
     @Test func aLockedKeychainIsSaid() {
         let desk = Desk(tokens: LockedTokens())
         desk.enter("maximus.example.com", token: "made-up-token")
-        #expect(desk.setup.step == .server && desk.setup.serverProblem != nil)
+        #expect(desk.setup.step == .connect && desk.setup.serverProblem != nil)
     }
 
     @Test func aTokenThatCannotBeReadIsSaidAndHoldsNobodyUp() {
         let desk = Desk(tokens: UnreadableTokens())
         desk.enter("maximus.example.com", token: "made-up-token")
-        #expect(desk.setup.step == .hiddenApps && desk.wishes.count == 2)
+        #expect(desk.setup.step == .screen && desk.wishes.count == 2)
         for _ in 0..<3 {
-            desk.setup.go(to: .server)
+            desk.setup.go(to: .connect)
             desk.setup.goOn()
         }
         #expect(desk.wishes.count == 2, "nothing is started again")
@@ -180,7 +180,7 @@ import Testing
                 desk.setup.choice = .mac
                 desk.setup.goOn()
             }
-            #expect(desk.setup.step == .hiddenApps && desk.model.serverProblem == nil)
+            #expect(desk.setup.step == .screen && desk.model.serverProblem == nil)
         }
     }
 
@@ -191,7 +191,7 @@ import Testing
         link.onEvent?(.link(.connected))
         for address in ["wss://maximus.example.com", "Maximus.example.com", "https://maximus.example.com/agent"] {
             desk.enter(address)
-            #expect(desk.setup.step == .hiddenApps && desk.wishes.count == 2, "\(address)")
+            #expect(desk.setup.step == .screen && desk.wishes.count == 2, "\(address)")
         }
         desk.enter("maximus.example.com", token: "made-up-token")
         #expect(desk.wishes.count == 3, "a new token needs a new connection")
@@ -203,7 +203,7 @@ import Testing
     @Test func closingSetupChangesNothing() {
         let desk = Desk()
         desk.enter("maximus.example.com")
-        desk.setup.go(to: .server)
+        desk.setup.go(to: .connect)
         desk.setup.address = "other.exam"
         desk.setup.token = "made-up-token"
         desk.setup.closed()
@@ -216,11 +216,11 @@ import Testing
         let desk = Desk()
         desk.enter("maximus.example.com")
         #expect(desk.wishes.last?.server?.place.words == "maximus.example.com")
-        desk.setup.go(to: .server)
+        desk.setup.go(to: .connect)
         desk.setup.choice = .mac
         desk.setup.goOn()
         #expect(desk.wishes.count == 3 && desk.wishes.last?.server?.place == .thisMac)
-        desk.setup.go(to: .server)
+        desk.setup.go(to: .connect)
         desk.setup.choice = .later
         desk.setup.goOn()
         #expect(desk.wishes.count == 4 && desk.wishes[3].server == nil && desk.connection.connection == nil)
