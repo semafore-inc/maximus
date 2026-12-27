@@ -5,7 +5,7 @@ import Testing
 @testable import MaximusSystem
 
 /// A made-up control. No test here asks another app anything.
-final class FakeNode: AccessibleNode {
+final class FakeNode: AskableNode {
     var values: [String: Any]
     /// Attributes for which the app does not answer.
     var silent: Set<String> = []
@@ -23,12 +23,39 @@ final class FakeNode: AccessibleNode {
         return values[name]
     }
 
+    /// Answers many questions at once as a real app does, and those answers stay what they were.
+    var answersAtOnce = false
+    /// What happens when it is asked, before it answers.
+    var onAsked: () -> Void = {}
+    func asked(_ names: [String]) -> any AccessibleNode {
+        onAsked()
+        guard answersAtOnce else { return self }
+        let known = names.map { name in (name, Result { try read(name) }.mapError { _ in NoAnswer() }) }
+        return KnownNode(node: self, known: Dictionary(uniqueKeysWithValues: known))
+    }
+
     /// What can be done with it, besides what its role says.
     var can: [String] = []
     func actions() throws -> [String] {
         if silent.contains("actions") { throw NoAnswer() }
         return can
     }
+
+    /// Every character of its text is 8 points wide and stands in one line, unless this says how many go in a line of 20 points.
+    var charactersInLine = Int.max
+    func frame(of range: NSRange) throws -> CGRect? {
+        if silent.contains("bounds at all") { throw NoAnswer() }
+        guard let origin = values[kAXPositionAttribute] as? CGPoint, let text = values[kAXValueAttribute] as? String,
+            range.location + range.length <= text.utf16.count, !silent.contains("bounds")
+        else { return nil }
+        let (line, column) = range.location.quotientAndRemainder(dividingBy: charactersInLine)
+        return CGRect(x: origin.x + 8 * CGFloat(column), y: origin.y + 20 * CGFloat(line), width: 8 * CGFloat(range.length), height: 20)
+    }
+    func characters(in range: NSRange) -> String? {
+        guard let text = values[kAXValueAttribute] as? NSString, range.location + range.length <= text.length else { return nil }
+        return text.substring(with: range)
+    }
+    func shownCharacters() -> NSRange? { (values[kAXValueAttribute] as? NSString).map { NSRange(location: 0, length: $0.length) } }
 }
 
 struct AccessibilityTests {

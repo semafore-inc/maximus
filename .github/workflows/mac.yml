@@ -37,3 +37,33 @@ jobs:
         run: python3 scripts/tests/test_own_key.py
       - name: Make the app, unsigned
         run: scripts/make-app.sh
+
+  # On a Mac of its own, beside the other tests: it shows made-up windows and drawings around what is in them.
+  marks:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the safety core
+        run: scripts/build-core.sh
+      - name: Build the tests
+        run: swift build --build-tests
+      # The last line of each step, because a program that ends in the middle of a test also ends without an error.
+      - name: Test marks on a real window
+        run: |
+          set -o pipefail
+          swift test --skip-build --filter RealMarkTests | tee result.txt
+          grep -qE "Test run with [1-9][0-9]* tests? .*passed" result.txt
+        env:
+          MAXIMUS_REAL_MARKS: "1"
+      # By itself, because the tests above measure times.
+      - name: Test a mark over a real card
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          swift test --skip-build --filter aMarkOverARealCard | tee result.txt
+          grep -qE "Test run with [1-9][0-9]* tests? .*passed" result.txt
+        env:
+          MAXIMUS_REAL_MARKS: "1"

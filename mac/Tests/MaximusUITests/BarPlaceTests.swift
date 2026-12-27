@@ -50,6 +50,17 @@ import Testing
         #expect(place([NSPoint(x: 720, y: 435)], size: NSSize(width: 1400, height: 860)) == BarSpot(corner: .centre))
     }
 
+    /// The first point is the one of the step. A covered mark is a pity, and a covered control stops the step.
+    @Test func ifMarksAreEverywhereItStillLeavesTheControl() {
+        let step = NSPoint(x: 720, y: 840)
+        let marks = [200, 720, 1240].flatMap { x in [NSPoint(x: x, y: 830), NSPoint(x: x, y: 40)] }
+        for home in BarCorner.allCases {
+            let spot = place([step] + marks, home: home)
+            #expect(!spot.frame(of: size, in: area).insetBy(dx: -BarSpot.margin, dy: -BarSpot.margin).contains(step))
+        }
+        #expect(place([step, NSPoint(x: 100, y: 830)] + marks).corner == .right, "as many of the marks as it can")
+    }
+
     // MARK: A field that Maximus types into
 
     private func covers(_ spot: BarSpot, _ field: NSRect, in area: NSRect) -> Bool { spot.frame(of: size, in: area).intersects(field) }
@@ -68,6 +79,14 @@ import Testing
             }
         }
         #expect(BarSpot.choose(home: .left, now: nil, size: size, in: area, clearOf: [], field: fields["right"]) == BarSpot(corner: .left), "not in the way")
+    }
+
+    @Test func marksDecideOnlyBetweenPlacesThatLeaveTheFieldFree() {
+        let field = NSRect(x: 500, y: 830, width: 400, height: 30), right = NSPoint(x: 1300, y: 840), left = NSPoint(x: 100, y: 840)
+        func spot(_ marks: [NSPoint]) -> BarSpot { BarSpot.choose(home: .centre, now: BarSpot(corner: .right), size: size, in: area, clearOf: marks, field: field) }
+        #expect(spot([]) == BarSpot(corner: .right) && spot([right]) == BarSpot(corner: .left))
+        let everywhere = [left, right] + [100, 720, 1300].map { NSPoint(x: $0, y: 40) }
+        #expect(spot(everywhere) == BarSpot(corner: .right), "every other place is marked, too")
     }
 
     @Test func ofALargeFieldItCoversAsLittleAsItCan() {

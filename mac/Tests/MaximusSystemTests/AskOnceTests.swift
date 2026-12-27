@@ -51,6 +51,9 @@ private struct AskedNode: AskableNode {
     var isSecureInputOn: Bool { node.isSecureInputOn }
     var id: AnyHashable { node.id }
     func actions() throws -> [String] { try node.actions() }
+    func frame(of range: NSRange) throws -> CGRect? { try node.frame(of: range) }
+    func characters(in range: NSRange) throws -> String? { node.characters(in: range) }
+    func shownCharacters() throws -> NSRange? { node.shownCharacters() }
 }
 
 struct AskOnceTests {

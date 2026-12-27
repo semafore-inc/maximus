@@ -196,6 +196,8 @@ extension LiveWish {
     @ObservationIgnored var currentEvent: () -> NSEvent? = { NSApp?.currentEvent }
     /// Set by the bar, which moves off the points that the next step needs. Without points it goes back.
     @ObservationIgnored var makeWay: (_ points: [ScreenPoint], _ display: Int) -> Bool = { _, _ in false }
+    /// Set by the bar, which moves off marks as well. The field that Maximus types into still counts more.
+    @ObservationIgnored var leaveMarks: ([ScreenPoint]) -> Void = { _ in }
     /// Set by the bar, which leaves the field that Maximus types into free as far as it can.
     @ObservationIgnored var leaveField: (CGRect) -> Void = { _ in }
     /// Called before each picture is used, to find out about a lock that nobody told of.
@@ -391,6 +393,7 @@ extension LiveWish {
             self?.lookAtBar()
         }
         session.onAim = { [weak self] in self?.makeWay($0, $1) ?? false }
+        session.onMarks = { [weak self] in self?.leaveMarks($0) }
         session.onField = { [weak self] in self?.leaveField($0) }
         session.onGivenBack = { [weak self] in self?.takeBack() }
         session.onSpokeInPause = { [weak self] in if let self, !knowsOfPause { say(.paused) } }

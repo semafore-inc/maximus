@@ -15,6 +15,10 @@ public struct OwnCursor: Sendable, Equatable {
 
 public struct Drawing: Sendable, Equatable, Identifiable {
     public let action: Action
+    /// Where the control is that it marks. Nothing before that was looked for.
+    public internal(set) var place: MarkPlace?
+    /// The number of the request that it belongs to, if the server said it.
+    var ask: Int?
     public var id: String { action.id }
     static let mostWords = 200
     public init(action: Action) { self.action = action }
@@ -30,7 +34,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public private(set) var barText = "Not connected. Nothing is running"
     public private(set) var transcript = ""
     public private(set) var reply = ""
-    public private(set) var approval: Approval?
+    public private(set) var approval: Approval? {
+        didSet { if (oldValue == nil) != (approval == nil), !markPoints.isEmpty { onMarks?(keptFree) } }
+    }
     /// The card replaced one for the same step, because what it describes changed.
     public private(set) var approvalChanged = false
     /// False for a moment after a card appears, so a press meant for what was there before is not taken as a yes to it.
@@ -43,6 +49,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// The recogniser works, the microphone hears nothing that this Mac plays, and the card can be seen.
     private var canHearYes = false
     public private(set) var drawings: [Drawing] = []
+    @ObservationIgnored private var marks: MarkKeeper?
+    /// What the bar says for marks without any words of the server.
+    @ObservationIgnored private var markWords = ""
+    @ObservationIgnored private var markPoints: [ScreenPoint] = []
+    /// What the step under way needs free. A mark that moves meanwhile must not bring the bar back over it.
+    @ObservationIgnored private var stepPoints: [ScreenPoint] = []
     public private(set) var cursor: OwnCursor?
     public private(set) var microphone = MicrophoneState.off { didSet { followEar() } }
     /// The core allows pictures. The app may still hold them back.
@@ -222,6 +234,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// Called with the points that the next step needs, and the display, before anything is read there. Nothing in the way of
     /// Maximus's own may stay. Says whether something had to move. Called without points when the work is over.
     @ObservationIgnored public var onAim: ((_ points: [ScreenPoint], _ display: Int) -> Bool)?
+    /// Called with all points to keep free after marks came, moved or went, or when a question lets them count or not. No step
+    /// began or ended, so what the bar does for the field that is typed into stays as it is.
+    @ObservationIgnored public var onMarks: ((_ points: [ScreenPoint]) -> Void)?
     /// Called with the field that Maximus is about to type into. See `ControlReading.field`.
     @ObservationIgnored public var onField: ((CGRect) -> Void)?
     /// The longest time until macOS finds what was below a window that has just moved. Most often it does so at once.
@@ -234,8 +249,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         core: any Core, screen: any ScreenCapturing, microphone: any MicrophoneCapturing, targets: any TargetReading,
         input: any InputPerforming, link: any ServerLink, clock: any SessionClock, destination: String,
         speed: ActionSpeed = .balanced, keyboard: OwnKeyboard = OwnKeyboard(), controls: (any ControlListing)? = nil,
-        isTypingPassword: @escaping @MainActor () -> Bool = { false }, hearing: (any WordHearing)? = nil, heardHere: HeardHere? = nil,
-        sound: (any SoundLooking)? = nil
+        marks finder: (any MarkPlacing)? = nil, isTypingPassword: @escaping @MainActor () -> Bool = { false },
+        hearing: (any WordHearing)? = nil, heardHere: HeardHere? = nil, sound: (any SoundLooking)? = nil
     ) {
         let way = hearing != nil ? .everything : heardHere ?? .never
         (self.heardHere, mayBeHeard) = (way, way != .notNow)
@@ -255,6 +270,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         lists = controls.map { lister in
             ListKeeper(lister, clock: clock) { [weak self] in self?.tell(.names(frame: $0, $1)) }
         }
+        marks = MarkKeeper(finder, clock: clock) { [weak self] in self?.marksChanged() }
         link.onEvent = { [weak self] in self?.receive($0) }
         screen.onFrame = { [weak self] in self?.receive($0) }
         screen.onFailure = { [weak self] in self?.captureFailed($0) }
@@ -342,6 +358,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         transcript = ""
         note("You stopped it")
         tell(.stop)
+        clearDrawings()
         hush()
         // If the core did not answer, everything it would have ended is ended here.
         if hasFailed { endEverything() }
@@ -362,7 +379,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         if case .waiting = linkState { show(.refused("You stopped waiting for the server. Press Retry to go on.")) }
     }
 
-    public func escape() { tell(.escape) }
+    public func escape() {
+        clearDrawings()
+        tell(.escape)
+    }
     public func resume() {
         tell(.resume)
         waitForAnswer()
@@ -384,6 +404,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case "stop", "cancel": stop()
         case "clear", "clear that", "clear the drawings": clearDrawings()
         default:
+            // Marks for what the person asked before only stand in the way now.
+            clearDrawings()
             clearReply()
             hasStoppedStart = false
             // What was said during a wait that is over is no reason to ask again for what comes now.
@@ -842,8 +864,28 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         pointer(at: nil, display: 1)
     }
 
-    public func remove(drawing id: String) { drawings.removeAll { $0.id == id } }
-    public func clearDrawings() { drawings = [] }
+    public func remove(drawing id: String) { marks?.remove { $0.id == id } }
+    public func clearDrawings() { marks?.remove { _ in true } }
+
+    private func marksChanged() {
+        guard let marks else { return }
+        drawings = marks.drawings
+        // The words of the server say more, so these only stand in for them.
+        let words = marks.answer
+        if words != markWords {
+            if reply.isEmpty || reply == markWords { reply = words }
+            markWords = words
+        }
+        let points = marks.points
+        guard points != markPoints else { return }
+        markPoints = points
+        if approval == nil { onMarks?(keptFree) }
+    }
+
+    /// What the bar must not cover. While it asks something, only what the step needs: a card that jumps because of a mark could
+    /// be answered by mistake.
+    private var keptFree: [ScreenPoint] { stepPoints + (approval == nil ? markPoints : []) }
+
     public func clearReply() {
         if !reply.isEmpty { oldAnswer = reply }
         reply = ""
@@ -888,6 +930,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
                 forgetHearing()
                 onward = .notSaid
                 endSpeech()
+                // Nobody would take them away any more.
+                clearDrawings()
                 ear?.forget()
                 if early == nil { voice.shut() }
             }
@@ -926,7 +970,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if ["done", "failed", "ignored"].contains(message["state"]?.string) { isWaiting = false }
             tell(.task(message))
             settle(message)
-        case .action(let message): tell(.action(message))
+            // Not at the first sound, which can be a cough: only once the server takes up something new.
+            if ["working", "asking", "done", "failed"].contains(message["state"]?.string), let ask = message["ask"]?.int { marks?.nextRequest(ask) }
+        case .action(let message):
+            // The core draws at once, and does not pass on for which request.
+            marks?.ask = message["ask"]?.int
+            tell(.action(message))
         case .say(let message): tell(.say(message))
         case .seen(let message): tell(.seen(message))
         case .voice(let works): serverHears(works)
@@ -1244,11 +1293,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         switch effect {
         case .checkTarget(let check): look(at: check)
         case .perform(let id, let action): perform(id, action)
-        case .draw(let action):
-            drawings.removeAll { $0.id == action.id }
-            drawings = (drawings + [Drawing(action: action)]).suffix(Self.mostDrawings)
-        case .clear(let ids):
-            drawings.removeAll { ids?.contains($0.id) ?? true }
+        case .draw(let action): marks?.draw(action)
+        case .clear(let ids): marks?.remove { ids?.contains($0.id) ?? true }
         case .releaseAll:
             isWaiting = false
             letGo()
@@ -1362,7 +1408,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         barText = text
         if state == .idle || state == .offline || state == .failed {
             cursor = nil
-            _ = onAim?([], 1)
+            stepPoints = []
+            _ = onAim?(keptFree, MarkKeeper.display)
         }
     }
 
@@ -1381,7 +1428,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         if let point = check.point {
             delay = speed.travelMs
             cursor = OwnCursor(point: point, display: check.display, travelMs: delay, clicks: cursor?.clicks ?? 0)
-            hasMoved = onAim?([point] + [check.end].compactMap { $0 }, check.display) == true
+            stepPoints = [point] + [check.end].compactMap { $0 }
+            hasMoved = onAim?(keptFree, check.display) == true
         }
         let mayBeInTheWay = hasMoved ? clock.nowMs + max(delay, Self.makeWayMs) : 0
         clock.at(clock.nowMs + delay) { [weak self] in
@@ -1395,20 +1443,31 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         }
     }
 
+    /// Neither a list nor a look for a mark may slow down the app that a step needs.
+    private func stepsFirst(_ on: Bool) {
+        lists?.hold(on)
+        marks?.hold(on)
+    }
+
     /// As long as macOS still finds the bar there, which has moved away, this looks again.
     private func read(_ check: TargetCheck, mayBeInTheWay until: UInt64) {
         let started = round
-        lists?.hold(true)
+        stepsFirst(true)
         targets.read(check) { [weak self] reading in
             guard let self, round == started else { return }
-            lists?.hold(false)
+            stepsFirst(false)
             if reading.at.own || reading.to?.own == true, clock.nowMs < until {
                 return clock.at(clock.nowMs + Self.lookAgainMs) { [weak self] in
                     if let self, round == started { read(check, mayBeInTheWay: until) }
                 }
             }
             checks = [check.id: check]
-            if check.point == nil, !reading.at.own, let field = reading.field { onField?(field) }
+            if check.point == nil, !reading.at.own, let field = reading.field {
+                // The click before it is over.
+                stepPoints = []
+                onField?(field)
+                if !markPoints.isEmpty { onMarks?(keptFree) }
+            }
             tellRead(check, reading)
         }
     }
@@ -1502,13 +1561,13 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         if id == agreedAloud { agreedAloud = nil }
         let reading = readings.removeValue(forKey: id)
         if action.point != nil { cursor?.clicks += 1 }
-        lists?.hold(true)
+        stepsFirst(true)
         // Reported even after everything was let go: the core has to know whether some of it had happened.
         input.perform(action, expecting: reading, reply: StepReply { [weak self] in self?.ended(id, $0, at: $1) })
     }
 
     private func ended(_ id: String, _ outcome: Outcome, at ms: UInt64?) {
-        lists?.hold(false)
+        stepsFirst(false)
         let ended = min(ms ?? clock.nowMs, clock.nowMs)
         stepEndedAt = max(stepEndedAt ?? 0, ended)
         tell(.performed(id: id, outcome, frame: pictures.newest(by: ended)))
@@ -1528,7 +1587,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     private func letGo() {
         round += 1
-        lists?.hold(false)
+        stepsFirst(false)
         readings = [:]
         input.releaseAll()
     }
@@ -1538,7 +1597,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         letGo()
         noQuestion()
         unfinished = nil
-        drawings = []
+        clearDrawings()
         cursor = nil
         capture(Sending())
         setMicrophone(on: false)

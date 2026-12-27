@@ -110,6 +110,9 @@ private struct KeptNode: AskableNode {
     var isSecureInputOn: Bool { node.isSecureInputOn }
     var id: AnyHashable { node.id }
     func actions() throws -> [String] { try node.actions() }
+    func frame(of range: NSRange) throws -> CGRect? { try node.frame(of: range) }
+    func characters(in range: NSRange) throws -> String? { try node.characters(in: range) }
+    func shownCharacters() throws -> NSRange? { try node.shownCharacters() }
 }
 
 extension Element {

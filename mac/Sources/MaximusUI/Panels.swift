@@ -2,6 +2,15 @@ import AppKit
 import MaximusKit
 import SwiftUI
 
+extension NSWindow.Level {
+    /// Below open menus, because the person needs those.
+    static let bar = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+    /// Above open menus, because a mark can be for something in one.
+    static let marks = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1)
+    /// Above the marks, so that nothing the server draws can cover a question.
+    static let question = NSWindow.Level(rawValue: NSWindow.Level.marks.rawValue + 1)
+}
+
 /// A floating panel that takes the keyboard without bringing Maximus to the front, so the person's app stays active.
 /// It drops every event with Maximus's own mark, so Maximus can never press its own buttons.
 public final class OwnPanel: NSPanel {
@@ -88,8 +97,6 @@ public final class OwnPanel: NSPanel {
         self.isSeen = isSeen
         panel = OwnPanel(content: BarRoot(model: model))
         panel.title = "Maximus"
-        // Above the drawings, so nothing the server draws can cover a question.
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         panel.isMovableByWindowBackground = true
         panel.onVoiceSwitch = { [weak model] in model?.switchVoiceAndTyping() }
         panel.onMove = { [weak self, weak model] step in
@@ -115,8 +122,19 @@ public final class OwnPanel: NSPanel {
         ]
         model.lookAtBar = { [weak self] in self?.look() }
         model.makeWay = { [weak self] in self?.makeWay(for: $0, on: $1) ?? false }
+        model.leaveMarks = { [weak self] in self?.leaveMarks($0) }
         model.leaveField = { [weak self] in self?.leave($0) }
+        watchQuestion()
         look()
+    }
+
+    private func watchQuestion() {
+        withObservationTracking {
+            let level: NSWindow.Level = model.session.approval == nil ? .bar : .question
+            if panel.level != level { panel.level = level }
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.watchQuestion() }
+        }
     }
 
     public func show(takingKeyboard: Bool) {
@@ -179,11 +197,21 @@ public final class OwnPanel: NSPanel {
     private func makeWay(for points: [ScreenPoint], on display: Int) -> Bool {
         // Display 1 is the main one, whose menu bar is where macOS begins to count.
         guard display == 1, let screen = NSScreen.screens.first?.frame else { return false }
-        field = nil
-        aims = points.map { NSPoint(x: screen.minX + $0.x / 1000 * screen.width, y: screen.maxY - $0.y / 1000 * screen.height) }
+        (aims, field) = (Self.places(points, on: screen), nil)
         let before = panel.frame.origin
         settle()
         return panel.frame.origin != before
+    }
+
+    /// Marks begin and end no step, so the field stays the one that Maximus types into.
+    private func leaveMarks(_ points: [ScreenPoint]) {
+        guard let screen = NSScreen.screens.first?.frame else { return }
+        aims = Self.places(points, on: screen)
+        settle()
+    }
+
+    private static func places(_ points: [ScreenPoint], on screen: NSRect) -> [NSPoint] {
+        points.map { NSPoint(x: screen.minX + $0.x / 1000 * screen.width, y: screen.maxY - $0.y / 1000 * screen.height) }
     }
 
     /// Keys reach a field below the bar as well, but the person wants to see what is typed. The field can be on any display.
@@ -207,71 +235,50 @@ struct BarRoot: View {
 struct OverlayRoot: View {
     let model: AppModel
     var body: some View {
-        OverlayView(session: model.session, hasButtons: false).textSize(model.settings.textSize)
+        OverlayView(session: model.session).textSize(model.settings.textSize)
     }
 }
 
-/// The drawings over the real screen. Clicks pass through. Each X is a small panel of its own, because a window either
-/// takes clicks or lets them through as a whole.
+/// The drawings over the real screen. Clicks pass through, and nothing here takes the keyboard. The bar, Escape and "clear that"
+/// remove drawings: an X beside one would lie on its neighbour.
 @MainActor public final class ScreenOverlay {
     private let panel: OwnPanel
     private let model: AppModel
-    private var buttons: [String: OwnPanel] = [:]
+    private let show: (OwnPanel) -> Void
     private var observer: Any?
-    private var placedFor = TextSize.standard
 
-    public init(model: AppModel) {
+    /// - Parameter show: puts a window on the screen. Tests only look at it.
+    public init(model: AppModel, show: @escaping (OwnPanel) -> Void = { $0.orderFrontRegardless() }) {
         self.model = model
-        panel = OwnPanel(content: OverlayRoot(model: model).ignoresSafeArea(), fitsContent: false)
-        panel.ignoresMouseEvents = true
-        panel.setAccessibilityElement(false)
+        self.show = show
+        panel = Self.panel(for: OverlayRoot(model: model))
         observer = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.placeAgain() } }
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.place() } }
         watch()
     }
 
-    private func placeAgain() {
-        buttons.values.forEach { $0.orderOut(nil) }
-        buttons = [:]
-        update(drawings: model.session.drawings)
+    static func panel(for drawings: some View) -> OwnPanel {
+        let panel = OwnPanel(content: drawings.ignoresSafeArea(), fitsContent: false)
+        panel.level = .marks
+        panel.ignoresMouseEvents = true
+        panel.setAccessibilityElement(false)
+        return panel
     }
 
+    /// Whatever took it away, a new drawing brings it back.
     private func watch() {
         withObservationTracking {
-            let size = model.settings.textSize
-            let drawings = model.session.drawings
-            if size != placedFor {
-                placedFor = size
-                placeAgain()
-            } else {
-                update(drawings: drawings)
-            }
+            _ = model.session.drawings
+            place()
         } onChange: { [weak self] in
             Task { @MainActor in self?.watch() }
         }
     }
 
-    private func update(drawings: [Drawing]) {
-        guard let screen = NSScreen.screens.first else {
-            buttons.values.forEach { $0.orderOut(nil) }
-            buttons = [:]
-            return panel.orderOut(nil)
-        }
+    private func place() {
+        guard let screen = NSScreen.screens.first else { return panel.orderOut(nil) }
         panel.setFrame(screen.frame, display: true)
-        panel.orderFrontRegardless()
-        for (id, button) in buttons where !drawings.contains(where: { $0.id == id }) {
-            button.orderOut(nil)
-            buttons[id] = nil
-        }
-        for drawing in drawings where buttons[drawing.id] == nil {
-            let corner = DrawingShape(drawing, in: screen.frame.size, scale: model.settings.textSize.scale).corner
-            let session = model.session
-            let button = OwnPanel(content: RemoveButton(text: drawing.words) { session.remove(drawing: drawing.id) })
-            button.setFrame(
-                NSRect(x: screen.frame.minX + corner.x - 10, y: screen.frame.maxY - corner.y - 10, width: 20, height: 20), display: true)
-            button.orderFrontRegardless()
-            buttons[drawing.id] = button
-        }
+        show(panel)
     }
 }

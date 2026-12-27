@@ -70,7 +70,8 @@ let package = Package(
         .target(name: "MaximusDemo", dependencies: ["MaximusKit", "MaximusRustCore"], path: "Tests/MaximusDemo"),
         .testTarget(name: "MaximusKitTests", dependencies: ["MaximusKit", "MaximusDemo", "MaximusRustCore"]),
         .testTarget(name: "MaximusRustCoreTests", dependencies: ["MaximusRustCore"]),
-        .testTarget(name: "MaximusSystemTests", dependencies: ["MaximusSystem", "MaximusDemo"]),
+        // With the windows' code, to check where a drawing ends up on the screen.
+        .testTarget(name: "MaximusSystemTests", dependencies: ["MaximusSystem", "MaximusUI", "MaximusDemo"], exclude: ["marks.json"]),
         .testTarget(name: "MaximusHearingTests", dependencies: ["MaximusHearing"], exclude: ["made_up_nemo.py", "made_up_page.py"]),
         .testTarget(name: "MaximusLinkTests", dependencies: ["MaximusLink", "MaximusDemo"]),
         .testTarget(

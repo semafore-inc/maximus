@@ -44,6 +44,16 @@ import Testing
             clock.advance(by: 10)
         }
         func settle() { clock.advance(by: 700) }
+
+        func mark(at point: ScreenPoint) {
+            let action: [String: Any] = ["epoch": 1, "task": "t", "rev": 1, "id": "m", "frame": 1, "kind": "point", "x": point.x, "y": point.y, "text": "Here"]
+            effect(["effect": "draw", "id": "m", "action": action])
+        }
+        func endQuestion(_ digest: String) { effect(["effect": "approval_hide", "approval": digest]) }
+        private func effect(_ effect: [String: Any]) {
+            core.next = [effect]
+            link.onEvent?(.say([:]))
+        }
     }
 
     /// It would jump just as the person presses. The bar grows with the card, and the look at a field can come again.
@@ -82,6 +92,150 @@ import Testing
         let card = try #require(desk.model.session.approval)
         #expect(card.summary == "Send “Hi” to Mom?" && card.lines.map(\.name) == ["1", "2", "3"], "never more than three")
         #expect(desk.model.session.words.headline == card.summary)
+    }
+
+    // MARK: Marks and the card
+
+    /// The windows are made here, but never put on the screen.
+    @Test func marksLieAboveMenusAndTheCardAboveThem() async throws {
+        let desk = Desk(), bar = BarWindow(model: desk.model, isSeen: { _ in true })
+        var shown: [OwnPanel] = []
+        let overlay = ScreenOverlay(model: desk.model) { shown.append($0) }
+        desk.mark(at: ScreenPoint(x: 500, y: 500))
+        try await Task.sleep(for: .milliseconds(50))
+        let marks = try #require(shown.map(\.level.rawValue).max())
+        #expect(shown.allSatisfy { $0.level > .popUpMenu })
+        #expect(shown.allSatisfy { $0.ignoresMouseEvents && !$0.canBecomeKey }, "the control beside the mark can be pressed, and the keyboard stays where it is")
+        #expect(bar.panel.level < .popUpMenu, "a menu that the person opens is not covered")
+        desk.ask("d1")
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(bar.panel.level.rawValue > marks)
+        desk.endQuestion("d1")
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(bar.panel.level < .popUpMenu && !bar.panel.isVisible)
+        withExtendedLifetime(overlay) {}
+    }
+
+    /// The card would jump just as the person presses.
+    @Test func marksDoNotMoveTheBarDuringAQuestion() throws {
+        let desk = Desk(), bar = BarWindow(model: desk.model, isSeen: { _ in true })
+        bar.fit()
+        bar.settle()
+        let screen = try #require(NSScreen.screens.first).frame
+        desk.ask("d1")
+        bar.settle()
+        let card = bar.panel.frame
+        desk.settle()
+        #expect(desk.model.session.isRead)
+        desk.mark(at: Self.point(card, on: screen))
+        #expect(desk.model.session.drawings.count == 1 && bar.panel.frame == card)
+        #expect(desk.model.session.canSayYes && desk.model.session.isRead, "it is the same card, and still seen")
+        bar.panel.setContentSize(NSSize(width: card.width, height: card.height + 40))
+        #expect(bar.panel.frame.midX == card.midX, "also when the card grows")
+        desk.endQuestion("d1")
+        #expect(bar.panel.frame.midX != card.midX, "then it makes room")
+    }
+
+    /// Marks begin and end no step, so the bar still knows what Maximus types into. Otherwise it would jump back over the field just
+    /// as the card appears.
+    @Test func aMarkThatIsUpWhileMaximusTypesAndThenAsksDoesNotMoveTheBar() throws {
+        let desk = Desk(), bar = BarWindow(model: desk.model, isSeen: { _ in true })
+        bar.fit()
+        bar.settle()
+        let screen = try #require(NSScreen.screens.first).frame, leave = try #require(desk.model.session.onField)
+        let home = bar.panel.frame, field = home.insetBy(dx: 40, dy: 10)
+        desk.mark(at: ScreenPoint(x: 500, y: 600))
+        #expect(bar.panel.frame == home, "it is not in the way")
+        leave(BarSpot.turned(field, under: screen))
+        let away = bar.panel.frame
+        #expect(!away.intersects(field))
+        desk.ask("d1")
+        #expect(desk.model.session.approval != nil && bar.panel.frame == away, "the card appears")
+        bar.panel.setContentSize(NSSize(width: away.width, height: away.height + 40))
+        #expect(bar.panel.frame.minX == away.minX && !bar.panel.frame.intersects(field), "and grows")
+        desk.settle()
+        desk.mark(at: Self.point(away, on: screen))
+        #expect(bar.panel.frame.minX == away.minX && desk.model.session.canSayYes, "a mark comes under the card")
+        desk.endQuestion("d1")
+        #expect(desk.model.session.approval == nil && !bar.panel.frame.intersects(field), "the question is over, and the typing is not")
+    }
+
+    @Test func aMarkThatScrollsWhileMaximusTypesLeavesTheFieldFree() throws {
+        let desk = Desk(), bar = BarWindow(model: desk.model, isSeen: { _ in true })
+        bar.fit()
+        bar.settle()
+        let screen = try #require(NSScreen.screens.first).frame
+        let leave = try #require(desk.model.session.onField), aim = try #require(desk.model.session.onAim)
+        let home = bar.panel.frame, field = home.insetBy(dx: 40, dy: 10)
+        leave(BarSpot.turned(field, under: screen))
+        let away = bar.panel.frame
+        for y in stride(from: 900.0, through: 300, by: -100) {
+            desk.mark(at: ScreenPoint(x: 500, y: y))
+            #expect(bar.panel.frame == away, "a mark at \(y)")
+        }
+        desk.mark(at: Self.point(away, on: screen))
+        #expect(!bar.panel.frame.intersects(field), "it may leave the mark, but not for the field")
+        desk.model.session.clearDrawings()
+        #expect(!bar.panel.frame.intersects(field), "the mark is gone, and the typing goes on")
+        #expect(aim([], 1) && bar.panel.frame == home, "the work is over")
+    }
+
+    private static func point(_ frame: NSRect, on screen: NSRect) -> ScreenPoint {
+        ScreenPoint(x: (frame.midX - screen.minX) / screen.width * 1000, y: (screen.maxY - frame.midY) / screen.height * 1000)
+    }
+
+    /// macOS tells an app with an event that its window is seen or hidden, so the app has to run, as the real one does. A test that
+    /// takes the events itself can end the loop that all tests run in. Then the program ends without an error, and without a result.
+    private static func runApp() async throws {
+        let app = NSApplication.shared
+        guard !app.isRunning else { return }
+        app.setActivationPolicy(.accessory)
+        // Not from a task: the main queue would then wait for the app to end.
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated { NSApplication.shared.run() } }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+        while !app.isRunning { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    /// With real windows, because macOS decides what counts as seen. The layer of the marks covers the whole screen. This shows
+    /// windows, so it runs only on GitHub, whose Macs nobody uses, and by itself, because the app runs until the program ends.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" && ProcessInfo.processInfo.environment["MAXIMUS_REAL_MARKS"] == "1"))
+    func aMarkOverARealCardLeavesItSeen() async throws {
+        try await Self.runApp()
+        let desk = Desk(), session = desk.model.session, bar = BarWindow(model: desk.model), overlay = ScreenOverlay(model: desk.model)
+        let screen = try #require(NSScreen.screens.first).frame
+        let cover = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        cover.isReleasedWhenClosed = false
+        defer {
+            for window in NSApplication.shared.windows { window.orderOut(nil) }
+        }
+        func wait(_ isDone: () -> Bool) async throws -> Bool {
+            let end = ContinuousClock.now + .seconds(10)
+            while !isDone(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
+            return isDone()
+        }
+        bar.show(takingKeyboard: false)
+        try #require(await wait { bar.panel.occlusionState.contains(.visible) }, "on the screen: \(bar.panel.isVisible), at \(bar.panel.frame) of \(screen)")
+        desk.ask("d1")
+        try await Task.sleep(for: .seconds(1))
+        desk.settle()
+        try #require(session.canSayYes && session.isRead)
+        let card = bar.panel.frame
+        for _ in 0..<5 {
+            desk.mark(at: Self.point(card, on: screen))
+            try await Task.sleep(for: .milliseconds(400))
+            session.clearDrawings()
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        // The clock of the test stands still, so a card that was hidden for a moment would have to be read again.
+        print("REAL CARD: moved: \(bar.panel.frame != card), can be answered: \(session.canSayYes && session.isRead)")
+        #expect(bar.panel.frame == card && session.canSayYes && session.isRead)
+        // Or this proves nothing.
+        cover.level = NSWindow.Level(NSWindow.Level.question.rawValue + 1)
+        cover.backgroundColor = .black
+        cover.setFrame(card.insetBy(dx: -20, dy: -20), display: true)
+        cover.orderFrontRegardless()
+        #expect(try await wait { !session.canSayYes && !session.isRead }, "a card below another window cannot be answered")
+        withExtendedLifetime(overlay) {}
     }
 
     /// Such as a chat that goes on. The yes is for the newest look all the same.
