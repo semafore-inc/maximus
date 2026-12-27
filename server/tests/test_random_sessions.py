@@ -36,6 +36,7 @@ class Erratic(Stage):
     def __init__(self, dice, options=None):
         self.dice, self.wrong, self.heard, self.asked_at, self.yes_at = dice, [], {}, -1.0, set()
         self.unfinished = {}  # sentences that may still go on
+        self.stopped = set()  # those that were being said at a Stop. The rest of them counts for nothing
         super().__init__(
             then=self.answer, then_check=self.verdict, first=dice.choice([0.05, 0.4, 1, 2.5]), options=options
         )
@@ -92,7 +93,7 @@ class Erratic(Stage):
     def hear(self, name, text, final):
         """``heard`` keeps when an utterance last got words that may stop or limit the work."""
         at, old = self.heard.get(name, (-1.0, ""))
-        if may_limit(text) and limits(text) != limits(old):
+        if may_limit(text) and limits(text) != limits(old) and name not in self.stopped:
             at = asyncio.get_running_loop().time()
         self.heard[name] = (at, text)
         self.session.heard(m.WordUpdate(name, text, final, epoch=self.session.epoch))
@@ -130,6 +131,7 @@ class Erratic(Stage):
                 self.show()
             elif what < 0.92 and stops:
                 control(dice.choice(["stop", "clear_memory"]))
+                self.stopped |= set(self.unfinished)
                 self.show()
             elif what < 0.95:
                 control("takeover")
