@@ -174,6 +174,8 @@ fn the_last_look_counts_when_nothing_is_asked() {
     app.task(1, 1, "working");
     app.act("a", json!({"from_partial":true}));
     assert!(!has(&app.seen("a", "Bar", json!({"element":"one"})), "perform"));
+    app.send(json!({"event":"speech","state":"ended"}));
+    assert!(!has(&app.seen("a", "Bar", json!({"element":"one"})), "perform"));
     app.now += 400;
     assert!(has(&app.event("tick"), "check_target"));
     assert!(has(&app.seen("a", "Bar", json!({"element":"two"})), "perform"));

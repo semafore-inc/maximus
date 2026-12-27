@@ -11,9 +11,6 @@ class Step:
 
     line: str
     after: str  #: The last word that is needed to know it. No other word of the request is the same.
-    held: bool = (
-        False  #: It changes something. While the person speaks, the app holds what the server still sends.
-    )
     same_look: bool = False  #: It needs no new picture after the step before it.
 
 
@@ -32,7 +29,7 @@ class Request:
 
 
 def _button(label: str, after: str, x: int, y: int, *, same_look: bool = False) -> Step:
-    return Step(f'click {x} {y} button "{label}"', after, held=True, same_look=same_look)
+    return Step(f'click {x} {y} button "{label}"', after, same_look=same_look)
 
 
 def _go(label: str, after: str, x: int, y: int, role: str = "row") -> Step:

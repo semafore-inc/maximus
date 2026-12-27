@@ -2,11 +2,12 @@
 //!
 //! `events` applies an event, `asks` knows what the person still wants, `live` knows whether the screen is sent without a
 //! request, `names` passes on what the controls in a picture are called, `wishes` what the person always wants, `advance`
-//! moves the queue on, and `report` tells the server and the bar. Events are applied before anything moves, so a Stop, a
+//! moves the queue on, `early` holds what comes from half a sentence, and `report` tells the server and the bar. Events are applied before anything moves, so a Stop, a
 //! correction or the person's own input always wins over work that became due at the same moment.
 
 mod advance;
 mod asks;
+mod early;
 mod events;
 mod live;
 mod names;
@@ -87,17 +88,28 @@ struct Pointer {
     y: Value,
 }
 
+/// What a step waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wait {
+    /// Only until its time has come.
+    Time,
+    /// Until nobody speaks.
+    Silence,
+    /// Until the person has finished the sentence that it came from, or its time has come.
+    End,
+}
+
 #[derive(Clone, Debug)]
 enum Stage {
     /// Not due yet, or its target is not read yet.
-    Waiting { until: u64, for_silence: bool },
+    Waiting { until: u64, wait: Wait },
     /// The app is reading the target. The answer is thrown away when `void`, because the person moved something.
     Checking { until: u64, void: bool },
     /// The person is being asked.
     Asking,
 }
 
-const READY: Stage = Stage::Waiting { until: 0, for_silence: false };
+const READY: Stage = Stage::Waiting { until: 0, wait: Wait::Time };
 
 /// How long new voices can hold one step in all. A television or other people begin to speak again and again, and then it
 /// would never run. A correction that begins up to 2.5 s after the first sound still has the 1.5 s that its words need to

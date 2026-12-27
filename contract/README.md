@@ -44,6 +44,29 @@ begins when nothing else keeps the step waiting, and it goes on when the step is
 starts it anew. What the app read before the voice began does not count after the wait. Drawings do not wait, and neither
 does a step that the person was already asked about, because the words may be their yes.
 
+### Steps from half a sentence
+
+The end of a sentence may take back its beginning: "make it red, no, blue". So a step with `from_partial` runs before
+the end only if it just moves around: `open_app`, `scroll`, or a `click` on one of the controls in
+[`moves_around.json`](moves_around.json), such as a row, a tab or a text field. The real control decides, whatever
+`target` calls it, and it must also need no more than navigation does.
+
+Everything else waits until the person has finished the words that its `ask` stands for, and then for `edit_wait_ms`,
+because the last words may still be on their way to the server. Meanwhile a higher `rev` takes it back as always. It
+never waits forever for the end, and it never runs without it:
+
+- If the end has not come 10 seconds after the step came, the step ends as `stale` with the reason `unfinished_speech`.
+  That is a very long sentence, or a noise that does not stop. The server can send a new step.
+- If the sentence breaks off, with `cut`, it ends in the same way.
+- An end that is `unsure` is no end yet: the app has heard a silence, but the server may not have understood the last
+  words. The step waits for `complete`, within the same 10 seconds.
+- New speech ends the sentence before it. The new voice then holds the step for its own time, as above.
+
+This is decided when it is the step's turn, so not while another step runs or the person uses the mouse. A step that would
+need a question does not wait for the end: it goes back as `unfinished_speech`. If the core knows of no speech for the
+`ask`, or the sentence was over before the step came, the step waits for `edit_wait_ms` from when it came. So does every
+edit without `from_partial` that comes while somebody speaks: the server has heard that sentence to its end.
+
 Every `maximus.task` and `maximus.action` repeats the newest `ask` it belongs to, even if the person is still speaking.
 If that `ask` is settled, missing or was never sent, the message cannot start, allow or prolong anything, and such an
 action ends as `stale`. It can only take permission away, see `done` below. A message changes nothing at all if the core
@@ -343,9 +366,10 @@ with `ignored` or `failed`, without a reply. Words that come later are a new req
 - `x` and `y` run from 0 to 1000 across the display that `frame` shows.
 - `target` says which control is meant, by the name that shows. Apps often call a control something else, and an ordinary
   step runs all the same. See [Names that do not fit](#names-that-do-not-fit).
-- `from_partial` is true when the person had not finished speaking.
-- `clause_clear` is optional. With `from_partial`, it says this part of the request is already clear, so navigation may
-  run at once. Without it, navigation waits as long as an edit does. It never applies to edits.
+- `from_partial` is true when the person had not finished speaking. See [Steps from half a
+  sentence](#steps-from-half-a-sentence).
+- `clause_clear` is optional. With `from_partial`, it says this part of the request is already clear, so a step that only
+  moves around may run at once. Without it, that waits for `edit_wait_ms`. It never applies to anything else.
 - `requested` is optional, for the one step that sends a message. See [Messages that were asked
   for](#messages-that-were-asked-for).
 - For `highlight` and `circle`, `x` and `y` are the centre, and `w` and `h` the full size.
@@ -615,7 +639,7 @@ void maximus_core_free(maximus_core *core);
 | `names` | Only while `capture` has `names` true. `frame`: the picture. `complete`: true if no control is missing. `controls`: a list of `label`, `role`, `x`, `y` and `secure`, with `role` and `secure` as in `target_checked`. If one entry cannot be read, the core sends no list. Other fields are not passed on. See [Names of the controls](#names-of-the-controls) |
 | `screen` | Optional `paused`: whether the person paused the pictures. Optional `available`: false while the screen is locked or asleep. Send both before the first `connection` of every core, also of one that replaces a failed core, and keep a pause when the app starts again. Send `available` false before the computer sleeps. One that is left out stays as it was. `paused` counts as true unless it is false, and `available` as false unless it is true |
 | `user_input` | `source`: `mouse` or `key`. Never sent for the app's own input |
-| `speech` | `state`: `started`, `partial` or `ended`. Always send `started` first. A `partial` alone changes nothing, so one that arrives late does no harm. After `stop`, speech counts as new only after a full second of quiet, so the app sends no `started` before that. Optional `cut` with `ended`: true if the speech broke off and nobody heard its end, which may have been "don't". A message that was asked for before that, or in it, then asks before it goes out |
+| `speech` | `state`: `started`, `partial` or `ended`. Always send `started` first. A `partial` alone changes nothing, so one that arrives late does no harm. After `stop`, speech counts as new only after a full second of quiet, so the app sends no `started` before that. Optional `cut` with `ended`: true if the speech broke off and nobody heard its end, which may have been "don't". A message that was asked for before that, or in it, then asks before it goes out, and an edit from it goes back. Optional `unsure` with `ended`: true if the app does not know yet whether the end was heard. It then sends one more `speech` with the `state` `complete`, and `cut` true or false, as soon as it does. That is about the speech that ended last. Until then, an edit from it waits as if the person still spoke |
 | `typed` | `text`: what the person typed to Maximus. Starts or steers a request, as speech does. It is not a takeover |
 | `pointer` | Optional. `display`, `x`, `y`: where the person's own pointer is, also while `capture` is off. Send it when the pointer moves, at most 20 times a second, and when it comes to rest. Leave out `x` and `y` when the place must not be known, such as over a hidden app. The core then forgets the last one. Send that too when a hidden app comes to be under a pointer that does not move |
 | `clear_memory` | none. The person asked Maximus to forget. The core also forgets where the pointer was |
@@ -918,7 +942,8 @@ These are starting points to adjust in testing. Named ones are sent to the core 
 | Setting | Name | Default |
 |---|---|---|
 | Carry on after the person stops using the mouse or keyboard | `resume_after_ms` | 1500 |
-| Wait before an edit that came from unfinished speech | `edit_wait_ms` | 400 |
+| Wait before an edit that came from unfinished speech, after its sentence has ended | `edit_wait_ms` | 400 |
+| Give such an edit back if the sentence does not end | | After 10 s |
 | Close a request that gets no answer | `request_wait_ms` | 10000 |
 | Close a request when the server goes silent | `request_idle_ms` | 60000 |
 | Approval | | Only from the app: its button, a typed yes, or a yes that the recogniser on the computer itself heard from the microphone after the card could be read. Never from the server |
