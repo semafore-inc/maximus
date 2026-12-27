@@ -28,9 +28,92 @@ struct WordsTests {
     }
 
     @Test func theCoresWordsAreShownWhateverTheState() {
-        for state in BarState.allCases where state != .offline { #expect(words(state, text: "Look here").headline == "Look here") }
+        // While the person has taken over, the core only says so, and the bar says it in its own words.
+        for state in BarState.allCases where state != .offline && state != .paused { #expect(words(state, text: "Look here").headline == "Look here") }
         #expect(words(.idle, mic: .on, text: "Look here").headline == "Look here")
         #expect(words(.listening, transcript: "what is", text: "Look here").headline == "what is")
+    }
+
+    // MARK: One message for each state
+
+    private func bar(
+        _ state: BarState, mic: MicrophoneState = .off, transcript: String = "", text: String = "", reply: String = "", approval: Approval? = nil,
+        atPassword: Bool = false, link: LinkState = .connected, isUnfinished: Bool = false
+    ) -> BarWords {
+        BarWords(
+            state: state, text: text, transcript: transcript, microphone: mic, approval: approval, atPassword: atPassword, link: link,
+            isUnfinished: isUnfinished, reply: reply)
+    }
+
+    @Test func anIdleBarOnlyInvites() {
+        #expect(bar(.idle).headline == "Ask Maximus…" && bar(.idle).isInvitation)
+        #expect(bar(.idle, mic: .on).headline == "Ask Maximus…" && bar(.idle, mic: .on).state == "Listening")
+        #expect(bar(.offline, link: .resting).headline == "Ask Maximus…")
+    }
+
+    @Test func listeningShowsWhatIsHeard() {
+        let heard = bar(.listening, mic: .on, transcript: "open my spread", text: "Opening", reply: "Done before")
+        #expect(heard.headline == "open my spread" && !heard.isInvitation)
+        #expect(bar(.listening, mic: .on).headline == "Ask Maximus…")
+    }
+
+    /// In the words of the server, which names the task as the person would.
+    @Test func workingSaysWhatItIsDoing() {
+        #expect(bar(.working, text: "Opening your spreadsheet").headline == "Opening your spreadsheet")
+        #expect(bar(.working).headline == "Working")
+        #expect(bar(.working, text: "Opening your spreadsheet", reply: "An older answer").headline == "Opening your spreadsheet")
+    }
+
+    @Test func waitingSaysWhatFor() {
+        for wait in [ServerWait.starting(minutes: 3), .full, .busy, .held(isLong: false)] {
+            #expect(bar(.offline, link: .waiting(wait)).headline == wait.words)
+        }
+        #expect(bar(.offline, link: .connecting).headline == "Connecting to your server")
+    }
+
+    @Test func aPersonWhoTookOverIsInControl() {
+        #expect(bar(.paused, text: "You took over").headline == "You're in control")
+        #expect(bar(.paused).headline == "You're in control" && bar(.paused).buttons == [.resume, .stop])
+        #expect(bar(.paused, text: "You took over", atPassword: true).headline == "Password field. This part is yours")
+    }
+
+    @Test func recoveringSaysWhatHappened() {
+        let again = bar(.offline, link: .tryingAgain("The server does not answer"))
+        #expect(again.headline == "The server does not answer. Trying again" && again.state == "Trying again")
+        #expect(bar(.offline, link: .refused("The token was not accepted.")).headline == "The token was not accepted.")
+        #expect(bar(.offline).headline == "Connection lost. Nothing is running")
+        #expect(bar(.failed).headline == "Maximus must be restarted")
+    }
+
+    @Test func aQuestionIsTheMessage() {
+        let question = Approval(id: "a", digest: "d", summary: "Send “Hi” to Mom in WhatsApp?", details: [])
+        #expect(bar(.review, text: "Click “Send”?", approval: question).headline == "Send “Hi” to Mom in WhatsApp?")
+        #expect(bar(.review).headline == "Your yes is needed")
+    }
+
+    @Test func aFinishedRequestSaysWhatCameOfIt() {
+        let done = bar(.idle, reply: "Your chart shows bars now")
+        #expect(done.headline == "Your chart shows bars now" && !done.isInvitation && done.state == "Ready")
+        #expect(bar(.idle, mic: .on, reply: "Your chart shows bars now").headline == "Your chart shows bars now")
+        // What the core says about itself is newer than the answer.
+        #expect(bar(.idle, text: "That did not get through. Please ask again", reply: "Old").headline.hasPrefix("That did not"))
+    }
+
+    /// The bar has two lines. A longer answer is shown below it, and the bar only says so.
+    @Test func aLongAnswerIsNotCutInTheBar() {
+        let long = String(repeating: "Roses like the sun. ", count: 8)
+        #expect(bar(.idle, reply: long).headline == "The answer is below" && !BarWords.fits(long))
+        #expect(bar(.idle, reply: "One line\nand another").headline == "The answer is below")
+        #expect(BarWords.fits("I opened the calendar, but couldn't find Saturday's event"))
+        #expect(bar(.idle, reply: long, isUnfinished: true).headline == "Not finished. What happened is below")
+    }
+
+    @Test func anUnfinishedRequestSaysWhatWasDoneAndWhatWasNot() {
+        let said = "I opened the calendar, but couldn't find Saturday's event"
+        let stuck = bar(.idle, reply: said, isUnfinished: true)
+        #expect(stuck.headline == said && stuck.state == "Not finished" && stuck.icon == "exclamationmark.bubble")
+        #expect(bar(.idle, isUnfinished: true).headline == NotFinished.noWord)
+        #expect(bar(.idle, mic: .on, reply: said, isUnfinished: true).headline == said)
     }
 
     /// It stands on one line. An answer can have 2000 characters, and the row below the bar shows all of them.

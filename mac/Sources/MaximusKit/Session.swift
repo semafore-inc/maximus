@@ -280,7 +280,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let isAnswer = (bar == .idle || bar == .listening) && (barText == reply || barText == oldAnswer)
         return BarWords(
             state: bar, text: isAnswer ? "" : barText, transcript: transcript, microphone: microphone, isUnheard: isUnheard, approval: approval,
-            atPassword: atPassword, link: linkState, hasAsked: askedAt != nil, isUnfinished: unfinished != nil)
+            atPassword: atPassword, link: linkState, hasAsked: askedAt != nil, isUnfinished: unfinished != nil, reply: reply)
     }
 
     /// What the core says about itself, such as that the server does not answer. Empty for everything else.
@@ -297,6 +297,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         guard linkState != .none, let text = sending.text else { return .yes(destination: destination) }
         return .sending(onward.words(core: text, view: sending.view, isHere: destination == Destination.thisMac.name))
     }
+
+    /// Where the screen goes, short enough to stand next to the eye in the bar.
+    public var screenPlace: String { onward.place(destination) }
 
     public var voiceWords: String { isUnheard ? "No voice" : shownMicrophone.words }
 

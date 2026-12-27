@@ -70,6 +70,8 @@ import SwiftUI
             ("middle", question("Type “tmp/” into “shell” in Terminal, together with “$ rm -rf build”?", [Detail("Not certain", "The whole command. Look at the window first")], chat), false),
             ("pay", question("Click “Place your order” in Safari?", [Detail("Total", "$12.99"), Detail("Window", "Garden shop")], chat), false),
             ("not-read", question("Send in Mail?", [Detail("Not read", "A part of this window. Look at it first"), Detail("Not certain", "Whom it goes to. Look at the window first")], [cut]), false),
+            // More warnings than lines, which the core puts into one.
+            ("uncertain", question("Type “Hi Priya, ⏎ Here is the spring bookin … une. ⏎ Best, ⏎ Marta” (139 characters) into “Message” in Mail?", [Detail("Careful", "Not read: What this would affect. Look at the window first. Not certain: Whether this sends it, and to whom. Look at the window first. Not certain: What is typed there already. Look at the window first. May send: Each of its 4 lines by itself"), Detail("With it", "garden.pdf")], chat), false),
         ].map { name, asked, isOpen in
             ("approval-\(name)", draw(ApprovalCard(approval: asked, showsDetails: isOpen) { _ in }.frame(width: 420).background(Look.card), nil, dark))
         } + [("approval-spoken", draw(ApprovalCard(approval: question("Send “Hi” to Mom in WhatsApp?", [], chat), hearsYes: true) { _ in }.frame(width: 340).background(Look.card), nil, dark))]
@@ -120,10 +122,30 @@ import SwiftUI
             model.pauseScreen(isPaused)
             return ("bar-\(name)", bar(model, dark))
         }
-        let firstTry = [("bar-not-finished", TextSize.standard), ("bar-not-finished-larger-text", .larger)].map { name, size in
+        let longWords = "I opened the page about the garden party and read the date. Then I opened the calendar, but could not find Saturday in it, so nothing was put in."
+        let tries: [(String, TextSize, String?, Bool)] = [
+            ("bar-not-finished", .standard, "I opened the page, but couldn't find Saturday in your calendar", true),
+            ("bar-not-finished-larger-text", .larger, "I opened the page, but couldn't find Saturday in your calendar", true),
+            ("bar-not-finished-long", .standard, longWords, true), ("bar-not-finished-without-a-word", .standard, nil, true),
+            ("bar-not-finished-paused", .standard, longWords, false),
+        ]
+        let firstTry = tries.map { name, size, said, canSend in
             let (model, link, _) = Self.pretendServer(size: size)
             model.session.submit("Open the page about the garden party and put it into my calendar for Saturday at three")
-            Self.fail(link)
+            Self.fail(link, saying: said)
+            if !canSend { model.pauseScreen(true) }
+            return (name, bar(model, dark))
+        }
+        let done = [("bar-done", "Your chart shows bars now"), ("bar-done-two-lines", "I put the garden party into your calendar for Saturday at three")].map { name, said in
+            let (model, link, _) = Self.pretendServer()
+            model.session.submit("Make it a bar chart")
+            Self.end(link, as: "done", saying: said)
+            return (name, bar(model, dark))
+        }
+        let open = [("bar-details", false, TextSize.standard), ("bar-details-live", true, .standard), ("bar-details-live-larger-text", true, .larger)].map { name, isLive, size in
+            let (model, link, _) = Self.pretendServer(size: size, isLive: isLive)
+            if isLive { link.onEvent?(.ready(["v": 1, "epoch": 1, "live": true, "hosted": "models.example.com"])) }
+            model.showsDetails = true
             return (name, bar(model, dark))
         }
         let places: [(String, String, JSONValue?)] = [
@@ -164,7 +186,7 @@ import SwiftUI
         ]
         let overlay = [("drawings", draw(
             OverlayView(session: Self.model(in: "drawings") { $0.drawings.count == 4 }.session).background(Color(nsColor: .windowBackgroundColor)), NSSize(width: 980, height: 600), dark))]
-        return (bars + questions + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + hearing + reminder + missing + listening + overlay).map { ($0.0, $0.1) }
+        return (bars + questions + extra + connections + unheard + lives + firstTry + done + open + onward + strip + larger + settings + accounts + ownApps + hearing + reminder + missing + listening + overlay).map { ($0.0, $0.1) }
     }
 
     static var accounts: [(name: String, account: Account, state: LinkState)] {
@@ -294,18 +316,24 @@ import SwiftUI
     }
 
     /// The server gives the first request up, as it does after some steps that did not work.
-    static func fail(_ link: NoLink) {
-        let task: [String: JSONValue] = ["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1]
+    static func fail(_ link: NoLink, ask: Int = 1, saying words: String? = "I opened the page, but couldn't find Saturday in your calendar") {
+        end(link, ask: ask, as: "failed", saying: words)
+    }
+
+    /// The server works on a request, says something about it if it has words, and ends it.
+    static func end(_ link: NoLink, ask: Int = 1, as state: String, saying words: String?) {
+        let task: [String: JSONValue] = ["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": .number(Double(ask))]
         link.onEvent?(.task(.object(task.merging(["state": "working", "title": "Working"]) { $1 })))
-        link.onEvent?(.say(.object(task.merging(["text": "It did not work. Please have a look."]) { $1 })))
-        link.onEvent?(.task(.object(task.merging(["state": "failed"]) { $1 })))
+        if let words { link.onEvent?(.say(.object(task.merging(["text": .string(words)]) { $1 }))) }
+        link.onEvent?(.task(.object(task.merging(["state": .string(state)]) { $1 })))
     }
 
     final class NoLink: ServerLink {
         var onEvent: ((ServerEvent) -> Void)?
         func connect() {}
         func disconnect() {}
-        func send(track: String, payload: JSONValue) {}
+        private(set) var sent: [(track: String, payload: JSONValue)] = []
+        func send(track: String, payload: JSONValue) { sent.append((track, payload)) }
         private(set) var pictures = 0
         func send(_ frame: CapturedFrame) { pictures += 1 }
         func send(samples: [Float]) {}
