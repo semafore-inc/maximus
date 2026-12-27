@@ -4,13 +4,16 @@ import asyncio
 import json
 import random
 import re
+import statistics
 from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import patch
 
 import pytest
 
+import bench.moments.play as play_module
 from bench.moments.__main__ import STOPS, main
 from bench.moments.computer import Computer
 from bench.moments.conditions import CONDITIONS, Conditions, Draws, Spread
@@ -18,7 +21,7 @@ from bench.moments.knows import Knows
 from bench.moments.play import Try, play
 from bench.moments.requests import REQUESTS, STOPPED, Request
 from bench.moments.results import Moment, compared, moment, moments, sooner, table
-from bench.moments.speech import hear, sounds
+from bench.moments.speech import LEAST_PAUSE_S, PAUSE, hear, sounds
 from maximus_server import messages as m
 from maximus_server.conversation import Conversation
 from maximus_server.lines import parse_line
@@ -72,7 +75,7 @@ def test_every_request_is_sound(request_: Request) -> None:
 
 
 def test_words_are_shown_after_their_sound_and_the_end_after_the_silence() -> None:
-    spoken = sounds(("open the settings", "and close it"), start=1.0)
+    spoken = sounds(("open the settings", "and close it"), Draws("x"), start=1.0)
     assert [word.text for word in spoken[0]] == ["open", "the", "settings"]
     shown = hear(spoken[0], "u1", _exact(CALM), Draws("x"))
     assert [update.text for _, update in shown] == [
@@ -89,14 +92,28 @@ def test_words_are_shown_after_their_sound_and_the_end_after_the_silence() -> No
 
 def test_texts_never_come_in_another_order() -> None:
     for seed in range(50):
-        said = sounds(("open the settings and turn on dark mode",))[0]
+        said = sounds(("open the settings and turn on dark mode",), Draws("x"))[0]
         times = [at for at, _ in hear(said, "u1", CONDITIONS["noisy speech"], Draws(str(seed)))]
         assert all(later > before for before, later in pairwise(times))
 
 
+def test_the_pause_between_two_sentences_differs_but_not_from_run_to_run() -> None:
+    def pauses() -> list[float]:
+        spoken = [sounds(("open it", "sorry no"), Draws(str(seed))) for seed in range(100)]
+        return [said[1][0].start - said[0][-1].end for said in spoken]
+
+    assert pauses() == pauses()
+    assert len(set(pauses())) > 50
+    assert min(pauses()) >= LEAST_PAUSE_S - 1e-9
+    assert statistics.median(pauses()) == pytest.approx(PAUSE.p50, rel=0.2)
+
+
 def test_noise_shows_a_wrong_word_first_and_then_the_right_one() -> None:
     noisy = replace(_exact(CALM), misheard=1.0)
-    shown = [update.text for _, update in hear(sounds(("open the settings",))[0], "u1", noisy, Draws("x"))]
+    shown = [
+        update.text
+        for _, update in hear(sounds(("open the settings",), Draws("x"))[0], "u1", noisy, Draws("x"))
+    ]
     assert "settings" not in shown[2]
     assert shown[-1] == "open the settings"
 
@@ -114,10 +131,10 @@ def test_a_step_that_ran_though_it_was_taken_back_is_not_finished_as_asked() -> 
 
     It needs an answer at just the wrong moment, and when that is depends on the server.
     """
-    request, times = _one("taken back later"), [0.9 + n / 20 for n in range(20)]
+    request, times = _one("taken back later"), [0.5 + n / 20 for n in range(30)]
     tries = [
         [
-            run_virtual(play(request, replace(_exact(CALM), answer=Spread(t, t), voice_hold=hold), seed=0))
+            run_virtual(play(request, replace(_exact(CALM), answer=Spread(t, t), voice_hold=hold), seed=2))
             for t in times
         ]
         for hold in (0.0, 1.0)
@@ -349,7 +366,7 @@ async def _runs_after(
     return [round(at - began, 2) for at in computer.all_acted]
 
 
-GO, NEXT, _, PRESS = (step.line for step in _one("deep in a menu").steps)
+GO, _, NEXT, PRESS = (step.line for step in _one("deep in a menu").steps)
 CLEAR: dict[str, Any] = {"from_partial": True, "clause_clear": True}
 
 
@@ -364,6 +381,33 @@ def test_what_changes_something_waits_a_moment_if_the_sentence_may_go_on() -> No
     assert run_virtual(_runs_after(computer, (1.0, _order(PRESS, **CLEAR)))) == [1.5]
 
 
+def _speaks(computer: Computer, *orders: tuple[float, dict[str, Any]], end: float | None) -> list[float]:
+    """The person speaks from the start, and stops at ``end`` if there is one."""
+
+    async def scene() -> list[float]:
+        computer.hears_voice(1)
+        if end is not None:
+            asyncio.get_running_loop().call_later(end, computer.hears_silence)
+        return await _runs_after(computer, *orders)
+
+    return run_virtual(scene())
+
+
+def test_what_changes_something_waits_for_the_end_of_its_sentence() -> None:
+    """And for 0.4 s after that. Then its control is read."""
+    computer, _ = _device()
+    assert _speaks(computer, (1.0, _order(PRESS, **CLEAR)), end=3.0) == [3.5]
+    free, _ = _device()
+    assert _speaks(free, (1.0, _order(GO, **CLEAR)), end=3.0) == [1.1]
+
+
+def test_it_goes_back_if_the_sentence_does_not_end() -> None:
+    computer, heard = _device(sentence=2.0)
+    orders = (1.0, _order(PRESS, **CLEAR)), (1.2, _order(GO, "a2", **CLEAR))
+    assert _speaks(computer, *orders, end=None) == []
+    assert [(one.id, one.status) for one in heard.results] == [("a1", "stale"), ("a2", "cancelled")]
+
+
 def test_what_only_moves_around_does_not_wait_if_its_part_is_clear() -> None:
     computer, _ = _device()
     assert run_virtual(_runs_after(computer, (1.0, _order(GO, **CLEAR)))) == [1.1]
@@ -374,6 +418,64 @@ def test_a_new_voice_holds_a_step_for_older_words() -> None:
     assert run_virtual(_runs_after(held, (1.0, _order(GO)), voice=1.05)) == [2.15]
     free, _ = _device()
     assert run_virtual(_runs_after(free, (1.0, _order(GO, **CLEAR)), voice=1.05)) == [1.1]
+
+
+def test_words_for_somebody_else_end_the_hold() -> None:
+    computer, _ = _device(voice_hold=1.5)
+
+    async def scene() -> list[float]:
+        computer.hears_voice(1)
+        said = {"state": "ignored", "rev": 0, "ask": 2}
+        asyncio.get_running_loop().call_later(1.5, computer.on_event, m.TASK, said)
+        return await _runs_after(computer, (1.0, _order(GO)), voice=1.05)
+
+    assert run_virtual(scene()) == [1.6]
+    assert not computer.over  # the first request is still open
+
+
+def test_words_for_somebody_else_do_not_open_a_finished_request_again() -> None:
+    computer, _ = _device()
+
+    async def scene() -> None:
+        computer.hears_voice(1)
+        computer.on_event(m.TASK, {"state": "done", "rev": 1, "ask": 1})
+        computer.hears_voice(2)
+        computer.on_event(m.TASK, {"state": "ignored", "rev": 1, "ask": 2})
+        await asyncio.sleep(1)
+
+    run_virtual(scene())
+    assert computer.ended == "done"
+
+
+def test_new_voices_hold_a_step_for_four_seconds_in_all() -> None:
+    computer, _ = _device(voice_hold=1.5)
+
+    async def scene() -> list[float]:
+        loop = asyncio.get_running_loop()
+        for number in range(2, 12):
+            loop.call_later(0.5 * number, computer.hears_voice, number)
+        ran = await _runs_after(computer, (1.0, _order(GO)))
+        await asyncio.sleep(5)
+        return ran or [round(at, 2) for at in computer.all_acted]
+
+    assert run_virtual(scene()) == [5.1]
+
+
+def test_the_device_notices_a_voice_only_after_its_first_sound() -> None:
+    late = replace(_exact(CALM), voice=Spread(0.2, 0.2))
+    noticed: list[float] = []
+
+    class Hears(Computer):
+        def hears_voice(self, number: int) -> None:
+            noticed.append(asyncio.get_running_loop().time())
+            super().hears_voice(number)
+
+    async def scene() -> None:
+        with patch.object(play_module, "Computer", Hears):
+            await play(_one("one step"), late, 1)
+
+    run_virtual(scene())
+    assert noticed == [pytest.approx(play_module.START_S + 0.2)]
 
 
 def test_a_voice_comes_too_late_once_the_pointer_moves() -> None:
@@ -425,3 +527,6 @@ def test_one_command_prints_and_keeps_the_results(tmp_path: Path, capsys: pytest
     assert len(kept["tries"]) == 2 * (len(REQUESTS) + STOPS)
     main(["--only", "usual", "--tries", "2", "--against", str(out)])
     assert "before" in capsys.readouterr().out
+    for other in (["--tries", "3"], ["--tries", "2", "--voice-hold", "1.5"]):
+        with pytest.raises(SystemExit, match="tries: 2" if len(other) == 2 else "voice_hold: 0"):
+            main(["--only", "usual", *other, "--against", str(out)])

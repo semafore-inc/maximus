@@ -48,7 +48,7 @@ def test_a_watch_that_ends_in_a_drawing_asks_no_more(answer):
 
 def test_a_step_waits_for_the_end_of_that_without_a_question():
     async def scene(s):
-        happens(s, 'click 5 5 button "Open"\ndone')
+        happens(s, 'click 5 5 tab "Open"\ndone')
         await looks(s, "live")
         await s.say("open the download when it is finished")
         await asyncio.sleep(10)
@@ -201,7 +201,7 @@ def test_a_shorter_conversation_says_whether_the_person_still_speaks(final, how)
             s.show()
             await asyncio.sleep(0.3)
 
-    steps = [f'click {n} {n} button "B{n}"\n' for n in range(1, 9)]
+    steps = [f'click {n} {n} row "B{n}"\n' for n in range(1, 9)]
     s = play(scene, steps, seconds=4)
     short = [talk for talk in s.model.asked if "earlier, in short" in talk.messages[1].text]
     assert f'The request now ({how}): "click all of them"' in short[0].messages[1].text

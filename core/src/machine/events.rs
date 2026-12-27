@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use super::asks::{Asks, Source};
 use super::report::Known;
-use super::{ANEW_LIMIT_MS, MAX_WAITING, Pointer, READY, Stage, Task, TaskState};
+use super::{ANEW_LIMIT_MS, MAX_WAITING, Pointer, READY, Stage, Task, TaskState, Wait};
 use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DENIED, MAX_DISPLAYS, MAX_PAST_TASKS, MAX_PICTURED};
 use crate::action::{self, Action, Kind};
 use crate::effect;
@@ -63,8 +63,9 @@ impl Core {
             "approval" => self.answer(event),
             "connection" => self.connection(event),
             "speech" => {
-                let is_cut = event.get("cut").is_some_and(|cut| !matches!(cut, Value::Null | Value::Bool(false)));
-                self.speech(event.get("state").and_then(Value::as_str).unwrap_or_default(), is_cut);
+                let is_so = |name| event.get(name).is_some_and(|v| !matches!(v, Value::Null | Value::Bool(false)));
+                let state = event.get("state").and_then(Value::as_str).unwrap_or_default();
+                self.speech(state, is_so("cut"), is_so("unsure"));
             }
             "task" => self.task_message(message),
             "action" => self.action_message(message),
@@ -175,7 +176,9 @@ impl Core {
     fn user_input(&mut self) {
         self.last_input = Some(self.now);
         self.interrupt_running();
-        if let Some(Item { stage: Stage::Checking { void, .. }, .. }) = self.queue.front_mut() {
+        let Some(item) = self.queue.front_mut() else { return };
+        item.voice_since = None; // no television moves the mouse, so what is said next is likely theirs
+        if let Stage::Checking { void, .. } = &mut item.stage {
             *void = true;
         }
     }
@@ -291,7 +294,8 @@ impl Core {
     }
 
     /// `is_cut` says that nobody heard how the sentence ended, so it may have been a "don't".
-    fn speech(&mut self, state: &str, is_cut: bool) {
+    /// `is_unsure` says that the app will tell later whether it was so.
+    fn speech(&mut self, state: &str, is_cut: bool, is_unsure: bool) {
         match state {
             "started" => {
                 self.before_asking(false);
@@ -305,9 +309,15 @@ impl Core {
                 if is_cut && self.asks.is_speaking() {
                     self.cut_off = Some(self.asks.newest());
                 }
-                self.asks.stop_speaking(self.now);
+                let was_speaking = self.asks.is_speaking();
+                self.asks.stop_speaking(self.now, is_unsure && !is_cut);
+                if is_cut && was_speaking {
+                    self.asks.complete(self.now, true);
+                }
                 self.drop_settled("task_finished");
             }
+            // The server says only now how the speech that ended last had ended.
+            "complete" => self.asks.complete(self.now, is_cut),
             _ => {}
         }
     }
@@ -323,7 +333,7 @@ impl Core {
         if matches!(item.stage, Stage::Asking) {
             self.out.push(effect::approval_hide(&approval.name));
         }
-        (item.held, item.stage) = (true, Stage::Waiting { until, for_silence: false });
+        (item.held, item.stage) = (true, Stage::Waiting { until, wait: Wait::Time });
     }
 
     /// The news that the first step waited for is there, so it goes on.
@@ -647,6 +657,7 @@ impl Core {
             asked: None,
             texts: Vec::new(),
             held: false,
+            voice_since: None,
         });
     }
 

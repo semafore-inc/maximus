@@ -8,7 +8,7 @@ finish the sentence. It is an open alternative to [OpenAI Skydive](https://opena
 
 ## What it will do
 
-- **Work while you speak.** It clicks, types and scrolls as your request takes shape.
+- **Work while you speak.** It opens apps, scrolls and finds its way as your request takes shape.
 - **Change course when you do.** Keep talking, or type, and it adjusts.
 - **Show, not only do.** It points, draws and writes short notes on top of your screen.
 - **Give way to you.** Your mouse and keyboard always win. Stop works even when the server does not answer.

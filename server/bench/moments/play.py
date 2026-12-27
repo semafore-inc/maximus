@@ -18,7 +18,7 @@ from .computer import Computer
 from .conditions import Conditions, Draws
 from .knows import Knows
 from .requests import Request
-from .speech import Sound, hear, sounds
+from .speech import APART_S, Sound, hear, pause, sounds
 
 START_S = 1.0  #: The first word.
 LIMIT_S = 90.0
@@ -70,9 +70,11 @@ async def play(request: Request, conditions: Conditions, seed: int, name: str = 
     computer.tell(lambda one: one.view(m.View(one.epoch, m.LIVE)))
     computer.begin()
     clock = asyncio.ensure_future(computer.tick(conditions.clock)) if conditions.clock else None
-    spoken = sounds(request.says, loop.time() + START_S)
+    spoken = sounds(request.says, draws, loop.time() + START_S)
     computer.taken_back = _end_of(spoken, request.until) if request.until else float("inf")
     over = _speak(computer, spoken, conditions, draws)
+    others = sounds(request.beside, draws, spoken[-1][-1].end + pause(draws))
+    _speak(computer, others, conditions, draws, first=len(spoken) + 1)
     said_stop: float | None = None
     with contextlib.suppress(TimeoutError):
         async with asyncio.timeout(LIMIT_S):
@@ -80,7 +82,7 @@ async def play(request: Request, conditions: Conditions, seed: int, name: str = 
                 await _until(computer, lambda: computer.right >= (request.stops_after or 0) or computer.over)
                 if computer.over:
                     raise TimeoutError  # it gave up before that
-                said = sounds(("stop",), loop.time() + 0.1)
+                said = sounds(("stop",), draws, loop.time() + 0.1)
                 said_stop = said[0][0].end
                 over = _speak(computer, said, conditions, draws, first=len(spoken) + 1)
             await asyncio.sleep(max(0.0, over - loop.time()))
@@ -113,8 +115,10 @@ def _speak(
     """Sends the words when they are heard. Returns when the last of them has gone out."""
     loop, last = asyncio.get_running_loop(), 0.0
     for number, said in enumerate(spoken, first):
-        loop.call_at(said[0].start, _begins, computer, number)
-        for at, update in hear(said, f"u{number}", conditions, draws):
+        updates = hear(said, f"u{number}", conditions, draws)
+        noticed = said[0].start + draws.time("voice", conditions.voice)
+        loop.call_at(min(noticed, updates[0][0] - APART_S), _begins, computer, number)
+        for at, update in updates:
             loop.call_at(at, _heard, computer, update)
             last = max(last, at)
     return last + 0.001
@@ -126,7 +130,10 @@ def _begins(computer: Computer, number: int) -> None:
 
 
 def _heard(computer: Computer, update: m.WordUpdate) -> None:
-    computer.speaking = not update.final
+    if update.final:
+        computer.hears_silence()
+    else:
+        computer.speaking = True
     computer.tell(partial(_pass_on, update=update))
 
 

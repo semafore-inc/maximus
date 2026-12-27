@@ -94,6 +94,7 @@ class Device:
     _open: bool = False
     _talking: bool = False
     _zero: float = 0.0
+    _free: float = 0.0  #: When the last step so far is over, on the loop's clock.
 
     def __post_init__(self) -> None:
         self.state = self.case.start
@@ -173,7 +174,8 @@ class Device:
             self.drawn.append(at)
             loop.call_soon(self._answer, data["id"], "done")
         else:
-            loop.call_later(ACT_S, self._perform, data["id"], action, rev, at)
+            self._free = max(self._free, loop.time()) + ACT_S  # one after another, as on the real device
+            loop.call_at(self._free, self._perform, data["id"], action, rev, at)
 
     def _perform(self, name: str, action: m.Action, rev: int, at: float) -> None:
         used = name_of(action)

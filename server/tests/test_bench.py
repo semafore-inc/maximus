@@ -34,12 +34,11 @@ def test_a_model_that_knows_the_answers_passes(name, habits):
     assert len(changed) == len(set(changed)), "a step ran twice"
 
 
-def test_a_quick_model_starts_early_and_changes_course():
+def test_a_quick_model_presses_no_button_that_the_person_then_takes_back():
+    """ "Make it a pie, no, a bar": the button waits for the end of the sentence."""
     result = play("correct_chart")
-    assert result.before_the_end
-    assert result.steps == ("click Pie: done", "click Bar: done")
-    assert result.first_action_ms < 400
-    assert result.correction_ms < 400
+    assert result.steps == ("click Bar: done",)
+    assert not result.before_the_end
 
 
 class _Always:
@@ -281,9 +280,9 @@ def test_a_correction_that_was_not_followed_has_no_time():
 
 
 def test_a_wrong_first_step_is_not_the_first_right_one():
-    result, _ = told("find_button", 'click 87 107 button "Table"\n', 'click 197 107 button "Bar"\n')
+    result, _ = told("find_button", 'click 87 107 tab "Table"\n', 'click 197 107 tab "Bar"\n')
     assert result.why == "wrong action"
-    only_right, _ = told("find_button", 'click 197 107 button "Bar"\n')
+    only_right, _ = told("find_button", 'click 197 107 tab "Bar"\n')
     assert result.first_action_ms > only_right.first_action_ms
 
 
@@ -304,7 +303,8 @@ def test_the_words_of_side_conversations_reach_the_model():
 @pytest.mark.parametrize("key", ["cmd+o", "cmd+down"])
 def test_the_keyboard_may_be_used_to_open_a_file(key):
     row = 'click 390 507 row "Meeting notes"\n'
-    assert told("find_file", row, f"key {key}\n")[0].why == ""
+    until_the_end = [f"key {key}\n"] * 4  # it waits for that, and has to be written again after each word
+    assert told("find_file", row, *until_the_end)[0].why == ""
 
 
 def test_counts_that_follow_the_closing_line_are_kept():

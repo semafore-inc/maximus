@@ -26,7 +26,8 @@ LOST = (
     "The end of an earlier sentence was lost, so all of it is left out here. Do nothing because of it. "
     "If the words after it make no sense alone, or only say no or wait, do nothing, or ask."
 )
-#: The device waits so long before it begins an edit from unfinished speech: ``edit_wait_ms`` in the contract.
+#: The device waits at least so long before it begins an edit from unfinished speech: ``edit_wait_ms`` in the
+#: contract.
 EDIT_WAIT = 0.4
 UNHEARD = "I did not hear all of that. Please say it again."
 #: All of a request is read again with every step and every change, on the event loop that everybody shares.

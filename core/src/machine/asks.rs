@@ -4,6 +4,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Whoever speaks up while a step waits may want something else. The first words are at the server after about 0.6 s, in
+/// noise after more than a second, and it takes the step back then. So the step waits for this long from the first sound,
+/// and goes on if nothing came.
+const VOICE_HOLD_MS: u64 = 1_500;
+
 /// How the person asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Source {
@@ -17,6 +22,10 @@ pub(super) enum Source {
 struct Ask {
     /// When the person had finished it, or when the connection came up after that. Not set while they still say it.
     said: Option<u64>,
+    /// When the server had understood it to its end, as far as the app knows. That can be later than `said`.
+    heard: Option<u64>,
+    /// It broke off, and nobody heard how it would have gone on.
+    is_cut: bool,
     answered: bool,
     source: Source,
     /// When it was made, or when the connection was lost after that.
@@ -45,6 +54,8 @@ pub(super) struct Asks {
     unsettled: BTreeMap<u64, Ask>,
     /// The request the person is still saying.
     speaking: Option<u64>,
+    /// What they said before that, or last.
+    said_last: Option<u64>,
     /// Words that do not show the screen, because they began while nobody seemed to be there to answer them.
     unseen: BTreeSet<u64>,
     /// The server finished that request already. It counts once the person has said it to the end.
@@ -72,6 +83,35 @@ impl Asks {
 
     pub(super) fn is_speaking(&self) -> bool {
         self.speaking.is_some()
+    }
+
+    /// The newest words after this step whose request is open, and until when the step waits for them. That the server
+    /// answered is no reason to go on, because it also does so while it still thinks about them.
+    pub(super) fn voice_after(&self, step: Option<u64>) -> Option<(u64, u64)> {
+        let is_newer = |(number, ask): &(&u64, &Ask)| ask.source == Source::Speech && Some(**number) > step;
+        let (number, ask) = self.unsettled.iter().rev().find(is_newer)?;
+        Some((*number, ask.since.saturating_add(VOICE_HOLD_MS)))
+    }
+
+    /// The spoken words that a step came from, if they are still open, and when their end was there.
+    pub(super) fn words_of(&self, step: Option<u64>) -> Option<Option<u64>> {
+        let is_spoken = |(number, ask): &(&u64, &Ask)| ask.source == Source::Speech && Some(**number) <= step;
+        self.unsettled.iter().rev().find(is_spoken).map(|(_, ask)| ask.heard)
+    }
+
+    /// The words that a step came from broke off, or others did and nothing whole was said since.
+    pub(super) fn is_cut_short(&self, step: Option<u64>) -> bool {
+        let is_over =
+            |(number, ask): &(&u64, &Ask)| ask.source == Source::Speech && Some(**number) <= step && ask.said.is_some();
+        self.unsettled.iter().rev().find(is_over).is_some_and(|(_, ask)| ask.is_cut)
+    }
+
+    /// How the speech that ended last did end. `is_cut`: nobody heard it.
+    pub(super) fn complete(&mut self, now: u64, is_cut: bool) {
+        if let Some(ask) = self.said_last.and_then(|ask| self.unsettled.get_mut(&ask)) {
+            ask.is_cut |= is_cut;
+            ask.heard.get_or_insert(now);
+        }
     }
 
     pub(super) fn is_unsettled(&self, ask: Option<u64>) -> bool {
@@ -114,18 +154,45 @@ impl Asks {
 
     /// Text reaches the server in full, now or on the next connection.
     pub(super) fn typed(&mut self, now: u64) {
-        self.add(Ask { said: Some(now), answered: false, source: Source::Typed, since: now, carried: true, spared: 0 });
+        self.add(Ask {
+            said: Some(now),
+            heard: Some(now),
+            is_cut: false,
+            answered: false,
+            source: Source::Typed,
+            since: now,
+            carried: true,
+            spared: 0,
+        });
     }
 
     /// The person gave the computer back, which is a request to go on.
     pub(super) fn resumed(&mut self, now: u64, carried: bool) {
-        self.add(Ask { said: Some(now), answered: false, source: Source::Resume, since: now, carried, spared: 0 });
+        self.add(Ask {
+            said: Some(now),
+            heard: Some(now),
+            is_cut: false,
+            answered: false,
+            source: Source::Resume,
+            since: now,
+            carried,
+            spared: 0,
+        });
     }
 
     /// The person started to speak. Whatever they were saying before is complete.
     pub(super) fn start_speaking(&mut self, now: u64, carried: bool, seen: bool) {
-        self.add(Ask { said: None, answered: false, source: Source::Speech, since: now, carried, spared: 0 });
-        self.stop_speaking(now);
+        self.add(Ask {
+            said: None,
+            heard: None,
+            is_cut: false,
+            answered: false,
+            source: Source::Speech,
+            since: now,
+            carried,
+            spared: 0,
+        });
+        self.stop_speaking(now, false);
         self.speaking = Some(self.newest);
         // Only what is still open counts.
         self.unseen.retain(|ask| self.unsettled.contains_key(ask));
@@ -134,9 +201,14 @@ impl Asks {
         }
     }
 
-    pub(super) fn stop_speaking(&mut self, now: u64) {
-        if let Some(ask) = self.speaking.take().and_then(|ask| self.unsettled.get_mut(&ask)) {
-            ask.said = Some(now);
+    /// `is_unsure`: whether the end was understood is not known yet, and [`Asks::complete`] follows.
+    pub(super) fn stop_speaking(&mut self, now: u64, is_unsure: bool) {
+        if let Some(words) = self.speaking.take() {
+            self.said_last = Some(words);
+            if let Some(ask) = self.unsettled.get_mut(&words) {
+                ask.said = Some(now);
+                ask.heard = (!is_unsure).then_some(now);
+            }
         }
         self.settle_finished();
     }

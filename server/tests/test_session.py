@@ -13,8 +13,8 @@ from maximus_server.runtime import Options
 from maximus_server.seeing import Frame
 from maximus_server.tasks import describe
 
-BAR = 'click 500 300 button "Bar"\n'
-PIE = 'click 700 300 button "Pie"\n'
+BAR = 'click 500 300 tab "Bar"\n'
+PIE = 'click 700 300 tab "Pie"\n'
 
 
 # ---- acting while the person speaks ---------------------------------------------------------
@@ -66,7 +66,7 @@ def test_more_detail_keeps_the_work_and_the_rev():
             "turn this into a bar chart and put the legend on the right", gap=0.4,
         )  # fmt: skip
 
-    s = play(scene, [BAR, "wait", 'click 900 500 item "Right"\ndone'], then="done")
+    s = play(scene, [BAR, "wait", 'click 900 500 tab "Right"\ndone'], then="done")
     assert s.labels == ["Bar", "Right"]
     assert {rev for _, rev in s.states} == {1}
     assert any('heard more (still speaking): "and put the legend"' in s.heard_by_model(i) for i in (1, 2))
@@ -155,7 +155,7 @@ def test_do_not_close_that_never_closes_even_if_the_model_tries():
     async def scene(s):
         await s.say("make it blue but don't close that")
 
-    s = play(scene, ['click 10 10 button "Blue"\nclick 990 10 button "Close"\ndone'])
+    s = play(scene, ['click 10 10 tab "Blue"\nclick 990 10 button "Close"\ndone'])
     assert s.labels == ["Blue"]
     assert s.session.counters["blocked_forbidden"] == 1
 
@@ -210,7 +210,7 @@ def test_side_talk_during_work_does_not_disturb_it():
         await s.say("make a bar chart with a title")
         await s.say("yeah the blue ones", utterance="u2")
 
-    s = play(scene, [BAR, "ignore", 'click 1 1 button "Title"\ndone'])
+    s = play(scene, [BAR, "ignore", 'click 1 1 tab "Title"\ndone'])
     assert s.labels == ["Bar", "Title"]
     assert s.states[-1] == ("done", 1)
 
@@ -331,7 +331,7 @@ def test_unknown_looks_again_before_repeating():
         assert len(s.model.asked) == 1  # no new picture yet, so nothing happens
         s.show()
 
-    add = 'click 5 5 button "Add row"\n'
+    add = 'click 5 5 tab "Add row"\n'
     s = play(scene, [add, add + "done"], ["yes a1"], obey=False)
     assert "check: a1 ran" in s.heard_by_model(1)
 
@@ -445,7 +445,7 @@ def test_after_a_reconnection_nothing_is_repeated_blindly():
         assert len(s.actions) == 1
         s.show()
 
-    add = 'click 5 5 button "Add row"\n'
+    add = 'click 5 5 tab "Add row"\n'
     s = play(scene, [add, add + "done", "done"], ["yes a1"], obey=False, seconds=1)
     assert "The connection was lost" in s.heard_by_model(1)
     assert "check: a1 ran" in s.heard_by_model(1)
@@ -458,7 +458,7 @@ def test_a_stop_pressed_while_offline_counts():
         s.session.reconnected(s.runtime, m.Hello(2, "r", ()))
         s.show()
 
-    s = play(scene, ['click 5 5 button "Add row"\n'], obey=False)
+    s = play(scene, ['click 5 5 tab "Add row"\n'], obey=False)
     assert s.session.task is None
     assert s.session.epoch == 2
 
@@ -470,7 +470,7 @@ def test_bad_lines_are_dropped_and_counted_and_the_model_is_told():
     async def scene(s):
         await s.say("make it a bar chart")
 
-    s = play(scene, ['I will click it.\nclick 5000 1 button "Bar"\n', BAR + "done"])
+    s = play(scene, ['I will click it.\nclick 5000 1 tab "Bar"\n', BAR + "done"])
     assert s.labels == ["Bar"]
     assert s.session.counters["dropped"] == 2
     assert s.session.counters["dropped_unknown_verb"] == 1
@@ -567,7 +567,7 @@ def test_the_conversation_only_grows_from_call_to_call():
         await s.say("now make it a pie", utterance="u2")
 
     options = Options(keep_pictures=99)
-    s = play(scene, [BAR, 'click 1 1 button "Labels"\ndone', PIE + "done"], options=options)
+    s = play(scene, [BAR, 'click 1 1 tab "Labels"\ndone', PIE + "done"], options=options)
     asked = [talk.messages for talk in s.model.asked]
     assert len(asked) >= 3
     for before, after in pairwise(asked):
@@ -581,7 +581,7 @@ def test_a_shorter_conversation_is_prepared_when_it_is_quiet():
         assert len(s.model.warmed) == 1
         await s.say("and blue", utterance="u2")
 
-    s = play(scene, [BAR + 'done "Done."', 'click 1 1 button "Blue"\ndone'],
+    s = play(scene, [BAR + 'done "Done."', 'click 1 1 tab "Blue"\ndone'],
              options=Options(shorten_at=100, read_ahead=True), seconds=3)  # fmt: skip
     short = s.model.warmed[0]
     assert short.pictures == 1
