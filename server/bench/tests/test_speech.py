@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
+from bench.speech import __main__ as speech
 from bench.speech import listen, sound, voices, wire
 from bench.speech.hear import Heard, HearingError, NemoRealtime, Text, VllmRealtime
 from bench.speech.score import compare, lost, places, words
@@ -158,6 +159,7 @@ def test_a_word_counts_when_it_is_whole():
     found = listen.judge(clip(), shown)
     assert found.word_ms == (200, 150, 700)
     assert found.final_ms == 200
+    assert found.first_ms == 1100 - voices.LEAD_MS
     assert (found.wrong, found.keys, found.keys_lost, found.changed) == (0, 2, 0, 0)
 
 
@@ -403,3 +405,18 @@ def test_nemo_may_finish_a_part_and_go_on():
     ):
         text = NemoRealtime("m", "ws://x")._read(message, text)
     assert text == Text("Write to Sam. But do not send it.", over=True)
+
+
+def test_nobody_spoke_so_there_is_no_first_text():
+    assert listen.judge(clip(text="", parts=(), ends_ms=()), [(1100, Heard("oh", True))]).first_ms is None
+
+
+def test_one_command_times_a_recogniser_that_runs(folder, capsys):
+    async def run():
+        async with server(folder) as url:
+            await speech.measure(url, "nemo-realtime", "m", folder, repeats=1, only=("not_send",))
+
+    asyncio.run(run())
+    shown = capsys.readouterr().out
+    assert "First sound to first text" in shown
+    assert "End of the sound to the final text" in shown

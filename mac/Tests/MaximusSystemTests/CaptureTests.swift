@@ -73,6 +73,7 @@ struct CaptureTests {
 
     @MainActor private final class Seen {
         var pictures: [(width: Int, height: Int, changed: [CGRect], at: UInt64?)] = []
+        var sketches = 0
         var problems: [String] = []
     }
 
@@ -127,7 +128,7 @@ struct CaptureTests {
 
     @MainActor @Test func aPictureThatCannotBeMadeIsReported() async throws {
         let seen = Seen()
-        let receiver = Receiver { _, _, _ in } failed: { seen.problems.append($0.reason) } missed: { seen.problems.append("missed") }
+        let receiver = Receiver { _, _, _, _ in } failed: { seen.problems.append($0.reason) } missed: { seen.problems.append("missed") }
         receiver.receive(try sample(.idle, pixels: false))
         receiver.receive(try sample(.complete, pixels: false))
         receiver.stopped(CocoaError(.featureUnsupported))
@@ -137,7 +138,10 @@ struct CaptureTests {
 
     @MainActor @Test func onlyCompletePicturesArePassedOn() async throws {
         let seen = Seen()
-        let receiver = Receiver { seen.pictures.append(($0.width, $0.height, $1, $2)) } failed: { seen.problems.append($0.reason) }
+        let receiver = Receiver {
+            seen.pictures.append(($0.width, $0.height, $1, $2))
+            seen.sketches += $3 == nil ? 0 : 1
+        } failed: { seen.problems.append($0.reason) }
         let area = CGRect(x: 2, y: 3, width: 10, height: 5)
         receiver.receive(try sample(.idle))
         receiver.receive(try sample(nil))
@@ -148,5 +152,6 @@ struct CaptureTests {
         #expect(seen.pictures.count == 1 && seen.problems.count == 1)
         let picture = try #require(seen.pictures.first)
         #expect(picture.width == 32 && picture.height == 16 && picture.changed == [area])
+        #expect(seen.sketches == 1, "made here, and not on the main thread")
     }
 }

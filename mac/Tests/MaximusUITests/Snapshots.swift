@@ -34,11 +34,18 @@ import SwiftUI
     // MARK: Without showing anything
 
     /// Draws every window's states, in light and dark.
-    func renderAll() {
-        for dark in [false, true] { drawings(dark).forEach { name, image in save(image, as: name + (dark ? "-dark" : "")) } }
+    /// - Returns: the names of all that should be there now, also of those that could not be drawn.
+    func renderAll() -> [String] {
+        [false, true].flatMap { dark in
+            drawings(dark).map { name, image in
+                let name = name + (dark ? "-dark" : "")
+                if let image { save(image, as: name) }
+                return name
+            }
+        }
     }
 
-    private func drawings(_ dark: Bool) -> [(name: String, image: NSImage)] {
+    private func drawings(_ dark: Bool) -> [(name: String, image: NSImage?)] {
         let bars = Self.moments.map { ("bar-\($0.state)", bar(Self.model(at: $0.state, in: $0.chapter), dark)) }
         let chat = [
             Detail("App", "WhatsApp"), Detail("Control", "Send"), Detail("Type a message to Mom", "Hi"),
@@ -62,7 +69,6 @@ import SwiftUI
             ("lines", question("Run “cd garden && ⏎ rm -rf build” in Terminal?", [Detail("Runs", "Each of its 2 lines by itself")], chat), false),
             ("middle", question("Type “tmp/” into “shell” in Terminal, together with “$ rm -rf build”?", [Detail("Not certain", "The whole command. Look at the window first")], chat), false),
             ("pay", question("Click “Place your order” in Safari?", [Detail("Total", "$12.99"), Detail("Window", "Garden shop")], chat), false),
-            ("memory", Approval(id: "a", digest: "d", summary: "Remember this?", lines: [Detail("Remember", "Mom is Mama in WhatsApp")], details: [], isAboutMemory: true), false),
             ("not-read", question("Send in Mail?", [Detail("Not read", "A part of this window. Look at it first"), Detail("Not certain", "Whom it goes to. Look at the window first")], [cut]), false),
         ].map { name, asked, isOpen in
             ("approval-\(name)", draw(ApprovalCard(approval: asked, showsDetails: isOpen) { _ in }.frame(width: 420).background(Look.card), nil, dark))
@@ -85,7 +91,8 @@ import SwiftUI
             ("connected", .connected, true), ("resting", .resting, false), ("connecting", .connecting, false),
             ("trying-again", .tryingAgain("The server does not answer"), false),
             ("refused", .refused("The token was not accepted."), false),
-            ("starting", .waiting(.starting(minutes: 12)), false), ("full", .waiting(.full), false), ("cannot-start", .waiting(.cannotStart), false),
+            ("starting", .waiting(.starting(minutes: 12)), false), ("held", .waiting(.held(isLong: false)), false),
+            ("full", .waiting(.full), false), ("cannot-start", .waiting(.cannotStart), false),
             ("made-room", .waiting(.madeRoom), false),
         ]
         let connections = links.map { name, state, isUp in
@@ -139,12 +146,10 @@ import SwiftUI
         let hearing = Self.hearing.map { name, state in
             (name, draw(SettingsView(model: Self.pretendServer(hearing: FakeHearingFiles(state)).model), NSSize(width: 560, height: 1650), dark))
         }
-        let hearsAll = [("settings-hears-everything", draw(
-            SettingsView(model: Self.pretendServer(hearing: FakeHearingFiles(Self.hearing[0].state), heardHere: .everything).model), NSSize(width: 560, height: 1650), dark))]
         let lines = Memory(FakeLines())
         _ = lines.add("Mom is Mama in WhatsApp", as: "a")
         _ = lines.add("I like short mails, without a greeting, and always signed with my first name only", as: "b")
-        let keeping = Self.pretendServer(core: Keeping(), memory: Memory(FakeLines()))
+        let keeping = Self.pretendServer(core: Keeping(["Mom is Mama in WhatsApp", "I like short mails"]), memory: Memory(FakeLines()))
         keeping.link.onEvent?(.keep([:]))
         let remembered = [
             ("bar-remembered", bar(keeping.model, dark)),
@@ -164,7 +169,7 @@ import SwiftUI
         ]
         let overlay = [("drawings", draw(
             OverlayView(session: Self.model(in: "drawings") { $0.drawings.count == 4 }.session).background(Color(nsColor: .windowBackgroundColor)), NSSize(width: 980, height: 600), dark))]
-        return (bars + questions + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + hearing + hearsAll + remembered + reminder + missing + listening + overlay).compactMap { name, image in image.map { (name, $0) } }
+        return (bars + questions + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + hearing + remembered + reminder + missing + listening + overlay).map { ($0.0, $0.1) }
     }
 
     static var accounts: [(name: String, account: Account, state: LinkState)] {
@@ -269,7 +274,7 @@ import SwiftUI
     }
 
     /// Looks as if it was connected to a server. The link in it reaches nothing.
-    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, ownApp: OwnApp? = nil, hearing: (any HearingFilesLoading)? = nil, heardHere: HeardHere = .answers, memory: Memory? = nil, state: LinkState = .connected, isLive: Bool = false,
+    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, ownApp: OwnApp? = nil, hearing: (any HearingFilesLoading)? = nil, memory: Memory? = nil, state: LinkState = .connected, isLive: Bool = false,
         destination: Destination = .server(address: "maximus.example.com"), canConnect: Bool = true, refused: [Permission] = []
     ) -> (model: AppModel, link: NoLink, clock: ManualClock) {
         let clock = ManualClock(), link = NoLink()
@@ -278,7 +283,7 @@ import SwiftUI
         settings.textSize = size
         (settings.finishedSetup, settings.askedLiveScreen, settings.liveScreen) = (true, true, isLive)
         let model = AppModel(
-            store: MemorySettings(settings), permissions: FakePermissions(.all(but: refused)), clock: clock, canConnect: canConnect, account: account, ownApp: ownApp, hearing: hearing, heardHere: { heardHere }, memory: memory
+            store: MemorySettings(settings), permissions: FakePermissions(.all(but: refused)), clock: clock, canConnect: canConnect, account: account, ownApp: ownApp, hearing: hearing, memory: memory
         ) { wish in
             let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
             return LiveComputer(
@@ -302,10 +307,15 @@ import SwiftUI
     }
 
     /// Has a line saved, whatever it hears from the server about it.
-    private final class Keeping: Core {
+    final class Keeping: Core {
+        private let lines: [String]
+        private(set) var events: [String] = []
+        init(_ lines: [String] = ["Mom is Mama in WhatsApp"]) { self.lines = lines }
         func handle(_ eventJSON: String, nowMs: UInt64) -> String {
+            events.append(eventJSON)
             guard eventJSON.contains(#""event":"keep""#) else { return "[]" }
-            return #"[{"effect":"bar","state":"idle","text":""},{"effect":"keep","id":"k1","text":"Mom is Mama in WhatsApp"}]"#
+            let kept = lines.enumerated().map { #"{"effect":"keep","id":"k\#($0)","text":"\#($1)"}"# }
+            return "[" + ([#"{"effect":"bar","state":"idle","text":""}"#] + kept).joined(separator: ",") + "]"
         }
     }
 

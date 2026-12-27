@@ -21,9 +21,13 @@ final class Relay: @unchecked Sendable {
     let port: Int
     /// Seconds for each byte that the app sends, as on a slower network.
     private let pace: Double
+    private let delay: Double
 
-    /// - Parameter megabits: how much the app can send in a second. Without it, as much as this computer can.
-    init(to target: Int, megabits: Double? = nil) async throws {
+    /// - Parameters:
+    ///   - megabits: how much the app can send in a second. Without it, as much as this computer can.
+    ///   - delay: for how many seconds a caller is held before anything goes on to the port, as while a server starts.
+    init(to target: Int, megabits: Double? = nil, after delay: Double = 0) async throws {
+        self.delay = delay
         pace = megabits.map { 8 / ($0 * 1_000_000) } ?? 0
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
@@ -56,9 +60,11 @@ final class Relay: @unchecked Sendable {
         let other = NWConnection(host: "127.0.0.1", port: .init(rawValue: UInt16(target))!, using: .tcp)
         queue.sync { open += [one, other] }
         one.start(queue: queue)
-        other.start(queue: queue)
-        carry(from: one, to: other)
-        carry(from: other, to: one, as: Frames())
+        queue.asyncAfter(deadline: .now() + delay) { [self] in
+            other.start(queue: queue)
+            carry(from: one, to: other)
+            carry(from: other, to: one, as: Frames())
+        }
     }
 
     /// From the server. Only whole messages go on, so that others can stand between them.

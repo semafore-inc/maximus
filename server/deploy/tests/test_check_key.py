@@ -87,9 +87,14 @@ def test_a_key_without_a_limit_is_good_only_for_whoever_wants_that(look, change)
     assert look(service, "--usd-per-day", "2", "--key-without-limit")[0] == 1
 
 
-def test_an_account_that_the_key_may_not_see_has_to_be_looked_at_by_a_person(look):
-    service = MadeUpService()
-    service.account = None
+@pytest.mark.parametrize("status", [401, 403])
+def test_an_account_that_the_key_may_not_see_has_to_be_looked_at_by_a_person(look, status):
+    class Hides(MadeUpService):
+        async def reply(self, method, path, key, body):
+            found = await super().reply(method, path, key, body)
+            return type(found)(status, {}, found.chunks) if path.endswith("/credits") else found
+
+    service = Hides()
     code, said = look(service, "--usd-per-day", "2")
     assert code == 0
     assert "does not tell this key what the account has left" in said

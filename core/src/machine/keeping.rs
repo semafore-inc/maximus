@@ -1,32 +1,27 @@
 //! The lasting memory: lines that the person asked to have remembered.
 //!
-//! The app holds the list and writes it. Here is decided whether a line gets into it, and the person is asked first.
-//! It has nothing to do with the steps: no line runs anything, and no step waits for one.
+//! The app holds the list and writes it. Here is decided whether a line may get into it. Nobody is asked, because the person
+//! asked for it: they see the line, and can take it back. It has nothing to do with the steps: no line runs anything, and no
+//! step waits for one.
 
 use std::collections::VecDeque;
 
 use serde_json::{Value, json};
 
 use super::Core;
-use crate::{action, approval, effect, keep};
+use crate::{action, effect, keep};
 
 /// Lines of which the core still knows the name, so that they can be taken back.
 const MAX_LINES: usize = 64;
 /// One request cannot fill the list.
 const MAX_FOR_A_REQUEST: usize = 5;
-/// How long a question about a line stays without an answer.
-const QUESTION_LIMIT_MS: u64 = 60_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
-    /// The person is asked, or will be as soon as no step asks.
-    Asking {
-        until: u64,
-    },
     /// The app was told to save it.
     Saving,
     Saved,
-    /// It got a no, could not be saved or was taken back.
+    /// It did not fit, could not be saved or was taken back.
     Over,
 }
 
@@ -39,8 +34,6 @@ struct Line {
     state: State,
     /// The status and the reason that the server was told last.
     told: Option<(&'static str, &'static str)>,
-    /// The question while it shows: its name and its digest.
-    card: Option<(String, String)>,
 }
 
 #[derive(Default)]
@@ -49,11 +42,6 @@ pub(super) struct Keeping {
 }
 
 impl Keeping {
-    pub(super) fn due(&self) -> Option<u64> {
-        let until = |line: &Line| if let State::Asking { until } = line.state { Some(until) } else { None };
-        self.lines.iter().filter_map(until).min()
-    }
-
     fn position(&self, id: &str) -> Option<usize> {
         self.lines.iter().position(|line| line.id == id)
     }
@@ -85,12 +73,12 @@ impl Core {
 
     fn keep_line(&mut self, id: String, from: u64, message: &Value) {
         let read = self.fitting_line(from, message.get("text").unwrap_or(&Value::Null));
-        let state = match &read {
-            Err(_) => State::Over,
-            Ok(_) => State::Asking { until: self.now.saturating_add(QUESTION_LIMIT_MS) },
-        };
         let refused = read.as_ref().err().copied();
-        let line = Line { id, from, text: read.unwrap_or_default(), state, told: None, card: None };
+        let state = if refused.is_some() { State::Over } else { State::Saving };
+        let line = Line { id, from, text: read.unwrap_or_default(), state, told: None };
+        if refused.is_none() {
+            self.out.push(effect::keep(&line.id, &line.text));
+        }
         self.keeping.lines.push_back(line);
         if self.keeping.lines.len() > MAX_LINES {
             self.keeping.lines.pop_front();
@@ -104,7 +92,7 @@ impl Core {
     fn fitting_line(&self, from: u64, given: &Value) -> Result<String, &'static str> {
         let facts = self.wishes.facts().ok_or("off")?;
         let line = keep::line(given)?;
-        let on_the_way = self.keeping.texts(|state| matches!(state, State::Asking { .. } | State::Saving));
+        let on_the_way = self.keeping.texts(|state| state == State::Saving);
         if keep::is_known(facts, &line) || keep::is_known(&on_the_way, &line) {
             return Err("known");
         }
@@ -117,7 +105,6 @@ impl Core {
     fn take_back(&mut self, at: usize) {
         let Some(line) = self.keeping.lines.get(at) else { return };
         match line.state {
-            State::Asking { .. } => self.end_question(at, "denied", ""),
             State::Saving | State::Saved => self.out.push(effect::keep_undo(&line.id)),
             State::Over => self.tell_again(at),
         }
@@ -138,93 +125,7 @@ impl Core {
         self.tell_kept(at, status, "");
     }
 
-    /// Whether this was the answer to a question about a line.
-    pub(super) fn answer_about_a_line(&mut self, event: &Value) -> bool {
-        let text = |name: &str| event.get(name).and_then(Value::as_str);
-        let is_it = |line: &Line| {
-            line.card.as_ref().is_some_and(|(name, digest)| {
-                text("approval") == Some(name.as_str()) && text("digest") == Some(digest.as_str())
-            })
-        };
-        let Some(at) = self.keeping.lines.iter().position(is_it) else { return false };
-        match event.get("yes") {
-            Some(Value::Bool(true)) => {
-                self.hide_question(at);
-                if let Some(line) = self.keeping.lines.get_mut(at) {
-                    line.state = State::Saving;
-                    self.out.push(effect::keep(&line.id, &line.text));
-                }
-            }
-            Some(Value::Bool(false)) => self.end_question(at, "denied", ""),
-            _ => {}
-        }
-        true
-    }
-
-    /// After a Stop, the server does not need to hear about it.
-    pub(super) fn drop_questions(&mut self) {
-        self.hide_questions();
-        for at in 0..self.keeping.lines.len() {
-            if let Some(line) = self.keeping.lines.get_mut(at).filter(|line| matches!(line.state, State::Asking { .. }))
-            {
-                line.state = State::Over;
-            }
-        }
-    }
-
-    /// Ends the questions that nobody answered, and all of them once memory is off.
-    pub(super) fn end_old_questions(&mut self) {
-        let is_off = self.wishes.facts().is_none();
-        for at in 0..self.keeping.lines.len() {
-            match self.keeping.lines.get(at).map(|line| line.state) {
-                Some(State::Asking { .. }) if is_off => self.end_question(at, "refused", "off"),
-                Some(State::Asking { until }) if until <= self.now => self.end_question(at, "denied", "no_answer"),
-                _ => {}
-            }
-        }
-    }
-
-    /// One question at a time, or a spoken yes could mean either. Those of the steps come first.
-    pub(super) fn show_a_question(&mut self) {
-        let shown = self.keeping.lines.iter().position(|line| line.card.is_some());
-        let is_taken = self.queue.front().is_some_and(|item| item.question().is_some());
-        match (shown, is_taken) {
-            (Some(at), true) => self.hide_question(at),
-            (None, false) => {
-                let is_waiting = |line: &&mut Line| matches!(line.state, State::Asking { .. });
-                if let Some(line) = self.keeping.lines.iter_mut().find(is_waiting) {
-                    // A new name each time, so that a yes counts only for a card that shows.
-                    self.approvals = self.approvals.saturating_add(1);
-                    let (name, digest) = (format!("ap{}", self.approvals), approval::digest_of_a_line(&line.text));
-                    self.out.push(effect::ask_about_a_line(&name, &digest, &line.text));
-                    line.card = Some((name, digest));
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn end_question(&mut self, at: usize, status: &'static str, reason: &'static str) {
-        self.hide_question(at);
-        let Some(line) = self.keeping.lines.get_mut(at) else { return };
-        line.state = State::Over;
-        self.tell_kept(at, status, reason);
-    }
-
-    /// Before a step asks, so that there are never two cards.
-    pub(super) fn hide_questions(&mut self) {
-        for at in 0..self.keeping.lines.len() {
-            self.hide_question(at);
-        }
-    }
-
-    fn hide_question(&mut self, at: usize) {
-        if let Some((name, _)) = self.keeping.lines.get_mut(at).and_then(|line| line.card.take()) {
-            self.out.push(effect::approval_hide(&name));
-        }
-    }
-
-    /// The server asks again if its question or the answer may have been lost with a connection.
+    /// The server asks again if the line or the answer may have been lost with a connection.
     fn tell_again(&mut self, at: usize) {
         if let Some((status, reason)) = self.keeping.lines.get(at).and_then(|line| line.told) {
             self.tell_kept(at, status, reason);

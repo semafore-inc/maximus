@@ -1,6 +1,6 @@
 {
- "name": "remembered_after_a_yes_and_taken_back",
- "why": "The person asked for it and said yes to the whole line. Undo in the app and \"undo that\" both take it back.",
+ "name": "remembered_at_once_and_taken_back",
+ "why": "The person asked for it in their own words, so nobody asks them again. They see it, and Undo in the app or \"undo that\" takes it back.",
  "steps": [
   {
    "at": 0,
@@ -54,32 +54,13 @@
    },
    "expect": [
     {
-     "effect": "approval_show",
-     "kind": "memory"
-    }
-   ],
-   "never": [
-    "keep",
-    "perform"
-   ]
-  },
-  {
-   "at": 920,
-   "in": {
-    "event": "approval",
-    "approval": "$approval",
-    "digest": "$digest",
-    "yes": true
-   },
-   "expect": [
-    "approval_hide",
-    {
      "effect": "keep",
      "id": "k1",
      "text": "Mom is Mama in WhatsApp"
     }
    ],
    "never": [
+    "approval_show",
     "perform"
    ]
   },

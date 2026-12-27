@@ -13,10 +13,13 @@ from .rules import needs_finished_speech, plain
 #: A second click this close to the first is taken for the same click.
 SAME_PLACE = 15
 _MOVES = frozenset({"up", "down", "left", "right", "tab", "pageup", "pagedown", "home", "end"})
-_CARET = frozenset({"up", "down", "left", "right", "home", "end"})
+_ARROWS = frozenset({"up", "down", "left", "right"})
+_CARET = _ARROWS | {"home", "end"}
+TABS = frozenset({("tab",), ("shift", "tab")})
+CELL = "cell"  #: The role of a cell in a table, as the device names it.
 #: Shortcuts that work on what is selected, and open nothing.
 _STAYS = frozenset(("cmd", key) for key in "acvxzbiu")
-_SELECTS = frozenset({("cmd", "a"), ("cmd", "c"), ("tab",), ("shift", "tab")})
+_SELECTS = frozenset({("cmd", "a"), ("cmd", "c"), *TABS})
 #: Entries that hold what the person said, or what the model made of it.
 FROM_WORDS = frozenset({"request", "changed", "restated", "said", "remembered"})
 
@@ -62,6 +65,7 @@ class Step:
         None  #: The newest picture that the device had then. Only a later one shows the effect.
     )
     sent: float = 0.0
+    partial: bool = False  #: From unfinished speech. The device waits a moment with an edit then.
     ended: float = 0.0
     verdict: str | None = None
     proved: int = 0  #: How many pictures had arrived when that was judged.
@@ -69,9 +73,13 @@ class Step:
     assumed: bool = False  #: ``unknown`` only because the connection was lost. The device may still tell.
 
     found: Target | None = None  #: The control that it really hit, or that was there instead.
+    answer: int = 0  #: Which answer of the model it came with. Those of one answer were planned together.
+    idle: bool = False  #: It ran, and the screen looks as before.
+    unsure: bool = False  #: The same, but it may have sent something. So nobody knows whether it worked.
     missed: bool = False  #: It ran, but needs a text field and there was none.
     astray: bool = False  #: Its text was typed, perhaps into another field than was meant.
-    put_off: bool = False  #: A key that did not run, because nobody had seen yet where such a text is.
+    put_off: bool = False  #: It did not run, because somebody has to look first. That is no failed try.
+    serious: bool | None = None  #: Whether it cannot be taken back. Only the core can tell.
 
     @property
     def waiting(self) -> bool:
@@ -89,6 +97,7 @@ class Step:
         missed: bool = False,
         astray: bool = False,
         put_off: bool = False,
+        serious: bool | None = None,
     ) -> Step:
         """This step with its result."""
         return replace(
@@ -103,6 +112,7 @@ class Step:
             missed=missed,
             astray=astray,
             put_off=put_off,
+            serious=serious,
         )
 
 
@@ -183,6 +193,11 @@ def same_place(a: Action, b: Action) -> bool:
     return is_again(a, b) and near(a, b)
 
 
+def hits_the_same(a: Action, b: Action) -> bool:
+    """Whether two clicks go to the same place, whatever the control is called."""
+    return a.kind == b.kind != "drag" and None not in (a.x, b.x) and a.kind != "scroll" and near(a, b)
+
+
 def presses_again(a: Action, b: Action) -> bool:
     """Whether one of two steps in a row is Return and the other a button such as "Send". Both may send."""
     keys = [one for one in (a, b) if one.keys is not None and one.keys[-1] == "enter"]
@@ -217,6 +232,16 @@ def moves_on(action: Action) -> bool:
     return action.kind == "scroll"
 
 
+def leaves(key: Action, text: Action) -> bool:
+    """Whether a key goes on to another field than the one of ``text``.
+
+    Tab does. An arrow key does in a table. In any other field, it only moves the caret.
+    """
+    keys = key.keys or ("",)
+    in_a_cell = text.target is not None and text.target.role == CELL
+    return keys in TABS or (in_a_cell and len(keys) == 1 and keys[0] in _ARROWS)
+
+
 def only_selects(action: Action) -> bool:
     """Whether a key only moves the caret or selects, so that it does no harm wherever the keyboard is.
 
@@ -233,6 +258,18 @@ def opens(action: Action) -> bool:
     if action.keys is not None:
         return action.keys[-1] == "enter" or len(action.keys) > 1
     return action.kind in ("open_app", "click", "double_click", "right_click")
+
+
+def may_not_show(action: Action) -> bool:
+    """Whether a step may well have worked although the screen is as before.
+
+    So it is with a shortcut that saves or copies, a field that had the keyboard already, and an app that was
+    in front already.
+    """
+    if action.keys is not None:
+        return len(action.keys) > 1
+    into_field = action.kind == "click" and action.target is not None and "field" in action.target.role
+    return into_field or action.kind == "open_app"
 
 
 def is_named(action: Action) -> bool:

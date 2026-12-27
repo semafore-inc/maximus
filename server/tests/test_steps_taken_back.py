@@ -10,6 +10,7 @@ import pytest
 from stage import play
 
 SEND = 'click 700 700 button "Send"'
+WAITS = 'I am waiting for your computer to click "Send". If it asks you something, please answer.'
 ASK_AGAIN = 'I do not know whether I clicked "Send". Please have a look, and tell me if I should do it again.'
 
 
@@ -35,7 +36,7 @@ def test_a_step_that_can_still_be_approved_does_not_go_out_a_second_time():
     s = play(scene, then=SEND, then_check="no a1", seconds=60)
     assert s.labels == ["Send"]
     assert s.states[-1] == ("failed", 2)
-    assert s.said == [ASK_AGAIN]
+    assert s.said == [WAITS, ASK_AGAIN]
 
 
 def test_it_is_taken_back_with_a_higher_rev():
@@ -71,7 +72,7 @@ def test_the_person_is_not_asked_a_second_time(status, before):
     answers = ['click 500 300 button "Blue"', SEND] if before else [SEND]
     s = play(scene, answers, then=SEND, seconds=400)
     assert s.labels == (["Blue", "Send"] if before else ["Send"])
-    assert s.said == [TOO_LONG]
+    assert s.said == [WAITS, TOO_LONG]
 
 
 def test_it_goes_on_if_the_person_is_back_and_has_said_something():
@@ -127,7 +128,7 @@ def test_new_words_are_still_read_but_nothing_is_sent_beside_the_old_step():
     s = play(scene, then=SEND)
     assert s.labels == ["Send"]
     assert s.states[-1][0] == "failed"
-    assert s.said == [ASK_AGAIN]
+    assert s.said == [WAITS, ASK_AGAIN]
 
 
 def test_the_end_waits_for_the_end_of_a_sentence():
@@ -135,12 +136,12 @@ def test_the_end_waits_for_the_end_of_a_sentence():
         await nobody_answers(s)
         for n in range(20):
             await s.say("well" + " well" * n, utterance="u2", gap=1, final=False)
-        assert s.said == []
+        assert s.said == [WAITS]
         await s.say("well " * 20, utterance="u2")
 
     s = play(scene, then=SEND, seconds=40)
     assert s.states[-1][0] == "failed"
-    assert s.said == [ASK_AGAIN]
+    assert s.said == [WAITS, ASK_AGAIN]
 
 
 def test_a_correction_that_the_device_does_not_confirm_ends_the_request_too():

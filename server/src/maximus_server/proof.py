@@ -19,7 +19,7 @@ from .prompt import quoted
 from .runtime import Publish
 from .state import State
 from .tasks import Step, describe, may_have_sent, told
-from .trying import but_first, what_it_hit, what_was_there
+from .trying import FIELD_UNKNOWN, but_first, is_text_for_a_button, what_it_hit, what_was_there
 
 log = logging.getLogger("maximus.session")
 
@@ -73,7 +73,7 @@ class Prover(State):
             self._gate.refuse(step.action, during=self._open, by_person=step.status == "denied")
             who = "the person said no" if step.status == "denied" else "it is not allowed here"
             note += f": {who}. Do not try it again"
-        elif step.put_off:
+        elif step.put_off and reason == FIELD_UNKNOWN:
             note += (
                 ": nothing was done, because nobody knows yet whether the text before it is in the right "
                 "field. Look in the picture where that text is, and then decide again"
@@ -81,6 +81,8 @@ class Prover(State):
         elif step.status == "stale":
             missed = reason is None or reason.startswith("target_")
             why = "that control was not at that place" if missed else "the screen had changed"
+            if missed and is_text_for_a_button(step):
+                why = "what has the keyboard takes no text"
             there = what_was_there(step) if missed else ""
             note += f": nothing was done, because {why}{there or IN_PICTURE}"
         elif step.status == "done":
@@ -363,9 +365,15 @@ class Prover(State):
             self.task = replace(self.task, misses=0)
 
     def _may_be_out(self, step: Step) -> bool:
-        """Whether a step may have sent something. A picture without it is then no proof that it did not."""
+        """Whether a step may have sent something. A picture without it is then no proof that it did not.
+
+        The core knows the real control. Without its word, the name has to do.
+        """
+        if step.serious is not None:
+            return step.serious
         earlier = [s.action for s in self._mine() if s.sent < step.sent and not s.action.draws][-1:]
-        return may_have_sent(step.action, ()) or any(may_have_sent(a, [step.action]) for a in earlier)
+        typed = [a for a in earlier if a.kind == "type"]
+        return may_have_sent(step.action, ()) or any(may_have_sent(a, [step.action]) for a in typed)
 
     def _is_overlaid(self, step: Step) -> bool:
         """Whether a later step had an effect. :class:`~maximus_server.holding.Holder` knows."""
@@ -432,9 +440,15 @@ class Prover(State):
     def _complete(self, reply: m.Reply, publish: Publish) -> None:
         # Without a reply, what was said during the check would stay on the screen.
         silent = self._told_early and not reply.shown
-        self._say(m.Reply("Done.") if silent else reply, publish, last=True)
+        late = "" if reply.shown else self._came_too_late()
+        self._say(m.Reply(late or "Done.") if late or silent else reply, publish, last=True)
         self._announce(publish, state="done")
         self._end_task("done")
+
+    def _came_too_late(self) -> str:
+        """What the device had done all the same, though it was taken back. Its result says so."""
+        ran = [s for s in self._mine() if s.id in self._recalled and s.status == "done"]
+        return f"I had already {told(ran[-1].action)}." if ran else ""
 
     def _give_up(self, text: str, publish: Publish, *, about_step: bool = True, rule: str = "other") -> None:
         """Fails, unless the person has just said something that the model has not read yet.
@@ -499,7 +513,7 @@ class Prover(State):
         self._finishing = self._was_done = None
         self._failure = None
         self._told_early = False
-        self._wanted_again = self._said_unseen = frozenset()
+        self._wanted_again = self._said_unseen = self._too_soon = frozenset()
         self._looked_at, self._awaited = (frozenset(), None), None
         self._saw_too_early = None
         self._left_apps = ()

@@ -11,7 +11,7 @@ import pytest
 from bench import batch, points, servers, setup
 from bench.batch import Keeper, Manner, Plan, Unsuitable, Vision
 from bench.checks import CHECKS, run_check
-from bench.fake import _read
+from bench.fake import read_back
 from bench.guard import Guard
 from bench.journal import Journal
 from bench.load import Level, run_level
@@ -71,7 +71,7 @@ def test_a_conversation_survives_the_way_over_http():
         .add("user", 'heard (still speaking): "a"', 'heard more (finished): "b"')
     )
     sent = json.loads(b"".join(as_openai(talk)))
-    assert _read(from_openai(sent)) == _read(talk)
+    assert read_back(from_openai(sent)) == read_back(talk)
     assert from_openai(sent).messages[0].text == "a\nb"
 
 

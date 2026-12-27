@@ -32,6 +32,8 @@ final class RealServer: @unchecked Sendable {
     /// What the core told it that pictures come for.
     var views: [String] { lines.compactMap { $0["view"]?.string } }
     var pictures: [JSONValue] { lines.filter { $0["picture"] != nil } }
+    /// What the server took as spoken words, with `words`, `final`, and `cut` if it knows that.
+    var words: [JSONValue] { lines.filter { $0["words"] != nil } }
     var questions: [String] { lines.compactMap { $0["asked"]?.string } }
 
     init(_ options: [String: JSONValue] = [:]) async throws {
@@ -111,13 +113,13 @@ struct TookTooLong: Error {}
     /// When each kind of event came from the server.
     var actions: [ContinuousClock.Instant] = []
 
-    init(_ place: ServerPlace, token: ServerToken? = nil, speed: ActionSpeed = .fast, settings: JSONValue = [:]) {
+    init(_ place: ServerPlace, token: ServerToken? = nil, speed: ActionSpeed = .fast, settings: JSONValue = [:], hearing: (any WordHearing)? = nil) {
         let computer = PracticeComputer(world: world, clock: clock)
         input = TimedInput(computer)
         link = .semafore(to: place, token: token, clock: clock)
         session = Session(
             core: RustCore(settings: settings), screen: screen, microphone: microphone, targets: computer, input: input, link: link,
-            clock: clock, destination: "a test", speed: speed)
+            clock: clock, destination: "a test", speed: speed, hearing: hearing)
         let pass = link.onEvent
         link.onEvent = { [unowned self] event in
             if case .action = event { actions.append(.now) }

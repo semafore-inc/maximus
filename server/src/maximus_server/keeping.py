@@ -25,14 +25,14 @@ MAX_TOKENS = 400
 #: An answer that was not understood is shown to the model once more. It may have gone on for ever.
 KEEP_CHARS = 600
 _TEXT = r'"(?:[^"\\\n]|\\["\\]){1,160}"'
-_LINE = rf"(?:(?:remember|unsure) {_TEXT}|undo)"
+_LINE = rf"(?:remember {_TEXT}|undo)"
 PATTERN = rf"(?:none|{_LINE}(?:\n{_LINE}){{0,{MOST_LINES - 1}}})(?:\nalso)?"
 _AGAIN = "That was not in the form asked for. Answer only with the lines described, or with none."
 
 
 @dataclass(frozen=True)
 class Kept:
-    """One line of an answer: ``remember``, ``unsure`` or ``undo``."""
+    """One line of an answer: ``remember`` or ``undo``."""
 
     kind: str
     text: str = field(default="", repr=False)
@@ -62,7 +62,7 @@ def _read(line: str) -> Kept | None:
     if line == "undo":
         return Kept(line)
     kind, _, text = line.partition(" ")
-    if kind not in ("remember", "unsure") or re.fullmatch(r'"(?:[^"\\]|\\.)*"', text.strip()) is None:
+    if kind != "remember" or re.fullmatch(r'"(?:[^"\\]|\\.)*"', text.strip()) is None:
         return None
     try:
         return Kept(kind, parse_text(text.strip()))

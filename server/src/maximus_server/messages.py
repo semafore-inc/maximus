@@ -21,6 +21,7 @@ SAY = "maximus.say"
 READY = "maximus.ready"
 SEEN = "maximus.seen"
 KEEP = "maximus.keep"
+VOICE = "maximus.voice"
 
 RESULT_TRACK = "maximus.result"
 CONTROL_TRACK = "maximus.control"
@@ -43,7 +44,9 @@ INPUT_KINDS = frozenset({"click", "double_click", "right_click", "drag", "scroll
 STATUSES = frozenset({"done", "denied", "refused", "stale", "cancelled", "failed", "unknown"})
 #: How far the last request got. ``open``: nobody said that it was over.
 LAST_STATES = frozenset({"open", "done", "failed"})
-KEPT = frozenset({"saved", "failed", "undone", "denied", "refused"})
+KEPT = frozenset({"saved", "failed", "undone", "refused"})
+#: How the device finds out that another control is there. Any other word is left out, for the log.
+CHECKS = frozenset({"kind", "name", "beside", "no_text", "question"})
 CONTROLS = frozenset({"stop", "takeover", "resume", "clear_memory", "asked"})
 
 #: What the device sends pictures for.
@@ -136,6 +139,10 @@ class Result:
     target: Target | None = None
     no_field: bool = False  #: A text or a key had no text field to go to.
     field_unknown: bool = False  #: A text was typed, and nobody knows whether that is the right field.
+    check: str | None = None  #: With ``target_changed``: which check found that out. For the log.
+    #: Whether it sends, pays, publishes, deletes for good, runs a program or grants access. The core judges
+    #: that by the real control. ``None`` if the device does not say.
+    serious: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -357,18 +364,23 @@ def ready_message(
     return ready if hosted is None else {**ready, "hosted": hosted}
 
 
+def voice_message(epoch: int, voice: bool) -> dict[str, Any]:
+    """``maximus.voice``: what ``voice`` in ``maximus.ready`` said is no longer so."""
+    return {"v": VERSION, "epoch": epoch, "voice": voice}
+
+
 def seen_message(epoch: int, frame: int) -> dict[str, Any]:
     """``maximus.seen``: the newest picture that arrived in the live view."""
     return {"v": VERSION, "epoch": epoch, "frame": frame}
 
 
 def keep_message(epoch: int, words: int, line: str, text: str) -> dict[str, Any]:
-    """``maximus.keep``: a line for the lasting memory. The device asks the person before it saves it."""
+    """``maximus.keep``: a line for the lasting memory. The device saves it and shows it with Undo."""
     return {"v": VERSION, "epoch": epoch, "from": words, "id": line, "text": text}
 
 
 def keep_undo_message(epoch: int, words: int, line: str) -> dict[str, Any]:
-    """``maximus.keep`` that takes a line back, or the question about it."""
+    """``maximus.keep`` that takes a line back."""
     return {"v": VERSION, "epoch": epoch, "from": words, "id": line, "undo": True}
 
 
@@ -432,7 +444,22 @@ def parse_result(value: Any) -> Result:
     target = _real_control(body.get("target"))
     status, no_field = _one_of(body, "status", STATUSES), body.get("no_field") is True
     unknown = body.get("field_unknown") is True
-    return Result(epoch, _name(body, "id"), status, frame, known, target, no_field, unknown)
+    check = body.get("check")
+    check = check if isinstance(check, str) and check in CHECKS else None
+    given = body.get("serious")
+    serious = given if isinstance(given, bool) else None
+    return Result(
+        epoch,
+        _name(body, "id"),
+        status,
+        frame,
+        known,
+        target,
+        no_field,
+        unknown,
+        check=check,
+        serious=serious,
+    )
 
 
 def _real_control(value: Any) -> Target | None:

@@ -45,11 +45,7 @@ public struct BarView: View {
                     help: missing.button.map { ($0, model.fixMissing) }, remove: model.clearMissing)
             }
             if let notice = model.notice { NoteRow(text: notice, icon: "key", hasKeys: false) { model.ownApp?.clearNotice() } }
-            if let remembered = session.remembered {
-                NoteRow(
-                    text: remembered.words, icon: nil, hasKeys: model.fieldText.isEmpty, help: ("Undo", session.undoRemembered),
-                    remove: session.clearRemembered)
-            }
+            ForEach(session.remembered) { one in savedRow(one) }
             if let words = session.unfinished {
                 NoteRow(
                     text: session.reply.isEmpty ? "It did not work. Please have a look." : session.reply, icon: "exclamationmark.bubble",
@@ -76,10 +72,18 @@ public struct BarView: View {
         .onChange(of: model.notice) { _, notice in announce(notice ?? "") }
         .onChange(of: session.isPaused) { announce(session.looking.words) }
         .onChange(of: session.reply) { _, reply in announce(reply) }
-        .onChange(of: session.remembered, initial: true) { _, remembered in announce(remembered?.words ?? "") }
         .onChange(of: session.notice) { _, notice in announce(notice) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Maximus")
+    }
+
+    /// A line that was saved without a question, and the way to take it back.
+    private func savedRow(_ one: Remembered) -> some View {
+        NoteRow(
+            text: one.words, icon: nil, hasKeys: model.fieldText.isEmpty, help: ("Undo", { session.undoRemembered(one.id) }),
+            remove: { session.clearRemembered(one.id) }
+        )
+        .onAppear { announce(one.words) }
     }
 
     private func announce(_ text: String) {
@@ -157,7 +161,7 @@ public struct BarView: View {
 
     private func help(_ button: BarButton) -> String {
         switch button {
-        case .talk where hasNoVoice: Session.cannotHear
+        case .talk where hasNoVoice: session.cannotHear
         case .talk: "Talk. The microphone stays on until you mute it"
         case .mute: "Mute the microphone"
         case .stop: "Stop. Escape twice does the same"
@@ -383,27 +387,22 @@ public struct ApprovalCard: View {
                 // Without the keyboard, Return would go to the app that Maximus works in.
                 if let hint = Self.hint(hearsYes: hearsYes, returnIsYes: returnIsYes && activity == .key) { Text(hint).sized(11).foregroundStyle(Look.quiet) }
                 Spacer(minLength: 0)
-                // Nothing was read for a line of the memory.
-                if !approval.isAboutMemory { detailsButton }
+                Button {
+                    showsDetails.toggle()
+                    onDetails(showsDetails)
+                } label: {
+                    Label("Details", systemImage: showsDetails ? "chevron.up" : "chevron.down").labelStyle(TightLabel())
+                        .sized(11).foregroundStyle(Look.quiet).contentShape(.rect)
+                }
+                .buttonStyle(.plain).keyboardShortcut(keysAnswer ? KeyboardShortcut("i") : nil)
+                .help("All that Maximus read of the window. Command and I")
+                .accessibilityValue(showsDetails ? "Open" : "Closed")
             }
-            if showsDetails, !approval.isAboutMemory { details }
+            if showsDetails { details }
         }
         .padding(11)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Maximus asks: \(approval.summary)")
-    }
-
-    private var detailsButton: some View {
-        Button {
-            showsDetails.toggle()
-            onDetails(showsDetails)
-        } label: {
-            Label("Details", systemImage: showsDetails ? "chevron.up" : "chevron.down").labelStyle(TightLabel())
-                .sized(11).foregroundStyle(Look.quiet).contentShape(.rect)
-        }
-        .buttonStyle(.plain).keyboardShortcut(keysAnswer ? KeyboardShortcut("i") : nil)
-        .help("All that Maximus read of the window. Command and I")
-        .accessibilityValue(showsDetails ? "Open" : "Closed")
     }
 
     static func hint(hearsYes: Bool, returnIsYes: Bool) -> String? {

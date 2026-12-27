@@ -7,9 +7,9 @@ import logging
 from dataclasses import replace
 
 from .conversation import Conversation
-from .holding import Holder
 from .models import ModelError
 from .seeing import Frame
+from .serious import Serious
 from .shorten import shorter
 
 log = logging.getLogger("maximus.session")
@@ -18,7 +18,7 @@ log = logging.getLogger("maximus.session")
 ROOM = 4
 
 
-class Tidier(Holder):
+class Tidier(Serious):
     """The part of a session that keeps the conversation with the model short."""
 
     def _is_too_long(self) -> bool:

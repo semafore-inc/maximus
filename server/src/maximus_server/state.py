@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import messages as m
 from .announcer import Announcer
@@ -117,9 +117,11 @@ class State(Announcer):
         self._told_early = False  # whether the person has heard what was done, before its check
         self._said_unseen: frozenset[str] = frozenset()  # steps that the model knows no picture shows yet
         self._wanted_again: frozenset[str] = frozenset()  # steps that the model wants to repeat
+        self._too_soon: frozenset[str] = frozenset()  # those that it wrote again before it could see them
         #: The steps of the last check, and its newest picture.
         self._looked_at: tuple[frozenset[str], Frame | None] = (frozenset(), None)
         self._awaited: tuple[m.Action, Frame] | None = None  # a step, and the picture without its effect
+        self._recalled: frozenset[str] = frozenset()  # steps that newer words took back at once
         self._rest_until = 0.0  # when to ask again after a step that needs a moment
         self._worked: frozenset[str] = frozenset()  # steps after which some picture looked different
         self._asked_at = -1.0  # when the person was asked the last time because nothing worked
@@ -325,9 +327,10 @@ class State(Announcer):
 
     def _note_effects(self) -> None:
         """With each new picture: which steps show in it."""
-        self._worked = self._worked | {
-            s.id for s in self._mine() if s.status == "done" and self._shows_effect(s)
-        }
+        shown = {s.id for s in self._mine() if s.status == "done" and self._shows_effect(s)}
+        self._worked = self._worked | shown
+        late = [s for s in map(self.steps.__getitem__, shown) if s.idle or s.unsure]
+        self.steps = {**self.steps, **{s.id: replace(s, idle=False, unsure=False) for s in late}}
         if self._awaited is not None and self.frames.latest is not None:
             action, saw = self._awaited
             if has_changed(saw, self.frames.latest, action):

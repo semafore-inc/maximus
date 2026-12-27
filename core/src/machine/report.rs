@@ -30,6 +30,10 @@ pub(super) struct Known {
     pub target: Option<Value>,
     /// It types or presses a key, and no text field had the keyboard.
     pub no_field: bool,
+    /// Which check found another control than the one that was meant.
+    pub check: Option<&'static str>,
+    /// It ran, or may have, and the control said that it does something serious.
+    pub serious: Option<bool>,
 }
 
 impl Known {
@@ -41,7 +45,14 @@ impl Known {
             frame: None,
             target: (is_on_a_control && seen.at.found).then(|| controls::named(&seen.at)),
             no_field: types && !safety::takes_text(&seen.at),
+            check: None,
+            serious: None,
         }
+    }
+
+    /// What failed without having begun did nothing.
+    fn serious_if(&self, ending: Ending) -> Option<bool> {
+        self.serious.or((ending == Ending::Failed).then_some(false))
     }
 }
 
@@ -66,7 +77,7 @@ impl Core {
     }
 
     pub(super) fn settle_with(&mut self, id: &str, ending: Ending, reason: &str, known: &Known) {
-        self.names.insert(short_hash(id), Some(ending));
+        self.names.insert(short_hash(id), Some((ending, known.serious_if(ending))));
         self.last.ran(id, ending, self.now);
         if !self.online {
             self.ended_offline.push_back(id.to_owned());
@@ -81,7 +92,7 @@ impl Core {
         self.send_result_with(id, ending, reason, &Known::default());
     }
 
-    fn send_result_with(&mut self, id: &str, ending: Ending, reason: &str, known: &Known) {
+    pub(super) fn send_result_with(&mut self, id: &str, ending: Ending, reason: &str, known: &Known) {
         let mut payload = json!({"v": 1, "epoch": self.epoch, "id": id, "status": ending.status()});
         if let Some(fields) = payload.as_object_mut() {
             if let Some(newest) = self.frames.values().max() {
@@ -93,6 +104,12 @@ impl Core {
             }
             if let Some(target) = &known.target {
                 fields.insert("target".to_owned(), target.clone());
+            }
+            if let Some(check) = known.check {
+                fields.insert("check".to_owned(), json!(check));
+            }
+            if let Some(serious) = known.serious_if(ending) {
+                fields.insert("serious".to_owned(), json!(serious));
             }
             if known.no_field {
                 fields.insert("no_field".to_owned(), json!(true));
@@ -248,7 +265,6 @@ impl Core {
             self.running.as_ref().map(|r| r.until),
             self.live_view_ends(),
             self.wishes.due().filter(|_| self.online && self.linked),
-            self.keeping.due(),
         ];
         let Some(next) = due.into_iter().flatten().filter(|at| *at > self.now).min() else { return };
         // An earlier wake-up is already on its way, and what is left is asked for then.

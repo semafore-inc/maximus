@@ -18,10 +18,11 @@ private let mom = "Mom is Mama in WhatsApp"
         func send(samples: [Float]) {}
     }
 
-    private let core = Recorder(), link = Link(), file = FakeFile(), memory: Memory, session: Session
+    private let core = Recorder(), link = Link(), file = FakeFile(), clock = ManualClock(), memory: Memory, session: Session
+    private var shown: [String] { session.remembered.map(\.line) }
 
     init() {
-        let clock = ManualClock(), computer = PracticeComputer(world: PracticeWorld(), clock: clock)
+        let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
         memory = Memory(file)
         session = Session(
             core: core, screen: FakeScreen(), microphone: FakeMicrophone(), targets: computer, input: computer, link: link, clock: clock,
@@ -49,17 +50,17 @@ private let mom = "Mom is Mama in WhatsApp"
         session.use(memory)
         keep()
         #expect(told == [facts([]), facts([.string(mom)]), kept(true)])
-        #expect(session.remembered == Remembered(id: "k1", line: mom))
+        #expect(shown == [mom] && session.approval == nil)
         #expect(Memory(file).lines == [mom])
     }
 
     @Test func undoInTheBarTakesItOut() {
         session.use(memory)
         keep()
-        session.undoRemembered()
+        session.undoRemembered("k1")
         #expect(told.suffix(2) == [facts([]), kept(false)])
-        #expect(session.remembered == nil && Memory(file).lines.isEmpty)
-        session.undoRemembered()
+        #expect(shown.isEmpty && Memory(file).lines.isEmpty)
+        session.undoRemembered("k1")
         #expect(told.count == 5, "there is nothing left to take back")
     }
 
@@ -69,7 +70,7 @@ private let mom = "Mom is Mama in WhatsApp"
         core.answers["keep"] = #"[{"effect":"keep_undo","id":"k1"}]"#
         link.onEvent?(.keep(["id": "k1", "undo": true]))
         #expect(told.suffix(2) == [facts([]), kept(false)])
-        #expect(session.remembered == nil && memory.lines.isEmpty)
+        #expect(shown.isEmpty && memory.lines.isEmpty)
     }
 
     @Test func whatCouldNotBeWrittenIsNotSaidToBe() {
@@ -77,7 +78,7 @@ private let mom = "Mom is Mama in WhatsApp"
         file.isBroken = true
         keep()
         #expect(told == [facts([]), kept(false)])
-        #expect(session.remembered == nil && session.problem == Memory.cannotWrite)
+        #expect(shown.isEmpty && session.problem == Memory.cannotWrite)
     }
 
     /// The line must not look gone while it is still in the file.
@@ -85,15 +86,15 @@ private let mom = "Mom is Mama in WhatsApp"
         session.use(memory)
         keep()
         file.isBroken = true
-        session.undoRemembered()
+        session.undoRemembered("k1")
         #expect(told.last == kept(true))
-        #expect(session.remembered != nil && session.problem == Memory.cannotWrite && memory.lines == [mom])
+        #expect(shown == [mom] && session.problem == Memory.cannotWrite && memory.lines == [mom])
     }
 
     @Test func withoutAMemoryNothingIsSaved() {
         keep()
         #expect(told == [kept(false)])
-        #expect(session.remembered == nil && session.problem != nil)
+        #expect(shown.isEmpty && session.problem != nil)
     }
 
     @Test func deletingInSettingsTellsTheCoreAndTheBar() {
@@ -102,10 +103,10 @@ private let mom = "Mom is Mama in WhatsApp"
         keep("I like short mails", "k2")
         session.forgot(memory.remove(mom) ?? [])
         #expect(told.suffix(2) == [facts(["I like short mails"]), kept(false)])
-        #expect(session.remembered?.id == "k2")
+        #expect(shown == ["I like short mails"])
         session.forgot(memory.removeAll() ?? [])
         #expect(told.suffix(2) == [facts([]), kept(false, "k2")])
-        #expect(session.remembered == nil)
+        #expect(shown.isEmpty)
     }
 
     @Test func offIsToldAsNothing() {
@@ -126,18 +127,43 @@ private let mom = "Mom is Mama in WhatsApp"
     @Test func theLineInTheBarGoesWithTheNextRequest() {
         session.use(memory)
         keep()
-        session.clearRemembered()
-        #expect(session.remembered == nil && memory.lines == [mom], "putting it away is no undo")
+        session.clearRemembered("k1")
+        #expect(shown.isEmpty && memory.lines == [mom], "putting it away is no undo")
         keep("I like short mails", "k2")
+        clock.advance(by: 8_000)
+        #expect(shown.count == 1, "nothing was asked since")
         session.submit("open Mail")
-        #expect(session.remembered == nil && memory.lines.count == 2)
+        #expect(shown.isEmpty && memory.lines.count == 2)
+    }
+
+    /// Nobody was asked about it, so it must not be gone before it could be read.
+    @Test func aQuickRequestLeavesTimeToReadIt() {
+        session.use(memory)
+        keep()
+        clock.advance(by: 1_000)
+        session.submit("open Mail")
+        clock.advance(by: 6_900)
+        #expect(shown == [mom])
+        clock.advance(by: 200)
+        #expect(shown.isEmpty && memory.lines == [mom])
+    }
+
+    /// One request can bring five lines, and each can be the wrong one.
+    @Test func eachLineIsShownAndTakenBackByItself() {
+        session.use(memory)
+        keep()
+        keep("I like short mails", "k2")
+        #expect(shown == [mom, "I like short mails"])
+        session.undoRemembered("k1")
+        #expect(shown == ["I like short mails"] && memory.lines == ["I like short mails"])
+        #expect(told.last == kept(false))
     }
 
     /// Nobody finds out what the person keeps from a log that they send with a report.
     @Test func theLogNeverHoldsTheLine() {
         session.use(memory)
         keep()
-        session.undoRemembered()
+        session.undoRemembered("k1")
         #expect(!session.log.joined().contains("Mom"))
     }
 }
