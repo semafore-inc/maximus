@@ -46,13 +46,15 @@ extension LinkState {
         }
     }
 
-    /// What the bar says next to its state. While the connection is missing, the state itself says so.
+    /// What the bar shows next to its state, as an icon with these words for whoever asks. While the connection is missing,
+    /// the state itself says so.
     public func badge(bar: BarState) -> (words: String, icon: String)? {
         switch self {
         // There is nothing behind the bar at all until the restart.
         case _ where bar == .failed: return nil
         case .none: return ("No server", "wifi.slash")
-        case .resting: return ("Connects when you ask", "wifi")
+        // Another icon than a connection that is there, because the bar shows no words next to it.
+        case .resting: return ("Connects when you ask", "moon")
         case .moving: return ("Connected", "wifi")
         case .connected where bar != .offline: return ("Connected", "wifi")
         default: return nil

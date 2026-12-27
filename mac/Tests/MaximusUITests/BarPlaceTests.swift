@@ -143,4 +143,47 @@ import Testing
         #expect(model.fieldText == "Open the garden page" && model.fieldRequests == before + 1)
         #expect(model.session.unfinished == nil && !model.session.isBusy, "only the person sends it")
     }
+
+    private func typed(_ link: Snapshots.NoLink) -> [String] { link.sent.filter { $0.track == "maximus.typed" }.compactMap { $0.payload["text"]?.string } }
+
+    @Test func continueSendsAFollowUpThatGoesOnFromHere() throws {
+        let (model, link, _) = Snapshots.pretendServer()
+        model.session.submit("Open the garden page")
+        Snapshots.fail(link)
+        #expect(model.notFinished?.offers == [.goOn, .showMe, .again])
+        model.fieldText = "Something else"
+        model.take(.goOn)
+        #expect(model.fieldText == "Something else" && model.session.unfinished == nil, "what the person is writing stays")
+        let sent = try #require(typed(link).last)
+        #expect(sent.contains("Open the garden page") && sent == NextTry.goOn.request(for: "Open the garden page"))
+        // If that fails too, the bar still names what the person asked for, and the next try does not grow.
+        Snapshots.fail(link, ask: 2)
+        #expect(model.session.unfinished == sent && model.notFinished?.asked == "Open the garden page")
+        model.take(.showMe)
+        #expect(typed(link).last == NextTry.showMe.request(for: "Open the garden page"))
+    }
+
+    @Test func showMeWhereAsksForGuidanceOnly() throws {
+        let (model, link, _) = Snapshots.pretendServer()
+        model.session.submit("Open the garden page")
+        Snapshots.fail(link)
+        model.take(.showMe)
+        let sent = try #require(typed(link).last)
+        #expect(sent.hasPrefix("Show me where") && sent.contains("do not click or type") && model.session.unfinished == nil)
+    }
+
+    @Test func onlyWhatCanWorkIsOffered() {
+        let (model, link, _) = Snapshots.pretendServer()
+        model.session.submit("Open the garden page")
+        Snapshots.fail(link, saying: nil)
+        #expect(model.notFinished?.offers == [.showMe, .again], "the server never said how far it came")
+        model.pauseScreen(true)
+        #expect(model.notFinished?.offers == [.again], "no picture would leave")
+        let before = typed(link).count
+        model.take(.showMe)
+        #expect(typed(link).count == before && model.session.unfinished != nil, "what is not offered does nothing")
+        model.pauseScreen(false)
+        link.onEvent?(.link(.tryingAgain("The server does not answer")))
+        #expect(model.notFinished.map { $0.offers == [.again] } ?? true, "nothing would reach the server")
+    }
 }

@@ -30,6 +30,16 @@ enum Onward: Equatable {
         return String(String.UnicodeScalarView(usable.prefix(longestName))).trimmingCharacters(in: .whitespaces)
     }
 
+    /// Both names fit next to the eye in the bar up to this length. A name that is cut in the middle names nobody.
+    static let longestPlace = 30
+
+    /// Where pictures go, as short as it can be said: the server, and whoever it passes them on to, or that there is somebody.
+    func place(_ destination: String) -> String {
+        guard case .service(let name) = self else { return destination }
+        let both = "\(destination) → \(name)"
+        return both.count <= Self.longestPlace ? both : "\(destination) + 1 more"
+    }
+
     /// What the bar says while pictures are sent.
     /// - Parameter core: the words of the core, which name the place and for how long.
     func words(core: String, view: Sending.View?, isHere: Bool) -> String {
