@@ -208,12 +208,13 @@ import Testing
     @Test func theMarkHidesWhenItsControlIsScrolledAwayAndComesBack() async {
         let save = Self.button("Save", 200, 200)
         let list = MadeUpScreen.part("AXScrollArea", CGRect(x: 150, y: 150, width: 400, height: 300), [save])
-        let rig = await marked([list])
+        let rig = await marked([list]), steps = rig.steps
         rig.change { save.values[kAXPositionAttribute] = CGPoint(x: 200, y: 20) }
         #expect(await rig.wait { rig.mark?.isVisible == false })
         #expect(rig.aims.isEmpty)
         rig.change { save.values[kAXPositionAttribute] = CGPoint(x: 200, y: 300) }
         #expect(await rig.wait { rig.mark?.isVisible == true && Self.isAt(rig.mark, 200, 300) })
+        #expect(rig.aims.contains(ScreenPoint(x: 240, y: 315)) && rig.steps == steps, "the bar hears of it, and not as of a step")
     }
 
     @Test func theMarkHidesUnderAnotherWindow() async {

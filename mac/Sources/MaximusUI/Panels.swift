@@ -122,6 +122,7 @@ public final class OwnPanel: NSPanel {
         ]
         model.lookAtBar = { [weak self] in self?.look() }
         model.makeWay = { [weak self] in self?.makeWay(for: $0, on: $1) ?? false }
+        model.leaveMarks = { [weak self] in self?.leaveMarks($0) }
         model.leaveField = { [weak self] in self?.leave($0) }
         watchQuestion()
         look()
@@ -196,11 +197,21 @@ public final class OwnPanel: NSPanel {
     private func makeWay(for points: [ScreenPoint], on display: Int) -> Bool {
         // Display 1 is the main one, whose menu bar is where macOS begins to count.
         guard display == 1, let screen = NSScreen.screens.first?.frame else { return false }
-        field = nil
-        aims = points.map { NSPoint(x: screen.minX + $0.x / 1000 * screen.width, y: screen.maxY - $0.y / 1000 * screen.height) }
+        (aims, field) = (Self.places(points, on: screen), nil)
         let before = panel.frame.origin
         settle()
         return panel.frame.origin != before
+    }
+
+    /// Marks begin and end no step, so the field stays the one that Maximus types into.
+    private func leaveMarks(_ points: [ScreenPoint]) {
+        guard let screen = NSScreen.screens.first?.frame else { return }
+        aims = Self.places(points, on: screen)
+        settle()
+    }
+
+    private static func places(_ points: [ScreenPoint], on screen: NSRect) -> [NSPoint] {
+        points.map { NSPoint(x: screen.minX + $0.x / 1000 * screen.width, y: screen.maxY - $0.y / 1000 * screen.height) }
     }
 
     /// Keys reach a field below the bar as well, but the person wants to see what is typed. The field can be on any display.

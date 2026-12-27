@@ -35,7 +35,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public private(set) var transcript = ""
     public private(set) var reply = ""
     public private(set) var approval: Approval? {
-        didSet { if (oldValue == nil) != (approval == nil), !markPoints.isEmpty { _ = onAim?(keptFree, MarkKeeper.display) } }
+        didSet { if (oldValue == nil) != (approval == nil), !markPoints.isEmpty { onMarks?(keptFree) } }
     }
     /// The card replaced one for the same step, because what it describes changed.
     public private(set) var approvalChanged = false
@@ -234,6 +234,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// Called with the points that the next step needs, and the display, before anything is read there. Nothing in the way of
     /// Maximus's own may stay. Says whether something had to move. Called without points when the work is over.
     @ObservationIgnored public var onAim: ((_ points: [ScreenPoint], _ display: Int) -> Bool)?
+    /// Called with all points to keep free after marks came, moved or went, or when a question lets them count or not. No step
+    /// began or ended, so what the bar does for the field that is typed into stays as it is.
+    @ObservationIgnored public var onMarks: ((_ points: [ScreenPoint]) -> Void)?
     /// Called with the field that Maximus is about to type into. See `ControlReading.field`.
     @ObservationIgnored public var onField: ((CGRect) -> Void)?
     /// The longest time until macOS finds what was below a window that has just moved. Most often it does so at once.
@@ -876,7 +879,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let points = marks.points
         guard points != markPoints else { return }
         markPoints = points
-        if approval == nil { _ = onAim?(keptFree, MarkKeeper.display) }
+        if approval == nil { onMarks?(keptFree) }
     }
 
     /// What the bar must not cover. While it asks something, only what the step needs: a card that jumps because of a mark could
@@ -1459,7 +1462,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
                 }
             }
             checks = [check.id: check]
-            if check.point == nil, !reading.at.own, let field = reading.field { onField?(field) }
+            if check.point == nil, !reading.at.own, let field = reading.field {
+                // The click before it is over.
+                stepPoints = []
+                onField?(field)
+                if !markPoints.isEmpty { onMarks?(keptFree) }
+            }
             tellRead(check, reading)
         }
     }

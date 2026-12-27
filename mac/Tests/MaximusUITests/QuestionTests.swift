@@ -136,6 +136,50 @@ import Testing
         #expect(bar.panel.frame.midX != card.midX, "then it makes room")
     }
 
+    /// Marks begin and end no step, so the bar still knows what Maximus types into. Otherwise it would jump back over the field just
+    /// as the card appears.
+    @Test func aMarkThatIsUpWhileMaximusTypesAndThenAsksDoesNotMoveTheBar() throws {
+        let desk = Desk(), bar = BarWindow(model: desk.model, isSeen: { _ in true })
+        bar.fit()
+        bar.settle()
+        let screen = try #require(NSScreen.screens.first).frame, leave = try #require(desk.model.session.onField)
+        let home = bar.panel.frame, field = home.insetBy(dx: 40, dy: 10)
+        desk.mark(at: ScreenPoint(x: 500, y: 600))
+        #expect(bar.panel.frame == home, "it is not in the way")
+        leave(BarSpot.turned(field, under: screen))
+        let away = bar.panel.frame
+        #expect(!away.intersects(field))
+        desk.ask("d1")
+        #expect(desk.model.session.approval != nil && bar.panel.frame == away, "the card appears")
+        bar.panel.setContentSize(NSSize(width: away.width, height: away.height + 40))
+        #expect(bar.panel.frame.minX == away.minX && !bar.panel.frame.intersects(field), "and grows")
+        desk.settle()
+        desk.mark(at: Self.point(away, on: screen))
+        #expect(bar.panel.frame.minX == away.minX && desk.model.session.canSayYes, "a mark comes under the card")
+        desk.endQuestion("d1")
+        #expect(desk.model.session.approval == nil && !bar.panel.frame.intersects(field), "the question is over, and the typing is not")
+    }
+
+    @Test func aMarkThatScrollsWhileMaximusTypesLeavesTheFieldFree() throws {
+        let desk = Desk(), bar = BarWindow(model: desk.model, isSeen: { _ in true })
+        bar.fit()
+        bar.settle()
+        let screen = try #require(NSScreen.screens.first).frame
+        let leave = try #require(desk.model.session.onField), aim = try #require(desk.model.session.onAim)
+        let home = bar.panel.frame, field = home.insetBy(dx: 40, dy: 10)
+        leave(BarSpot.turned(field, under: screen))
+        let away = bar.panel.frame
+        for y in stride(from: 900.0, through: 300, by: -100) {
+            desk.mark(at: ScreenPoint(x: 500, y: y))
+            #expect(bar.panel.frame == away, "a mark at \(y)")
+        }
+        desk.mark(at: Self.point(away, on: screen))
+        #expect(!bar.panel.frame.intersects(field), "it may leave the mark, but not for the field")
+        desk.model.session.clearDrawings()
+        #expect(!bar.panel.frame.intersects(field), "the mark is gone, and the typing goes on")
+        #expect(aim([], 1) && bar.panel.frame == home, "the work is over")
+    }
+
     private static func point(_ frame: NSRect, on screen: NSRect) -> ScreenPoint {
         ScreenPoint(x: (frame.midX - screen.minX) / screen.width * 1000, y: (screen.maxY - frame.midY) / screen.height * 1000)
     }

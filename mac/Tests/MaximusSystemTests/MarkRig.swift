@@ -33,6 +33,8 @@ import SwiftUI
     let hidden = HiddenApps([])
     /// What the bar was asked to keep free.
     private(set) var aims: [ScreenPoint] = []
+    /// How often that was for a step, or for the end of the work.
+    private(set) var steps = 0
     private var ask = 1
 
     /// - Parameter snaps: without it, a mark stays where the model said.
@@ -47,8 +49,10 @@ import SwiftUI
             clock: clock, destination: "test", marks: snaps ? finder : nil)
         session.onAim = { [weak self] points, _ in
             self?.aims = points
+            self?.steps += 1
             return false
         }
+        session.onMarks = { [weak self] in self?.aims = $0 }
         session.connect()
         session.submit("Where is it?")
         task()

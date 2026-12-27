@@ -81,6 +81,14 @@ import Testing
         #expect(BarSpot.choose(home: .left, now: nil, size: size, in: area, clearOf: [], field: fields["right"]) == BarSpot(corner: .left), "not in the way")
     }
 
+    @Test func marksDecideOnlyBetweenPlacesThatLeaveTheFieldFree() {
+        let field = NSRect(x: 500, y: 830, width: 400, height: 30), right = NSPoint(x: 1300, y: 840), left = NSPoint(x: 100, y: 840)
+        func spot(_ marks: [NSPoint]) -> BarSpot { BarSpot.choose(home: .centre, now: BarSpot(corner: .right), size: size, in: area, clearOf: marks, field: field) }
+        #expect(spot([]) == BarSpot(corner: .right) && spot([right]) == BarSpot(corner: .left))
+        let everywhere = [left, right] + [100, 720, 1300].map { NSPoint(x: $0, y: 40) }
+        #expect(spot(everywhere) == BarSpot(corner: .right), "every other place is marked, too")
+    }
+
     @Test func ofALargeFieldItCoversAsLittleAsItCan() {
         let page = NSRect(x: 0, y: 0, width: 1000, height: 870)
         #expect(BarSpot.choose(home: .left, now: nil, size: size, in: area, clearOf: [], field: page) == BarSpot(corner: .right))

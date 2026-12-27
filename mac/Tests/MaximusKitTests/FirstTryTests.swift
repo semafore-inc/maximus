@@ -187,6 +187,7 @@ import Testing
             told.append(points)
             return false
         }
+        session.onMarks = { told.append($0) }
         ready()
         session.submit("Please start")
         server.task()
