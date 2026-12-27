@@ -82,12 +82,14 @@ import SwiftUI
 
     var mark: Drawing? { session.drawings.first }
 
-    /// Waits for something that happens on another thread, for ten seconds at most. A Mac that runs all
-    /// tests at once can stand still for longer than two.
+    /// Waits for something that happens on another thread, for ten seconds and a hundred looks at least. A Mac that runs all tests
+    /// at once can keep the main thread busy for more than a minute. Then the ten seconds are over before the answer had its turn.
     @discardableResult func wait(until isDone: @MainActor () -> Bool) async -> Bool {
         let end = ContinuousClock.now + .seconds(10)
-        while ContinuousClock.now < end {
+        var looks = 0
+        while ContinuousClock.now < end || looks < 100 {
             if isDone() { return true }
+            looks += 1
             try? await Task.sleep(for: .milliseconds(2))
         }
         return isDone()
