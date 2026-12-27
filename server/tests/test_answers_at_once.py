@@ -109,7 +109,7 @@ def test_talk_with_somebody_else_is_ignored_as_soon_as_it_is_known():
     async def scene(s):
         await s.say("Hey Sam", "Hey Sam are you there")
 
-    assert tasks(play(scene), 1) == ["listening", "ignored"]
+    assert tasks(play(scene, then="ignore"), 1) == ["listening", "ignored"]
 
 
 def test_what_may_be_for_somebody_else_is_not_shown():

@@ -14,7 +14,7 @@ import unicodedata
 from bisect import bisect_left
 from collections import Counter
 
-from .hearing import gives_up
+from .hearing import halts
 from .noises import MARK, MARKS, SAYS_NOTHING, says_nothing_yet, split_sounds
 from .rules import limits, plain, wanted, without_limits
 from .spelling import all_alike, looks_alike, missing
@@ -163,10 +163,10 @@ def _added(known: str, text: str) -> str:
 def only_warns(known: str, text: str) -> bool:
     """Whether the new words may limit the work, but ask for nothing: "hold on", "but do not".
 
-    A plain "stop" or "never mind" is not meant: that ends the work.
+    A plain "stop" or "never mind" is not meant: that is a whole sentence, and the model says what it means.
     """
     new = _added(known, text) if known else text
-    return _warns(known, text) and not gives_up(new) and not asks_for_something(new)
+    return _warns(known, text) and not halts(new) and not asks_for_something(new)
 
 
 def adds_nothing(known: str, text: str, *, final: bool) -> bool:

@@ -142,10 +142,10 @@ def test_giving_up_ends_the_request():
         await s.say("never mind", utterance="u2")
         s.finish(s.actions[0]["id"])
 
-    s = play(scene, [PIE], obey=False)
+    s = play(scene, [PIE, "done"], obey=False)
     assert s.states[-1] == ("failed", 2)  # the earlier work ends, not only the new words
     assert s.session.task is None
-    assert len(s.model.asked) == 1
+    assert len(s.model.asked) == 2
 
 
 # ---- negation, side talk, risky words -------------------------------------------------------
@@ -196,13 +196,13 @@ def test_side_talk_is_left_alone():
         await s.say("Hey", "Hey Sam", "Hey Sam, can you grab lunch")
         await s.say("yeah the blue ones", utterance="u2")
 
-    s = play(scene, ["ignore"])
+    s = play(scene, then="ignore")
     assert s.actions == []
     assert s.said == []
     assert set(s.states) == {("listening", 1), ("ignored", 1)}
     assert {t["title"] for t in s.of(m.TASK)} == {""}
     assert s.session.task is None
-    assert len(s.model.asked) == 1
+    assert len(s.model.asked) == 2  # once for each sentence
 
 
 def test_side_talk_during_work_does_not_disturb_it():

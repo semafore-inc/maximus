@@ -91,10 +91,10 @@ def test_two_corrections_are_counted_twice():
 
 
 @pytest.mark.parametrize("text", ["never mind", "Forget it.", "stop", "cancel that"])
-def test_giving_up_the_request(text):
+def test_a_stop_halts_the_work(text):
     t = Transcript()
     feed("make it a pie", final_last=True, transcript=t)
-    assert feed(text, final_last=True, utterance="u2", transcript=t) == [R.ABANDONED]
+    assert feed(text, final_last=True, utterance="u2", transcript=t) == [R.HALTED]
 
 
 def test_cancel_that_order_is_a_request():
@@ -145,18 +145,13 @@ def test_finished_speech_is_always_worth_a_look():
     assert Transcript().update(WordUpdate("u", "delete that", True), active=False).ready
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "Hey Sam, can you grab lunch",
-        "Hi Priya can we talk tomorrow",
-        "I'm on a call",
-        "I'll call you back",
-        "Hey Sam, did you eat yet",
-    ],
-)
-def test_side_conversation(text):
-    assert Transcript().update(WordUpdate("u", text, True), active=True).relation is R.ASIDE
+@pytest.mark.parametrize("text", ["Hey Sam, can you grab lunch", "I'm on a call", "I'll call you back"])
+@pytest.mark.parametrize("active", [True, False])
+def test_no_words_tell_whom_they_are_for(text, active):
+    """The model says that. A name after "hey" may be the name of the assistant, or of a file."""
+    heard = Transcript().update(WordUpdate("u", text, True), active=active)
+    assert heard.relation is (R.MORE if active else R.NEW)
+    assert heard.ready
 
 
 @pytest.mark.parametrize("text", ["Hey Maximus, open Notes", "Hi there open Notes", "okay Open the file"])

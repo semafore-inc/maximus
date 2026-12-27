@@ -727,10 +727,12 @@ def test_the_first_word_of_side_talk_does_not_leave_the_work_waiting():
 
     def model(talk):
         text = talk.messages[-1].text
-        return BAR if "typed" in text else "wait" if "still speaking" in text else "done"
+        if "typed" in text:
+            return BAR
+        return "wait" if "still speaking" in text else "ignore" if "Hey Sam" in text else "done"
 
     s = play(scene, then=model, obey=False)
-    assert closed(s)[-1] == ("done", 1)
+    assert closed(s)[-1][0] == "done"
 
 
 def test_a_repeated_result_does_not_take_an_old_picture_for_proof():

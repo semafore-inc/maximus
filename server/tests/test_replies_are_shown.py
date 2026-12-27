@@ -120,8 +120,9 @@ def test_a_question_that_was_given_up_is_not_asked_again_after_a_lost_connection
         await s.say("open the settings")
         await asyncio.sleep(3)
         await s.say("never mind", utterance="u2")
+        await asyncio.sleep(1)
 
-    assert after_a_lost_connection(scene, ['ask "Which one?"']) == [("failed", 2)]
+    assert after_a_lost_connection(scene, ['ask "Which one?"', "done"]) == [("failed", 2)]
 
 
 def test_words_without_an_open_number_are_answered_where_the_device_shows_it():

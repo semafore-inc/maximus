@@ -1,6 +1,7 @@
 """A small stage for session tests: a scripted model, a device that answers, and a virtual clock."""
 
 import asyncio
+import re
 
 from maximus_server import messages as m
 from maximus_server.checker import Checker
@@ -14,6 +15,26 @@ from maximus_server.testing.virtual import run_virtual
 
 #: A check that finds nothing wrong, however many steps there are.
 WORKS = "\n".join([*(f"yes a{n}" for n in range(1, 100)), "yes goal"])
+
+
+GIVES_UP = ("stop", "never mind", "forget it", "cancel")
+_SAID = re.compile(r'^(?:heard|typed|All of that sentence)[^"\n]*: "(.*)"$', re.M)
+FOR_OTHERS = ("hey sam", "i'm on a call")
+
+
+def listens(work):
+    """A model that knows who gives up, and who speaks to somebody else. It answers all else with ``work``."""
+
+    def answer(talk):
+        # Only what the person said counts, and not what the server writes about it.
+        newest = " ".join(_SAID.findall(talk.messages[-1].text)).lower()
+        if any(words in newest for words in GIVES_UP):
+            return "done"
+        if any(words in newest for words in FOR_OTHERS):
+            return "ignore"
+        return work(talk) if callable(work) else work
+
+    return answer
 
 
 class Stage:

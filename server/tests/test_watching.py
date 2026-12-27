@@ -5,7 +5,7 @@ from dataclasses import replace
 from itertools import pairwise
 
 import pytest
-from stage import Stage, play
+from stage import Stage, listens, play
 from test_live_view import feed, looks
 from test_pictures_are_deleted import kept
 
@@ -274,7 +274,7 @@ def test_stop_a_pause_and_words_end_it(end):
         s.shown = 99
         await feed(s, 30)
 
-    s = watch(scene, then=until(100, OPEN), seconds=0)
+    s = watch(scene, then=listens(until(100, OPEN)), seconds=0)
     assert s.left is None
     assert s.actions == []
     assert len(s.model.asked) == s.before

@@ -1,12 +1,12 @@
 """What growing speech means for the request: more detail, a correction, or not for us.
 
 These are fast rules that run on every partial result, so that a correction stops old work at once.
-The model has the last word on meaning: it can still answer ``ignore`` or ``change``.
+The model has the last word on meaning. Only it says that words were for somebody else (``ignore``), that they
+change the request (``change``), or that the person gives it up (``done``).
 """
 
 from __future__ import annotations
 
-import re
 from bisect import bisect_right
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
@@ -28,7 +28,7 @@ class Relation(Enum):
     MORE = "more"
     HOLD = "hold"
     CHANGED = "changed"
-    ABANDONED = "abandoned"
+    HALTED = "halted"
     ASIDE = "aside"
 
 
@@ -62,11 +62,12 @@ _CUES: tuple[tuple[str, ...], ...] = (
     ("not", "that"), ("no",), ("nope",), ("wait",), ("actually",), ("sorry",), ("oops",),
 )  # fmt: skip
 _CUES_FROM = {word: tuple(cue for cue in _CUES if cue[0] == word) for word in {cue[0] for cue in _CUES}}
-_GIVE_UP: frozenset[tuple[str, ...]] = frozenset(
+#: Whoever says no more than this wants everything to stand still at once. What they mean, the model says.
+_HALTS: frozenset[tuple[str, ...]] = frozenset(
     {("never", "mind"), ("nevermind",), ("forget", "it"), ("forget", "that"), ("cancel", "that")}
     | {("cancel", "it"), ("stop",), ("stop", "it"), ("stop", "that"), ("cancel",)}
 )
-#: Around the words above, these change nothing: "please stop", "okay, cancel that now".
+#: Around these words, others change nothing: "please stop", "okay, cancel that now".
 _POLITE = frozenset({"please", "ok", "okay", "now", "maximus", "hey", "just", "thanks", "um", "uh", "oh"})
 _HESITATES = frozenset({"no", "nope", "wait", "actually", "sorry", "oops", "hold", "on", "and", "um", "uh"})
 #: "with no border" and "there is no rush" are not corrections.
@@ -156,58 +157,23 @@ _DANGLING = frozenset(
 _BREAKS = frozenset({"and", "then", "but"})
 _SMALL = _DANGLING | _BREAKS | frozenset({"this", "that", "these", "those", "it", "here", "there", "me"})
 
-_GREETING = re.compile(
-    r"^(?i:hey|hi|hello|thanks|thank you|okay|ok|sorry),? +([A-Z][a-z]+)\b"
-    r"(?:,| can | could | are | do | did | is |$)"
-)
-_ASIDE = re.compile(
-    r"\b(?:(?:i'm|i am|we're|we are) (?:still )?on (?:a call|the phone)|"
-    r"(?:i'll )?call you(?: back)?|talk to you later|be right there|"
-    r"i'll be there)\b"
-)
-_NOT_NAMES = frozenset({"Maximus", "There", "Please", "Can", "Could", "Open", "Now", "So", "Let", "The"})
 
-
-def _is_aside(text: str) -> bool:
-    if "maximus" in text.lower() or may_limit(text):
-        return False  # "Sam, wait": only the model can tell who was meant
-    greeting = _GREETING.match(text.strip())
-    if greeting and greeting.group(1) not in _NOT_NAMES:
-        return True
-    return _ASIDE.search(plain(text)) is not None
-
-
-def _gives_up(tokens: tuple[str, ...]) -> bool:
+def _halts(tokens: tuple[str, ...]) -> bool:
     """Whether this says nothing but "stop" or the like, also as "no wait, stop, stop"."""
     words = tuple(word for word in tokens if word not in _POLITE)
-    at, gave_up = 0, False
+    at, halted = 0, False
     while at < len(words):
-        size = next((n for n in (2, 1) if words[at : at + n] in _GIVE_UP), 0)
+        size = next((n for n in (2, 1) if words[at : at + n] in _HALTS), 0)
         if not size and words[at] not in _HESITATES:
             return False
-        gave_up = size > 0
+        halted = size > 0
         at += size or 1
-    return gave_up
+    return halted
 
 
-def gives_up(text: str) -> bool:
-    """Whether these words are only a "stop", a "never mind" or the like."""
-    return _gives_up(tuple(plain(text).split()))
-
-
-def is_side_talk(text: str) -> bool:
-    """Whether these words are plainly for somebody else."""
-    return _is_aside(text)
-
-
-def wants_nothing(text: str) -> bool:
-    """Whether these words are only a "stop" or the like, said while there is no work."""
-    return _wants_nothing(tuple(plain(text).split()))
-
-
-def _wants_nothing(tokens: tuple[str, ...]) -> bool:
-    """The same without work that it could end. "Cancel" may then be about something on the screen."""
-    return _gives_up(tokens) and "cancel" not in tokens
+def halts(text: str) -> bool:
+    """Whether these words are only a "stop", a "never mind" or the like. Then nothing may go on for now."""
+    return _halts(tuple(plain(text).split()))
 
 
 def _cue_at(tokens: tuple[str, ...], start: int) -> tuple[int, int] | None:
@@ -410,7 +376,7 @@ class Transcript:
                 old.grown if old is not None and old.tokens == tokens else self._changes,
             ),
         }
-        quiet = relation in (Relation.HOLD, Relation.ASIDE, Relation.ABANDONED)
+        quiet = relation in (Relation.HOLD, Relation.ASIDE)
         ready = not quiet and (update.final or _ready(tokens, update.text))
         return Judgement(relation, ready)
 
@@ -424,18 +390,17 @@ class Transcript:
     ) -> tuple[Relation, int]:
         handled = old.handled if old else 0
         was_aside = old is not None and old.aside and (old.tokens == tokens or not may_limit(update.text))
-        nothing = update.final and not tokens and (old is None or not old.tokens)  # a noise
-        if not typed and (was_aside or nothing or _is_aside(update.text)):
+        if not typed and was_aside:
             return Relation.ASIDE, handled
-        if not active and _wants_nothing(tokens):
-            return (Relation.ABANDONED if update.final else Relation.HOLD), 0
         if old is None and not active:
             return Relation.NEW, len(tokens)
         if old and old.tokens == tokens and not update.final:
             return Relation.SAME, handled
         tail = tokens[handled:]
-        if _gives_up(tail) or _gives_up(tokens):
-            return (Relation.ABANDONED if update.final else Relation.HOLD), handled
+        is_known = old is not None and old.tokens == tokens and not tail  # that is the request itself
+        if (_halts(tail) or _halts(tokens)) and not is_known:
+            # If nothing else is left of other words, then none of these are handled yet.
+            return (Relation.HALTED if update.final else Relation.HOLD), 0 if _halts(tokens) else handled
         was, now = with_digits(old.tokens if old else ()), with_digits(tokens)
         if old and not _grew(was, now):
             negation = has_negation(old.text) != has_negation(update.text)

@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from stage import play
+from stage import listens, play
 
 from maximus_server import messages as m
 from maximus_server.joining import Part
@@ -94,7 +94,8 @@ def test_never_mind_answers_the_request_before_it_too():
         typed(s, "make it a pie chart", 1)
         typed(s, "never mind", 2)
 
-    assert tasks(play(scene, then="wait", seconds=20)) == [("listening", 1), ("ignored", 1), ("ignored", 2)]
+    s = play(scene, then=listens("wait"), seconds=20)
+    assert tasks(s) == [("listening", 1), ("listening", 2), ("ignored", 1), ("ignored", 2)]
 
 
 def test_side_talk_that_goes_on_stays_ignored():
@@ -102,9 +103,8 @@ def test_side_talk_that_goes_on_stays_ignored():
         typed(s, "make it a bar chart", 1)
         await s.say("Hey Sam", "Hey Sam are you", "Hey Sam are you there", utterance="u2")
 
-    s = play(scene, then=BAR + "done")
+    s = play(scene, then=listens(BAR + "done"))
     assert ("ignored", 2) in tasks(s)
-    assert "Sam" not in told(s)
 
 
 # ---- Two sentences at once
@@ -204,9 +204,8 @@ def test_a_sentence_that_began_before_a_typed_stop_may_still_limit_what_follows(
         hear("the blue one is nice but don't send it", "live")
         hear("the blue one is nice but don't send it", "final")
 
-    s = play(scene, then=SEND + "done", seconds=30, first=1.0)
+    s = play(scene, then=listens(SEND + "done"), seconds=30, first=1.0)
     assert s.labels == []
-    assert "blue one" not in told(s)
     assert "don't send it" in told(s)
 
 
@@ -306,7 +305,7 @@ def test_words_of_a_settled_number_start_nothing():
         await asyncio.sleep(2)
         await s.say("Hey Sam no wait make it blue")
 
-    s = play(scene, then=BAR + "done", seconds=20)
+    s = play(scene, then=listens(BAR + "done"), seconds=20)
     assert s.labels == ["Bar"]
     assert s.said[-1] == UNHEARD
 
@@ -378,11 +377,11 @@ def test_the_last_end_is_repeated_with_its_own_number():
     async def scene(s):
         await s.say("make it a bar chart")
         await asyncio.sleep(3)
-        await s.say("I'm on a call", utterance="u2", final=False)
+        await s.say("I'm on a call", utterance="u2", final=False, gap=2)
         s.session.disconnected()
         s.session.reconnected(s.runtime, m.Hello(1, None, ()))
 
-    s = play(scene, then=BAR + "done", seconds=30)
+    s = play(scene, then=listens(BAR + "done"), seconds=30)
     assert [t for t in tasks(s) if t[0] == "done"] == [("done", 1)] * 2
 
 
@@ -413,6 +412,10 @@ def test_a_cut_sentence_is_asked_for_after_another_one_was_ignored():
     assert tasks(s)[-1][0] != "working"
 
 
+def for_others_at_first(talk):
+    return "ignore" if "still speaking" in talk.messages[-1].text else BAR + "done"
+
+
 def test_an_ignored_number_stays_ignored_after_a_lost_connection():
     async def scene(s):
         await s.say("and I'm on a call", final=False)
@@ -426,7 +429,7 @@ def test_an_ignored_number_stays_ignored_after_a_lost_connection():
         s.show()
         await s.say("and I'm on a call not yet")
 
-    s = play(scene, then=BAR + "done", seconds=30)
+    s = play(scene, then=for_others_at_first, seconds=30)
     assert ("ignored", 2) in tasks(s)
     assert {a["ask"] for a in s.actions} == {1}
 
@@ -455,7 +458,7 @@ def test_a_forgotten_question_is_not_ended_with_an_older_number():
         await asyncio.sleep(45)
         await s.say("um", "um I'm on a call", utterance="u3")
 
-    s = play(scene, [BAR + "done"], then='ask "Which?"', seconds=30)
+    s = play(scene, [BAR + "done"], then=listens('ask "Which?"'), seconds=30)
     assert [t for t in tasks(s) if t[0] in ("done", "failed")] == [("done", 1), ("failed", 2)]
     assert ("ignored", 3) in tasks(s)
 
@@ -491,7 +494,7 @@ def test_words_still_spoken_at_never_mind_get_an_answer_of_their_own(rest):
         assert answers(s, 1) == ["listening", "working"]  # not before the person has finished
         await s.say(f"make it a bar {rest}".strip())
 
-    s = play(scene, then=BAR + "done", seconds=20)
+    s = play(scene, then=listens(BAR + "done"), seconds=20)
     assert answers(s, 2)[-1] == "failed"
     assert answers(s, 1) == ["listening", "working", "ignored"]
 
@@ -518,6 +521,6 @@ def test_never_mind_also_closes_the_request_that_was_worked_on_under_its_number(
         await asyncio.sleep(1)
         await s.say("never mind", utterance="u2")
 
-    s = play(scene, [BAR + "wait"], then="wait", first=0.1, seconds=60)
+    s = play(scene, [BAR + "wait"], then=listens("wait"), first=0.1, seconds=60)
     assert s.labels == ["Bar"]
     assert tasks(s)[-1] == ("failed", 2)

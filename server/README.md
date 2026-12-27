@@ -298,6 +298,14 @@ Messages between the server and the device follow the [contract](../contract/REA
   be done because of it. What was really done stays. So it does no harm if words that say no in a language without a list let
   the work go on: "ne fais pas ça" has nothing before it that could be carried out. "And click General" has to be said again
   in full, too. Only if the device itself sends the rest of the same utterance is the sentence whole after all.
+- **"Stop" stops at once, and the model says what it means.** Words that are only a "stop", a "never mind" or the like make
+  the device drop every step that it has not finished, in the same moment and without a question to the model. Then the
+  model reads them. If the person gave the request up, it ends without a check. If they want something else, it goes on with
+  that, and if they spoke to somebody else, with the work. The steps of its first answer wait until it has written them
+  twice, so that a slip does nothing. If it cannot be reached, the request ends.
+- **No words tell the server whom they are for.** "Hi Anna, open the settings" may be a request. Only the model says that
+  something was meant for somebody else. If the end of such a sentence gets lost before the model has read it, the server
+  asks for it again.
 - **Side talk covers only what the model has read.** If the sentence goes on, or gets a "wait", it is read again as a
   whole.
 - **Some steps wait for the end of the sentence,** such as sending, closing or deleting, and everything that presses
