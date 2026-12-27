@@ -10,7 +10,7 @@ use super::{
     CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_SENT, MAX_TURNED_BACK, MAX_UNCERTAIN, MOST_TURNED_BACK,
     PERFORM_LIMIT_MS,
 };
-use super::{PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState, TurnedBack};
+use super::{LONGEST_HOLD_MS, PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState, TurnedBack};
 use crate::action::{Action, Kind};
 use crate::approval::{self, Approval};
 use crate::controls;
@@ -26,6 +26,7 @@ impl Core {
         }
         self.expire();
         self.follow_the_person();
+        self.hold_for_a_voice();
         self.check_first();
     }
 
@@ -131,6 +132,21 @@ impl Core {
         self.set_stage(Stage::Checking { until: self.now.saturating_add(CHECK_LIMIT_MS), void: false });
     }
 
+    /// Notes since when nothing but a new voice holds the first step.
+    fn hold_for_a_voice(&mut self) {
+        if self.running.is_some() || self.last_input.is_some() || self.held_by_voice().is_none() {
+            return;
+        }
+        let Some(item) = self.queue.front_mut() else { return };
+        match &mut item.stage {
+            Stage::Waiting { until, .. } if *until > self.now => return,
+            // The app may have looked before they spoke, and take a long time to answer.
+            Stage::Checking { void, .. } => *void = true,
+            _ => {}
+        }
+        item.voice_since.get_or_insert(self.now);
+    }
+
     /// Until when the first step waits, because the person spoke up after it was asked for, and the server may not have
     /// heard yet what they want. If they were asked about it, their words may be the answer, which has rules of its own.
     pub(super) fn held_by_voice(&self) -> Option<u64> {
@@ -138,7 +154,8 @@ impl Core {
         let (words, until) = self.asks.voice_after(item.action.ask)?;
         // A step for those words shows that the server has heard them, and still wants this one before.
         let is_known = self.queue.iter().any(|later| later.action.ask >= Some(words));
-        (until > self.now && !is_known).then_some(until)
+        let longest = item.voice_since.map_or(u64::MAX, |since| since.saturating_add(LONGEST_HOLD_MS));
+        Some(until.min(longest)).filter(|until| *until > self.now && !is_known)
     }
 
     pub(super) fn set_stage(&mut self, stage: Stage) {
