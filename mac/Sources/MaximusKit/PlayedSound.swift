@@ -32,6 +32,9 @@
         return loudAt.map { now < $0 + Self.tailMs } ?? false
     }
 
+    /// Whether anything was played since then, as far as anybody knows.
+    func wasAloud(since start: UInt64) -> Bool { isAloud || loudAt.map { $0 + Self.tailMs > start } ?? false }
+
     /// Looks again and again, but only while it matters.
     func watch(_ on: Bool) {
         guard on != isOn else { return }

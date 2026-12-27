@@ -28,6 +28,8 @@ import Foundation
         case answer(Approval, yes: Bool)
         /// Somebody spoke while a question could be answered, and no word of it was recognised. Nobody else was told.
         case lost
+        /// Somebody spoke, and the recogniser found no word in it. It comes after `over`, or alone if the sentence began as an answer.
+        case noWords(since: UInt64, wasAnswer: Bool)
     }
 
     /// From before the first loud moment, 200 ms.
@@ -40,6 +42,8 @@ import Foundation
     static let wordMs: UInt64 = 600
     /// As long as Semafore hears one sentence, 60 s. A video may never pause, and the recogniser may have ended without a word.
     static let longest = 960_000
+    /// 4 s. Whoever says that much to Maximus is understood in part. Without any word it is music, a machine or somebody far away.
+    static let longestUnheard = 64_000
     /// A server takes 8000 characters.
     static let mostText = 6000
 
@@ -55,6 +59,8 @@ import Foundation
         /// The Mac played something meanwhile, the question was out of sight, or the beginning is missing. So it may be nobody's yes.
         var isDoubtful = false
         var isAnnounced = false
+        /// It was long and loud enough for a word.
+        var isVoice = false
         /// The recogniser gets nothing more of it, and is asked for the end.
         var isEnding = false
         /// What the recogniser did not get yet.
@@ -120,7 +126,9 @@ import Foundation
     /// - Parameters:
     ///   - isSpeaking: somebody speaks, or did less than half a second ago.
     ///   - isSure: it has lasted too long for a knock.
-    func take(_ samples: [Float], isSpeaking: Bool, isSure: Bool) {
+    ///   - isVoice: it was long enough for a word.
+    func take(_ samples: [Float], isSpeaking: Bool, isSure: Bool, isVoice: Bool = false) {
+        defer { if isVoice { noteVoice() } }
         if sentence == nil || sentence?.isEnding == true {
             recent += samples
             if !isSpeaking { isRest = false }
@@ -134,6 +142,11 @@ import Foundation
         }
         doubt()
         follow(isSpeaking: isSpeaking, isSure: isSure)
+    }
+
+    /// It belongs to the newest sentence. One that is ending gets no more sound.
+    private func noteVoice() {
+        if next != nil { next?.isVoice = true } else if sentence?.isEnding == false { sentence?.isVoice = true }
     }
 
     private func doubt() {
@@ -268,7 +281,7 @@ import Foundation
         guard let now = sentence else { return }
         if words.text.isEmpty, !now.isAnnounced {
             // What follows would be the rest of it, and only its end might say yes.
-            if words.isCut, now.question != nil { tell(.lost) }
+            if words.isCut, now.question != nil { tell(.lost) } else { tellNoWords(words, in: now) }
             // Otherwise it was a noise that nobody was told of, too short for a word.
             if sentence?.name == now.name { goOn() }
             return
@@ -277,7 +290,14 @@ import Foundation
         // Whoever was told may have forgotten all.
         guard sentence?.name == now.name else { return }
         tell(.over(made(of: words, in: now)))
+        tellNoWords(words, in: now)
         if sentence?.name == now.name { goOn() }
+    }
+
+    /// Not if it may not have been the person at all.
+    private func tellNoWords(_ words: HeardWords, in now: Sentence) {
+        guard words.text.isEmpty, !words.isCut, now.isVoice, now.count <= Self.longestUnheard, !now.isDoubtful else { return }
+        tell(.noWords(since: now.beganAt, wasAnswer: now.question != nil))
     }
 
     private func goOn() {
