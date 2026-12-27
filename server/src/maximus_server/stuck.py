@@ -13,9 +13,9 @@ from itertools import takewhile
 from types import MappingProxyType
 
 from . import messages as m
+from .answers import Told
 from .changes import has_changed
 from .runtime import Publish
-from .speed import Timed
 from .state import Turn
 from .tasks import Step, could_not, describe, is_again, may_not_show, moves_on, same_place, told
 from .trying import (
@@ -66,7 +66,7 @@ AFRESH = (
 OUT = " This may be out although nothing shows it, so do not send it again in any way: {steps}."
 
 
-class Stuck(Timed):
+class Stuck(Told):
     """Counts what does not work. The model decides how to go on, until it has no way left."""
 
     _reasons: Mapping[str, str] = MappingProxyType({})  #: Why steps of this request did not run, for the log.

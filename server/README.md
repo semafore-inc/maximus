@@ -385,6 +385,8 @@ Messages between the server and the device follow the [contract](../contract/REA
 
 Pictures, sound, words and typed text stay in memory. Nothing is written to disk, and logs hold only counts, times, kinds of steps and reasons:
 never a text, a label or the name of an app.
+`maximus.answers` has one line for each answer of the model: what kind it was, such as a step or "wait", how long it took, what
+set it off, and how far the last step was. So a log shows which answers led to nothing.
 In the live view, a picture is deleted after ten seconds, except for these. They too are only in memory:
 
 - The newest one, for as long as nothing on the screen changes, because no other comes.
