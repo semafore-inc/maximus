@@ -188,10 +188,10 @@ an effect that shows only after more than 3 seconds counts as none.
 ```
 
 It plays nine made-up requests through the real session, with short and long speech, corrections, one step or many and a
-television that talks after one of them, and stops a tenth one. Speech, programs, the connection and the model take times
-from a spread, not always the same one. The model is always right about the words and the picture it was given, so every
-detour is the server's. The clock jumps ahead: all of it takes about ten seconds, costs nothing, and gives the same numbers
-every time. It measures:
+television that talks after one of them, and stops a tenth one. Speech, the pauses in it, programs, the connection and the
+model take times from a spread, not always the same one. The model is always right about the words and the picture it was
+given, so every detour is the server's. The clock jumps ahead: all of it takes about ten seconds, costs nothing, and gives
+the same numbers every time. It measures:
 
 | Name | From | To |
 |---|---|---|
@@ -210,8 +210,9 @@ most:
 - **After “stop”**: steps that ran after the end of the word “stop”.
 
 The last two happen because a word reaches the server only some time after it was said. The made-up device can hold a step from
-the first sound of a new voice: `--voice-hold 1` does that for a second. A correction inside one sentence has no new voice, so
-this does not help there.
+a new voice on: `--voice-hold 1.5` does that for so long, as the core does. It lets the step go when the server says that the
+words were for somebody else, and after four seconds in all. A correction inside one sentence has no new voice, so this does
+not help there.
 
 The last table says how sure each time is. The slow end (p95) cannot be bounded at all with fewer than 72 times, and 200 bound it only
 roughly. The middle needs far fewer.
@@ -223,18 +224,23 @@ To compare two servers, keep the tries of the first one. The second one then mee
 .venv/bin/python -m bench.moments --against before.json
 ```
 
+The file says how often each request was made and how long a voice held a step. A run with other settings is not compared
+with it.
+
 The comparison shows the counts as well, because a step that goes out sooner also runs more often before the person takes it
-back ("the downloads … sorry, the documents"). How often that happens for real depends on how people pause, and that is made up
-here. Below that it compares try by try: how much sooner the same try went on average, with a 95 % range and the number of
-pairs. The time until the end counts only if both servers finished as asked. The range is about the random draws alone, over
-nine chosen requests. Other requests can give something else.
+back ("the downloads … sorry, the documents"). How often that happens for real depends on how long people pause before they
+correct themselves, and that is made up here. Below that it compares try by try: how much sooner the same try went on average,
+with a 95 % range and the number of pairs. The time until the end counts only if both servers finished as asked. The range is
+about the random draws alone, over nine chosen requests. Other requests can give something else.
 
 **What it cannot say.** The times of the recogniser and of a hosted model were measured, and those of the programs are
 assumed; [`conditions.py`](moments/conditions.py) says which is which. So it compares servers and conditions, and is no
 promise for a real computer. A real model is also wrong at times, and a real screen turns steps down because their place has
 changed. Neither happens here. Some more things are simpler than in life:
 
-- The whole answer of the model arrives at once. A real one writes the first step sooner than the last.
+- The whole answer of the model arrives at once. A real one writes the first step sooner than the last. So a change that takes
+  a question back looks better here than it is: with a real model, the first step may have come before that.
+- The model always does what "stop" and a correction ask for. A real one may go on.
 - The times of two questions do not depend on each other, and taking a question back costs nothing.
 - A wrong click does no harm to the made-up screen, and the way back from it costs no step.
 - The device never asks the person for a yes. Its safety rules are tested elsewhere.

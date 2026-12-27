@@ -331,6 +331,8 @@ fn judge_click(name: &str, said: &str, place: &Place) -> Level {
     };
     match kind {
         _ if is_serious => Consequential,
+        // Such a row is a command: "Empty Trash". What it does cannot be told from its name in every language.
+        Role::Content | Role::Cell if apps::is_launcher(place) => Edit,
         Role::Opener | Role::Content | Role::Cell | Role::Link => Navigate,
         _ => Edit,
     }
@@ -626,5 +628,24 @@ fn shortcut_level(chord: &Chord, place: &Place) -> Level {
         ["cmd"] if key.len() == 1 && key.chars().all(|c| c.is_ascii_digit()) => Navigate,
         ["cmd", "shift"] if matches!(key, "[" | "]" | "tab" | "g") => Navigate,
         _ => Edit,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Role, is_a_title, role_named};
+    use crate::harmless::MOVES_AROUND;
+    use crate::observed::Place;
+
+    /// What only moves around has a role here that says so. "Field" is a word of the models, and no app gives it.
+    #[test]
+    fn the_harmless_controls_are_sorted_as_such() {
+        for role in MOVES_AROUND.into_iter().filter(|role| *role != "field") {
+            let titled = is_a_title(&Place { role: role.to_owned(), ..Place::default() });
+            let kind = role_named(role);
+            let fits = titled || matches!(kind, Role::Field | Role::Area | Role::Search | Role::Cell | Role::Opener);
+            assert!(fits, "{role} is {kind:?}");
+        }
+        assert_eq!(role_named("field"), Role::Unknown);
     }
 }

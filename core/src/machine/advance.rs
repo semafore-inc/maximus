@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 
 use super::asks::Asks;
+use super::early::Start;
 use super::own_text;
 use super::report::Known;
 use super::sent;
@@ -10,7 +11,7 @@ use super::{
     CHECK_LIMIT_MS, Core, Ending, Item, LET_GO_LIMIT_MS, MAX_SENT, MAX_TURNED_BACK, MAX_UNCERTAIN, MOST_TURNED_BACK,
     PERFORM_LIMIT_MS,
 };
-use super::{LONGEST_HOLD_MS, PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState, TurnedBack};
+use super::{LONGEST_HOLD_MS, PERFORM_LIMIT_PER_CHAR_MS, READY, Running, Stage, TaskState, TurnedBack, Wait};
 use crate::action::{Action, Kind};
 use crate::approval::{self, Approval};
 use crate::controls;
@@ -119,12 +120,8 @@ impl Core {
     /// Has the first action's target read, when it is due and nothing else is under way.
     fn check_first(&mut self) {
         let Some(item) = self.queue.front() else { return };
-        let Stage::Waiting { until, for_silence } = item.stage else { return };
-        let not_yet = until > self.now
-            || (for_silence && self.asks.is_speaking())
-            || self.held_by_voice().is_some()
-            || self.last_input.is_some();
-        if not_yet || self.running.is_some() {
+        let is_due = matches!(item.stage, Stage::Waiting { .. }) && !self.waits(item);
+        if !is_due || self.held_by_voice().is_some() || self.last_input.is_some() || self.running.is_some() {
             return;
         }
         self.checks = self.checks.saturating_add(1);
@@ -132,19 +129,28 @@ impl Core {
         self.set_stage(Stage::Checking { until: self.now.saturating_add(CHECK_LIMIT_MS), void: false });
     }
 
+    /// It waits for something, apart from a new voice.
+    fn waits(&self, item: &Item) -> bool {
+        match item.stage {
+            Stage::Waiting { until, wait: Wait::Time } => until > self.now,
+            Stage::Waiting { wait: Wait::Silence, .. } => self.asks.is_speaking(),
+            Stage::Waiting { until, wait: Wait::End } => until > self.now && self.is_being_said(item),
+            Stage::Checking { .. } | Stage::Asking => false,
+        }
+    }
+
     /// Notes since when nothing but a new voice holds the first step.
     fn hold_for_a_voice(&mut self) {
-        if self.running.is_some() || self.last_input.is_some() || self.held_by_voice().is_none() {
+        let waits = self.queue.front().is_none_or(|item| self.waits(item));
+        if waits || self.running.is_some() || self.last_input.is_some() || self.held_by_voice().is_none() {
             return;
         }
         let Some(item) = self.queue.front_mut() else { return };
-        match &mut item.stage {
-            Stage::Waiting { until, .. } if *until > self.now => return,
-            // The app may have looked before they spoke, and take a long time to answer.
-            Stage::Checking { void, .. } => *void = true,
-            _ => {}
-        }
         item.voice_since.get_or_insert(self.now);
+        // The app may have looked before they spoke, and take a long time to answer.
+        if let Stage::Checking { void, .. } = &mut item.stage {
+            *void = true;
+        }
     }
 
     /// Until when the first step waits, because the person spoke up after it was asked for, and the server may not have
@@ -233,19 +239,18 @@ impl Core {
         if level == Level::Consequential {
             return match (from_partial, self.asks.is_speaking()) {
                 (true, _) => self.finish_first(Ending::Stale, "unfinished_speech"),
-                (false, true) => self.set_stage(Stage::Waiting { until: 0, for_silence: true }),
+                (false, true) => self.set_stage(Stage::Waiting { until: 0, wait: Wait::Silence }),
                 (false, false) => match self.may_go_out(&seen) {
                     Ok(()) => self.start(&seen, level),
                     Err(reason) => self.ask(&seen, reason),
                 },
             };
         }
-        let clear = level == Level::Navigate && item.action.clause_clear;
-        let until = item.arrived.saturating_add(self.settings.edit_wait_ms);
-        if (from_partial || self.asks.is_speaking()) && !clear && self.now < until {
-            self.set_stage(Stage::Waiting { until, for_silence: false });
-        } else {
-            self.start(&seen, level);
+        match self.queue.front().map(|item| self.when_to_start(item, &seen, level)) {
+            Some(Start::Now) => self.start(&seen, level),
+            Some(Start::Later(stage)) => self.set_stage(stage),
+            Some(Start::Never) => self.finish_first(Ending::Stale, "unfinished_speech"),
+            None => {}
         }
     }
 
@@ -296,7 +301,7 @@ impl Core {
         // They just wrote something that the server has not taken up. It may correct this step, and the Return that sent
         // it must not say yes.
         if let Some(until) = self.anew.filter(|until| self.now < *until) {
-            (item.held, item.stage) = (true, Stage::Waiting { until, for_silence: false });
+            (item.held, item.stage) = (true, Stage::Waiting { until, wait: Wait::Time });
             return;
         }
         if let Some(reason) = seen.reason_not_to_ask(matches!(item.action.kind, Kind::Drag { .. })) {

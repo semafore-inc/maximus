@@ -34,6 +34,8 @@ struct VoiceGate {
     private static let loudBlocks = 3
     /// 120 ms. Semafore takes sound of that length for speech.
     private static let sureBlocks = 6
+    /// 180 ms. In made-up voices, 79 of 80 short words such as "no" and "stop" are that loud without a break. Most knocks have died away by then.
+    private static let voiceBlocks = 9
     /// 200 ms from before the first loud moment go along, or the first word would lose its beginning.
     private static let kept = 10
     /// Softer than this is quiet in any room.
@@ -59,8 +61,11 @@ struct VoiceGate {
     /// The same, and it has lasted too long for a knock.
     private(set) var isSurelySpeaking = false
 
+    /// The same, and it was long enough for a word. This decides only whether the person is told that no word was understood.
+    private(set) var isVoice = false
+
     /// Nothing was heard for so long that whatever was being said is over.
-    mutating func forgetSentence() { (run, sinceSpeech, isSurelySpeaking) = (0, nil, false) }
+    mutating func forgetSentence() { (run, sinceSpeech, isSurelySpeaking, isVoice) = (0, nil, false, false) }
 
     mutating func shut() {
         isShut = true
@@ -102,6 +107,7 @@ struct VoiceGate {
         run = isLoud ? run + 1 : 0
         sinceSpeech = run >= Self.loudBlocks ? 0 : sinceSpeech.map { min($0 + 1, Self.quietBlocks) }
         isSurelySpeaking = run >= Self.sureBlocks || isSurelySpeaking && isSpeaking
+        isVoice = run >= Self.voiceBlocks || isVoice && isSpeaking
         return isLoud
     }
 

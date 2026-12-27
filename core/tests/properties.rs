@@ -44,6 +44,8 @@ struct Witness {
     /// The request of every proposed step, and the steps that a `done` or `failed` covered.
     proposed: HashMap<String, u64>,
     covered: HashSet<String>,
+    /// Whether every action with this name came from a sentence that was still open.
+    early: HashMap<String, bool>,
     /// What each question showed, and what got a no since the newest request.
     shown: HashMap<String, Value>,
     denied: Vec<(u64, Value)>,
@@ -69,6 +71,7 @@ impl Witness {
             capture: json!({"on": false}),
             told: None,
             proposed: HashMap::new(),
+            early: HashMap::new(),
             covered: HashSet::new(),
             shown: HashMap::new(),
             denied: Vec::new(),
@@ -83,6 +86,8 @@ impl Witness {
         let number = |name: &str| message[name].as_u64().unwrap_or(0);
         if event["event"] == "action" && !self.asks.offline {
             let id = message["id"].as_str().unwrap().to_owned();
+            // Some of the actions with this name may not have counted.
+            *self.early.entry(id.clone()).or_insert(true) &= message["from_partial"] == true;
             self.proposed.entry(id).or_insert(number("ask"));
         }
         let ends = event["event"] == "task" && (message["state"] == "done" || message["state"] == "failed");
@@ -282,6 +287,13 @@ impl Witness {
         let read = &self.read[&id];
         prop_assert_eq!(&event["check"], self.look, "not the latest look");
         prop_assert!(read["app"] != "Maximus" && read["app"] != "System Settings");
+        let moves_around = action["kind"] == "open_app"
+            || (action["kind"] == "click" && read["role"].as_str().is_some_and(|role| role.starts_with("text")));
+        if self.early[&id] {
+            EARLY.fetch_add(1, Ordering::Relaxed);
+            let is_whole = !self.asks.is_being_said(&id) && !self.asks.has_no_end(&id);
+            prop_assert!(moves_around || is_whole, "{} ran on half a sentence", id);
+        }
         let label = read["label"].as_str().unwrap_or_default();
         let mut other_names = read["names"].as_array().into_iter().flatten().filter_map(Value::as_str);
         let is_return = action["kind"] == "key" && action["keys"].as_array().unwrap().contains(&json!("return"));
@@ -312,6 +324,7 @@ impl Witness {
 
 /// How often something ran in all of the random stories. Without it, a story in which nothing can run looks fine.
 static PERFORMED: AtomicU64 = AtomicU64::new(0);
+static EARLY: AtomicU64 = AtomicU64::new(0);
 static DENIED: AtomicU64 = AtomicU64::new(0);
 static LIVE: AtomicU64 = AtomicU64::new(0);
 static NAMED: AtomicU64 = AtomicU64::new(0);
@@ -398,8 +411,9 @@ fn a_move() -> impl Strategy<Value = Move> {
         json!({"event":"task","message":{"v":1,"epoch":epoch,"task":"t","rev":rev,"ask":ask,"state":state}})
     });
     let element = prop_oneof![20 => Just("one"), 2 => Just("two"), 1 => Just("")];
-    let speech = prop::sample::select(vec!["started", "partial", "ended", "ended", "ended"])
-        .prop_map(|s| json!({"event":"speech","state":s}));
+    let speech = prop::sample::select(vec!["started", "partial", "ended", "ended", "ended", "complete"]);
+    let speech = (speech, prop::bool::weighted(0.3))
+        .prop_map(|(state, cut)| json!({"event":"speech","state":state,"cut":cut && state != "started"}));
     prop_oneof![
         4 => action().prop_map(Move::Event),
         30 => action().prop_map(Move::Propose),
@@ -442,7 +456,10 @@ fn to_event(a_move: Move, open: &Value, looked: &Value, witness: &Witness) -> Op
         (Move::Tell { state, behind, name, rev }, _) => Some(json!({"event":"task","message":{"v":1,"epoch":epoch,
             "task":name,"rev":rev,"ask":ask.saturating_sub(behind),"state":state}})),
         (Move::Propose(mut event), _) => {
-            let good = json!({"epoch":epoch,"rev":3,"ask":ask,"frame":witness.frame.unwrap_or(0),"from_partial":false});
+            let good = json!({"epoch":epoch,"rev":3,"ask":ask,"frame":witness.frame.unwrap_or(0)});
+            // One in four comes from a sentence that is still open.
+            let early = event["message"]["from_partial"] == true && event["message"]["clause_clear"] == true;
+            event["message"]["from_partial"] = json!(early);
             event["message"] = merged(event["message"].clone(), &good);
             Some(event)
         }
@@ -572,6 +589,9 @@ fn the_rules_hold_for_any_order_of_events() {
     println!("{named} lists of names were sent");
     assert!(named > 500, "too few lists of names: {named}");
     assert!(live > 5_000, "the live view ran too little: {live}");
+    let early = EARLY.load(Ordering::Relaxed);
+    println!("{early} of them came from an open sentence");
+    assert!(early > 100, "too few came from an open sentence: {early}");
     assert!(performed > 500, "the stories did too little: {performed} actions ran");
 }
 
