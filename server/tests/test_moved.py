@@ -7,7 +7,7 @@ import pytest
 from stage import m, play
 
 from maximus_server.controls import Control
-from maximus_server.moved import has_moved
+from maximus_server.moved import has_moved, is_one_more
 
 
 def click(y, label="Add row", x=107):
@@ -37,6 +37,36 @@ def test_without_names_nobody_can_tell():
     assert not has_moved(click(320), click(230), None, controls(320))
     assert not has_moved(click(320), click(230), controls(230), None)
     assert not has_moved(click(320, "Remove"), click(230), controls(230), controls(320))
+
+
+@pytest.mark.parametrize(
+    ("before", "now", "at", "one_more"),
+    [
+        ((300,), (300, 600), 600, True),
+        ((300,), (300, 600), 300, False),  # the old one
+        ((300,), (200, 400), 400, False),  # a new row on top pushed it down
+        ((300, 500), (300, 500, 700), 700, True),
+        ((300, 500), (100, 300, 700), 700, False),  # one of the old ones is not where it was
+        ((900,), (850, 950), 850, False),  # it moved a little, and another one came
+        ((300,), (300,), 600, False),
+        ((300,), (300, 600), 450, False),  # beside both
+    ],
+)
+def test_one_more_came_up_if_all_others_stayed(before, now, at, one_more):
+    was, there = controls(*before)[:-1], controls(*now)[:-1]
+    assert is_one_more(click(at), click(before[0]), was, there) is one_more
+
+
+def test_none_came_up_if_something_else_moved():
+    """The place of a single name tells that the page has moved, although "Pay" is at the old places by chance."""
+    pays = [Control("Pay", "button", 500, y) for y in (300, 400, 500)]
+    invoice = [Control("Invoice 1", "row", 100, y) for y in (300, 400)]
+    first, new = click(300, "Pay"), m.Action("click", x=500, y=500, target=m.Target("Pay", "button"))
+    first = m.Action("click", x=500, y=300, target=first.target)
+    assert is_one_more(new, first, (*pays[:2], invoice[0]), (*pays, invoice[0]))
+    assert not is_one_more(new, first, (*pays[:2], invoice[0]), (*pays, invoice[1]))
+    unnamed = [Control("", "button", 50, y) for y in (300, 400)]
+    assert is_one_more(new, first, (*pays[:2], unnamed[0]), (*pays, unnamed[1]))
 
 
 def one_row(*, shows, check="unsure a1\nunsure goal", names=True, seconds=4.0):

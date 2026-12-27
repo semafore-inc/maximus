@@ -7,7 +7,7 @@ from collections.abc import Collection, Iterable, Sequence
 from .messages import Action, Target
 from .prompt import quoted
 from .rules import plain
-from .tasks import Step, could_not, describe, is_again, near, opens, told
+from .tasks import TABS, Step, could_not, describe, is_again, near, opens, told
 
 #: How often a step may fail at the same place, or run without a sign of it, before another way is needed.
 TRIES = 2
@@ -20,6 +20,11 @@ CLICKS = ("click", "double_click", "right_click")
 MAY_BE_OUT = "If it may have sent, paid, saved or copied something, do not do that again in any way."
 #: A name on the screen can be a whole message.
 MOST_OF_A_NAME = 80
+#: The roles of a control for text. The core has the same ones, and "field" is what the model writes.
+FIELDS = frozenset(
+    {"field", "text field", "textfield", "textbox", "text box", "text input", "combo box", "combobox"}
+    | {"text area", "textarea", "text view", "search field", "searchbox", "search box"}
+)
 #: Keys that only change a text. Without a text field, they do nothing or something else.
 _EDITS = frozenset({"delete", "backspace"}) | {("cmd", key) for key in "avxz"}
 
@@ -64,8 +69,8 @@ def is_still_there(found: Target) -> str:
     if not found.label.strip():
         return "the control at that place has no name, and the screen has not changed there. Choose"
     return (
-        f"the control at that place is still called {_control(found)}. Use that name only if you mean that "
-        "control. Otherwise choose"
+        f"the control at that place is still called {_control(found)}. If you mean that control, use "
+        "exactly this name. Otherwise choose"
     )
 
 
@@ -76,6 +81,19 @@ def what_ran(action: Action, ran: Action | None = None) -> str:
     return f"not sent yet: {describe(action)}. What ran at the same place is {describe(ran)}"
 
 
+def only_fills_in(step: Step) -> bool:
+    """Whether a step only fills in a form: it types, edits, or goes to a field."""
+    action = step.action
+    if action.kind in ("click", "double_click"):
+        roles = {
+            one.role.strip().lower().replace("_", " ")
+            for one in (action.target, step.found)
+            if one is not None
+        }
+        return bool(roles & FIELDS)
+    return action.keys in TABS or needs_a_field(action)
+
+
 def needs_a_field(action: Action) -> bool:
     """Whether a step does nothing without a text field, as far as its kind can tell."""
     if action.keys is not None:
@@ -83,16 +101,35 @@ def needs_a_field(action: Action) -> bool:
     return action.kind == "type"
 
 
+#: What the core calls the things that take no text.
+_TAKES_NO_TEXT = frozenset(
+    {"button", "link", "check box", "checkbox", "radio button", "radio", "switch", "toggle"}
+    | {"close button", "minimize button", "zoom button", "full screen button"}
+)
+
+
+def is_text_for_a_button(step: Step) -> bool:
+    """Whether the device did not type, because what has the keyboard takes no text."""
+    return step.action.kind == "type" and step.found is not None and step.found.role in _TAKES_NO_TEXT
+
+
 def what_was_there(step: Step) -> str:
     """For the model, about a step that did nothing because its control was not there."""
     if step.found is None:
         return ""
+    if is_text_for_a_button(step):
+        has_a_name = bool(step.found.label.strip())
+        named = _control(step.found) if has_a_name else f"a {step.found.role} without a name"
+        return (
+            f". It is {named}. Click the field first and look whether it has the keyboard. If this is the "
+            "field all the same, type once more"
+        )
     if not step.found.label.strip():
         return ". There is no control with a name there. Take the right one from the list of controls"
     meant = f", not {_name(step.action.target.label)}" if step.action.target is not None else ""
     return (
-        f". What is there is called {_control(step.found)}{meant}. Write the step again with that name only "
-        "if you mean that control"
+        f". What is there is called {_control(step.found)}{meant}. If you mean that control, write the step "
+        "again with exactly this name"
     )
 
 
@@ -116,6 +153,12 @@ def what_it_hit(step: Step) -> str:
     if not hit.label.strip():
         return ", but what it hit has no name. Look whether it did what you wanted"
     return f". What it hit is called {_control(hit)}. Look whether that is what you wanted"
+
+
+#: Why the device did not press a key: the text before it may be in a wrong field, and nobody has looked yet.
+FIELD_UNKNOWN = "field_unknown"
+#: Why it did not click: the spot looks different from the picture that the click was meant for.
+SCREEN_MOVED = "screen_moved"
 
 
 def _led_nowhere(step: Step) -> bool:

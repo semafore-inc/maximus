@@ -58,6 +58,8 @@ class Options:
     #: character of a text. The device gives its app 30 s and 0.05 s each. It may also ask the person first,
     #: without telling us.
     result: float = 300.0
+    #: After this long without news of a step, the person hears what we wait for.
+    no_news: float = 5.0
     #: How long the device may take to answer that, or a change by the person. Then the request ends. It drops
     #: a step at once, or lets go of it within 5 s.
     result_dropped: float = 10.0

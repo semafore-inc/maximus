@@ -163,3 +163,23 @@ def test_a_stale_step_is_explained_by_its_reason(reason, told):
 
     s = play(scene, ['click 5 5 button "OK"\ndone'], then="done", obey=False, seconds=6)
     assert told in s.heard_by_model(1)
+
+
+@pytest.mark.parametrize(
+    ("there", "named"),
+    [(m.Target("Bold", "button"), '"Bold"'), (m.Target("", "link"), "a link without a name")],
+)
+def test_text_that_would_go_onto_a_button_is_explained(there, named):
+    async def scene(s):
+        s.type("write hi")
+        await asyncio.sleep(0.3)
+        s.session.result(
+            m.Result(1, s.actions[0]["id"], "stale", 1, "target_changed", there, check="no_text")
+        )
+        s.show()
+
+    s = play(scene, ['type field "Note" "hi"\ndone'], then="done", obey=False, seconds=6)
+    heard = s.heard_by_model(1)
+    for words in ("what has the keyboard takes no text", named, "Click the field first"):
+        assert words in heard
+    assert "not at that place" not in heard
