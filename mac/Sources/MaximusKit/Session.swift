@@ -56,6 +56,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public private(set) var problem: String?
     /// What the person asked for, if the server gave it up. Stays until they ask for something else or put it away.
     public private(set) var unfinished: String?
+    /// What was just saved for good, the oldest first. Nobody was asked about it, so the bar shows each line, with Undo.
+    public private(set) var remembered: [Remembered] = []
+    /// Long enough to read a line, also if the next request follows at once.
+    private static let rememberedMs: UInt64 = 8_000
     /// Whether the last server that answered can turn sound into words. If not, the bar offers no microphone.
     public private(set) var canHear = true
     /// How it stands with the server, if there is one.
@@ -67,6 +71,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public var speed: ActionSpeed
 
     @ObservationIgnored private let core: any Core
+    /// What the person asked to have remembered. Without it, nothing can be.
+    @ObservationIgnored private var memory: Memory?
     @ObservationIgnored private let screen: any ScreenCapturing
     @ObservationIgnored private let mic: any MicrophoneCapturing
     @ObservationIgnored private let targets: any TargetReading
@@ -374,6 +380,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case "clear", "clear that", "clear the drawings": clearDrawings()
         default:
             clearReply()
+            passRemembered()
             hasStoppedStart = false
             // What was said during a wait that is over is no reason to ask again for what comes now.
             if case .refused = linkState { hasTalked = false }
@@ -711,7 +718,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         guard isSpeaking else { return }
         isSpeaking = false
         sayEnd(isCut: isCut)
-        if !transcript.isEmpty { request.add(transcript, goesOn: speechGoesOn) }
+        if !transcript.isEmpty {
+            request.add(transcript, goesOn: speechGoesOn)
+            passRemembered()
+        }
         transcript = ""
         let end = ends.end(isCut: isCut)
         tell(.speech(.ended, isCut: end.isCut, isUnsure: end.isUnsure))
@@ -805,6 +815,32 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         reply = ""
     }
     public func clearProblem() { problem = nil }
+
+    /// Before the connection, so that the server knows the lines from the start.
+    public func use(_ memory: Memory) {
+        self.memory = memory
+        memory.forgetNames()
+        tellFacts()
+    }
+    /// The person deleted something in Settings, or turned the memory on or off.
+    /// - Parameter names: what the core called the lines that are gone.
+    public func forgot(_ names: [String]) {
+        tellFacts()
+        remembered.removeAll { names.contains($0.id) }
+        for name in names { tell(.kept(id: name, saved: false)) }
+    }
+    /// The button below a line in the bar.
+    public func undoRemembered(_ id: String) { if remembered.contains(where: { $0.id == id }) { takeOut(id) } }
+    public func clearRemembered(_ id: String) { remembered.removeAll { $0.id == id } }
+
+    /// The next request takes the lines out of the bar, but not before they could be read.
+    private func passRemembered() {
+        remembered.removeAll { $0.since + Self.rememberedMs <= clock.nowMs }
+        for one in remembered {
+            clock.at(one.since + Self.rememberedMs) { [weak self] in self?.remembered.removeAll { $0 == one } }
+        }
+    }
+
     public func clearUnfinished() {
         unfinished = nil
         clearReply()
@@ -884,6 +920,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .action(let message): tell(.action(message))
         case .say(let message): tell(.say(message))
         case .seen(let message): tell(.seen(message))
+        case .keep(let message): tell(.keep(message))
         case .link(let state): if !hasFailed { show(state) }
         case .problem(let words): problem = words
         case .sentenceOver where ear != nil, .speech where ear != nil: break
@@ -1237,8 +1274,34 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             }
             epoch = number
         case .wake(let at): clock.at(at) { [weak self] in self?.tell(.tick) }
+        case .keep(let id, let line): keep(line, as: id)
+        case .keepUndo(let id): takeOut(id)
         }
     }
+
+    // First the file, then the list for the server, and only then that it is saved.
+    private func keep(_ line: String, as id: String) {
+        let isSaved = memory?.add(line, as: id) == true
+        if isSaved {
+            tellFacts()
+            remembered.append(Remembered(id: id, line: line, since: clock.nowMs))
+        } else {
+            problem = memory?.problem ?? "That could not be remembered."
+        }
+        tell(.kept(id: id, saved: isSaved))
+    }
+
+    private func takeOut(_ id: String) {
+        if let memory, !memory.undo(id) {
+            problem = memory.problem
+            return tell(.kept(id: id, saved: true))
+        }
+        clearRemembered(id)
+        tellFacts()
+        tell(.kept(id: id, saved: false))
+    }
+
+    private func tellFacts() { if let memory { tell(.settings(["facts": memory.facts])) } }
 
     private func noQuestion() {
         (approval, read) = (nil, nil)

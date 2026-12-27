@@ -14,6 +14,7 @@ mod controls;
 mod effect;
 #[allow(unsafe_code)]
 mod ffi;
+mod keep;
 mod keys;
 mod machine;
 mod observed;

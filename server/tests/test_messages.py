@@ -28,7 +28,9 @@ def test_every_action_in_the_shared_fixtures_can_be_written_by_us():
                 continue
             fields = {f.name for f in dataclasses.fields(m.Action)}
             given = {k: tuple(v) if isinstance(v, list) else v for k, v in message.items() if k in fields}
-            if "target" in given:
+            if not given.get("target"):
+                given.pop("target", None)  # one without a name says nothing
+            else:
                 given["target"] = m.Target(**given["target"])
             action = m.Action(**given)
             ours = m.action_message(

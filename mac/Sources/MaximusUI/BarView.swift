@@ -45,6 +45,7 @@ public struct BarView: View {
                     help: missing.button.map { ($0, model.fixMissing) }, remove: model.clearMissing)
             }
             if let notice = model.notice { NoteRow(text: notice, icon: "key", hasKeys: false) { model.ownApp?.clearNotice() } }
+            ForEach(session.remembered) { one in savedRow(one) }
             if let words = session.unfinished {
                 NoteRow(
                     text: session.reply.isEmpty ? "It did not work. Please have a look." : session.reply, icon: "exclamationmark.bubble",
@@ -74,6 +75,15 @@ public struct BarView: View {
         .onChange(of: session.notice) { _, notice in announce(notice) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Maximus")
+    }
+
+    /// A line that was saved without a question, and the way to take it back.
+    private func savedRow(_ one: Remembered) -> some View {
+        NoteRow(
+            text: one.words, icon: nil, hasKeys: model.fieldText.isEmpty, help: ("Undo", { session.undoRemembered(one.id) }),
+            remove: { session.clearRemembered(one.id) }
+        )
+        .onAppear { announce(one.words) }
     }
 
     private func announce(_ text: String) {
