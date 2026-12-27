@@ -18,7 +18,7 @@ from .computer import Computer
 from .conditions import Conditions, Draws
 from .knows import Knows
 from .requests import Request
-from .speech import Sound, hear, sounds
+from .speech import BETWEEN_S, Sound, hear, sounds
 
 START_S = 1.0  #: The first word.
 LIMIT_S = 90.0
@@ -73,6 +73,8 @@ async def play(request: Request, conditions: Conditions, seed: int, name: str = 
     spoken = sounds(request.says, loop.time() + START_S)
     computer.taken_back = _end_of(spoken, request.until) if request.until else float("inf")
     over = _speak(computer, spoken, conditions, draws)
+    others = sounds(request.beside, spoken[-1][-1].end + BETWEEN_S)
+    _speak(computer, others, conditions, draws, first=len(spoken) + 1)
     said_stop: float | None = None
     with contextlib.suppress(TimeoutError):
         async with asyncio.timeout(LIMIT_S):
@@ -126,7 +128,10 @@ def _begins(computer: Computer, number: int) -> None:
 
 
 def _heard(computer: Computer, update: m.WordUpdate) -> None:
-    computer.speaking = not update.final
+    if update.final:
+        computer.hears_silence()
+    else:
+        computer.speaking = True
     computer.tell(partial(_pass_on, update=update))
 
 

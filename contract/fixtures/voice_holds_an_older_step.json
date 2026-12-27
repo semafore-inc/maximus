@@ -1,0 +1,13 @@
+{
+ "name": "voice_holds_an_older_step",
+ "why": "Somebody who speaks up while a step waits may want something else, and the server hears the words later than the device. So the step waits for 1.5 seconds, and a change in that time takes it back.",
+ "steps": [
+  {"at": 0, "in": {"event": "typed", "text": "open the downloads"}},
+  {"at": 10, "in": {"event": "task", "message": {"v": 1, "epoch": 1, "task": "t1", "rev": 1, "ask": 1, "state": "working", "title": "Downloads"}}},
+  {"at": 20, "in": {"event": "action", "message": {"v": 1, "epoch": 1, "task": "t1", "rev": 1, "ask": 1, "id": "a1", "frame": 10, "display": 1, "kind": "click", "x": 500, "y": 300, "target": {"label": "Downloads", "role": "row"}}}, "expect": [{"effect": "check_target", "id": "a1"}]},
+  {"at": 30, "in": {"event": "speech", "state": "started"}, "expect": [{"effect": "wake", "at_ms": 1530}]},
+  {"at": 40, "in": {"event": "target_checked", "id": "a1", "check": "$check", "found": true, "label": "Downloads", "role": "row", "secure": false, "app": "Finder", "element": "el-1"}, "never": ["perform"]},
+  {"at": 1200, "in": {"event": "task", "message": {"v": 1, "epoch": 1, "task": "t1", "rev": 2, "ask": 2, "state": "working", "title": "Documents"}}, "expect": [{"effect": "send", "track": "maximus.result", "payload": {"id": "a1", "status": "cancelled"}}], "never": ["perform"]},
+  {"at": 1530, "in": {"event": "tick"}, "never": ["check_target", "perform"]}
+ ]
+}

@@ -1,6 +1,6 @@
 {
  "name": "edit_from_partial_waits",
- "why": "An edit from unfinished speech waits for a correction, then its target is read again.",
+ "why": "An edit from unfinished speech waits until the person has finished the sentence, and then a moment longer, because the last words may still be on their way to the server. Its target is read again each time.",
  "steps": [
   {
    "at": 0,
@@ -74,18 +74,12 @@
     "app": "Numbers",
     "element": "el-a1"
    },
-   "expect": [
-    {
-     "effect": "wake",
-     "at_ms": 410
-    }
-   ],
    "never": [
     "perform"
    ]
   },
   {
-   "at": 300,
+   "at": 2900,
    "in": {
     "event": "tick"
    },
@@ -95,7 +89,46 @@
    ]
   },
   {
-   "at": 410,
+   "at": 3000,
+   "in": {
+    "event": "speech",
+    "state": "ended"
+   },
+   "expect": [
+    {
+     "effect": "check_target",
+     "id": "a1"
+    }
+   ],
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 3010,
+   "in": {
+    "event": "target_checked",
+    "id": "a1",
+    "check": "$check",
+    "found": true,
+    "label": "Bar",
+    "role": "button",
+    "secure": false,
+    "app": "Numbers",
+    "element": "el-a1"
+   },
+   "expect": [
+    {
+     "effect": "wake",
+     "at_ms": 3400
+    }
+   ],
+   "never": [
+    "perform"
+   ]
+  },
+  {
+   "at": 3400,
    "in": {
     "event": "tick"
    },
@@ -110,7 +143,7 @@
    ]
   },
   {
-   "at": 420,
+   "at": 3410,
    "in": {
     "event": "target_checked",
     "id": "a1",

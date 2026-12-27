@@ -114,7 +114,7 @@ def test_a_step_that_ran_though_it_was_taken_back_is_not_finished_as_asked() -> 
 
     It needs an answer at just the wrong moment, and when that is depends on the server.
     """
-    request, times = _one("taken back later"), [0.9 + n / 20 for n in range(20)]
+    request, times = _one("taken back later"), [0.5 + n / 20 for n in range(30)]
     tries = [
         [
             run_virtual(play(request, replace(_exact(CALM), answer=Spread(t, t), voice_hold=hold), seed=0))
@@ -349,7 +349,7 @@ async def _runs_after(
     return [round(at - began, 2) for at in computer.all_acted]
 
 
-GO, NEXT, _, PRESS = (step.line for step in _one("deep in a menu").steps)
+GO, _, NEXT, PRESS = (step.line for step in _one("deep in a menu").steps)
 CLEAR: dict[str, Any] = {"from_partial": True, "clause_clear": True}
 
 
@@ -362,6 +362,33 @@ def test_what_changes_something_waits_a_moment_if_the_sentence_may_go_on() -> No
     """For 0.4 s after it came. Then its control is read."""
     computer, _ = _device()
     assert run_virtual(_runs_after(computer, (1.0, _order(PRESS, **CLEAR)))) == [1.5]
+
+
+def _speaks(computer: Computer, *orders: tuple[float, dict[str, Any]], end: float | None) -> list[float]:
+    """The person speaks from the start, and stops at ``end`` if there is one."""
+
+    async def scene() -> list[float]:
+        computer.hears_voice(1)
+        if end is not None:
+            asyncio.get_running_loop().call_later(end, computer.hears_silence)
+        return await _runs_after(computer, *orders)
+
+    return run_virtual(scene())
+
+
+def test_what_changes_something_waits_for_the_end_of_its_sentence() -> None:
+    """And for 0.4 s after that. Then its control is read."""
+    computer, _ = _device()
+    assert _speaks(computer, (1.0, _order(PRESS, **CLEAR)), end=3.0) == [3.5]
+    free, _ = _device()
+    assert _speaks(free, (1.0, _order(GO, **CLEAR)), end=3.0) == [1.1]
+
+
+def test_it_goes_back_if_the_sentence_does_not_end() -> None:
+    computer, heard = _device(sentence=2.0)
+    orders = (1.0, _order(PRESS, **CLEAR)), (1.2, _order(GO, "a2", **CLEAR))
+    assert _speaks(computer, *orders, end=None) == []
+    assert [(one.id, one.status) for one in heard.results] == [("a1", "stale"), ("a2", "cancelled")]
 
 
 def test_what_only_moves_around_does_not_wait_if_its_part_is_clear() -> None:

@@ -22,6 +22,8 @@ struct Ask {
     begun: u64,
     /// When the person finished it. None while they are still speaking.
     finished: Option<u64>,
+    /// It broke off, so nobody heard its end.
+    cut: bool,
     /// The connection that carried it in full, or the last one before it.
     connection: u64,
     /// The newest `ask` whose end spared it.
@@ -57,6 +59,8 @@ pub struct Asks {
     pub epoch: u64,
     /// The number that the person is still saying.
     pub speaking: Option<u64>,
+    /// The speech that ended last.
+    over: Option<u64>,
     pub offline: bool,
     /// Number 1 is at index 0.
     asks: Vec<Ask>,
@@ -107,6 +111,19 @@ impl Asks {
     fn lives(&self, s: &Step) -> bool { !s.ended && !s.over && s.epoch == self.epoch && self.unsettled(s.ask) }
     fn get(&self, ask: u64) -> Option<&Ask> { self.asks.get(usize::try_from(ask.checked_sub(1)?).ok()?) }
     fn unsettled(&self, ask: u64) -> bool { self.get(ask).is_some_and(|a| !a.settled) }
+    pub fn is_being_said(&self, id: &str) -> bool { self.steps.get(id).is_some_and(|step| self.speaking.is_some_and(|n| n <= step.ask)) }
+    /// Nobody will hear the end of what this step came from: the last words that were over, if they broke off.
+    pub fn has_no_end(&self, id: &str) -> bool {
+        let Some(step) = self.steps.get(id) else { return false };
+        let words = self.asks.iter().zip(1..).filter(|(ask, number)| {
+            *number <= step.ask && !ask.settled && !ask.on_purpose && ask.finished.is_some()
+        });
+        words.last().is_some_and(|(ask, _)| ask.cut)
+    }
+    fn break_off(&mut self, is_cut: bool) {
+        let index = self.over.filter(|_| is_cut).and_then(|number| usize::try_from(number.checked_sub(1)?).ok());
+        index.and_then(|index| self.asks.get_mut(index)).into_iter().for_each(|ask| ask.cut = true);
+    }
     /// The `rev` of the current task, if this is its name.
     pub fn current_rev(&self, name: &str) -> Option<u64> { self.task.as_ref().filter(|t| t.name == name).map(|t| t.rev) }
     /// News of the end of `last` left this `ask` alone before, so it does so again.
@@ -157,7 +174,12 @@ impl Asks {
                 self.stop_speaking(Some(now));
                 self.speaking = Some(self.newest());
             }
-            "speech" if event["state"] == "ended" => self.stop_speaking(Some(now)),
+            "speech" if event["state"] == "ended" => {
+                let is_news = self.speaking.is_some();
+                self.stop_speaking(Some(now));
+                self.break_off(is_news && event["cut"] == true);
+            }
+            "speech" if event["state"] == "complete" => self.break_off(event["cut"] == true),
             "stop" => {
                 self.settle_and_hush(|_, _| true);
                 self.task = None;
@@ -234,6 +256,7 @@ impl Asks {
 
     /// The words are over, so a `done` that waited for that counts now.
     fn stop_speaking(&mut self, finished: Option<u64>) {
+        self.over = self.speaking.or(self.over);
         let index = self.speaking.take().map_or(usize::MAX, |n| n as usize - 1);
         self.asks.get_mut(index).into_iter().for_each(|a| a.finished = finished);
         if let Some(last) = self.held.take() {

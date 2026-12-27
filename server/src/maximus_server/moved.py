@@ -46,6 +46,13 @@ def is_one_more(
     return stayed and all(_is_at(new[name], old[name].x, old[name].y) for name in old.keys() & new.keys())
 
 
+def may_hit(action: Action, controls: tuple[Control, ...]) -> tuple[Control, ...]:
+    """The controls that a click may be meant for: the nearest one of its name, and all that is there."""
+    named = _named_like(action, controls)
+    nearest = (named[_nearest(action, named)],) if named else ()
+    return (*nearest, *(one for one in controls if _is_at(one, action.x or 0, action.y or 0)))
+
+
 def _single(controls: tuple[Control, ...]) -> dict[str, Control]:
     """The controls whose name no other one has."""
     often = Counter(plain(one.label) for one in controls)

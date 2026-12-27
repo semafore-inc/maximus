@@ -1,0 +1,10 @@
+{
+ "why": "A click on one of these puts the caret into a field, selects something, or opens a list of choices. Only such a click may run while the person is still saying the sentence that it comes from. The core and the server each have this list, and their tests compare it with this one.",
+ "roles": [
+  "text field", "textfield", "textbox", "text box", "text input", "combo box", "combobox",
+  "text area", "textarea", "text view", "search field", "searchbox", "search box", "field",
+  "row", "outline row", "list item", "listitem", "tree item", "treeitem", "tab", "tab button",
+  "cell", "gridcell", "table cell",
+  "pop up button", "popup button", "menu button", "menu bar item", "disclosure triangle"
+ ]
+}
